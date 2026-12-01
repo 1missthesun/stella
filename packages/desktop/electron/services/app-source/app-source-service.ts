@@ -504,6 +504,7 @@ export class AppSourceService {
   private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
+  private intentLoad: Promise<UpdateIntent> | null = null;
   private intentWrites: Promise<void> = Promise.resolve();
   private plan: { paid: boolean | null; at: number } | null = null;
   private readonly claimTried = new Map<string, number>();
@@ -702,8 +703,10 @@ export class AppSourceService {
       pendingDraftExists: true,
       settle: async (to) => {
         const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
-        await git(cwd, ["branch", "-D", `draft/${name}`]);
-        if (!isStellaDraft(name)) await this.rememberAgent(cwd, name, to);
+        // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
+        // draft still to take.
+        const dropped = await this.dropDraftBranch(cwd, name, tip);
+        if (!isStellaDraft(name)) await this.rememberAgent(cwd, name, to, dropped);
         else if (agentId) await this.writeChange(cwd, to, agentId, false);
         await this.shareTaskMerge(name, to);
         await after?.(to);
@@ -712,12 +715,37 @@ export class AppSourceService {
     });
   }
 
-  private async rememberAgent(cwd: string, name: string, sha: string) {
+  /**
+   * Deletes `draft/<name>` only while it still points at `expected`, as one atomic compare-and-delete, and never under
+   * a worktree working on it. False when the branch moved on, is being worked on, or is already gone.
+   */
+  private async dropDraftBranch(cwd: string, name: string, expected: string) {
+    const ref = `${DRAFT_REF_PREFIX}${name}`;
+    if ((await listWorktrees(cwd)).some((tree) => tree.branch === ref)) {
+      this.options.log("app-source.draft-kept", { draft: name, reason: "drafting" });
+      return false;
+    }
+    const result = await gitRaw(cwd, ["update-ref", "-d", ref, expected]);
+    if (result.code === 0) return true;
+    const now = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+    if (now) {
+      this.options.log("app-source.draft-kept", {
+        draft: name,
+        reason: "moved",
+        taken: expected.slice(0, 12),
+        tip: now.slice(0, 12),
+      });
+    }
+    return false;
+  }
+
+  /** `retire` false keeps the draft's agent file: the branch moved on and its newer commits are still that agent's. */
+  private async rememberAgent(cwd: string, name: string, sha: string, retire = true) {
     const from = path.join(await this.commonDir(cwd), DRAFT_AGENTS_DIR, name);
     const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
     if (!agentId) return;
     await this.writeChange(cwd, sha, agentId, false);
-    await fs.rm(from, { force: true });
+    if (retire) await fs.rm(from, { force: true });
     const tag = await gitRaw(
       cwd,
       [
@@ -1076,7 +1104,10 @@ export class AppSourceService {
       draft = await this.draftOf(cwd, name);
     }
     if (draft.state === "stale" && !source.pendingDraftExists) {
-      await git(cwd, ["branch", "-D", `draft/${name}`]);
+      if (!(await this.dropDraftBranch(cwd, name, draft.tip))) {
+        // The leftover moved on or is being worked on meanwhile: judged again on the next pass, never deleted unseen.
+        throw new PlainFailure("in-progress", `The draft "${name}" changed while it was being replaced.`);
+      }
       this.options.log("app-source.leftover-draft-dropped", { draft: name });
       draft = { state: "none" };
     }
@@ -2028,11 +2059,16 @@ export class AppSourceService {
     };
   }
 
+  /** One live intent per service: concurrent first loads share one read, so no writer's change lands on a copy. */
   private async loadIntent(): Promise<UpdateIntent> {
-    if (!this.intent) {
-      this.intent = await readIntent(await this.commonDir(this.options.stellaAppDir));
-    }
-    return this.intent;
+    if (this.intent) return this.intent;
+    this.intentLoad ??= this.commonDir(this.options.stellaAppDir)
+      .then(readIntent)
+      .then((loaded) => (this.intent ??= loaded))
+      .finally(() => {
+        this.intentLoad = null;
+      });
+    return await this.intentLoad;
   }
 
   private async saveIntent(change: (intent: UpdateIntent) => void) {
@@ -2142,13 +2178,20 @@ export class AppSourceService {
     ready: FoundDraft[],
     worktrees: Awaited<ReturnType<typeof listWorktrees>>,
   ) {
-    const kept: Wanted[] = [];
+    // `intent` is the live saved intent, and other writers replace its list while this awaits Git: only the entries
+    // inspected here, from this snapshot, can be dropped. One added meanwhile is left for the next pass.
+    const scanned = [...intent.wanted];
+    const dropped: Wanted[] = [];
     let arrived: Extract<Wanted, { kind: "version" }> | null = null;
-    for (const entry of intent.wanted) {
-      if (Date.now() - entry.at >= WANTED_MAX_AGE_MS) continue;
+    for (const entry of scanned) {
+      if (Date.now() - entry.at >= WANTED_MAX_AGE_MS) {
+        dropped.push(entry);
+        continue;
+      }
       if (entry.kind === "version") {
         if (await isAncestor(cwd, entry.version, head)) {
           arrived = entry;
+          dropped.push(entry);
           continue;
         }
       } else {
@@ -2156,13 +2199,16 @@ export class AppSourceService {
         const exists = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).code === 0;
         const drafting = worktrees.some((tree) => tree.branch === ref);
         const merging = this.merge?.draft === entry.name;
-        if (!exists && !drafting && !merging) continue;
-        if (!drafting && !merging && ready.some((draft) => draft.name === entry.name && draft.stale)) continue;
+        if (
+          (!exists && !drafting && !merging) ||
+          (!drafting && !merging && ready.some((draft) => draft.name === entry.name && draft.stale))
+        ) {
+          dropped.push(entry);
+          continue;
+        }
       }
-      kept.push(entry);
     }
-    if (kept.length !== intent.wanted.length) {
-      const dropped = intent.wanted.filter((entry) => !kept.includes(entry));
+    if (dropped.length > 0) {
       await this.saveIntent((current) => {
         current.wanted = current.wanted.filter((entry) => !dropped.some((gone) => sameWanted(gone, entry)));
         if (arrived && current.arrived?.version !== arrived.version) {

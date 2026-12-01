@@ -597,7 +597,9 @@ export const runAgentTurn = (
             askUser: userAsks.handlers.askUser,
             requestSecureInput: userAsks.handlers.requestSecureInput,
             useSecureValue: userAsks.handlers.useSecureValue,
-            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker.
+            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker,
+            // named for that chat rather than this task's own thread.
+            viewConversationId: input.conversationId,
             publishView: async (view) => {
               const request: CloudViewRequest = { turnId: input.turnId, ...view };
               const response = await postJson(CLOUD_VIEW_PATH, request);

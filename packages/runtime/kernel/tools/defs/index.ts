@@ -139,6 +139,7 @@ export const buildBuiltinTools = (
         ...(publish ? { publish } : {}),
         ...(setData ? { setData } : {}),
         ...(lookup ? { lookup } : {}),
+        ...(options.viewConversationId ? { conversationId: options.viewConversationId } : {}),
         ...(ownerAuth
           ? {
               index: cloudSessionViewIndexer(ownerAuth),

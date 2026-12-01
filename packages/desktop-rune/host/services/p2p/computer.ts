@@ -201,10 +201,29 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     if (remove) for (const path of gone) await removeInboxFile(path);
   };
 
+  /**
+   * Inbox files a turn being admitted right now names, by how many admissions name them. Their
+   * claims belong to that admission's handler until it returns: recovery leaves them alone, since
+   * "not journaled yet" is what an admission in flight looks like, not a turn that wasn't taken.
+   */
+  const admitting = new Map<string, number>();
+  const hold = (paths: string[]) => {
+    for (const path of paths) admitting.set(path, (admitting.get(path) ?? 0) + 1);
+  };
+  const letGo = (paths: string[]) => {
+    for (const path of paths) {
+      const left = (admitting.get(path) ?? 0) - 1;
+      if (left > 0) admitting.set(path, left);
+      else admitting.delete(path);
+    }
+  };
+
   /** A turn offered with these files: kept if the chat holds the message, else collected. */
   const settleClaim = async (paths: string[], conversationId: string, clientMsgId: string) => {
     const kept = (await deps.piChat({ op: "journaled", conversationId, requestId: clientMsgId })) as { journaled?: boolean };
-    await release(paths, !kept.journaled);
+    // The admission settling these holds them itself; another one naming them too (the same message
+    // sent again) still may take them, so those stay claimed until it is done (startTurn).
+    await release(paths.filter((path) => (admitting.get(path) ?? 0) <= 1), !kept.journaled);
   };
 
   /**
@@ -215,14 +234,24 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const reconcile = async () => {
     const claims = new Map<string, string[]>();
     for (const [path, entry] of owed) {
-      if (entry.state !== "claiming") continue;
+      if (entry.state !== "claiming" || admitting.has(path)) continue;
       const claim = `${entry.conversationId}\0${entry.clientMsgId}`;
       claims.set(claim, [...(claims.get(claim) ?? []), path]);
     }
     for (const [claim, paths] of claims) {
       const [conversationId, clientMsgId] = claim.split("\0") as [string, string];
       // The runtime may not be up yet: these stay until it can say (onRuntimeReady tries again).
-      await settleClaim(paths, conversationId, clientMsgId).catch(() => undefined);
+      const kept = (await deps
+        .piChat({ op: "journaled", conversationId, requestId: clientMsgId })
+        .catch(() => null)) as { journaled?: boolean } | null;
+      if (!kept) continue;
+      // Only claims still this message's and not taken up by an admission meanwhile (a device
+      // sending the same message again names the same files) are settled from that answer.
+      const settled = paths.filter((path) => {
+        const entry = owed.get(path);
+        return !admitting.has(path) && entry?.state === "claiming" && entry.conversationId === conversationId && entry.clientMsgId === clientMsgId;
+      });
+      await release(settled, !kept.journaled).catch(() => undefined);
     }
   };
 
@@ -305,6 +334,19 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const startTurn = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
     await ledgerReady;
+    const named = (body.turn.attachments ?? []).map((file) => file.path);
+    hold(named);
+    try {
+      return await admit(device, body);
+    } finally {
+      letGo(named);
+      // A claim recovery skipped while this ran (an earlier offer of the same files) is settled now.
+      if (named.some((path) => !admitting.has(path) && owed.get(path)?.state === "claiming")) void reconcile().catch(() => undefined);
+    }
+  };
+
+  /** Hands one device turn to the chat; its files are held from recovery while this runs (startTurn). */
+  const admit = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     const turn = body.turn;
     const conversationId = body.conversationId;
     // The files this turn takes are the chat's once it holds the message (it reads them where
@@ -361,7 +403,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       })) as P2pTurnStarted;
     // Offered again: the chat already holds this message with the files it came with the first
     // time, so these copies go. Otherwise the chat holds them now.
-    await release(taken, Boolean(started.replayed));
+    // A copy another admission of the same message names too stays claimed for recovery to settle.
+    await release(taken.filter((path) => (admitting.get(path) ?? 0) <= 1), Boolean(started.replayed));
     return started;
   };
 

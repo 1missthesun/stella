@@ -4,7 +4,7 @@ import {
   REQUEST_BUDGET_MS,
 } from "@stella/contracts/request-deadline";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, promises as fs } from "node:fs";
+import { createReadStream, createWriteStream, promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -75,6 +75,43 @@ const exists = async (target: string): Promise<boolean> =>
     () => true,
     () => false,
   );
+
+const LINK_UNSUPPORTED = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK"]);
+
+/**
+ * Moves a finished temporary file to destination only if nothing is there,
+ * decided by the filesystem itself: a hard link fails on an existing name;
+ * where links aren't supported, an exclusive create does. False when the
+ * destination exists; the temporary file is left for the caller then.
+ */
+const publishWithoutReplacing = async (temporary: string, destination: string): Promise<boolean> => {
+  try {
+    await fs.link(temporary, destination);
+    await fs.rm(temporary, { force: true });
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    if (!code || !LINK_UNSUPPORTED.has(code)) throw error;
+  }
+  let created: fs.FileHandle;
+  try {
+    created = await fs.open(destination, "wx");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    await pipeline(createReadStream(temporary), created.createWriteStream());
+  } catch (error) {
+    await fs.rm(destination, { force: true });
+    throw error;
+  } finally {
+    await created.close().catch(() => undefined);
+  }
+  await fs.rm(temporary, { force: true });
+  return true;
+};
 
 const withClient = async (
   options: DriveTransferToolOptions,
@@ -309,7 +346,14 @@ export const createDriveTransferTools = (
               `sha256 mismatch: expected ${expected}, received ${sha256}`,
             );
           }
-          await fs.rename(temporary, destination);
+          if (overwrite) {
+            await fs.rename(temporary, destination);
+          } else if (!(await publishWithoutReplacing(temporary, destination))) {
+            await fs.rm(temporary, { force: true });
+            return failure(
+              `${destination} appeared while ${file.path} was downloading, so it was left as it is. Pass overwrite: true to replace it, or choose another path.`,
+            );
+          }
           return {
             result: `Downloaded ${file.path} to ${destination} (${sizeBytes} bytes, ${expected ? "sha256 verified" : `sha256 ${sha256}`}).`,
             details: {

@@ -4,7 +4,14 @@
 // an upload lands at the URL `drive.prepareUpload` hands out, `drive.finalizeUpload` makes it the
 // file's content, and `drive.fileUrl` signs a short-lived URL to read it. Paired devices reach the
 // same rows and bytes over the device link.
-import type { DriveFile, DriveFileRecord, DriveFileUrl, DriveFileVersions, DrivePagePreview } from "@stella/contracts/backend/drive";
+import type {
+  DriveFile,
+  DriveFileRecord,
+  DriveFileUrl,
+  DriveFileVersions,
+  DriveFinalizeResult,
+  DrivePagePreview,
+} from "@stella/contracts/backend/drive";
 import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
 import {
   isHtmlPagePath,
@@ -104,9 +111,16 @@ export const LOCAL_DRIVE_FILE_IDENTITY_MIGRATION = {
   ],
 };
 
+/** Which upload installed each file's current content, so a late finalize can tell its own from another's. */
+export const LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION = {
+  id: "localDrive.3-upload-receipt",
+  statements: ["ALTER TABLE local_drive_files ADD COLUMN upload_id TEXT"],
+};
+
 type FileRow = {
   path: string;
   blob: string;
+  upload_id: string | null;
   name: string;
   size_bytes: number;
   content_type: string;
@@ -212,7 +226,7 @@ const pathArg = string({ min: 1, max: MAX_PATH_LENGTH * 4 });
 
 export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
   name: "localDrive",
-  migrations: [LOCAL_DRIVE_MIGRATION, LOCAL_DRIVE_FILE_IDENTITY_MIGRATION],
+  migrations: [LOCAL_DRIVE_MIGRATION, LOCAL_DRIVE_FILE_IDENTITY_MIGRATION, LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION],
   calls: {
     "drive.prepareUpload": {
       scope: "owner",
@@ -249,16 +263,27 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         uploadId: string({ min: 1, max: 200 }),
         contentType: optional(string({ max: 1_000 })),
         source: optional(string({ max: 200 })),
+        ifAbsent: optional(boolean()),
       }),
-      handler: (ctx, args) => {
+      handler: (ctx, args): DriveFinalizeResult => {
         const path = normalizeLocalDrivePath(args.path);
-        const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", args.uploadId.trim());
+        const uploadId = args.uploadId.trim();
+        const pending = ctx.db.one<UploadRow>("SELECT * FROM local_drive_uploads WHERE upload_id = ?", uploadId);
         if (!pending) {
           const installed = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
-          if (installed) return recordOf(installed);
+          if (installed?.upload_id === uploadId) return recordOf(installed);
+          if (args.ifAbsent && installed) return { ...recordOf(installed), keptExisting: true };
           throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
         }
         if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
+        if (args.ifAbsent) {
+          const existing = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+          if (existing) {
+            ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+            blobs.discard(pending.upload_id);
+            return { ...recordOf(existing), keptExisting: true };
+          }
+        }
         const staged = blobs.staged(pending.upload_id);
         if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
         if (staged !== pending.claimed_bytes) {
@@ -285,13 +310,15 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
             const now = Date.now();
             ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
             ctx.db.run(
-              `INSERT INTO local_drive_files (path, file_id, blob, name, size_bytes, content_type, source, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
-                 content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
+              `INSERT INTO local_drive_files (path, file_id, blob, upload_id, name, size_bytes, content_type, source, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, upload_id = excluded.upload_id, name = excluded.name,
+                 size_bytes = excluded.size_bytes, content_type = excluded.content_type, source = excluded.source,
+                 updated_at = excluded.updated_at`,
               path,
               crypto.randomUUID(),
               blob,
+              pending.upload_id,
               nameOf(path),
               staged,
               contentType,

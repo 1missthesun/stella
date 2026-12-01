@@ -1435,8 +1435,8 @@ export const runAdoptedAgentTurn = async (
   marker: AgentExecutionMarker,
   execution: TurnExecutionContext,
 ): Promise<void> => {
-  const requestStarted = performance.now();
-  const turnStartedAt = Date.now();
+  const turnStartedAt = Math.min(Date.now(), marker.startedAt);
+  const requestStarted = performance.now() - (Date.now() - turnStartedAt);
   const sessionId = agentTurnSessionId(turn.turnId);
   const daemonDirectory = attachedToolPaths({
     turnId: turn.turnId,

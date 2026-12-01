@@ -20,7 +20,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Bus, DBusError, type Message, v, Variant } from "./harness-dbus";
+import { Bus, DBusError, type Message, v, Variant } from "@stella/node-shared/shared/dbus";
 
 const [address, stateDir] = process.argv.slice(2);
 if (!address || !stateDir) { console.error("usage: harness-desktop.ts <bus address> <state dir>"); process.exit(2); }

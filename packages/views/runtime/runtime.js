@@ -14,6 +14,11 @@ const __sv_main = (() => {
 
   const FRAGMENT = { $$frag: 1 };
   const host = (name) => ({ $$host: name });
+  /**
+   * Counts renders. Each element `h`/`__h` makes carries the count it was made in (`$$e`), so a render knows an
+   * element made while it runs from one kept from before (a `useMemo`'d subtree, a module constant, a prop).
+   */
+  let renderEpoch = 0;
 
   function h(type, props) {
     const count = arguments.length - 2;
@@ -35,7 +40,7 @@ const __sv_main = (() => {
       for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
       all.children = children;
     }
-    return { $$v: 1, type, props: all, key };
+    return { $$v: 1, type, props: all, key, $$e: renderEpoch };
   }
 
   /**
@@ -52,7 +57,7 @@ const __sv_main = (() => {
       for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
       all.children = children;
     }
-    return { $$v: 1, type, props: all, key: null };
+    return { $$v: 1, type, props: all, key: null, $$e: renderEpoch };
   }
 
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
@@ -100,7 +105,7 @@ const __sv_main = (() => {
   let useCanvasPatch = false;
   let useCompactCanvas = false;
 
-  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, sent }. */
+  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, sig, misses, wait, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, sent }. */
   let instances = new Map();
   let seen = new Set();
   const dirty = new Set();
@@ -317,6 +322,7 @@ const __sv_main = (() => {
     }
     entry.wireRefs = null;
     entry.wireRef = null;
+    entry.sig = null;
     entry.sent = false;
   }
 
@@ -330,6 +336,11 @@ const __sv_main = (() => {
     if (n.c && n.c.length > 0) return true;
     const p = n.p;
     return !!(p && (p.rows || p.cells));
+  }
+
+  function hasCacheableNode(nodes) {
+    for (let i = 0; i < nodes.length; i++) if (isCacheableNode(nodes[i])) return true;
+    return false;
   }
 
   function renderComponent(type, props, element, path, out) {
@@ -350,6 +361,9 @@ const __sv_main = (() => {
         out: null,
         wireRefs: null,
         refIds: null,
+        sig: null,
+        misses: 0,
+        wait: 0,
         el: null,
         props: null,
         contexts: null,
@@ -373,7 +387,6 @@ const __sv_main = (() => {
       for (let i = 0; i < src.length; i++) out.push(src[i]);
       return;
     }
-    releaseRefs(inst);
     const saved = current;
     const savedIndex = hookIndex;
     const savedCollector = activeCollector;
@@ -388,9 +401,9 @@ const __sv_main = (() => {
     activeHostPrev = inst.hosts;
     activeHostNext = null;
     hostDepth = 0;
-    current = { path: ipath, inst, keys: {} };
+    current = { path: ipath, inst, keys: null };
     hookIndex = 0;
-    inst.contexts = [];
+    inst.contexts = null;
     let result;
     try {
       result = fn(props);
@@ -418,12 +431,33 @@ const __sv_main = (() => {
       activeHostNext = savedHostNext;
       hostDepth = savedDepth;
     }
-    inst.out = mine;
     inst.el = element;
     inst.props = props;
     // Tag non-root component outputs as cacheable wire refs so a parent re-rendering never
     // re-serializes a memoized child subtree.
-    if (useTreeRefs && path !== "" && mine.length > 0) {
+    if (useTreeRefs && path !== "" && hasCacheableNode(mine)) {
+      // The nodes as the host receives them, before this render's own ids go on them. A render that
+      // made the same nodes as the one the host holds refers to those again: nothing of it is sent,
+      // and the host (and the surfaces drawing it) keep the very same subtree. A component whose
+      // output keeps changing is compared less and less often, so it costs next to nothing.
+      let sig = null;
+      if (inst.wait > 0) inst.wait--;
+      else {
+        sig = JSON.stringify(mine);
+        if (inst.sig !== null && inst.sent && inst.wireRefs !== null) {
+          if (sig === inst.sig) {
+            inst.misses = 0;
+            const kept = inst.wireRefs;
+            for (let i = 0; i < kept.length; i++) out.push(kept[i]);
+            return;
+          }
+          inst.misses++;
+          if (inst.misses >= 3) inst.wait = Math.min(32, 1 << inst.misses) - 2;
+        }
+      }
+      releaseRefs(inst);
+      inst.out = mine;
+      inst.sig = sig;
       let refIds = null;
       let wireRefs = null;
       for (let i = 0; i < mine.length; i++) {
@@ -448,6 +482,9 @@ const __sv_main = (() => {
         inst.wireRefs = wireRefs;
         pendingSent.push(inst);
       }
+    } else {
+      releaseRefs(inst);
+      inst.out = mine;
     }
     for (let i = 0; i < mine.length; i++) out.push(mine[i]);
   }
@@ -466,8 +503,10 @@ const __sv_main = (() => {
     const props = element.props;
     const depth = hostDepth++;
     // Only cache host elements inside the top 2 levels of a component (e.g. `useMemo(() => <Scroll>...</Scroll>, [])`
-    // placed directly inside a parent); deep rows inside a List/Column never pay cache-map overhead.
-    const cacheableHost = depth < 3 && type !== "Canvas" && (props.children !== undefined || type === "List" || type === "Table");
+    // placed directly inside a parent); deep rows inside a List/Column never pay cache-map overhead. An element made
+    // during this render can't be the one a cache entry holds, nor come back unless something keeps it: it's cached
+    // once a later render meets it again.
+    const cacheableHost = depth < 3 && element.$$e !== renderEpoch && type !== "Canvas" && (props.children !== undefined || type === "List" || type === "Table");
     const hkey = cacheableHost ? path + "#" + depth : "";
     if (cacheableHost && activeHostPrev) {
       const cached = activeHostPrev.get(hkey);
@@ -1030,6 +1069,7 @@ const __sv_main = (() => {
   function flush() {
     scheduled = false;
     if (!root) return;
+    renderEpoch++;
     seen = new Set();
     seenProviders = new Set();
     usedHandlerIds = new Map();
@@ -1134,7 +1174,8 @@ const __sv_main = (() => {
     // initial value changed starts fresh. Repeats (a custom hook called twice) count up.
     const base = (kind === "state" || kind === "reducer") && pendingKey !== null ? kind + ":" + pendingKey : kind;
     pendingKey = null;
-    const seenCount = (current.keys[base] = (current.keys[base] || 0) + 1);
+    const keys = current.keys || (current.keys = {});
+    const seenCount = (keys[base] = (keys[base] || 0) + 1);
     const key = base + "~" + seenCount;
     let slot = inst.hooks[index];
     if (!slot || slot.k !== kind || slot.key !== key) {
@@ -1218,7 +1259,7 @@ const __sv_main = (() => {
 
   function useContext(context) {
     const value = readContext(context);
-    if (current) current.inst.contexts.push({ context, value });
+    if (current) (current.inst.contexts || (current.inst.contexts = [])).push({ context, value });
     return value;
   }
 

@@ -1412,6 +1412,36 @@ function themeColor(kind, color) {
     return false;
   };
 
+  /**
+   * Whether `kitSpellings` could change anything in these props: most elements have no web spellings, and this
+   * says so without copying or calling anything. It may say yes when nothing changes, never no when something does.
+   */
+  function mayRespell(name, props) {
+    if (typeof props.gap === "string" || typeof props.radius === "string") return true;
+    const pad = props.padding;
+    if (typeof pad === "string" || (Array.isArray(pad) && hasString(pad))) return true;
+    switch (name) {
+      case "Text": {
+        const align = props.align;
+        return props.tone !== undefined || typeof props.size === "string" || typeof props.weight === "string" || (align !== undefined && (typeof align !== "string" || align === "left" || align === "right"));
+      }
+      case "Icon":
+      case "Spacer":
+        return typeof props.size === "string";
+      case "Button":
+        return props.label !== undefined;
+      case "Table":
+        return Array.isArray(props.columns);
+      case "Disclosure":
+        return props.label !== undefined;
+      case "Tabs":
+        return props.items !== undefined;
+      case "Chart":
+        return props.xKey !== undefined || props.yKey !== undefined || props.series !== undefined;
+    }
+    return false;
+  }
+
   /** A kit element's props with the web's spellings as the kit's own, or the same props when it has none. */
   function kitSpellings(name, props) {
     let out = null;
@@ -1469,11 +1499,13 @@ function themeColor(kind, color) {
 
   /** The kit element with its web spellings as the kit's own (cached per element, so memoized trees stay cached). */
   function kitElement(node) {
-    const props = node.props ? kitSpellings(node.type.$$host, node.props) : node.props;
-    if (props === node.props) return node;
+    const given = node.props;
+    if (!given || !mayRespell(node.type.$$host, given)) return node;
+    const props = kitSpellings(node.type.$$host, given);
+    if (props === given) return node;
     const hit = node.$$spelled;
     if (hit !== undefined) return hit;
-    return remember(node, "$$spelled", { $$v: 1, type: node.type, props, key: node.key });
+    return remember(node, "$$spelled", { $$v: 1, type: node.type, props, key: node.key, $$e: node.$$e });
   }
 
   /** The kit element an element written the web's way stands for (cached per element, so memoized trees stay cached). */

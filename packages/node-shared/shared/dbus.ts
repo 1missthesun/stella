@@ -1,6 +1,7 @@
-// A small D-Bus connection for the test harness (scripts/harness-desktop.ts): EXTERNAL auth over a
-// unix socket, the wire format for every type a desktop service here sends or takes, method calls,
-// replies, errors and signals. No dependencies, so the harness needs nothing installed.
+// A small D-Bus connection: EXTERNAL auth over a unix socket, the wire format for every type a
+// desktop service here sends or takes, method calls, replies, errors and signals. No dependencies,
+// so nothing has to be installed: the Secret Service helper (os-crypt-secret-service.ts) and the
+// Rune test harness's desktop (desktop-rune/scripts/harness-desktop.ts) use it.
 //
 // Values by signature: s o g → string; y n q i u h → number; x t → bigint (a number is accepted);
 // d → number; b → boolean; ay → Uint8Array; a{…} → a plain object for string keys, else a Map
@@ -197,12 +198,13 @@ export class Bus {
   private signalHandlers: ((m: Message) => void)[] = [];
   uniqueName = "";
 
-  /** `unix:path=…` (the first address of a list). */
+  /** `unix:path=…` or `unix:abstract=…` (the first of a list). */
   static async connect(address: string): Promise<Bus> {
-    const socketPath = /unix:path=([^,;]+)/.exec(address)?.[1];
-    if (!socketPath) throw new Error(`only unix:path= addresses: ${address}`);
+    const unix = /unix:(path|abstract)=([^,;]+)/.exec(address);
+    if (!unix) throw new Error(`only unix:path= and unix:abstract= addresses: ${address}`);
+    const socketPath = decodeURIComponent(unix[2]!);
     const bus = new Bus();
-    await bus.open(decodeURIComponent(socketPath));
+    await bus.open(unix[1] === "abstract" ? `\0${socketPath}` : socketPath);
     bus.uniqueName = (await bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello"))[0] as string;
     return bus;
   }
@@ -303,3 +305,11 @@ export class Bus {
 
   close() { this.socket.destroy(); }
 }
+
+/** The session bus's address: DBUS_SESSION_BUS_ADDRESS, else the systemd user bus. */
+export const sessionBusAddress = (env: NodeJS.ProcessEnv = process.env): string | null => {
+  const address = env.DBUS_SESSION_BUS_ADDRESS?.trim();
+  if (address) return address;
+  const runtimeDir = env.XDG_RUNTIME_DIR?.trim();
+  return runtimeDir ? `unix:path=${runtimeDir}/bus` : null;
+};

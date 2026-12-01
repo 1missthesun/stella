@@ -218,7 +218,7 @@ const errorText = (err: unknown, fallback: string): string => (err instanceof Er
 
 type Placement = FileViewerMode | "window";
 
-function ViewerHeader({ item, placement, narrow, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
+function ViewerHeader({ item, placement, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
   const t = useT();
   const tk = useTokens();
   const l = stageLook(tk);

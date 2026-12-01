@@ -3,6 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { Cron } from 'croner'
+import { instantOfWallClock, nextCronRunAfter, wallClockOf } from '@stella/contracts/cron-next'
+import { deviceTimeZone } from '@stella/contracts/schedule-zone'
 import { z } from 'zod'
 import {
   Cause,
@@ -417,30 +419,43 @@ const normalizeThreadId = (value: unknown): string | undefined => {
   return threadId
 }
 
-const computeNextRunAtMs = (schedule: LocalCronSchedule, nowMs: number) => {
+/** The zone a cron without its own `tz` follows: this computer's, as it is now. */
+const floatingZone = (schedule: LocalCronSchedule): string | undefined =>
+  schedule.kind === 'cron' && !schedule.tz?.trim() ? (deviceTimeZone() ?? undefined) : undefined
+
+/** A one-time job keeps its time; a repeating one gets its first run strictly after `afterMs`. */
+const computeNextRunAtMs = (
+  schedule: LocalCronSchedule,
+  afterMs: number,
+  zone: string | undefined = floatingZone(schedule),
+) => {
   if (schedule.kind === 'at') {
-    return schedule.atMs > nowMs ? schedule.atMs : nowMs
+    return schedule.atMs > afterMs ? schedule.atMs : afterMs
   }
   if (schedule.kind === 'every') {
     const everyMs = Math.max(1, Math.floor(schedule.everyMs))
-    const anchor = Math.max(0, Math.floor(schedule.anchorMs ?? nowMs))
-    if (nowMs < anchor) {
+    const anchor = Math.max(0, Math.floor(schedule.anchorMs ?? afterMs))
+    if (afterMs < anchor) {
       return anchor
     }
-    const elapsed = nowMs - anchor
-    const steps = Math.max(1, Math.floor((elapsed + everyMs - 1) / everyMs))
-    return anchor + steps * everyMs
+    return anchor + (Math.floor((afterMs - anchor) / everyMs) + 1) * everyMs
   }
 
-  const cron = new Cron(schedule.expr, {
-    timezone: schedule.tz?.trim() || undefined,
-    catch: false,
-  })
-  const next = cron.nextRun(new Date(nowMs))
-  if (!next) {
+  const timezone = schedule.tz?.trim() || zone
+  const cron = new Cron(schedule.expr, { timezone, catch: false })
+  const next = nextCronRunAfter(cron, afterMs, timezone)
+  if (next === null) {
     throw new Error('Unable to compute next run for cron expression.')
   }
-  return next.getTime()
+  return next
+}
+
+/** Sets a job's next run, and for a cron that follows this computer's zone, the zone that run was worked out in. */
+const planNextRun = (job: LocalCronJobRecord, afterMs: number) => {
+  const zone = floatingZone(job.schedule)
+  job.nextRunAtMs = computeNextRunAtMs(job.schedule, afterMs, zone)
+  if (zone) job.zone = zone
+  else delete job.zone
 }
 
 const resolveHeartbeatPrompt = (params: {
@@ -861,7 +876,6 @@ export class LocalSchedulerService {
     const schedule = assertValidSchedule(input.schedule)
     const payload = assertValidPayload(input.payload, this.scriptsDir)
     const enabled = input.enabled !== false
-    const nextRunAtMs = computeNextRunAtMs(schedule, now)
 
     const job: LocalCronJobRecord = {
       id: `cron:${crypto.randomUUID()}`,
@@ -877,10 +891,11 @@ export class LocalSchedulerService {
       ...(typeof input.deleteAfterRun === 'boolean'
         ? { deleteAfterRun: input.deleteAfterRun }
         : {}),
-      nextRunAtMs,
+      nextRunAtMs: now,
       createdAt: now,
       updatedAt: now,
     }
+    planNextRun(job, now)
     this.state.cronJobs.push(job)
     this.afterMutation()
     return cloneCronJob(job)
@@ -904,6 +919,9 @@ export class LocalSchedulerService {
     const now = Date.now()
     const priorScriptPath = payloadScriptPath(job.payload)
     const inFlight = job.runningAtMs !== undefined
+    const timelineChanged = JSON.stringify(nextSchedule) !== JSON.stringify(job.schedule)
+    const resumed = patch.enabled === true && !job.enabled
+    const payloadChanged = patch.payload !== undefined && JSON.stringify(nextPayload) !== JSON.stringify(job.payload)
     // A check attempt left from before is settled while it still matches the job's script.
     if (!inFlight) this.settleWatchCheckQuietly(job)
     job.name = patch.name !== undefined ? ensureName(patch.name) : job.name
@@ -929,18 +947,19 @@ export class LocalSchedulerService {
     if (nextPayload.kind !== 'watch') {
       job.pendingEscalation = undefined
     }
-    // A new schedule or payload starts the job's timeline over, so a firing it still owed is dropped; a watch's
-    // recorded finding is kept and still delivered. A firing running right now finishes as it is.
-    if (
-      !inFlight &&
-      job.occurrence &&
-      !job.pendingEscalation &&
-      (patch.schedule !== undefined || patch.payload !== undefined)
-    ) {
-      job.occurrence = undefined
+    // A new schedule or payload drops a firing the job still owed; a watch's recorded finding is kept and still
+    // delivered. A firing running right now finishes as it is. Only a new schedule or a resume moves the next run.
+    const dropped =
+      !inFlight && job.occurrence && !job.pendingEscalation && (timelineChanged || payloadChanged)
+        ? job.occurrence
+        : undefined
+    if (dropped) job.occurrence = undefined
+    if (timelineChanged || resumed) {
+      job.runningAtMs = undefined
+      planNextRun(job, now)
+    } else if (dropped) {
+      planNextRun(job, Math.max(now, dropped.dueAtMs))
     }
-    job.runningAtMs = undefined
-    job.nextRunAtMs = computeNextRunAtMs(nextSchedule, now)
     job.updatedAt = now
 
     if (
@@ -1526,6 +1545,32 @@ export class LocalSchedulerService {
     return this.heartbeatRetries.get(config.id)?.retryAtMs ?? config.nextRunAtMs
   }
 
+  /**
+   * A cron that follows this computer's zone keeps the civil time it was planned for (09:00 on its day) when the
+   * computer's zone changes: an unclaimed run still ahead moves to that time in the new zone, and one whose time
+   * has already passed there runs once now. Pinned zones, other kinds and claimed runs keep their instant.
+   */
+  private followZoneChange(now: number) {
+    const zone = deviceTimeZone()
+    if (!zone) return
+    let moved = false
+    for (const job of this.state.cronJobs) {
+      if (job.schedule.kind !== 'cron' || job.schedule.tz?.trim() || job.zone === zone) continue
+      const plannedIn = job.zone
+      job.zone = zone
+      moved = true
+      if (!plannedIn || !job.enabled || job.runningAtMs !== undefined || job.occurrence || job.nextRunAtMs <= now) {
+        continue
+      }
+      const slot = instantOfWallClock(wallClockOf(job.nextRunAtMs, plannedIn), zone)
+      job.nextRunAtMs = computeNextRunAtMs(job.schedule, slot - 1, zone)
+      job.updatedAt = now
+    }
+    if (!moved) return
+    this.persistState()
+    this.emitChange()
+  }
+
   private rescheduleAfterClockChange(now: number) {
     for (const job of this.state.cronJobs) {
       const retryAtMs = job.occurrence?.retryAtMs
@@ -1541,7 +1586,7 @@ export class LocalSchedulerService {
     const jobs = this.state.cronJobs.filter(planned)
     const heartbeats = this.state.heartbeats.filter(planned)
     for (const job of jobs) {
-      job.nextRunAtMs = computeNextRunAtMs(job.schedule, now)
+      planNextRun(job, now)
       job.updatedAt = now
     }
     for (const config of heartbeats) {
@@ -1615,6 +1660,7 @@ export class LocalSchedulerService {
         }
         const now = Date.now()
         this.rescheduleAfterClockChange(now)
+        this.followZoneChange(now)
         const dueItem = this.getNextDueItem(now)
         if (!dueItem) {
           return Effect.void
@@ -1722,7 +1768,8 @@ export class LocalSchedulerService {
     finishedAt: number,
     failed: boolean,
   ): boolean {
-    // The firing reached its outcome: the next one gets a key of its own.
+    // The firing reached its outcome: the next one gets a key of its own, and comes after it.
+    const dueAtMs = active.occurrence?.dueAtMs ?? 0
     active.occurrence = undefined
     if (active.schedule.kind === 'at') {
       if (failed) {
@@ -1745,7 +1792,7 @@ export class LocalSchedulerService {
       active.enabled = false
       return true
     }
-    active.nextRunAtMs = computeNextRunAtMs(active.schedule, finishedAt)
+    planNextRun(active, Math.max(finishedAt, dueAtMs))
     return true
   }
 

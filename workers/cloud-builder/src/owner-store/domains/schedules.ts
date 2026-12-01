@@ -50,6 +50,7 @@ import {
   type ScheduledThreadFire,
 } from "@stella/contracts/schedule-thread";
 import { runWatchCheck } from "../watch-runner.js";
+import { nextCronRunAfter } from "@stella/contracts/cron-next";
 import { log } from "../../build-session/shared/keys.js";
 import {
   isUsableTimeZone,
@@ -241,6 +242,14 @@ export const SCHEDULES_CLOUD_RUNS_MIGRATION = {
   ],
 };
 
+export const SCHEDULES_REVISION_MIGRATION = {
+  id: "schedules.13-revision",
+  statements: [
+    `ALTER TABLE schedules ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE schedules ADD COLUMN fire_revision INTEGER`,
+  ],
+};
+
 type Row = {
   schedule_id: string;
   kind: string;
@@ -273,6 +282,8 @@ type Row = {
   active_fire_id: string | null;
   run_state: string;
   fire_started_at: number | null;
+  revision: number;
+  fire_revision: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -309,6 +320,7 @@ const transitionRun = (
       | "failure_count"
       | "waiting_since"
       | "failure_told_at"
+      | "fire_revision"
     >
   > = {},
 ): boolean => {
@@ -551,7 +563,7 @@ const reportZone = (
     phoneReportedAt,
     ctx.now,
   );
-  retimeFollowing(ctx, zone);
+  if (zone !== current.zone) retimeFollowing(ctx, zone);
   return readZone(ctx.db);
 };
 
@@ -590,18 +602,21 @@ const buildCron = (schedule: { expr: string; tz?: string }, zone?: string): Cron
   }
 };
 
-export const computeNextRunAt = (schedule: LocalCronSchedule, nowMs: number, zone?: string): number => {
-  if (schedule.kind === "at") return Math.max(schedule.atMs, nowMs);
+/** A one-time run keeps its time; a repeating one gets its first run strictly after `afterMs`. */
+export const computeNextRunAt = (schedule: LocalCronSchedule, afterMs: number, zone?: string): number => {
+  if (schedule.kind === "at") return Math.max(schedule.atMs, afterMs);
   if (schedule.kind === "every") {
     const everyMs = Math.max(1, Math.floor(schedule.everyMs));
-    const anchor = Math.max(0, Math.floor(schedule.anchorMs ?? nowMs));
-    if (nowMs < anchor) return anchor;
-    return anchor + Math.max(1, Math.ceil((nowMs - anchor) / everyMs)) * everyMs;
+    const anchor = Math.max(0, Math.floor(schedule.anchorMs ?? afterMs));
+    if (afterMs < anchor) return anchor;
+    return anchor + (Math.floor((afterMs - anchor) / everyMs) + 1) * everyMs;
   }
-  const next = buildCron(schedule, zone).nextRun(new Date(nowMs));
-  if (!next) return bad(`"${schedule.expr}" has no future run times. Pick a different schedule.`);
-  return next.getTime();
+  const next = nextCronRunAfter(buildCron(schedule, zone), afterMs, schedule.tz?.trim() || zone || undefined);
+  if (next === null) return bad(`"${schedule.expr}" has no future run times. Pick a different schedule.`);
+  return next;
 };
+
+const settledAt = (ctx: OwnerContext): number => Math.max(ctx.now, Date.now());
 
 const intervalMs = (schedule: LocalCronSchedule, nowMs: number): number | null => {
   if (schedule.kind === "at") return null;
@@ -839,6 +854,8 @@ const createSchedule = async (
         active_fire_id: null,
         run_state: "armed",
         fire_started_at: null,
+        revision: 0,
+        fire_revision: null,
         created_at: ctx.now,
         updated_at: ctx.now,
       };
@@ -961,8 +978,11 @@ const updateSchedule = async (
           : {}),
         updated_at: ctx.now,
       };
+      if (next.schedule_json !== row.schedule_json || next.next_run_at !== row.next_run_at || next.status !== row.status) {
+        next.revision = row.revision + 1;
+      }
       ctx.db.run(
-        `UPDATE schedules SET prompt = ?, schedule_json = ?, next_run_at = ?, status = ?,
+        `UPDATE schedules SET prompt = ?, schedule_json = ?, next_run_at = ?, status = ?, revision = ?,
                 description = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
                 last_check_at = ?, last_finding = ?, failing_since = ?, repair_sent_at = ?, last_error = ?,
                 last_error_at = ?, waiting_since = ?, updated_at = ? WHERE schedule_id = ?`,
@@ -970,6 +990,7 @@ const updateSchedule = async (
         next.schedule_json,
         next.next_run_at,
         next.status,
+        next.revision,
         next.description,
         next.route,
         next.target_thread_id,
@@ -1240,7 +1261,13 @@ const reminderPushMessages = (ctx: OwnerContext, fire: FireRow) => {
   };
 };
 
+const fireClosed = (ctx: OwnerContext, fireId: string): boolean => {
+  const current = readFire(ctx.db, fireId);
+  return !current || toFireState(current.state) !== "open";
+};
+
 const deliverReminder = async (ctx: OwnerContext, ownerGeneration: string, fire: FireRow): Promise<boolean> => {
+  if (fireClosed(ctx, fire.fire_id)) return true;
   let delivered = true;
   if (fire.pushed_at === null) {
     const { tokens, messages } = reminderPushMessages(ctx, fire);
@@ -1251,7 +1278,7 @@ const deliverReminder = async (ctx: OwnerContext, ownerGeneration: string, fire:
     }
   }
   const conversationId = fire.conversation_id;
-  if (conversationId && !conversationId.startsWith("local_")) {
+  if (conversationId && !conversationId.startsWith("local_") && !fireClosed(ctx, fire.fire_id)) {
     const card: ReminderCard = {
       type: REMINDER_CARD_TYPE,
       fireId: fire.fire_id,
@@ -1353,6 +1380,23 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   if (!row) return;
   const run = runStateOf(row);
   if (run.kind !== "firing" || run.fireId !== fireId) return;
+  const armed = (retryFireId: string | null): RunState => ({ kind: "armed", retryFireId });
+  if (row.fire_revision !== null && row.fire_revision !== row.revision) {
+    // The user gave it a new time or state while this run was out: the run settles, and the edit stands.
+    const moved = transitionRun(
+      ctx,
+      scheduleId,
+      run,
+      armed(null),
+      outcome.error
+        ? { last_error: outcome.error.slice(0, MAX_ERROR_CHARS), last_error_at: ctx.now }
+        : { last_error: null, last_error_at: null, failure_count: 0 },
+    );
+    if (moved && outcome.error && !outcome.quiet) {
+      tellRunFailed(ctx, scheduleId, { fireId, error: outcome.error, attempts: row.failure_count + 1, after: "continues" });
+    }
+    return;
+  }
   let upcoming = row.next_run_at;
   let last = Boolean(outcome.last);
   let error = outcome.error;
@@ -1360,12 +1404,11 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   try {
     const schedule = parseStored(row.schedule_json);
     last ||= schedule.kind === "at";
-    if (!last) upcoming = computeNextRunAt(schedule, ctx.now + 1_000, ownerZone(ctx.db));
+    if (!last) upcoming = computeNextRunAt(schedule, Math.max(settledAt(ctx), row.next_run_at), ownerZone(ctx.db));
   } catch (parseError) {
     error ??= parseError instanceof Error ? parseError.message : String(parseError);
     pause = true;
   }
-  const armed = (retryFireId: string | null): RunState => ({ kind: "armed", retryFireId });
   if (!error) {
     transitionRun(ctx, scheduleId, run, armed(null), {
       status: last ? "done" : row.status,
@@ -1886,7 +1929,7 @@ const claimRun = (
   const retrying = payloadFireId !== undefined && payloadFireId === run.retryFireId;
   const fireId = retrying ? payloadFireId : crypto.randomUUID();
   const firing: RunState = { kind: "firing", fireId, startedAt: ctx.now };
-  if (!transitionRun(ctx, row.schedule_id, run, firing, { last_run_at: ctx.now })) return null;
+  if (!transitionRun(ctx, row.schedule_id, run, firing, { last_run_at: ctx.now, fire_revision: row.revision })) return null;
   return { fireId, retrying };
 };
 
@@ -2029,7 +2072,7 @@ const waitForComputer = async (
   try {
     const schedule = parseStored(current.schedule_json);
     if (schedule.kind !== "at") {
-      nextRunAt = Math.min(nextRunAt, computeNextRunAt(schedule, ctx.now + 1_000, ownerZone(ctx.db)));
+      nextRunAt = Math.min(nextRunAt, computeNextRunAt(schedule, Math.max(settledAt(ctx), dueAt), ownerZone(ctx.db)));
     }
   } catch {
   }
@@ -2477,6 +2520,7 @@ export const schedulesDomain = {
     SCHEDULES_TARGET_THREAD_MIGRATION,
     SCHEDULES_RUNS_MIGRATION,
     SCHEDULES_CLOUD_RUNS_MIGRATION,
+    SCHEDULES_REVISION_MIGRATION,
   ],
   views: {
     "schedules.list": {

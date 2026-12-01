@@ -79,7 +79,8 @@ const PLATFORM_DDL = [
      kind TEXT NOT NULL,
      run_at INTEGER NOT NULL,
      payload TEXT NOT NULL,
-     attempts INTEGER NOT NULL DEFAULT 0
+     attempts INTEGER NOT NULL DEFAULT 0,
+     stamp TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS owner_jobs_run_at ON owner_jobs (run_at)`,
   `CREATE TABLE IF NOT EXISTS owner_live_subs (
@@ -160,6 +161,7 @@ type JobRow = {
   run_at: number;
   payload: string;
   attempts: number;
+  stamp: string | null;
 };
 
 export type OwnerStoreLog = (
@@ -261,6 +263,10 @@ export class OwnerStore {
       .toArray();
     if (!ledgerColumns.some((column) => column.name === "contracts")) {
       this.sql.exec("ALTER TABLE _owner_migrations ADD COLUMN contracts INTEGER NOT NULL DEFAULT 0");
+    }
+    const jobColumns = this.sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('owner_jobs')").toArray();
+    if (!jobColumns.some((column) => column.name === "stamp")) {
+      this.sql.exec("ALTER TABLE owner_jobs ADD COLUMN stamp TEXT");
     }
     const ledger = this.sql
       .exec<{ id: string; contracts: number }>("SELECT id, contracts FROM _owner_migrations")
@@ -428,15 +434,16 @@ export class OwnerStore {
         }
         const id = options?.id ?? crypto.randomUUID();
         this.sql.exec(
-          `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts)
-             VALUES (?, ?, ?, ?, 0)
+          `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts, stamp)
+             VALUES (?, ?, ?, ?, 0, ?)
            ON CONFLICT (id) DO UPDATE SET
              kind = excluded.kind, run_at = excluded.run_at,
-             payload = excluded.payload, attempts = 0`,
+             payload = excluded.payload, attempts = 0, stamp = excluded.stamp`,
           id,
           kind,
           Math.max(0, Math.floor(runAt)),
           encodeJson(payload),
+          crypto.randomUUID(),
         );
         this.deadlinesDirty = true;
         return id;
@@ -1148,26 +1155,28 @@ export class OwnerStore {
     try {
       await def.run(this.context(null, now), JSON.parse(job.payload));
       this.sql.exec(
-        "DELETE FROM owner_jobs WHERE id = ? AND run_at = ? AND attempts = ?",
+        "DELETE FROM owner_jobs WHERE id = ? AND run_at = ? AND attempts = ? AND stamp IS ?",
         job.id,
         job.run_at,
         job.attempts,
+        job.stamp,
       );
     } catch (error) {
       const attempts = job.attempts + 1;
       const message = error instanceof Error ? error.message : String(error);
       if (attempts >= (def.maxAttempts ?? JOB_DEFAULT_MAX_ATTEMPTS)) {
         this.log("error", "owner_job_dropped", { id: job.id, kind: job.kind, attempts, message });
-        this.sql.exec("DELETE FROM owner_jobs WHERE id = ?", job.id);
+        this.sql.exec("DELETE FROM owner_jobs WHERE id = ? AND run_at = ? AND stamp IS ?", job.id, job.run_at, job.stamp);
       } else {
         const backoff = Math.min(JOB_MAX_BACKOFF_MS, JOB_RETRY_BASE_MS * 2 ** (attempts - 1));
         this.log("error", "owner_job_failed", { id: job.id, kind: job.kind, attempts, message });
         this.sql.exec(
-          "UPDATE owner_jobs SET attempts = ?, run_at = ? WHERE id = ? AND run_at = ?",
+          "UPDATE owner_jobs SET attempts = ?, run_at = ? WHERE id = ? AND run_at = ? AND stamp IS ?",
           attempts,
           now + backoff,
           job.id,
           job.run_at,
+          job.stamp,
         );
       }
     }

@@ -1,4 +1,3 @@
-import { savedAgeMs } from "@stella/contracts/server-clock";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -12,6 +11,7 @@ import {
   updateLocalPreferences,
 } from "@stella/node-shared/preferences/local-preferences.js";
 import { forkCancelableTimeout } from "../effect-runtime.js";
+import { openSqliteConnection } from "../../storage/database.js";
 import {
   abortableComputerDelay,
   getComputerExecutionEnv,
@@ -50,7 +50,6 @@ type LockedUsePayload = {
 };
 
 const defaultLockTimeoutMs = 30_000;
-const staleLockTimeoutMs = 90_000;
 const lockPollIntervalMs = 125;
 
 const lockedUseLeaseDurationMs = 30_000;
@@ -146,57 +145,62 @@ const getLockTimeoutMs = () => {
 
 const sleep = abortableComputerDelay;
 
-const acquireLock = async (key: string, sessionId: string) => {
-  const lockPath = path.join(locksDir(), normalizeTargetKey(key) || "lock");
+const sqliteBusy = (error: unknown): boolean => {
+  const failure = error as { errcode?: unknown; errno?: unknown; code?: unknown; message?: unknown };
+  return (
+    failure?.errcode === 5 ||
+    failure?.errno === 5 ||
+    failure?.code === "SQLITE_BUSY" ||
+    /database is locked/i.test(String(failure?.message ?? ""))
+  );
+};
+
+// The lock is SQLite's exclusive OS lock on a lock file that is never removed: the open connection holds it, closing
+// releases it, and the kernel drops it when the holding process dies, so no process ever judges or evicts another's.
+const tryHoldLock = (lockFile: string): (() => void) | null => {
+  const connection = openSqliteConnection(lockFile);
+  try {
+    connection.exec("PRAGMA busy_timeout = 0");
+    connection.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    connection.close();
+    if (sqliteBusy(error)) return null;
+    throw error;
+  }
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    try {
+      connection.exec("ROLLBACK");
+    } finally {
+      connection.close();
+    }
+  };
+};
+
+const acquireLock = async (key: string) => {
+  fs.mkdirSync(locksDir(), { recursive: true });
+  const lockFile = path.join(
+    locksDir(),
+    `${normalizeTargetKey(key) || "lock"}.lock`,
+  );
   const deadlineAt = performance.now() + getLockTimeoutMs();
 
   while (performance.now() <= deadlineAt) {
-    try {
-      fs.mkdirSync(lockPath);
-      fs.writeFileSync(
-        path.join(lockPath, "owner.json"),
-        JSON.stringify(
-          {
-            pid: process.pid,
-            key,
-            sessionId,
-            acquiredAt: new Date().toISOString(),
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
-      return () => {
-        fs.rmSync(lockPath, { recursive: true, force: true });
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
-      }
-
-      try {
-        const stats = fs.statSync(lockPath);
-        if (savedAgeMs(stats.mtimeMs) > staleLockTimeoutMs) {
-          fs.rmSync(lockPath, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-
-      await sleep(lockPollIntervalMs);
-    }
+    const release = tryHoldLock(lockFile);
+    if (release) return release;
+    await sleep(lockPollIntervalMs);
   }
 
   throw new Error(`Timed out waiting for desktop automation lock: ${key}`);
 };
 
-export const acquireLocks = async (keys: string[], sessionId: string) => {
+export const acquireLocks = async (keys: string[]) => {
   const releases: Array<() => void> = [];
   try {
-    for (const key of keys) {
-      releases.push(await acquireLock(key, sessionId));
+    for (const key of [...keys].sort()) {
+      releases.push(await acquireLock(key));
     }
     return () => {
       while (releases.length > 0) {

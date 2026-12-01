@@ -3,11 +3,9 @@ import { defaultTheme, getThemeById, resolveThemeColors } from "@stella/theme";
 import { ThemeProvider as StellaThemeProvider, useTheme } from "@/context/theme-context";
 import { engine } from "../kit/engine";
 import { loadFonts } from "./fonts";
-import { buildTokens, GLASS_MATERIAL, type MaterialPrefs, type Tokens } from "./tokens";
-import { useMaterialPrefs } from "./accessibility";
+import { buildTokens, type Tokens } from "./tokens";
 
 const TokensContext = createContext<Tokens | null>(null);
-const AppTokensContext = createContext<Tokens | null>(null);
 
 /** Seconds a theme or colour-mode switch springs its colours over. */
 export const THEME_SPRING = 0.3;
@@ -25,14 +23,9 @@ function useSpringOnChange(tokens: Tokens, windowRoot = false) {
 function TokensFromTheme({ children }: { children: ReactNode }) {
   const { theme, colors, resolvedColorMode, flat } = useTheme();
   const dark = resolvedColorMode === "dark";
-  const material = useMaterialPrefs();
-  const tokens = useMemo(() => buildTokens({ themeId: theme.id, colors, dark, flat, material }), [theme.id, colors, dark, flat, material]);
+  const tokens = useMemo(() => buildTokens({ themeId: theme.id, colors, dark, flat }), [theme.id, colors, dark, flat]);
   useSpringOnChange(tokens, true);
-  return (
-    <AppTokensContext.Provider value={tokens}>
-      <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>
-    </AppTokensContext.Provider>
-  );
+  return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
 }
 
 /**
@@ -60,44 +53,24 @@ export function UserTheme({ children }: { children: ReactNode }) {
 function OwnTokens({ children }: { children: ReactNode }) {
   const { theme, colors, resolvedColorMode, flat } = useTheme();
   const dark = resolvedColorMode === "dark";
-  const material = useMaterialPrefs();
-  const tokens = useMemo(() => buildTokens({ themeId: theme.id, colors, dark, flat, material }), [theme.id, colors, dark, flat, material]);
-  return (
-    <AppTokensContext.Provider value={tokens}>
-      <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>
-    </AppTokensContext.Provider>
-  );
+  const tokens = useMemo(() => buildTokens({ themeId: theme.id, colors, dark, flat }), [theme.id, colors, dark, flat]);
+  return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
 }
 
 /** Tokens for a fixed theme and mode, independent of the user's choice (previews, gallery). */
-export function tokensFor(themeId: string, mode: "light" | "dark", customBase = "default", material: MaterialPrefs = GLASS_MATERIAL): Tokens {
+export function tokensFor(themeId: string, mode: "light" | "dark", customBase = "default"): Tokens {
   const requested = getThemeById(themeId) ?? defaultTheme;
   const theme = requested.id === "custom" && !requested.populated ? (getThemeById(customBase) ?? requested) : requested;
   const resolved = resolveThemeColors(theme, mode === "dark", theme.id === "custom" ? customBase : undefined);
   const dark = (resolved.forcedMode ?? mode) === "dark";
-  return buildTokens({ themeId: theme.id, colors: resolved.colors, dark, flat: resolved.flat, material });
+  return buildTokens({ themeId: theme.id, colors: resolved.colors, dark, flat: resolved.flat });
 }
 
 export function ThemeScope({ themeId, mode, customBase, children }: { themeId: string; mode: "light" | "dark"; customBase?: string; children: ReactNode }) {
   loadFonts();
-  const material = useMaterialPrefs();
-  const tokens = useMemo(() => tokensFor(themeId, mode, customBase, material), [themeId, mode, customBase, material]);
+  const tokens = useMemo(() => tokensFor(themeId, mode, customBase), [themeId, mode, customBase]);
   useSpringOnChange(tokens);
   return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
-}
-
-/** Its children in `mode` with the user's own theme. */
-export function ModeScope({ mode, children }: { mode: "light" | "dark"; children: ReactNode }) {
-  const outer = useTokens();
-  const { selectedThemeId } = useTheme();
-  const tokens = useMemo(() => (outer.dark === (mode === "dark") ? outer : tokensFor(selectedThemeId, mode, undefined, outer.material)), [outer, selectedThemeId, mode]);
-  return <TokensContext.Provider value={tokens}>{children}</TokensContext.Provider>;
-}
-
-/** Back to the app's own theme and mode inside a `ModeScope`. */
-export function AppModeScope({ children }: { children: ReactNode }) {
-  const app = useContext(AppTokensContext);
-  return app ? <TokensContext.Provider value={app}>{children}</TokensContext.Provider> : <>{children}</>;
 }
 
 let fallback: Tokens | null = null;

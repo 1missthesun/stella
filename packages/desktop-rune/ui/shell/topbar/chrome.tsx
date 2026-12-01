@@ -1,17 +1,16 @@
 import type { ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
-import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
+import { layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
 import { MenuCloseProvider } from "./menu-close";
 import { DismissLayer } from "../../kit/dismiss-layer";
 import { withStroke, type IconData } from "../../kit";
 
-/** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
+/** Colours of `.shell-topbar-full__right` controls: muted at rest, 5% / 9% foreground fills. */
 export function topbarLook(t: Tokens) {
   return derive(t, "topbar:controls", (t) => ({
-    rest: t.c.textBase,
+    rest: t.c.textMuted,
     strong: t.c.textStrong,
-    hover: mixOklch(t.c.foreground, t.dark ? 8 : 5.5, "transparent"),
-    open: mixOklch(t.c.foreground, t.dark ? 13 : 9.5, "transparent"),
+    hover: mixOklch(t.c.foreground, 5, "transparent"),
+    open: mixOklch(t.c.foreground, 9, "transparent"),
     iconHover: mixOklch(t.c.foreground, 8, "transparent"),
   }));
 }
@@ -22,15 +21,14 @@ type TopbarButtonProps = {
   title?: string;
   active?: boolean;
   icon?: boolean;
-  roomy?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   onHover?: (inside: boolean) => void;
   children: (color: string) => ReactNode;
 };
 
-/** Concentric pill button inside the 32pt (`radius: 16`) top-bar capsules: 26pt tall, 3pt inset, `radius: 13`. */
-export function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
+/** `.shell-topbar-icon-btn` / `.sidebar-footer-button` in the top bar's right group (26pt, 7pt radius). */
+export function TopbarButton({ id, label, title, active = false, icon = true, disabled, onPress, onHover, children }: TopbarButtonProps) {
   const t = useTokens();
   const l = topbarLook(t);
   return (
@@ -44,16 +42,16 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
       disabled={disabled}
       noWindowDrag
       h={26}
-      w={icon ? (roomy ? 34 : 26) : undefined}
-      px={icon ? 0 : 10}
+      w={icon ? 26 : undefined}
+      px={icon ? 0 : 8}
       gap={6}
       align="center"
       justify="center"
-      radius={13}
+      radius={7}
       fill={active ? l.open : undefined}
       hover={active ? l.open : l.hover}
       hoverGroup
-      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
+      focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 7 }}
       motion={{ dur: 0.12 }}
       onPress={disabled ? undefined : onPress}
       onHover={onHover}
@@ -79,25 +77,14 @@ export type PanelProps = {
   modal?: boolean;
   /** Focus the panel itself on open rather than its first control (desktop-ui's `onOpenAutoFocus` focusing the content). */
   focusSelf?: boolean;
-  /** Unified replace-morph (`morphUnified: true`): standalone single button transforms in place into the panel. */
-  replace?: boolean;
   radius?: number;
   children: ReactNode;
 };
 
-/** desktop-ui's `PopoverContent` as Liquid Glass (`menuGlass`), in the app's own mode even when its trigger's capsule took the other; grows out of its anchor and back into it. */
-export function Panel(props: PanelProps) {
-  if (!props.open) return null;
-  return (
-    <AppModeScope>
-      <PanelGlass {...props} />
-    </AppModeScope>
-  );
-}
-
-function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
-  const g = menuGlass(useTokens());
-  const fx = replace ? g.morphReplace : g.morph;
+/** desktop-ui's `PopoverContent` (`--overlay-surface-bg`, border-base, overlay shadow); opens and closes instantly. */
+export function Panel({ id, anchor, open, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, radius: r = radius.lg, children }: PanelProps) {
+  const t = useTokens();
+  if (!open) return null;
   return (
     <MenuCloseProvider value={onClose}>
       <col
@@ -119,16 +106,14 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         h={h}
         maxH={maxH}
         radius={r}
-        border={g.border}
-        fx={fx}
-        fill={g.fill}
-        enter={fx ? undefined : g.enter}
-        shadows={g.shadows}
+        clip={r}
+        border={t.c.borderBase}
+        fill={t.c.overlayTop}
+        gradient={t.gradient.overlay}
+        shadows={t.shadow.overlay}
         pad={1}
       >
-        <col w="full" grow={1} minH={0} shrink clip={r - 1}>
-          <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
-        </col>
+        <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
       </col>
     </MenuCloseProvider>
   );

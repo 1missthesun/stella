@@ -1759,7 +1759,7 @@
       },
       "voiceSection": "Voice",
       "shareDiagnostics": "Share diagnostics",
-      "shareDiagnosticsSub": "Saves crash reports and performance logs from this phone to Diagnostics in your Drive, so problems can be looked into."
+      "shareDiagnosticsSub": "Saves crash and performance reports to your Drive."
     },
     "sidebar": {
       "searchPlaceholder": "Search activity and files",

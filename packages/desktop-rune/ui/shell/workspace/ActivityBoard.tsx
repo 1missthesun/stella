@@ -1,9 +1,11 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  boardTaskFinished,
   currentStepText,
   mergeBoardTaskStatus,
   plainLine,
   presentBoard,
+  settleFinishedSteps,
   stepOutcomeShown,
   type ActivitySnapshot,
   type BoardTaskStatus,
@@ -18,7 +20,8 @@ import { openConversationFocus } from "@/features/chat/services/conversation-foc
 import { Icon, Icons, type IconData } from "../../kit";
 import { mixOklch, useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
-import { STATUS_GLYPHS } from "./status-glyphs";
+import { boardItemLeaving, settleLeaving, useBoardDismissals } from "./board-dismissals";
+import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
 const NOW_TICK_MS = 60_000;
@@ -59,23 +62,32 @@ export type ActivityBoardModel = {
 export function useActivityBoard(conversationId: string | null | undefined, tasks: readonly TaskItem[]): ActivityBoardModel {
   const view = useBackendView("activity.get", conversationId ? { conversationId } : "skip", { keepPreviousValue: true });
   const snapshot = view.value ?? EMPTY_SNAPSHOT;
+  const dismissals = useBoardDismissals();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS);
     return () => window.clearInterval(id);
   }, []);
+  // Once the board itself no longer holds a cleared item, it needs no hiding here.
+  useEffect(() => {
+    if (conversationId && view.status === "ready") settleLeaving(conversationId, snapshot.items);
+  }, [conversationId, snapshot.items, view.status]);
   return useMemo(() => {
     const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
     for (const task of tasks) known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
-    const board = presentBoard(snapshot.items, known, Math.max(now, Date.now()), snapshot.steps);
+    const items = conversationId ? snapshot.items.filter((item) => !boardItemLeaving(conversationId, item)) : snapshot.items;
+    const board = presentBoard(items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
-    for (const [id, entry] of Object.entries(snapshot.steps)) if (entry.steps.length > 0) steps[id] = entry.steps;
+    // A finished task's checklist never spins on a step it left marked running.
+    for (const [id, entry] of Object.entries(snapshot.steps))
+      if (entry.steps.length > 0) steps[id] = boardTaskFinished(known[id]) ? settleFinishedSteps(entry.steps) : entry.steps;
     const linkedTaskIds = new Set<string>();
     const shown = [...board.needsYou, ...board.working, ...board.done];
     for (const item of shown) for (const id of item.tasks ?? []) linkedTaskIds.add(id);
     const itemCount = shown.length + board.parked.length + board.parkedOlder.length;
     return { board, steps, linkedTaskIds, itemCount };
-  }, [snapshot, tasks, now]);
+    // `dismissals` changes when an item starts leaving the board.
+  }, [snapshot, tasks, now, conversationId, dismissals]);
 }
 
 /** The loaded message the item came up in, for opening it in focus. */
@@ -96,15 +108,23 @@ export const focusTargetFor = (
   return message ? { kind: "message", id: message._id } : undefined;
 };
 
-export function BoardSectionHead({ label, first }: { label: string; first?: boolean }) {
+export function BoardSectionHead({ label, first, action }: { label: string; first?: boolean; action?: { label: string; onPress: () => void } }) {
   const t = useTokens();
+  const l = stripLook(t);
   const s = useActivityScale();
   const text = useActivityText();
   return (
-    <row minH={Math.round(s.label * 1.45)} mt={first ? 0 : s.sectionMt} mb={s.sectionMb} pl={2} align="center">
-      <text {...text.label} color={mixOklch(t.c.foreground, 44, "transparent")} nowrap truncate>
+    <row minH={Math.round(s.label * 1.45)} mt={first ? 0 : s.sectionMt} mb={s.sectionMb} pl={2} align="center" gap={8}>
+      <text {...text.label} color={mixOklch(t.c.foreground, 44, "transparent")} grow={1} minW={0} nowrap truncate>
         {label}
       </text>
+      {action ? (
+        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
+          <text {...text.label} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+            {action.label}
+          </text>
+        </box>
+      ) : null}
     </row>
   );
 }
@@ -182,10 +202,14 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
 const inChecklists = (line: string, lists: readonly { steps: readonly TaskStep[] }[]): boolean =>
   lists.some((list) => list.steps.some((step) => [step.subject, step.activeForm, step.outcome].some((text) => text !== undefined && plainLine(text) === line)));
 
+/** What a row's open control says for where it opens. */
+export const openLabelFor = (target: { kind: "message" } | { kind: "agent" } | undefined): string => (target?.kind === "message" ? "Open message" : "Open task");
+
 /**
  * One topic on the board: its title and one line (the step it's on, its outcome or its open
- * question). Pressing it opens the topic in focus (the overlay over the chat, never a scroll); a
- * topic with a checklist unfolds it from the chevron at its end.
+ * question). A topic with a checklist unfolds it in place when pressed, with Open under the
+ * checklist for its task in focus; one without opens in focus (the overlay over the chat, never a
+ * scroll). Under the pointer a row also shows × to clear it off the board.
  */
 export const BoardItemRow = memo(function BoardItemRow({
   item,
@@ -195,6 +219,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   tasks,
   expanded,
   onToggle,
+  onDismiss,
   dot = false,
   onNavigate,
 }: {
@@ -205,6 +230,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   tasks: readonly TaskItem[];
   expanded: boolean;
   onToggle: (id: string, next: boolean) => void;
+  onDismiss?: (item: PresentedBoardItem) => void;
   dot?: boolean;
   onNavigate?: () => void;
 }) {
@@ -217,7 +243,12 @@ export const BoardItemRow = memo(function BoardItemRow({
   const [focused, setFocused] = useState(false);
   const linked = item.tasks ?? [];
   const working = item.shownState === "working";
-  const checklists = linked.map((id) => ({ id, steps: steps[id] })).filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length));
+  const finished = item.shownState === "done";
+  const checklists = linked
+    .map((id) => ({ id, steps: steps[id] }))
+    .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length))
+    // A topic that's done never spins on a step its task left marked running.
+    .map((entry) => (finished ? { ...entry, steps: settleFinishedSteps(entry.steps) } : entry));
   const expandable = checklists.length > 0;
   const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
   const line = working
@@ -236,8 +267,8 @@ export const BoardItemRow = memo(function BoardItemRow({
       }
     : undefined;
   const toggle = () => onToggle(item.id, !expanded);
-  // With nowhere to open, pressing the row unfolds its checklist like the chevron does.
-  const primary = openFocus ?? (expandable ? toggle : undefined);
+  // A row with a checklist unfolds in place; one without opens where it came from.
+  const primary = expandable ? toggle : openFocus;
   // Lit by the pointer, or by focus only when it's visible (the keyboard's): the menu focuses its first
   // row when it opens, which must not look picked.
   const lit = hovered || focused;
@@ -245,7 +276,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   const active = working || dot;
   const icon: ReactNode = working ? (
     <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={1.4} />
-  ) : item.shownState === "done" ? (
+  ) : finished ? (
     <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={t.c.textWeak} opacity={0.8} />
   ) : dot ? (
     <box w={s.dot} h={s.dot} radius={s.dot / 2} fill={t.c.interactive} />
@@ -253,6 +284,17 @@ export const BoardItemRow = memo(function BoardItemRow({
     <Icon icon={STATUS_GLYPHS.parked} size={s.icon} color={t.c.textWeak} opacity={0.55} />
   );
   const lineH = Math.round(s.title * 1.35);
+  const openLabel = openLabelFor(target);
+  const controls = useRowControls({
+    title: item.title,
+    lit,
+    expandable,
+    expanded,
+    onToggle: toggle,
+    onDismiss: onDismiss ? () => onDismiss(item) : undefined,
+    onFocus: keyboardFocus,
+    top: Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2)),
+  });
   return (
     <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT}>
       <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
@@ -260,14 +302,14 @@ export const BoardItemRow = memo(function BoardItemRow({
           role={primary ? "button" : undefined}
           focusable={Boolean(primary)}
           label={item.title}
-          expanded={expandable && !openFocus ? expanded : undefined}
+          expanded={expandable ? expanded : undefined}
           align="start"
           gap={s.rowGap}
           grow={1}
           minW={0}
           py={s.rowPy}
           pl={s.rowPx}
-          pr={expandable ? s.chevron + 8 : s.rowPx + 2}
+          pr={controls.room}
           radius={s.radius}
           focusRing={{ width: 0, color: "transparent" }}
           onFocus={keyboardFocus}
@@ -287,7 +329,7 @@ export const BoardItemRow = memo(function BoardItemRow({
             </Reveal>
           </col>
         </row>
-        {expandable ? <ExpandChevron label={item.title} open={expanded} shown={lit || expanded} onToggle={toggle} onFocus={keyboardFocus} top={Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2))} /> : null}
+        {controls.node}
       </row>
       {expandable ? (
         <Reveal open={expanded}>
@@ -295,6 +337,7 @@ export const BoardItemRow = memo(function BoardItemRow({
             {checklists.map((entry) => (
               <StepChecklist key={entry.id} steps={entry.steps} />
             ))}
+            {openFocus ? <OpenAction label={openLabel} onPress={openFocus} /> : null}
           </col>
         </Reveal>
       ) : null}
@@ -302,49 +345,121 @@ export const BoardItemRow = memo(function BoardItemRow({
   );
 });
 
-/** The control that unfolds a row's detail: a down chevron that turns up when open. */
-export function ExpandChevron({
+/** The Open line under an unfolded row: where its work and report are, in focus. */
+export function OpenAction({ label, onPress }: { label: string; onPress: () => void }) {
+  const t = useTokens();
+  const l = stripLook(t);
+  const s = useActivityScale();
+  const text = useActivityText();
+  return (
+    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onPress}>
+      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={t.c.textStrong} />
+      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+        {label}
+      </text>
+    </row>
+  );
+}
+
+/** One of a row's square controls at its end. */
+function RowControl({
   label,
-  open,
-  shown,
-  onToggle,
+  icon,
+  iconSize,
+  opacity,
+  expanded,
+  rotate,
+  onPress,
   onFocus,
-  top = 4,
 }: {
   label: string;
-  open: boolean;
-  /** Lit (hovered, focused or open) rather than resting. */
-  shown: boolean;
-  onToggle: () => void;
+  icon: IconData;
+  iconSize: number;
+  opacity: number;
+  expanded?: boolean;
+  rotate?: number;
+  onPress: () => void;
   onFocus?: (focused: boolean, visible: boolean) => void;
-  /** Its distance from the row's top, centring it on the title's line. */
-  top?: number;
 }) {
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
+  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textWeak} hoverColor={t.c.textStrong} />;
   return (
     <box
       role="button"
       focusable
-      label={`${label} — ${open ? "collapse" : "expand"}`}
-      expanded={open}
-      absolute={{ right: 4, top }}
+      label={label}
+      expanded={expanded}
       w={s.chevron}
       h={s.chevron}
+      shrink={false}
       radius={s.radius - 1}
       center
-      opacity={shown ? 0.95 : 0.45}
+      opacity={opacity}
       hoverFill={l.hover}
+      hoverGroup
       motion={{ dur: 0.12 }}
       onFocus={onFocus}
-      onPress={onToggle}
+      onPress={onPress}
     >
-      <box rotate={open ? Math.PI : 0} motion={{ dur: REVEAL_S }}>
-        <Icon icon={Icons.stella.ChevronDown} size={s.chevronIcon} strokeWidth={1.5} color={t.c.textWeak} />
-      </box>
+      {rotate === undefined ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
     </box>
   );
+}
+
+/**
+ * A row's controls at its end, centred on its title's line, each in a slot of its own that the row
+ * always keeps: × (to clear it off the board) fades in under the pointer (always shown on a touch
+ * screen) and the unfold chevron always shows. Nothing moves on hover: `room` is the padding the
+ * row keeps for the slots, so its title truncates at the same place either way, and the slots sit
+ * inside the row's highlight.
+ */
+export function useRowControls({
+  title,
+  lit,
+  expandable,
+  expanded,
+  onToggle,
+  onDismiss,
+  onFocus,
+  top,
+}: {
+  title: string;
+  lit: boolean;
+  expandable: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  onDismiss?: () => void;
+  onFocus?: (focused: boolean, visible: boolean) => void;
+  top: number;
+}): { node: ReactNode; room: number } {
+  const s = useActivityScale();
+  const slots = (onDismiss ? 1 : 0) + (expandable ? 1 : 0);
+  if (slots === 0) return { node: null, room: s.rowPx + 2 };
+  const dismissOpacity = lit ? 0.95 : s.hoverControls ? 0 : 0.45;
+  return {
+    room: slots * s.chevron + 8,
+    node: (
+      <row absolute={{ right: 4, top }} align="center">
+        {onDismiss ? (
+          <RowControl label={`Dismiss ${title}`} icon={ROW_GLYPHS.dismiss} iconSize={s.chevronIcon + 1} opacity={dismissOpacity} onPress={onDismiss} onFocus={onFocus} />
+        ) : null}
+        {expandable ? (
+          <RowControl
+            label={`${title} — ${expanded ? "collapse" : "expand"}`}
+            icon={Icons.stella.ChevronDown}
+            iconSize={s.chevronIcon}
+            opacity={lit || expanded ? 0.95 : 0.45}
+            expanded={expanded}
+            rotate={expanded ? Math.PI : 0}
+            onPress={onToggle}
+            onFocus={onFocus}
+          />
+        ) : null}
+      </row>
+    ),
+  };
 }
 
 /** A fold that counts what it holds ("Older · 3"), sliding open in place. */

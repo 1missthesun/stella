@@ -20,7 +20,6 @@ import {
   groupActivityTasks,
   getTaskAgentUpdates,
   summarizeCompactActivity,
-  updateSeenRunningTaskIds,
   type ActivityRow,
   type TaskItem,
 } from "@/features/chat/lib/event-transforms";
@@ -42,9 +41,10 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, TaskStatusIcon, stripLook, useActivityScale, useActivityText } from "./activity-rows";
-import { currentStepText, type TaskStep } from "@stella/contracts/backend/activity";
+import { currentStepText, plainLine, type TaskStep } from "@stella/contracts/backend/activity";
 import { useChatMessages } from "@/context/use-chat-messages";
-import { BoardFold, BoardItemRow, BoardSectionHead, Reveal, StepChecklist, useActivityBoard } from "./ActivityBoard";
+import { BoardFold, BoardItemRow, BoardSectionHead, OpenAction, Reveal, StepChecklist, useActivityBoard, useRowControls } from "./ActivityBoard";
+import { dismissFromBoard, hiddenTaskIds, useBoardDismissals } from "./board-dismissals";
 
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
@@ -108,6 +108,7 @@ const TaskRow = memo(function TaskRow({
   expanded,
   onToggle,
   onSelect,
+  onDismiss,
   files,
   onOpenFile,
   metaText,
@@ -121,6 +122,8 @@ const TaskRow = memo(function TaskRow({
   expanded: boolean;
   onToggle: (taskId: string, nextExpanded: boolean) => void;
   onSelect: (task: TaskItem) => void;
+  /** Clears a finished task's row off the board. */
+  onDismiss?: (task: TaskItem) => void;
   files: ReadonlyArray<ConversationFileEntry>;
   onOpenFile: (entry: ConversationFileEntry) => void;
   metaText?: string;
@@ -140,7 +143,7 @@ const TaskRow = memo(function TaskRow({
   const indent = s.iconBox + s.rowGap - 3;
   const windowFocused = useWindowFocus();
   const [hovered, setHovered] = useState(false);
-  const [focusWithin, setFocusWithin] = useState(false);
+  const [focused, setFocused] = useState(false);
   const label = task.description.trim();
   const sourceLabel = taskSourceLabel(task);
   const hasSubagents = Boolean(compactChildren);
@@ -163,47 +166,74 @@ const TaskRow = memo(function TaskRow({
   const compactSummary = useMemo(() => (compactTasks ? summarizeCompactActivity(compactTasks) : undefined), [compactTasks]);
   const compactMotionActive = windowFocused && task.status === "running" && (compactSummary?.runningCount ?? 0) > 0;
   const hasSteps = Boolean(steps && steps.length > 0) && !compactChildren;
-  // The step it's on, under its title; open, the checklist shows it instead.
-  const stepLine = hasSteps && task.status === "running" ? currentStepText(steps) : undefined;
   const hasDetail = Boolean(childContent) || Boolean(parentDetail) || hasAgentUpdates || hasFiles || hasSteps;
   const detailOpen = expanded && hasDetail;
-  const showCaret = hasDetail && (hovered || focusWithin || expanded);
+  // Folded, one line under its title: the step it's on, else the newest thing it said; open, the
+  // detail shows it instead.
+  const foldedLine =
+    task.status !== "running"
+      ? undefined
+      : hasSteps
+        ? currentStepText(steps)
+        : hasAgentUpdates
+          ? plainLine(agentUpdates[agentUpdates.length - 1]!) || undefined
+          : undefined;
   const toggleText = text.label;
   const title =
     paused && task.paused ? `${label} — ${agentPauseLabel(task.paused)}` : waiting && task.statusText ? `${label} — ${task.statusText}` : task.longCall && metaText ? `${label} — ${metaText}` : label;
   const dimCompact = task.status === "completed" || task.status === "canceled";
+  // Lit by the pointer, or by focus only when it's visible (the keyboard's).
+  const lit = hovered || focused;
+  const keyboardFocus = (on: boolean, visible: boolean) => setFocused(on && visible);
+  const toggle = () => onToggle(task.id, !expanded);
+  const open = () => onSelect(task);
+  const openLabel = task.source === "claude-native" ? "Open Claude conversation" : "Open task";
+  const titleLineH = Math.round(s.title * 1.4);
+  const controls = useRowControls({
+    title: label || "Activity",
+    lit,
+    expandable: hasDetail,
+    expanded,
+    onToggle: toggle,
+    onDismiss: onDismiss && task.status !== "running" ? () => onDismiss(task) : undefined,
+    onFocus: keyboardFocus,
+    top: Math.max(0, Math.round(s.rowPy - 1 + titleLineH / 2 - s.chevron / 2)),
+  });
   const head = (
     <>
       <TaskStatusIcon status={task.status} waiting={waiting} paused={paused} />
-      <ActivityTaskLabel task={task} text={label} isTopLevel={isTopLevel} color={hovered ? t.c.textStrong : t.c.textBase} />
+      <ActivityTaskLabel task={task} text={label} isTopLevel={isTopLevel} color={lit ? t.c.textStrong : t.c.textBase} />
       {sourceLabel ? (
-        <text {...look(s.meta, 500, { em: 0 })} color={t.c.textWeak} shrink={false} nowrap>
-          {sourceLabel}
-        </text>
+        // One-line text always shrinks with its row; the box holds its width so the title gives way.
+        <box>
+          <text {...look(s.meta, 500, { em: 0 })} color={t.c.textWeak} nowrap>
+            {sourceLabel}
+          </text>
+        </box>
       ) : null}
     </>
   );
   return (
     <col minW={0} title={title} enter={ROW_ENTER} exit={ROW_EXIT}>
-      <row align="center" gap={2} minW={0} onHover={setHovered} onFocusWithin={setFocusWithin}>
-        <box
-          role="button" focusable
-          label={task.source === "claude-native" ? "View Claude conversation" : "View activity"}
+      <row align="start" minW={0} mx={-s.rowPx} radius={s.radius - 2} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
+        <row
+          role="button"
+          focusable
+          label={label || "Activity"}
+          expanded={hasDetail ? expanded : undefined}
           grow={1}
           minW={0}
           py={s.rowPy - 1}
           pl={s.rowPx}
-          pr={showCaret ? s.chevron + 8 : s.rowPx}
-          mx={-s.rowPx}
+          pr={controls.room}
           radius={s.radius - 2}
-          fill={hovered ? l.hover : undefined}
-          motion={{ dur: 0.12 }}
           focusRing={{ width: 0, color: "transparent" }}
-          focusFill={l.hover}
-          onPress={() => onSelect(task)}
+          onFocus={keyboardFocus}
+          // With detail, the row unfolds it in place; without, it opens the task.
+          onPress={hasDetail ? toggle : open}
         >
           {compactSummary ? (
-            <col gap={5} minW={0}>
+            <col grow={1} gap={5} minW={0}>
               <row align="center" gap={s.rowGap - 2} minW={0}>
                 {head}
               </row>
@@ -217,47 +247,28 @@ const TaskRow = memo(function TaskRow({
               />
             </col>
           ) : (
-            <col gap={1} minW={0}>
+            <col grow={1} gap={1} minW={0}>
               <row align="center" gap={s.rowGap - 2} minW={0}>
                 {head}
                 {metaText ? (
-                  <text {...text.meta} color={t.c.textWeak} shrink maxW="45%" nowrap truncate>
-                    {metaText}
-                  </text>
+                  <box>
+                    <text {...text.meta} color={t.c.textWeak} nowrap>
+                      {metaText}
+                    </text>
+                  </box>
                 ) : null}
               </row>
-              {stepLine ? (
+              {foldedLine ? (
                 <Reveal open={!detailOpen}>
-                  <text {...text.meta} color={t.c.textWeak} pl={indent} nowrap truncate>
-                    {stepLine}
+                  <text {...text.meta} color={t.c.textWeak} pl={indent} nowrap truncate minW={0}>
+                    {foldedLine}
                   </text>
                 </Reveal>
               ) : null}
             </col>
           )}
-        </box>
-        {hasDetail ? (
-          <box
-            role="button" focusable
-            label={`${label || "Activity"} — ${expanded ? "collapse" : "expand"}`}
-            expanded={expanded}
-            absolute={{ right: 2 }}
-            selfAlign="center"
-            w={s.chevron + 2}
-            h={s.chevron + 2}
-            radius={s.radius - 2}
-            center
-            opacity={showCaret ? 1 : 0}
-            inert={!showCaret}
-            hoverFill={l.hover}
-            motion={{ dur: 0.12 }}
-            onPress={() => onToggle(task.id, !expanded)}
-          >
-            <box rotate={expanded ? Math.PI : 0} motion={{ dur: 0.24 }}>
-              <Icon icon={Icons.stella.ChevronDown} size={s.chevronIcon + 1} strokeWidth={2} color={t.c.textWeak} />
-            </box>
-          </box>
-        ) : null}
+        </row>
+        {controls.node}
       </row>
       <Reveal open={detailOpen}>
         <col gap={4} pt={4} pl={indent} minW={0}>
@@ -296,6 +307,7 @@ const TaskRow = memo(function TaskRow({
             </col>
           ) : null}
           {childContent ? <col ml={-indent}>{childContent}</col> : null}
+          <OpenAction label={openLabel} onPress={open} />
         </col>
       </Reveal>
     </col>
@@ -308,6 +320,7 @@ const TasksList = memo(function TasksList({
   isCompactTaskExpanded,
   onToggleTask,
   onSelectTask,
+  onDismissTask,
   agentFiles,
   onOpenFile,
   nested = false,
@@ -318,6 +331,7 @@ const TasksList = memo(function TasksList({
   isCompactTaskExpanded: (task: TaskItem) => boolean;
   onToggleTask: (taskId: string, nextExpanded: boolean) => void;
   onSelectTask: (task: TaskItem) => void;
+  onDismissTask?: (task: TaskItem) => void;
   agentFiles: ReadonlyMap<string, ConversationFileEntry[]>;
   onOpenFile: (entry: ConversationFileEntry) => void;
   nested?: boolean;
@@ -335,6 +349,7 @@ const TasksList = memo(function TasksList({
             expanded={isTaskExpanded(row.task)}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
+            {...(onDismissTask && !nested ? { onDismiss: onDismissTask } : {})}
             files={agentFiles.get(row.task.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
@@ -354,6 +369,7 @@ const TasksList = memo(function TasksList({
             expanded={isCompactTaskExpanded(row.hierarchy.owner)}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
+            {...(onDismissTask && !nested ? { onDismiss: onDismissTask } : {})}
             files={agentFiles.get(row.hierarchy.owner.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
@@ -499,12 +515,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     expansion = loadActivityExpansion(conversationId);
     setStoredExpansion(expansion);
   }
-  const { seenTaskIds, overrides: expandOverrides } = expansion;
-  const isTaskExpanded = useCallback(
-    (task: TaskItem): boolean => expandOverrides.get(task.id) ?? (!task.paused && (task.status === "running" || seenTaskIds.has(task.id))),
-    [expandOverrides, seenTaskIds],
-  );
-  const isCompactTaskExpanded = useCallback((task: TaskItem): boolean => expandOverrides.get(task.id) ?? false, [expandOverrides]);
+  const { overrides: expandOverrides } = expansion;
+  // Every row opens folded (its one line says what it's on); only the user unfolds one, and it stays
+  // as they left it. Running and waiting tasks used to open unfolded, and stay so once done, which
+  // spread long checklists down the menu.
+  const isTaskExpanded = useCallback((task: TaskItem): boolean => expandOverrides.get(task.id) ?? false, [expandOverrides]);
+  const isCompactTaskExpanded = isTaskExpanded;
   const toggleTask = useCallback((taskId: string, nextExpanded: boolean) => {
     setStoredExpansion((prev) => {
       const overrides = new Map(prev.overrides);
@@ -515,18 +531,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
 
   const tasksLoaded = chat.conversation.tasksLoaded;
   useEffect(() => {
-    if (!tasksLoaded) return;
-    setStoredExpansion((prev) => {
-      if (prev.conversationId !== conversationId) return prev;
-      const seen = updateSeenRunningTaskIds(prev.seenTaskIds, allTasks);
-      return seen === prev.seenTaskIds ? prev : { ...prev, seenTaskIds: seen };
-    });
-  }, [allTasks, conversationId, tasksLoaded]);
-
-  useEffect(() => {
     if (!expansion.conversationId || !tasksLoaded) return;
     activityExpansionStore.save(expansion.conversationId, {
-      seenTaskIds: [...expansion.seenTaskIds],
+      seenTaskIds: [],
       taskOverrides: Object.fromEntries(expansion.overrides),
     });
   }, [expansion, tasksLoaded]);
@@ -545,12 +552,17 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   }, []);
   const [openFolds, setOpenFolds] = useState<{ older: boolean; earlier: boolean }>({ older: false, earlier: false });
 
+  const dismissals = useBoardDismissals();
+  // Task rows the user cleared off the board on this computer.
+  const hiddenTasks = useMemo(() => (conversationId ? hiddenTaskIds(conversationId) : new Set<string>()), [conversationId, dismissals]);
   const groupedRows = useMemo(() => {
-    const rows = groupActivityTasks(deriveTopLevelActivityTasks(allTasks));
+    const rows = groupActivityTasks(deriveTopLevelActivityTasks(allTasks)).filter(
+      (row) => !hiddenTasks.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id),
+    );
     // A task a shown topic links to is that topic's row; its own row would repeat it.
     if (!showBoard || board.linkedTaskIds.size === 0) return rows;
     return rows.filter((row) => !board.linkedTaskIds.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id));
-  }, [allTasks, board.linkedTaskIds, showBoard]);
+  }, [allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
 
   const matchingActivityKeys = useMemo(() => {
     if (!searching) return null;
@@ -659,6 +671,26 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     [conversationId, onNavigate],
   );
 
+  const dismissTask = useCallback(
+    (task: TaskItem) => {
+      if (conversationId) dismissFromBoard(conversationId, { taskIds: [task.id] });
+    },
+    [conversationId],
+  );
+  const dismissBoardItem = useCallback(
+    (item: (typeof boardWorking)[number]) => {
+      if (conversationId) dismissFromBoard(conversationId, { items: [item] });
+    },
+    [conversationId],
+  );
+  const rowTaskId = (row: ActivityRow) => (row.kind === "task" ? row.task.id : row.hierarchy.owner.id);
+  // Clears everything finished: done topics (shown and earlier) leave the board, done task rows hide.
+  const clearDone = () => {
+    if (!conversationId) return;
+    dismissFromBoard(conversationId, { items: [...boardDone, ...boardEarlierDone], taskIds: visibleActivity.done.map(rowTaskId) });
+  };
+  const clearDoneAction = { label: "Clear done", onPress: clearDone };
+
   const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
   if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule && !showBoard) return renderEmpty ? <>{renderEmpty()}</> : null;
 
@@ -669,6 +701,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       isCompactTaskExpanded={isCompactTaskExpanded}
       onToggleTask={toggleTask}
       onSelectTask={handleSelectTask}
+      onDismissTask={dismissTask}
       agentFiles={agentFiles}
       onOpenFile={handleOpenFile}
       steps={board.steps}
@@ -685,6 +718,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         tasks={allTasks}
         expanded={openBoardItems.has(item.id)}
         onToggle={toggleBoardItem}
+        onDismiss={dismissBoardItem}
         dot={dot}
         onNavigate={onNavigate}
       />
@@ -698,11 +732,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     // A section's label earns its line only beside another section; alone, the row icons say it.
     const sections = [needsCount > 0, workingCount > 0, hasParked, hasDone].filter(Boolean).length;
     const heads: string[] = [];
-    const head = (label: string) => {
-      if (sections <= 1) return null;
+    const head = (label: string, action?: { label: string; onPress: () => void }) => {
+      // Done keeps its line for its Clear even alone.
+      if (sections <= 1 && !action) return null;
       const first = heads.length === 0;
       heads.push(label);
-      return <BoardSectionHead label={label} first={first} />;
+      return <BoardSectionHead label={label} first={first} {...(action ? { action } : {})} />;
     };
     return (
       <>
@@ -744,7 +779,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             ) : null}
             {hasDone ? (
               <col role="list" label="Done" gap={2}>
-                {head("Done")}
+                {head("Done", clearDoneAction)}
                 {boardDone.map((item) => boardRow(item))}
                 {visibleActivity.done.length > 0 ? list(visibleActivity.done) : null}
                 {boardEarlierDone.length > 0 ? (
@@ -803,7 +838,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               </col>
             ))}
             {visibleActivity.done.length > 0 ? (
-              <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>{list(visibleActivity.done)}</col>
+              <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>
+                {!searching ? <BoardSectionHead label="Done" first={visibleActivity.active.length === 0 && visibleActivity.paused.length === 0} action={clearDoneAction} /> : null}
+                {list(visibleActivity.done)}
+              </col>
             ) : null}
           </WorkspaceSection>
         ) : null}

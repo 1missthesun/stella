@@ -442,6 +442,16 @@ export const stepProgress = (steps: readonly TaskStep[]): { done: number; total:
   return { done, total, ...(current ? { current } : {}) };
 };
 
+/**
+ * A finished task's checklist as it shows: a step still marked running when its task ended (the
+ * task never ticked it off) rests as not done rather than spinning on.
+ */
+export const settleFinishedSteps = (steps: readonly TaskStep[]): readonly TaskStep[] =>
+  steps.some((step) => step.status === "in_progress") ? steps.map((step) => (step.status === "in_progress" ? { ...step, status: "pending" } : step)) : steps;
+
+/** Whether a linked task has ended (done, failed or stopped). */
+export const boardTaskFinished = (task: BoardTaskStatus | undefined): boolean => task !== undefined && TERMINAL.has(task.status);
+
 /** What a checklist is on now ("Running the tests"), undefined between steps or without one. */
 export const currentStepText = (steps: readonly TaskStep[] | undefined): string | undefined => {
   const current = steps?.find((step) => step.status === "in_progress");

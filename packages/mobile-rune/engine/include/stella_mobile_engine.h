@@ -65,6 +65,7 @@ void sme_last_tick(SmeTick *out);
 uint64_t sme_gpu_busy_us(void);
 
 /** Frame trace for measurements: start, then stop hands its JSON to `out` before returning. */
+void sme_pass_log(bool on, sme_event_cb out, void *ctx);
 void sme_trace_start(void);
 void sme_trace_stop(sme_event_cb out, void *ctx);
 

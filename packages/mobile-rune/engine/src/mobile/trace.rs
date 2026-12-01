@@ -50,10 +50,47 @@ pub struct Render {
     pub layer_mb: u32,
     /// The compositor asked for another frame (an effect is moving).
     pub fx_animating: bool,
+    /// Screens of pixels the draw list covers, by what draws them (`areas`); zero unless a
+    /// recording is on.
+    pub areas: [f32; AREAS],
+}
+
+/// How many kinds `areas` tells apart, and their names (the recording's `area_*` columns).
+pub const AREAS: usize = 8;
+const AREA_NAMES: [&str; AREAS] = ["area_rect", "area_shadow", "area_glyph", "area_outline", "area_gradient", "area_image", "area_layer", "area_other"];
+
+/// Screens of pixels each kind of instance covers (its rect inside its clip and the target):
+/// what the fragment stage has to shade, whatever clock the GPU runs at.
+pub fn areas(instances: &[rune::render::Instance], size: (u32, u32)) -> [f32; AREAS] {
+    use rune::render::Kind;
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut out = [0f32; AREAS];
+    for i in instances {
+        let Some(kind) = i.kind() else { continue };
+        let slot = match kind {
+            Kind::Rect => 0,
+            Kind::Shadow | Kind::Inset => 1,
+            Kind::Glyph => if i.radii[3] > 0.0 { 3 } else { 2 },
+            Kind::Gradient | Kind::Radial => 4,
+            Kind::Image => 5,
+            Kind::Layer => 6,
+            Kind::LayerEnd | Kind::Effect | Kind::BackdropBlur => continue,
+            _ => 7,
+        };
+        let x0 = i.rect[0].max(i.clip[0]).max(0.0);
+        let y0 = i.rect[1].max(i.clip[1]).max(0.0);
+        let x1 = (i.rect[0] + i.rect[2]).min(i.clip[2]).min(w);
+        let y1 = (i.rect[1] + i.rect[3]).min(i.clip[3]).min(h);
+        if x1 > x0 && y1 > y0 {
+            out[slot] += (x1 - x0) * (y1 - y0);
+        }
+    }
+    let screen = (w * h).max(1.0);
+    out.map(|a| a / screen)
 }
 
 thread_local! {
-    static RENDER: Cell<Render> = const { Cell::new(Render { effects: 0, effect_layers: 0, instances: 0, layer_targets: 0, layer_passes: 0, layer_mb: 0, fx_animating: false }) };
+    static RENDER: Cell<Render> = const { Cell::new(Render { effects: 0, effect_layers: 0, instances: 0, layer_targets: 0, layer_passes: 0, layer_mb: 0, fx_animating: false, areas: [0.0; AREAS] }) };
     static LAST: Cell<SmeTick> = const { Cell::new(SmeTick { total_us: 0, stage_us: 0, acquire_us: 0, update_us: 0, poll_us: 0, drain_us: 0, view_us: 0, prepare_us: 0, encode_us: 0, submit_us: 0, sync_us: 0, ops: 0, effects: 0, effect_layers: 0, instances: 0, layer_targets: 0, layer_passes: 0, layer_mb: 0, nodes: 0, flags: 0 }) };
 }
 
@@ -116,10 +153,34 @@ pub fn view_done(t: Option<Instant>) {
 /// `cont`: the tick before asked for this one (it was animating), so the gap between them is the
 /// display's; a tick after a rest follows a wake, and its gap is idle time, not a missed frame.
 const COLUMNS: [&str; 20] = ["at", "total", "stage", "acquire", "update", "poll", "drain", "view", "prepare", "encode", "submit", "sync", "ops", "drew", "cont", "effects", "instances", "layer_targets", "layer_passes", "nodes"];
+/// What the frame asked of the GPU since the frame before (`work`), after `COLUMNS`: counts, then
+/// megapixels read in, cleared, written out and copied, kilobytes uploaded, and GPU microseconds
+/// of the command buffers that completed (the frame before's, mostly).
+const WORK_COLUMNS: [&str; 11] = ["cmdbufs", "passes", "draws", "drawn", "pipelines", "load_mpx", "clear_mpx", "store_mpx", "copy_mpx", "upload_kb", "gpu_us"];
+
+/// The GPU work totals now (`wgpu_hal::metal::work`), as the columns above.
+fn work_now() -> [f64; 11] {
+    #[cfg(target_vendor = "apple")]
+    {
+        let w = wgpu_hal::metal::work::totals();
+        let mpx = |n: u64| n as f64 / 1e6;
+        [w.command_buffers as f64, w.passes as f64, w.draws as f64, w.instances as f64, w.pipelines as f64, mpx(w.load_px), mpx(w.clear_px), mpx(w.store_px), mpx(w.copy_px), w.upload_bytes as f64 / 1024.0, wgpu_hal::metal::gpu_busy_us() as f64]
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        [0.0; 11]
+    }
+}
+
+thread_local! {
+    static WORK: Cell<[f64; 11]> = const { Cell::new([0.0; 11]) };
+}
+
+const ROW: usize = 20 + 11 + AREAS;
 
 #[derive(Default)]
 struct Rec {
-    frames: Vec<[f64; 20]>,
+    frames: Vec<[f64; ROW]>,
     commits: Vec<serde_json::Value>,
 }
 
@@ -127,6 +188,7 @@ static REC: Mutex<Option<Rec>> = Mutex::new(None);
 
 pub fn start() {
     *REC.lock().unwrap_or_else(|e| e.into_inner()) = Some(Rec { frames: Vec::with_capacity(4096), commits: Vec::with_capacity(1024) });
+    WORK.with(|c| c.set(work_now()));
     ASKED.store(false, Ordering::Relaxed);
     ON.store(true, Ordering::Relaxed);
 }
@@ -135,7 +197,9 @@ pub fn start() {
 pub fn stop() -> String {
     ON.store(false, Ordering::Relaxed);
     let rec = REC.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
-    json!({ "columns": COLUMNS, "frames": rec.frames, "commits": rec.commits }).to_string()
+    let columns: Vec<&str> = COLUMNS.iter().chain(WORK_COLUMNS.iter()).chain(AREA_NAMES.iter()).copied().collect();
+    let frames: Vec<&[f64]> = rec.frames.iter().map(|f| f.as_slice()).collect();
+    json!({ "columns": columns, "frames": frames, "commits": rec.commits }).to_string()
 }
 
 /// Times in microseconds of one display-link tick (`sme_frame`).
@@ -152,6 +216,10 @@ pub struct Tick {
 static ASKED: AtomicBool = AtomicBool::new(false);
 
 pub fn frame(t: Tick) {
+    #[cfg(target_vendor = "apple")]
+    if t.drew {
+        wgpu_hal::metal::work::mark("--- frame");
+    }
     let (poll, drain, view, ops) = (POLL_US.with(|c| c.replace(0)), DRAIN_US.with(|c| c.replace(0)), VIEW_US.with(|c| c.replace(0)), OPS.with(|c| c.replace(0)));
     let r = RENDER.with(|c| c.get());
     let nodes = crate::engine::read(|e| e.tree.nodes.len()) as u32;
@@ -188,7 +256,16 @@ pub fn frame(t: Tick) {
     let cont = ASKED.swap(t.animating, Ordering::Relaxed);
     let Some(rec) = guard.as_mut() else { return };
     let p = t.phases;
-    rec.frames.push([
+    let now = work_now();
+    let before = WORK.with(|c| c.replace(now));
+    let mut row = [0f64; ROW];
+    for k in 0..11 {
+        row[20 + k] = now[k] - before[k];
+    }
+    for k in 0..AREAS {
+        row[31 + k] = r.areas[k] as f64;
+    }
+    let head = [
         at,
         t.total as f64,
         t.stage as f64,
@@ -209,7 +286,9 @@ pub fn frame(t: Tick) {
         r.layer_targets as f64,
         r.layer_passes as f64,
         nodes as f64,
-    ]);
+    ];
+    row[..20].copy_from_slice(&head);
+    rec.frames.push(row);
     for (generation, ack, t0, kind, received, applied, ev) in commits {
         let mut v = json!({
             "gen": generation, "kind": kind, "frame_at": at,

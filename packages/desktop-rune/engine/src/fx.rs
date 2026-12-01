@@ -1930,6 +1930,7 @@ impl Compositor<Win> for Comp {
                 layer_passes: ls.extra_passes as u32,
                 layer_mb: (ls.bytes >> 20) as u32,
                 fx_animating: self.animating,
+                areas: if crate::trace::on() { crate::trace::areas(&f.rt.instances, size) } else { [0.0; crate::trace::AREAS] },
             });
         }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;

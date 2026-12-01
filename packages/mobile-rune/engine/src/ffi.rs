@@ -71,6 +71,10 @@ pub extern "C" fn sme_init(events: EventCb, native: EventCb, ctx: *mut c_void) {
         e.main_waker = waker;
     });
     crate::metrics::mark_process_start();
+    // A frame is one Metal command buffer instead of one per pass and copy group (27 on a chat
+    // frame). `STELLA_JOIN_CB=0` is the comparison.
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    wgpu_hal::metal::join_command_buffers(std::env::var_os("STELLA_JOIN_CB").is_none_or(|v| v != "0"));
 }
 
 /// Hands the engine frames from the TS side: one or more `[u32 LE length][ops…]` frames, as
@@ -469,6 +473,26 @@ pub extern "C" fn sme_gpu_busy_us() -> u64 {
     #[cfg(not(target_vendor = "apple"))]
     {
         0
+    }
+}
+
+/// Keeps one line per GPU pass and copy from now (`on`), or stops and hands the lines kept to
+/// `out` (dev measurements: what a frame is made of).
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_pass_log(on: bool, out: EventCb, ctx: *mut c_void) {
+    #[cfg(target_vendor = "apple")]
+    {
+        if on {
+            wgpu_hal::metal::work::log(true);
+        } else {
+            let s = wgpu_hal::metal::work::take_log().join("\n");
+            wgpu_hal::metal::work::log(false);
+            out(ctx, s.as_ptr(), s.len());
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let _ = (on, out, ctx);
     }
 }
 

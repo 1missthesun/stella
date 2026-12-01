@@ -228,6 +228,23 @@ enum DebugDriver {
       let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       try? image.pngData()?.write(to: docs.appendingPathComponent("shot-\(name).png"))
       AppLog.shared.write("info", "debug driver: shot-\(name).png")
+    case "/passlog":
+      // Every GPU pass and copy of the frames drawn in the next `ms` milliseconds, one per line,
+      // to Documents/passlog-<name>.txt: what a frame is made of.
+      final class Lines { var text = "" }
+      let noop: sme_event_cb = { _, _, _ in }
+      sme_pass_log(true, noop, nil)
+      let name = q["name"] ?? "now"
+      DispatchQueue.main.asyncAfter(deadline: .now() + num("ms", 300) / 1000) {
+        let box = Lines()
+        sme_pass_log(false, { ctx, ptr, len in
+          guard let ctx, let ptr else { return }
+          Unmanaged<Lines>.fromOpaque(ctx).takeUnretainedValue().text = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }, Unmanaged.passUnretained(box).toOpaque())
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? box.text.write(to: docs.appendingPathComponent("passlog-\(name).txt"), atomically: true, encoding: .utf8)
+        AppLog.shared.write("info", "debug driver: passlog-\(name).txt")
+      }
     case "/perf":
       if let label = q["start"] { App.shared.command(["cmd": "perf.start", "label": label]) }
       if let label = q["stop"] { App.shared.command(["cmd": "perf.stop", "label": label]) }

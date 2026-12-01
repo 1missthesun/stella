@@ -7,6 +7,7 @@ import { memorySyncNoteForFile } from "../memory/memory-sync-note.js";
 import {
   assertMemoryRewriteFresh,
   assertMemoryWithinLimit,
+  assertMemoryWriter,
   isLedgeredMemoryFile,
   recordMemoryDelete,
   recordMemoryWrite,
@@ -568,6 +569,7 @@ const writePatchText = async (
 ): Promise<void> => {
   const exclusive = options.exclusive ?? false;
   const before = options.expected ?? null;
+  assertMemoryWriter(context, filePath);
   assertMemoryWithinLimit(context, filePath, before, content);
   const workspaceRoot = scopedWorkspaceRoot(context);
   if (workspaceRoot) {
@@ -589,6 +591,7 @@ const deletePatchFile = async (
   filePath: string,
   context?: ToolContext,
 ): Promise<void> => {
+  assertMemoryWriter(context, filePath);
   const workspaceRoot = scopedWorkspaceRoot(context);
   if (workspaceRoot) {
     await unlinkWorkspaceFileNoFollow(

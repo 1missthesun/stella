@@ -14,6 +14,7 @@ import {
 } from "./file-edit-policy.js";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
+  TOOL_RESULT_MEMORY_READ,
   type ToolContext,
   type ToolHandler,
   type ToolHandlerExtras,
@@ -611,12 +612,21 @@ export const createToolHost = ({
     try {
       const rawResult = await handler(toolArgs, context, extras);
       const authorizedImages = rawResult[TOOL_RESULT_AUTHORIZED_IMAGES];
+      const memoryRead = rawResult[TOOL_RESULT_MEMORY_READ];
       const result = await redactSecureValues(sanitizeToolResult(rawResult));
       if (authorizedImages) {
         Object.defineProperty(result, TOOL_RESULT_AUTHORIZED_IMAGES, {
           configurable: false,
           enumerable: false,
           value: authorizedImages,
+          writable: false,
+        });
+      }
+      if (memoryRead) {
+        Object.defineProperty(result, TOOL_RESULT_MEMORY_READ, {
+          configurable: false,
+          enumerable: false,
+          value: memoryRead,
           writable: false,
         });
       }

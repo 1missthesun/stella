@@ -14,7 +14,7 @@ import type {
   ToolResult,
   ToolUpdateCallback,
 } from "../tools/types.js";
-import { TOOL_RESULT_AUTHORIZED_IMAGES } from "../tools/types.js";
+import { TOOL_RESULT_AUTHORIZED_IMAGES, TOOL_RESULT_MEMORY_READ } from "../tools/types.js";
 import type { RuntimeStore } from "../storage/runtime-store.js";
 import { TOOL_IDS } from "@stella/contracts/agent-runtime";
 import { resolveAgentWorkingDirectory } from "./shared.js";
@@ -929,6 +929,7 @@ export const executeModelToolCall = async (
     modelVisibleLimitsFor(toolName, toolResult),
   );
   const truncatedText = preservedText.text;
+  toolResult[TOOL_RESULT_MEMORY_READ]?.(truncatedText);
   const content: Array<TextContent | ImageBlock> = [];
   const attachedImages = [...codeImages, ...legacyImages, ...authorizedImages];
   const screenshotNote =

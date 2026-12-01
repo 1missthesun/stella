@@ -9,6 +9,7 @@ import type {
 } from "@stella/runtime/kernel/tools/host.js";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
+  TOOL_RESULT_MEMORY_READ,
   type ToolResult,
 } from "@stella/runtime/kernel/tools/types.js";
 import type { TurnBrokerInput } from "@stella/contracts/turn-credential-broker";
@@ -621,6 +622,9 @@ export const runAttachedToolHost = (
           serializeToolResult(result),
           syncNotices,
         );
+        if (serialized.outcome.kind === "ok") {
+          result[TOOL_RESULT_MEMORY_READ]?.(serialized.outcome.text);
+        }
         calls.set(key, { kind: "done", result: serialized });
         return serialized;
       };

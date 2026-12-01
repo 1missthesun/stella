@@ -46,36 +46,36 @@
     }
   },
   "stellaEngine": {
-    "version": "ddd4d90dabcc",
+    "version": "2348ed5e9d2e",
     "assets": {
       "linux-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-linux-x64.zip",
-        "sha256": "3378da27198e794d58dd7d1a47c06daae1bee86e0e9027e0b3368b3ff8e7cc10",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-linux-x64.zip",
+        "sha256": "19e7819c3527ef048e724d7e283ca2ddd2002a17a040c160d8a3e9b10533ce7d",
         "member": "stella-engine"
       },
       "linux-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-linux-arm64.zip",
-        "sha256": "cbaacfa79917fad997d9240e837f0114db064e8faf6cedd39b7cacf4da14124e",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-linux-arm64.zip",
+        "sha256": "44b88df3a39ec5f0855d6e747a0d5d7c6d01e43463987e0c2d1ab864cc4e608f",
         "member": "stella-engine"
       },
       "darwin-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-darwin-arm64.zip",
-        "sha256": "8efc9ac97bfa6aeba6f2434f17ab8fca5876c438ea2b69f00b04da676c09db76",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-darwin-arm64.zip",
+        "sha256": "9e78211867b48edfda2db41cb12054aa0b6c06416fdf681b4512df993a2d790f",
         "app": "Stella.app"
       },
       "darwin-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-darwin-x64.zip",
-        "sha256": "93d4dc2ac449c47ba39548f015e8b5037ce582d19bb9474ca6dd40c25bdc742a",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-darwin-x64.zip",
+        "sha256": "ab793b9cb19115d8c2a12d8bae434d498def4e01716eeb2051d616e8de5d915c",
         "app": "Stella.app"
       },
       "win-x64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-win-x64.zip",
-        "sha256": "1d42c6b040afc82416736af8096913613dc3316277332c064c9c4084beafca07",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-win-x64.zip",
+        "sha256": "6751772715cbbf58a9ebde0e548453dcf40ccde5d9fd6a7a7e53d8c643f9a0e7",
         "member": "stella-engine.exe"
       },
       "win-arm64": {
-        "url": "https://dl.stella.sh/runtimes/stella-engine/ddd4d90dabcc/stella-engine-win-arm64.zip",
-        "sha256": "91ac08e3e19e41fa13ef3546fbba76b09104e810f14c74282092d5accef752de",
+        "url": "https://dl.stella.sh/runtimes/stella-engine/2348ed5e9d2e/stella-engine-win-arm64.zip",
+        "sha256": "7db5d0717a65955c081be72c201696005ad96df98201d5ba5dfcc537f158c2b5",
         "member": "stella-engine.exe"
       }
     }

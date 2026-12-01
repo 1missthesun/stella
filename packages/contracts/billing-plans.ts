@@ -209,7 +209,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Try Stella",
     includes: [
-      "~55 replies or ~10 min live voice (one-time)",
+      "~30 replies or ~10 min live voice (one-time)",
       "Dictation and read-aloud",
       "Bring your own models and keys",
       driveLine("free"),
@@ -238,7 +238,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella",
     includes: [
-      "~500 replies or ~300 min live voice a month",
+      "~550 replies or ~300 min live voice a month",
       "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("plus"),
@@ -266,7 +266,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella, more use",
     includes: [
-      "~1,300 replies or ~800 min live voice a month",
+      "~1,500 replies or ~800 min live voice a month",
       "Smarter model in chat",
       "Run many tasks at once",
       "Image, video, music and 3D generation",
@@ -295,7 +295,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella, highest use",
     includes: [
-      "~2,800 replies or ~1,700 min live voice a month",
+      "~3,200 replies or ~1,700 min live voice a month",
       "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("max"),

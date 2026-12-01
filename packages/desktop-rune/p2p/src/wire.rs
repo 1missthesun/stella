@@ -14,7 +14,9 @@ pub async fn write(send: &mut SendStream, value: &Value) -> Result<(), String> {
     send.write_all(&body).await.map_err(|e| e.to_string())
 }
 
-/// The next frame, or `None` when the stream ended cleanly between frames.
+/// The next frame, or `None` when the stream ended cleanly between frames. Not cancel-safe: a read
+/// dropped part way loses what it took off the stream, so a loop that selects on other things keeps
+/// one read (or one reading future) alive across them rather than starting a new one each time.
 pub async fn read(recv: &mut RecvStream) -> Result<Option<Value>, String> {
     let mut len = [0u8; 4];
     match recv.read(&mut len[..1]).await.map_err(|e| e.to_string())? {

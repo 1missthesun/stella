@@ -8,6 +8,7 @@
 // (both accepted); other arrays → JS arrays; (…) → JS arrays; v → `Variant`.
 
 import net from "node:net";
+import { forkDelayed } from "./effect-timers";
 
 export class Variant {
   constructor(readonly sig: string, readonly value: unknown) {}
@@ -281,8 +282,8 @@ export class Bus {
   call(destination: string, path: string, iface: string, member: string, sig = "", body: unknown[] = [], timeoutMs = 5000): Promise<unknown[]> {
     return new Promise((resolve, reject) => {
       const serial = this.send({ type: METHOD_CALL, flags: 0, destination, path, iface, member, sig, body });
-      const timer = setTimeout(() => { this.pending.delete(serial); reject(new Error(`${iface}.${member}: no reply`)); }, timeoutMs);
-      this.pending.set(serial, { resolve: (m) => { clearTimeout(timer); resolve(m.body); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+      const cancelTimeout = forkDelayed(timeoutMs, () => { this.pending.delete(serial); reject(new Error(`${iface}.${member}: no reply`)); });
+      this.pending.set(serial, { resolve: (m) => { cancelTimeout(); resolve(m.body); }, reject: (e) => { cancelTimeout(); reject(e); } });
     });
   }
 

@@ -118,10 +118,15 @@ export const connectLauncher = (options: { appDir?: string } = {}) => {
 
   app.on("browser-window-created", (_event, window: BrowserWindow) => {
     if (readySent) return;
-    window.once("ready-to-show", () => {
+    const ready = () => {
       if (readySent || window.isDestroyed() || !window.isVisible()) return;
       readySent = true;
       send({ op: "ready" });
+    };
+    // The full window is shown only once its page has painted, right after this fires.
+    window.once("ready-to-show", () => {
+      if (window.isVisible()) ready();
+      else window.once("show", ready);
     });
   });
 };

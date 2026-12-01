@@ -44,7 +44,8 @@ export class FullWindowController {
                     titleBarStyle: isMac ? 'hiddenInset' : undefined,
                     trafficLightPosition: isMac ? { x: 16, y: 13 } : undefined,
                     icon: windowIcon,
-                    show: createOptions?.hidden ? false : true,
+                    // Shown by WindowManager once the page has painted (its launch screen at least), never as an empty frame.
+                    show: false,
                     webPreferences: createSharedWebPreferences({
                         preloadPath: this.options.preloadPath,
                         sessionPartition: this.options.sessionPartition,

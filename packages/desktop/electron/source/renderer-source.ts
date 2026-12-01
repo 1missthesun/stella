@@ -616,7 +616,10 @@ export const createRendererSource = async (options: RendererSourceOptions) => {
   const refresh = async () => {
     if (firstPage) {
       firstPage = false;
-      return prepare();
+      // The first page is static: it paints its launch screen while its modules, which wait on
+      // `ready()`, are prepared.
+      void prepare().catch(() => undefined);
+      return;
     }
     await prepare();
     tailwind.clear();
@@ -777,10 +780,31 @@ export const createRendererSource = async (options: RendererSourceOptions) => {
     return index < 0 ? source.replace("</head>", `${tag}</head>`) : `${source.slice(0, index)}${tag}${source.slice(index)}`;
   };
 
+  /**
+   * A file served as it is on disk (a public script, a font, an image), which never waits for the
+   * module graph: the first page's launch screen needs its boot scripts and fonts while the graph
+   * is still being prepared.
+   */
+  const plainFile = (pathname: string, url: URL): { file: string; type: string } | null => {
+    if (url.search || pathname.startsWith("/@") || pathname === PDF_WORKER_URL || pathname === HOT_CLIENT_URL) return null;
+    const ext = path.extname(pathname).toLowerCase();
+    if (!ext || ext === ".html" || ext === ".css" || ext === ".json") return null;
+    const own = graph.fileForUrlPath(pathname);
+    if (own && exists(own)) {
+      return SOURCE_EXTENSIONS.has(ext) ? null : { file: own, type: CONTENT_TYPES[ext] ?? "application/octet-stream" };
+    }
+    const publicFile = path.resolve(publicDir, `.${decodeURIComponent(pathname)}`);
+    return publicFile.startsWith(publicDir) && exists(publicFile)
+      ? { file: publicFile, type: CONTENT_TYPES[ext] ?? "application/octet-stream" }
+      : null;
+  };
+
   const handle = async (requestUrl: string): Promise<SourceResponse> => {
     const url = new URL(requestUrl);
     const pathname = url.pathname === "/" ? "/index.html" : url.pathname;
     try {
+      const plain = plainFile(pathname, url);
+      if (plain) return respond(await fs.promises.readFile(plain.file), plain.type);
       if (path.extname(pathname) !== ".html") await ready();
       if (pathname.startsWith("/@deps/")) {
         const bundle = deps ?? (await depsBuild);

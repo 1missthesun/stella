@@ -15,6 +15,7 @@ import { appUiSpec } from "./services/app-ui-spec";
 import { scopeUiFacing } from "./services/ui-scope";
 import { installRendererErrorRouting } from "./services/renderer-errors";
 import { scheduleHostShrink } from "./services/memory-trim";
+import { launchFrame } from "./services/launch-frame";
 import { holdDeliveries, releaseDeliveries } from "./electron/ipc";
 import type { RuneServices } from "./services/boot";
 import type { ControlContext } from "./services/control";
@@ -58,6 +59,10 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
 
   process.on("unhandledRejection", (err) => console.error("[ui] unhandled rejection:", err));
   void listen();
+
+  // The launch screen before anything slow, so the window's first frame is never empty.
+  render(await launchFrame(engine), { t0: t_boot });
+  bootMark("launch-frame");
 
   let services: RuneServices | null = null;
   if (SERVICES) {

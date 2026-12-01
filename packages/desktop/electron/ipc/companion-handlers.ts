@@ -23,7 +23,7 @@ import { handleIpc, onIpc } from "./typed-ipc.js";
 
 type WindowManagerLike = {
   getFullWindow: () => BrowserWindow | null;
-  ensureFullWindow: (options?: { hidden?: boolean }) => BrowserWindow;
+  ensureFullWindow: () => BrowserWindow;
 };
 
 export type CompanionHandlerOptions = {
@@ -103,7 +103,7 @@ export const registerCompanionHandlers = (
   const dispatchToBrain = (request: PendingRequest) => {
     let win = fullWindowBrain();
     if (!win) {
-      win = windowManager.ensureFullWindow({ hidden: true });
+      win = windowManager.ensureFullWindow();
     }
     if (readyBrains.has(win.webContents.id)) {
       win.webContents.send(request.channel, request.payload);

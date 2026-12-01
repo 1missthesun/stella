@@ -23,10 +23,15 @@ const UNRESPONSIVE_RECOVERY_THRESHOLD_MS = 10_000;
 const RENDERER_AUTO_RELOAD_MAX = 2;
 const RENDERER_AUTO_RELOAD_WINDOW_MS = 5 * 60_000;
 const RENDERER_AUTO_RELOAD_DELAY_MS = 500;
+// A window that never paints still comes up after this, so a stuck page can be seen and closed.
+const FIRST_PAINT_SHOW_DEADLINE_MS = 15_000;
 export class WindowManager {
     options;
     fullWindowController;
     observedWindows = new WeakSet();
+    paintedWindows = new WeakSet();
+    // What was asked of a window before its page painted: the strongest ask wins once it has.
+    pendingPresentation = new WeakMap();
     transientReloadState = null;
     unresponsiveTimer = null;
     rendererExits = [];
@@ -177,6 +182,7 @@ export class WindowManager {
     }
     createFullWindow(createOptions) {
         const window = this.fullWindowController.create(createOptions);
+        this.awaitFirstPaint(window);
         this.observeFullWindow(window);
         this.rendererHealth.attach(window.webContents);
         return window;
@@ -210,6 +216,8 @@ export class WindowManager {
     restoreWindowVisibility() {
         const window = this.getFullWindow();
         if (!window || window.isDestroyed())
+            return;
+        if (this.holdUntilPainted(window, "behind"))
             return;
         if (window.isMinimized()) {
             window.restore();
@@ -258,6 +266,45 @@ export class WindowManager {
         window.moveTop();
         window.focus();
     }
+    /**
+     * The full window is created hidden and shown only once its page has laid out something
+     * (index.html's launch screen, the app, or the recovery page), so the first frame anyone
+     * sees is never an empty box, however long the machine takes to load the page.
+     */
+    awaitFirstPaint(window) {
+        if (this.observedWindows.has(window))
+            return;
+        const painted = (shownWith) => {
+            clearTimeout(deadline);
+            if (window.isDestroyed() || this.paintedWindows.has(window))
+                return;
+            this.paintedWindows.add(window);
+            getMainLogger()?.process("startup.window-painted", {
+                shownWith,
+                elapsedMs: Math.round(process.uptime() * 1000),
+            });
+            const pending = this.pendingPresentation.get(window);
+            this.pendingPresentation.delete(window);
+            if (pending === "focused")
+                this.showWindow();
+            else if (pending)
+                this.showWindowQuietly(pending);
+        };
+        const deadline = setTimeout(() => painted("deadline"), FIRST_PAINT_SHOW_DEADLINE_MS);
+        deadline.unref?.();
+        window.once("ready-to-show", () => painted("first-paint"));
+        window.once("closed", () => clearTimeout(deadline));
+    }
+    /** Holds a presentation until the window has painted; true when it was held. */
+    holdUntilPainted(window, shown) {
+        if (this.paintedWindows.has(window))
+            return false;
+        const rank = { hidden: 0, minimized: 1, behind: 2, focused: 3 };
+        const previous = this.pendingPresentation.get(window);
+        if (!previous || rank[shown] > rank[previous])
+            this.pendingPresentation.set(window, shown);
+        return true;
+    }
     observeFullWindow(window) {
         if (this.observedWindows.has(window))
             return;
@@ -279,12 +326,16 @@ export class WindowManager {
         const window = this.createFullWindow();
         if (shown === "hidden")
             return;
+        if (this.holdUntilPainted(window, shown))
+            return;
         window.showInactive();
         if (shown === "minimized")
             window.minimize();
     }
     showWindow() {
         const window = this.createFullWindow();
+        if (this.holdUntilPainted(window, "focused"))
+            return;
         if (window.isMinimized()) {
             window.restore();
         }
@@ -294,10 +345,7 @@ export class WindowManager {
         this.fullWindowController.reloadMainWindow();
     }
     onActivate() {
-        if (BrowserWindow.getAllWindows().length === 0) {
-            this.createInitialWindows();
-            return;
-        }
+        // With no windows left this creates the full window, shown once it has painted.
         this.showWindow();
     }
 }

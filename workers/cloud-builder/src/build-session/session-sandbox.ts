@@ -649,13 +649,16 @@ export const destroySandboxDurably = async (
   host: SessionSandboxHost,
   target: SandboxTarget,
   event: string,
+  keepSnapshot: boolean,
 ): Promise<void> => {
   const now = Date.now();
   let debt!: SandboxDestroyDebt;
   await host.ctx.storage.transaction(async (txn) => {
-    debt =
-      (await readSandboxDestroyDebt(txn, target)) ??
-      createSandboxDestroyDebt(target, now);
+    const pending = await readSandboxDestroyDebt(txn, target);
+    // A pending destroy's disposition never turns from keeping the checkpoint to forgetting it.
+    debt = pending
+      ? { ...pending, keepSnapshot: pending.keepSnapshot || keepSnapshot }
+      : createSandboxDestroyDebt(target, now, keepSnapshot);
     const debtKey = sandboxDestroyDebtKey(target);
     await txn.put(debtKey, debt);
     const existingAlarm = await txn.getAlarm();
@@ -668,7 +671,7 @@ export const destroySandboxDurably = async (
   const sandbox = host.sandbox(target.sandboxId, target.size, target.workload);
   try {
     await withInfrastructureDeadline(
-      sandbox.destroy({ keepSnapshot: event === "agent_oom_resize" }),
+      sandbox.destroy({ keepSnapshot: debt.keepSnapshot }),
       30_000,
       "Sandbox destruction did not settle.",
     );
@@ -702,7 +705,7 @@ export const retryDueSandboxDestroyDebts = async (
   for (const debt of debts) {
     if (!isSandboxDestroyDue(debt, now)) continue;
     await host
-      .destroySandboxDurably(debt.target, "alarm_retry")
+      .destroySandboxDurably(debt.target, "alarm_retry", debt.keepSnapshot)
       .catch(() => undefined);
   }
 };

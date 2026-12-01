@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Plus gives you a smarter Stella in chat. Pro and Max are smarter everywhere, with more use.",
         "heading": "Choose your plan",
         "recommended": "Recommended",
         "currentPlan": "Current plan",
@@ -96,12 +95,9 @@
         "media": "Image, video, music and 3D",
         "voice": "Dictation and read-aloud",
         "byok": "Bring your own models and keys",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Add to chat",
       "tooManyBody": "You can attach up to {count} files at a time.",
       "tooManyTitle": "Too many files"
+    },
+    "heldSend": {
+      "title": "Sign in to keep going for free",
+      "description": "No AI subscription needed. Your message sends as soon as you're in."
     },
     "turnHold": {
       "signIn": "Waiting for you to sign in to {provider} on {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Max",
       "medium": "Medium",
       "xhigh": "XHigh"
+    },
+    "tabs": {
+      "ai": "AI plans"
     },
     "voiceAgent": {
       "description": "Show voice and call controls. Dictation works either way.",

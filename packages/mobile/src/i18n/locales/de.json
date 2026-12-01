@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Dieselbe Stella in jedem Plan. Größere Pläne geben dir mehr Nutzung.",
         "heading": "Wähle deinen Plan",
         "recommended": "Empfohlen",
         "currentPlan": "Aktueller Plan",
@@ -96,12 +95,9 @@
         "media": "Bild, Video, Musik und 3D",
         "voice": "Diktieren und Vorlesen",
         "byok": "Eigene Modelle und Schlüssel nutzen",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Zum Chat hinzufügen",
       "tooManyBody": "Du kannst höchstens {count} Dateien gleichzeitig anhängen.",
       "tooManyTitle": "Zu viele Dateien"
+    },
+    "heldSend": {
+      "title": "Melde dich an, um kostenlos weiterzumachen",
+      "description": "Kein KI-Abo nötig. Deine Nachricht wird gesendet, sobald du angemeldet bist."
     },
     "turnHold": {
       "signIn": "Warten auf deine Anmeldung bei {provider} auf {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Max",
       "medium": "Mittel",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "KI-Abos"
     },
     "voiceAgent": {
       "description": "Zeigt Sprach- und Anrufsteuerung. Diktieren funktioniert so oder so.",

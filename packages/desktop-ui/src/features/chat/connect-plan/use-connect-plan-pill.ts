@@ -54,7 +54,7 @@ export function useOnStellaModel(enabled: boolean): boolean {
   const localOnStella = useLocalOnStella(enabled && local);
   const { isAuthenticated } = useAuthState();
   const engines = useCloudEngines(enabled && !local && isAuthenticated);
-  return local ? localOnStella === true : engines?.execution.engine === "stella";
+  return local ? localOnStella === true : !isAuthenticated || engines?.execution.engine === "stella";
 }
 
 export function useConnectPlanPill(conversationId: string | null) {

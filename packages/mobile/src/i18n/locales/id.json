@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "Stella yang sama di setiap paket. Paket lebih besar memberi lebih banyak penggunaan.",
         "heading": "Pilih paket Anda",
         "recommended": "Direkomendasikan",
         "currentPlan": "Paket saat ini",
@@ -95,12 +94,9 @@
         "media": "Gambar, video, musik, dan 3D",
         "voice": "Dikte dan bacakan",
         "byok": "Gunakan model dan kunci Anda sendiri",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "Tambahkan ke obrolan",
       "tooManyBody": "Kamu bisa melampirkan hingga {count} file sekaligus.",
       "tooManyTitle": "Terlalu banyak file"
+    },
+    "heldSend": {
+      "title": "Masuk untuk lanjut gratis",
+      "description": "Tidak perlu langganan AI. Pesanmu terkirim begitu kamu masuk."
     },
     "turnHold": {
       "signIn": "Menunggu Anda masuk ke {provider} di {computer}",
@@ -1007,6 +1007,9 @@
       "max": "Maks",
       "medium": "Sedang",
       "xhigh": "Ekstra"
+    },
+    "tabs": {
+      "ai": "Paket AI"
     },
     "voiceAgent": {
       "description": "Tampilkan kontrol suara dan panggilan. Dikte tetap berfungsi.",

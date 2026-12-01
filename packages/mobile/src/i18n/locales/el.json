@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Η ίδια Stella σε κάθε πρόγραμμα. Τα μεγαλύτερα προγράμματα δίνουν περισσότερη χρήση.",
         "heading": "Επιλέξτε πρόγραμμα",
         "recommended": "Προτείνεται",
         "currentPlan": "Τρέχον πρόγραμμα",
@@ -96,12 +95,9 @@
         "media": "Εικόνα, βίντεο, μουσική και 3D",
         "voice": "Υπαγόρευση και ανάγνωση",
         "byok": "Φέρτε τα δικά σας μοντέλα και κλειδιά",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Προσθήκη στη συνομιλία",
       "tooManyBody": "Μπορείτε να επισυνάψετε έως {count} αρχεία κάθε φορά.",
       "tooManyTitle": "Πάρα πολλά αρχεία"
+    },
+    "heldSend": {
+      "title": "Συνδεθείτε για να συνεχίσετε δωρεάν",
+      "description": "Δεν χρειάζεστε συνδρομή σε AI. Το μήνυμά σας θα σταλεί μόλις συνδεθείτε."
     },
     "turnHold": {
       "signIn": "Αναμονή για τη σύνδεσή σας στο {provider} στο {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Μέγιστη",
       "medium": "Μεσαία",
       "xhigh": "Επιπλέον"
+    },
+    "tabs": {
+      "ai": "Προγράμματα AI"
     },
     "voiceAgent": {
       "description": "Εμφάνιση στοιχείων φωνής και κλήσεων. Η υπαγόρευση λειτουργεί έτσι κι αλλιώς.",

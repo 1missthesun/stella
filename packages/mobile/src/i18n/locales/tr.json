@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Her planda aynı Stella. Büyük planlar daha fazla kullanım sunar.",
         "heading": "Planınızı seçin",
         "recommended": "Önerilen",
         "currentPlan": "Mevcut plan",
@@ -96,12 +95,9 @@
         "media": "Görsel, video, müzik ve 3D",
         "voice": "Dikte ve sesli okuma",
         "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Sohbete ekle",
       "tooManyBody": "Bir kerede en fazla {count} dosya ekleyebilirsin.",
       "tooManyTitle": "Çok fazla dosya"
+    },
+    "heldSend": {
+      "title": "Ücretsiz devam etmek için giriş yap",
+      "description": "Yapay zekâ aboneliği gerekmez. Giriş yaptığın anda mesajın gönderilir."
     },
     "turnHold": {
       "signIn": "{computer} üzerinde {provider} oturumu açmanız bekleniyor",
@@ -1008,6 +1008,9 @@
       "max": "En yüksek",
       "medium": "Orta",
       "xhigh": "Ekstra"
+    },
+    "tabs": {
+      "ai": "Yapay zekâ planları"
     },
     "voiceAgent": {
       "description": "Ses ve arama kontrollerini göster. Dikte her durumda çalışır.",

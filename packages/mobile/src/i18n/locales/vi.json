@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "Cùng một Stella trong mọi gói. Gói lớn hơn cho bạn dùng nhiều hơn.",
         "heading": "Chọn gói của bạn",
         "recommended": "Đề xuất",
         "currentPlan": "Gói hiện tại",
@@ -95,12 +94,9 @@
         "media": "Hình ảnh, video, nhạc và 3D",
         "voice": "Đọc chính tả và đọc to",
         "byok": "Dùng mô hình và khóa của riêng bạn",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "Thêm vào cuộc trò chuyện",
       "tooManyBody": "Bạn có thể đính kèm tối đa {count} tệp mỗi lần.",
       "tooManyTitle": "Quá nhiều tệp"
+    },
+    "heldSend": {
+      "title": "Đăng nhập để tiếp tục miễn phí",
+      "description": "Không cần gói AI nào. Tin nhắn của bạn sẽ được gửi ngay khi bạn đăng nhập."
     },
     "turnHold": {
       "signIn": "Đang chờ bạn đăng nhập {provider} trên {computer}",
@@ -1007,6 +1007,9 @@
       "max": "Tối đa",
       "medium": "Trung bình",
       "xhigh": "Rất cao"
+    },
+    "tabs": {
+      "ai": "Gói AI"
     },
     "voiceAgent": {
       "description": "Hiện nút điều khiển giọng nói và cuộc gọi. Đọc chính tả vẫn hoạt động.",

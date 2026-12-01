@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Den samme Stella på alle abonnementer. Større abonnementer giver mere forbrug.",
         "heading": "Vælg dit abonnement",
         "recommended": "Anbefalet",
         "currentPlan": "Nuværende abonnement",
@@ -96,12 +95,9 @@
         "media": "Billede, video, musik og 3D",
         "voice": "Diktering og oplæsning",
         "byok": "Brug dine egne modeller og nøgler",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Føj til chat",
       "tooManyBody": "Du kan vedhæfte op til {count} filer ad gangen.",
       "tooManyTitle": "For mange filer"
+    },
+    "heldSend": {
+      "title": "Log ind for at fortsætte gratis",
+      "description": "Du behøver ikke et AI-abonnement. Din besked sendes, så snart du er logget ind."
     },
     "turnHold": {
       "signIn": "Venter på, at du logger ind på {provider} på {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Maks.",
       "medium": "Mellem",
       "xhigh": "Ekstra"
+    },
+    "tabs": {
+      "ai": "AI-abonnementer"
     },
     "voiceAgent": {
       "description": "Vis stemme- og opkaldsknapper. Diktering virker uanset hvad.",

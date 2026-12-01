@@ -85,7 +85,6 @@
         }
       },
       "plan": {
-        "lede": "Ta sama Stella w każdym planie. Większe plany dają więcej użycia.",
         "heading": "Wybierz plan",
         "recommended": "Polecany",
         "currentPlan": "Obecny plan",
@@ -98,12 +97,9 @@
         "media": "Obrazy, wideo, muzyka i 3D",
         "voice": "Dyktowanie i czytanie na głos",
         "byok": "Własne modele i klucze",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -133,6 +129,10 @@
       "sheetTitle": "Dodaj do czatu",
       "tooManyBody": "Jednorazowo możesz załączyć maksymalnie {count} plików.",
       "tooManyTitle": "Za dużo plików"
+    },
+    "heldSend": {
+      "title": "Zaloguj się, aby dalej korzystać za darmo",
+      "description": "Nie potrzebujesz subskrypcji AI. Wiadomość zostanie wysłana, gdy tylko się zalogujesz."
     },
     "turnHold": {
       "signIn": "Czekamy, aż zalogujesz się do {provider} na komputerze {computer}",
@@ -1010,6 +1010,9 @@
       "max": "Maks.",
       "medium": "Średni",
       "xhigh": "Ekstra"
+    },
+    "tabs": {
+      "ai": "Plany AI"
     },
     "voiceAgent": {
       "description": "Pokaż sterowanie głosem i połączeniami. Dyktowanie działa zawsze.",

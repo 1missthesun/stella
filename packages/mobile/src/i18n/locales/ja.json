@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "どのプランでも同じ Stella。上位プランほど利用量が増えます。",
         "heading": "プランを選択",
         "recommended": "おすすめ",
         "currentPlan": "現在のプラン",
@@ -95,12 +94,9 @@
         "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
         "byok": "自分のモデルとキーを使用",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "チャットに追加",
       "tooManyBody": "一度に添付できるファイルは {count} 件までです。",
       "tooManyTitle": "ファイルが多すぎます"
+    },
+    "heldSend": {
+      "title": "サインインして無料で続ける",
+      "description": "AI のサブスクリプションは不要です。サインインするとすぐにメッセージが送信されます。"
     },
     "turnHold": {
       "signIn": "{computer} で {provider} へのサインインを待っています",
@@ -1007,6 +1007,9 @@
       "max": "最大",
       "medium": "中",
       "xhigh": "特大"
+    },
+    "tabs": {
+      "ai": "AI プラン"
     },
     "voiceAgent": {
       "description": "音声と通話のコントロールを表示します。音声入力はどちらでも使えます。",

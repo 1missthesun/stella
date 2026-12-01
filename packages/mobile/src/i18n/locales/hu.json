@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Ugyanaz a Stella minden csomagban. A nagyobb csomagok több használatot adnak.",
         "heading": "Válassz csomagot",
         "recommended": "Ajánlott",
         "currentPlan": "Jelenlegi csomag",
@@ -96,12 +95,9 @@
         "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "byok": "Saját modellek és kulcsok",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Hozzáadás a csevegéshez",
       "tooManyBody": "Egyszerre legfeljebb {count} fájlt csatolhatsz.",
       "tooManyTitle": "Túl sok fájl"
+    },
+    "heldSend": {
+      "title": "Jelentkezz be, és folytasd ingyen",
+      "description": "Nincs szükség MI-előfizetésre. Az üzeneted elmegy, amint bejelentkeztél."
     },
     "turnHold": {
       "signIn": "Várakozás a(z) {provider}-bejelentkezésedre ezen: {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Max",
       "medium": "Közepes",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "AI-csomagok"
     },
     "voiceAgent": {
       "description": "Hang- és hívásvezérlők megjelenítése. A diktálás mindenképp működik.",

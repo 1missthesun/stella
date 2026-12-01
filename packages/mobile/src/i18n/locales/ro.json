@@ -84,7 +84,6 @@
         }
       },
       "plan": {
-        "lede": "Aceeași Stella în fiecare plan. Planurile mai mari oferă mai multă utilizare.",
         "heading": "Alege-ți planul",
         "recommended": "Recomandat",
         "currentPlan": "Planul actual",
@@ -97,12 +96,9 @@
         "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
         "byok": "Folosește propriile modele și chei",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -132,6 +128,10 @@
       "sheetTitle": "Adaugă în chat",
       "tooManyBody": "Poți atașa cel mult {count} fișiere odată.",
       "tooManyTitle": "Prea multe fișiere"
+    },
+    "heldSend": {
+      "title": "Conectează-te ca să continui gratuit",
+      "description": "Nu ai nevoie de niciun abonament AI. Mesajul tău pleacă imediat ce te conectezi."
     },
     "turnHold": {
       "signIn": "Se așteaptă să te conectezi la {provider} pe {computer}",
@@ -1009,6 +1009,9 @@
       "max": "Maxim",
       "medium": "Mediu",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Abonamente AI"
     },
     "voiceAgent": {
       "description": "Afișează comenzile de voce și apel. Dictarea funcționează oricum.",

@@ -85,7 +85,6 @@
         }
       },
       "plan": {
-        "lede": "Одна и та же Stella в каждом плане. Старшие планы дают больше использования.",
         "heading": "Выберите план",
         "recommended": "Рекомендуем",
         "currentPlan": "Текущий план",
@@ -98,12 +97,9 @@
         "media": "Изображения, видео, музыка и 3D",
         "voice": "Диктовка и чтение вслух",
         "byok": "Свои модели и ключи",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -133,6 +129,10 @@
       "sheetTitle": "Добавить в чат",
       "tooManyBody": "За один раз можно прикрепить не более {count} файлов.",
       "tooManyTitle": "Слишком много файлов"
+    },
+    "heldSend": {
+      "title": "Войдите, чтобы продолжить бесплатно",
+      "description": "Подписка на ИИ не нужна. Сообщение отправится, как только вы войдёте."
     },
     "turnHold": {
       "signIn": "Ожидаем, когда вы войдёте в {provider} на {computer}",
@@ -1010,6 +1010,9 @@
       "max": "Максимум",
       "medium": "Средняя",
       "xhigh": "Экстра"
+    },
+    "tabs": {
+      "ai": "Тарифы ИИ"
     },
     "voiceAgent": {
       "description": "Показывать кнопки голоса и звонков. Диктовка работает в любом случае.",

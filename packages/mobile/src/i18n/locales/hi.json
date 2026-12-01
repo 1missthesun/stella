@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "हर प्लान में वही Stella। बड़े प्लान ज़्यादा उपयोग देते हैं।",
         "heading": "अपना प्लान चुनें",
         "recommended": "सुझाया गया",
         "currentPlan": "मौजूदा प्लान",
@@ -96,12 +95,9 @@
         "media": "इमेज, वीडियो, संगीत और 3D",
         "voice": "डिक्टेशन और पढ़कर सुनाना",
         "byok": "अपने मॉडल और कुंजियाँ इस्तेमाल करें",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "चैट में जोड़ें",
       "tooManyBody": "आप एक बार में {count} फ़ाइलें तक अटैच कर सकते हैं.",
       "tooManyTitle": "बहुत ज़्यादा फ़ाइलें"
+    },
+    "heldSend": {
+      "title": "मुफ़्त में जारी रखने के लिए साइन इन करें",
+      "description": "किसी AI सदस्यता की ज़रूरत नहीं। साइन इन करते ही आपका संदेश भेज दिया जाएगा।"
     },
     "turnHold": {
       "signIn": "{computer} पर आपके {provider} में साइन इन करने की प्रतीक्षा है",
@@ -1008,6 +1008,9 @@
       "max": "अधिकतम",
       "medium": "मध्यम",
       "xhigh": "अतिरिक्त"
+    },
+    "tabs": {
+      "ai": "AI प्लान"
     },
     "voiceAgent": {
       "description": "वॉइस और कॉल कंट्रोल दिखाएँ। डिक्टेशन दोनों तरह काम करता है।",

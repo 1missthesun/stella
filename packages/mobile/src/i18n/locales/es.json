@@ -84,7 +84,6 @@
         }
       },
       "plan": {
-        "lede": "El mismo Stella en todos los planes. Los planes mayores te dan más uso.",
         "heading": "Elige tu plan",
         "recommended": "Recomendado",
         "currentPlan": "Plan actual",
@@ -97,12 +96,9 @@
         "media": "Imagen, vídeo, música y 3D",
         "voice": "Dictado y lectura en voz alta",
         "byok": "Usa tus propios modelos y claves",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -132,6 +128,10 @@
       "sheetTitle": "Añadir al chat",
       "tooManyBody": "Puedes adjuntar hasta {count} archivos a la vez.",
       "tooManyTitle": "Demasiados archivos"
+    },
+    "heldSend": {
+      "title": "Inicia sesión para seguir gratis",
+      "description": "No necesitas ninguna suscripción de IA. Tu mensaje se enviará en cuanto entres."
     },
     "turnHold": {
       "signIn": "Esperando a que inicies sesión en {provider} en {computer}",
@@ -1009,6 +1009,9 @@
       "max": "Máximo",
       "medium": "Medio",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Planes de IA"
     },
     "voiceAgent": {
       "description": "Muestra los controles de voz y llamada. El dictado funciona igual.",

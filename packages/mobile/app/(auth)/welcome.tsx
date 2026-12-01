@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StellaMarkHero } from "../../src/components/stella-mark/StellaMarkHero";
 import { makeSelfHostStyles } from "../../src/components/self-host/self-host-styles";
 import { tapLight } from "../../src/lib/haptics";
+import { enterMainShell, MAIN_TAB_HREFS } from "../../src/lib/last-main-tab";
 import { selfHostServersAvailable } from "../../src/lib/native-capabilities";
 import { stellaP2pAvailable } from "../../src/lib/p2p/link";
 import { useColors, useTheme } from "../../src/theme/theme-context";
@@ -42,7 +43,7 @@ export default function WelcomeScreen() {
           testID="welcome-use-stella"
           onPress={() => {
             tapLight();
-            router.push("/login");
+            enterMainShell(router, MAIN_TAB_HREFS.chat);
           }}
           style={({ pressed }) => [
             styles.primaryButton,

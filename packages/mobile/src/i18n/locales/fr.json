@@ -84,7 +84,6 @@
         }
       },
       "plan": {
-        "lede": "Le même Stella dans chaque forfait. Les forfaits supérieurs offrent plus d'utilisation.",
         "heading": "Choisissez votre forfait",
         "recommended": "Recommandé",
         "currentPlan": "Forfait actuel",
@@ -97,12 +96,9 @@
         "media": "Image, vidéo, musique et 3D",
         "voice": "Dictée et lecture à voix haute",
         "byok": "Vos propres modèles et clés",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -132,6 +128,10 @@
       "sheetTitle": "Ajouter au chat",
       "tooManyBody": "Vous pouvez joindre jusqu'à {count} fichiers à la fois.",
       "tooManyTitle": "Trop de fichiers"
+    },
+    "heldSend": {
+      "title": "Connectez-vous pour continuer gratuitement",
+      "description": "Aucun abonnement IA nécessaire. Votre message part dès que vous êtes connecté."
     },
     "turnHold": {
       "signIn": "En attente de votre connexion à {provider} sur {computer}",
@@ -1009,6 +1009,9 @@
       "max": "Max",
       "medium": "Moyen",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Forfaits IA"
     },
     "voiceAgent": {
       "description": "Affiche les commandes de voix et d'appel. La dictée fonctionne dans tous les cas.",

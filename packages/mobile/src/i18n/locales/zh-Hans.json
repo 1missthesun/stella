@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "每个套餐都是同一个 Stella。更高的套餐提供更多用量。",
         "heading": "选择你的套餐",
         "recommended": "推荐",
         "currentPlan": "当前套餐",
@@ -95,12 +94,9 @@
         "media": "图片、视频、音乐和 3D",
         "voice": "听写和朗读",
         "byok": "使用你自己的模型和密钥",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "添加到聊天",
       "tooManyBody": "每次最多可添加 {count} 个文件。",
       "tooManyTitle": "文件过多"
+    },
+    "heldSend": {
+      "title": "登录即可继续免费使用",
+      "description": "无需任何 AI 订阅。登录后你的消息会立即发送。"
     },
     "turnHold": {
       "signIn": "正在等待你在 {computer} 上登录 {provider}",
@@ -1007,6 +1007,9 @@
       "max": "最高",
       "medium": "中",
       "xhigh": "超高"
+    },
+    "tabs": {
+      "ai": "AI 套餐"
     },
     "voiceAgent": {
       "description": "显示语音和通话控件。听写不受影响。",

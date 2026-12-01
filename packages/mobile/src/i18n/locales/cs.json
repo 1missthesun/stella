@@ -85,7 +85,6 @@
         }
       },
       "plan": {
-        "lede": "Stejná Stella v každém tarifu. Větší tarify dávají více využití.",
         "heading": "Vyberte si tarif",
         "recommended": "Doporučeno",
         "currentPlan": "Aktuální tarif",
@@ -98,12 +97,9 @@
         "media": "Obrázky, video, hudba a 3D",
         "voice": "Diktování a předčítání",
         "byok": "Vlastní modely a klíče",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -133,6 +129,10 @@
       "sheetTitle": "Přidat do chatu",
       "tooManyBody": "Najednou můžete přiložit nejvýše {count} souborů.",
       "tooManyTitle": "Příliš mnoho souborů"
+    },
+    "heldSend": {
+      "title": "Přihlaste se a pokračujte zdarma",
+      "description": "Nepotřebujete žádné předplatné AI. Zpráva se odešle, jakmile se přihlásíte."
     },
     "turnHold": {
       "signIn": "Čeká se, až se přihlásíte k {provider} na počítači {computer}",
@@ -1010,6 +1010,9 @@
       "max": "Maximální",
       "medium": "Střední",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Tarify AI"
     },
     "voiceAgent": {
       "description": "Zobrazí ovládání hlasu a hovorů. Diktování funguje tak jako tak.",

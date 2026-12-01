@@ -84,7 +84,6 @@
         }
       },
       "plan": {
-        "lede": "Lo stesso Stella in ogni piano. I piani più grandi danno più utilizzo.",
         "heading": "Scegli il tuo piano",
         "recommended": "Consigliato",
         "currentPlan": "Piano attuale",
@@ -97,12 +96,9 @@
         "media": "Immagini, video, musica e 3D",
         "voice": "Dettatura e lettura ad alta voce",
         "byok": "Usa i tuoi modelli e le tue chiavi",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -132,6 +128,10 @@
       "sheetTitle": "Aggiungi alla chat",
       "tooManyBody": "Puoi allegare fino a {count} file alla volta.",
       "tooManyTitle": "Troppi file"
+    },
+    "heldSend": {
+      "title": "Accedi per continuare gratis",
+      "description": "Non serve nessun abbonamento IA. Il tuo messaggio parte appena accedi."
     },
     "turnHold": {
       "signIn": "In attesa che tu acceda a {provider} su {computer}",
@@ -1009,6 +1009,9 @@
       "max": "Massimo",
       "medium": "Medio",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "Piani IA"
     },
     "voiceAgent": {
       "description": "Mostra i controlli di voce e chiamata. La dettatura funziona comunque.",

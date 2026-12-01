@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "모든 요금제에서 같은 Stella. 상위 요금제일수록 사용량이 많습니다.",
         "heading": "요금제 선택",
         "recommended": "추천",
         "currentPlan": "현재 요금제",
@@ -95,12 +94,9 @@
         "media": "이미지, 동영상, 음악, 3D",
         "voice": "받아쓰기 및 소리 내어 읽기",
         "byok": "내 모델과 키 사용",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "채팅에 추가",
       "tooManyBody": "한 번에 최대 {count}개의 파일을 첨부할 수 있습니다.",
       "tooManyTitle": "파일이 너무 많습니다"
+    },
+    "heldSend": {
+      "title": "로그인하고 무료로 계속하기",
+      "description": "AI 구독은 필요 없어요. 로그인하면 바로 메시지가 전송돼요."
     },
     "turnHold": {
       "signIn": "{computer}에서 {provider} 로그인을 기다리는 중",
@@ -1007,6 +1007,9 @@
       "max": "최대",
       "medium": "보통",
       "xhigh": "매우 높음"
+    },
+    "tabs": {
+      "ai": "AI 요금제"
     },
     "voiceAgent": {
       "description": "음성 및 통화 컨트롤을 표시합니다. 받아쓰기는 어느 쪽이든 작동합니다.",

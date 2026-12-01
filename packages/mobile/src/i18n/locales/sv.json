@@ -83,7 +83,6 @@
         }
       },
       "plan": {
-        "lede": "Samma Stella i alla abonnemang. Större abonnemang ger mer användning.",
         "heading": "Välj abonnemang",
         "recommended": "Rekommenderas",
         "currentPlan": "Nuvarande abonnemang",
@@ -96,12 +95,9 @@
         "media": "Bild, video, musik och 3D",
         "voice": "Diktering och uppläsning",
         "byok": "Använd egna modeller och nycklar",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -131,6 +127,10 @@
       "sheetTitle": "Lägg till i chatten",
       "tooManyBody": "Du kan bifoga upp till {count} filer åt gången.",
       "tooManyTitle": "För många filer"
+    },
+    "heldSend": {
+      "title": "Logga in för att fortsätta gratis",
+      "description": "Du behöver ingen AI-prenumeration. Meddelandet skickas så fort du är inloggad."
     },
     "turnHold": {
       "signIn": "Väntar på att du loggar in på {provider} på {computer}",
@@ -1008,6 +1008,9 @@
       "max": "Max",
       "medium": "Medel",
       "xhigh": "Extra"
+    },
+    "tabs": {
+      "ai": "AI-abonnemang"
     },
     "voiceAgent": {
       "description": "Visa röst- och samtalskontroller. Diktering fungerar oavsett.",

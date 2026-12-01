@@ -84,7 +84,6 @@
         }
       },
       "plan": {
-        "lede": "אותה Stella בכל תוכנית. תוכניות גדולות יותר נותנות יותר שימוש.",
         "heading": "בחרו תוכנית",
         "recommended": "מומלץ",
         "currentPlan": "התוכנית הנוכחית",
@@ -97,12 +96,9 @@
         "media": "תמונות, וידאו, מוזיקה ותלת-ממד",
         "voice": "הכתבה והקראה",
         "byok": "השתמשו במודלים ובמפתחות שלכם",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -132,6 +128,10 @@
       "sheetTitle": "הוספה לצ׳אט",
       "tooManyBody": "אפשר לצרף עד {count} קבצים בכל פעם.",
       "tooManyTitle": "יותר מדי קבצים"
+    },
+    "heldSend": {
+      "title": "התחברו כדי להמשיך בחינם",
+      "description": "לא צריך מינוי ל-AI. ההודעה תישלח מיד כשתתחברו."
     },
     "turnHold": {
       "signIn": "ממתין שתתחבר ל-{provider} ב-{computer}",
@@ -1009,6 +1009,9 @@
       "max": "מקסימלי",
       "medium": "בינוני",
       "xhigh": "מוגבר"
+    },
+    "tabs": {
+      "ai": "מינויי AI"
     },
     "voiceAgent": {
       "description": "הצגת פקדי קול ושיחה. ההכתבה עובדת בכל מקרה.",

@@ -341,13 +341,17 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       return;
     }
 
-    if (onMain || onIndex || (mainChatRequested && !onLogin && !onWelcome)) {
+    if (onIndex || (mainChatRequested && !onLogin && !onWelcome && !onMain)) {
       if (directLanding === undefined) return;
       if (directLanding?.computerId) {
         router.replace("/p2p");
         router.push({ pathname: "/p2p/[id]", params: { id: directLanding.computerId } });
+      } else if (directLanding) {
+        router.replace("/p2p");
+      } else if (selfHostServersAvailable) {
+        router.replace("/welcome");
       } else {
-        router.replace(directLanding ? "/p2p" : selfHostServersAvailable ? "/welcome" : "/login");
+        enterMainShell(router, MAIN_TAB_HREFS.chat);
       }
     }
   }, [

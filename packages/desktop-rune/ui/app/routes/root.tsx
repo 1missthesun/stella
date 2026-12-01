@@ -348,14 +348,14 @@ export function RootLayout() {
   );
   const shellIsLive =
     conversationId !== null || (!isOnChatRoute && isCloudConversationReady);
-  const wantsSignIn = authBootstrapStatus === "signed_out" && !isPrivate;
+  const wantsSignIn = authBootstrapStatus === "signed_out" && !isPrivate && !platformCapabilities.website;
   const signInReady = useLazyReady(wantsSignIn, SignInScreen);
   const shouldDismissLaunchSplash =
     shellIsLive ||
     Boolean(authBootstrapError) ||
     showsMainConversationFailure ||
     authBootstrapStatus === "reauth_required" ||
-    (authBootstrapStatus === "signed_out" && (signInReady || isPrivate)) ||
+    (authBootstrapStatus === "signed_out" && (signInReady || isPrivate || platformCapabilities.website)) ||
     authBootstrapStatus === "needs_pairing";
   useEffect(() => {
     if (shouldDismissLaunchSplash) dismissLaunchSplash();

@@ -39,6 +39,13 @@ import {
 } from "@/features/cloud/paused-account";
 import { showToast } from "@/ui/toast";
 import { useTPlural } from "@/shared/i18n";
+import { platformCapabilities } from "@/platform/capabilities";
+import {
+  dismissHeldSendNotice,
+  holdSend,
+  presentHeldSendNotice,
+  retryHeldSend,
+} from "@/features/chat/held-send";
 import { useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
 import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
@@ -471,17 +478,39 @@ export function useFullShellChat({
     },
     [accountScope],
   );
-  const sendMessage = cloudChatPaused
-    ? queueWhilePaused
-    : cloudChat.sendsThroughJournal
-      ? cloudChat.sendMessage
-      : localSendMessage;
-  const waitingMessages = useWaitingMessages(accountScope);
-  const flushingWaitingRef = useRef<string | null>(null);
-  const flushedWaitingCountRef = useRef(0);
   const sendWhenSignedIn = cloudChat.sendsThroughJournal
     ? cloudChat.sendMessage
     : localSendMessage;
+  const sendWhenSignedInRef = useRef(sendWhenSignedIn);
+  sendWhenSignedInRef.current = sendWhenSignedIn;
+  const signedOutWebsite =
+    platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
+  const holdSignedOutWebsiteSend = useCallback(
+    async (args: SendMessageArgs) => {
+      holdSend({
+        conversationId: null,
+        retry: async () => await sendWhenSignedInRef.current(args),
+      });
+      presentHeldSendNotice(null);
+      return false;
+    },
+    [],
+  );
+  const sendMessage = cloudChatPaused
+    ? queueWhilePaused
+    : signedOutWebsite
+      ? holdSignedOutWebsiteSend
+      : cloudChat.sendsThroughJournal
+        ? cloudChat.sendMessage
+        : localSendMessage;
+  useEffect(() => {
+    if (!platformCapabilities.website || !cloudFeaturesEnabled || !activeConversationId) return;
+    dismissHeldSendNotice();
+    void retryHeldSend();
+  }, [activeConversationId, cloudFeaturesEnabled]);
+  const waitingMessages = useWaitingMessages(accountScope);
+  const flushingWaitingRef = useRef<string | null>(null);
+  const flushedWaitingCountRef = useRef(0);
   useEffect(() => {
     if (!cloudFeaturesEnabled || cloudChatPaused || !activeConversationId) return;
     const next = waitingMessages[0];
@@ -543,10 +572,11 @@ export function useFullShellChat({
   // main conversation, the chat picked locally). That is loading too, not an empty chat, so a
   // reload never flashes "Start a conversation" before the history arrives.
   const isInitialLoadingMessages =
-    activeConversationId === null ||
-    (isPrivateChat
-      ? localMessageFeed.isInitialLoading
-      : cloudChat.isInitialLoading);
+    !signedOutWebsite &&
+    (activeConversationId === null ||
+      (isPrivateChat
+        ? localMessageFeed.isInitialLoading
+        : cloudChat.isInitialLoading));
   const loadOlderMessages = isPrivateChat
     ? localMessageFeed.loadOlder
     : cloudChat.conversation.loadOlder;
@@ -734,7 +764,7 @@ export function useFullShellChat({
       chatContext,
       selectedText,
       conversationId: activeConversationId,
-      requireConversationId: true,
+      requireConversationId: !signedOutWebsite,
     }).canSubmit;
   const canSubmitWithText = submitWith(true);
   const canSubmitWithoutText = submitWith(hasUnsentAttachments);

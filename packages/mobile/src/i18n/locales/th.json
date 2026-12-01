@@ -82,7 +82,6 @@
         }
       },
       "plan": {
-        "lede": "Stella เดียวกันในทุกแพ็กเกจ แพ็กเกจที่ใหญ่กว่าให้การใช้งานมากขึ้น",
         "heading": "เลือกแพ็กเกจของคุณ",
         "recommended": "แนะนำ",
         "currentPlan": "แพ็กเกจปัจจุบัน",
@@ -95,12 +94,9 @@
         "media": "ภาพ วิดีโอ เพลง และ 3D",
         "voice": "การป้อนด้วยเสียงและการอ่านออกเสียง",
         "byok": "ใช้โมเดลและคีย์ของคุณเอง",
-        "freeReach": "~45 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -130,6 +126,10 @@
       "sheetTitle": "เพิ่มลงในแชต",
       "tooManyBody": "คุณแนบไฟล์ได้สูงสุด {count} ไฟล์ต่อครั้ง",
       "tooManyTitle": "ไฟล์มากเกินไป"
+    },
+    "heldSend": {
+      "title": "ลงชื่อเข้าใช้เพื่อใช้งานต่อฟรี",
+      "description": "ไม่ต้องสมัครสมาชิก AI ใดๆ ข้อความของคุณจะส่งทันทีที่คุณลงชื่อเข้าใช้"
     },
     "turnHold": {
       "signIn": "กำลังรอให้คุณลงชื่อเข้าใช้ {provider} บน {computer}",
@@ -1007,6 +1007,9 @@
       "max": "สูงสุด",
       "medium": "ปานกลาง",
       "xhigh": "สูงพิเศษ"
+    },
+    "tabs": {
+      "ai": "แพ็กเกจ AI"
     },
     "voiceAgent": {
       "description": "แสดงปุ่มควบคุมเสียงและการโทร การบอกตามคำพูดใช้ได้ทั้งสองแบบ",

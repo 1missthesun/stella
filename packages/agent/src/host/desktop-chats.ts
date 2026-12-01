@@ -1860,6 +1860,7 @@ export function desktopChats(options: DesktopChatsOptions) {
             sources: desktopContextSources({
               stellaHome: options.dataDir,
               backendUrl: options.siteAuth()?.baseUrl,
+              signedIn: () => options.siteAuth() !== null,
               ...(options.memoryEnabled ? { memoryEnabled: options.memoryEnabled } : {}),
               destination,
               ...(options.executionContext ? { executionContext: sharedExecutionContext } : {}),

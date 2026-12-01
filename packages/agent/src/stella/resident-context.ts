@@ -19,6 +19,7 @@ export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
   "skills",
   "execution-devices",
   "execution-destination",
+  "account",
   "engine-model",
   "built-in-model",
   "working-directory",

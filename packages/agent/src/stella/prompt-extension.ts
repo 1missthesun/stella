@@ -27,7 +27,7 @@ import {
   residentContextHook,
   runsOn,
 } from "./resident-context.ts";
-import type { StellaAgentPromptId, StellaContextSources } from "./context.ts";
+import type { StellaAccountState, StellaAgentPromptId, StellaContextSources } from "./context.ts";
 import { rulesDoc, standingRulesSection, startupDoc } from "./standing-rules.ts";
 
 export const STELLA_PROMPT_EXTENSION = "stella-prompt";
@@ -119,6 +119,15 @@ const agentIdentity: PromptSection["render"] = async (input, context) => {
   });
 };
 
+const ACCOUNT_TEXT: Record<StellaAccountState, string> = {
+  signed_in:
+    "The user is signed in to their Stella account: conversations, memory, views, Drive and settings sync across their devices, and schedules run in the cloud while their computers are off.",
+  signed_out: [
+    "The user hasn't signed in to a Stella account, so everything stays on this computer: no sync, phone, web chat, Stella Drive or other devices, and schedules and tasks run only while Stella runs here.",
+    "Don't describe or promise any of those as theirs. When one is what they want, say a free sign-in adds it (Sign in, top right).",
+  ].join("\n"),
+};
+
 const orchestratorOnly = (
   render: (input: PromptInput, context: Context) => Promise<string | undefined>,
 ): PromptSection["render"] =>
@@ -181,6 +190,13 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
       const snapshot = await sources.executionContext(input.conversationId, context);
       return snapshot && renderExecutionDestination(snapshot);
     }),
+    section(
+      "account",
+      async (_input, context) => {
+        const state = await sources.account?.(context);
+        return state && ACCOUNT_TEXT[state];
+      },
+    ),
     section(ENGINE_MODEL_SECTION, async (input) =>
       input.agent.model ? engineModelText(runsOn(input.agent.model.provider, input.agent.model.modelId, input.agent.thinkingLevel)) : undefined,
     ),

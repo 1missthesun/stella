@@ -881,6 +881,7 @@ export class PiConversationRuntime {
       executionContext: async () =>
         this.#binding?.sources.executionContext ?? (await this.#agentState()).executionContext,
       locale: async () => (this.#binding ? this.#binding.sources.locale : (await this.#agentState()).locale),
+      account: async () => "signed_in",
       codeHistory: async (agentType) => {
         if (agentType !== "orchestrator") return true;
         const sources = await turn();

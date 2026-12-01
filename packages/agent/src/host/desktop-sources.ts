@@ -126,6 +126,7 @@ export type DesktopSourcesOptions = {
   cloudStored?: boolean;
   executionContext?: () => Promise<ExecutionContextSnapshot | undefined>;
   board?: () => Promise<string | undefined>;
+  signedIn?: () => boolean;
 };
 
 export function desktopContextSources(options: DesktopSourcesOptions): StellaContextSources {
@@ -158,6 +159,7 @@ export function desktopContextSources(options: DesktopSourcesOptions): StellaCon
       });
     },
     locale: async () => options.locale?.(),
+    ...(options.signedIn ? { account: async () => (options.signedIn!() ? "signed_in" : "signed_out") } : {}),
     codeHistory: async (agentType) => agentType !== "orchestrator" || options.cloudStored === true,
     ...(options.board ? { board: options.board } : {}),
   };

@@ -118,11 +118,11 @@ export function localDriveBlobs(dir: string, baseUrl: () => string, drawPage?: P
         return null;
       }
     },
-    commit(uploadId) {
-      const blob = randomBytes(16).toString("hex");
+    name: () => randomBytes(16).toString("hex"),
+    commit(uploadId, blob) {
+      if (!ID.test(uploadId) || !ID.test(blob)) throw new Error("Not an upload or a version name.");
       renameSync(join(uploads, uploadId), join(files, blob));
       chmodSync(join(files, blob), 0o600);
-      return blob;
     },
     discard(uploadId) {
       if (ID.test(uploadId)) rmSync(join(uploads, uploadId), { force: true });

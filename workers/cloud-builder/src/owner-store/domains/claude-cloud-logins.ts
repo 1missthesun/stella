@@ -418,12 +418,16 @@ export const claudeCloudLoginCommit = async (
   parseCredentials(credentials);
   const sealed = await seal(ctx, key, credentials);
   const stored = fileOf(ctx.db, key);
-  // A holder whose lease ran out and was taken over still has the only live
-  // refresh token if the turn that took over found the old one refused.
+  // A renewal from a turn that no longer holds the lease (its lease ran out
+  // and was taken over, or a killed turn's renewal handed in later by the
+  // next turn in its container) is taken whenever Claude Code renewed it
+  // later than the stored copy: once Anthropic renewed it, it holds the only
+  // live refresh token, whether or not the turn that took over has already
+  // found the stored one refused. It also ends any lease taken since, so that
+  // lease's holder can't overwrite it with a copy renewed from the spent token.
   const rescues =
     stored !== null &&
     stored.lease_id !== lease &&
-    stored.ended === 1 &&
     renewedLater(credentials, await unseal(ctx, key, stored.sealed));
   const now = Date.now();
   const row = fileOf(ctx.db, key);
@@ -452,7 +456,7 @@ export const claudeCloudLoginCommit = async (
     version: row.version + 1,
     holder,
     ended: health.ended,
-    ...(rescues ? { rescued: true } : {}),
+    ...(rescues ? { rescued: true, overLease: row.lease_holder } : {}),
   });
   await dropArchiveWhenDone(ctx).catch(() => undefined);
   if (health.ended) return ended;

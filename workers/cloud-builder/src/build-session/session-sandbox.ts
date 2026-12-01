@@ -35,6 +35,7 @@ import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnError } from "./shared/errors.js";
 import type { Env } from "./shared/env.js";
 import {
+  AGENT_THREAD_SANDBOX_KEY,
   agentExecutionMarkerKey,
   BUILD_SESSION_CONTAINER_SIZE_KEYS,
   exactTurnIdentityMatches,
@@ -188,7 +189,7 @@ const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): 
 };
 
 /** What woke an owner's spare, in `agent_spare_prepared`, so its cost can be split by path. */
-export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "pi_composer" | "pi_turn" | "pi_claim";
+export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "orchestrator_claim" | "pi_composer" | "pi_turn" | "pi_claim";
 
 const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn", "pi_claim"];
 
@@ -252,6 +253,58 @@ export const prepareAgentSpare = async (
   const sandboxId = await reserveAgentSpare(env, ownerId);
   if (sandboxId) await bootAgentSpare(env, ownerId, sandboxId, source);
 };
+
+/**
+ * An orchestrator whose own container isn't running takes the owner's spare, instead of waiting for Cloudflare to
+ * place, pull and boot one (often 10-25 s on a machine without the owner's snapshot). Its state lives in its turn
+ * checkpoints, not the container, so any warm container of the owner's world serves it. The caller pins the thread to
+ * the spare it got; the next spare starts booting either way, for the task the orchestrator is likely to start.
+ */
+export const claimOrchestratorSpare = async (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
+  turn: Pick<TurnRequest, "ownerId" | "threadId"> & { turnId?: string },
+  current: string,
+): Promise<string | null> => {
+  if (host.env.AGENT_SPARES !== "1") return null;
+  const size = await agentContainerSize(
+    host.ctx.storage,
+    BUILD_SESSION_CONTAINER_SIZE_KEYS,
+    initialInstanceSize({}),
+  );
+  if (size !== initialInstanceSize({})) return null;
+  const checked = performance.now();
+  const running = await agentContainerRunning(
+    sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
+    log,
+  );
+  const checkMs = Math.round(performance.now() - checked);
+  if (running) return null;
+  const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+    .claimAgentSpare()
+    .catch(() => null);
+  host.ctx.waitUntil(
+    prepareAgentSpare(host.env, turn.ownerId, "orchestrator_claim").catch(() => undefined),
+  );
+  log("info", claimed ? "orchestrator_spare_claimed" : "orchestrator_spare_missing", {
+    ...(turn.turnId ? { turnId: turn.turnId } : {}),
+    threadId: turn.threadId,
+    checkMs,
+    ...(claimed ? { sandbox: claimed.slice(0, 16) } : {}),
+  });
+  return claimed;
+};
+
+/** Pins the thread to the spare it claimed, unless another claim pinned it to a different container meanwhile. */
+export const pinThreadToSpare = async (
+  storage: DurableObjectStorage,
+  expected: string | undefined,
+  spare: string,
+): Promise<boolean> =>
+  await storage.transaction(async (txn) => {
+    if ((await txn.get<string>(AGENT_THREAD_SANDBOX_KEY)) !== expected) return false;
+    await txn.put(AGENT_THREAD_SANDBOX_KEY, spare);
+    return true;
+  });
 
 /** The owner's spare for a new agent thread's first turn, when one fits it. The next spare starts booting. */
 export const claimAgentSpare = async (
@@ -345,6 +398,10 @@ export const prewarmOrchestratorContainer = async (
   host.ctx.waitUntil(
     prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
   );
+  const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+  let sandboxId = pinned ?? (await agentSandboxId(ownerId, threadId));
+  const spare = await claimOrchestratorSpare(host, { ownerId, threadId }, sandboxId);
+  if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) sandboxId = spare;
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,
@@ -353,7 +410,7 @@ export const prewarmOrchestratorContainer = async (
   const handle = sandboxHandle(
     host.env,
     {
-      sandboxId: await agentSandboxId(ownerId, threadId),
+      sandboxId,
       size,
       workload: "world",
     },

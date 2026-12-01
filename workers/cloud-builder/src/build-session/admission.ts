@@ -25,7 +25,7 @@ import {
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { agentSandboxId } from "../workspace.js";
-import { claimAgentSpare } from "./session-sandbox.js";
+import { claimAgentSpare, claimOrchestratorSpare } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -439,15 +439,17 @@ export const acceptAgentTurn = async (
   const pinnedContainerId = turn.threadId
     ? await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)
     : undefined;
-  const spareContainerId =
-    turn.threadId && !pinnedContainerId && !(await host.ctx.storage.get("turn"))
-      ? await claimAgentSpare(host, turn)
-      : null;
-  const agentContainerId = turn.threadId
-    ? (pinnedContainerId ??
-      spareContainerId ??
-      (await agentSandboxId(turn.ownerId, turn.threadId)))
+  const ownContainerId = turn.threadId
+    ? (pinnedContainerId ?? (await agentSandboxId(turn.ownerId, turn.threadId)))
     : undefined;
+  const spareContainerId = !turn.threadId || !ownContainerId
+    ? null
+    : turn.agentRole === "orchestrator"
+      ? await claimOrchestratorSpare(host, turn, ownContainerId)
+      : !pinnedContainerId && !(await host.ctx.storage.get("turn"))
+        ? await claimAgentSpare(host, turn)
+        : null;
+  const agentContainerId = spareContainerId ?? ownContainerId;
   const admission = await host.ctx.blockConcurrencyWhile(
     async (): Promise<Admission> => {
       const current = await host.ctx.storage.get<TurnRequest>("turn");
@@ -532,7 +534,12 @@ export const acceptAgentTurn = async (
         };
       }
       const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
-      const sandboxId = pinned ?? agentContainerId;
+      // A spare claimed for this turn replaces the pin it was claimed against;
+      // a pin another claim made meanwhile wins, and the spare goes unused.
+      const sandboxId =
+        spareContainerId && pinned === pinnedContainerId
+          ? spareContainerId
+          : (pinned ?? agentContainerId);
       const orphan =
         await host.ctx.storage.get<PendingTerminal>("pendingTerminal");
       const orphanTurn = orphan
@@ -550,7 +557,7 @@ export const acceptAgentTurn = async (
       }
       await host.ctx.storage.put({
         ...(sandboxId ? { sandboxId } : {}),
-        ...(!pinned && spareContainerId && sandboxId === spareContainerId
+        ...(spareContainerId && sandboxId === spareContainerId
           ? { [AGENT_THREAD_SANDBOX_KEY]: spareContainerId }
           : {}),
         turn: durableTurnRecord(turn),

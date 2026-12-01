@@ -26,7 +26,7 @@ import {
   getMagicLinkSubject,
   NEW_SIGN_IN_SUBJECT,
 } from "./email-templates.js";
-import { magicLinkLandingUrl, stellaHandoff, type HandoffApi } from "./handoff.js";
+import { bindMagicLinkToRequest, bindOttToRequest, magicLinkLandingUrl, stellaHandoff, type HandoffApi } from "./handoff.js";
 import { integrityErrorMessage, integrityPurposeForPath, verifyAuthRequestProof } from "./integrity.js";
 import { oauthStateBinding } from "./oauth-binding.js";
 import { ottCookieHeader } from "./ott-cookie.js";
@@ -210,7 +210,7 @@ const expoOAuthProxy = (): BetterAuthPlugin => {
   return proxy as BetterAuthPlugin;
 };
 
-const nativeOttRedirect = (): BetterAuthPlugin => ({
+const nativeOttRedirect = (env: AuthEnv): BetterAuthPlugin => ({
   id: "stella-native-ott-redirect",
   hooks: {
     after: [
@@ -229,6 +229,13 @@ const nativeOttRedirect = (): BetterAuthPlugin => ({
           ctx.context.responseHeaders?.delete("set-ott");
           const requestOrigin = ctx.request ? new URL(ctx.request.url).origin : new URL(ctx.context.baseURL).origin;
           if (redirectUrl.origin === requestOrigin) {
+            await bindOttToRequest(env.DB, authUrl(env), {
+              ott: token,
+              redirectTo: redirectUrl,
+              path: ctx.path,
+              providerId: typeof ctx.params?.id === "string" ? ctx.params.id : undefined,
+              user: ctx.context.newSession?.user,
+            });
             ctx.context.responseHeaders?.append("set-cookie", ottCookieHeader(token));
           } else if (redirectUrl.protocol !== "https:" && redirectUrl.protocol !== "http:") {
             // A native app scheme (stella://) never reaches a server, and every
@@ -559,10 +566,13 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
       signedInDevices(env),
       pushSignOutTeardown(env),
       oneTimeToken({ storeToken: "hashed", expiresIn: 3, disableClientRequest: true, setOttHeaderOnNewSession: true }),
-      nativeOttRedirect(),
+      nativeOttRedirect(env),
       magicLink({
         storeToken: "hashed",
-        sendMagicLink: ({ email, url }) => sendMagicLinkEmail(env, email, magicLinkLandingUrl(url)),
+        sendMagicLink: async ({ email, url, token }) => {
+          await bindMagicLinkToRequest(env.DB, authUrl(env), { email, url, token });
+          await sendMagicLinkEmail(env, email, magicLinkLandingUrl(url));
+        },
       }),
       jwt({
         jwks: { keyPairConfig: { alg: "RS256", modulusLength: 2048 } },

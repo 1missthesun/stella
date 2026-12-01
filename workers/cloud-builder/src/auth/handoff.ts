@@ -5,7 +5,7 @@ import {
   type SignInHandoffStatus,
   type SignInHandoffStatusEntry,
 } from "@stella/contracts/auth-handoff";
-import type { BetterAuthPlugin } from "better-auth";
+import { APIError, type BetterAuthPlugin } from "better-auth";
 import { Effect } from "effect";
 import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from "better-auth/crypto";
@@ -27,8 +27,10 @@ export type HandoffApi = {
     body: { token: string };
     headers: Headers;
     returnHeaders: true;
-  }): Promise<{ headers: Headers; response: { user?: { id?: unknown } } }>;
+  }): Promise<{ headers: Headers; response: IssuedSessionBody }>;
 };
+
+type IssuedSessionBody = { user?: { id?: unknown; email?: unknown }; session?: { id?: unknown } } | null;
 
 export type HandoffConfig = {
   env: Cloudflare.Env;
@@ -49,6 +51,9 @@ const CLAIM_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 const MAGIC_LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,256}$/;
 const MAGIC_LINK_VERIFY_PATH = "/magic-link/verify";
+const LINK_VERIFY_PATH = "/link/verify";
+const SOCIAL_VERIFY_PATH = "/desktop-social/verify";
+const SOCIAL_FLOW_PREFIX = "desktop-social:";
 const MAGIC_LINK_LANDING_PATH = "/link/open";
 const OTT_PATTERN = /^[A-Za-z0-9._~-]{8,2048}$/;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
@@ -206,10 +211,128 @@ const normalizeReturnTarget = (rawReturnTo: string, requestOrigin: string): stri
   }
 };
 
-const sessionTokenOf = (result: { headers: Headers; response: { user?: { id?: unknown } } }) => ({
-  token: result.headers.get("set-auth-token")?.trim() ?? "",
-  userId: typeof result.response?.user?.id === "string" ? result.response.user.id : "",
+type IssuedSession = { token: string; userId: string; email: string; sessionId: string };
+
+const issuedSessionOf = (headers: Headers, body: IssuedSessionBody): IssuedSession => ({
+  token: headers.get("set-auth-token")?.trim() ?? "",
+  userId: typeof body?.user?.id === "string" ? body.user.id : "",
+  email: typeof body?.user?.email === "string" ? body.user.email.trim().toLowerCase() : "",
+  sessionId: typeof body?.session?.id === "string" ? body.session.id : "",
 });
+
+/**
+ * The app request a same-origin verify URL hands its sign-in to, and that request's flow: an email
+ * link (`/link/verify`) or a desktop social sign-in (`/desktop-social/verify`).
+ */
+const handoffTargetOf = (
+  backendUrl: string,
+  url: string | URL | undefined,
+): { requestId: string; flow: "email" | "social" } | null => {
+  if (!url) return null;
+  try {
+    const target = new URL(url);
+    const base = new URL(`${backendUrl}/api/auth`);
+    if (target.origin !== base.origin) return null;
+    const flow =
+      target.pathname === `${base.pathname}${LINK_VERIFY_PATH}`
+        ? "email"
+        : target.pathname === `${base.pathname}${SOCIAL_VERIFY_PATH}`
+          ? "social"
+          : null;
+    const requestId = target.searchParams.get("requestId") ?? "";
+    return flow && REQUEST_ID_PATTERN.test(requestId) ? { requestId, flow } : null;
+  } catch {
+    return null;
+  }
+};
+
+const isSocialRequest = (row: Pick<LinkRow, "email">): boolean => row.email.startsWith(SOCIAL_FLOW_PREFIX);
+
+type IssuedKind = "magic-link" | "ott";
+type IssuedBinding = { identity: string; user_id: string | null };
+
+const issuedHash = (kind: IssuedKind, credential: string) => sha256Base64Url(`${kind}\n${credential}`);
+
+/**
+ * Records that a sign-in credential was issued for one app request, and for whom: the request's
+ * email for an email link, or `desktop-social:<provider>` for a social sign-in. Only a pending
+ * request whose own identity is `identity` takes it; completing the request needs this record.
+ */
+const bindIssued = async (
+  db: D1Database,
+  kind: IssuedKind,
+  credential: string,
+  requestId: string,
+  identity: string,
+  userId: string | null,
+): Promise<boolean> => {
+  const bound = await db
+    .prepare(
+      `INSERT INTO auth_link_request_tokens (token_hash, request_id, kind, identity, user_id, expires_at)
+       SELECT ?, request_id, ?, email, ?, expires_at FROM auth_link_requests
+        WHERE request_id = ? AND status = 'pending' AND expires_at > ? AND email = ?
+       ON CONFLICT (token_hash) DO NOTHING`,
+    )
+    .bind(await issuedHash(kind, credential), kind, userId, requestId, Date.now(), identity)
+    .run();
+  return (bound.meta.changes ?? 0) > 0;
+};
+
+/**
+ * Runs where Better Auth hands out an email link: a link whose callback is an app request is
+ * bound to that request, and only when it goes to the request's own email. Email links never
+ * finish a social request. Refusing here means no link is sent.
+ */
+export const bindMagicLinkToRequest = async (
+  db: D1Database | undefined,
+  backendUrl: string,
+  link: { email: string; url: string; token: string },
+): Promise<void> => {
+  let callbackURL: string | undefined;
+  try {
+    callbackURL = new URL(link.url).searchParams.get("callbackURL") ?? undefined;
+  } catch {
+    return;
+  }
+  const target = handoffTargetOf(backendUrl, callbackURL);
+  if (!target) return;
+  const refusal = () =>
+    new APIError("BAD_REQUEST", { message: "This sign-in has expired. Go back to Stella and sign in again." });
+  if (target.flow !== "email" || !db) throw refusal();
+  const email = link.email.trim().toLowerCase();
+  if (!(await bindIssued(db, "magic-link", link.token, target.requestId, email, null))) throw refusal();
+};
+
+/**
+ * Runs where a browser sign-in is about to carry its one-time token to a same-origin page. When
+ * that page is an app request's verify page, the token is bound to the request if the sign-in
+ * matches the request's flow and identity: a social callback from the request's own provider, or
+ * an email link for the request's own email.
+ */
+export const bindOttToRequest = async (
+  db: D1Database | undefined,
+  backendUrl: string,
+  issued: {
+    ott: string;
+    redirectTo: URL;
+    path: string | undefined;
+    providerId: string | undefined;
+    user: { id?: unknown; email?: unknown } | undefined;
+  },
+): Promise<void> => {
+  const target = handoffTargetOf(backendUrl, issued.redirectTo);
+  if (!target || !db) return;
+  const userId = typeof issued.user?.id === "string" ? issued.user.id : "";
+  if (!userId) return;
+  let identity = "";
+  if (target.flow === "social" && issued.path?.startsWith("/callback/") && issued.providerId) {
+    identity = `${SOCIAL_FLOW_PREFIX}${issued.providerId}`;
+  } else if (target.flow === "email" && issued.path === MAGIC_LINK_VERIFY_PATH && typeof issued.user?.email === "string") {
+    identity = issued.user.email.trim().toLowerCase();
+  }
+  if (!identity) return;
+  await bindIssued(db, "ott", issued.ott, target.requestId, identity, userId);
+};
 
 export const magicLinkLandingUrl = (verifyUrl: string): string => {
   const url = new URL(verifyUrl);
@@ -227,6 +350,24 @@ export const stellaHandoff = (config: HandoffConfig) => {
 
   const linkRow = (requestId: string) =>
     db().prepare("SELECT * FROM auth_link_requests WHERE request_id = ?").bind(requestId).first<LinkRow>();
+
+  const issuedFor = async (kind: IssuedKind, credential: string, row: LinkRow): Promise<IssuedBinding | null> =>
+    await db()
+      .prepare(
+        `SELECT identity, user_id FROM auth_link_request_tokens
+          WHERE token_hash = ? AND request_id = ? AND kind = ? AND identity = ? AND expires_at > ?`,
+      )
+      .bind(await issuedHash(kind, credential), row.request_id, kind, row.email, Date.now())
+      .first<IssuedBinding>();
+
+  const revokeIssued = async (issued: IssuedSession) => {
+    if (!issued.sessionId || !issued.userId) return;
+    await db()
+      .prepare(`DELETE FROM "session" WHERE "id" = ? AND "userId" = ?`)
+      .bind(issued.sessionId, issued.userId)
+      .run()
+      .catch(() => console.error("[auth] Couldn't revoke an unclaimed handoff session"));
+  };
 
   // A client-made attempt id lets the app watch its request before the start reply arrives. Sending
   // it again (a lost reply, a resend of the same attempt) is the same request only with the same
@@ -283,26 +424,47 @@ export const stellaHandoff = (config: HandoffConfig) => {
     return SIGN_IN_ATTEMPT_ID_PATTERN.test(attemptId) ? attemptId : null;
   };
 
-  const completeLinkRequest = async (requestId: string, token: string, toUserId: string) => {
-    const tokenEnc = await encrypt(token);
-    await db()
+  /**
+   * Stores a session made for `row` onto it, only when the session is for the identity the
+   * request's credential was issued to, and only while the request is still pending. A session
+   * that isn't stored is revoked: nothing else can ever claim it.
+   */
+  const storeIssuedSession = async (
+    row: LinkRow,
+    binding: IssuedBinding,
+    issued: IssuedSession,
+  ): Promise<"stored" | "done" | "rejected" | "lost"> => {
+    const sameIdentity =
+      (binding.user_id === null || binding.user_id === issued.userId) &&
+      (isSocialRequest(row) || issued.email === row.email);
+    if (!sameIdentity) {
+      await revokeIssued(issued);
+      return "rejected";
+    }
+    const now = Date.now();
+    const stored = await db()
       .prepare(
         `UPDATE auth_link_requests SET status = 'completed', token_enc = ?, to_user_id = ?, completed_at = ?
-          WHERE request_id = ? AND status = 'pending' AND expires_at > ?`,
+          WHERE request_id = ? AND email = ? AND status = 'pending' AND expires_at > ?`,
       )
-      .bind(tokenEnc, toUserId, Date.now(), requestId, Date.now())
+      .bind(await encrypt(issued.token), issued.userId, now, row.request_id, row.email, now)
       .run();
+    if ((stored.meta.changes ?? 0) > 0) return "stored";
+    await revokeIssued(issued);
+    const after = await linkRow(row.request_id);
+    return after && after.status !== "pending" ? "done" : "lost";
   };
 
-  const exchangeOtt = async (ott: string) => {
+  const exchangeOtt = async (ott: string): Promise<IssuedSession> => {
     try {
-      return sessionTokenOf(
-        await config.api().verifyOneTimeToken({ body: { token: ott }, headers: new Headers(), returnHeaders: true }),
-      );
+      const result = await config
+        .api()
+        .verifyOneTimeToken({ body: { token: ott }, headers: new Headers(), returnHeaders: true });
+      return issuedSessionOf(result.headers, result.response);
     } catch {
       // Never log the thrown value: it may echo the one-time credential.
       console.error("[auth] Server-side OTT verification failed");
-      return { token: "", userId: "" };
+      return { token: "", userId: "", email: "", sessionId: "" };
     }
   };
 
@@ -324,18 +486,29 @@ export const stellaHandoff = (config: HandoffConfig) => {
       console.warn(JSON.stringify({ event: "auth_handoff_stale", path, method: isPost ? "POST" : "GET", reason }));
       return withClearedOttCookie(confirmPage(EXPIRED_COPY, null, config.websiteUrl));
     };
+    // The browser's sign-in finishes this request only when its one-time token was issued for it,
+    // through the request's own flow.
+    const bindingOf = async (pending: LinkRow): Promise<IssuedBinding | string> => {
+      if (isSocialRequest(pending) !== (path === SOCIAL_VERIFY_PATH)) return "wrong_flow";
+      return (await issuedFor("ott", ott, pending)) ?? "not_for_request";
+    };
     if (!isPost) {
       if (stale) return expiredPage(stale);
       if (row?.status !== "pending") return withClearedOttCookie(doneRedirect());
+      const binding = await bindingOf(row);
+      if (typeof binding === "string") return expiredPage(binding);
       const action = `${config.backendUrl}/api/auth${path}?requestId=${encodeURIComponent(requestId)}`;
       return confirmPage(copy, action, config.websiteUrl);
     }
     if (!isSameOriginPost(ctx.request)) return bridgeResponse(403);
     if (stale) return expiredPage(stale);
     if (row?.status === "pending") {
-      const { token, userId } = await exchangeOtt(ott);
-      if (token && userId) {
-        await completeLinkRequest(requestId, token, userId);
+      const binding = await bindingOf(row);
+      if (typeof binding === "string") return expiredPage(binding);
+      const issued = await exchangeOtt(ott);
+      if (issued.token && issued.userId) {
+        const outcome = await storeIssuedSession(row, binding, issued);
+        if (outcome === "rejected" || outcome === "lost") return expiredPage(`session_${outcome}`);
       } else {
         // A double-click sends two POSTs with one token: the browser shows
         // the second, whose exchange fails while the first may still be
@@ -379,19 +552,6 @@ export const stellaHandoff = (config: HandoffConfig) => {
     return Number.isFinite(at) && at > Date.now();
   };
 
-  const handoffRequestOf = (query: MagicLinkVerifyQuery): string | null => {
-    if (!query.callbackURL) return null;
-    try {
-      const target = new URL(query.callbackURL);
-      const verify = new URL(`${config.backendUrl}/api/auth/link/verify`);
-      if (target.origin !== verify.origin || target.pathname !== verify.pathname) return null;
-      const requestId = target.searchParams.get("requestId") ?? "";
-      return REQUEST_ID_PATTERN.test(requestId) ? requestId : null;
-    } catch {
-      return null;
-    }
-  };
-
   const openMagicLink = async (ctx: {
     query?: Record<string, unknown>;
     request?: Request;
@@ -414,11 +574,18 @@ export const stellaHandoff = (config: HandoffConfig) => {
       }
       if (!ctx.context.isTrustedOrigin(decoded, { allowRelativePaths: true })) return bridgeResponse(403);
     }
-    const requestId = handoffRequestOf(query);
+    const target = handoffTargetOf(config.backendUrl, query.callbackURL);
+    // An email link goes only to an email request, and only to the one it was sent for.
+    if (target && target.flow !== "email") return expiredPage("wrong_flow");
+    const requestId = target?.requestId ?? null;
     const row = requestId ? await linkRow(requestId) : null;
+    let binding: IssuedBinding | null = null;
     if (requestId) {
       if (row && row.status !== "pending") return doneRedirect(isPost ? 303 : 302);
       if (!row || row.expires_at <= Date.now()) return expiredPage("request_expired");
+      if (isSocialRequest(row)) return expiredPage("wrong_flow");
+      binding = await issuedFor("magic-link", query.token, row);
+      if (!binding) return expiredPage("link_not_for_request");
     }
     if (!isPost) {
       if (!(await magicLinkUsable(query.token))) return expiredPage("link_used_or_expired");
@@ -439,7 +606,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
     }
     if (!isSameOriginPost(ctx.request)) return bridgeResponse(403);
     const headers = new Headers(ctx.request?.headers);
-    if (!requestId) {
+    if (!requestId || !row || !binding) {
       return await config.api().magicLinkVerify({ query, headers, asResponse: true });
     }
     // The app's own request: the link is spent here, on the confirming click, and the session goes
@@ -448,12 +615,13 @@ export const stellaHandoff = (config: HandoffConfig) => {
       .api()
       .magicLinkVerify({ query: { token: query.token }, headers, asResponse: true })
       .catch(() => null);
-    const token = verified?.status === 200 ? (verified.headers.get("set-auth-token")?.trim() ?? "") : "";
-    const body = token ? ((await verified!.json().catch(() => null)) as { user?: { id?: unknown } } | null) : null;
-    const userId = typeof body?.user?.id === "string" ? body.user.id : "";
-    if (token && userId) {
-      await completeLinkRequest(requestId, token, userId);
-      return doneRedirect(303);
+    const issued =
+      verified?.status === 200
+        ? issuedSessionOf(verified.headers, (await verified.json().catch(() => null)) as IssuedSessionBody)
+        : null;
+    if (issued?.token && issued.userId) {
+      const outcome = await storeIssuedSession(row, binding, issued);
+      return outcome === "stored" || outcome === "done" ? doneRedirect(303) : expiredPage(`session_${outcome}`);
     }
     let after = await linkRow(requestId);
     if (after?.status === "pending") {

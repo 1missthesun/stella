@@ -22,7 +22,12 @@ import { createConfirmStore, createNearbyStore } from "./nearby";
 const services = () => mainContext()?.services ?? {};
 
 const runHere = async (request: PiChatRequest | PiJournalRequest) => {
-  const timeoutMs = request.op === "submit" || request.op === "journal.turn" || request.op === "journal.head" ? 30_000 : 5_000;
+  const timeoutMs = request.op === "submit" ||
+    request.op === "journal.turn" ||
+    request.op === "journal.head" ||
+    request.op === "journal.withdraw"
+      ? 30_000
+      : 5_000;
   return await (await connectedRunner(timeoutMs)).piChat(request);
 };
 
@@ -295,7 +300,8 @@ export function p2pApi(): P2pApi {
     conversations: {
       owns: (conversationId) => chats?.owns(conversationId) ?? false,
       channel: (conversationId) => live().chats.channel(conversationId),
-      startTurn: (conversationId, turn, signal) => live().chats.startTurn(conversationId, turn, signal),
+      startTurn: (conversationId, turn, signal, onOffer) => live().chats.startTurn(conversationId, turn, signal, onOffer),
+      withdrawTurn: (conversationId, clientMsgId, signal) => live().chats.withdrawTurn(conversationId, clientMsgId, signal),
       localCopy: (conversationId, path) => (chats ? localCopy(chats, conversationId, path) : Promise.resolve(null)),
       owner: (conversationId) => chats?.ownerFor(conversationId) ?? null,
       away: (conversationId) => chats?.away(conversationId) ?? false,

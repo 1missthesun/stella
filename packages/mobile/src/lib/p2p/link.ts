@@ -104,6 +104,7 @@ provideRemoteConversations({
   owns: computerLink.owns,
   channel: computerLink.channel,
   startTurn: computerLink.startTurn,
+  withdrawTurn: computerLink.withdrawTurn,
   away: computerLink.away,
   subscribe: store.subscribe,
   drive: (conversationId) => computerLink.ownerFor(conversationId)?.client ?? null,

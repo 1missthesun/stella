@@ -780,7 +780,11 @@ export class ConversationSocket {
           : Math.max(this.floorSeq, this.headSeq - INITIAL_WINDOW_RECORDS + 1);
       const toSeq = Math.min(this.headSeq, fromSeq + MAX_RESUME_RECORDS - 1);
       if (toSeq < fromSeq) return;
-      if (!this.budget.take(0)) return;
+      // Out of budget: asked again once it refills, rather than never.
+      if (!this.budget.take(0)) {
+        this.armResumeGrace();
+        return;
+      }
       this.gapPending = true;
       this.send({
         type: "backfill",
@@ -866,6 +870,7 @@ export class ConversationSocket {
     const unresolved = this.lastSeq < throughSeq;
     if (!unresolved) {
       this.noProgressBackfills = 0;
+      this.continueToHead();
       return;
     }
 
@@ -881,6 +886,22 @@ export class ConversationSocket {
     if (!this.gapPending && !this.requestGap(throughSeq)) {
       this.failGapRecovery();
     }
+  }
+
+  /**
+   * After a gap page settles (even one that brought only records already held), the stream is
+   * checked against the head the server announced: still behind it with nothing asked for and no
+   * resume timer due, the next page is asked for from the records actually held. Otherwise a resume
+   * timer that fired while this page was pending, and a page of duplicates, would both leave the
+   * rest unasked for until another record or reconnect.
+   */
+  private continueToHead(): void {
+    if (this.gapPending || this.resumeTimer) return;
+    if (this.headSeq < 0 || this.lastSeq < 0 || this.lastSeq >= this.headSeq) return;
+    if (this.ahead.size) return;
+    if (this.requestGap(this.headSeq)) return;
+    // Out of backfill budget for now: the resume timer asks again.
+    this.armResumeGrace();
   }
 
   private failGapRecovery(): void {

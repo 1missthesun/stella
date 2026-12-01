@@ -1014,13 +1014,16 @@ export function loadNewerLocalMessages(
   return readNewer(entry);
 }
 
+/**
+ * Reads the chat's latest page. `"busy"`: another read of this chat is running, so this one can't
+ * start yet; the caller keeps its intent and asks again when that read is over (not a refusal).
+ */
 export function loadLatestLocalMessages(
   conversationId: string,
-): false | Promise<boolean> {
+): false | "busy" | Promise<boolean> {
   const entry = getOrCreateEntry(conversationId);
-  if (!entry.snapshot.hasLoaded || !entry.snapshot.hasNewer || entry.inFlight) {
-    return false;
-  }
+  if (!entry.snapshot.hasLoaded || !entry.snapshot.hasNewer) return false;
+  if (entry.inFlight) return "busy";
   return readInitial(entry, "latest");
 }
 

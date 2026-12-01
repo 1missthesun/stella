@@ -96,6 +96,8 @@ class ConversationStore {
   private readBackHolds = 0;
   /** The oldest record the chat itself held when the first focus view opened. */
   private readBackKeepFromSeq: number | null = null;
+  /** What a focus view's closing kept, while a page loading put its release off. */
+  private deferredKeepFromSeq: number | null = null;
   private readonly cache: ConversationCachePersister;
   /** On another computer: the stream comes over the device link, and nothing is cached. */
   private readonly remote: boolean;
@@ -362,10 +364,18 @@ class ConversationStore {
    * back at its latest message, or a focus view closed), and the end-of-history notice with them.
    */
   releaseReadBack(keepFromSeq?: number | null): void {
+    // A focus view that closed while a page was loading still keeps what the chat held before it
+    // opened: its first record is kept for the release that runs once the load is over.
+    if (keepFromSeq !== undefined && keepFromSeq !== null) {
+      this.deferredKeepFromSeq =
+        this.deferredKeepFromSeq === null ? keepFromSeq : Math.min(this.deferredKeepFromSeq, keepFromSeq);
+    }
     if (this.readBackHolds > 0 || this.state.loadingOlder || this.olderPartial) {
       return;
     }
-    const trimmed = trimRetainedRecords(this.state, keepFromSeq);
+    const keep = this.deferredKeepFromSeq;
+    this.deferredKeepFromSeq = null;
+    const trimmed = trimRetainedRecords(this.state, keep);
     if (!trimmed) {
       if (this.state.olderNotice === OLDER_LIMIT_NOTICE) {
         this.patch({ hasOlder: true, olderNotice: null });
@@ -427,14 +437,26 @@ class ConversationStore {
       ? remoteConversations()?.channel(this.conversationId)
       : undefined;
     if (this.remote && !channel) return;
+    // Resumes from the last record actually held, not the head the server last announced: a stream
+    // torn down between its ready and its records holds fewer than that head, and asking "since the
+    // head" would skip the ones it never got. Nothing held (or a held run with a hole in it) asks for
+    // the normal window instead. The announced head stays in state for progress only.
+    const held = this.state.records;
+    const heldFirst = held[0]?.seq;
+    const heldTail = held.at(-1)?.seq;
     const initialCursor: ConversationSocketCursor | undefined =
-      this.state.recordsSource === "cached-stale" && this.state.epoch !== null
+      this.state.recordsSource === "cached-stale" &&
+      this.state.epoch !== null &&
+      heldFirst !== undefined &&
+      heldTail !== undefined &&
+      heldTail - heldFirst + 1 === held.length &&
+      heldFirst >= this.state.floorSeq
         ? {
             epoch: this.state.epoch,
-            lastSeq: this.state.headSeq,
-            headSeq: this.state.headSeq,
+            lastSeq: heldTail,
+            headSeq: heldTail,
             floorSeq: this.state.floorSeq,
-            windowStartSeq: this.state.records[0]?.seq ?? this.state.floorSeq,
+            windowStartSeq: heldFirst,
           }
         : undefined;
     this.socket = new ConversationSocket({

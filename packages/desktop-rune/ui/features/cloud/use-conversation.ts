@@ -14,7 +14,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendSocketUrl, backendUrl } from "@/platform/backend/backend-client";
 import { useCloudEngines } from "./cloud-engines-api";
-import { offeredIn, type NotSentReason } from "@stella/contracts/send-state";
+import { offeredIn, stopPendingIn, type NotSentReason } from "@stella/contracts/send-state";
 import { newCloudConversationId } from "./turn-start-client";
 import {
   getCloudExecutionSelectionSnapshot,
@@ -888,7 +888,18 @@ export const useConversation = (
   );
   const dismissSend = useCallback(
     (clientMsgId: string) => {
-      if (remote) remoteSendStops.get(clientMsgId)?.abort();
+      if (remote) {
+        // A "Not sent" the computer may hold after all (its answer was lost) isn't just forgotten
+        // here: the computer is asked to withdraw it, and it goes once it answers.
+        const entry = authority ? queue.find(authority, clientMsgId) : null;
+        if (authority && entry?.send.kind === "not_sent" && entry.send.offered) {
+          queue.transition(authority, clientMsgId, { type: "retry" });
+          queue.transition(authority, clientMsgId, { type: "persisted" });
+          queue.transition(authority, clientMsgId, { type: "cancel_requested" });
+          return;
+        }
+        remoteSendStops.get(clientMsgId)?.abort();
+      }
       if (authority) queue.drop(authority, clientMsgId);
     },
     [authority, queue, remote],
@@ -1042,6 +1053,11 @@ const classifySendFailure = (
 const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
   const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
   const clientMsgId = entry.clientMsgId;
+  // Only a send still waiting to go, as it is now (not as the caller last saw it): one the computer
+  // took (dispatched) waits for its record, and a stopped one that may have reached it is withdrawn
+  // (withdrawFromComputer), never offered again.
+  const current = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+  if (current?.kind !== "queued" || current.cancelRequested) return;
   if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
   const stop = new AbortController();
   remoteSendStops.set(clientMsgId, stop);
@@ -1083,7 +1099,10 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...(entry.submission.context ? { context: entry.submission.context } : {}),
       ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, stop.signal);
+    }, stop.signal, () => {
+      // Saved before the request leaves: whatever happens to its answer, it may be on the computer now.
+      remotePendingPrompts.transition(sendAuthority, clientMsgId, { type: "offered" });
+    });
     notePairedSendAccepted(clientMsgId);
     remotePendingPrompts.transition(
       sendAuthority,
@@ -1092,8 +1111,11 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       { dispatchId: clientMsgId },
     );
   } catch (error) {
-    // Stopped while the computer was away: the message never reached it, so it goes.
-    if (stopped()) {
+    // Stopped before it left (while the computer was away, say): it never reached it, so it goes.
+    // One that left may be on the computer whatever the error: failing keeps its Stop (stopPendingIn),
+    // and withdrawFromComputer asks the computer for its real outcome.
+    const now = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+    if (stopped() && !(now && offeredIn(now))) {
       remotePendingPrompts.drop(sendAuthority, clientMsgId);
       return;
     }
@@ -1113,6 +1135,41 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
   }
 };
 
+/** Stopped sends being withdrawn from their computer now, by clientMsgId. */
+const remoteWithdrawals = new Set<string>();
+
+/**
+ * A stopped send that may have reached its computer (offered, or taken with its Stop pressed since)
+ * is withdrawn there: the computer refuses it from now on if it never took it, or stops the turn
+ * holding it. The send stays until the computer answers, waiting while it is away.
+ */
+const withdrawFromComputer = async (entry: PendingPrompt): Promise<void> => {
+  const clientMsgId = entry.clientMsgId;
+  const target = entry.submission.requestedConversationId;
+  const link = remoteConversations();
+  if (!link || remoteWithdrawals.has(clientMsgId)) return;
+  const drop = () => remotePendingPrompts.drop(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
+  // Nothing can be asked (no chat, or a link from before withdrawing): it goes, as it did before.
+  if (!target || !link.withdrawTurn) {
+    drop();
+    return;
+  }
+  remoteWithdrawals.add(clientMsgId);
+  let again = false;
+  try {
+    await link.withdrawTurn(target, clientMsgId);
+    drop();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A computer from before it could be asked, or one no longer paired: nothing there can settle it.
+    if (/Unknown request|isn't paired/i.test(message)) drop();
+    else again = true;
+  } finally {
+    remoteWithdrawals.delete(clientMsgId);
+  }
+  if (again) setTimeout(schedulePump, WITHDRAW_RETRY_MS);
+};
+
 /**
  * Every message saved for a paired computer goes once that computer can take it, whichever chat
  * is on screen: at launch (a restored outbox), when a computer comes or goes, and when the outbox
@@ -1130,12 +1187,12 @@ const pumpRemoteOutbox = (): void => {
   for (const entry of remotePendingPrompts.getSnapshot()) {
     if (
       entry.accountScope !== REMOTE_OUTBOX_AUTHORITY.accountScope ||
-      entry.ownerGeneration !== REMOTE_OUTBOX_AUTHORITY.ownerGeneration ||
-      entry.send.kind !== "queued"
+      entry.ownerGeneration !== REMOTE_OUTBOX_AUTHORITY.ownerGeneration
     ) {
       continue;
     }
-    void dispatchToComputer(entry);
+    if (stopPendingIn(entry.send) && entry.send.kind !== "admitting") void withdrawFromComputer(entry);
+    else if (entry.send.kind === "queued") void dispatchToComputer(entry);
   }
 };
 

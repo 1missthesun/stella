@@ -226,6 +226,11 @@ export type PiJournalRequest =
   | { op: "journal.head"; conversationId: string }
   | { op: "journal.range"; conversationId: string; fromSeq: number; toSeq: number; limit: number }
   | { op: "journal.cancel"; conversationId: string; turnId: string }
+  /**
+   * A device stopped a message it offered (`journal.turn`) without hearing back: one not taken yet
+   * never will be, one taken is stopped. Answers which (`P2pTurnWithdrawn`).
+   */
+  | { op: "journal.withdraw"; conversationId: string; clientMsgId: string }
   /** A device's stream of this chat opened (`on`) or closed: its journal's changes go out only while one is open. */
   | { op: "journal.watch"; conversationId: string; watcher: string; on: boolean }
   | {

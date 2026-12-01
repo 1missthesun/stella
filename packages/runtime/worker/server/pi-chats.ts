@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import os from "node:os";
 import path from "node:path";
 import type { PiChatAgent, PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
+import type { P2pTurnWithdrawn } from "@stella/contracts/p2p";
 import {
   METHOD_NAMES,
   NOTIFICATION_NAMES,
@@ -1167,6 +1168,33 @@ const placedContent = async (
   return content;
 };
 
+/**
+ * Paired devices' messages as this runtime saw them, per session, by chat and message id: those being
+ * taken now, those taken (a taken one can wait behind a running turn, where the transcript doesn't
+ * show it yet), and those a device withdrew, which are never taken after.
+ */
+type DeviceTurns = { admitting: Map<string, Promise<unknown>>; admitted: Set<string>; withdrawn: Set<string> };
+const deviceTurnsBySession = new WeakMap<OpenSession, DeviceTurns>();
+/** How many taken and withdrawn ids each set remembers: a message is offered again within moments, not days. */
+const DEVICE_TURN_MEMORY = 2_000;
+
+const deviceTurnsOf = (session: OpenSession): DeviceTurns => {
+  let known = deviceTurnsBySession.get(session);
+  if (!known) deviceTurnsBySession.set(session, (known = { admitting: new Map(), admitted: new Set(), withdrawn: new Set() }));
+  return known;
+};
+
+const deviceTurnKey = (conversationId: string, clientMsgId: string) => `${conversationId}\0${clientMsgId}`;
+
+const rememberDeviceTurn = (set: Set<string>, key: string): void => {
+  set.delete(key);
+  set.add(key);
+  for (const oldest of set) {
+    if (set.size <= DEVICE_TURN_MEMORY) break;
+    set.delete(oldest);
+  }
+};
+
 /** A paired device's message into one of this computer's own chats: it runs here, as a cloud-placed one does. */
 export const piJournalTurn = async (
   session: OpenSession,
@@ -1175,23 +1203,82 @@ export const piJournalTurn = async (
 ) => {
   if (!turn.conversationId.startsWith("local_")) throw new Error("Only a chat kept on this computer takes messages over the device link.");
   if (!CLIENT_MSG_ID_PATTERN.test(turn.clientMsgId)) throw new Error("Bad message id.");
+  const turns = deviceTurnsOf(session);
+  const key = deviceTurnKey(turn.conversationId, turn.clientMsgId);
+  // One admission of a message at a time: an offer that comes again while the first is still being
+  // taken waits for it, then finds it taken, rather than both checking before either submits.
+  const earlier = turns.admitting.get(key);
+  const admission = (async () => {
+    await earlier?.catch(() => undefined);
+    if (turns.admitted.has(key)) return { accepted: true as const, replayed: true };
+    const chats = await piChatsFor(session, hostBus);
+    const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
+      journaled?: boolean;
+    };
+    if (journaled.journaled) return { accepted: true as const, replayed: true };
+    const content = await placedContent(session, {
+      conversationId: turn.conversationId,
+      userPrompt: turn.prompt,
+      requestId: turn.clientMsgId,
+      ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+      ...(turn.context ? { context: turn.context } : {}),
+    });
+    // Checked last, right before it's taken: a withdrawal that came in meanwhile wins.
+    if (turns.withdrawn.has(key)) throw new Error("This message was withdrawn on the device that sent it.");
+    rememberDeviceTurn(turns.admitted, key);
+    try {
+      await chats.submit(turn.conversationId, turn.clientMsgId, content, {
+        ...(turn.locale ? { locale: turn.locale } : {}),
+        ...(turn.timezone ? { timezone: turn.timezone } : {}),
+      });
+    } catch (error) {
+      turns.admitted.delete(key);
+      throw error;
+    }
+    return { accepted: true as const, replayed: false };
+  })();
+  turns.admitting.set(key, admission);
+  try {
+    return await admission;
+  } finally {
+    if (turns.admitting.get(key) === admission) turns.admitting.delete(key);
+  }
+};
+
+/**
+ * A paired device stopped a message it offered without hearing back. Once any offer of it still being
+ * taken settles, the answer is definite: never taken (and now never will be), or taken and stopped
+ * (the turn holding it, found by its id in the chat's journal), or that turn had already ended.
+ */
+export const piJournalWithdraw = async (
+  session: OpenSession,
+  hostBus: HostBus.Interface,
+  request: Extract<PiJournalRequest, { op: "journal.withdraw" }>,
+): Promise<P2pTurnWithdrawn> => {
+  if (!request.conversationId.startsWith("local_")) throw new Error("Only a chat kept on this computer takes messages over the device link.");
+  if (!CLIENT_MSG_ID_PATTERN.test(request.clientMsgId)) throw new Error("Bad message id.");
+  const turns = deviceTurnsOf(session);
+  const key = deviceTurnKey(request.conversationId, request.clientMsgId);
+  rememberDeviceTurn(turns.withdrawn, key);
+  await turns.admitting.get(key)?.catch(() => undefined);
   const chats = await piChatsFor(session, hostBus);
-  const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
+  const held = localJournalsFor(session, hostBus).turnOfMessage(request.conversationId, request.clientMsgId);
+  if (held) {
+    if (held.ended) return { state: "finished" };
+    await chats.request({ op: "abort", conversationId: request.conversationId, localTurnId: held.localTurnId });
+    return { state: "stopped" };
+  }
+  if (turns.admitted.has(key)) {
+    // Taken moments ago with no turn of its own yet: it waits behind the chat's running turn or was
+    // steered into it. Stopping the chat is stopping it.
+    await chats.request({ op: "abort", conversationId: request.conversationId });
+    return { state: "stopped" };
+  }
+  const journaled = (await chats.request({ op: "journaled", conversationId: request.conversationId, requestId: request.clientMsgId })) as {
     journaled?: boolean;
   };
-  if (journaled.journaled) return { accepted: true, replayed: true };
-  const content = await placedContent(session, {
-    conversationId: turn.conversationId,
-    userPrompt: turn.prompt,
-    requestId: turn.clientMsgId,
-    ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
-    ...(turn.context ? { context: turn.context } : {}),
-  });
-  await chats.submit(turn.conversationId, turn.clientMsgId, content, {
-    ...(turn.locale ? { locale: turn.locale } : {}),
-    ...(turn.timezone ? { timezone: turn.timezone } : {}),
-  });
-  return { accepted: true, replayed: false };
+  // In the transcript from before this runtime started, with no turn here: it ran then.
+  return { state: journaled.journaled ? "finished" : "withdrawn" };
 };
 
 export const piPlacedChat = async (
@@ -1294,6 +1381,7 @@ export const piChatRequest = async (
   if (request.op === "usage") return await piModelUsage(session.config.get().stellaDataDirPath, request);
   const chats = await piChatsFor(session, hostBus);
   if (request.op === "journal.turn") return await piJournalTurn(session, hostBus, request);
+  if (request.op === "journal.withdraw") return await piJournalWithdraw(session, hostBus, request);
   if (
     request.op === "journal.head" ||
     request.op === "journal.range" ||

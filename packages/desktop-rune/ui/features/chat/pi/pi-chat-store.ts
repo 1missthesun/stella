@@ -235,6 +235,7 @@ const listen = () => {
   window.desktop?.agent?.onAvailability?.((snapshot) => {
     const ready = snapshot.connected && snapshot.ready;
     if (ready && !runtimeReady) {
+      desktopSendOutbox.wake();
       for (const [conversationId, entry] of watched) {
         if (entry.watchers === 0) continue;
         void api()
@@ -300,14 +301,17 @@ export const submitPiChat = async (
     throw new Error("Couldn't hold this message behind the one before it. Send it again in a moment.");
   }
   desktopSendOutbox.claim(requestId);
+  // Whatever this offer's outcome, the chat's queue goes on after it, unless the runtime went away:
+  // then the outbox's retry owns the queue.
+  let parked = false;
   try {
     const result = await chat.request({ op: "submit", conversationId, requestId, text, ...(send ? { send } : {}) });
     noteSendAccepted(requestId);
     desktopSendOutbox.taken(requestId);
-    queueMicrotask(() => void desktopSendOutbox.flush(conversationId));
     return (result as Partial<PiChatPlacedResult> | undefined)?.placed;
   } catch (error) {
     if (kept && runtimeUnavailable(error)) {
+      parked = true;
       desktopSendOutbox.later();
       return undefined;
     }
@@ -317,8 +321,22 @@ export const submitPiChat = async (
     throw error;
   } finally {
     desktopSendOutbox.release(requestId);
+    if (!parked) queueMicrotask(() => void desktopSendOutbox.flush(conversationId));
   }
 };
+
+// A send offered before without an answer (the runtime restarted mid-request, say) is looked up by its
+// request id before it is offered again, so a reply lost on the way doesn't become a second turn.
+desktopSendOutbox.setRecheck(async (entry) => {
+  const chat = api();
+  if (!chat) throw new Error("Stella's runtime is not available.");
+  const result = (await chat.request({
+    op: "journaled",
+    conversationId: entry.conversationId,
+    requestId: entry.requestId,
+  })) as { journaled?: unknown } | undefined;
+  return result?.journaled === true;
+});
 
 desktopSendOutbox.setDeliver(async (entry) => {
   const chat = api();

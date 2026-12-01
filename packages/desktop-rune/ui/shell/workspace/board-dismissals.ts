@@ -1,11 +1,12 @@
 // What the user cleared off the activity board.
 //
 // A board item leaves the board itself (`activity.board` drop), so every device and the orchestrator
-// see it gone; until the board view says so it stays hidden here, matched by id and creation time
-// (ids are reused once the newest item leaves). The drop names the item as it was shown (its creation
-// time and stored state), so a stale press never takes a newer item under the same id, or one that
-// moved on since; the board refuses those and the item shows again. A task row has no board entry, so this computer keeps
-// the task ids it hid, per conversation, in uiState.
+// see it gone; until the board view says so it stays hidden here, matched by id and creation time.
+// The drop names the item as it was shown (its creation time, stored state and revision), so a stale
+// press never takes an item that moved on since; Clear done also has the board check the item is done
+// now (its tasks read again there), so a topic whose task started again stays. The board refuses
+// those and the item shows again, with its tasks' rows. A task row has no board entry, so this
+// computer keeps the task ids it hid, per conversation, in uiState.
 import { useSyncExternalStore } from "react";
 import { BOARD_LIMITS, type BoardItem } from "@stella/contracts/backend/activity";
 import { backendClient } from "@/platform/backend/backend-client";
@@ -56,9 +57,12 @@ export const boardItemLeaving = (conversationId: string, item: Pick<BoardItem, "
 /** Task ids this computer hid in a conversation. */
 export const hiddenTaskIds = (conversationId: string): ReadonlySet<string> => new Set(readHiddenTasks()[conversationId]?.ids ?? []);
 
-const hideTasks = (conversationId: string, ids: readonly string[]) => {
-  if (ids.length === 0) return;
+/** Hides task rows; returns the ids that weren't hidden before (what undoing this shows again). */
+const hideTasks = (conversationId: string, ids: readonly string[]): string[] => {
+  if (ids.length === 0) return [];
   const map = readHiddenTasks();
+  const before = new Set(map[conversationId]?.ids ?? []);
+  const added = [...new Set(ids)].filter((id) => !before.has(id));
   const merged = [...new Set([...(map[conversationId]?.ids ?? []), ...ids])].slice(-MAX_TASKS);
   map[conversationId] = { ids: merged, at: Date.now() };
   const keys = Object.keys(map);
@@ -68,24 +72,53 @@ const hideTasks = (conversationId: string, ids: readonly string[]) => {
       .slice(MAX_CONVERSATIONS)
       .forEach((key) => delete map[key]);
   uiState.setItem(TASKS_KEY, JSON.stringify(map));
+  return added;
 };
+
+const unhideTasks = (conversationId: string, ids: readonly string[]) => {
+  if (ids.length === 0) return;
+  const map = readHiddenTasks();
+  const entry = map[conversationId];
+  if (!entry) return;
+  const gone = new Set(ids);
+  map[conversationId] = { ...entry, ids: entry.ids.filter((id) => !gone.has(id)) };
+  uiState.setItem(TASKS_KEY, JSON.stringify(map));
+};
+
+type ShownBoardItem = Pick<BoardItem, "id" | "createdAt" | "state" | "tasks" | "rev">;
 
 /**
  * Clears items and task rows off the board: items leave the board for good (with their linked
  * tasks' rows, which would otherwise take their place), task rows hide on this computer.
+ * `ifDone` (Clear done): each item goes only if the board finds it done now. An item the board
+ * keeps shows again, and so do the task rows hidden with it.
  */
 export const dismissFromBoard = (
   conversationId: string,
-  what: { items?: readonly Pick<BoardItem, "id" | "createdAt" | "state" | "tasks">[]; taskIds?: readonly string[] },
+  what: { items?: readonly ShownBoardItem[]; taskIds?: readonly string[]; ifDone?: boolean },
 ): void => {
   const items = what.items ?? [];
-  hideTasks(conversationId, [...(what.taskIds ?? []), ...items.flatMap((item) => item.tasks ?? [])]);
+  hideTasks(conversationId, what.taskIds ?? []);
+  // Each item's tasks hide with it while its drop is asked for, and show again if it's refused.
+  const hiddenWith = new Map(items.map((item) => [item, hideTasks(conversationId, item.tasks ?? [])]));
   for (const item of items) leaving.add(leavingKey(conversationId, item));
   changed();
+  const keep = (item: ShownBoardItem) => {
+    leaving.delete(leavingKey(conversationId, item));
+    unhideTasks(conversationId, hiddenWith.get(item) ?? []);
+  };
   for (let i = 0; i < items.length; i += BOARD_LIMITS.maxOpsPerCall) {
     const chunk = items.slice(i, i + BOARD_LIMITS.maxOpsPerCall);
+    const ops = chunk.map((item) => ({
+      id: item.id,
+      drop: true as const,
+      ifCreatedAt: item.createdAt,
+      ifState: item.state,
+      ifRev: item.rev ?? 0,
+      ...(what.ifDone ? { ifDone: true as const } : {}),
+    }));
     void backendClient
-      .call("activity.board", { conversationId, ops: chunk.map((item) => ({ id: item.id, drop: true as const, ifCreatedAt: item.createdAt, ifState: item.state })) })
+      .call("activity.board", { conversationId, ops })
       .then(({ results }) => {
         // Ops report one by one, in order: an item the board kept shows again.
         let refused = false;
@@ -94,7 +127,7 @@ export const dismissFromBoard = (
           const result = results[i];
           // Gone already (another device cleared it): what the user wanted.
           if (result?.ok || (result && result.missing)) return;
-          leaving.delete(leavingKey(conversationId, item));
+          keep(item);
           refused = true;
           if (!result || !result.stale) failed = true;
         });
@@ -102,7 +135,7 @@ export const dismissFromBoard = (
         if (failed) showToast("Couldn't clear that from the board. Try again in a moment.");
       })
       .catch(() => {
-        for (const item of chunk) leaving.delete(leavingKey(conversationId, item));
+        for (const item of chunk) keep(item);
         changed();
         showToast("Couldn't clear that from the board. Try again in a moment.");
       });

@@ -689,7 +689,13 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   // Clears everything finished: done topics (shown and earlier) leave the board, done task rows hide.
   const clearDone = () => {
     if (!conversationId) return;
-    if (boardConversationId === conversationId) dismissFromBoard(conversationId, { items: [...boardDone, ...boardEarlierDone], taskIds: visibleActivity.done.map(rowTaskId) });
+    if (boardConversationId === conversationId) {
+      dismissFromBoard(conversationId, {
+        items: [...boardDone, ...boardEarlierDone],
+        taskIds: visibleActivity.done.map(rowTaskId),
+        ifDone: true,
+      });
+    }
     else dismissFromBoard(conversationId, { taskIds: visibleActivity.done.map(rowTaskId) });
   };
   const clearDoneAction = { label: "Clear done", onPress: clearDone };

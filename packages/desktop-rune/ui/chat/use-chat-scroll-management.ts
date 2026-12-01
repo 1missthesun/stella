@@ -66,7 +66,8 @@ type ChatScrollManagementOptions = {
   hasNewerEvents?: boolean;
   isLoadingNewer?: boolean;
   onLoadNewer?: () => boolean | void | Promise<boolean>;
-  onLoadLatest?: () => boolean | void | Promise<boolean>;
+  /** `"busy"`: another read is running; the jump stays pending and is tried again once it ends. */
+  onLoadLatest?: () => boolean | "busy" | void | Promise<boolean>;
   paginationKey?: string | null;
   surface?: "full" | "compact";
 };
@@ -74,7 +75,7 @@ type ChatScrollManagementOptions = {
 type Metrics = { y: number; maxY: number; viewport: number };
 
 const settleLoad = (
-  run: (() => boolean | void | Promise<boolean>) | undefined,
+  run: (() => boolean | "busy" | void | Promise<boolean>) | undefined,
   onRejected: () => void,
   onSettled?: () => void,
 ) => {

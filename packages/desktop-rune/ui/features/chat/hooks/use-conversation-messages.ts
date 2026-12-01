@@ -43,7 +43,7 @@ export type ConversationMessagesState = {
   isInitialLoading: boolean;
   loadOlder: () => false | Promise<boolean>;
   loadNewer: () => false | Promise<boolean>;
-  loadLatest: () => false | Promise<boolean>;
+  loadLatest: () => false | "busy" | Promise<boolean>;
 };
 
 export function useConversationMessages(

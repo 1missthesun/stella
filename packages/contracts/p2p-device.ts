@@ -31,6 +31,7 @@ import {
   type P2pTransport,
   type P2pTurnStart,
   type P2pTurnStarted,
+  type P2pTurnWithdrawn,
 } from "./p2p.js";
 
 type RawPeers = {
@@ -289,6 +290,9 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     let readyState = CHANNEL_CONNECTING;
     let opened = false;
     const early: string[] = [];
+    // A channel that ends while its computer is away stops waiting for it: its waiter goes with it,
+    // rather than staying in that computer's waiters until it comes back.
+    const ended = new AbortController();
     const socket: ConversationChannel = {
       get readyState() {
         return readyState;
@@ -310,6 +314,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     const end = (code: number) => {
       if (readyState === CHANNEL_CLOSED) return;
       readyState = CHANNEL_CLOSED;
+      ended.abort();
       if (target) streams.delete(streamKey(target.computer.id, ch));
       socket.onclose?.({ code });
     };
@@ -332,7 +337,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       drop: () => end(CLOSE_AWAY),
     });
     void (async () => {
-      await untilOnline(computerId);
+      await untilOnline(computerId, ended.signal);
       if (readyState === CHANNEL_CLOSED) return;
       await request(
         computerId,
@@ -351,6 +356,8 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         socket.onmessage?.({ data: frame });
       }
     })().catch(() => {
+      // Ended already (closed, or its wait was let go by that): nothing more to say.
+      if (readyState === CHANNEL_CLOSED) return;
       socket.onerror?.();
       end(CLOSE_AWAY);
     });
@@ -388,9 +395,15 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
 
   /**
    * Starts a turn in a computer's chat. A computer that is away gets it when it's back: the send
-   * waits, and the computer takes each message once however often it is offered.
+   * waits, and the computer takes each message once however often it is offered. `onOffer` runs
+   * right before each turn.start leaves: from then on the computer may hold it whatever the answer.
    */
-  const startTurn = async (conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted> => {
+  const startTurn = async (
+    conversationId: string,
+    turn: ComputerTurn,
+    signal?: AbortSignal,
+    onOffer?: () => void,
+  ): Promise<P2pTurnStarted> => {
     // At launch a saved message can go before the paired computers were read: it waits for them,
     // rather than finding none and being turned away as if its computer had been forgotten.
     await Promise.race([
@@ -415,10 +428,41 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         );
         const { files: _files, ...fields } = turn;
         stoppedSend(signal);
+        onOffer?.();
         return await request<P2pTurnStarted>(
           target.computer.id,
           { m: "turn.start", conversationId: target.conversationId, turn: { ...fields, ...(attachments.length ? { attachments } : {}) } },
           120_000,
+        );
+      } catch (error) {
+        if (signal?.aborted || online(target.computer.id)) throw error;
+      }
+    }
+  };
+
+  /**
+   * Withdraws a message offered with startTurn whose answer never came back (the link dropped, say),
+   * once its computer can be asked: it says whether it never took it (and now never will) or stopped
+   * it. Waits while the computer is away; `signal` gives up waiting.
+   */
+  const withdrawTurn = async (conversationId: string, clientMsgId: string, signal?: AbortSignal): Promise<P2pTurnWithdrawn> => {
+    await Promise.race([
+      store.loaded(),
+      new Promise<void>((_done, fail) => {
+        if (signal?.aborted) fail(new Error("The send was stopped."));
+        signal?.addEventListener("abort", () => fail(new Error("The send was stopped.")), { once: true });
+      }),
+    ]);
+    for (;;) {
+      const target = resolve(conversationId);
+      if (!target) throw new Error("That computer isn't paired with this device anymore.");
+      await untilOnline(target.computer.id, signal);
+      try {
+        stoppedSend(signal);
+        return await request<P2pTurnWithdrawn>(
+          target.computer.id,
+          { m: "turn.withdraw", conversationId: target.conversationId, clientMsgId },
+          60_000,
         );
       } catch (error) {
         if (signal?.aborted || online(target.computer.id)) throw error;
@@ -606,6 +650,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     },
     channel,
     startTurn,
+    withdrawTurn,
     download,
     readDrive,
     ownerBackend,

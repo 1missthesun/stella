@@ -44,7 +44,7 @@ export const BOARD_AGING = {
 
 /** One topic on the board, as stored. */
 export type BoardItem = {
-  /** `b1`, `b2`, … within the conversation. */
+  /** `b1`, `b2`, … within the conversation; never given to another item, even once this one left. */
   id: string;
   title: string;
   state: BoardState;
@@ -55,6 +55,8 @@ export type BoardItem = {
   seq?: number;
   createdAt: number;
   updatedAt: number;
+  /** Goes up by one with every change to the item (absent: never changed since it was added). */
+  rev?: number;
 };
 
 export type BoardOp =
@@ -62,10 +64,11 @@ export type BoardOp =
   | { id: string; title?: string; state?: BoardState; note?: string; tasks?: string[]; seq?: number }
   /**
    * Takes the item off the board. A person's Dismiss or Clear done names the item they saw: its
-   * `createdAt` (ids are reused once the newest item leaves) and its stored `state` then. If the item
-   * under that id is another one now, or moved on, the drop is refused (`stale`) and nothing changes.
+   * `createdAt`, its stored `state` and its `rev` then. If the item under that id moved on since, the
+   * drop is refused (`stale`) and nothing changes. `ifDone` (Clear done) also has the board check that
+   * the item is done now, its linked tasks read again: one whose task started again stays.
    */
-  | { id: string; drop: true; ifCreatedAt?: number; ifState?: BoardState };
+  | { id: string; drop: true; ifCreatedAt?: number; ifState?: BoardState; ifRev?: number; ifDone?: true };
 
 export type BoardOpResult = { id: string; ok: true; added?: boolean; dropped?: boolean } | { id?: string; ok: false; error: string; /** A conditional drop whose item changed since it was shown. */ stale?: true; /** No item has that id (any more). */ missing?: true };
 
@@ -184,13 +187,30 @@ const cleanTasks = (tasks: unknown): string[] | undefined => {
   return ids.slice(0, BOARD_LIMITS.maxTasksPerItem);
 };
 
-const nextBoardId = (items: readonly BoardItem[]): string => {
+/** The highest `bN` number among these items (0 for none). */
+export const boardIdHighWater = (items: readonly Pick<BoardItem, "id">[]): number => {
   let max = 0;
   for (const item of items) {
     const n = /^b(\d+)$/u.exec(item.id)?.[1];
     if (n) max = Math.max(max, Number(n));
   }
-  return `b${max + 1}`;
+  return max;
+};
+
+/**
+ * What the board shows for an item now: its stored state, except a working topic whose linked tasks
+ * all finished (done, or needing the person when one failed). Undefined when a linked task's state
+ * isn't known here, so whether it's finished can't be told.
+ */
+export const boardItemShownState = (
+  item: BoardItem,
+  tasks: Readonly<Record<string, BoardTaskStatus>>,
+): BoardState | undefined => {
+  if (item.state !== "working" || !item.tasks || item.tasks.length === 0) return item.state;
+  const linked = item.tasks.map((id) => tasks[id]);
+  if (linked.some((task) => task === undefined)) return undefined;
+  if (!linked.every((task) => TERMINAL.has(task!.status))) return "working";
+  return linked.some((task) => task!.status === "failed") ? "needs_you" : "done";
 };
 
 const validSeq = (seq: unknown): number | undefined =>
@@ -211,8 +231,18 @@ export const applyBoardOps = (
   ops: readonly unknown[],
   now: number,
   defaultSeq?: number,
-): { items: BoardItem[]; results: BoardOpResult[] } => {
+  options: {
+    /** The highest id number this board ever gave out: new ids start past it, so none is reused. */
+    idHighWater?: number;
+    /**
+     * Whether an item is done now, as the board's owner can tell (its linked tasks read again), for
+     * Clear done; null when it can't tell (it doesn't know the tasks). Without it, the stored state.
+     */
+    doneNow?: (item: BoardItem) => boolean | null;
+  } = {},
+): { items: BoardItem[]; results: BoardOpResult[]; idHighWater: number } => {
   let items = current.filter((item) => !boardItemArchived(item, now)).map((item) => ({ ...item }));
+  let idHighWater = Math.max(options.idHighWater ?? 0, boardIdHighWater(current));
   const results: BoardOpResult[] = [];
   for (const raw of ops.slice(0, BOARD_LIMITS.maxOpsPerCall)) {
     if (!raw || typeof raw !== "object") {
@@ -230,7 +260,8 @@ export const applyBoardOps = (
         results.push({ ok: false, error: `add "${title}" needs a state: ${BOARD_STATES.join(", ")}.` });
         continue;
       }
-      const id = nextBoardId(items);
+      idHighWater += 1;
+      const id = `b${idHighWater}`;
       const tasks = cleanTasks(op.tasks);
       const note = typeof op.note === "string" ? clip(op.note, BOARD_LIMITS.maxNoteChars) : "";
       const seq = validSeq(op.seq) ?? defaultSeq;
@@ -266,6 +297,17 @@ export const applyBoardOps = (
         results.push({ id: op.id, ok: false, stale: true, error: `${op.id} is ${current.state} now; nothing was dropped.` });
         continue;
       }
+      if (typeof op.ifRev === "number" && (current.rev ?? 0) !== op.ifRev) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} changed since; nothing was dropped.` });
+        continue;
+      }
+      if (op.ifDone === true) {
+        const done = options.doneNow ? options.doneNow(current) : current.state === "done";
+        if (done !== true) {
+          results.push({ id: op.id, ok: false, stale: true, error: `${op.id} isn't done now; nothing was dropped.` });
+          continue;
+        }
+      }
       items = items.filter((_, i) => i !== index);
       results.push({ id: op.id, ok: true, dropped: true });
       continue;
@@ -284,6 +326,7 @@ export const applyBoardOps = (
       ...(isBoardState(op.state) ? { state: op.state } : {}),
       ...(seq !== undefined ? { seq } : {}),
       updatedAt: now,
+      rev: (item.rev ?? 0) + 1,
     };
     if (typeof op.note === "string") {
       const note = clip(op.note, BOARD_LIMITS.maxNoteChars);
@@ -305,7 +348,7 @@ export const applyBoardOps = (
       .map((item) => item.id);
     items = items.filter((item) => !evict.includes(item.id));
   }
-  return { items, results };
+  return { items, results, idHighWater };
 };
 
 const stepText = (value: unknown, max: number = STEP_LIMITS.maxTextChars): string =>
@@ -604,18 +647,17 @@ export const presentBoard = (
     let shownState = item.state;
     let shownNote = item.note;
     let finishedAt = item.updatedAt;
-    if (item.state === "working" && item.tasks && item.tasks.length > 0) {
-      const linked = item.tasks.map((id) => tasks[id]).filter((task): task is BoardTaskStatus => task !== undefined);
-      if (linked.length === item.tasks.length && linked.every((task) => TERMINAL.has(task.status))) {
-        const failed = linked.find((task) => task.status === "failed");
-        if (failed) {
-          shownState = "needs_you";
-          shownNote = `${failed.title ?? "The task"} failed`;
-        } else {
-          shownState = "done";
-          shownNote = finishedNote(item, linked, steps) ?? item.note;
-          finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? item.updatedAt));
-        }
+    const derived = boardItemShownState(item, tasks);
+    if (item.state === "working" && derived !== undefined && derived !== "working") {
+      const linked = (item.tasks ?? []).map((id) => tasks[id]!);
+      const failed = linked.find((task) => task.status === "failed");
+      if (failed) {
+        shownState = "needs_you";
+        shownNote = `${failed.title ?? "The task"} failed`;
+      } else {
+        shownState = "done";
+        shownNote = finishedNote(item, linked, steps) ?? item.note;
+        finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? item.updatedAt));
       }
     }
     // Stored text predates plain writes, and a report's line is the agent's markdown: rows show plain text.

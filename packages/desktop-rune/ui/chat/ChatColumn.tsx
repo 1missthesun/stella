@@ -225,15 +225,24 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   // Back at the latest message, the chat lets go of what it read back past its usual window (the
   // store keeps what an open focus view still holds). Read imperatively, so scrolling doesn't render
   // this column.
+  // A release the store refused while an older page was loading is asked again whenever that can
+  // have changed with the reader still at the end: when this column opens there, when the load ends
+  // (its page landing, or timing out), and when new messages arrive; not only on a scroll flag's edge.
   const releaseOlder = conversation.history.releaseOlder;
   useEffect(() => {
     if (!releaseOlder) return;
+    if (flags.get().isAtBottom) releaseOlder();
     return flags.subscribe(() => {
       if (flags.get().isAtBottom) releaseOlder();
     });
   }, [flags, releaseOlder]);
 
   const liveMessages = useChatMessages();
+  const loadingOlder = conversation.history.isLoadingOlder;
+  useEffect(() => {
+    if (!releaseOlder || loadingOlder) return;
+    if (flags.get().isAtBottom) releaseOlder();
+  }, [flags, releaseOlder, loadingOlder, liveMessages]);
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a
   // view's file isn't on this device (the web, a view made in the cloud or elsewhere) it carries its source.
   useEffect(() => {

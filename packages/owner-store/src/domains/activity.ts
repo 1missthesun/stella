@@ -7,6 +7,7 @@ import {
   applyBoardOps,
   applyStepOps,
   BOARD_LIMITS,
+  boardItemShownState,
   STEP_LIMITS,
   type ActivitySnapshot,
   type BoardItem,
@@ -35,6 +36,16 @@ export const ACTIVITY_MIGRATION = {
   ],
 };
 
+/**
+ * The highest board id each conversation's board ever gave out, kept with it: a topic that leaves
+ * (dismissed, cleared, the board emptied) never has its id given to a new one, so an edit aimed at
+ * the old topic can't land on the new.
+ */
+export const ACTIVITY_BOARD_IDS_MIGRATION = {
+  id: "activity.2-board-id-high-water",
+  statements: ["ALTER TABLE activity_boards ADD COLUMN id_high INTEGER NOT NULL DEFAULT 0"],
+};
+
 const CONVERSATION_PATTERN = /^[\w.:-]{1,160}$/u;
 const BOARD_RATE = { count: 120, windowMs: 60_000 };
 const STEPS_RATE = { count: 600, windowMs: 60_000 };
@@ -58,6 +69,14 @@ const readItems = (db: OwnerDbReader, conversationId: string): BoardItem[] =>
     db.one<{ items_json: string }>("SELECT items_json FROM activity_boards WHERE conversation_id = ?", conversationId)?.items_json,
     [],
   );
+
+const readBoard = (db: OwnerDbReader, conversationId: string): { items: BoardItem[]; idHigh: number } => {
+  const row = db.one<{ items_json: string; id_high: number | null }>(
+    "SELECT items_json, id_high FROM activity_boards WHERE conversation_id = ?",
+    conversationId,
+  );
+  return { items: parseJson<BoardItem[]>(row?.items_json, []), idHigh: row?.id_high ?? 0 };
+};
 
 const readSteps = (db: OwnerDbReader, conversationId: string, now: number): ActivitySnapshot["steps"] => {
   const steps: ActivitySnapshot["steps"] = {};
@@ -100,18 +119,44 @@ export const readActivity = (
   return { items, steps, tasks: source.tasks(db, conversationId, wanted) };
 };
 
+/**
+ * Applies board ops in the owner's own write. Clear done (`ifDone`) is decided here, on the linked
+ * tasks as this store knows them now, not as the device last saw them: a topic whose task started
+ * again (or was linked to a running one) stays. Tasks a store doesn't know (a signed-out computer's
+ * own store knows none; devices overlay them) are taken as the device showed them, with the item's
+ * revision and stored state still checked.
+ */
 export const applyBoard = (
   ctx: OwnerCoreContext,
   args: { conversationId: string; ops: unknown[]; defaultSeq?: number },
+  source: ActivityTaskSource = NO_TASKS,
 ): { results: BoardOpResult[]; items: BoardItem[] } => {
-  const { items, results } = applyBoardOps(readItems(ctx.db, args.conversationId), args.ops, ctx.now, args.defaultSeq);
+  const board = readBoard(ctx.db, args.conversationId);
+  const clears = args.ops.some((op) => Boolean(op) && typeof op === "object" && (op as { ifDone?: unknown }).ifDone === true);
+  const tasks = clears && source !== NO_TASKS
+    ? source.tasks(ctx.db, args.conversationId, new Set(board.items.flatMap((item) => item.tasks ?? [])))
+    : null;
+  const { items, results, idHighWater } = applyBoardOps(board.items, args.ops, ctx.now, args.defaultSeq, {
+    idHighWater: board.idHigh,
+    doneNow: (item) => {
+      // A linked task this store knows is running keeps the topic. Tasks it doesn't know (another
+      // computer's, overlaid by the devices) can't be read here: a working topic linked to them
+      // goes by what the device saw, held to the revision it saw.
+      const known = tasks ? (item.tasks ?? []).filter((id) => tasks[id] !== undefined) : [];
+      if (tasks && known.length > 0 && boardItemShownState({ ...item, tasks: known }, tasks) === "working") return false;
+      const shown = tasks ? boardItemShownState(item, tasks) : undefined;
+      if (shown !== undefined) return shown === "done";
+      return item.state === "done" || (item.state === "working" && (item.tasks?.length ?? 0) > 0);
+    },
+  });
   if (results.some((result) => result.ok)) {
     ctx.db.run(
-      `INSERT INTO activity_boards (conversation_id, items_json, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT (conversation_id) DO UPDATE SET items_json = excluded.items_json, updated_at = excluded.updated_at`,
+      `INSERT INTO activity_boards (conversation_id, items_json, updated_at, id_high) VALUES (?, ?, ?, ?)
+       ON CONFLICT (conversation_id) DO UPDATE SET items_json = excluded.items_json, updated_at = excluded.updated_at, id_high = excluded.id_high`,
       args.conversationId,
       JSON.stringify(items),
       ctx.now,
+      idHighWater,
     );
   }
   return { results, items };
@@ -161,9 +206,9 @@ const stepsArgs = object({
 type BoardArgs = { conversationId: string; ops: unknown[]; defaultSeq?: number };
 type StepsArgs = { conversationId: string; agentId: string; ops: unknown[] };
 
-const boardLimited = (ctx: OwnerCoreContext, args: BoardArgs) => {
+const boardLimited = (ctx: OwnerCoreContext, args: BoardArgs, source: ActivityTaskSource = NO_TASKS) => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "activity.board", BOARD_RATE, "The board was updated too often. Please wait a moment.");
-  return applyBoard(ctx, args);
+  return applyBoard(ctx, args, source);
 };
 
 const stepsLimited = (ctx: OwnerCoreContext, args: StepsArgs) => {
@@ -183,12 +228,12 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
 ) =>
   ({
     name: "activity",
-    migrations: [ACTIVITY_MIGRATION],
+    migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION],
     calls: {
       "activity.board": {
         scope: "owner",
         parse: boardArgs as never,
-        handler: boardLimited as never,
+        handler: ((ctx: C, args: BoardArgs) => boardLimited(ctx, args, source)) as never,
       },
       "activity.steps": {
         scope: "owner",
@@ -204,7 +249,7 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
     },
     internal: {
       // The cloud orchestrator's `board` tool.
-      "activity.board": (ctx: C, args: unknown) => boardLimited(ctx, boardArgs(args) as BoardArgs),
+      "activity.board": (ctx: C, args: unknown) => boardLimited(ctx, boardArgs(args) as BoardArgs, source),
       // A cloud task's `steps` tool (turn broker).
       "activity.steps": (ctx: C, args: unknown) => stepsLimited(ctx, stepsArgs(args) as StepsArgs),
       // The cloud orchestrator's context.

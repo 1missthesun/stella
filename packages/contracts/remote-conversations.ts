@@ -25,8 +25,26 @@ export type RemoteTurn = {
 export type RemoteConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
-  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
-  startTurn(conversationId: string, turn: RemoteTurn, signal?: AbortSignal): Promise<{ accepted: true; replayed: boolean }>;
+  /**
+   * Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet.
+   * `onOffer` runs right before the request leaves: from then on the computer may hold it.
+   */
+  startTurn(
+    conversationId: string,
+    turn: RemoteTurn,
+    signal?: AbortSignal,
+    onOffer?: () => void,
+  ): Promise<{ accepted: true; replayed: boolean }>;
+  /**
+   * Withdraws a send startTurn offered whose answer never came: `withdrawn`, the computer never took
+   * it and never will; `stopped`, it took it and stopped it; `finished`, it had already run. Waits
+   * while the computer is away. Absent where the link can't ask.
+   */
+  withdrawTurn?(
+    conversationId: string,
+    clientMsgId: string,
+    signal?: AbortSignal,
+  ): Promise<{ state: "withdrawn" | "stopped" | "finished" }>;
   /** A copy on this device of a file the other computer's chat links to, or null. */
   localCopy?(conversationId: string, path: string): Promise<string | null>;
   /** The computer holding this chat is away (asleep, offline or not yet reached): sends wait for it. */

@@ -50,6 +50,11 @@ export type P2pTurnStart = {
 };
 
 export type P2pTurnStarted = { accepted: true; replayed: boolean };
+/**
+ * What became of a message a device withdrew: `withdrawn`, the computer never took it and now never
+ * will; `stopped`, it took it and stopped the turn holding it; `finished`, that turn had already ended.
+ */
+export type P2pTurnWithdrawn = { state: "withdrawn" | "stopped" | "finished" };
 
 export type P2pRequest =
   | { m: "hello"; v?: number }
@@ -57,6 +62,8 @@ export type P2pRequest =
   | { m: "conv.send"; ch: string; data: string }
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
+  // A message offered with turn.start whose answer the device never heard, stopped by the person.
+  | { m: "turn.withdraw"; conversationId: string; clientMsgId: string }
   | { m: "file.read"; path: string; offset: number; length: number }
   // A file in the computer's own Drive (while no one is signed in there), by its Drive path; with
   // `preview`, the picture of that web page in that shape instead (what `drive.pagePreview` names).
@@ -208,7 +215,10 @@ export type P2pConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
   /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
-  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted>;
+  /** `onOffer` runs right before each turn.start leaves for the computer. */
+  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, onOffer?: () => void): Promise<P2pTurnStarted>;
+  /** Withdraws a message startTurn offered whose answer never came: what became of it, once the computer says. */
+  withdrawTurn(conversationId: string, clientMsgId: string, signal?: AbortSignal): Promise<P2pTurnWithdrawn>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
   /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */

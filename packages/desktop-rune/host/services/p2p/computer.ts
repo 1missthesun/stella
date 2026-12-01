@@ -24,6 +24,7 @@ import {
   type P2pRequest,
   type P2pTransport,
   type P2pTurnStarted,
+  type P2pTurnWithdrawn,
 } from "@stella/contracts/p2p";
 
 export type ComputerDeps = {
@@ -448,6 +449,15 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       }
       case "turn.start":
         return await startTurn(device, body);
+      case "turn.withdraw": {
+        if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
+        if (typeof body.clientMsgId !== "string" || !body.clientMsgId) throw new Error("Bad message id.");
+        return (await deps.piChat({
+          op: "journal.withdraw",
+          conversationId: body.conversationId,
+          clientMsgId: body.clientMsgId,
+        })) as P2pTurnWithdrawn;
+      }
       case "file.read": {
         let path: string | null = null;
         let mimeType: string | null = null;

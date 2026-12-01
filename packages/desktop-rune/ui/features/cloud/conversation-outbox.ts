@@ -996,19 +996,26 @@ export const REMOTE_OUTBOX_AUTHORITY: CloudConversationOutboxAuthority = Object.
   ownerGeneration: REMOTE_OWNER_GENERATION,
 });
 
-export const remotePendingPrompts = createPendingPrompts(createCloudConversationOutbox(remoteStorage), () => true);
+// A stopped send the computer may hold is retired only by the computer's own answer to withdrawing it
+// (use-conversation's withdrawFromComputer): never by its record arriving or its turn ending.
+export const remotePendingPrompts = createPendingPrompts(
+  createCloudConversationOutbox(remoteStorage),
+  () => true,
+  () => false,
+);
 
 /** Sends to a paired computer still waiting for it to come back, by clientMsgId: aborting one withdraws it. */
 export const remoteSendStops = new Map<string, AbortController>();
 
 /**
- * Withdraws a send to a paired computer that hasn't reached it yet: one still queued goes at once,
- * one waiting for the computer is stopped and goes when its wait ends. One the computer took runs on.
+ * Stops a send to a paired computer: one never offered goes at once; one on its way or offered is
+ * marked stopped, and the computer is asked to withdraw it (stopping it if it took it already). It
+ * stays until the computer answers: an unknown outcome is not "never sent".
  */
 export const withdrawRemoteSend = (clientMsgId: string): boolean => {
   const entry = remotePendingPrompts.find(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
   if (!entry) return false;
-  if (entry.send.kind === "queued") {
+  if (entry.send.kind === "queued" && !entry.send.offered) {
     remotePendingPrompts.drop(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
     return true;
   }

@@ -9,9 +9,14 @@ export type QueuedSend = {
   order?: number;
   sentAfterSequence?: number;
   failed?: string;
+  /** Offered to the runtime at least once without a definite answer (its reply was lost, say): before
+   *  offering it again, the runtime is asked whether it already has it. */
+  offered?: boolean;
 };
 
 type Deliver = (entry: QueuedSend) => Promise<unknown>;
+/** Whether the runtime already took this send (by its request id). */
+type Recheck = (entry: QueuedSend) => Promise<boolean>;
 
 const PREFIX = "stella:desktop-send-outbox:v1:";
 const MAX_ENTRY_CHARS = 1_000_000;
@@ -19,7 +24,9 @@ const MAX_QUEUED = 64;
 const RETRY_MS = [1_000, 2_000, 4_000, 8_000];
 // A send the runtime hasn't taken this long after it was first offered to it (unreachable, restarting
 // or not answering) shows as not sent. The clock starts at the first attempt, never before: a send
-// still waiting its turn hasn't failed.
+// still waiting its turn hasn't failed. A send whose offer is still in flight is never called not sent:
+// the runtime can still take it (it waits for a stopping turn first, say), and dismissing it wouldn't
+// withdraw it. It waits for the answer, and only a send with no offer outstanding can fail on time.
 const GIVE_UP_MS = 30_000;
 const NOT_TAKEN = "Stella's runtime on this computer isn't responding.";
 
@@ -57,11 +64,18 @@ let loaded = false;
 const listeners = new Set<() => void>();
 const delivering = new Set<string>();
 let deliver: Deliver | null = null;
+let recheck: Recheck | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let attempt = 0;
 let active: string | null = null;
 const removed = new Set<string>();
 const deadlines = new Map<string, ReturnType<typeof setTimeout>>();
+/** In flight past its deadline: settles as not sent if the runtime's answer isn't a yes. */
+const overdue = new Set<string>();
+/** Chats with a drain running: each chat has one, which sends its queue in order. */
+const draining = new Set<string>();
+/** Chats whose queue changed while their drain was busy: it looks again before it stops. */
+const rerun = new Set<string>();
 
 const emit = (next: readonly QueuedSend[]) => {
   entries = next;
@@ -113,7 +127,9 @@ const armDeadline = (requestId: string) => {
     requestId,
     setTimeout(() => {
       deadlines.delete(requestId);
-      if (isWaiting(requestId)) markFailed(requestId, NOT_TAKEN);
+      if (!isWaiting(requestId)) return;
+      if (delivering.has(requestId)) overdue.add(requestId);
+      else markFailed(requestId, NOT_TAKEN);
     }, GIVE_UP_MS),
   );
 };
@@ -128,6 +144,7 @@ const isWaiting = (requestId: string) =>
 
 const markFailed = (requestId: string, reason: string) => {
   disarmDeadline(requestId);
+  overdue.delete(requestId);
   const entry = entries.find((queued) => queued.requestId === requestId);
   if (!entry) return;
   const failed = { ...entry, failed: reason.slice(0, 500) || "Not sent." };
@@ -137,6 +154,7 @@ const markFailed = (requestId: string, reason: string) => {
 
 const erase = (requestId: string) => {
   disarmDeadline(requestId);
+  overdue.delete(requestId);
   try {
     storage()?.removeItem(PREFIX + requestId);
   } catch {}
@@ -145,6 +163,30 @@ const erase = (requestId: string) => {
 
 const waiting = (conversationId: string) =>
   entries.filter((entry) => entry.conversationId === conversationId && !entry.failed);
+
+const update = (requestId: string, change: (entry: QueuedSend) => QueuedSend) => {
+  const entry = entries.find((queued) => queued.requestId === requestId);
+  if (!entry) return;
+  const next = change(entry);
+  write(next);
+  emit(entries.map((queued) => (queued.requestId === requestId ? next : queued)));
+};
+
+/** An offer is leaving for the runtime: from here its outcome is unknown until the runtime answers. */
+const offering = (requestId: string) => {
+  delivering.add(requestId);
+  attempting(requestId);
+  if (entries.some((entry) => entry.requestId === requestId && !entry.offered)) {
+    update(requestId, (entry) => ({ ...entry, offered: true }));
+  }
+};
+
+/** An offer came back. One that passed its deadline on the way and isn't taken is not sent now. */
+const settled = (requestId: string) => {
+  delivering.delete(requestId);
+  if (!overdue.delete(requestId)) return;
+  if (isWaiting(requestId)) markFailed(requestId, NOT_TAKEN);
+};
 
 const scheduleRetry = () => {
   clearTimeout(retryTimer);
@@ -180,13 +222,23 @@ export const desktopSendOutbox = {
     active = conversationId;
     if (conversationId) flushAll();
   },
+  setRecheck(next: Recheck): void {
+    recheck = next;
+  },
+  /** The runtime is back: whatever waits for it goes now, from a fresh backoff. */
+  wake(): void {
+    load();
+    attempt = 0;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    flushAll();
+  },
   /** The caller is offering this send to the runtime itself. */
   claim(requestId: string): void {
-    delivering.add(requestId);
-    attempting(requestId);
+    offering(requestId);
   },
   release(requestId: string): void {
-    delivering.delete(requestId);
+    settled(requestId);
   },
   wasRemoved(requestId: string): boolean {
     return removed.has(requestId);
@@ -229,28 +281,53 @@ export const desktopSendOutbox = {
     attempt = 0;
     void this.flush(entry.conversationId);
   },
+  /**
+   * Sends this chat's waiting messages in order. One drain per chat: a flush that finds one running
+   * leaves it a note to look again, and the drain re-reads the queue after every send, so a message
+   * queued while an earlier one was on its way always goes next.
+   */
   async flush(conversationId: string): Promise<void> {
     load();
     const send = deliver;
     if (!send) return;
-    for (const entry of waiting(conversationId)) {
-      if (!isWaiting(entry.requestId)) continue;
-      if (delivering.has(entry.requestId)) return;
-      delivering.add(entry.requestId);
-      attempting(entry.requestId);
-      try {
-        await send(entry);
-        attempt = 0;
-        erase(entry.requestId);
-      } catch (error) {
-        if (runtimeUnavailable(error)) {
-          scheduleRetry();
-          return;
+    if (draining.has(conversationId)) {
+      rerun.add(conversationId);
+      return;
+    }
+    draining.add(conversationId);
+    let parked = false;
+    try {
+      for (;;) {
+        rerun.delete(conversationId);
+        const entry = waiting(conversationId)[0];
+        // The oldest waiting send is the caller's own offer (submitPiChat): it drains again when that settles.
+        if (!entry || delivering.has(entry.requestId)) break;
+        offering(entry.requestId);
+        try {
+          if (entry.offered && recheck && (await recheck(entry))) {
+            attempt = 0;
+            erase(entry.requestId);
+            continue;
+          }
+          await send(entry);
+          attempt = 0;
+          erase(entry.requestId);
+        } catch (error) {
+          if (runtimeUnavailable(error)) {
+            // The retry owns this chat's queue now; it comes back through flush.
+            parked = true;
+            scheduleRetry();
+            return;
+          }
+          markFailed(entry.requestId, error instanceof Error ? error.message : String(error));
+        } finally {
+          settled(entry.requestId);
         }
-        markFailed(entry.requestId, error instanceof Error ? error.message : String(error));
-      } finally {
-        delivering.delete(entry.requestId);
       }
+    } finally {
+      draining.delete(conversationId);
+      if (parked) rerun.delete(conversationId);
+      else if (rerun.delete(conversationId)) queueMicrotask(() => void desktopSendOutbox.flush(conversationId));
     }
   },
   later(): void {

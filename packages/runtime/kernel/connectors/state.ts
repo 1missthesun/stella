@@ -7,7 +7,6 @@ import {
   readConfiguredEntries,
   writeConfiguredEntries,
 } from "@stella/node-shared/connectors/connector-config.js";
-import { withConnectorCredentialAuthority } from "@stella/node-shared/connectors/token-store.js";
 
 import type { ApiConnectorConfig, ConnectorCommandConfig } from "./types.js";
 
@@ -39,12 +38,15 @@ export const listConfiguredApiConnectors = async (
  * credentials, so an add never lands between that check and the delete.
  * Removal itself is `removeConnectorWithCredentials` (oauth.ts).
  */
-export const updateConfiguredConnectorCommands = (
+export const updateConfiguredConnectorCommands = async (
   stellaAppDir: string,
   edit: (commands: ConnectorCommandConfig[]) => ConnectorCommandConfig[],
-) =>
-  withConnectorCredentialAuthority(stellaAppDir, async () => {
+) => {
+  // The credential store (its file mutex and timers) loads here, not at runtime boot.
+  const { withConnectorCredentialAuthority } = await import("@stella/node-shared/connectors/token-store.js");
+  return withConnectorCredentialAuthority(stellaAppDir, async () => {
     const next = edit(await listConfiguredConnectorCommands(stellaAppDir));
     await writeConfiguredEntries(getConfiguredCommandsPath(stellaAppDir), CONNECTOR_COMMANDS_FIELD, next);
     return next;
   });
+};

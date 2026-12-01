@@ -6,7 +6,6 @@ import { promises as fs } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DesktopJournal, JournalReadRecord, RelayedMessage } from "@stella/agent/host/desktop-journal";
 import { BackendClient } from "@stella/contracts/backend/client";
-import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
 import type { OpenSession } from "./sessions.js";
 import { JOURNAL_CHECKPOINT_PATH, type JournalCheckpointPublish } from "@stella/contracts/journal-checkpoint";
@@ -85,6 +84,8 @@ const uploadRelayed = async (auth: () => SiteAuth | null, message: RelayedMessag
         throw new Error(`${item.name} is too large to send on to where Stella runs.`);
       }
       // The path is this message's attachment slot: a retry of the message publishes it again there.
+      // Loaded on the first relayed attachment, not at runtime boot.
+      const { uploadDriveFile } = await import("@stella/contracts/backend/drive-upload");
       const record = await uploadDriveFile(
         client,
         {

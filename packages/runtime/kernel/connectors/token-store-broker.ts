@@ -4,11 +4,10 @@ import type {
   ConnectorTokenCommit,
   ConnectorTokenPayload,
 } from "@stella/node-shared/connectors/token-store.js";
-import { CONNECTOR_CREDENTIAL_AUTHORITY } from "@stella/node-shared/connectors/token-store.js";
-import {
-  serveConnectorTokenStoreRequest,
-  type ConnectorTokenStoreRequest,
-  type ConnectorTokenStoreResult,
+import { CONNECTOR_CREDENTIAL_AUTHORITY } from "@stella/node-shared/connectors/token-store-authority.js";
+import type {
+  ConnectorTokenStoreRequest,
+  ConnectorTokenStoreResult,
 } from "@stella/node-shared/connectors/token-store-service.js";
 
 /** `revision` is absent only when the credential writer predates revisions. */
@@ -216,9 +215,13 @@ export const connectorCredentialStore = (stellaAppDir: string): ConnectorTokenSt
   if (tokenStoreBroker) return tokenStoreBroker;
   let direct = directStores.get(stellaAppDir);
   if (!direct) {
-    direct = createConnectorTokenStoreBroker((request) =>
-      serveConnectorTokenStoreRequest(stellaAppDir, request),
-    );
+    // The store (its file mutex and timers) loads on first use, not at runtime boot.
+    direct = createConnectorTokenStoreBroker(async (request) => {
+      const { serveConnectorTokenStoreRequest } = await import(
+        "@stella/node-shared/connectors/token-store-service.js"
+      );
+      return serveConnectorTokenStoreRequest(stellaAppDir, request);
+    });
     directStores.set(stellaAppDir, direct);
   }
   return direct;

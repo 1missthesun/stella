@@ -1390,6 +1390,77 @@ function themeColor(kind, color) {
     return h(api.Pressable, withKey(press, node.key), el);
   }
 
+  // ---------------------------------------------------------------- the kit's web spellings
+
+  // What the kit's own props take besides their kit values, as view.d.ts declares: the t-shirt
+  // scale for spacing, radius and text and icon sizes, named weights, left/right, and the web's
+  // name for a prop that means exactly one kit prop. Mapped here, so every device draws them alike.
+  const SPACE = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, "2xl": 32 };
+  const ICON_SIZE = { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, "2xl": 32 };
+  const TEXT_VARIANT = { xs: "caption", sm: "caption", md: "body", lg: "subheading", xl: "heading", "2xl": "title" };
+  const RADIUS_STEP = { none: 0, xs: "sm", "2xl": "xl" };
+  const WEIGHT_NAME = { normal: 400, medium: 500, semibold: 600, bold: 700 };
+  const SIDE = { left: "start", right: "end" };
+  const RENAMED = { Text: { tone: "color" }, Disclosure: { label: "title" }, Tabs: { items: "tabs" }, Chart: { xKey: "x", yKey: "y", series: "y" } };
+
+  const spaceOf = (v) => (typeof v === "string" && hasOwn(SPACE, v) ? SPACE[v] : v);
+  const sideColumns = (columns) => (columns.some((c) => c && hasOwn(SIDE, c.align)) ? columns.map((c) => (c && hasOwn(SIDE, c.align) ? Object.assign({}, c, { align: SIDE[c.align] }) : c)) : columns);
+
+  /** A kit element's props with the web's spellings as the kit's own, or the same props when it has none. */
+  function kitSpellings(name, props) {
+    let out = null;
+    const set = (k, v) => {
+      if (!out) out = Object.assign({}, props);
+      out[k] = v;
+    };
+    if (typeof props.gap === "string" && hasOwn(SPACE, props.gap)) set("gap", SPACE[props.gap]);
+    const pad = props.padding;
+    if (typeof pad === "string" && hasOwn(SPACE, pad)) set("padding", SPACE[pad]);
+    else if (Array.isArray(pad) && pad.some((p) => typeof p === "string")) set("padding", pad.map(spaceOf));
+    if (typeof props.radius === "string" && hasOwn(RADIUS_STEP, props.radius)) set("radius", RADIUS_STEP[props.radius]);
+    const renamed = RENAMED[name];
+    if (renamed) {
+      for (const from in renamed) {
+        if (props[from] === undefined) continue;
+        if (props[renamed[from]] === undefined) set(renamed[from], props[from]);
+        if (out) delete out[from];
+      }
+    }
+    if (name === "Text") {
+      if (typeof props.size === "string" && hasOwn(TEXT_VARIANT, props.size)) {
+        set("variant", props.variant === undefined ? TEXT_VARIANT[props.size] : props.variant);
+        delete out.size;
+      }
+      if (typeof props.weight === "string" && hasOwn(WEIGHT_NAME, props.weight)) set("weight", WEIGHT_NAME[props.weight]);
+      if (hasOwn(SIDE, props.align)) set("align", SIDE[props.align]);
+    } else if (name === "Icon") {
+      if (typeof props.size === "string" && hasOwn(ICON_SIZE, props.size)) set("size", ICON_SIZE[props.size]);
+    } else if (name === "Spacer") {
+      if (typeof props.size === "string" && hasOwn(SPACE, props.size)) set("size", SPACE[props.size]);
+    } else if (name === "Button") {
+      if (props.label !== undefined) {
+        set("children", props.children === undefined ? props.label : props.children);
+        delete out.label;
+      }
+    } else if (name === "Table" && Array.isArray(props.columns)) {
+      const columns = sideColumns(props.columns);
+      if (columns !== props.columns) set("columns", columns);
+    }
+    return out || props;
+  }
+
+  const spelled = new WeakMap();
+  /** The kit element with its web spellings as the kit's own (cached per element, so memoized trees stay cached). */
+  function kitElement(node) {
+    const props = node.props ? kitSpellings(node.type.$$host, node.props) : node.props;
+    if (props === node.props) return node;
+    const hit = spelled.get(node);
+    if (hit !== undefined) return hit;
+    const made = { $$v: 1, type: node.type, props, key: node.key };
+    spelled.set(node, made);
+    return made;
+  }
+
   const mappedDom = new WeakMap();
   /** The kit element an element written the web's way stands for (cached per element, so memoized trees stay cached). */
   function adaptElement(node) {

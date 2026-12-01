@@ -16,6 +16,7 @@
     "./conversation": "./src/conversation.ts",
     "./history": "./src/history.ts",
     "./icons": "./src/icons.ts",
+    "./typecheck": "./src/typecheck.ts",
     "./storage-sync": "./src/storage-sync.ts",
     "./live-data": "./src/live-data.ts",
     "./chart": "./src/chart.ts",
@@ -40,6 +41,7 @@
   },
   "dependencies": {
     "sucrase": "^3.35.1",
+    "typescript": "~6.0.3",
     "@stella/contracts": "workspace:*"
   },
   "devDependencies": {

@@ -1,0 +1,204 @@
+// Checks how a view uses the kit's components against the kit's own types (types/view.d.ts):
+// props a component doesn't have, values of the wrong type or outside the allowed set, and
+// required props left out, each with the line and what the component takes. TypeScript does the
+// checking; nothing here lists props or values of its own. Loaded only when a view is checked.
+import type * as TS from "typescript";
+import { ES5_LIB, HABIT_TYPES, KIT_TYPES } from "./kit-texts.js";
+import { LUCIDE_ALIASES } from "./icon-aliases.gen";
+import { VIEW_ICONS } from "./icons";
+import { VIEW_MODULE_EXPORTS, VIEW_REACT_EXTRAS } from "./protocol";
+
+export type ViewTypeProblem = { line: number; message: string };
+
+const VIEW = "/view.tsx";
+const KIT = "/kit/view.d.ts";
+const HABITS = "/kit/habits.d.ts";
+const AMBIENT = "/kit/ambient.d.ts";
+const LUCIDE = "/kit/lucide.d.ts";
+const LIB = "/kit/lib.es5.d.ts";
+const MAX_PROBLEMS = 30;
+
+/**
+ * What every device gives a view without an import, as the compiler does: the kit's names (it
+ * imports those a view uses for it) and lucide-react's icon components by every name React has.
+ */
+function ambientTypes(): { globals: string; lucide: string } {
+  const pascal = (kebab: string) => kebab.replace(/(^|-)([a-z0-9])/gu, (_, __, c: string) => c.toUpperCase());
+  const icons = new Set<string>();
+  for (const key of [...Object.keys(VIEW_ICONS), ...Object.keys(LUCIDE_ALIASES)]) {
+    const name = pascal(key);
+    if (!/^[A-Z][\w$]*$/u.test(name)) continue;
+    icons.add(name);
+    icons.add(`${name}Icon`);
+    icons.add(`Lucide${name}`);
+  }
+  const lucide = [...icons].map((name) => `  export const ${name}: LucideIcon;`).join("\n");
+  const lucideModule = (from: string) =>
+    `declare module "${from}" {\n  export type LucideProps = { size?: number | string; color?: string; strokeWidth?: number | string; className?: string; style?: StellaWeb.Style; onClick?: (event: StellaWeb.Event) => void; key?: import("@stella/view").Key };\n  export type LucideIcon = (props: LucideProps) => import("@stella/view").Element;\n  export const Icon: LucideIcon;\n${lucide}\n}\n`;
+  const globals = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "h").map((name) => `  const ${name}: typeof V.${name};`).join("\n");
+  return {
+    // A module (it imports), so `declare global` adds globals.
+    globals: [`import type * as V from "@stella/view";`, `declare global {\n${globals}\n  const React: typeof import("react").default;\n}`, ""].join("\n"),
+    // A script, so these declare the modules rather than augment them.
+    lucide: ["lucide-react", "lucide", "lucide-react-native"].map(lucideModule).join("\n"),
+  };
+}
+
+type Checker = { ts: typeof TS; files: Map<string, TS.SourceFile>; options: TS.CompilerOptions; last?: TS.Program };
+let loaded: Promise<Checker> | null = null;
+
+/** TypeScript and the kit's parsed types, once per process: each check parses only the view. */
+const checker = (): Promise<Checker> =>
+  (loaded ??= import("typescript").then((mod) => {
+    const ts = ((mod as { default?: typeof TS }).default ?? mod) as typeof TS;
+    const ambient = ambientTypes();
+    const files = new Map<string, TS.SourceFile>();
+    const texts: [string, string][] = [[LIB, ES5_LIB], [KIT, KIT_TYPES], [HABITS, HABIT_TYPES], [AMBIENT, ambient.globals], [LUCIDE, ambient.lucide]];
+    for (const [name, text] of texts) files.set(name, ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true));
+    const options: TS.CompilerOptions = {
+      strict: true,
+      noEmit: true,
+      noLib: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      jsx: ts.JsxEmit.Preserve,
+      types: [],
+      skipLibCheck: true,
+      noResolve: true,
+    };
+    return { ts, files, options };
+  }));
+
+/**
+ * Problems in how `source` uses the kit's components, in source order. A check that can't run
+ * (TypeScript failed to load) finds none rather than keep the view from being saved.
+ */
+export async function viewTypeProblems(source: string): Promise<ViewTypeProblem[]> {
+  try {
+    return await check(source);
+  } catch (error) {
+    loaded = null;
+    console.warn(`[views] couldn't check the view's props: ${error instanceof Error ? error.message : String(error)}`);
+    return [];
+  }
+}
+
+async function check(source: string): Promise<ViewTypeProblem[]> {
+  const c = await checker();
+  const { ts } = c;
+  const view = ts.createSourceFile(VIEW, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const host: TS.CompilerHost = {
+    getSourceFile: (name) => (name === VIEW ? view : c.files.get(name)),
+    getDefaultLibFileName: () => LIB,
+    writeFile: () => {},
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: (name) => name === VIEW || c.files.has(name),
+    readFile: () => undefined,
+  };
+  const program = ts.createProgram({ rootNames: [VIEW, ...c.files.keys()], options: c.options, host, oldProgram: c.last });
+  c.last = program;
+  const tc = program.getTypeChecker();
+  const kitFiles = new Set([c.files.get(KIT), c.files.get(AMBIENT)]);
+  const kitDeclared = (symbol: TS.Symbol | undefined) => !!symbol?.declarations?.some((d) => d.getSourceFile() === c.files.get(KIT));
+  const problems: ViewTypeProblem[] = [];
+  const lineOf = (node: TS.Node) => view.getLineAndCharacterOfPosition(node.getStart(view)).line + 1;
+  const shown = (text: string) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+  const typeText = (type: TS.Type) =>
+    (type.isUnion() ? type.types : [type])
+      .filter((t) => !(t.flags & ts.TypeFlags.Undefined))
+      .map((t) => tc.typeToString(t, undefined, ts.TypeFormatFlags.NoTruncation))
+      .join(" | ")
+      .replace(/string & \{\}/gu, "any string");
+
+  // The deepest line of what TypeScript says is wrong inside a value (a column, a data row).
+  let fileDiagnostics: readonly TS.Diagnostic[] | null = null;
+  const reasonWithin = (node: TS.Node) => {
+    fileDiagnostics ??= program.getSemanticDiagnostics(view);
+    const hit = fileDiagnostics.find((d) => d.start !== undefined && d.start >= node.getStart(view) && d.start < node.getEnd());
+    if (!hit) return "";
+    let chain: string | TS.DiagnosticMessageChain = hit.messageText;
+    while (typeof chain !== "string" && chain.next?.length) chain = chain.next[0]!;
+    const text = typeof chain === "string" ? chain : chain.messageText;
+    return text.replace(/ \| undefined'/gu, "'");
+  };
+
+  const visit = (node: TS.Node) => {
+    if (problems.length >= MAX_PROBLEMS) return;
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) checkElement(node);
+    ts.forEachChild(node, visit);
+  };
+
+  const checkElement = (el: TS.JsxOpeningElement | TS.JsxSelfClosingElement) => {
+    if (!ts.isIdentifier(el.tagName)) return;
+    let symbol = tc.getSymbolAtLocation(el.tagName);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = tc.getAliasedSymbol(symbol);
+    if (!symbol?.declarations?.some((d) => kitFiles.has(d.getSourceFile()))) return;
+    const name = el.tagName.text;
+    const props = tc.getContextualType(el.attributes);
+    if (!props) return;
+    // A prop with alternatives (`title` or `label`) is a union of the shapes it takes.
+    const shapes = props.isUnion() ? props.types : [props];
+    const known = new Map<string, TS.Symbol[]>();
+    for (const shape of shapes) for (const p of tc.getPropertiesOfType(shape)) known.set(p.name, [...(known.get(p.name) ?? []), p]);
+    const own = [...known.keys()].filter((p) => p !== "key" && p !== "children" && known.get(p)!.some(kitDeclared));
+    const given = new Set<string>();
+    let spread = false;
+    for (const attr of el.attributes.properties) {
+      if (!ts.isJsxAttribute(attr)) {
+        spread = true;
+        continue;
+      }
+      const prop = attr.name.getText(view);
+      given.add(prop);
+      const line = lineOf(attr);
+      const declared = known.get(prop);
+      if (!declared) {
+        problems.push({ line, message: `${name} has no prop "${prop}". Its props: ${own.join(", ")}.` });
+        continue;
+      }
+      const value = attr.initializer;
+      const expr = !value ? null : ts.isJsxExpression(value) ? value.expression : value;
+      if (!value || !expr) continue;
+      // A quoted value (`gap="lg"`) is that literal; TypeScript gives no type for the token itself.
+      const actual = ts.isStringLiteral(expr) ? tc.getStringLiteralType(expr.text) : tc.getTypeAtLocation(expr);
+      const expected = declared.map((p) => tc.getTypeOfSymbolAtLocation(p, el));
+      if (expected.some((t) => tc.isTypeAssignableTo(actual, t))) continue;
+      const wanted = [...new Set(expected.map(typeText))].join(" | ");
+      // A literal gets what the prop takes; a value with parts (columns, rows), what TypeScript found wrong in it.
+      const reason = actual.flags & ts.TypeFlags.Object ? reasonWithin(attr) : "";
+      problems.push({ line, message: `${name} ${prop}=${shown(value.getText(view))}: ${reason || `${prop} takes ${wanted}.`}` });
+    }
+    if (spread) return;
+    // Required props it left out, against whichever shape it comes closest to.
+    const hasChildren = ts.isJsxOpeningElement(el) && el.parent.children.length > 0;
+    const misses = shapes
+      .map((shape) =>
+        tc
+          .getPropertiesOfType(shape)
+          .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !given.has(p.name) && !(p.name === "children" && hasChildren))
+          .map((p) => p.name),
+      )
+      .sort((a, b) => a.length - b.length);
+    const best = misses[0] ?? [];
+    if (best.length > 0) {
+      const instead = [...new Set(misses.filter((m) => m.length === best.length).flat())].filter((p) => !best.includes(p));
+      problems.push({ line: lineOf(el), message: `${name} needs ${best.join(", ")}${instead.length ? ` (or ${instead.join(" or ")})` : ""}.` });
+    }
+  };
+
+  visit(view);
+  return problems.slice(0, MAX_PROBLEMS);
+}
+
+/**
+ * What a saved view gets wrong about the kit's props, for the end of the tool's result: the view
+ * runs with each of them ignored, so it doesn't look as written (a gap of "huge" is no gap).
+ */
+export const viewPropsNotice = (problems: string[]): string =>
+  problems.length === 0
+    ? ""
+    : `\n\nBut ${problems.length === 1 ? "one of its props doesn't" : `${problems.length} of its props don't`} fit the kit's types, and the kit ignores what doesn't fit, so the view won't look as written. Fix ${problems.length === 1 ? "it" : "them"} now (edits are fine):\n${problems.join("\n")}`;

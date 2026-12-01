@@ -136,6 +136,7 @@ import { capabilitySigningKey } from "./capability-signer.js";
 import {
   type AgentMessageDeviceOutcome,
   type AgentStopDeviceOutcome,
+  type AgentStopDeviceReceipt,
   CLOUD_CAPABILITIES,
   DEVICE_PRESENCE_CLOSE,
   DEVICE_PRESENCE_MAX_FRAME_BYTES,
@@ -2530,22 +2531,23 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     commandId: string;
   }): Promise<{
     outcome: AgentStopDeviceOutcome | "unreachable" | "timeout";
+    receipt?: AgentStopDeviceReceipt;
   }> {
     const socket = this.liveSocket(input.deviceId);
     if (!socket) return { outcome: "unreachable" };
     const key = `${input.deviceId}:${input.commandId}`;
     const acknowledged = withTimeout(
-      new Promise<AgentStopDeviceOutcome>((resolve) => {
-        this.localAgentStopAcks.set(key, (outcome) => {
+      new Promise<{ outcome: AgentStopDeviceOutcome; receipt?: AgentStopDeviceReceipt }>((resolve) => {
+        this.localAgentStopAcks.set(key, (outcome, receipt) => {
           this.localAgentStopAcks.delete(key);
-          resolve(outcome);
+          resolve({ outcome, ...(receipt ? { receipt } : {}) });
         });
       }),
       LOCAL_AGENT_MESSAGE_ACK_TIMEOUT_MS,
       "agent stop acknowledgement timed out",
     ).catch(() => {
       this.localAgentStopAcks.delete(key);
-      return "timeout" as const;
+      return { outcome: "timeout" as const };
     });
     this.send(socket, {
       type: "agent-pause",
@@ -2553,7 +2555,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       threadId: input.threadId,
       ownerGeneration: input.ownerGeneration,
     });
-    return { outcome: await acknowledged };
+    return await acknowledged;
   }
 
   /**

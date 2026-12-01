@@ -1626,14 +1626,17 @@ export function desktopChats(options: DesktopChatsOptions) {
     return undefined;
   };
 
-  const stopLocalAgent = async (threadId: string): Promise<Pick<AgentSubtreeStop, "root" | "elsewhere" | "missed"> | "not_found"> => {
+  const stopLocalAgent = async (
+    threadId: string,
+    stopKey?: string,
+  ): Promise<Pick<AgentSubtreeStop, "root" | "local" | "elsewhere" | "missed"> | "not_found"> => {
     const conversationId = await chatOfTask(threadId);
     if (!conversationId) return "not_found";
     const chat = await ready(conversationId);
-    const stopped = await chat.stopAgent(threadId, context);
+    const stopped = await chat.stopAgent(threadId, context, stopKey);
     if (!stopped) return "not_found";
     for (const local of stopped.local) for (const engine of cliEngines) engine.stop(conversationId, local);
-    return { root: stopped.root, elsewhere: stopped.elsewhere, missed: stopped.missed };
+    return { root: stopped.root, local: stopped.local, elsewhere: stopped.elsewhere, missed: stopped.missed };
   };
 
   /**

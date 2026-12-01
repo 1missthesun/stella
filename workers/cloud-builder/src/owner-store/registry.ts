@@ -63,6 +63,7 @@ export type OwnerHost = {
   >;
   stopLocalAgent(input: LocalAgentStop): Promise<{
     outcome: import("@stella/contracts/turn-plane/placement").AgentStopDeviceOutcome | "unreachable" | "timeout";
+    receipt?: import("@stella/contracts/turn-plane/placement").AgentStopDeviceReceipt;
   }>;
   controlHarnessAgent(input: HarnessAgentControl): Promise<{
     outcome: "steered" | "resumed" | "stopped" | "not_running" | "not_found";

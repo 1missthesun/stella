@@ -31,6 +31,7 @@ import {
   executionDeviceRegistration,
   type AgentMessageDeviceOutcome,
   type AgentStopDeviceOutcome,
+  type AgentStopDeviceReceipt,
   type DeviceAvailability,
   type DevicePresenceDeviceFrame,
   type DevicePresenceServerFrame,
@@ -190,7 +191,8 @@ type PlacementBridgeOptions = {
   stopLocalAgent?: (args: {
     threadId: string;
     ownerGeneration: string;
-  }) => Promise<AgentStopDeviceOutcome>;
+    commandId: string;
+  }) => Promise<{ outcome: AgentStopDeviceOutcome; receipt?: AgentStopDeviceReceipt }>;
   onRemoteExecutionRequest?: (request: {
     requestedAt: number;
     requesterLabel?: string;
@@ -1085,20 +1087,28 @@ export class ExecutionPlacementBridge {
     const { commandId, threadId } = frame;
     if (typeof commandId !== "string" || typeof threadId !== "string") return;
     let outcome: AgentStopDeviceOutcome = "refused";
+    let receipt: AgentStopDeviceReceipt | undefined;
     if (
       frame.ownerGeneration === this.ownerGeneration &&
       this.options.stopLocalAgent
     ) {
       try {
-        outcome = await this.options.stopLocalAgent({
+        ({ outcome, receipt } = await this.options.stopLocalAgent({
           threadId,
           ownerGeneration: frame.ownerGeneration,
-        });
+          commandId,
+        }));
       } catch (error) {
         this.log("warn", "An agent stop was not applied.", error);
       }
     }
-    this.send({ type: "agent-pause.ack", commandId, threadId, outcome: outcome === "stopped" ? "paused" : outcome });
+    this.send({
+      type: "agent-pause.ack",
+      commandId,
+      threadId,
+      outcome: outcome === "stopped" ? "paused" : outcome,
+      ...(receipt ? { receipt } : {}),
+    });
   }
 
   private settleClaim(

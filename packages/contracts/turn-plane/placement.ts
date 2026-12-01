@@ -1,4 +1,5 @@
 import type { AgentLineage } from "../agent-depth.js";
+import type { AgentStopMiss } from "../backend/agent-threads.js";
 import type { CloudExecutionSelection } from "../agent-engine.js";
 import type { CloudTurnContext } from "./turn-start.js";
 import type {
@@ -322,6 +323,19 @@ export type AgentStopDeviceOutcome =
   | "not_found"
   | "refused";
 
+/**
+ * Everything a computer's subtree stop did, beside its outcome: how the agent it was asked of stood (stopped there, the
+ * answer of where it had moved, or not known to have stopped), and every agent below it. `where` is absent for agents
+ * that ran on that computer.
+ */
+export type AgentStopDeviceReceipt = {
+  root: "stopped" | "held" | "not_running" | "missed";
+  where?: string;
+  note?: string;
+  descendants: Array<{ threadId: string; outcome: "stopped" | "held" | "not_running"; where?: string }>;
+  missed: AgentStopMiss[];
+};
+
 export type DevicePresenceServerFrame =
   | {
       type: "challenge";
@@ -419,6 +433,7 @@ export type DevicePresenceDeviceFrame =
       commandId: string;
       threadId: string;
       outcome: AgentStopDeviceOutcome;
+      receipt?: AgentStopDeviceReceipt;
     }
   | {
       type: "consent";

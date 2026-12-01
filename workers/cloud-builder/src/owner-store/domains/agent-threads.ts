@@ -54,6 +54,7 @@ import { deviceEngineSignIns, deviceModelRefusal } from "@stella/contracts/execu
 import {
   findDeviceDestination,
   SELECTED_DEVICE_NEEDS_CONSENT,
+  type AgentStopDeviceReceipt,
   type DeviceDestination,
 } from "@stella/contracts/turn-plane/placement";
 import {
@@ -996,6 +997,7 @@ const spawnOnDeviceForCloud = async (ctx: OwnerContext, raw: unknown): Promise<A
   const destination = await assertDeviceDestination(ctx, args.targetDeviceId, undefined, { refuseOffline: true });
   const raced = replayAttempt(ctx.db, args.clientMsgId, fingerprint, args.ownerGeneration);
   if (raced) return raced;
+  assertNoStopAbove(ctx, args.parentThreadId);
   const threadId = newAgentThreadId();
   const turnId = crypto.randomUUID();
   const thread = recordAgentChange(
@@ -1375,6 +1377,7 @@ const spawnFromDesktop = async (ctx: OwnerContext, args: SpawnArgs): Promise<Age
   if (!targetDeviceId) await assertExecutionAvailable(ctx, execution);
   const raced = replayAttempt(ctx.db, args.clientMsgId, fingerprint, args.ownerGeneration);
   if (raced) return raced;
+  assertNoStopAbove(ctx, args.parentThreadId);
 
   let conversationId = conversation?.conversation_id;
   if (!conversationId) {
@@ -1664,6 +1667,11 @@ type MoveFacts = Pick<MoveResult, "from" | "history" | "stoppedThere" | "cwd">;
 type MoveReceipt = MoveFacts & Pick<MoveResult, "where" | "to">;
 
 const MOVED_TURN_CANCEL_JOB = "agentThreads.cancelMovedTurn";
+const LATE_STOP_JOB = "agentThreads.stopLateChild";
+const MAX_STOP_PASSES = 8;
+const LATE_STOP_RECHECK_MS = 2_000;
+// A fence whose stop never closed it (its worker went away mid-stop) stops refusing after this.
+const STOP_FENCE_MAX_MS = 15 * 60_000;
 
 /** What an outside move asked for: a retry under its id must ask the same, or it is not the move that was carried out. */
 const outsideMoveRequest = async (args: MoveArgs): Promise<string> =>
@@ -2599,8 +2607,21 @@ type Routed =
       offeredAttempt?: number;
       /** The attempt the offer was recorded for before the steer left (offerBeforeSteer). */
       offeredBefore?: number;
+      below?: StopBelow;
     }
   | { hold: CommandHold };
+
+type StopBelow = Pick<AgentControlResult, "descendants" | "missed">;
+
+/** The agents below a stop a computer carried out, from its receipt, each with where it ran. */
+const receiptBelow = (receipt: AgentStopDeviceReceipt | undefined, here: string): StopBelow | undefined => {
+  if (!receipt) return undefined;
+  const descendants = receipt.descendants.map((below) => ({ threadId: below.threadId, outcome: below.outcome, where: below.where ?? here }));
+  return {
+    ...(descendants.length ? { descendants } : {}),
+    ...(receipt.missed.length ? { missed: receipt.missed } : {}),
+  };
+};
 
 const controlAgent = async (
   ctx: OwnerContext,
@@ -3361,12 +3382,19 @@ const tellComputerOfStop = async (
   input: ControlInput,
   executor: ThreadExecutor,
   deviceId: string | null,
-): Promise<"stopped" | "unreachable" | "timeout"> => {
-  if ((executor.kind !== "local" && executor.kind !== "dispatch") || !deviceId) return "stopped";
+): Promise<{ told: "stopped"; below?: StopBelow } | { told: "unreachable" | "timeout" }> => {
+  if ((executor.kind !== "local" && executor.kind !== "dispatch") || !deviceId) return { told: "stopped" };
   const sent = await ctx.host
     .stopLocalAgent({ deviceId, threadId: input.thread.thread_id, ownerGeneration: input.ownerGeneration, commandId: input.commandId })
     .catch(() => undefined);
-  return sent?.outcome === "unreachable" || sent?.outcome === "timeout" ? sent.outcome : "stopped";
+  if (sent?.outcome === "unreachable" || sent?.outcome === "timeout") return { told: sent.outcome };
+  if (sent?.outcome === "refused") {
+    throw new RpcError("CONFLICT", `${await deviceName(ctx, deviceId)} did not accept the stop for ${input.thread.thread_id}.`, {
+      reason: "stop_refused",
+    });
+  }
+  const below = receiptBelow(sent?.receipt, `on ${await deviceName(ctx, deviceId)}`);
+  return { told: "stopped", ...(below ? { below } : {}) };
 };
 
 const routeStop = async (
@@ -3383,11 +3411,11 @@ const routeStop = async (
   if (endedWaiting(thread)) {
     const told = await tellComputerOfStop(ctx, input, executor, deviceId);
     await markEndedWaitingStopped(ctx, thread, input.source, input.commandId);
-    return told === "stopped" ? { outcome: "stopped" } : { hold: told };
+    return told.told === "stopped" ? { outcome: "stopped", ...(told.below ? { below: told.below } : {}) } : { hold: told.told };
   }
   if (stoppedByStop(thread) && (readCommand(ctx.db, input.commandId)?.attempts ?? 0) > 0) {
     const told = await tellComputerOfStop(ctx, input, executor, deviceId);
-    return told === "stopped" ? { outcome: "stopped" } : { hold: told };
+    return told.told === "stopped" ? { outcome: "stopped", ...(told.below ? { below: told.below } : {}) } : { hold: told.told };
   }
   if (!ACTIVE_STATUSES.has(thread.status)) {
     return {
@@ -3437,7 +3465,7 @@ const routeStop = async (
       await stopDeviceAttempt(ctx, thread, input.commandId, input.source);
       if (!hosted) return { outcome: "stopped" };
       const told = await tellComputerOfStop(ctx, input, executor, deviceId);
-      return told === "stopped" ? { outcome: "stopped" } : { hold: told };
+      return told.told === "stopped" ? { outcome: "stopped", ...(told.below ? { below: told.below } : {}) } : { hold: told.told };
     }
     case "local": {
       if (!deviceId) throw noComputer(thread.thread_id);
@@ -3447,16 +3475,27 @@ const routeStop = async (
         ownerGeneration: input.ownerGeneration,
         commandId: input.commandId,
       });
+      const name = await deviceName(ctx, deviceId);
+      const below = receiptBelow(sent.receipt, `on ${name}`);
       switch (sent.outcome) {
         case "stopped":
         case "paused":
+          if (sent.receipt?.root === "held") {
+            // It had moved on from there, and where it runs now holds its stop until it can apply it.
+            return {
+              outcome: "held",
+              note: sent.receipt.note ?? `It had moved ${sent.receipt.where ?? "elsewhere"}; its stop is held there and applied once it can be.`,
+              ...(below ? { below } : {}),
+            };
+          }
           await markLocalThreadStopped(ctx, thread, input.source, input.commandId);
-          return { outcome: "stopped" };
+          return { outcome: "stopped", ...(below ? { below } : {}) };
         case "not_running":
         case "not_found":
           return {
             outcome: "not_running",
-            note: `${await deviceName(ctx, deviceId)} reports it is not running there now.`,
+            note: `${name} reports it is not running there now.`,
+            ...(below ? { below } : {}),
           };
         case "refused":
           throw new RpcError(
@@ -3523,6 +3562,7 @@ const commandResult = async (
     executor: executor.kind,
     where,
     ...(note ? { note } : {}),
+    ...("hold" in routed ? {} : (routed.below ?? {})),
   };
 };
 
@@ -4221,48 +4261,187 @@ const stoppableDescendants = (db: OwnerDbReader, threadId: string): ThreadRow[] 
     .filter((row) => LIVE_STATUSES.has(row.status) || endedWaiting(row) || row.pending_input > 0)
     .map(({ pending_input: _pending, ...row }) => row);
 
+const enrollStopMember = (db: OwnerDb, stopId: string, child: Pick<ThreadRow, "thread_id" | "parent_thread_id">, now: number): string => {
+  const commandId = `${stopId}>${child.thread_id}`;
+  db.run(
+    `INSERT INTO agent_stop_members (stop_id, thread_id, parent_thread_id, command_id, state, detail, created_at)
+     VALUES (?, ?, ?, ?, 'sent', NULL, ?) ON CONFLICT (stop_id, thread_id) DO NOTHING`,
+    stopId,
+    child.thread_id,
+    child.parent_thread_id,
+    commandId,
+    now,
+  );
+  return commandId;
+};
+
+const sendMemberStop = async (
+  ctx: OwnerContext,
+  input: Omit<ControlInput, "kind">,
+  child: ThreadRow,
+  commandId: string,
+): Promise<void> => {
+  try {
+    await controlAgent(ctx, {
+      ...input,
+      kind: "stop",
+      commandId,
+      thread: child,
+      detail: { ...input.detail, under: input.thread.thread_id },
+    });
+  } catch (error) {
+    ctx.db.run(
+      "UPDATE agent_stop_members SET state = 'refused', detail = ? WHERE stop_id = ? AND thread_id = ?",
+      error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+      input.commandId,
+      child.thread_id,
+    );
+    logCommand(ctx, child.thread_id, "command_dropped", `command_dropped:${commandId}`, input.source, {
+      commandId,
+      command: "stop",
+      reason: errorReason(error),
+    });
+  }
+};
+
+/**
+ * Stops an agent and every agent below it. Its fence goes up before the tree is read, in the same synchronous step: from
+ * then on no request starts a new agent under it (see `assertNoStopAbove`), and an agent recorded below it while it is
+ * up (one a cloud harness started) is enrolled as a member as it is recorded (`enrollLateChild`), so the answer names
+ * every agent below, each a member before its stop is sent.
+ */
 const stopTree = async (
   ctx: OwnerContext,
   input: Omit<ControlInput, "kind">,
 ): Promise<{ result: AgentControlResult }> => {
   ctx.db.run("DELETE FROM agent_stop_members WHERE created_at < ?", ctx.now - COMMAND_TTL_MS);
-  for (const child of stoppableDescendants(ctx.db, input.thread.thread_id)) {
-    const commandId = `${input.commandId}>${child.thread_id}`;
-    // A member before its stop is sent: whatever becomes of the stop, the subtree's answer (and every replay of it)
-    // names this child, read from its member row and its own command, never found by its command id's prefix.
-    ctx.db.run(
-      `INSERT INTO agent_stop_members (stop_id, thread_id, parent_thread_id, command_id, state, detail, created_at)
-       VALUES (?, ?, ?, ?, 'sent', NULL, ?) ON CONFLICT (stop_id, thread_id) DO NOTHING`,
-      input.commandId,
-      child.thread_id,
-      child.parent_thread_id,
-      commandId,
-      ctx.now,
-    );
-    try {
-      await controlAgent(ctx, {
-        ...input,
-        kind: "stop",
-        commandId,
-        thread: child,
-        detail: { ...input.detail, under: input.thread.thread_id },
-      });
-    } catch (error) {
-      ctx.db.run(
-        "UPDATE agent_stop_members SET state = 'refused', detail = ? WHERE stop_id = ? AND thread_id = ?",
-        error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
-        input.commandId,
-        child.thread_id,
-      );
-      logCommand(ctx, child.thread_id, "command_dropped", `command_dropped:${commandId}`, input.source, {
-        commandId,
-        command: "stop",
-        reason: errorReason(error),
-      });
+  ctx.db.run("DELETE FROM agent_stop_fences WHERE created_at < ?", ctx.now - COMMAND_TTL_MS);
+  ctx.db.run(
+    `INSERT INTO agent_stop_fences (stop_id, thread_id, created_at, closed_at) VALUES (?, ?, ?, NULL)
+     ON CONFLICT (stop_id) DO UPDATE SET created_at = excluded.created_at, closed_at = NULL`,
+    input.commandId,
+    input.thread.thread_id,
+    ctx.now,
+  );
+  try {
+    const sent = new Set<string>();
+    for (let pass = 0; pass < MAX_STOP_PASSES; pass += 1) {
+      const fresh = stoppableDescendants(ctx.db, input.thread.thread_id).filter((child) => !sent.has(child.thread_id));
+      const enrolled = ctx.db
+        .all<ThreadRow>(
+          `SELECT t.* FROM agent_stop_members m JOIN agent_threads t ON t.thread_id = m.thread_id
+            WHERE m.stop_id = ? AND m.state = 'sent'
+              AND NOT EXISTS (SELECT 1 FROM agent_commands c WHERE c.command_id = m.command_id)`,
+          input.commandId,
+        )
+        .filter((child) => !sent.has(child.thread_id) && !fresh.some((row) => row.thread_id === child.thread_id));
+      if (fresh.length === 0 && enrolled.length === 0) break;
+      // A member before its stop is sent: whatever becomes of the stop, the subtree's answer (and every replay of it)
+      // names this child, read from its member row and its own command, never found by its command id's prefix.
+      for (const child of [...fresh, ...enrolled]) {
+        sent.add(child.thread_id);
+        await sendMemberStop(ctx, input, child, enrollStopMember(ctx.db, input.commandId, child, ctx.now));
+      }
     }
+    const { result } = await controlAgent(ctx, { ...input, kind: "stop" });
+    for (const child of stoppableDescendants(ctx.db, input.thread.thread_id)) {
+      if (sent.has(child.thread_id)) continue;
+      sent.add(child.thread_id);
+      await sendMemberStop(ctx, input, child, enrollStopMember(ctx.db, input.commandId, child, ctx.now));
+    }
+    return { result };
+  } finally {
+    ctx.db.run("UPDATE agent_stop_fences SET closed_at = ? WHERE stop_id = ?", Date.now(), input.commandId);
   }
-  const { result } = await controlAgent(ctx, { ...input, kind: "stop" });
-  return { result };
+};
+
+/**
+ * The subtree stop a new agent under `parentThreadId` would fall under: one whose fence is up on its parent or any
+ * agent above it, or the stop that stopped its parent. A stop is newer than any request still on its way to start a
+ * helper, so such a request is refused, and a helper only recorded after it started is enrolled in that stop.
+ */
+const stopAbove = (ctx: Pick<OwnerContext, "db" | "now">, parentThreadId: string | null | undefined): { stopId: string | null } | null => {
+  if (!parentThreadId) return null;
+  const seen = new Set<string>();
+  for (let id: string | null = parentThreadId; id && !seen.has(id) && seen.size < 32; id = readThread(ctx.db, id)?.parent_thread_id ?? null) {
+    seen.add(id);
+    const open = ctx.db.one<{ stop_id: string }>(
+      `SELECT stop_id FROM agent_stop_fences WHERE thread_id = ? AND closed_at IS NULL AND created_at >= ?
+        ORDER BY created_at DESC LIMIT 1`,
+      id,
+      ctx.now - STOP_FENCE_MAX_MS,
+    );
+    if (open) return { stopId: open.stop_id };
+  }
+  const parent = readThread(ctx.db, parentThreadId);
+  if (!parent || !stoppedByStop(parent)) return null;
+  const stop = ctx.db.one<{ stop_id: string }>(
+    `SELECT stop_id FROM (
+       SELECT stop_id, created_at FROM agent_stop_fences WHERE thread_id = ?
+       UNION ALL SELECT stop_id, created_at FROM agent_stop_members WHERE thread_id = ?
+     ) ORDER BY created_at DESC LIMIT 1`,
+    parentThreadId,
+    parentThreadId,
+  );
+  return { stopId: stop?.stop_id ?? null };
+};
+
+const STOPPING_PARENT_TEXT = "The agent starting this one is being stopped, or was stopped, so nothing new starts under it.";
+
+const assertNoStopAbove = (ctx: OwnerContext, parentThreadId: string | null | undefined): void => {
+  if (stopAbove(ctx, parentThreadId)) {
+    throw new RpcError("CONFLICT", STOPPING_PARENT_TEXT, { reason: "thread_not_running" });
+  }
+};
+
+/**
+ * An agent a cloud harness reports it started under an agent being stopped (or already stopped) is already running:
+ * it becomes a member of that stop as it is recorded, and its stop is sent from a job, so the stop's answer and every
+ * replay of it name it.
+ */
+const enrollLateChild = (db: OwnerDb, jobs: OwnerJobs, child: ThreadRow, now: number): void => {
+  const above = stopAbove({ db, now }, child.parent_thread_id);
+  if (!above) return;
+  const stopId = above.stopId ?? `stop:late-${child.thread_id}`.slice(0, 128);
+  enrollStopMember(db, stopId, child, now);
+  jobs.schedule(LATE_STOP_JOB, now, { stopId, threadId: child.thread_id }, { id: `late-stop:${child.thread_id}` });
+  console.log(JSON.stringify({ event: "agent_late_child_enrolled", threadId: child.thread_id, stopId }));
+};
+
+const stopLateChild = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
+  const { stopId, threadId } = (payload ?? {}) as { stopId?: unknown; threadId?: unknown };
+  if (typeof stopId !== "string" || typeof threadId !== "string") return;
+  const member = ctx.db.one<{ command_id: string }>(
+    "SELECT command_id FROM agent_stop_members WHERE stop_id = ? AND thread_id = ?",
+    stopId,
+    threadId,
+  );
+  const child = readThread(ctx.db, threadId);
+  if (!member || !child || readCommand(ctx.db, member.command_id)) return;
+  const sending = ctx.db.one<{ found: number }>(
+    "SELECT 1 AS found FROM agent_stop_fences WHERE stop_id = ? AND closed_at IS NULL AND created_at >= ?",
+    stopId,
+    ctx.now - STOP_FENCE_MAX_MS,
+  );
+  if (sending) {
+    // The stop is still being sent: it sends this member's stop itself, or this job does once it is answered.
+    ctx.jobs.schedule(LATE_STOP_JOB, ctx.now + LATE_STOP_RECHECK_MS, { stopId, threadId }, { id: `late-stop:${threadId}` });
+    return;
+  }
+  const root = (child.parent_thread_id ? readThread(ctx.db, child.parent_thread_id) : null) ?? child;
+  await sendMemberStop(
+    ctx,
+    {
+      commandId: stopId,
+      thread: root,
+      ownerGeneration: child.owner_generation ?? (await ctx.host.snapshot()).ownerGeneration,
+      text: "",
+      source: "owner:late-stop",
+      detail: { requester: "stop" },
+    },
+    child,
+    member.command_id,
+  );
 };
 
 const startedBy = (db: OwnerDbReader, thread: ThreadRow, ancestor: string): boolean => {
@@ -4325,7 +4504,7 @@ const stopAgent = async (ctx: OwnerContext, args: StopArgs): Promise<StopResult>
         : { threadId: args.conversationId, label: "Stella" },
     });
   }
-  return { ...stopResult(result), ...stopsBelow(ctx.db, commandId) };
+  return withBelow(stopResult(result), stopsBelow(ctx.db, commandId));
 };
 
 const stopResult = (result: AgentControlResult): StopResult => ({
@@ -4333,7 +4512,17 @@ const stopResult = (result: AgentControlResult): StopResult => ({
   outcome: result.outcome === "held" || result.outcome === "not_running" ? result.outcome : "stopped",
   where: result.where ?? "in Stella's cloud",
   ...(result.note ? { note: result.note } : {}),
+  ...(result.descendants?.length ? { descendants: result.descendants } : {}),
+  ...(result.missed?.length ? { missed: result.missed } : {}),
 });
+
+/** A stop's own answer with the agents below it that its members' answers name. */
+const withBelow = (head: StopResult, below: Pick<StopResult, "descendants" | "missed">): StopResult => {
+  const descendants = [...(head.descendants ?? []), ...(below.descendants ?? [])];
+  const missed = [...(head.missed ?? []), ...(below.missed ?? [])];
+  const { descendants: _descendants, missed: _missed, ...rest } = head;
+  return { ...rest, ...(descendants.length ? { descendants } : {}), ...(missed.length ? { missed } : {}) };
+};
 
 /**
  * What became of the stops a subtree stop sent its descendants, read from its member rows (agent_stop_members) joined
@@ -4385,6 +4574,10 @@ const stopsBelow = (db: OwnerDbReader, commandId: string): Pick<StopResult, "des
         descendants.push({ threadId: member.thread_id, outcome: recorded?.outcome === "stopped" ? "stopped" : "held", where });
         break;
     }
+    if (member.command_state === "delivered" || member.command_state === "pending" || member.command_state === "offered") {
+      descendants.push(...(recorded?.descendants ?? []));
+      missed.push(...(recorded?.missed ?? []));
+    }
   }
   const known = new Set(members.map((member) => member.thread_id));
   const droppedBefore = db.all<{ thread_id: string; detail: string | null }>(
@@ -4406,7 +4599,7 @@ const stopsBelow = (db: OwnerDbReader, commandId: string): Pick<StopResult, "des
 const stopReplay = (db: OwnerDbReader, commandId: string): StopResult | null => {
   const command = readCommand(db, commandId);
   if (command?.result_json && command.state !== "failed") {
-    return { ...stopResult(JSON.parse(command.result_json) as AgentControlResult), ...stopsBelow(db, commandId) };
+    return withBelow(stopResult(JSON.parse(command.result_json) as AgentControlResult), stopsBelow(db, commandId));
   }
   const receipt = db.one<{ result_json: string }>(
     "SELECT result_json FROM agent_cancel_receipts WHERE cancel_request_id = ?",
@@ -4982,6 +5175,9 @@ const startComputerThread = async (
   }
   if (args.attemptGeneration !== 1) {
     throw rejectStart("initial_attempt_invalid", "A new agent starts at attempt 1.");
+  }
+  if (stopAbove(ctx, args.parentThreadId)) {
+    throw rejectStart("attempt_stale", STOPPING_PARENT_TEXT);
   }
   recordAgentChange(
     ctx.db,
@@ -5860,7 +6056,10 @@ export const applyAgentThreadEvent = (
           ),
         );
         const spawned = readThread(db, event.threadId);
-        if (jobs && spawned) armLiveness(jobs, spawned, event.createdAt + LIVENESS_EVERY_MS);
+        if (jobs && spawned) {
+          armLiveness(jobs, spawned, event.createdAt + LIVENESS_EVERY_MS);
+          enrollLateChild(db, jobs, spawned, event.createdAt);
+        }
         return;
       }
       if (
@@ -6383,6 +6582,19 @@ export const agentThreadsDomain = {
             WHERE c.kind = 'stop' AND instr(c.command_id, '>') > 0`,
       ],
     },
+    {
+      // A subtree stop's fence on the agent it was asked of, up from before its tree is read until it is answered.
+      id: "agent-threads.23-stop-fences",
+      statements: [
+        `CREATE TABLE agent_stop_fences (
+           stop_id TEXT PRIMARY KEY,
+           thread_id TEXT NOT NULL,
+           created_at INTEGER NOT NULL,
+           closed_at INTEGER
+         )`,
+        "CREATE INDEX agent_stop_fences_thread ON agent_stop_fences (thread_id, created_at)",
+      ],
+    },
   ],
   calls: {
     "agentThreads.directory": {
@@ -6747,6 +6959,10 @@ export const agentThreadsDomain = {
     [LIVENESS_JOB]: {
       maxAttempts: 20,
       run: async (ctx, payload) => await checkLiveness(ctx, payload),
+    },
+    [LATE_STOP_JOB]: {
+      maxAttempts: 10,
+      run: async (ctx, payload) => await stopLateChild(ctx, payload),
     },
     [USAGE_LIMIT_AGENT_JOB]: {
       maxAttempts: 10,

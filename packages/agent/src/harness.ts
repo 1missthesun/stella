@@ -104,7 +104,8 @@ export type OpenStellaHarness = {
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }>;
   markCatchUp(threadId: string, context: Context): Promise<void>;
-  stopAgent(threadId: string, context: Context): Promise<AgentSubtreeStop | undefined>;
+  /** `stopKey` names this stop: every stop it sends on is named from it, so a stop asked again sends the same ones. */
+  stopAgent(threadId: string, context: Context, stopKey?: string): Promise<AgentSubtreeStop | undefined>;
   agentStanding(
     threadId: string,
     context: Context,
@@ -198,7 +199,7 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
     startAgent: (args, startContext) => agents.startAgent(harness, args, startContext),
     agentRecords: (recordsContext) => agents.agentRecords(harness, recordsContext),
     messageAgent: (args, messageContext) => agents.messageAgent(harness, args, messageContext),
-    stopAgent: (threadId, stopContext) => agents.stopAgentByThread(harness, threadId, stopContext),
+    stopAgent: (threadId, stopContext, stopKey) => agents.stopAgentByThread(harness, threadId, stopContext, stopKey),
     agentStanding: (threadId, standingContext) => agents.agentStanding(harness, threadId, standingContext),
     recheckWaiting: (threadId, recheckContext) => agents.recheckWaiting(harness, threadId, recheckContext),
     runPlacedAgent: (args, runContext) => agents.runPlacedAgent(harness, args, runContext),

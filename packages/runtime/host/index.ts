@@ -105,6 +105,7 @@ import { scheduleGoneText } from "@stella/contracts/agent-waiting";
 import type {
   AgentMessageDeviceOutcome,
   AgentStopDeviceOutcome,
+  AgentStopDeviceReceipt,
   DispatchPayload,
   DispatchSummary,
 } from "@stella/contracts/turn-plane/placement";
@@ -1073,19 +1074,23 @@ export class StellaRuntimeHost {
         );
         return result?.outcome ?? "refused";
       },
-      stopLocalAgent: async ({ threadId, ownerGeneration }) => {
+      stopLocalAgent: async ({ threadId, ownerGeneration, commandId }) => {
         const result = await this.requestWorker<{
           outcome?: AgentStopDeviceOutcome;
+          receipt?: AgentStopDeviceReceipt;
         } | null>(
           METHOD_NAMES.INTERNAL_WORKER_STOP_LOCAL_AGENT,
-          { threadId, ownerGeneration },
+          { threadId, ownerGeneration, commandId },
           {
             ensureWorker: true,
             recordActivity: true,
             retryOnceOnDisconnect: false,
           },
         );
-        return result?.outcome ?? "refused";
+        return {
+          outcome: result?.outcome ?? "refused",
+          ...(result?.receipt ? { receipt: result.receipt } : {}),
+        };
       },
       cancelExecution: async ({
         dispatchId,

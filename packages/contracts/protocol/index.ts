@@ -419,6 +419,8 @@ export type RuntimeLocalAgentMessageRequest = {
 export type RuntimeLocalAgentStopRequest = {
   threadId: string;
   ownerGeneration: string;
+  /** The cloud's id for this stop: the stops it sends on are named from it. */
+  commandId?: string;
 };
 
 export type RuntimeLocalAgentCancellationRequest = {

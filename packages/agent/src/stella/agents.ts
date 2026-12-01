@@ -3338,6 +3338,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     target: TreeAgent,
     rootConversationId: ConversationId,
     context: Context,
+    stopKey: string,
   ): Promise<AgentSubtreeStop> => {
     const local: string[] = [];
     const elsewhere: AgentStopResult[] = [];
@@ -3413,7 +3414,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         try {
           const result = stop
             ? await stop(agent.threadId, context)
-            : await stopElsewhere!({ key: `stop:${agent.threadId}:${Date.now()}`, threadId: agent.threadId, elsewhere: true }, context);
+            : await stopElsewhere!({ key: `${stopKey}:${agent.threadId}`, threadId: agent.threadId, elsewhere: true }, context);
           answer = result ?? { threadId: agent.threadId, sent: "unconfirmed" };
         } catch (error) {
           const outcome = context.abortSignal?.aborted ? "unknown" : cloudAnswer(error);
@@ -3524,7 +3525,13 @@ export function stellaAgents(host: StellaAgentsHost) {
             };
           }
         }
-        const { root: stopRoot, elsewhere, missed, endedProcesses } = await stopSubtree(api, target, root ?? (api.conversationId as ConversationId), context);
+        const { root: stopRoot, elsewhere, missed, endedProcesses } = await stopSubtree(
+          api,
+          target,
+          root ?? (api.conversationId as ConversationId),
+          context,
+          `stop:${String(api.taskId)}`,
+        );
         const there = "receipt" in stopRoot ? stopRoot.receipt : undefined;
         const unsure = missed.filter((miss) => miss.threadId !== threadId && !there?.missed?.includes(miss));
         if (there) return { output: [{ type: "text", text: agentStopText({ ...there, missed: [...(there.missed ?? []), ...unsure] }) }] };
@@ -3714,10 +3721,11 @@ export function stellaAgents(host: StellaAgentsHost) {
     harness: Harness,
     threadId: string,
     context: Context,
+    stopKey: string = `stop:${threadId}:${crypto.randomUUID()}`,
   ): Promise<AgentSubtreeStop | undefined> => {
     const found = await treeAgent(harness, threadId, context);
     if (!found) return undefined;
-    return await stopSubtree(harness, found, (await harness.root(context)).id, context);
+    return await stopSubtree(harness, found, (await harness.root(context)).id, context, stopKey);
   };
 
   const agentStanding = async (

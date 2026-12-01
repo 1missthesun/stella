@@ -1300,8 +1300,8 @@ export const piDeliverAgentMessage = async (
 ) =>
   (await piChatsFor(session, hostBus)).deliverAgentMessage(message.threadId, message.text, message.messageId, message.sender);
 
-export const piStopAgent = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string) =>
-  await (await piChatsFor(session, hostBus)).stopAgent(threadId);
+export const piStopAgent = async (session: OpenSession, hostBus: HostBus.Interface, threadId: string, stopKey?: string) =>
+  await (await piChatsFor(session, hostBus)).stopAgent(threadId, stopKey);
 
 export const piAgentHistory = async (
   session: OpenSession,

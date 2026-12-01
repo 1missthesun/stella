@@ -15,6 +15,7 @@ import {
   DEVICE_PRESENCE_CLOSE,
   DEVICE_PRESENCE_PROTOCOL_VERSION,
   DEVICE_PRESENCE_STALE_AFTER_MS,
+  type AgentStopDeviceReceipt,
   type DevicePresenceDeviceFrame,
   type DevicePresenceServerFrame,
   type DeviceRemoteExecution,
@@ -365,8 +366,11 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.protocol, "bad_request");
         return;
       }
+      // A receipt that can't be read is no proof of what stopped: the stop counts as refused.
+      const receipt = frame.receipt === undefined ? undefined : stopReceipt(frame.receipt);
       this.localAgentStopAcks.get(`${attachment.deviceId}:${commandId}`)?.(
-        frame.outcome,
+        receipt === null ? "refused" : frame.outcome,
+        receipt ?? undefined,
       );
       return;
     }
@@ -742,3 +746,49 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     now: number,
   ): Promise<void>;
 }
+
+const STOP_RECEIPT_MAX_AGENTS = 512;
+const STOP_ROOTS = new Set(["stopped", "held", "not_running", "missed"]);
+const STOP_BELOW = new Set(["stopped", "held", "not_running"]);
+const STOP_MISSES = new Set(["no", "refused", "unconfirmed", "superseded", "pending"]);
+const shortText = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
+
+/** A computer's subtree stop receipt as sent, or null when it is not one. */
+const stopReceipt = (raw: unknown): AgentStopDeviceReceipt | null => {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.root !== "string" || !STOP_ROOTS.has(value.root)) return null;
+  if (value.where !== undefined && !shortText(value.where, 512)) return null;
+  if (value.note !== undefined && !shortText(value.note, 2_000)) return null;
+  const { descendants, missed } = value;
+  if (!Array.isArray(descendants) || !Array.isArray(missed)) return null;
+  if (descendants.length + missed.length > STOP_RECEIPT_MAX_AGENTS) return null;
+  const below: AgentStopDeviceReceipt["descendants"] = [];
+  for (const entry of descendants as unknown[]) {
+    const row = (entry ?? {}) as Record<string, unknown>;
+    if (!shortText(row.threadId, 256) || typeof row.outcome !== "string" || !STOP_BELOW.has(row.outcome)) return null;
+    if (row.where !== undefined && !shortText(row.where, 512)) return null;
+    below.push({
+      threadId: row.threadId,
+      outcome: row.outcome as AgentStopDeviceReceipt["descendants"][number]["outcome"],
+      ...(row.where !== undefined ? { where: row.where as string } : {}),
+    });
+  }
+  const misses: AgentStopDeviceReceipt["missed"] = [];
+  for (const entry of missed as unknown[]) {
+    const row = (entry ?? {}) as Record<string, unknown>;
+    if (!shortText(row.threadId, 512) || typeof row.sent !== "string" || !STOP_MISSES.has(row.sent)) return null;
+    misses.push({
+      threadId: row.threadId,
+      sent: row.sent as AgentStopDeviceReceipt["missed"][number]["sent"],
+      ...(typeof row.detail === "string" && row.detail ? { detail: row.detail.slice(0, 500) } : {}),
+    });
+  }
+  return {
+    root: value.root as AgentStopDeviceReceipt["root"],
+    ...(value.where !== undefined ? { where: value.where as string } : {}),
+    ...(value.note !== undefined ? { note: value.note as string } : {}),
+    descendants: below,
+    missed: misses,
+  };
+};

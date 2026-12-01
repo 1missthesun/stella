@@ -158,6 +158,9 @@ export type AgentControlResult = {
   executor?: AgentControlExecutor;
   where?: string;
   note?: string;
+  /** A stop's agents below the one it was asked of, as where it ran reported them. */
+  descendants?: AgentStopResult["descendants"];
+  missed?: AgentStopMiss[];
 };
 
 export const agentMessageDelivery = (result: AgentControlResult): AgentMessageDelivery => ({

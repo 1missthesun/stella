@@ -18,6 +18,7 @@ import { DeviceRequestRelay } from "../device-request-relay.js";
 import type {
   AgentMessageDeviceOutcome,
   AgentStopDeviceOutcome,
+  AgentStopDeviceReceipt,
 } from "@stella/contracts/turn-plane/placement";
 import { sha256Hex } from "@stella/contracts/turn-plane/pairing-proof";
 import {
@@ -77,7 +78,7 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   >();
   protected readonly localAgentStopAcks = new Map<
     string,
-    (outcome: AgentStopDeviceOutcome) => void
+    (outcome: AgentStopDeviceOutcome, receipt?: AgentStopDeviceReceipt) => void
   >();
   protected deviceRequestRelayState?: DeviceRequestRelay;
   protected ownerStoreState?: OwnerStore;

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { BackendRequestError } from "@stella/contracts/backend/client";
+import type { AgentStopDeviceReceipt } from "@stella/contracts/turn-plane/placement";
 import {
   METHOD_NAMES,
   type RuntimeAttachmentRef,
@@ -248,13 +249,32 @@ export const runsHandlers: WorkerRpcHandlers = {
     const payload = params as RuntimeLocalAgentStopRequest;
     const threadId = String(payload.threadId ?? "");
     session.runnerCell.get()?.computerAgents.dropQueuedStarts(threadId);
-    const stopped = await piStopAgent(session, ctx.hostBus, threadId);
+    const commandId = typeof payload.commandId === "string" && payload.commandId ? payload.commandId : undefined;
+    const stopped = await piStopAgent(session, ctx.hostBus, threadId, commandId ? `device-stop:${commandId}` : undefined);
     if (stopped === "not_found") return { outcome: "not_found" };
     // Its own root receipt: stopped here, the answer of where it had moved, or refused when that answer never came
-    // (so it is reported as not known to have stopped, never as stopped).
-    const { root } = stopped;
-    if ("miss" in root) return { outcome: "refused" };
-    return { outcome: "receipt" in root && root.receipt.outcome === "not_running" ? "not_running" : "stopped" };
+    // (so it is reported as not known to have stopped, never as stopped). The receipt carries the rest exactly: a root
+    // held where it moved, and every agent below it, stopped or not known to have stopped.
+    const { root, local, elsewhere, missed } = stopped;
+    const rootReceipt = "receipt" in root ? root.receipt : undefined;
+    const receipt: AgentStopDeviceReceipt = {
+      root: "miss" in root ? "missed" : rootReceipt ? rootReceipt.outcome : "stopped",
+      ...(rootReceipt ? { where: rootReceipt.where, ...(rootReceipt.note ? { note: rootReceipt.note } : {}) } : {}),
+      descendants: [
+        ...new Map<string, AgentStopDeviceReceipt["descendants"][number]>([
+          ...local.filter((id) => id !== threadId).map((id) => [id, { threadId: id, outcome: "stopped" as const }] as const),
+          ...elsewhere.flatMap((result) =>
+            [
+              ...(result === rootReceipt ? [] : [{ threadId: result.threadId, outcome: result.outcome, where: result.where }]),
+              ...(result.descendants ?? []),
+            ].map((below) => [below.threadId, below] as const),
+          ),
+        ]).values(),
+      ],
+      missed: missed.filter((miss) => !("miss" in root) || miss !== root.miss),
+    };
+    if ("miss" in root) return { outcome: "refused", receipt };
+    return { outcome: rootReceipt?.outcome === "not_running" ? "not_running" : "stopped", receipt };
   },
 
   [METHOD_NAMES.INTERNAL_WORKER_PLACEMENT_RECONCILED]: () => {

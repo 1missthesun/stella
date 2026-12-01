@@ -6,6 +6,8 @@ export type AssembleOutcome =
       ok: false;
       message: string;
       detail?: unknown;
+      /** The provider finished and reported this failure, so its usage is final. */
+      final?: boolean;
     };
 
 export type Assembler = {

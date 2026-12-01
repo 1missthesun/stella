@@ -181,10 +181,45 @@ export class LocalMemoryFiles {
     if (relative.startsWith(`${MEMORIES_DIR}/`)) {
       if (scanned === null || !sameMemoriesRoot(scanned, await this.root())) return false;
     }
-    if ((await this.read(relative)) !== null) return false;
+    if ((await this.listed(relative)) || (await this.caseVariant(relative)) === null) {
+      if ((await this.read(relative)) !== null) return false;
+    }
     return relative.startsWith(`${MEMORIES_DIR}/`)
       ? sameMemoriesRoot(scanned, await this.root())
       : true;
+  }
+
+  /** Whether the folder lists `relative` under exactly this spelling (a case-insensitive volume opens other spellings too). */
+  async listed(relative: string): Promise<boolean> {
+    const file = this.absolute(relative);
+    try {
+      return (await fs.readdir(path.dirname(file))).includes(path.basename(file));
+    } catch (error) {
+      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return false;
+      throw error;
+    }
+  }
+
+  /**
+   * The spelling the folder lists for `relative` when that differs only in letter case (a case-only rename on a
+   * case-insensitive volume, where both spellings open the same file), or null.
+   */
+  async caseVariant(relative: string): Promise<string | null> {
+    const file = this.absolute(relative);
+    const name = path.basename(file);
+    let names: string[];
+    try {
+      names = await fs.readdir(path.dirname(file));
+    } catch (error) {
+      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
+      throw error;
+    }
+    if (names.includes(name)) return null;
+    const folded = name.toLowerCase();
+    const variant = names.find((candidate) => candidate.toLowerCase() === folded);
+    if (variant === undefined) return null;
+    const parent = relative.slice(0, relative.length - name.length);
+    return `${parent}${variant}`;
   }
 
   private async sha(relative: string): Promise<string | null> {

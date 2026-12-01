@@ -22,6 +22,7 @@ import type {
 } from "@stella/contracts/desktop/memory-sync";
 import {
   MEMORY_SYNC_MAX_BYTES,
+  isSyncedMemoryPath,
   memorySyncTooLargeMessage,
 } from "@stella/node-shared/memory/memory-client.js";
 import {
@@ -58,11 +59,19 @@ const ERROR_RETRY_MIN_MS = 60_000;
 const ERROR_RETRY_MAX_MS = 30 * 60_000;
 const NOT_READY_RETRY_MS = 30_000;
 const MERGE_SHOWN_MS = 24 * 60 * 60_000;
+const MERGE_ATTEMPTS = 3;
+/** Saved copies no merge job lists are taken up again when this recent: what a crash could have left unlisted. */
+const UNLISTED_COPY_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+const STATE_BACKUP_FILE = "state.prev.json";
 const REFUSED_RETRY_MS = 6 * 60 * 60_000;
 
 type Refusal = { sha: string; at: number; reason: string };
 
-type PendingMerge = MemoryMerge & { dispatchedAt: number | null };
+/**
+ * One saved copy of an edit and the job of merging it. The copy is the job's identity and its receipt: the merge agent
+ * deletes it when merged, and until then the job stays listed, dispatched again when an attempt ends without merging.
+ */
+type PendingMerge = MemoryMerge & { dispatchedAt: number | null; attempts?: number };
 
 type SyncState = {
   version: 1;
@@ -139,7 +148,17 @@ const parseState = (raw: string): SyncState => {
       ? value.merges.filter(
           (merge): merge is PendingMerge =>
             typeof merge?.path === "string" && typeof merge.copy === "string",
-        )
+        ).map((merge) => ({
+          path: merge.path,
+          copy: merge.copy,
+          dispatchedAt: typeof merge.dispatchedAt === "number" ? merge.dispatchedAt : null,
+          attempts:
+            typeof merge.attempts === "number"
+              ? merge.attempts
+              : typeof merge.dispatchedAt === "number"
+                ? 1
+                : 0,
+        }))
       : [],
     lastSyncedAt:
       typeof value.lastSyncedAt === "number" ? value.lastSyncedAt : null,
@@ -347,7 +366,7 @@ export class MemorySyncService {
   }
 
   async eraseLocal(): Promise<MemorySyncEraseResult> {
-    await this.running?.catch(() => undefined);
+    while (this.running) await this.running.catch(() => undefined);
     if (this.status.phase !== "held" || this.status.heldReason !== "wiped") {
       return { ok: false, error: "This computer's memory is not on hold." };
     }
@@ -360,7 +379,8 @@ export class MemorySyncService {
       await this.saveState({ ...emptyState(), owner: state.owner });
       this.log("memory_sync.erased_local", { files: files.size });
     })();
-    this.running = work.catch(() => undefined);
+    const running = work.catch(() => undefined);
+    this.running = running;
     try {
       await work;
     } catch (error) {
@@ -369,7 +389,7 @@ export class MemorySyncService {
         error: error instanceof Error ? error.message : String(error),
       };
     } finally {
-      this.running = null;
+      this.release(running);
     }
     await this.syncNow();
     return { ok: true };
@@ -495,7 +515,7 @@ export class MemorySyncService {
     if (!mode || this.disposed) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.running = this.pass(mode)
+    const running: Promise<void> = this.pass(mode)
       .catch((error: unknown) => {
         if (!(error instanceof PassStopped)) throw error;
         this.log("memory_sync.stopped", { reason: error.reason });
@@ -504,12 +524,19 @@ export class MemorySyncService {
       .catch((error: unknown) => this.failed(error))
       .finally(() => {
         this.passSubject = null;
-        this.running = null;
-        if (this.rerun) {
-          this.rerun = false;
-          this.kick();
-        }
+        this.release(running);
       });
+    this.running = running;
+  }
+
+  /** Ends the run that holds the slot, only if it is `running`, and starts a pass that asked to run meanwhile. */
+  private release(running: Promise<void>): void {
+    if (this.running !== running) return;
+    this.running = null;
+    if (this.rerun) {
+      this.rerun = false;
+      this.kick();
+    }
   }
 
   private backend(): BackendClient | null {
@@ -662,6 +689,17 @@ export class MemorySyncService {
       refused,
       refusals,
       merges,
+      journal: async () => {
+        merges.push(...this.preserved.splice(0));
+        await this.saveState({
+          ...state,
+          files,
+          memoriesRoot: await verifiedRoot(),
+          refused,
+          refusals,
+          merges,
+        });
+      },
     };
     let settled = true;
     const failed: Array<{ path: string; error: unknown }> = [];
@@ -819,6 +857,7 @@ export class MemorySyncService {
       refused: Record<string, string>;
       refusals: Record<string, Omit<Refusal, "sha">>;
       merges: PendingMerge[];
+      journal: () => Promise<void>;
     },
   ): Promise<boolean> {
     const { backend, epoch, files } = context;
@@ -877,6 +916,13 @@ export class MemorySyncService {
         );
         if (remote === null) return false;
         const bytes = encoder.encode(remote.content);
+        const renamedTo =
+          action.expectLocal === null && files[action.path] !== undefined
+            ? await this.local.caseVariant(action.path)
+            : null;
+        if (renamedTo !== null) {
+          return await this.retireRenamedKey(action.path, renamedTo, bytes, remote.sha, context);
+        }
         const wrote = await this.local.write(action.path, bytes, action.expectLocal);
         if (wrote.status === "moved") return false;
         files[action.path] = { local: sha256Hex(bytes), cloud: remote.sha };
@@ -884,6 +930,11 @@ export class MemorySyncService {
       }
       case "deleteCloud": {
         if (!(await this.local.stillAbsent(action.path, context.root))) return false;
+        const renamedTo = await this.local.caseVariant(action.path);
+        if (renamedTo !== null) {
+          const bytes = await this.local.read(renamedTo);
+          if (bytes === null || files[renamedTo]?.local !== sha256Hex(bytes)) return false;
+        }
         const outcome = await this.callCloud(() =>
           backend.call("memory.files.delete", {
             ...fence,
@@ -914,17 +965,59 @@ export class MemorySyncService {
           return true;
         }
         const copy = await this.saveConflictCopy(action.path, mine);
+        const merge: PendingMerge = { path: action.path, copy, dispatchedAt: null, attempts: 0 };
+        context.merges.push(merge);
+        await context.journal();
         const bytes = encoder.encode(remote.content);
         if ((await this.local.write(action.path, bytes, action.localSha)).status === "moved") {
+          context.merges.splice(context.merges.indexOf(merge), 1);
+          await context.journal();
           await fs.rm(copy, { force: true }).catch(() => undefined);
           return false;
         }
         files[action.path] = { local: sha256Hex(bytes), cloud: remote.sha };
-        context.merges.push({ path: action.path, copy, dispatchedAt: null });
         this.log("memory_sync.conflict", { path: action.path });
         return true;
       }
     }
+  }
+
+  /**
+   * The account changed a file this computer renamed by letter case only, on a volume where both spellings are one
+   * file. Its version is kept as a merge job into the new spelling, then the old account key is deleted if it still
+   * holds that version, so the rename finishes without dropping the other computer's edit.
+   */
+  private async retireRenamedKey(
+    oldPath: string,
+    newPath: string,
+    remoteBytes: Uint8Array,
+    remoteSha: string,
+    context: {
+      backend: BackendClient;
+      epoch: string;
+      files: Record<string, SyncedPair>;
+      merges: PendingMerge[];
+      journal: () => Promise<void>;
+    },
+  ): Promise<boolean> {
+    const current = await this.local.read(newPath);
+    if (current === null || context.files[newPath]?.local !== sha256Hex(current)) return false;
+    if (sha256Hex(remoteBytes) !== sha256Hex(current)) {
+      const copy = await this.saveConflictCopy(newPath, remoteBytes);
+      context.merges.push({ path: newPath, copy, dispatchedAt: null, attempts: 0 });
+      await context.journal();
+    }
+    const outcome = await this.callCloud(() =>
+      context.backend.call("memory.files.delete", {
+        expectedMemoryEpoch: context.epoch,
+        path: oldPath,
+        expectSha: remoteSha,
+      }),
+    );
+    if (outcome.status === "conflict") return false;
+    delete context.files[oldPath];
+    this.log("memory_sync.case_rename_retired", { path: oldPath, to: newPath });
+    return true;
   }
 
   private async saveConflictCopy(
@@ -949,19 +1042,68 @@ export class MemorySyncService {
     return copy;
   }
 
+  /**
+   * Saved copies under conflicts/ that no merge job lists: a crash between saving a copy and recording its job left
+   * them there, so they become jobs again rather than an edit nobody looks for.
+   */
+  private async unlistedCopies(merges: readonly PendingMerge[]): Promise<PendingMerge[]> {
+    const listed = new Set(merges.map((merge) => merge.copy));
+    const root = path.join(this.stateDir, CONFLICTS_DIR);
+    const found: PendingMerge[] = [];
+    const now = Date.now();
+    let stamps;
+    try {
+      stamps = await fs.readdir(root, { withFileTypes: true });
+    } catch {
+      return found;
+    }
+    for (const stamp of stamps) {
+      if (!stamp.isDirectory()) continue;
+      const walk = async (relativeDir: string): Promise<void> => {
+        const entries = await fs
+          .readdir(path.join(root, stamp.name, ...relativeDir.split("/").filter(Boolean)), {
+            withFileTypes: true,
+          })
+          .catch(() => []);
+        for (const entry of entries) {
+          const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            await walk(relative);
+            continue;
+          }
+          if (!entry.isFile() || !isSyncedMemoryPath(relative)) continue;
+          const copy = path.join(root, stamp.name, ...relative.split("/"));
+          if (listed.has(copy)) continue;
+          const stat = await fs.stat(copy).catch(() => null);
+          if (!stat || now - stat.mtimeMs > UNLISTED_COPY_MAX_AGE_MS) continue;
+          found.push({ path: relative, copy, dispatchedAt: null, attempts: 0 });
+        }
+      };
+      await walk("");
+    }
+    return found;
+  }
+
   private async handOffMerges(merges: PendingMerge[]): Promise<PendingMerge[]> {
     const now = Date.now();
     const live: PendingMerge[] = [];
-    for (const merge of merges) {
+    for (const merge of [...merges, ...(await this.unlistedCopies(merges))]) {
       const exists = await fs
         .stat(merge.copy)
         .then(() => true)
         .catch(() => false);
       if (!exists) continue;
-      if (merge.dispatchedAt !== null && savedAgeMs(merge.dispatchedAt, now) > MERGE_SHOWN_MS) {
+      const attempts = merge.attempts ?? (merge.dispatchedAt === null ? 0 : 1);
+      if (
+        merge.dispatchedAt !== null &&
+        savedAgeMs(merge.dispatchedAt, now) > MERGE_SHOWN_MS &&
+        attempts < MERGE_ATTEMPTS
+      ) {
+        this.log("memory_sync.merge_unfinished", { path: merge.path, attempts });
+        live.push({ ...merge, attempts, dispatchedAt: null });
         continue;
       }
-      live.push(merge);
+      live.push({ ...merge, attempts });
     }
     const waiting = live.filter((merge) => merge.dispatchedAt === null);
     if (waiting.length === 0) return live;
@@ -969,7 +1111,10 @@ export class MemorySyncService {
       await this.options.dispatchAgentBrief(
         memoryMergeBrief(this.options.stellaDataDir, waiting),
       );
-      for (const merge of waiting) merge.dispatchedAt = now;
+      for (const merge of waiting) {
+        merge.dispatchedAt = now;
+        merge.attempts = (merge.attempts ?? 0) + 1;
+      }
       this.log("memory_sync.merge_dispatched", { files: waiting.length });
     } catch (error) {
       this.log("memory_sync.merge_dispatch_failed", {
@@ -979,28 +1124,63 @@ export class MemorySyncService {
     return live;
   }
 
+  /**
+   * The last saved state, or the one saved before it when the last is unreadable: an unreadable state must not read
+   * as a first sync, which would import instead of applying the deletions the previous one recorded.
+   */
   private async loadState(): Promise<SyncState> {
-    try {
-      return parseState(
-        await fs.readFile(path.join(this.stateDir, STATE_FILE), "utf8"),
-      );
-    } catch {
-      return emptyState();
+    for (const name of [STATE_FILE, STATE_BACKUP_FILE]) {
+      let raw: string;
+      try {
+        raw = await fs.readFile(path.join(this.stateDir, name), "utf8");
+      } catch {
+        continue;
+      }
+      try {
+        return parseState(raw);
+      } catch {
+        this.log("memory_sync.state_unreadable", { file: name });
+      }
     }
+    return emptyState();
   }
 
-  private async saveState(state: SyncState): Promise<void> {
-    await fs.mkdir(this.stateDir, { recursive: true });
-    const file = path.join(this.stateDir, STATE_FILE);
-    const temporary = `${file}.${process.pid}.tmp`;
-    const handle = await fs.open(temporary, "w", 0o600);
-    try {
-      await handle.writeFile(`${JSON.stringify(state, null, 2)}\n`);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await fs.rename(temporary, file);
+  private saving: Promise<void> = Promise.resolve();
+
+  /** Saves one state at a time, each through its own temporary file, keeping the previous one as a fallback. */
+  private saveState(state: SyncState): Promise<void> {
+    const snapshot = `${JSON.stringify(state, null, 2)}\n`;
+    const save = async () => {
+      await fs.mkdir(this.stateDir, { recursive: true });
+      const file = path.join(this.stateDir, STATE_FILE);
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      try {
+        const handle = await fs.open(temporary, "wx", 0o600);
+        try {
+          await handle.writeFile(snapshot);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        const previous = await fs.readFile(file, "utf8").catch(() => null);
+        if (previous !== null && (() => {
+          try {
+            parseState(previous);
+            return true;
+          } catch {
+            return false;
+          }
+        })()) {
+          await fs.copyFile(file, path.join(this.stateDir, STATE_BACKUP_FILE));
+        }
+        await fs.rename(temporary, file);
+      } finally {
+        await fs.rm(temporary, { force: true }).catch(() => undefined);
+      }
+    };
+    const run = this.saving.then(save, save);
+    this.saving = run.catch(() => undefined);
+    return run;
   }
 
   private publish(patch: Partial<MemorySyncStatus>): void {

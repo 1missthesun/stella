@@ -1,15 +1,14 @@
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Form, Input, Monitor, T } from "../../kit/compat";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useT } from "@/shared/i18n";
+import { useT, useTPlural } from "@/shared/i18n";
 import type { P2pNearbyComputer } from "@stella/contracts/p2p";
+import { localizeP2pError } from "@stella/contracts/p2p-errors";
 import { p2p, useLocalNetwork } from "./use-devices";
 import { useDevicesStyles } from "./devices.styles";
 
 const NONE: P2pNearbyComputer[] = [];
 const noop = () => () => {};
-
-const message = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 
 /** Pairs this device to another computer's Stella: one on this network with the six digits it
  *  shows, or anywhere with the code from its Connect a device dialog. */
@@ -17,6 +16,7 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
   const s = useSelfHost();
   const d = useDevicesStyles();
   const t = useT();
+  const tPlural = useTPlural();
   const api = p2p();
   // Nearby computers are looked for only while the person has turned on finding devices on this network.
   const localNetwork = useLocalNetwork();
@@ -51,7 +51,7 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
     try {
       await work();
     } catch (failure) {
-      setError(message(failure));
+      setError(localizeP2pError(failure, { t, tPlural }));
     } finally {
       setBusy(null);
     }
@@ -179,7 +179,7 @@ export function EnterCodeDialog({ initialCode, onClose, onPaired }: { initialCod
               ) : null}
             </col>
             ) : null}
-            <DialogDescription {...s.selfHostDialogDescription}>{t("devices.enter.intro")}</DialogDescription>
+            <DialogDescription {...s.selfHostDialogDescription}>{t(localNetwork ? "devices.enter.introAfterNearby" : "devices.enter.intro")}</DialogDescription>
             <Input {...s.selfHostDialogInput} value={text} spellCheck={false} placeholder="K7M-Q2X-49P" label={t("devices.enter.label")} onChange={(event) => setText(event.target.value)} disabled={busy !== null} />
             {error ? (
               <T w="full" {...s.selfHostDialogError} role="alert">

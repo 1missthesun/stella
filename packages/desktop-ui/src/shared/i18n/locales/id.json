@@ -3139,6 +3139,10 @@
       "closePanel": "Tutup panel",
       "openPanel": "Buka panel"
     },
+    "models": {
+      "title": "Model",
+      "showInComposer": "Tampilkan di kotak pesan"
+    },
     "rightSidebar": {
       "resize": "Ubah ukuran panel tampilan",
       "resizeHint": "Seret untuk mengubah ukuran · klik dua kali untuk mengatur ulang",
@@ -4026,7 +4030,8 @@
     },
     "enter": {
       "title": "Gunakan Stella di komputer lain",
-      "intro": "Atau masukkan kode dari Pengaturan › Akun › Hubungkan perangkat di komputer tersebut.",
+      "intro": "Masukkan kode dari Pengaturan › Akun › Hubungkan perangkat di komputer tersebut.",
+      "introAfterNearby": "Atau masukkan kode dari Pengaturan › Akun › Hubungkan perangkat di komputer tersebut.",
       "label": "Kode",
       "connect": "Hubungkan",
       "connecting": "Menghubungkan…"
@@ -4070,6 +4075,51 @@
       "deny": "Jangan izinkan",
       "allow": "Izinkan",
       "allowIntro": "Izinkan hanya jika kamu sedang menghubungkan {name} sekarang."
+    },
+    "errors": {
+      "notACode": "Itu bukan kode penyandingan Stella.",
+      "codeIncomplete": "Kode penyandingan itu tidak lengkap. Salin lagi.",
+      "codeDamaged": "Kode penyandingan itu rusak. Salin lagi.",
+      "codeNewer": "Kode penyandingan itu dari versi Stella yang lebih baru. Perbarui Stella di perangkat ini.",
+      "codeNoComputer": "Kode penyandingan itu tidak menyebut komputer apa pun.",
+      "ownCode": "Itu kode penyandingan milik perangkat ini sendiri. Buka di perangkat lain.",
+      "unreachable": "Tidak dapat menjangkau komputer itu. Pastikan Stella terbuka di sana, lalu coba lagi.",
+      "noAnswerOpen": "Komputer tidak menjawab. Pastikan Stella terbuka di sana.",
+      "noAnswer": "Komputer tidak menjawab.",
+      "closed": "Komputer menutup koneksi.",
+      "codeUsed": "Kode penyandingan itu sudah kedaluwarsa atau sudah dipakai. Tampilkan kode baru di komputer.",
+      "notPaired": "Perangkat ini tidak disandingkan dengan komputer itu.",
+      "nearbyUnavailable": "Pencarian komputer di jaringan ini tidak tersedia di sini.",
+      "nearbyOff": "Pencarian komputer di jaringan ini nonaktif. Aktifkan di Pengaturan.",
+      "nearbyBusy": "Komputer itu sedang menjawab perangkat lain. Coba lagi sebentar lagi.",
+      "nearbyRefused": "Komputer itu tidak menerima perangkat di sekitar.",
+      "nearbyNotLocal": "Komputer itu hanya menyandingkan perangkat di sekitar di jaringannya sendiri. Gunakan kode QR atau kode singkatnya sebagai gantinya.",
+      "nearbyPaused": {
+        "other": "Komputer itu menjeda penyandingan di sekitar setelah terlalu banyak percobaan. Coba lagi dalam {count} menit, atau gunakan kode QR-nya."
+      },
+      "nearbyDeclined": "Komputer itu tidak menerima permintaan.",
+      "nearbyDenied": "Komputer itu tidak mengizinkannya.",
+      "digitsNeeded": "Masukkan enam digit yang ditampilkan di komputer.",
+      "requestEnded": "Permintaan itu sudah berakhir. Minta lagi ke komputer.",
+      "digitsWrong": {
+        "other": "Digit tidak cocok. Sisa {count} percobaan."
+      },
+      "digitsUsedUp": "Digit tidak cocok. Minta lagi ke komputer.",
+      "requestEndedByComputer": "Komputer mengakhiri permintaan. Minta lagi.",
+      "serviceUnreachable": "Tidak dapat menjangkau layanan penyandingan Stella. Periksa koneksi internet, atau gunakan kode offline.",
+      "shortOff": "Kode singkat nonaktif di perangkat ini. Gunakan kode offline.",
+      "shortUsedUp": "Percobaan yang salah telah menghabiskan kode singkat untuk penyandingan ini. Gunakan kode QR, atau mulai penyandingan lagi.",
+      "tooManyCodes": "Terlalu banyak kode dari jaringan ini barusan. Tunggu satu menit, atau gunakan kode offline.",
+      "serviceRefused": "Layanan penyandingan Stella menolak kode ({status}). Gunakan kode offline.",
+      "serviceBusy": "Layanan penyandingan Stella sedang sibuk. Coba lagi, atau gunakan kode offline.",
+      "shortFormat": "Kode harus terdiri dari 9 huruf dan angka, seperti K7M-Q2X-49P.",
+      "shortGone": "Kode itu sudah kedaluwarsa atau tidak ada. Periksa lagi, atau tampilkan kode baru di komputer.",
+      "tooManyTries": "Terlalu banyak percobaan dari jaringan ini barusan. Tunggu satu menit, lalu coba lagi.",
+      "shortUsed": "Kode itu sudah dipakai. Tampilkan kode baru di komputer.",
+      "shortMismatchNew": "Kode itu tidak cocok. Periksa lagi dan coba lagi dengan kode baru dari komputer.",
+      "shortMismatch": "Kode itu tidak cocok. Periksa lagi dan coba lagi.",
+      "linkNotRunning": "Tautan perangkat tidak berjalan.",
+      "pairingUnfinished": "Penyandingan tidak selesai."
     }
   }
 }

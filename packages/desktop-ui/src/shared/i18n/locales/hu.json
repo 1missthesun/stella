@@ -3157,6 +3157,10 @@
       "closePanel": "Panel bezárása",
       "openPanel": "Panel megnyitása"
     },
+    "models": {
+      "title": "Modellek",
+      "showInComposer": "Megjelenítés az üzenetmezőben"
+    },
     "rightSidebar": {
       "resize": "Megjelenítő panel átméretezése",
       "resizeHint": "Húzd az átméretezéshez · dupla kattintás a visszaállításhoz",
@@ -4085,7 +4089,8 @@
     },
     "enter": {
       "title": "Másik számítógép Stellájának használata",
-      "intro": "Vagy írd be a másik számítógép Beállítások › Fiók › Eszköz csatlakoztatása menüjében látható kódot.",
+      "intro": "Írd be a másik számítógép Beállítások › Fiók › Eszköz csatlakoztatása menüjében látható kódot.",
+      "introAfterNearby": "Vagy írd be a másik számítógép Beállítások › Fiók › Eszköz csatlakoztatása menüjében látható kódot.",
       "label": "Kód",
       "connect": "Csatlakozás",
       "connecting": "Csatlakozás…"
@@ -4129,6 +4134,53 @@
       "deny": "Tiltás",
       "allow": "Engedélyezés",
       "allowIntro": "Csak akkor engedélyezd, ha most csatlakoztatod a(z) {name} eszközt."
+    },
+    "errors": {
+      "notACode": "Ez nem Stella-párosítási kód.",
+      "codeIncomplete": "A párosítási kód hiányos. Másold ki újra.",
+      "codeDamaged": "A párosítási kód sérült. Másold ki újra.",
+      "codeNewer": "A párosítási kód a Stella egy újabb verziójából származik. Frissítsd a Stellát ezen az eszközön.",
+      "codeNoComputer": "A párosítási kód nem nevez meg számítógépet.",
+      "ownCode": "Ez ennek az eszköznek a saját párosítási kódja. Nyisd meg a másik eszközön.",
+      "unreachable": "Nem sikerült elérni a számítógépet. Ellenőrizd, hogy a Stella meg van-e nyitva rajta, és próbáld újra.",
+      "noAnswerOpen": "A számítógép nem válaszolt. Ellenőrizd, hogy a Stella meg van-e nyitva rajta.",
+      "noAnswer": "A számítógép nem válaszolt.",
+      "closed": "A számítógép bontotta a kapcsolatot.",
+      "codeUsed": "A párosítási kód lejárt, vagy már felhasználták. Jeleníts meg egy újat a számítógépen.",
+      "notPaired": "Ez az eszköz nincs párosítva azzal a számítógéppel.",
+      "nearbyUnavailable": "A számítógépek keresése ezen a hálózaton itt nem érhető el.",
+      "nearbyOff": "A számítógépek keresése ezen a hálózaton ki van kapcsolva. Kapcsold be a Beállításokban.",
+      "nearbyBusy": "A számítógép éppen egy másik eszköznek válaszol. Próbáld újra egy kicsit később.",
+      "nearbyRefused": "A számítógép nem fogad közeli eszközöket.",
+      "nearbyNotLocal": "A számítógép csak a saját hálózatán párosít közeli eszközöket. Használd inkább a QR-kódját vagy a rövid kódot.",
+      "nearbyPaused": {
+        "one": "A számítógép túl sok próbálkozás után szüneteltette a közeli párosítást. Próbáld újra {count} perc múlva, vagy használd a QR-kódját.",
+        "other": "A számítógép túl sok próbálkozás után szüneteltette a közeli párosítást. Próbáld újra {count} perc múlva, vagy használd a QR-kódját."
+      },
+      "nearbyDeclined": "A számítógép nem fogadta el a kérést.",
+      "nearbyDenied": "A számítógép nem engedélyezte.",
+      "digitsNeeded": "Írd be a számítógépen látható hat számjegyet.",
+      "requestEnded": "A kérés véget ért. Kérd újra a számítógéptől.",
+      "digitsWrong": {
+        "one": "A számjegyek nem egyeznek. Még {count} próbálkozás maradt.",
+        "other": "A számjegyek nem egyeznek. Még {count} próbálkozás maradt."
+      },
+      "digitsUsedUp": "A számjegyek nem egyeztek. Kérd újra a számítógéptől.",
+      "requestEndedByComputer": "A számítógép lezárta a kérést. Kérd újra.",
+      "serviceUnreachable": "Nem sikerült elérni a Stella párosítási szolgáltatását. Ellenőrizd az internetkapcsolatot, vagy használd az offline kódot.",
+      "shortOff": "A rövid kódok ki vannak kapcsolva ezen az eszközön. Használd az offline kódot.",
+      "shortUsedUp": "A hibás próbálkozások elhasználták a párosítás rövid kódjait. Használd a QR-kódot, vagy kezdd újra a párosítást.",
+      "tooManyCodes": "Az előbb túl sok kód érkezett erről a hálózatról. Várj egy percet, vagy használd az offline kódot.",
+      "serviceRefused": "A Stella párosítási szolgáltatása elutasította a kódot ({status}). Használd az offline kódot.",
+      "serviceBusy": "A Stella párosítási szolgáltatása foglalt. Próbáld újra, vagy használd az offline kódot.",
+      "shortFormat": "A kódnak 9 betűből és számból kell állnia, például K7M-Q2X-49P.",
+      "shortGone": "A kód lejárt, vagy nem létezik. Ellenőrizd, vagy jeleníts meg egy újat a számítógépen.",
+      "tooManyTries": "Az előbb túl sok próbálkozás érkezett erről a hálózatról. Várj egy percet, és próbáld újra.",
+      "shortUsed": "A kódot már felhasználták. Jeleníts meg egy újat a számítógépen.",
+      "shortMismatchNew": "A kód nem egyezik. Ellenőrizd, és próbáld újra egy új kóddal a számítógépről.",
+      "shortMismatch": "A kód nem egyezik. Ellenőrizd, és próbáld újra.",
+      "linkNotRunning": "Az eszközkapcsolat nem fut.",
+      "pairingUnfinished": "A párosítás nem fejeződött be."
     }
   }
 }

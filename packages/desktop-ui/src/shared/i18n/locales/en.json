@@ -3157,6 +3157,10 @@
       "closePanel": "Close panel",
       "openPanel": "Open panel"
     },
+    "models": {
+      "title": "Models",
+      "showInComposer": "Show in composer"
+    },
     "rightSidebar": {
       "resize": "Resize display panel",
       "resizeHint": "Drag to resize · double-click to reset",
@@ -4085,7 +4089,8 @@
     },
     "enter": {
       "title": "Use another computer's Stella",
-      "intro": "Or enter the code from that computer's Settings › Account › Connect a device.",
+      "intro": "Enter the code from that computer's Settings › Account › Connect a device.",
+      "introAfterNearby": "Or enter the code from that computer's Settings › Account › Connect a device.",
       "label": "Code",
       "connect": "Connect",
       "connecting": "Connecting…"
@@ -4129,6 +4134,53 @@
       "deny": "Don't allow",
       "allow": "Allow",
       "allowIntro": "Allow it only if you're connecting {name} right now."
+    },
+    "errors": {
+      "notACode": "That isn't a Stella pairing code.",
+      "codeIncomplete": "That pairing code is incomplete. Copy it again.",
+      "codeDamaged": "That pairing code is damaged. Copy it again.",
+      "codeNewer": "That pairing code is from a newer Stella. Update Stella on this device.",
+      "codeNoComputer": "That pairing code names no computer.",
+      "ownCode": "That's this device's own pairing code. Open it on the other device.",
+      "unreachable": "Couldn't reach that computer. Check that Stella is open on it and try again.",
+      "noAnswerOpen": "The computer didn't answer. Check that Stella is open on it.",
+      "noAnswer": "The computer didn't answer.",
+      "closed": "The computer closed the connection.",
+      "codeUsed": "That pairing code has expired or was already used. Show a new one on the computer.",
+      "notPaired": "This device isn't paired to that computer.",
+      "nearbyUnavailable": "Finding computers on this network isn't available here.",
+      "nearbyOff": "Finding computers on this network is off. Turn it on in Settings.",
+      "nearbyBusy": "That computer is answering another device. Try again in a moment.",
+      "nearbyRefused": "That computer doesn't take nearby devices.",
+      "nearbyNotLocal": "That computer only pairs nearby devices on its own network. Use its QR code or short code instead.",
+      "nearbyPaused": {
+        "one": "That computer paused nearby pairing after too many tries. Try again in {count} minute, or use its QR code.",
+        "other": "That computer paused nearby pairing after too many tries. Try again in {count} minutes, or use its QR code."
+      },
+      "nearbyDeclined": "That computer didn't accept the request.",
+      "nearbyDenied": "That computer didn't allow it.",
+      "digitsNeeded": "Enter the six digits shown on the computer.",
+      "requestEnded": "Ask the computer again: that request ended.",
+      "digitsWrong": {
+        "one": "Those digits don't match. {count} try left.",
+        "other": "Those digits don't match. {count} tries left."
+      },
+      "digitsUsedUp": "Those digits didn't match. Ask the computer again.",
+      "requestEndedByComputer": "The computer ended the request. Ask it again.",
+      "serviceUnreachable": "Couldn't reach Stella's pairing service. Check the internet connection, or use the offline code.",
+      "shortOff": "Short codes are off on this device. Use the offline code.",
+      "shortUsedUp": "Wrong tries used up the short codes for this pairing. Use the QR code, or start pairing again.",
+      "tooManyCodes": "Too many codes from this network just now. Wait a minute, or use the offline code.",
+      "serviceRefused": "Stella's pairing service refused the code ({status}). Use the offline code.",
+      "serviceBusy": "Stella's pairing service is busy. Try again, or use the offline code.",
+      "shortFormat": "That code should be 9 letters and numbers, like K7M-Q2X-49P.",
+      "shortGone": "That code has expired or doesn't exist. Check it, or show a new one on the computer.",
+      "tooManyTries": "Too many tries from this network just now. Wait a minute and try again.",
+      "shortUsed": "That code was already used. Show a new one on the computer.",
+      "shortMismatchNew": "That code doesn't match. Check it and try again, with a new code from the computer.",
+      "shortMismatch": "That code doesn't match. Check it and try again.",
+      "linkNotRunning": "The device link isn't running.",
+      "pairingUnfinished": "Pairing didn't finish."
     }
   }
 }

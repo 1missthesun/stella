@@ -3157,6 +3157,10 @@
       "closePanel": "Stäng panel",
       "openPanel": "Öppna panel"
     },
+    "models": {
+      "title": "Modeller",
+      "showInComposer": "Visa i meddelandefältet"
+    },
     "rightSidebar": {
       "resize": "Ändra storlek på visningspanelen",
       "resizeHint": "Dra för att ändra storlek · dubbelklicka för att återställa",
@@ -4085,7 +4089,8 @@
     },
     "enter": {
       "title": "Använd en annan dators Stella",
-      "intro": "Eller ange koden från Inställningar › Konto › Anslut en enhet på den datorn.",
+      "intro": "Ange koden från Inställningar › Konto › Anslut en enhet på den datorn.",
+      "introAfterNearby": "Eller ange koden från Inställningar › Konto › Anslut en enhet på den datorn.",
       "label": "Kod",
       "connect": "Anslut",
       "connecting": "Ansluter…"
@@ -4129,6 +4134,53 @@
       "deny": "Tillåt inte",
       "allow": "Tillåt",
       "allowIntro": "Tillåt bara om du ansluter {name} just nu."
+    },
+    "errors": {
+      "notACode": "Det är ingen parkopplingskod för Stella.",
+      "codeIncomplete": "Parkopplingskoden är ofullständig. Kopiera den igen.",
+      "codeDamaged": "Parkopplingskoden är skadad. Kopiera den igen.",
+      "codeNewer": "Parkopplingskoden kommer från en nyare version av Stella. Uppdatera Stella på den här enheten.",
+      "codeNoComputer": "Parkopplingskoden anger ingen dator.",
+      "ownCode": "Det är den här enhetens egen parkopplingskod. Öppna den på den andra enheten.",
+      "unreachable": "Det gick inte att nå datorn. Kontrollera att Stella är öppet på den och försök igen.",
+      "noAnswerOpen": "Datorn svarade inte. Kontrollera att Stella är öppet på den.",
+      "noAnswer": "Datorn svarade inte.",
+      "closed": "Datorn stängde anslutningen.",
+      "codeUsed": "Parkopplingskoden har gått ut eller har redan använts. Visa en ny på datorn.",
+      "notPaired": "Den här enheten är inte parkopplad med den datorn.",
+      "nearbyUnavailable": "Att hitta datorer i det här nätverket är inte tillgängligt här.",
+      "nearbyOff": "Att hitta datorer i det här nätverket är avstängt. Aktivera det i Inställningar.",
+      "nearbyBusy": "Datorn svarar en annan enhet just nu. Försök igen om en stund.",
+      "nearbyRefused": "Datorn tar inte emot enheter i närheten.",
+      "nearbyNotLocal": "Datorn parkopplar bara enheter i närheten i sitt eget nätverk. Använd dess QR-kod eller korta kod i stället.",
+      "nearbyPaused": {
+        "one": "Datorn har pausat parkoppling i närheten efter för många försök. Försök igen om {count} minut eller använd dess QR-kod.",
+        "other": "Datorn har pausat parkoppling i närheten efter för många försök. Försök igen om {count} minuter eller använd dess QR-kod."
+      },
+      "nearbyDeclined": "Datorn godkände inte begäran.",
+      "nearbyDenied": "Datorn tillät det inte.",
+      "digitsNeeded": "Ange de sex siffrorna som visas på datorn.",
+      "requestEnded": "Begäran har avslutats. Fråga datorn igen.",
+      "digitsWrong": {
+        "one": "Siffrorna stämmer inte. {count} försök kvar.",
+        "other": "Siffrorna stämmer inte. {count} försök kvar."
+      },
+      "digitsUsedUp": "Siffrorna stämde inte. Fråga datorn igen.",
+      "requestEndedByComputer": "Datorn avslutade begäran. Fråga den igen.",
+      "serviceUnreachable": "Det gick inte att nå Stellas parkopplingstjänst. Kontrollera internetanslutningen eller använd offlinekoden.",
+      "shortOff": "Korta koder är avstängda på den här enheten. Använd offlinekoden.",
+      "shortUsedUp": "Felaktiga försök har förbrukat de korta koderna för den här parkopplingen. Använd QR-koden eller börja parkopplingen om.",
+      "tooManyCodes": "För många koder från det här nätverket just nu. Vänta en minut eller använd offlinekoden.",
+      "serviceRefused": "Stellas parkopplingstjänst avvisade koden ({status}). Använd offlinekoden.",
+      "serviceBusy": "Stellas parkopplingstjänst är upptagen. Försök igen eller använd offlinekoden.",
+      "shortFormat": "Koden ska bestå av 9 bokstäver och siffror, till exempel K7M-Q2X-49P.",
+      "shortGone": "Koden har gått ut eller finns inte. Kontrollera den eller visa en ny på datorn.",
+      "tooManyTries": "För många försök från det här nätverket just nu. Vänta en minut och försök igen.",
+      "shortUsed": "Koden har redan använts. Visa en ny på datorn.",
+      "shortMismatchNew": "Koden stämmer inte. Kontrollera den och försök igen med en ny kod från datorn.",
+      "shortMismatch": "Koden stämmer inte. Kontrollera den och försök igen.",
+      "linkNotRunning": "Enhetslänken körs inte.",
+      "pairingUnfinished": "Parkopplingen slutfördes inte."
     }
   }
 }

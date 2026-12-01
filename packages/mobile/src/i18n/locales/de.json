@@ -1400,6 +1400,53 @@
       "memoryTitle": "Erinnerungen von {name}",
       "appsTitle": "Apps auf {name}",
       "memoryEmpty": "Noch nichts gespeichert."
+    },
+    "errors": {
+      "notACode": "Das ist kein Stella-Kopplungscode.",
+      "codeIncomplete": "Dieser Kopplungscode ist unvollständig. Kopiere ihn noch einmal.",
+      "codeDamaged": "Dieser Kopplungscode ist beschädigt. Kopiere ihn noch einmal.",
+      "codeNewer": "Dieser Kopplungscode stammt aus einer neueren Stella-Version. Aktualisiere Stella auf diesem Gerät.",
+      "codeNoComputer": "Dieser Kopplungscode nennt keinen Computer.",
+      "ownCode": "Das ist der eigene Kopplungscode dieses Geräts. Öffne ihn auf dem anderen Gerät.",
+      "unreachable": "Der Computer ist nicht erreichbar. Prüfe, ob Stella dort geöffnet ist, und versuch es erneut.",
+      "noAnswerOpen": "Der Computer hat nicht geantwortet. Prüfe, ob Stella dort geöffnet ist.",
+      "noAnswer": "Der Computer hat nicht geantwortet.",
+      "closed": "Der Computer hat die Verbindung geschlossen.",
+      "codeUsed": "Dieser Kopplungscode ist abgelaufen oder wurde schon verwendet. Lass auf dem Computer einen neuen anzeigen.",
+      "notPaired": "Dieses Gerät ist nicht mit diesem Computer gekoppelt.",
+      "nearbyUnavailable": "Die Suche nach Computern in diesem Netzwerk ist hier nicht verfügbar.",
+      "nearbyOff": "Die Suche nach Computern in diesem Netzwerk ist ausgeschaltet. Schalte sie in den Einstellungen ein.",
+      "nearbyBusy": "Dieser Computer antwortet gerade einem anderen Gerät. Versuch es gleich noch einmal.",
+      "nearbyRefused": "Dieser Computer nimmt keine Geräte in der Nähe an.",
+      "nearbyNotLocal": "Dieser Computer koppelt Geräte in der Nähe nur im eigenen Netzwerk. Verwende stattdessen seinen QR-Code oder kurzen Code.",
+      "nearbyPaused": {
+        "one": "Dieser Computer hat das Koppeln in der Nähe nach zu vielen Versuchen pausiert. Versuch es in {count} Minute erneut oder verwende seinen QR-Code.",
+        "other": "Dieser Computer hat das Koppeln in der Nähe nach zu vielen Versuchen pausiert. Versuch es in {count} Minuten erneut oder verwende seinen QR-Code."
+      },
+      "nearbyDeclined": "Dieser Computer hat die Anfrage nicht angenommen.",
+      "nearbyDenied": "Dieser Computer hat es nicht erlaubt.",
+      "digitsNeeded": "Gib die sechs Ziffern ein, die der Computer anzeigt.",
+      "requestEnded": "Die Anfrage ist beendet. Frag den Computer noch einmal.",
+      "digitsWrong": {
+        "one": "Die Ziffern stimmen nicht. Noch {count} Versuch.",
+        "other": "Die Ziffern stimmen nicht. Noch {count} Versuche."
+      },
+      "digitsUsedUp": "Die Ziffern stimmten nicht. Frag den Computer noch einmal.",
+      "requestEndedByComputer": "Der Computer hat die Anfrage beendet. Frag ihn noch einmal.",
+      "serviceUnreachable": "Der Kopplungsdienst von Stella ist nicht erreichbar. Prüfe die Internetverbindung oder verwende den Offline-Code.",
+      "shortOff": "Kurze Codes sind auf diesem Gerät ausgeschaltet. Verwende den Offline-Code.",
+      "shortUsedUp": "Falsche Versuche haben die kurzen Codes für diese Kopplung aufgebraucht. Verwende den QR-Code oder starte die Kopplung neu.",
+      "tooManyCodes": "Gerade kamen zu viele Codes aus diesem Netzwerk. Warte eine Minute oder verwende den Offline-Code.",
+      "serviceRefused": "Der Kopplungsdienst von Stella hat den Code abgelehnt ({status}). Verwende den Offline-Code.",
+      "serviceBusy": "Der Kopplungsdienst von Stella ist ausgelastet. Versuch es erneut oder verwende den Offline-Code.",
+      "shortFormat": "Der Code sollte aus 9 Buchstaben und Ziffern bestehen, etwa K7M-Q2X-49P.",
+      "shortGone": "Dieser Code ist abgelaufen oder existiert nicht. Prüfe ihn oder lass auf dem Computer einen neuen anzeigen.",
+      "tooManyTries": "Gerade kamen zu viele Versuche aus diesem Netzwerk. Warte eine Minute und versuch es erneut.",
+      "shortUsed": "Dieser Code wurde schon verwendet. Lass auf dem Computer einen neuen anzeigen.",
+      "shortMismatchNew": "Dieser Code stimmt nicht. Prüfe ihn und versuch es mit einem neuen Code vom Computer erneut.",
+      "shortMismatch": "Dieser Code stimmt nicht. Prüfe ihn und versuch es erneut.",
+      "linkNotRunning": "Die Geräteverbindung läuft nicht.",
+      "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen."
     }
   }
 }

@@ -3157,6 +3157,10 @@
       "closePanel": "Luk panel",
       "openPanel": "Åbn panel"
     },
+    "models": {
+      "title": "Modeller",
+      "showInComposer": "Vis i beskedfeltet"
+    },
     "rightSidebar": {
       "resize": "Tilpas størrelsen på visningspanelet",
       "resizeHint": "Træk for at ændre størrelse · dobbeltklik for at nulstille",
@@ -4085,7 +4089,8 @@
     },
     "enter": {
       "title": "Brug en anden computers Stella",
-      "intro": "Eller indtast koden fra den computers Indstillinger › Konto › Forbind en enhed.",
+      "intro": "Indtast koden fra den computers Indstillinger › Konto › Forbind en enhed.",
+      "introAfterNearby": "Eller indtast koden fra den computers Indstillinger › Konto › Forbind en enhed.",
       "label": "Kode",
       "connect": "Forbind",
       "connecting": "Forbinder…"
@@ -4129,6 +4134,53 @@
       "deny": "Tillad ikke",
       "allow": "Tillad",
       "allowIntro": "Tillad det kun, hvis du forbinder {name} lige nu."
+    },
+    "errors": {
+      "notACode": "Det er ikke en parringskode til Stella.",
+      "codeIncomplete": "Parringskoden er ufuldstændig. Kopiér den igen.",
+      "codeDamaged": "Parringskoden er beskadiget. Kopiér den igen.",
+      "codeNewer": "Parringskoden er fra en nyere version af Stella. Opdater Stella på denne enhed.",
+      "codeNoComputer": "Parringskoden angiver ingen computer.",
+      "ownCode": "Det er denne enheds egen parringskode. Åbn den på den anden enhed.",
+      "unreachable": "Kunne ikke nå computeren. Tjek, at Stella er åben på den, og prøv igen.",
+      "noAnswerOpen": "Computeren svarede ikke. Tjek, at Stella er åben på den.",
+      "noAnswer": "Computeren svarede ikke.",
+      "closed": "Computeren lukkede forbindelsen.",
+      "codeUsed": "Parringskoden er udløbet eller allerede brugt. Vis en ny på computeren.",
+      "notPaired": "Denne enhed er ikke parret med den computer.",
+      "nearbyUnavailable": "Det er ikke muligt at finde computere på dette netværk her.",
+      "nearbyOff": "Søgning efter computere på dette netværk er slået fra. Slå det til i Indstillinger.",
+      "nearbyBusy": "Computeren svarer en anden enhed lige nu. Prøv igen om et øjeblik.",
+      "nearbyRefused": "Computeren tager ikke imod enheder i nærheden.",
+      "nearbyNotLocal": "Computeren parrer kun enheder i nærheden på sit eget netværk. Brug i stedet dens QR-kode eller korte kode.",
+      "nearbyPaused": {
+        "one": "Computeren har sat parring i nærheden på pause efter for mange forsøg. Prøv igen om {count} minut, eller brug dens QR-kode.",
+        "other": "Computeren har sat parring i nærheden på pause efter for mange forsøg. Prøv igen om {count} minutter, eller brug dens QR-kode."
+      },
+      "nearbyDeclined": "Computeren accepterede ikke anmodningen.",
+      "nearbyDenied": "Computeren tillod det ikke.",
+      "digitsNeeded": "Indtast de seks cifre, der vises på computeren.",
+      "requestEnded": "Anmodningen er afsluttet. Spørg computeren igen.",
+      "digitsWrong": {
+        "one": "Cifrene passer ikke. {count} forsøg tilbage.",
+        "other": "Cifrene passer ikke. {count} forsøg tilbage."
+      },
+      "digitsUsedUp": "Cifrene passede ikke. Spørg computeren igen.",
+      "requestEndedByComputer": "Computeren afsluttede anmodningen. Spørg den igen.",
+      "serviceUnreachable": "Kunne ikke nå Stellas parringstjeneste. Tjek internetforbindelsen, eller brug offlinekoden.",
+      "shortOff": "Korte koder er slået fra på denne enhed. Brug offlinekoden.",
+      "shortUsedUp": "Forkerte forsøg har opbrugt de korte koder til denne parring. Brug QR-koden, eller start parringen forfra.",
+      "tooManyCodes": "For mange koder fra dette netværk lige nu. Vent et minut, eller brug offlinekoden.",
+      "serviceRefused": "Stellas parringstjeneste afviste koden ({status}). Brug offlinekoden.",
+      "serviceBusy": "Stellas parringstjeneste har travlt. Prøv igen, eller brug offlinekoden.",
+      "shortFormat": "Koden skal bestå af 9 bogstaver og tal, f.eks. K7M-Q2X-49P.",
+      "shortGone": "Koden er udløbet eller findes ikke. Tjek den, eller vis en ny på computeren.",
+      "tooManyTries": "For mange forsøg fra dette netværk lige nu. Vent et minut, og prøv igen.",
+      "shortUsed": "Koden er allerede brugt. Vis en ny på computeren.",
+      "shortMismatchNew": "Koden passer ikke. Tjek den, og prøv igen med en ny kode fra computeren.",
+      "shortMismatch": "Koden passer ikke. Tjek den, og prøv igen.",
+      "linkNotRunning": "Enhedsforbindelsen kører ikke.",
+      "pairingUnfinished": "Parringen blev ikke fuldført."
     }
   }
 }

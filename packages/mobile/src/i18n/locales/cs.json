@@ -1442,6 +1442,57 @@
       "memoryTitle": "Paměť {name}",
       "appsTitle": "Aplikace – {name}",
       "memoryEmpty": "Zatím nic uloženo."
+    },
+    "errors": {
+      "notACode": "Toto není párovací kód Stelly.",
+      "codeIncomplete": "Párovací kód je neúplný. Zkopírujte ho znovu.",
+      "codeDamaged": "Párovací kód je poškozený. Zkopírujte ho znovu.",
+      "codeNewer": "Párovací kód pochází z novější verze Stelly. Aktualizujte Stellu na tomto zařízení.",
+      "codeNoComputer": "Párovací kód neuvádí žádný počítač.",
+      "ownCode": "Toto je vlastní párovací kód tohoto zařízení. Otevřete ho na druhém zařízení.",
+      "unreachable": "Počítač se nepodařilo zastihnout. Zkontrolujte, že je na něm Stella otevřená, a zkuste to znovu.",
+      "noAnswerOpen": "Počítač neodpověděl. Zkontrolujte, že je na něm Stella otevřená.",
+      "noAnswer": "Počítač neodpověděl.",
+      "closed": "Počítač ukončil spojení.",
+      "codeUsed": "Platnost párovacího kódu vypršela nebo už byl použit. Zobrazte na počítači nový.",
+      "notPaired": "Toto zařízení není spárované s tím počítačem.",
+      "nearbyUnavailable": "Hledání počítačů v této síti tu není k dispozici.",
+      "nearbyOff": "Hledání počítačů v této síti je vypnuté. Zapněte ho v Nastavení.",
+      "nearbyBusy": "Počítač právě odpovídá jinému zařízení. Zkuste to za chvíli znovu.",
+      "nearbyRefused": "Počítač nepřijímá zařízení v okolí.",
+      "nearbyNotLocal": "Počítač páruje zařízení v okolí jen ve své vlastní síti. Použijte místo toho jeho QR kód nebo krátký kód.",
+      "nearbyPaused": {
+        "few": "Počítač po příliš mnoha pokusech pozastavil párování v okolí. Zkuste to znovu za {count} minuty, nebo použijte jeho QR kód.",
+        "many": "Počítač po příliš mnoha pokusech pozastavil párování v okolí. Zkuste to znovu za {count} minuty, nebo použijte jeho QR kód.",
+        "one": "Počítač po příliš mnoha pokusech pozastavil párování v okolí. Zkuste to znovu za {count} minutu, nebo použijte jeho QR kód.",
+        "other": "Počítač po příliš mnoha pokusech pozastavil párování v okolí. Zkuste to znovu za {count} minut, nebo použijte jeho QR kód."
+      },
+      "nearbyDeclined": "Počítač žádost nepřijal.",
+      "nearbyDenied": "Počítač to nepovolil.",
+      "digitsNeeded": "Zadejte šest číslic zobrazených na počítači.",
+      "requestEnded": "Žádost skončila. Požádejte počítač znovu.",
+      "digitsWrong": {
+        "few": "Číslice nesouhlasí. Zbývají {count} pokusy.",
+        "many": "Číslice nesouhlasí. Zbývá {count} pokusu.",
+        "one": "Číslice nesouhlasí. Zbývá {count} pokus.",
+        "other": "Číslice nesouhlasí. Zbývá {count} pokusů."
+      },
+      "digitsUsedUp": "Číslice nesouhlasily. Požádejte počítač znovu.",
+      "requestEndedByComputer": "Počítač žádost ukončil. Požádejte ho znovu.",
+      "serviceUnreachable": "Párovací službu Stelly se nepodařilo zastihnout. Zkontrolujte připojení k internetu, nebo použijte offline kód.",
+      "shortOff": "Krátké kódy jsou na tomto zařízení vypnuté. Použijte offline kód.",
+      "shortUsedUp": "Chybné pokusy vyčerpaly krátké kódy pro toto párování. Použijte QR kód, nebo začněte párování znovu.",
+      "tooManyCodes": "Z této sítě teď přišlo příliš mnoho kódů. Počkejte minutu, nebo použijte offline kód.",
+      "serviceRefused": "Párovací služba Stelly kód odmítla ({status}). Použijte offline kód.",
+      "serviceBusy": "Párovací služba Stelly je zaneprázdněná. Zkuste to znovu, nebo použijte offline kód.",
+      "shortFormat": "Kód by měl mít 9 písmen a číslic, například K7M-Q2X-49P.",
+      "shortGone": "Platnost kódu vypršela nebo kód neexistuje. Zkontrolujte ho, nebo zobrazte na počítači nový.",
+      "tooManyTries": "Z této sítě teď přišlo příliš mnoho pokusů. Počkejte minutu a zkuste to znovu.",
+      "shortUsed": "Kód už byl použit. Zobrazte na počítači nový.",
+      "shortMismatchNew": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu s novým kódem z počítače.",
+      "shortMismatch": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu.",
+      "linkNotRunning": "Propojení zařízení neběží.",
+      "pairingUnfinished": "Párování se nedokončilo."
     }
   }
 }

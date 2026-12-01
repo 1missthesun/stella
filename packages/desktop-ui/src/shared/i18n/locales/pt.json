@@ -1870,7 +1870,7 @@
         "accessibilityTitle": "Accessibility",
         "enable": "Enable",
         "enabled": "Enabled",
-        "extensionDesc": "Optional. Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
+        "extensionDesc": "Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
         "extensionOpened": "Opened",
         "extensionTitle": "Stella for Chrome",
         "getExtension": "Get extension",
@@ -1880,7 +1880,7 @@
         "screenDesc": "So I can see the screen when you ask me to.",
         "screenTitle": "Screen Recording",
         "settledTitle": "Extras",
-        "heading": "Extras opcionais",
+        "heading": "Extras",
         "lead": "Nada disso é obrigatório, mas cada um me torna mais útil.",
         "start": "Começar a conversar"
       },
@@ -1924,7 +1924,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "IA integrada, grátis para começar",
+            "body": "IA integrada",
             "title": "Stella"
           }
         },

@@ -1850,7 +1850,7 @@
         "accessibilityTitle": "Accessibility",
         "enable": "Enable",
         "enabled": "Enabled",
-        "extensionDesc": "Optional. Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
+        "extensionDesc": "Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
         "extensionOpened": "Opened",
         "extensionTitle": "Stella for Chrome",
         "getExtension": "Get extension",
@@ -1860,7 +1860,7 @@
         "screenDesc": "So I can see the screen when you ask me to.",
         "screenTitle": "Screen Recording",
         "settledTitle": "Extras",
-        "heading": "선택 기능",
+        "heading": "추가 기능",
         "lead": "모두 필수는 아니지만, 하나하나가 저를 더 유용하게 만들어요.",
         "start": "채팅 시작하기"
       },
@@ -1904,7 +1904,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "내장 AI, 무료로 시작",
+            "body": "내장 AI",
             "title": "Stella"
           }
         },

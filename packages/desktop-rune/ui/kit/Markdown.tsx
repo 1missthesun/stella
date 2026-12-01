@@ -183,13 +183,12 @@ export type MarkdownProps = {
   onLink?: (url: string) => void;
 };
 
-const openExternal = (url: string) => (globalThis as { electronAPI?: { system?: { openExternal?: (u: string) => void } } }).electronAPI?.system?.openExternal?.(url);
 
 /**
  * Chat Markdown (desktop-ui's Streamdown `Markdown`) drawn by the engine: streaming-safe parse,
  * syntax-highlighted code blocks with copy and download on hover, tables, quotes, images, selectable across the message.
  */
-export function Markdown({ id, text, streaming = false, chat = CHAT_TEXT, highlight = false, onLink = openExternal }: MarkdownProps) {
+export function Markdown({ id, text, streaming = false, chat = CHAT_TEXT, highlight = false, onLink = engine.openExternal }: MarkdownProps) {
   const t = useTokens();
   const style = derive(t, `markdown:${chat.size}:${chat.color ?? ""}:${highlight}`, (t) => markdownStyle(t, chat, highlight));
   const tables = useTableActions(id);

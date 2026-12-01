@@ -22,6 +22,10 @@ export const engine = {
   background(color: string) {
     setTimeout(() => void api()?.background(color).catch(() => {}), 0);
   },
+  /** A link opened outside Stella: the system browser on desktop, a new tab on the web. */
+  openExternal(url: string) {
+    void api()?.shell.openExternal(url).catch(() => {});
+  },
   popupMenu(items: NativeMenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string }): Promise<string | null> {
     return api()?.menu.popup(items, at) ?? Promise.resolve(null);
   },

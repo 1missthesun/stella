@@ -368,7 +368,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Text":
       return <ViewText node={node} paint={paint} t={t} />;
     case "Markdown":
-      return <Markdown id={id} text={(node.c ?? []).filter((c) => typeof c === "string").join("")} />;
+      return <Markdown id={id} text={(node.c ?? []).filter((c) => typeof c === "string").join("")} onLink={openViewLink} />;
     case "Image":
       return <ViewImage id={id} p={p} t={t} />;
     case "Icon": {

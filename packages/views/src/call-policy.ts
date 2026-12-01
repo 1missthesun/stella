@@ -58,13 +58,17 @@ export const gestureRefusal = (method: ViewCallMethod, rule: ViewGestureRule): s
 
 // ---------------------------------------------------------------- media an inline view shows
 
-/** A source an inline view may show: only what it carries itself (a data: URI). */
-const contained = (src: unknown): boolean => typeof src === "string" && /^\s*data:/iu.test(src);
+/** A source an inline view may show: only what it carries itself (a data: URI). Renderers check it again before loading anything. */
+export const isContainedSource = (src: unknown): src is string => typeof src === "string" && /^\s*data:/iu.test(src);
+const contained = isContainedSource;
+
+/** How deep containTree looks; anything deeper is removed, not trusted. */
+const CONTAIN_DEPTH = 256;
 
 const MEDIA_NODES: ReadonlySet<string> = new Set(["Image", "Video", "Audio"]);
 
-/** Markdown images and embedded HTML media: shown as text, never loaded. */
-const markdownContained = (text: string): string =>
+/** Markdown images and embedded HTML media: shown as text, never loaded. Applied to the text as the renderer joins it. */
+export const markdownContained = (text: string): string =>
   text.replace(/!\[/gu, "!\\[").replace(/<(?=\s*\/?\s*(?:img|video|audio|source|iframe|picture|object|embed|link)\b)/giu, "&lt;");
 
 /** Canvas commands without images from elsewhere, in either encoding (`@stella/views/canvas`). Changes them in place. */
@@ -104,43 +108,45 @@ export function containCanvasCommands(commands: unknown): unknown {
  * images. Changes the tree in place (it is the run's own, fresh from its post) and returns it.
  */
 export function containTree<T extends ViewChild | null>(tree: T): T {
-  const visit = (value: unknown, depth: number): void => {
-    if (depth > 256 || value === null || typeof value !== "object") return;
+  // Returns false for a value too deep to inspect: its holder removes it rather than show it unchecked.
+  const visit = (value: unknown, depth: number): boolean => {
+    if (value === null || typeof value !== "object") return true;
+    if (depth > CONTAIN_DEPTH) return false;
     if (Array.isArray(value)) {
-      if (typeof value[0] === "number") return;
       for (let i = 0; i < value.length; i++) {
         const item = value[i];
-        if (typeof item === "object" && item !== null) visit(item, depth + 1);
+        if (typeof item === "object" && item !== null && !visit(item, depth + 1)) value[i] = null;
       }
-      return;
+      return true;
     }
     const node = value as { t?: unknown; p?: Record<string, unknown>; c?: unknown[] };
     if (typeof node.t !== "string") {
       // Plain data in a prop (rows, cells, items): nodes may sit anywhere inside.
       for (const key in node) {
         const v = (node as Record<string, unknown>)[key];
-        if (typeof v === "object" && v !== null) visit(v, depth + 1);
+        if (typeof v === "object" && v !== null && !visit(v, depth + 1)) (node as Record<string, unknown>)[key] = null;
       }
-      return;
+      return true;
     }
     const p = node.p && typeof node.p === "object" ? node.p : null;
-    {
-      if (p && MEDIA_NODES.has(node.t) && "src" in p && !contained(p.src)) p.src = "";
-      if (p && node.t === "Image" && "preload" in p) p.preload = Array.isArray(p.preload) ? p.preload.filter(contained) : [];
-      if (node.t === "Markdown" && Array.isArray(node.c)) {
-        for (let i = 0; i < node.c.length; i++) if (typeof node.c[i] === "string") node.c[i] = markdownContained(node.c[i] as string);
-      }
-      if (p && node.t === "Canvas" && "commands" in p) containCanvasCommands(p.commands);
+    if (p && MEDIA_NODES.has(node.t) && "src" in p && !contained(p.src)) p.src = "";
+    if (p && node.t === "Image" && "preload" in p) p.preload = Array.isArray(p.preload) ? p.preload.filter(contained) : [];
+    if (node.t === "Markdown" && Array.isArray(node.c)) {
+      // The renderer joins a Markdown node's strings into one text: contain that text, so no image
+      // syntax can form across two children.
+      node.c = [markdownContained(node.c.filter((c): c is string => typeof c === "string").join(""))];
     }
+    if (p && node.t === "Canvas" && "commands" in p) containCanvasCommands(p.commands);
     if (Array.isArray(node.c)) visit(node.c, depth + 1);
     if (p) {
       for (const key in p) {
         if (key === "commands") continue;
         const v = p[key];
-        if (typeof v === "object" && v !== null) visit(v, depth + 1);
+        if (typeof v === "object" && v !== null && !visit(v, depth + 1)) p[key] = null;
       }
     }
+    return true;
   };
-  visit(tree, 0);
+  if (!visit(tree, 0)) return null as T;
   return tree;
 }

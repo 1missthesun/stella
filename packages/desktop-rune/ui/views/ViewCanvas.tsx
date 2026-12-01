@@ -2,6 +2,7 @@
 // with text and images laid over as Rune elements. Pointer input comes back in canvas points.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isCompactCanvasCommands } from "@stella/views/canvas";
+import { isContainedSource } from "@stella/views/call-policy";
 import type { ViewCanvasListener } from "@stella/views/session";
 import type { HostElement } from "../../host/reconciler";
 import { font, useTokens } from "../theme";
@@ -458,11 +459,14 @@ export function ViewCanvas({
   paint,
   onPointer,
   subscribeCanvas,
+  sealed = false,
 }: {
   p: Record<string, unknown>;
   paint: Paint;
   onPointer?: (v: unknown) => void;
   subscribeCanvas?: SubscribeCanvas;
+  /** An inline view's canvas: it draws only images it carries (data: URIs). */
+  sealed?: boolean;
 }) {
   const t = useTokens();
   const w = typeof p.width === "number" ? p.width : 300;
@@ -527,7 +531,7 @@ export function ViewCanvas({
     >
       <vector ref={vecRef} w={w * scale} h={h * scale} viewBox={[w, h]} paths={scene.paths} inert />
       {scene.overlays.map((o, i) => {
-        if (o.kind === "image") return <image key={i} src={o.src} referrer="none" absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
+        if (o.kind === "image") return sealed && !isContainedSource(o.src) ? null : <image key={i} src={o.src} referrer="none" absolute={{ left: o.x * scale, top: o.y * scale }} w={o.w * scale} h={o.h * scale} fit="cover" opacity={o.alpha} inert />;
         const size = (typeof o.style.size === "number" ? o.style.size : 13) * scale;
         const align = o.style.align;
         const box = 400 * scale;

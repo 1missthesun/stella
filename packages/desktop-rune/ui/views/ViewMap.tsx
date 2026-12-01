@@ -34,7 +34,8 @@ const TAP_SLOP = 4;
 
 type Fire = (name: string) => ((value?: unknown) => void) | undefined;
 
-export function ViewMap({ id, p, paint, fire }: { id: string; p: Record<string, unknown>; paint: Paint; fire: Fire }) {
+/** `tiles={false}` (an inline view, which loads nothing from outside): the map's paper with its route and pins, no Esri tiles. */
+export function ViewMap({ id, p, paint, fire, tiles: withTiles = true }: { id: string; p: Record<string, unknown>; paint: Paint; fire: Fire; tiles?: boolean }) {
   const t = useTokens();
   const height = typeof p.height === "number" ? p.height : 280;
   const [w, setW] = useState(0);
@@ -123,11 +124,11 @@ export function ViewMap({ id, p, paint, fire }: { id: string; p: Record<string, 
   const routeColor = paint(p.routeColor) ?? accent;
   const ring = t.dark ? "#0d0f12" : "#ffffff";
 
-  const tiles = cam ? mapTiles(cam, w, h, basemap) : [];
+  const tiles = cam && withTiles ? mapTiles(cam, w, h, basemap) : [];
   const body = cam ? (
     <>
       {/* The tile zoom below the one shown, under it: what the map last drew stays while new tiles load. */}
-      {mapTiles({ center: cam.center, zoom: cam.zoom }, w, h, basemap, Math.max(0, Math.round(cam.zoom) - 1), false).map((tile) => (
+      {(withTiles ? mapTiles({ center: cam.center, zoom: cam.zoom }, w, h, basemap, Math.max(0, Math.round(cam.zoom) - 1), false) : []).map((tile) => (
         <image key={`b${tile.key}`} src={tile.url} fit="stretch" absolute={{ left: tile.left, top: tile.top }} w={tile.size + 0.5} h={tile.size + 0.5} inert />
       ))}
       {tiles.map((tile) => (
@@ -203,11 +204,11 @@ export function ViewMap({ id, p, paint, fire }: { id: string; p: Record<string, 
           <Icon icon={Icons.stella.Minus} size={14} color={t.c.foreground} />
         </box>
       </col>
-      <col absolute={{ right: 0, bottom: 0 }} raise={3} px={5} py={1} corners={[4, 0, 0, 0]} fill={mix(t.c.background, 70, "transparent")} inert>
+      {withTiles ? <col absolute={{ right: 0, bottom: 0 }} raise={3} px={5} py={1} corners={[4, 0, 0, 0]} fill={mix(t.c.background, 70, "transparent")} inert>
         <text size={9} lineHeight={12} color={t.c.textWeak} nowrap>
           {MAP_ATTRIBUTION}
         </text>
-      </col>
+      </col> : null}
       {/* The hairline over the tiles (a border under them would be covered). */}
       <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} raise={3} radius={r} border={t.c.border} borderWidth={1} inert />
     </>

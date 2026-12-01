@@ -41,6 +41,7 @@ import Svg, { Path } from "react-native-svg";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
+import { isContainedSource, markdownContained } from "@stella/views/call-policy";
 import { driveImagePath } from "@stella/views/picked-files";
 import { AssistantMarkdown } from "../components/AssistantMarkdown";
 import { AudioPlayerView } from "../components/AudioPlayerView";
@@ -66,7 +67,9 @@ import { ViewScrollArea, useViewScrollPort } from "./view-scroll";
 import { boxStyle, familyFor, mix, optionList, paintFor, radiusOf, sizeOf, textOf, variantStyle, type Paint } from "./view-style";
 
 type Dispatch = (handler: number, value?: unknown) => void;
-type Ctx = { dispatch: Dispatch; colors: Colors; paint: Paint; dark: boolean; modals: boolean };
+/** `sealed`: an inline view (a ```view block in a reply), which loads nothing from outside its tree: media show only data: sources, a Map draws no tiles, Markdown shows no images. */
+type Ctx = { dispatch: Dispatch; colors: Colors; paint: Paint; dark: boolean; modals: boolean; sealed: boolean };
+const sealedSrc = (sealed: boolean, src: string): string => (!sealed || isContainedSource(src) ? src : "");
 const RenderCtx = createContext<Ctx | null>(null);
 const InRow = createContext(false);
 /** True inside a Pressable: there its press wins, so an Image doesn't open full size by default. */
@@ -150,7 +153,7 @@ function Kids({ node, row = false }: { node: ViewNode; row?: boolean }) {
 // ------------------------------------------------------------------ nodes
 
 export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChild }) {
-  const { dispatch, colors, paint, modals, dark } = useRender();
+  const { dispatch, colors, paint, modals, dark, sealed } = useRender();
   const inRow = useContext(InRow);
   if (typeof node === "string") {
     return <Text style={[variantStyle("body").style, { color: colors.text }]}>{node}</Text>;
@@ -202,7 +205,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
     case "Text":
       return <ViewText node={node} />;
     case "Markdown":
-      return <AssistantMarkdown text={textOf(node.c)} colors={colors} fill={false} selectable={Boolean(p.selectable)} />;
+      return <AssistantMarkdown text={sealed ? markdownContained(textOf(node.c)) : textOf(node.c)} colors={colors} fill={false} selectable={Boolean(p.selectable)} />;
     case "Image":
       return <ViewImage p={p} />;
     case "Icon":
@@ -262,11 +265,11 @@ export const ViewNodeView = memo(function ViewNodeView({ node }: { node: ViewChi
     case "Sparkline":
       return <ViewSparkline p={p} colors={colors} paint={paint} />;
     case "Map":
-      return <ViewMap p={p} colors={colors} paint={paint} dark={dark} fire={fire} />;
+      return <ViewMap p={p} colors={colors} paint={paint} dark={dark} fire={fire} tiles={!sealed} />;
     case "DatePicker":
       return <ViewDatePicker p={p} colors={colors} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
-      return <ViewCanvas p={p} colors={colors} paint={paint} onPointer={fire("onPointer")} />;
+      return <ViewCanvas p={p} colors={colors} paint={paint} onPointer={fire("onPointer")} sealed={sealed} />;
     default:
       return <Kids node={node} />;
   }
@@ -476,8 +479,8 @@ function useMediaSrc(given: string): string {
  * screen, AirPlay) unless `controls={false}`. Autoplay always starts muted.
  */
 function ViewVideo({ p, inRow }: { p: Record<string, unknown>; inRow: boolean }) {
-  const { colors, paint } = useRender();
-  const src = useMediaSrc(String(p.src ?? ""));
+  const { colors, paint, sealed } = useRender();
+  const src = useMediaSrc(sealedSrc(sealed, String(p.src ?? "")));
   return (
     <View style={[{ width: "100%", aspectRatio: 16 / 9, overflow: "hidden" }, boxStyle({ ...p, padding: undefined }, colors, paint, inRow)]}>
       {src ? (
@@ -501,7 +504,8 @@ function ViewVideo({ p, inRow }: { p: Record<string, unknown>; inRow: boolean })
 
 /** `<Audio>`: play and pause, scrub, skip. Sound never starts by itself. */
 function ViewAudio({ p }: { p: Record<string, unknown> }) {
-  const src = useMediaSrc(String(p.src ?? ""));
+  const { sealed } = useRender();
+  const src = useMediaSrc(sealedSrc(sealed, String(p.src ?? "")));
   return src ? <AudioPlayerView key={src} uri={src} inline loop={Boolean(p.loop)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} /> : null;
 }
 
@@ -549,11 +553,11 @@ function usePreload(sources: readonly string[]) {
  * 16:10 box until it loads.
  */
 function ViewImage({ p }: { p: Record<string, unknown> }) {
-  const { colors } = useRender();
+  const { colors, sealed } = useRender();
   const inPressable = useContext(InPressable);
-  const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
+  const given = sealedSrc(sealed, String(p.src ?? ""));
+  const zoomable = given !== "" && (typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable));
   const [open, setOpen] = useState(false);
-  const given = String(p.src ?? "");
   const known = imageSizes.get(imageSizeKey(given));
   const [seen, setSeen] = useState<{ w: number; h: number } | null>(known ?? null);
   // Photos a view kept in Drive (`stella://drive/…`) load through a signed URL; while a new one's is on its way, the last one stays.
@@ -580,7 +584,7 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
     ...(p.border ? { borderWidth: 1, borderColor: colors.border } : {}),
     ...(natural ? {} : { backgroundColor: mix(colors.text, 4, colors.background) }),
   };
-  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given))].slice(0, PRELOAD_MAX) : [];
+  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given && (!sealed || isContainedSource(s))))].slice(0, PRELOAD_MAX) : [];
   usePreload(preload);
   const image = (
     <Image
@@ -1387,10 +1391,10 @@ function WindowedRows({ node, onVisibleRows }: { node: ViewNode; onVisibleRows: 
 // ------------------------------------------------------------------ root
 
 /** The whole tree, with the dispatch context; `modals` is false on a surface hidden behind another one showing the view. */
-export function ViewRoot({ tree, dispatch, colors, dark, modals = true }: { tree: ViewChild | null; dispatch: Dispatch; colors: Colors; dark: boolean; modals?: boolean }) {
+export function ViewRoot({ tree, dispatch, colors, dark, modals = true, sealed = false }: { tree: ViewChild | null; dispatch: Dispatch; colors: Colors; dark: boolean; modals?: boolean; sealed?: boolean }) {
   const paint = useMemo(() => paintFor(colors), [colors]);
   // A narrow-first view sits in the middle of a wider card or screen (a tablet, landscape).
   const shown = useMemo(() => centreViewContent(tree), [tree]);
-  const ctx = useMemo(() => ({ dispatch, colors, paint, dark, modals }), [dispatch, colors, paint, dark, modals]);
+  const ctx = useMemo(() => ({ dispatch, colors, paint, dark, modals, sealed }), [dispatch, colors, paint, dark, modals, sealed]);
   return <RenderCtx.Provider value={ctx}>{shown === null ? null : <ViewNodeView node={shown} />}</RenderCtx.Provider>;
 }

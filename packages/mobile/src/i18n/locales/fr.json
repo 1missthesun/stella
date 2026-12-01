@@ -1461,7 +1461,9 @@
       "shortMismatchNew": "Ce code ne correspond pas. Vérifiez-le et réessayez avec un nouveau code de l’ordinateur.",
       "shortMismatch": "Ce code ne correspond pas. Vérifiez-le et réessayez.",
       "linkNotRunning": "La liaison entre appareils n’est pas active.",
-      "pairingUnfinished": "L’association n’a pas abouti."
+      "pairingUnfinished": "L’association n’a pas abouti.",
+      "saveFailed": "Impossible d'enregistrer cela sur cet appareil. Réessayez.",
+      "readFailed": "Impossible de lire les associations de cet appareil. Réessayez."
     }
   }
 }

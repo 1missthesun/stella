@@ -1438,7 +1438,9 @@
       "shortMismatchNew": "Koodi ei täsmää. Tarkista se ja yritä uudelleen tietokoneen uudella koodilla.",
       "shortMismatch": "Koodi ei täsmää. Tarkista se ja yritä uudelleen.",
       "linkNotRunning": "Laiteyhteys ei ole käynnissä.",
-      "pairingUnfinished": "Pariliitos ei valmistunut."
+      "pairingUnfinished": "Pariliitos ei valmistunut.",
+      "saveFailed": "Tallentaminen tälle laitteelle epäonnistui. Yritä uudelleen.",
+      "readFailed": "Tämän laitteen paritusten lukeminen epäonnistui. Yritä uudelleen."
     }
   }
 }

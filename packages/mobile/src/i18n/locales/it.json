@@ -1461,7 +1461,9 @@
       "shortMismatchNew": "Il codice non corrisponde. Controllalo e riprova con un nuovo codice dal computer.",
       "shortMismatch": "Il codice non corrisponde. Controllalo e riprova.",
       "linkNotRunning": "Il collegamento tra dispositivi non è attivo.",
-      "pairingUnfinished": "L’abbinamento non è stato completato."
+      "pairingUnfinished": "L’abbinamento non è stato completato.",
+      "saveFailed": "Impossibile salvarlo su questo dispositivo. Riprova.",
+      "readFailed": "Impossibile leggere gli abbinamenti di questo dispositivo. Riprova."
     }
   }
 }

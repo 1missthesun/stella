@@ -1438,7 +1438,9 @@
       "shortMismatchNew": "Dieser Code stimmt nicht. Prüfe ihn und versuch es mit einem neuen Code vom Computer erneut.",
       "shortMismatch": "Dieser Code stimmt nicht. Prüfe ihn und versuch es erneut.",
       "linkNotRunning": "Die Geräteverbindung läuft nicht.",
-      "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen."
+      "pairingUnfinished": "Die Kopplung wurde nicht abgeschlossen.",
+      "saveFailed": "Das konnte auf diesem Gerät nicht gespeichert werden. Versuch es noch einmal.",
+      "readFailed": "Die Kopplungen dieses Geräts konnten nicht gelesen werden. Versuch es noch einmal."
     }
   }
 }

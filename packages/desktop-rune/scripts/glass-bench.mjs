@@ -287,6 +287,14 @@ try {
     const m = results.memory;
     console.error(`[memory] engine ${m.procs.engine?.pss} MB, host ${m.procs.host?.pss} MB, runtime ${m.procs.runtime?.pss} MB, textures ${r2(m.gpu.texture_mb)} MB, buffers ${r2(m.gpu.buffer_mb)} MB${m.vram_mb != null ? `, VRAM ${m.vram_mb} MB` : ""}`);
   }
+  // A window nobody touches gives back what its frames no longer use (Rune's rest, or its
+  // left-alone trim while a mark keeps turning): the same reading 13 s later.
+  if (!ONLY || ONLY.has("memory")) {
+    await sleep(13000);
+    results.memory_left_alone = { procs: memory(), gpu: await req("gpuMemory"), vram_mb: vramOfEngine() };
+    const m = results.memory_left_alone;
+    console.error(`[memory, left alone 13 s] engine ${m.procs.engine?.pss} MB, textures ${r2(m.gpu.texture_mb)} MB, buffers ${r2(m.gpu.buffer_mb)} MB${m.vram_mb != null ? `, engine VRAM ${m.vram_mb} MB` : ""}`);
+  }
 } finally {
   if (sampler) sampler.kill();
   writeFileSync(OUT, JSON.stringify(results, null, 1));

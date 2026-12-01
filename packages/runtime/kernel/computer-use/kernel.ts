@@ -2440,8 +2440,21 @@ class NodeReplKernel {
             "tools.$describe cursor must be a non-negative safe integer.",
           );
         }
+        // Models pass the access expression ("tools.email", "functions.Read") or another harness's name: describe
+        // the tool they mean.
+        const callable = new Set([...(active.context.allowedToolNames ?? []), ...active.connectorToolNames]);
+        const bare = name.trim().replace(/^(?:tools|functions|default_api)\s*(?:\.|\[\s*["'])/, "").replace(/["']\s*\]$/, "");
+        const meant = callable.has(bare) ? bare : (resolveCodeToolName(bare, callable)?.name ?? name);
+        if (meant !== name) {
+          void logCodeWrongCall(this.wrongCallLogPath, {
+            kind: "alias",
+            called: `$describe(${name})`,
+            resolved: meant,
+            agentType: active.context.agentType,
+          });
+        }
         const result = await this.describeTool(
-          name,
+          meant,
           active.context,
           rawCursor as number | undefined,
         );

@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
 import { builtinViewsSkill } from "./builtin-views-skill.js";
 import type { OwnerHomeContext } from "./owner-home-context.js";
@@ -751,19 +752,24 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (open.length === 0) return [];
     const closed = await Promise.allSettled(
       open.map(async (grant): Promise<ReplacedGrant> => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const result = await Promise.race([
-          control.closeSessionCapability({
-            jti: grant.jti,
-            budgetMicroCents: grant.budget,
-            expiresAt: grant.expiresAt,
-            ownerId: this.ownerId(),
-            generation,
-          }),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("timed out")), CLOSE_CAPABILITY_TIMEOUT_MS);
-          }),
-        ]).finally(() => clearTimeout(timer));
+        const result = await Effect.runPromise(
+          Effect.tryPromise({
+            try: () =>
+              control.closeSessionCapability({
+                jti: grant.jti,
+                budgetMicroCents: grant.budget,
+                expiresAt: grant.expiresAt,
+                ownerId: this.ownerId(),
+                generation,
+              }),
+            catch: (error) => error,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: CLOSE_CAPABILITY_TIMEOUT_MS,
+              orElse: () => Effect.fail(new Error("timed out")),
+            }),
+          ),
+        );
         return { jti: grant.jti, keepMicroCents: result.spentMicroCents + result.reservedMicroCents };
       }),
     );

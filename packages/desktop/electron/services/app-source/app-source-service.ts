@@ -151,7 +151,18 @@ type AppSourceServiceOptions = {
 
 type TakeSource = {
   kind: "upstream" | "remote" | "draft";
+  /** Where it came from, for the merge brief and logs only: `take` never resolves it (a fetch may move it meanwhile). */
   ref: string;
+  /** The exact commit that was checked, resolved once before: this commit and no other is taken. */
+  tip: string;
+  /**
+   * What the try was judged on. Left out: asked for here, anything may go in. `null`: judged at the moment a restart
+   * would be, so anything may. A commit: its changes were judged, so what goes in must be exactly that tree. `false`:
+   * judged only for handing to a task, so nothing goes in. Anything else stops the try as temporary, to be judged again.
+   */
+  approved?: string | null | false;
+  /** The published version an update is for (`tip` may be a merge of it). */
+  version?: string;
   emptyMessage: string;
   subject: string;
   trustIdenticalTree: boolean;
@@ -164,6 +175,8 @@ type TakeSource = {
   pendingDraftExists: boolean;
   settle?: (to: string) => Promise<void>;
   wanted?: Wanted;
+  /** The saved wanted entry this try is for: `wanted` (with `task`) replaces it only while it is still the one pending. */
+  wantedFrom?: Wanted;
 };
 
 type ForkAccess = {
@@ -234,6 +247,23 @@ const retryInMs = (failures: number) => Math.min(RETRY_MIN_MS * 2 ** (failures -
 const ACCESS_ATTEMPTS = 5;
 
 const requestKey = (request: AppSourceUpdateRequest) => `${request.version}:${request.at}`;
+
+type VersionWanted = Extract<Wanted, { kind: "version" }>;
+
+const pendingVersion = (intent: UpdateIntent): VersionWanted | null =>
+  intent.wanted.find((entry): entry is VersionWanted => entry.kind === "version") ?? null;
+
+/** The one saved request for a slot (the version, or a draft by name), whatever it carries since (like `task`). */
+const sameWanted = (a: Wanted | null, b: Wanted | null) =>
+  a === null || b === null
+    ? a === b
+    : a.at === b.at &&
+      (a.kind === "version" ? b.kind === "version" && a.version === b.version : b.kind === "draft" && a.name === b.name);
+
+const slotOf = (intent: UpdateIntent, entry: Wanted): Wanted | null =>
+  entry.kind === "version"
+    ? pendingVersion(intent)
+    : (intent.wanted.find((other) => other.kind === "draft" && other.name === entry.name) ?? null);
 
 const isRetryableUnavailable = (error: unknown): error is BackendRequestError =>
   error instanceof BackendRequestError && error.code === "UNAVAILABLE" && error.retryable === true;
@@ -644,19 +674,20 @@ export class AppSourceService {
     );
   }
 
-  private async takeDraft(cwd: string, name: string, after?: (to: string) => Promise<void>) {
+  /** `checked` is the draft's tip as judged for an automatic install: that commit is taken, never the branch's tip now. */
+  private async takeDraft(cwd: string, name: string, after?: (to: string) => Promise<void>, checked?: string) {
     if (!isDraftName(name)) throw new PlainFailure("gone", "Unknown draft.");
     const ref = `${DRAFT_REF_PREFIX}${name}`;
-    const [worktrees, subject] = await Promise.all([
-      listWorktrees(cwd),
-      git(cwd, ["log", "-1", "--format=%s", `${ref}^{commit}`]),
-    ]);
+    const worktrees = await listWorktrees(cwd);
     if (worktrees.some((tree) => tree.branch === ref)) {
       throw new PlainFailure("in-progress", `The draft "${name}" is still being worked on.`);
     }
+    const tip = checked ?? (await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]));
+    const subject = await git(cwd, ["log", "-1", "--format=%s", tip]);
     return await this.take(cwd, {
       kind: "draft",
       ref,
+      tip,
       emptyMessage: "That change is already in this version.",
       subject,
       trustIdenticalTree: false,
@@ -823,11 +854,20 @@ export class AppSourceService {
    * clash with changes made here (or a merge that doesn't build) goes to a merge task, whose result goes in
    * by itself and then reaches every computer like any change.
    */
-  private async takeAccount(cwd: string, change: { summary: string; device: string }) {
+  private async takeAccount(
+    cwd: string,
+    change: NonNullable<AppSourceService["accountChange"]>,
+    approved: string | false,
+  ) {
     if (!this.forkBranch) throw new PlainFailure("not-ready", "Your other computers' changes aren't fetched yet.");
     const ref = `${FORK_REF_PREFIX}${this.forkBranch}`;
-    const tip = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
-    if (await this.bringsReturnedFrom(cwd, await git(cwd, ["rev-parse", "HEAD"]), ref, tip)) {
+    // The fork tip and HEAD it was prepared and judged against, never the fork ref now (a sync may have moved it).
+    const tip = change.tip;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (head !== change.head) {
+      throw new PlainFailure("in-progress", "Stella changed here while that change was being checked.");
+    }
+    if (await this.bringsReturnedFrom(cwd, head, ref, tip)) {
       throw new PlainFailure(
         "nothing",
         "The changes from your other computers include the version Stella went back from. They'll come with the next version.",
@@ -837,6 +877,8 @@ export class AppSourceService {
       wanted: { kind: "draft", name: remoteMergeDraftName(tip), at: Date.now() },
       kind: "remote",
       ref,
+      tip,
+      approved,
       emptyMessage: "Nothing new from your other computers.",
       subject: `${REMOTE_MERGE_SUBJECT} ${tip.slice(0, 12)}`,
       trustIdenticalTree: false,
@@ -874,7 +916,7 @@ export class AppSourceService {
         return { background: true as const };
       }
     }
-    return await this.takeUpstream(cwd, auto ? wanted : undefined);
+    return await this.takeUpstream(cwd, version, { wanted: auto ? wanted : undefined });
   }
 
   private async take(
@@ -882,11 +924,12 @@ export class AppSourceService {
     source: TakeSource,
   ): Promise<void | { background: true }> {
     const head = await git(cwd, ["rev-parse", "HEAD"]);
-    const tip = (
-      await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${source.ref}^{commit}`])
-    ).stdout.trim();
-    const prepared = tip ? await this.preparer.recordFor(head, tip) : null;
-    const plan = prepared?.plan ?? (await classifyUpdate(cwd, head, source.ref));
+    const tip = source.tip;
+    if ((await gitRaw(cwd, ["cat-file", "-e", `${tip}^{commit}`])).code !== 0) {
+      throw new PlainFailure("not-ready", "That change isn't here yet.");
+    }
+    const prepared = await this.preparer.recordFor(head, tip);
+    const plan = prepared?.plan ?? (await classifyUpdate(cwd, head, tip));
     this.mark("plan");
     this.options.log("app-source.take-planned", {
       from: source.kind,
@@ -936,6 +979,14 @@ export class AppSourceService {
         }
       }
     }
+    if (!(await this.approvedFor(cwd, source.approved, to))) {
+      this.options.log("app-source.take-unapproved", {
+        from: source.kind,
+        to: to.slice(0, 12),
+        approved: typeof source.approved === "string" ? source.approved.slice(0, 12) : source.approved,
+      });
+      throw new PlainFailure("in-progress", "What goes in changed while it was being checked. It's checked again now.");
+    }
     try {
       await this.swapIn(
         cwd,
@@ -952,6 +1003,14 @@ export class AppSourceService {
       }
       throw error;
     }
+  }
+
+  private async approvedFor(cwd: string, approved: TakeSource["approved"], to: string) {
+    if (approved === undefined || approved === null || approved === to) return true;
+    if (approved === false) return false;
+    const tree = async (sha: string) => (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^{tree}`])).stdout.trim();
+    const judged = await tree(approved);
+    return judged !== "" && judged === (await tree(to));
   }
 
   /**
@@ -1020,12 +1079,11 @@ export class AppSourceService {
     if (source.pendingDraftExists || draft.state === "none") {
       if (source.kind === "upstream") {
         const head = await git(cwd, ["rev-parse", "HEAD"]);
-        const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
-        const owner = await this.claimMergeTask(cwd, version, head);
+        const owner = await this.claimMergeTask(cwd, source.version ?? source.tip, head);
         if (owner === "shared") {
           if (source.wanted?.kind === "version") {
             const { task: _task, ...entry } = source.wanted;
-            await this.want(entry);
+            await this.want(entry, source.wantedFrom);
           }
           return { background: true };
         }
@@ -1046,7 +1104,9 @@ export class AppSourceService {
       since: Date.now(),
       agent,
     });
-    if (source.wanted) await this.want(source.wanted);
+    // Only now, with the task started and its merge record written, is the entry saved as having one (`task`): a
+    // dispatch that throws leaves it as it was, so the next pass dispatches again (with backoff).
+    if (source.wanted) await this.want(source.wanted, source.wantedFrom);
     return { background: true };
   }
 
@@ -1971,27 +2031,44 @@ export class AppSourceService {
     await write;
   }
 
-  /** A version entry only moves forward: asking for an ancestor of the version already wanted changes nothing. */
-  private async want(entry: Wanted) {
-    if (entry.kind === "version" && (await this.movesBack(entry.version))) return;
-    await this.saveIntent((intent) => {
-      intent.wanted = [
-        ...intent.wanted.filter((other) =>
-          entry.kind === "version"
-            ? other.kind !== "version"
-            : !(other.kind === "draft" && other.name === entry.name),
-        ),
-        entry,
-      ];
-    });
+  /**
+   * Saves `entry` in its slot (the version, or its draft) as a compare-and-set on what was there when it was checked.
+   * A version entry only moves forward: asking for an ancestor of the version already wanted changes nothing. With
+   * `replaces` (the saved entry this is an update of), it is saved only while that very entry is still the one
+   * pending: one retired, moved on or replaced meanwhile isn't brought back. False when nothing was saved.
+   */
+  private async want(entry: Wanted, replaces?: Wanted) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const seen = slotOf(await this.loadIntent(), entry);
+      if (replaces && !sameWanted(seen, replaces)) return false;
+      if (await this.movesBack(seen, entry)) return false;
+      let raced = false;
+      await this.saveIntent((intent) => {
+        if (!sameWanted(slotOf(intent, entry), seen)) {
+          raced = true;
+          return;
+        }
+        intent.wanted = [
+          ...intent.wanted.filter((other) =>
+            entry.kind === "version"
+              ? other.kind !== "version"
+              : !(other.kind === "draft" && other.name === entry.name),
+          ),
+          entry,
+        ];
+      });
+      if (!raced) return true;
+    }
+    return false;
   }
 
-  private async movesBack(version: string) {
-    const pending = (await this.loadIntent()).wanted.find((entry) => entry.kind === "version");
+  private async movesBack(pending: Wanted | null, entry: { kind: Wanted["kind"]; version?: string }) {
     return Boolean(
-      pending &&
-        pending.version !== version &&
-        (await isAncestor(this.options.stellaAppDir, version, pending.version)),
+      entry.kind === "version" &&
+        entry.version &&
+        pending?.kind === "version" &&
+        pending.version !== entry.version &&
+        (await isAncestor(this.options.stellaAppDir, entry.version, pending.version)),
     );
   }
 
@@ -2033,6 +2110,7 @@ export class AppSourceService {
       ...(returnedFrom ? { reason: "returned-from" } : {}),
     });
     await this.saveIntent((current) => {
+      if (!sameWanted(pendingVersion(current), entry)) return;
       current.wanted = [
         ...current.wanted.filter((other) => other.kind !== "version"),
         ...(next ? [next] : []),
@@ -2067,8 +2145,9 @@ export class AppSourceService {
       kept.push(entry);
     }
     if (kept.length !== intent.wanted.length) {
+      const dropped = intent.wanted.filter((entry) => !kept.includes(entry));
       await this.saveIntent((current) => {
-        current.wanted = kept;
+        current.wanted = current.wanted.filter((entry) => !dropped.some((gone) => sameWanted(gone, entry)));
         if (arrived && current.arrived?.version !== arrived.version) {
           current.arrived = {
             sha: head,
@@ -2397,9 +2476,16 @@ export class AppSourceService {
       // Each published version holds the ones before it, so the newest asked for stands for them all.
       if (!take || !(await isAncestor(cwd, request.version, take.version))) take = request;
     }
-    const wanted = take && !(await this.movesBack(take.version)) ? take : null;
+    const seen = pendingVersion(await this.loadIntent());
+    const wanted = take && !(await this.movesBack(seen, { kind: "version", version: take.version })) ? take : null;
     const upstream = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
+    let raced = false;
     await this.saveIntent((current) => {
+      // Ordered against the entry seen above: if another changed it meanwhile, these requests are taken again.
+      if (!sameWanted(pendingVersion(current), seen)) {
+        raced = true;
+        return;
+      }
       current.handled = [...current.handled.filter((key) => !fresh.some((r) => requestKey(r) === key)), ...fresh.map(requestKey)];
       const pending = current.wanted.find(
         (entry): entry is Extract<Wanted, { kind: "version" }> => entry.kind === "version",
@@ -2416,6 +2502,10 @@ export class AppSourceService {
         },
       ];
     });
+    if (raced) {
+      void this.takeIncoming(this.requests);
+      return;
+    }
     if (wanted) {
       this.wantSync("update");
       void this.refresh();
@@ -2450,7 +2540,9 @@ export class AppSourceService {
     if (this.wantTimer || this.disposed || state.busy || state.merging) return;
     const intent = this.intent;
     if (!intent || intent.wanted.length === 0) return;
-    let action: (() => Promise<AppSourceActionResult>) | null = null;
+    // Called with what an automatic moment was judged on (see `TakeSource.approved`).
+    let action: ((approved: string | null | undefined) => Promise<AppSourceActionResult>) | null = null;
+    let chosen: Wanted | null = null;
     let applies: (() => Promise<string | null>) | null = null;
     let auto = false;
     // Nobody on this computer asked for it (Update pressed on another one, or a merge with the account's Stella):
@@ -2471,16 +2563,21 @@ export class AppSourceService {
         unasked = entry.from !== null;
         if (offer.draft) {
           const name = offer.draft;
-          action = () => this.applyDraftFor(name, entry);
+          action = (approved) => this.applyDraftFor(name, entry, approved);
           applies = () => this.draftTip(name);
         } else if (this.versionReady === entry.version) {
-          action = () => this.exclusive((cwd) => this.takeUpstream(cwd, entry));
+          action = (approved) =>
+            this.exclusive((cwd) => this.takeUpstream(cwd, entry.version, { wanted: entry, saved: true, approved }));
           applies = () => this.preparedTo(entry.version);
         } else if (!entry.task && this.versionNeedsTask(entry)) {
+          // For a merge task: nothing goes in by this try unless it was asked for here. `task` is saved by the dispatch
+          // once the task has started, so a dispatch that fails leaves the entry to be tried again (with backoff).
+          const approved = entry.auto === true || entry.from !== null ? false : undefined;
           action = async () => {
             if (!this.versionNeedsTask(entry)) return { ok: true };
-            await this.want({ ...entry, task: true });
-            return await this.exclusive((cwd) => this.takeUpstream(cwd, entry));
+            return await this.exclusive((cwd) =>
+              this.takeUpstream(cwd, entry.version, { wanted: entry, saved: true, approved }),
+            );
           };
         }
         label = `version:${entry.version.slice(0, 12)}`;
@@ -2493,7 +2590,7 @@ export class AppSourceService {
           );
         if (ready) {
           const name = entry.name;
-          action = () => this.applyDraftFor(name, entry);
+          action = (approved) => this.applyDraftFor(name, entry, approved);
           if (merge) {
             unasked = true;
             applies = () => this.draftTip(name);
@@ -2501,17 +2598,23 @@ export class AppSourceService {
         }
         label = `draft:${entry.name}`;
       }
-      if (action) break;
+      if (action) {
+        chosen = entry;
+        break;
+      }
     }
-    if (!action) return;
+    if (!action || !chosen) return;
     const run = action;
+    const tried = chosen;
     const lands = auto || unasked ? applies : null;
     const attempt = async () => {
       this.wantTimer = null;
       if (this.disposed || this.state.merging) return;
       if (auto && !this.autoUpdateOn()) return;
+      let approved: string | null | undefined;
       if (lands) {
         const to = await lands().catch(() => null);
+        approved = to;
         const restart = to ? await this.disrupts(to).catch(() => true) : true;
         const moment = await this.quietMoment(restart);
         if (!moment) {
@@ -2528,7 +2631,7 @@ export class AppSourceService {
           return;
         }
       }
-      const result = await run();
+      const result = await run(approved);
       this.options.log("app-source.wanted-applied", {
         what: label,
         ok: result.ok,
@@ -2549,10 +2652,9 @@ export class AppSourceService {
         this.wantTimer.unref?.();
       } else {
         this.wantRetry.delete(label);
+        // Refused for good: that entry goes, and only it (one asked for since stays).
         await this.saveIntent((intent) => {
-          intent.wanted = intent.wanted.filter((entry) =>
-            label.startsWith("version:") ? entry.kind !== "version" : !(entry.kind === "draft" && label === `draft:${entry.name}`),
-          );
+          intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
         });
         void this.refresh();
       }
@@ -2569,15 +2671,24 @@ export class AppSourceService {
     return true;
   }
 
+  /**
+   * `to` went in: it retires what it holds and nothing else, each entry compared as it was read. Its draft, and every
+   * version entry whose version `to` contains; a newer version asked for while it went in stays wanted.
+   */
   private async noteArrived(entry: Wanted | undefined, to: string) {
+    const cwd = this.options.stellaAppDir;
+    const held: Wanted[] = [];
+    for (const other of (await this.loadIntent()).wanted) {
+      if (other.kind === "version" && (await isAncestor(cwd, other.version, to))) held.push(other);
+    }
     await this.saveIntent((intent) => {
       if (entry?.kind === "version") {
         intent.arrived = { sha: to, version: entry.version, from: entry.from?.device ?? null, at: Date.now() };
       }
-      intent.wanted = intent.wanted.filter((other) =>
-        entry?.kind === "draft"
-          ? !(other.kind === "draft" && other.name === entry.name)
-          : other.kind !== "version",
+      intent.wanted = intent.wanted.filter(
+        (other) =>
+          !held.some((done) => sameWanted(done, other)) &&
+          !(entry?.kind === "draft" && other.kind === "draft" && other.name === entry.name),
       );
     });
   }
@@ -2641,7 +2752,8 @@ export class AppSourceService {
         ...this.state,
         waiting: this.state.waiting.map((other) => (other.key === key ? { ...other, adding: true } : other)),
       });
-      const result = await this.exclusive((cwd) => this.takeUpstream(cwd, entry));
+      const approved = record.to;
+      const result = await this.exclusive((cwd) => this.takeUpstream(cwd, version, { wanted: entry, approved }));
       this.options.log("app-source.auto-update-done", {
         version: version.slice(0, 12),
         ok: result.ok,
@@ -2787,7 +2899,9 @@ export class AppSourceService {
       ...(installs ? { restart, moment } : { merge: true }),
     });
     this.accountTaking = key;
-    const result = await this.exclusive((cwd) => this.takeAccount(cwd, change));
+    // What was judged above goes in, or (not installing itself) only a merge task starts: never anything else.
+    const approved = installs ? record.to : false;
+    const result = await this.exclusive((cwd) => this.takeAccount(cwd, change, approved));
     const retry = !result.ok && RETRYABLE.has(result.reason ?? "unexpected");
     if (retry) {
       const failures = (this.accountRetry.get(key)?.failures ?? 0) + 1;
@@ -2859,28 +2973,38 @@ export class AppSourceService {
     return quiet >= AUTO_APPLY_QUIET_MS ? "quiet" : null;
   }
 
-  private applyDraftFor(name: string, entry: Wanted) {
-    return this.exclusive((cwd) => this.takeDraft(cwd, name, (to) => this.noteArrived(entry, to)));
+  /** `checked` is the draft tip an automatic moment was judged on: that commit goes in, or nothing does. */
+  private applyDraftFor(name: string, entry: Wanted, checked?: string | null) {
+    return this.exclusive((cwd) =>
+      this.takeDraft(cwd, name, (to) => this.noteArrived(entry, to), checked ?? undefined),
+    );
   }
 
   /**
-   * Applies the version a wanted entry pins (the published tip it was prepared as), never another: when the tip has
-   * moved on since, this try fails as temporary and the next pass moves the entry to the new tip and prepares that.
+   * Takes exactly `version`, the published version that was checked (a wanted entry's pinned one, or the tip read when
+   * Update was pressed), never the published ref as it is now: a fetch may move that on meanwhile. It must still be on
+   * the published line. `approved` is what an automatic moment was judged on (see `TakeSource.approved`). `saved`
+   * means `wanted` is the entry as saved, which the task's entry then replaces only while it is still pending.
    */
-  private async takeUpstream(cwd: string, wanted?: Wanted) {
+  private async takeUpstream(
+    cwd: string,
+    version: string,
+    options: { wanted?: VersionWanted; saved?: boolean; approved?: TakeSource["approved"] } = {},
+  ) {
     if (!this.upstreamTracked) throw new PlainFailure("nothing", "No update is available.");
-    const tip = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
-    const version = wanted?.kind === "version" ? wanted.version : tip;
-    if (version !== tip) {
-      throw new PlainFailure("in-progress", "A newer version of Stella just came in.");
+    const published = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
+    if (!(await isAncestor(cwd, version, published))) {
+      throw new PlainFailure("nothing", "That version of Stella is no longer published.");
     }
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const target = await this.updateTarget(cwd, head, version);
-    const entry: Extract<Wanted, { kind: "version" }> =
-      wanted?.kind === "version" ? wanted : { kind: "version", version, from: null, at: Date.now() };
+    const entry: VersionWanted = options.wanted ?? { kind: "version", version, from: null, at: Date.now() };
     return await this.take(cwd, {
       kind: "upstream",
       ref: target.ref,
+      tip: target.tip,
+      version,
+      approved: options.approved,
       emptyMessage: "No update is available.",
       subject: `Merge the published Stella update ${version.slice(0, 12)}`,
       trustIdenticalTree: true,
@@ -2889,6 +3013,7 @@ export class AppSourceService {
       pendingDraftExists: false,
       settle: (to: string) => this.noteArrived(entry, to),
       wanted: { ...entry, task: true },
+      ...(options.saved && options.wanted ? { wantedFrom: options.wanted } : {}),
     });
   }
 

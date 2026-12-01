@@ -281,7 +281,7 @@ export class UpdatePreparer {
     try {
       await fs.rm(dir, { recursive: true, force: true });
       await fs.mkdir(dir, { recursive: true });
-      const plan = await classifyUpdate(cwd, job.head, job.ref);
+      const plan = await classifyUpdate(cwd, job.head, job.tip);
       if (plan.kind === "none" || plan.tip !== job.tip) {
         throw new Error("The version changed while it was being prepared.");
       }

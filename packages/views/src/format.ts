@@ -27,7 +27,14 @@ const CURRENCY_OF_REGION: Record<string, string> = {
 };
 for (const region of EURO.split(" ")) CURRENCY_OF_REGION[region] = "EUR";
 
+const regions = new Map<string, string | null>();
 const regionOf = (locale: string): string | null => {
+  let region = regions.get(locale);
+  if (region === undefined) regions.set(locale, (region = readRegion(locale)));
+  return region;
+};
+
+const readRegion = (locale: string): string | null => {
   try {
     const Locale = (Intl as { Locale?: new (tag: string) => { maximize(): { region?: string } } }).Locale;
     const region = Locale ? new Locale(locale).maximize().region : undefined;
@@ -98,11 +105,18 @@ export function formatValue(v: unknown, format: string | undefined, options: { c
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
+// One per locale and UTC offset: `toLocaleDateString` builds a formatter on every call, and a
+// formatter keeps the time zone it was made in, so a new offset (the user travelled) makes a new one.
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
 function formatDate(v: number | string, locale: string): string {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
   try {
-    return d.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
+    const key = `${locale}|${d.getTimezoneOffset()}`;
+    let made = dateFormats.get(key);
+    if (!made) dateFormats.set(key, (made = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" })));
+    return made.format(d);
   } catch {
     return d.toISOString().slice(0, 10);
   }

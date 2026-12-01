@@ -8,6 +8,8 @@ import { font, fontSize, look, mix, useTokens } from "../theme";
 import type { Paint } from "./ViewRenderer";
 
 
+// `localeCompare` with options builds a collator on every call, once per comparison of a sort.
+const byText = new Intl.Collator(undefined, { numeric: true }).compare;
 const BODY = look(fontSize.base, 400, { lh: 1.45 });
 const HEAD = look(fontSize.sm, font.emphasisWeight, { lh: 1.4 });
 
@@ -28,7 +30,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
       const x = rows[a]?.[sort.key];
       const y = rows[b]?.[sort.key];
       if (typeof x === "number" && typeof y === "number") return (x - y) * dir;
-      return String(x ?? "").localeCompare(String(y ?? ""), undefined, { numeric: true }) * dir;
+      return byText(String(x ?? ""), String(y ?? "")) * dir;
     });
   }, [rows, sort]);
 

@@ -189,6 +189,8 @@ type TakeSource = {
    * the merge's result, whenever and however it goes in, names that change for Undo and nothing else.
    */
   change?: MergedChange;
+  /** Saved with the apply's journal once it moves, and settled (again, after a crash) until it is written. */
+  receipt?: Receipt;
 };
 
 /** The change from another of the account's computers that a merge task brings in, saved with that task. */
@@ -204,9 +206,44 @@ type Recheck = "moment" | "quiet";
 type ApplyJournal = {
   from: string;
   to: string;
-  phase: "moving" | "moved" | "taking-back";
+  /** "kept": the move stays; only its receipt (`receipt`) is still to be saved, and is saved again until it is. */
+  phase: "moving" | "moved" | "kept" | "taking-back";
   dirty: string[];
   at: number;
+  receipt?: Receipt;
+};
+
+/**
+ * What an apply records once it is kept, saved with its journal so a crash before it is written is made good at the
+ * next launch or action: a draft that went in (its branch, retired only at `draftTip`, and for another computer's
+ * change its merge task's named change) or a change from another computer taken directly (`change`).
+ */
+type Receipt = { draft?: string; draftTip?: string; change?: MergedChange };
+
+const SHA_PATTERN = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+const validMergedChange = (value: unknown): MergedChange | null => {
+  const change = value as Partial<MergedChange> | null;
+  if (!change || typeof change !== "object") return null;
+  if (typeof change.named !== "string" || !SHA_PATTERN.test(change.named)) return null;
+  if (typeof change.tip !== "string" || !SHA_PATTERN.test(change.tip)) return null;
+  return {
+    named: change.named,
+    tip: change.tip,
+    summary: typeof change.summary === "string" ? change.summary : "",
+    device: typeof change.device === "string" ? change.device : "",
+  };
+};
+
+const validReceipt = (value: unknown): Receipt | null => {
+  const receipt = value as Partial<Receipt> | null;
+  if (!receipt || typeof receipt !== "object") return null;
+  const draft = typeof receipt.draft === "string" && isDraftName(receipt.draft) ? receipt.draft : undefined;
+  const draftTip =
+    typeof receipt.draftTip === "string" && SHA_PATTERN.test(receipt.draftTip) ? receipt.draftTip : undefined;
+  const change = validMergedChange(receipt.change) ?? undefined;
+  if (!(draft && draftTip) && !change) return null;
+  return { ...(draft && draftTip ? { draft, draftTip } : {}), ...(change ? { change } : {}) };
 };
 
 type ForkAccess = {
@@ -605,6 +642,16 @@ export class AppSourceService {
       this.followAccount();
       // A push still owed to the fork whose retry was dropped (a sync that held it while an apply was in flight, say).
       if (this.pushOwed && !this.syncWanted && !this.disposed) this.wantSync("push-retry");
+      // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
+      if (this.options.installed && this.applyJournal?.phase === "kept") {
+        this.queue = this.queue.then(() =>
+          this.settleApply(this.options.stellaAppDir, false).then(
+            // Held while the journal stayed: what was kept goes to the fork now.
+            () => this.pushToFork(),
+            (error: unknown) => this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
+          ),
+        );
+      }
       this.retrySync();
     }, STATE_SAFETY_POLL_MS);
     poll.unref?.();
@@ -783,14 +830,9 @@ export class AppSourceService {
       pendingDraft: name,
       pendingDraftExists: true,
       ...(recheck ? { recheck } : {}),
+      // The draft's own records (its named change, then its branch and agent) are the receipt: replayed after a crash.
+      receipt: { draft: name, draftTip: tip },
       settle: async (to) => {
-        const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
-        // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
-        // draft still to take.
-        const dropped = await this.dropDraftBranch(cwd, name, tip);
-        if (isRemoteMergeDraft(name)) await this.noteMergedChange(cwd, name, to);
-        if (!isStellaDraft(name)) await this.rememberAgent(cwd, name, to, dropped);
-        else if (agentId) await this.writeChange(cwd, to, agentId, false);
         await this.shareTaskMerge(name, to);
         await after?.(to);
       },
@@ -1023,7 +1065,7 @@ export class AppSourceService {
         remoteMergeBrief(plan, head, ref, gateOutput),
       pendingDraft: remoteMergeDraftName(tip),
       pendingDraftExists: false,
-      settle: (to) => this.noteChangeArrived(to, change),
+      receipt: { change: { named: change.named, summary: change.summary, device: change.device, tip } },
     });
   }
 
@@ -1132,6 +1174,7 @@ export class AppSourceService {
         source.settle && (() => source.settle!(to)),
         prepared,
         source.recheck,
+        source.receipt,
       );
       this.rejected.delete(tip);
     } catch (error) {
@@ -1437,6 +1480,7 @@ export class AppSourceService {
     settle?: () => Promise<void>,
     prepared?: PreparedUpdate | null,
     recheck?: Recheck,
+    receipt?: Receipt,
   ) {
     const paths = (await git(cwd, ["diff", "--name-only", from, to]))
       .split("\n")
@@ -1477,13 +1521,18 @@ export class AppSourceService {
         this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck });
         throw new PlainFailure("in-progress", "Stella came back into use before this could go in. It goes in at the next quiet moment.");
       }
-      await this.moveHead(cwd, from, to);
+      await this.moveHead(cwd, from, to, receipt);
       phase = "moved";
       this.mark("sign");
-      const settled = () =>
-        (settle?.() ?? Promise.resolve()).catch((error: unknown) =>
+      // The receipt first; the journal (kept until then) goes only once it is written, so a crash in between is
+      // settled again at the next launch or action.
+      const settled = async () => {
+        const written = await this.settleReceipt(cwd, to, receipt);
+        await (settle?.() ?? Promise.resolve()).catch((error: unknown) =>
           this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
         );
+        if (written) await this.endApply(cwd);
+      };
       if (restart) {
         holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
         if (install) {
@@ -1498,7 +1547,7 @@ export class AppSourceService {
                 .digest("hex")
             : undefined;
         phase = "kept";
-        await this.endApply(cwd);
+        await this.journalPhase(cwd, "kept");
         this.options.log("app-source.applied", { files: paths.length });
         const settling = settled();
         const setUp = this.options.launcherPreparesOnRelaunch
@@ -1544,7 +1593,7 @@ export class AppSourceService {
         );
       }
       phase = "kept";
-      await this.endApply(cwd);
+      await this.journalPhase(cwd, "kept");
       this.options.log("app-source.applied", {
         files: paths.length,
         renderer: outcome.mode,
@@ -1789,10 +1838,17 @@ export class AppSourceService {
    * checkout is then put back to `from` at once (paths with edits of their own are left alone), or by the next
    * action or launch if it can't be yet. Either way the try fails as temporary and is tried again.
    */
-  private async moveHead(cwd: string, from: string, to: string) {
+  private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt) {
     this.refuseInCheckout();
     const dirty = await this.dirtyPaths(cwd, from, to);
-    await this.beginApply(cwd, { from, to, phase: "moving", dirty: [...dirty], at: Date.now() });
+    await this.beginApply(cwd, {
+      from,
+      to,
+      phase: "moving",
+      dirty: [...dirty],
+      at: Date.now(),
+      ...(receipt ? { receipt } : {}),
+    });
     const moved = await gitRaw(cwd, ["merge", "--ff-only", to]);
     if (moved.code !== 0) {
       const message = moved.stderr.trim() || moved.stdout.trim() || "git merge failed";
@@ -1970,13 +2026,14 @@ export class AppSourceService {
       sha.test(saved.from) &&
       typeof saved.to === "string" &&
       sha.test(saved.to) &&
-      (saved.phase === "moving" || saved.phase === "moved" || saved.phase === "taking-back")
+      (saved.phase === "moving" || saved.phase === "moved" || saved.phase === "kept" || saved.phase === "taking-back")
         ? {
             from: saved.from,
             to: saved.to,
             phase: saved.phase,
             dirty: Array.isArray(saved.dirty) ? saved.dirty.filter((file) => typeof file === "string") : [],
             at: typeof saved.at === "number" ? saved.at : 0,
+            ...(validReceipt(saved.receipt) ? { receipt: validReceipt(saved.receipt)! } : {}),
           }
         : null;
     return this.applyJournal;
@@ -2024,13 +2081,26 @@ export class AppSourceService {
     if (!journal) return true;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const { from, to, phase } = journal;
+    if (phase === "kept" || (head === to && launch && phase !== "taking-back")) {
+      // Kept (or started on at launch): it stays. Only its receipt may be owed, written again here; the journal goes
+      // once it is. Nothing is held back meanwhile: a receipt that still can't be written is tried again later.
+      const written = head === to ? await this.settleReceipt(cwd, to, journal.receipt) : true;
+      if (written) await this.endApply(cwd);
+      this.options.log("app-source.apply-settled", {
+        from: from.slice(0, 12),
+        to: to.slice(0, 12),
+        head: head.slice(0, 12),
+        phase,
+        launch,
+        settled: true,
+        ...(journal.receipt ? { receipt: written } : {}),
+      });
+      return true;
+    }
     let left: string | null;
     if (head === from) {
       // Torn (git wrote files but not the branch) or partly put back: the rest goes back too.
       left = await this.putBackMove(cwd, from, to, new Set(journal.dirty), 1);
-    } else if (head === to && launch && phase !== "taking-back") {
-      left = null;
-      await this.endApply(cwd);
     } else if (head === to) {
       left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
       if (!left) {
@@ -2510,12 +2580,16 @@ export class AppSourceService {
     change(intent);
     const commonDir = await this.commonDir(this.options.stellaAppDir);
     const write = this.intentWrites.then(() =>
-      writeIntent(commonDir, intent).catch((error: unknown) =>
-        this.options.log("app-source.intent-write-failed", { message: errorMessage(error) }),
+      writeIntent(commonDir, intent).then(
+        () => true,
+        (error: unknown) => {
+          this.options.log("app-source.intent-write-failed", { message: errorMessage(error) });
+          return false;
+        },
       ),
     );
-    this.intentWrites = write;
-    await write;
+    this.intentWrites = write.then(() => undefined);
+    return await write;
   }
 
   /**
@@ -3490,10 +3564,11 @@ export class AppSourceService {
    * The arrival is the change it names, not the commit that brought it in: several changes made while this computer
    * was away come in one move (or one merge), and Undo on the arrival takes back the named one and nothing else.
    */
+  /** True once the arrival is saved on disk. */
   private async noteChangeArrived(to: string, change: { named: string; summary: string; device: string }) {
     const cwd = this.options.stellaAppDir;
     const sha = change.named !== to && (await isAncestor(cwd, change.named, to)) ? change.named : to;
-    await this.saveIntent((intent) => {
+    return await this.saveIntent((intent) => {
       intent.arrived = { sha, from: change.device || null, change: change.summary, at: Date.now() };
     });
   }
@@ -3521,15 +3596,7 @@ export class AppSourceService {
     const text = await fs.readFile(await this.mergeChangeFile(cwd, draft), "utf8").catch(() => null);
     if (text === null) return null;
     try {
-      const value = JSON.parse(text) as Partial<MergedChange> | null;
-      const sha = (field: unknown) => typeof field === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(field);
-      if (!value || !sha(value.named) || !sha(value.tip)) return null;
-      return {
-        named: value.named!,
-        tip: value.tip!,
-        summary: typeof value.summary === "string" ? value.summary : "",
-        device: typeof value.device === "string" ? value.device : "",
-      };
+      return validMergedChange(JSON.parse(text));
     } catch {
       return null;
     }
@@ -3544,7 +3611,8 @@ export class AppSourceService {
     const change = await this.readMergedChange(cwd, draft);
     if (change) {
       const holds = (await isAncestor(cwd, change.named, to)) && (await isAncestor(cwd, change.tip, to));
-      if (holds) await this.noteChangeArrived(to, change);
+      // Kept until the arrival is on disk: a failed write is tried again with the apply's receipt.
+      if (holds && !(await this.noteChangeArrived(to, change))) return false;
       this.options.log("app-source.merged-change-arrived", {
         draft,
         named: change.named.slice(0, 12),
@@ -3553,6 +3621,33 @@ export class AppSourceService {
       });
     }
     await fs.rm(await this.mergeChangeFile(cwd, draft), { force: true });
+    return true;
+  }
+
+  /**
+   * Writes what a kept apply records (`Receipt`), in an order a crash can't break: the change that arrived first, and
+   * only once that is on disk the merge task's saved change and then the draft branch (at the commit taken) with its
+   * agent. Each step is safe to run again, so it is replayed until it finishes. True once everything is written.
+   */
+  private async settleReceipt(cwd: string, to: string, receipt: Receipt | undefined) {
+    if (!receipt) return true;
+    try {
+      if (receipt.change && !(await this.noteChangeArrived(to, receipt.change))) return false;
+      const { draft, draftTip } = receipt;
+      if (draft && draftTip) {
+        if (isRemoteMergeDraft(draft) && !(await this.noteMergedChange(cwd, draft, to))) return false;
+        const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, draft);
+        // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
+        // draft still to take.
+        const dropped = await this.dropDraftBranch(cwd, draft, draftTip);
+        if (!isStellaDraft(draft)) await this.rememberAgent(cwd, draft, to, dropped);
+        else if (agentId) await this.writeChange(cwd, to, agentId, false);
+      }
+      return true;
+    } catch (error) {
+      this.options.log("app-source.receipt-failed", { to: to.slice(0, 12), message: errorMessage(error) });
+      return false;
+    }
   }
 
   private async draftTip(name: string) {

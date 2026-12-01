@@ -349,9 +349,9 @@ function ComputerChatPane(props: {
   // The computer's tasks and files feed the same activity pill and menu as the account's chat. No
   // conversation is named: the activity board and replies to a task live in the account.
   useEffect(() => {
-    publishActivityHub({ tasks: conversationTasks, artifacts: conversationArtifacts, access: null, conversationId: null });
+    publishActivityHub({ tasks: conversationTasks, artifacts: conversationArtifacts, access: null, conversationId: null }, "computer");
   }, [conversationTasks, conversationArtifacts]);
-  useEffect(() => () => publishActivityHub(null), []);
+  useEffect(() => () => publishActivityHub(null, "computer"), []);
   const send = thread.send;
   const onSubmit = useMemo(
     () => () => {

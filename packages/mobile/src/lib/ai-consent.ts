@@ -39,7 +39,9 @@ export function hasAiConsent(): boolean {
 /** Asks for consent; `then` runs once it is given (a declined or newer request drops it). */
 export function requestAiConsent(then?: () => void): void {
   afterGrant = then ?? null;
-  for (const listener of requestListeners) listener();
+  // Only the newest screen asking shows the sheet: a computer's chat opened over the account's
+  // answers it alone, so no second sheet is left open underneath.
+  [...requestListeners].at(-1)?.();
 }
 
 export function subscribeAiConsentRequested(listener: Listener): () => void {

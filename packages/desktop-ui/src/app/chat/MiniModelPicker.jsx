@@ -110,17 +110,16 @@ export function MiniModelPicker() {
     const defaultModelId = useMemo(() => buildResolvedModelDefaultsMap(modelDefaults).orchestrator ??
         buildModelDefaultsMap(modelDefaults).orchestrator ??
         "", [modelDefaults]);
+    const effectiveModelId = currentId || defaultModelId;
     const isStellaDefaultModel = (id) => id === "" || id === "stella/default";
     const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
         ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
         : "Ember";
-    const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(currentId);
+    const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(effectiveModelId);
     const labelForModel = (id) => isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);
     const triggerLabel = preferences === null
         ? t("app.chat.miniModelPicker.loading")
-        : isStellaPlanModel
-            ? stellaDefaultLabel
-            : labelForModel(currentId || defaultModelId);
+        : labelForModel(effectiveModelId);
     const reasoningEffortOptions = listReasoningEffortOptions();
     const currentReasoningEffort = normalizeReasoningEffortLevel(committedEngine === "codex_cli"
         ? preferences?.codexReasoningEffort

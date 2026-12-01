@@ -1,19 +1,49 @@
+import Network
 import UIKit
 import UserNotifications
 
 /// Push notifications: permission, the APNs device token (TS turns it into the Expo push token
 /// the backend sends through, as expo-notifications does), the notification categories, and
-/// taps on a notification, which go to TS as `phone.push` events. A notification that arrives
-/// while the app is in front shows nothing, as in the RN app: the chat is already on screen.
+/// responses to a notification. A notification that arrives while the app is in front shows
+/// nothing, as in the RN app: the chat is already on screen.
+///
+/// Every response (a tap, Done, Snooze, Answer) goes into a journal in UserDefaults, with the
+/// account it belongs to, before anything else, and leaves it only when TS acknowledges it
+/// (`push.ack`) after the action succeeded; TS reads what is left (`push.pending`) on start, on
+/// sign-in and on reconnecting. iOS keeps the app awake for an action until its completion
+/// handler runs, so that waits for the acknowledgement (or for `holdSeconds`).
 final class Push: NSObject, UNUserNotificationCenterDelegate {
   static let shared = Push()
   private var tokenWaiters: [(Result<String, Error>) -> Void] = []
   private var token: String?
-  /// A tap that arrived before TS asked for it (the app launched from a notification).
-  private var pending: [[String: Any]] = []
+  /// Completion handlers of responses waiting on TS's acknowledgement, by journal key ("*": a Try again, until the journal's actions are done).
+  private var holds: [String: [() -> Void]] = [:]
+  private let defaults = UserDefaults.standard
+  private let monitor = NWPathMonitor()
+  private var online = true
+
+  private static let journalKey = "stella-push-journal"
+  private static let ownerKey = "stella-push-owner"
+  private static let wordsKey = "stella-push-words"
+  private static let journalMax = 32
+  private static let actionTTL: TimeInterval = 7 * 24 * 3600
+  private static let tapTTL: TimeInterval = 15 * 60
+  /// Under the ~30 s iOS gives a background action.
+  private static let holdSeconds: TimeInterval = 25
+  static let retryCategory = "push_retry"
 
   func setUp() {
     UNUserNotificationCenter.current().delegate = self
+    // The network coming back: TS applies what the journal holds.
+    monitor.pathUpdateHandler = { [weak self] path in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        let now = path.status == .satisfied
+        if now && !self.online { PhoneRequests.event("push", ["kind": "online"]) }
+        self.online = now
+      }
+    }
+    monitor.start(queue: DispatchQueue(label: "stella.push.network"))
   }
 
   func handle(_ m: [String: Any]) -> Bool {
@@ -26,15 +56,27 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
       register(m)
     case "push.categories":
       setCategories(m["categories"] as? [[String: Any]] ?? [])
+      if let words = m["words"] as? [String: Any] { defaults.set(words, forKey: Push.wordsKey) }
       PhoneRequests.reply(m, nil)
-    case "push.takeLaunch":
-      let out = pending
-      pending = []
-      PhoneRequests.reply(m, out)
+    case "push.pending":
+      DispatchQueue.main.async { PhoneRequests.reply(m, self.journal()) }
+    case "push.ack":
+      let key = m["key"] as? String ?? ""
+      DispatchQueue.main.async {
+        self.ack(key)
+        PhoneRequests.reply(m, nil)
+      }
+    case "push.notify":
+      notify(m["notification"] as? [String: Any] ?? [:])
+      PhoneRequests.reply(m, nil)
+    case "push.unnotify":
+      if let id = m["id"] as? String { unnotify(id) }
+      PhoneRequests.reply(m, nil)
     case "push.clear":
       UNUserNotificationCenter.current().removeAllDeliveredNotifications()
       UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
       if #available(iOS 16.0, *) { UNUserNotificationCenter.current().setBadgeCount(0) }
+      defaults.removeObject(forKey: Push.ownerKey)
       PhoneRequests.reply(m, nil)
     default:
       return false
@@ -52,6 +94,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
 
   /// Asks for permission (once; iOS remembers the answer), then for the APNs token.
   private func register(_ m: [String: Any]) {
+    if let owner = m["owner"] as? String, !owner.isEmpty { defaults.set(owner, forKey: Push.ownerKey) }
     let center = UNUserNotificationCenter.current()
     center.getNotificationSettings { s in
       let ask = s.authorizationStatus == .notDetermined && (m["prompt"] as? Bool) != false
@@ -62,6 +105,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
           case .success(let token):
             PhoneRequests.reply(m, [
               "status": "granted",
+              "type": "apns",
               "deviceToken": token,
               "development": Push.apsEnvironment() == "development",
               "appId": Bundle.main.bundleIdentifier ?? "",
@@ -109,7 +153,20 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
     for w in waiters { w(r) }
   }
 
+  /// Actions that open the app (a tap's kin: navigation, which the journal keeps only briefly), kept for a launch by one.
+  private var foregroundActions: Set<String> {
+    get { Set(defaults.stringArray(forKey: "stella-push-foreground") ?? []) }
+    set { defaults.set(Array(newValue), forKey: "stella-push-foreground") }
+  }
+
   private func setCategories(_ list: [[String: Any]]) {
+    var foreground = Set<String>()
+    for c in list {
+      for a in c["actions"] as? [[String: Any]] ?? [] where (a["foreground"] as? Bool) == true {
+        if let cid = c["id"] as? String, let aid = a["id"] as? String { foreground.insert("\(cid):\(aid)") }
+      }
+    }
+    foregroundActions = foreground
     var out = Set<UNNotificationCategory>()
     for c in list {
       guard let id = c["id"] as? String else { continue }
@@ -159,14 +216,123 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
   }
 
   func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-    var tap: [String: Any] = ["notification": Push.describe(r.notification), "action": r.actionIdentifier == UNNotificationDefaultActionIdentifier ? "default" : r.actionIdentifier]
-    if let t = r as? UNTextInputNotificationResponse { tap["text"] = t.userText }
-    pending.append(tap)
-    if pending.count > 8 { pending.removeFirst() }
-    var ev = tap
+    let n = Push.describe(r.notification)
+    let category = n["category"] as? String ?? ""
+    if r.actionIdentifier == UNNotificationDismissActionIdentifier { return done() }
+    if category == Push.retryCategory {
+      PhoneRequests.event("push", ["kind": "retry"])
+      return hold("*", done, entry: nil)
+    }
+    let action = r.actionIdentifier == UNNotificationDefaultActionIdentifier ? "default" : r.actionIdentifier
+    let tap = action == "default" || foregroundActions.contains("\(category):\(action)")
+    let entry = record(n, action: action, tap: tap, text: (r as? UNTextInputNotificationResponse)?.userText)
+    var ev = entry
     ev["kind"] = "response"
     PhoneRequests.event("push", ev)
-    done()
+    hold(entry["key"] as? String ?? "", done, entry: tap ? nil : entry)
+  }
+
+  // MARK: the journal (main thread)
+
+  private func journal() -> [[String: Any]] {
+    let raw = defaults.array(forKey: Push.journalKey) as? [[String: Any]] ?? []
+    let now = Date().timeIntervalSince1970 * 1000
+    let kept = raw.filter { e in
+      let ttl = (e["tap"] as? Bool) == true ? Push.tapTTL : Push.actionTTL
+      return now - ((e["at"] as? Double) ?? 0) < ttl * 1000
+    }
+    if kept.count != raw.count { save(kept) }
+    return kept
+  }
+
+  private func save(_ list: [[String: Any]]) {
+    defaults.set(Array(list.suffix(Push.journalMax)), forKey: Push.journalKey)
+  }
+
+  /// Writes a response down before anything acts on it; the same response twice is one entry.
+  private func record(_ n: [String: Any], action: String, tap: Bool, text: String?) -> [String: Any] {
+    let key = "\(n["id"] as? String ?? ""):\(action)"
+    var list = journal()
+    if let existing = list.first(where: { ($0["key"] as? String) == key }) { return existing }
+    var entry: [String: Any] = [
+      "key": key,
+      "action": action,
+      "tap": tap,
+      "notification": Push.plist(n),
+      "at": Date().timeIntervalSince1970 * 1000,
+    ]
+    if let owner = defaults.string(forKey: Push.ownerKey) { entry["owner"] = owner }
+    if let text { entry["text"] = text }
+    list.append(entry)
+    save(list)
+    defaults.synchronize()
+    return entry
+  }
+
+  /// UserDefaults holds only property-list values: the notification's data without JSON nulls.
+  private static func plist(_ v: Any) -> Any {
+    if let d = v as? [String: Any] { return d.compactMapValues { $0 is NSNull ? nil : plist($0) } }
+    if let a = v as? [Any] { return a.filter { !($0 is NSNull) }.map { plist($0) } }
+    return v
+  }
+
+  private func pendingActions() -> Int { journal().filter { ($0["tap"] as? Bool) != true }.count }
+
+  private func ack(_ key: String) {
+    save(journal().filter { ($0["key"] as? String) != key })
+    unnotify(Push.retryId(key))
+    for done in holds.removeValue(forKey: key) ?? [] { done() }
+    if pendingActions() == 0 { for done in holds.removeValue(forKey: "*") ?? [] { done() } }
+  }
+
+  static func retryId(_ key: String) -> String { "push-retry:\(key)" }
+
+  /// Keeps iOS's completion handler until TS acknowledges `key`, or `holdSeconds` pass; an action
+  /// still unfinished then gets a notice with Try again in its place.
+  private func hold(_ key: String, _ done: @escaping () -> Void, entry: [String: Any]?) {
+    DispatchQueue.main.async {
+      let settled = key == "*" ? self.pendingActions() == 0 : !self.journal().contains { ($0["key"] as? String) == key }
+      if settled { return done() }
+      var called = false
+      let once = { if !called { called = true; done() } }
+      self.holds[key, default: []].append(once)
+      DispatchQueue.main.asyncAfter(deadline: .now() + Push.holdSeconds) {
+        guard !called else { return }
+        if let entry, self.journal().contains(where: { ($0["key"] as? String) == key }) { self.noticeUnfinished(entry) }
+        once()
+      }
+    }
+  }
+
+  /// In the app's language (TS sends the words with the categories); TS replaces or removes it once it knows more.
+  private func noticeUnfinished(_ entry: [String: Any]) {
+    let words = defaults.dictionary(forKey: Push.wordsKey) ?? [:]
+    let n = entry["notification"] as? [String: Any] ?? [:]
+    let key = entry["key"] as? String ?? ""
+    let title: String
+    switch entry["action"] as? String {
+    case "reminder.done": title = words["failedDone"] as? String ?? "Couldn't mark it done"
+    case "reminder.snooze": title = words["failedSnooze"] as? String ?? "Couldn't snooze it"
+    default: title = words["failed"] as? String ?? "Couldn't finish that"
+    }
+    let body = (n["body"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (n["title"] as? String ?? "")
+    notify(["id": Push.retryId(key), "title": title, "body": body, "category": Push.retryCategory, "data": ["kind": Push.retryCategory, "key": key]])
+  }
+
+  private func notify(_ n: [String: Any]) {
+    guard let id = n["id"] as? String, !id.isEmpty else { return }
+    let content = UNMutableNotificationContent()
+    content.title = n["title"] as? String ?? ""
+    content.body = n["body"] as? String ?? ""
+    content.categoryIdentifier = n["category"] as? String ?? ""
+    if let data = n["data"] as? [String: Any] { content.userInfo = ["data": Push.plist(data)] }
+    content.sound = .default
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+  }
+
+  private func unnotify(_ id: String) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+    UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
   }
 
   /// The notification as TS reads it: Expo puts a message's `data` under the payload's `body` key.

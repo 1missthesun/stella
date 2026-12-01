@@ -85,8 +85,7 @@ try {
   (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("js.first.render");
   console.info(`[phone] first render ${(__native.now() - t0).toFixed(1)} ms after app start`);
   // Dev launches can pass STELLA_PUSH=0 to leave notifications alone (no permission prompt).
-  // Notifications are iOS's (APNs, ios/StellaRune/Push.swift); Android's app has none yet.
-  if (env.platform === "ios" && env.env.STELLA_PHONE_UI !== "probe" && env.env.STELLA_PUSH !== "0") startPush();
+  if (env.env.STELLA_PHONE_UI !== "probe" && env.env.STELLA_PUSH !== "0") startPush();
 } catch (e) {
   console.error("[phone] boot failed", e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e));
   // What failed, on screen, rather than nothing; and the run's log to the user's Drive.

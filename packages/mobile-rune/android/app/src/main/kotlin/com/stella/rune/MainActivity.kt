@@ -44,13 +44,16 @@ object App : Engine.Callbacks {
   /** The view whose surface the host draws into now, if any. */
   var surfaceView: RuneView? = null
   private var booted = false
-  private lateinit var appContext: Context
+  lateinit var appContext: Context
+    private set
   private lateinit var bundle: File
   /** What the bundle was started with, for a reload; and how many reloads this process has had. */
   private var bootEnv: Map<String, Any?> = emptyMap()
   private var reloads = 0
   /** Whether the app is on screen, as TS last heard (`app.visible`). */
   private var visible = true
+  /** An activity is showing the app (a process started for a notification has none). */
+  val onScreen get() = visible && activity != null
   var dark = false
   /** The app's own theme (`webview.colorScheme`), which needn't follow the system's; null until it says. */
   var themeDark: Boolean? = null
@@ -84,13 +87,15 @@ object App : Engine.Callbacks {
   }
 
   /**
-   * Once per process, from the first activity's `onCreate`: the log, the bundled files, the engine
-   * and the JS. False when they are already running (a recreated or relaunched activity).
+   * Once per process: the log, the bundled files, the engine and the JS. From the first activity's
+   * `onCreate`, or with no activity (`intent` null) when a notification's action button needs the
+   * JS while the app is closed; an activity opened later shows that same engine and JS. False when
+   * they are already running (a recreated or relaunched activity).
    */
-  fun boot(a: MainActivity): Boolean {
+  fun boot(ctx: Context, intent: Intent?): Boolean {
     if (booted) return false
     booted = true
-    appContext = a.applicationContext
+    appContext = ctx.applicationContext
     AppLog.open(appContext)
     SecureValues.init(appContext)
     Pickers.init(appContext)
@@ -99,11 +104,11 @@ object App : Engine.Callbacks {
     val res = Resources.extract(appContext)
     AppFonts.register(File(res, "fonts"))
     Engine.nativeInit(this, appContext)
-    val dm = a.resources.displayMetrics
+    val dm = appContext.resources.displayMetrics
     val stellaEnv = HashMap<String, Any?>()
     // Settings from the launching intent (adb's `-e STELLA_…`): development builds only, since any
     // app or web link can start this exported activity with extras.
-    if (BuildConfig.STELLA_DEV) a.intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
+    if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
     traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
     val docs = File(appContext.filesDir, "Documents").also { it.mkdirs() }
     bootEnv = hashMapOf(
@@ -129,6 +134,11 @@ object App : Engine.Callbacks {
     runtime.onAppCommand = { command(it) }
     js = runtime
     runtime.start(bundle, bootEnv)
+    if (intent == null) {
+      // Started without a window: the JS runs as a hidden page until an activity shows it.
+      visible = false
+      runtime.deliver(JSONObject().put("t", "app.visible").put("visible", false).toString())
+    }
     return true
   }
 
@@ -224,7 +234,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    if (Push.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {
@@ -327,12 +337,13 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     App.activity = this
     Pickers.register(this)
+    Push.registerActivity(this)
     window.setDecorFitsSystemWindows(false)
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT
     App.dark = isDark(resources.configuration)
     // The engine and the JS start with the process; a recreated activity finds them running.
-    val firstBoot = App.boot(this)
+    val firstBoot = App.boot(this, intent)
 
     root = FrameLayout(this)
     root.isFocusableInTouchMode = true
@@ -368,7 +379,7 @@ class MainActivity : ComponentActivity() {
 
     // Opened by a link (a computer's pairing QR code): TS hears it once the bundle has run. A
     // recreated activity carries the intent its first one already delivered.
-    if (savedInstanceState == null) {
+    if (savedInstanceState == null && !Push.opened(this, intent)) {
       intent?.data?.let { u -> if (!(BuildConfig.STELLA_DEV && u.host == "debug")) App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString()) }
     }
     // Back goes to TS, which closes what is on top (a menu or dialog, a drawer, a full-screen view),
@@ -410,6 +421,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (Push.opened(this, intent)) return
     val u = intent.data ?: return
     if (BuildConfig.STELLA_DEV && DebugDriver.handle(u)) return
     App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString())

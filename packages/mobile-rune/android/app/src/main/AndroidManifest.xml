@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.VIBRATE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
 
   <application
@@ -44,6 +46,24 @@
         <data android:host="pair" />
       </intent-filter>
     </activity>
+    <!-- Notification taps open the app through this alias: it isn't exported, so only the app's own
+         notifications (PendingIntents) can deliver a push response; MainActivity checks for it. -->
+    <activity-alias
+      android:name=".PushOpen"
+      android:targetActivity=".MainActivity"
+      android:exported="false" />
+    <service
+      android:name=".StellaMessagingService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <receiver
+      android:name=".PushActionReceiver"
+      android:exported="false" />
+    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_stella" />
+    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="default" />
     <!-- Files the share sheet hands to other apps (picks, downloads, the app's documents). -->
     <provider
       android:name="androidx.core.content.FileProvider"

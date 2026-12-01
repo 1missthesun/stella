@@ -1821,6 +1821,20 @@
       "useSavedInstead": "Use the saved one instead",
       "needsFromYou": "Nothing is saved for this yet, so Stella needs it from you."
     },
+    "push": {
+      "channel": {
+        "default": "Notifications",
+        "email": "Email",
+        "reminders": "Reminders",
+        "userAsk": "Questions from Stella",
+        "userAskBreakthrough": "Urgent questions from Stella"
+      },
+      "doneFailed": "Couldn't mark it done",
+      "failed": "Couldn't finish that",
+      "reminderGone": "That reminder is gone.",
+      "retry": "Try again",
+      "snoozeFailed": "Couldn't snooze it"
+    },
     "reportResponse": {
       "action": "Report response",
       "failed": "Couldn't send the report",

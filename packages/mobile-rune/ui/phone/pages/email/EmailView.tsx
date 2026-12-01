@@ -8,6 +8,7 @@ import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
 import { GUTTER } from "../../rn";
 import { EmailItem, type EmailItemHandlers, type PendingKind } from "./EmailItem";
+import { emailTarget, useEmailTarget } from "./email-target";
 import { EmailSettings } from "./EmailSettings";
 import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./kit";
 
@@ -93,6 +94,19 @@ export function EmailView({ state, bottom }: { state: EmailPageState; bottom: nu
     }
     lastItemAtRef.current = next;
   }, [state.page.items]);
+
+  // The item a notification opened: expanded and scrolled to once the list has it.
+  const target = useEmailTarget();
+  const targetItem = target ? state.page.items.find((item) => item.id === target.itemId) : undefined;
+  useEffect(() => {
+    if (!targetItem) return;
+    setExpanded((prev) => (prev[targetItem.id] ? prev : { ...prev, [targetItem.id]: true }));
+    const timer = setTimeout(() => {
+      document.getElementById(`phone-email-item-${targetItem.id}`)?.scrollIntoView({ block: "start" });
+      emailTarget.done(targetItem.id);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [targetItem]);
 
   const sendAction = sendToChat;
 

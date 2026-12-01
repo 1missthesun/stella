@@ -9,6 +9,7 @@ import { PASTE_AS_ATTACHMENT_MIN_CHARS, PASTE_AS_ATTACHMENT_MIN_LINES } from "@s
 import { findDelegatedModelMentions } from "@stella/contracts/model-mentions";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
 import { useDictationPaste } from "@/features/dictation/hooks/use-dictation-paste";
+import { nativeMicrophoneSupported } from "@/features/dictation/services/native-microphone";
 import { DictationCancelButton, DictationRecordingBar } from "./DictationRecordingBar";
 import { applyComposerModelMention, findComposerModelMentionTrigger, type ComposerModelMentionMenuHandle, type ComposerModelMentionOption, type ComposerModelMentionTrigger } from "@/app/chat/ComposerModelMentionMenu";
 import { ComposerModelMentionMenu } from "./ComposerModelMentionMenu";
@@ -357,14 +358,17 @@ function ComposerImpl({
         <>
           <row align="center" gap={2}>
             {dictation.isTranscribing ? <DictationCancelButton onClick={dictation.cancel} /> : null}
-            <MemoComposerMicButton
-              isTranscribing={dictation.isTranscribing}
-              disabled={dictation.isTranscribing}
-              onPress={dictation.toggle}
-              onHover={(inside) => inside && dictation.prewarm()}
-              onFocus={(isFocused) => isFocused && dictation.prewarm()}
-              title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
-            />
+            {/* Android's app has no microphone capture yet: no dictation there. */}
+            {nativeMicrophoneSupported() ? (
+              <MemoComposerMicButton
+                isTranscribing={dictation.isTranscribing}
+                disabled={dictation.isTranscribing}
+                onPress={dictation.toggle}
+                onHover={(inside) => inside && dictation.prewarm()}
+                onFocus={(isFocused) => isFocused && dictation.prewarm()}
+                title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
+              />
+            ) : null}
             {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={realtimeVoice.active} onPress={realtimeVoice.toggle} /> : null}
           </row>
           {/* packages/mobile's pill composer shows its send button only once there is something to send. */}

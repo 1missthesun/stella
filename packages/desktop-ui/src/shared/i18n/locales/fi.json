@@ -2828,7 +2828,6 @@
         "fromDevice": "Muutos, jonka teit laitteella {device}",
         "fromOtherComputer": "Muutos, jonka teit toisella tietokoneellasi",
         "fromOtherComputers": "Muutoksia toiselta tietokoneeltasi",
-        "get": "Hae",
         "history": "Historia",
         "justNow": "Juuri nyt",
         "newVersion": "Uusi Stella-versio",
@@ -2842,8 +2841,8 @@
         "waiting": "Odottaa",
         "upToDateTitle": "Kaikki on ajan tasalla",
         "upToDateBody": "Stellan uudet versiot näkyvät tässä.",
-        "notSharedConflict": "Täällä tehdyt muutokset eivät päädy muille tietokoneillesi: ne ovat ristiriidassa toisen tietokoneen muutoksen kanssa. Hae se muutos, niin ne jaetaan.",
-        "notSharedBuild": "Täällä tehdyt muutokset eivät päädy muille tietokoneillesi: yhdessä toisen tietokoneen muutoksen kanssa Stella ei kääntyisi. Hae se muutos, niin ne jaetaan.",
+        "notSharedConflict": "Täällä tehdyt muutokset eivät ole vielä päässeet muille tietokoneillesi: ne ovat ristiriidassa toisella tietokoneella tehdyn muutoksen kanssa. Ne lähtevät, kun Stella on yhdistänyt ne.",
+        "notSharedBuild": "Täällä tehdyt muutokset eivät ole vielä päässeet muille tietokoneillesi: yhdessä toisella tietokoneella tehdyn muutoksen kanssa Stellaa ei voisi koota. Ne lähtevät, kun Stella on yhdistänyt ne.",
         "developerCheckout": "Stella toimii täällä kehittäjän työkopiosta: päivitykset eivät muuta sitä, eikä mitään jaeta muille tietokoneillesi."
       },
       "updating": "Päivitetään…",
@@ -2851,24 +2850,14 @@
       "downloadingUpdate": "Päivitystä ladataan…",
       "afterRecording": "Tallenteesi jälkeen",
       "afterReply": "Kun Stella on vastannut",
-      "devices": {
-        "thisComputer": "Tämä tietokone",
-        "offline": "Saa sen, kun se on taas päällä",
-        "updateThisOnly": "Päivitä vain tämä tietokone",
-        "updateAll": "Päivitä kaikki tietokoneesi"
-      },
       "conflicts": {
         "title": "Tämä päivitys menee päällekkäin muutostesi kanssa",
         "unsure": "Tehtävä yhdistää ne, kun päivität",
         "allowance": "Yhdistäminen käyttää osan ilmaisesta kiintiöstäsi"
       },
-      "arrived": {
-        "fromJustNow": "Päivitetty laitteelta {device} juuri nyt",
-        "fromAgo": "Päivitetty laitteelta {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Automaattiset päivitykset",
-        "detail": "Stella asentaa uudet versiot itse. Stellan uudelleenkäynnistävät päivitykset odottavat, kunnes siirryt toiseen sovellukseen."
+        "detail": "Stella asentaa uudet versiot itse kaikille tietokoneillesi. Stellan uudelleenkäynnistävät odottavat, kunnes siirryt toiseen sovellukseen."
       }
     },
     "audioPlayer": {

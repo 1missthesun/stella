@@ -14,8 +14,11 @@ export type Wanted =
 
 export type Arrived = {
   sha: string;
-  version: string;
+  /** The published version that arrived, or none for a change from another of the account's computers. */
+  version?: string;
   from: string | null;
+  /** That change's subject. */
+  change?: string;
   at: number;
   revert?: string;
 };
@@ -25,6 +28,7 @@ export type UpdateIntent = {
   arrived: Arrived | null;
   handled: string[];
   autoTried: string[];
+  /** This computer's copy of the account's automatic-updates switch (its own while signed out). */
   autoUpdate: boolean;
 };
 

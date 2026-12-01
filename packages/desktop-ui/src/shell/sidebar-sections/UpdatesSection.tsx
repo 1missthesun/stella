@@ -12,7 +12,6 @@ import {
   addOffer,
   ago,
   describeChange,
-  deviceLabel,
   useAppSourceAction,
   useNow,
 } from "@/features/app-source/AppSourceCards";
@@ -59,11 +58,7 @@ const WaitingItem = ({
   const title =
     offer.kind === "version"
       ? t("shell.appSource.updates.newVersion")
-      : offer.kind === "other-computer"
-        ? offer.device
-          ? t("shell.appSource.updates.fromDevice", { device: deviceLabel(offer.device) })
-          : t("shell.appSource.updates.fromOtherComputer")
-        : t("shell.appSource.updates.readyChange");
+      : t("shell.appSource.updates.readyChange");
   const detail =
     offer.kind === "version"
       ? t("shell.appSource.updates.newVersionDetail")
@@ -105,9 +100,7 @@ const WaitingItem = ({
             >
               {offer.kind === "version"
                 ? t("shell.appSource.update")
-                : offer.kind === "other-computer"
-                  ? t("shell.appSource.updates.get")
-                  : t("shell.appSource.updates.add")}
+                : t("shell.appSource.updates.add")}
             </button>
           </>
         )}
@@ -225,7 +218,12 @@ export function UpdatesSection() {
                   pending={pending === offer.key}
                   blocked={blocked}
                   onAdd={() => void run(offer.key, () => addOffer(offer))}
-                  onSkip={() => void run(`skip:${offer.key}`, () => api.skip(offer.key))}
+                  onSkip={
+                    // Only a draft made here can wait: a version goes onto every computer on the account.
+                    offer.kind === "draft"
+                      ? () => void run(`skip:${offer.key}`, () => api.skip(offer.key))
+                      : undefined
+                  }
                 />
               ))}
             </ul>

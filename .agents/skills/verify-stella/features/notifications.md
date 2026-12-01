@@ -6,7 +6,7 @@ The bell in the top bar (`data-testid="notification-bell"`, `features/notificati
 
 Sources call `notify`/`withdrawNotification` or `useNotificationSource` (`features/notifications/notification-store.ts`; kinds `device-change`, `update`, `email`, `sign-in`, `plan`, `problem`, `info`):
 
-- Updates: a change from another computer (**Get** / **Skip**), a version that arrived (**Undo**), an update that needs a merge, drafts that weren't relayed (`features/app-source/AppSourceNotifications.tsx`).
+- Updates: a change from another computer that arrived by itself (**Undo**), a version that arrived (**Undo**), an update that needs a merge, drafts that weren't relayed (`features/app-source/AppSourceNotifications.tsx`).
 - Claude login heads-up 3 days before it ends (`features/claude/use-claude-login-heads-up.ts`).
 - Plan and model: near the allowance, model not on the plan, fallback model used (`use-tier-restricted-model-toast.ts`, `connect-plan/use-connect-plan-heads-up.ts`).
 - Problems: failed loads (activity, files, chat activity), failed images and attachments, memory files too big to sync ("Some memory isn't syncing", `features/cloud/MemorySyncNotifications.tsx`).
@@ -18,7 +18,7 @@ The composer keeps only what holds the typed message: a held send, a Claude sign
 ## Driving it
 
 - Open with `drive click --role button --name Notifications` (or the `Notifications, N new` name); the panel is the dialog `notification-panel` with **Clear all**, per-item actions, **Dismiss** and **Keep for later**. Empty reads "Nothing new".
-- To produce an item without waiting for a real event, use a real source: a second test copy on the same account making a desktop-ui change gives the other computer a **Get** item (see [updates](./updates.md)); `STELLA_VERIFY_ALLOWANCE=spent` gives the plan items.
+- To produce an item without waiting for a real event, use a real source: a second test copy on the same account making a desktop-ui change gives the other computer an arrived-change item (see [updates](./updates.md)); `STELLA_VERIFY_ALLOWANCE=spent` gives the plan items.
 - Seen, toasted and dismissed ids persist in ui-state `stella.notifications`; a relaunch must not toast an item again.
 
 ## Gotchas

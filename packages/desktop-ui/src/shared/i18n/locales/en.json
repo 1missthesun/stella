@@ -2828,7 +2828,6 @@
         "fromDevice": "A change you made on {device}",
         "fromOtherComputer": "A change you made on your other computer",
         "fromOtherComputers": "Changes from your other computer",
-        "get": "Get",
         "history": "History",
         "justNow": "Just now",
         "newVersion": "New version of Stella",
@@ -2842,8 +2841,8 @@
         "waiting": "Waiting",
         "upToDateTitle": "You're up to date",
         "upToDateBody": "New versions of Stella show up here.",
-        "notSharedConflict": "Changes made here aren't reaching your other computers: they clash with a change from another computer. Get that change to share them.",
-        "notSharedBuild": "Changes made here aren't reaching your other computers: together with a change from another computer, Stella wouldn't build. Get that change to share them.",
+        "notSharedConflict": "Changes made here haven't reached your other computers yet: they clash with a change made on another one. They go out once Stella has merged the two.",
+        "notSharedBuild": "Changes made here haven't reached your other computers yet: together with a change made on another one, Stella wouldn't build. They go out once Stella has merged the two.",
         "developerCheckout": "Stella runs from a developer checkout here: updates don't change it, and nothing is shared with your other computers."
       },
       "updating": "Updating…",
@@ -2851,24 +2850,14 @@
       "downloadingUpdate": "Downloading update…",
       "afterRecording": "After your recording",
       "afterReply": "After Stella's reply",
-      "devices": {
-        "thisComputer": "This computer",
-        "offline": "Gets it when it's back on",
-        "updateThisOnly": "Update this computer only",
-        "updateAll": "Update all your computers"
-      },
       "conflicts": {
         "title": "This update overlaps your changes",
         "unsure": "A task merges them when you update",
         "allowance": "Merging them uses some of your free allowance"
       },
-      "arrived": {
-        "fromJustNow": "Updated from {device} just now",
-        "fromAgo": "Updated from {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Automatic updates",
-        "detail": "Stella installs new versions by itself. Ones that restart Stella wait until you switch to another app."
+        "detail": "Stella installs new versions by itself on all your computers. Ones that restart Stella wait until you switch to another app."
       }
     },
     "audioPlayer": {

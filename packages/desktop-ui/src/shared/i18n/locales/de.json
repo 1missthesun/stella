@@ -2828,7 +2828,6 @@
         "fromDevice": "Eine Änderung, die du auf {device} gemacht hast",
         "fromOtherComputer": "Eine Änderung, die du auf deinem anderen Computer gemacht hast",
         "fromOtherComputers": "Änderungen von deinem anderen Computer",
-        "get": "Holen",
         "history": "Verlauf",
         "justNow": "Gerade eben",
         "newVersion": "Neue Version von Stella",
@@ -2842,8 +2841,8 @@
         "waiting": "Wartet",
         "upToDateTitle": "Alles ist aktuell",
         "upToDateBody": "Neue Versionen von Stella erscheinen hier.",
-        "notSharedConflict": "Hier vorgenommene Änderungen erreichen deine anderen Computer nicht: Sie kollidieren mit einer Änderung von einem anderen Computer. Hole dir diese Änderung, um sie zu teilen.",
-        "notSharedBuild": "Hier vorgenommene Änderungen erreichen deine anderen Computer nicht: Zusammen mit einer Änderung von einem anderen Computer ließe sich Stella nicht erstellen. Hole dir diese Änderung, um sie zu teilen.",
+        "notSharedConflict": "Hier vorgenommene Änderungen haben deine anderen Computer noch nicht erreicht: Sie kollidieren mit einer Änderung von einem anderen Computer. Sie werden verteilt, sobald Stella beides zusammengeführt hat.",
+        "notSharedBuild": "Hier vorgenommene Änderungen haben deine anderen Computer noch nicht erreicht: Zusammen mit einer Änderung von einem anderen Computer ließe sich Stella nicht bauen. Sie werden verteilt, sobald Stella beides zusammengeführt hat.",
         "developerCheckout": "Stella läuft hier aus einer Entwickler-Arbeitskopie: Updates ändern sie nicht, und nichts wird mit deinen anderen Computern geteilt."
       },
       "updating": "Wird aktualisiert…",
@@ -2851,24 +2850,14 @@
       "downloadingUpdate": "Update wird geladen…",
       "afterRecording": "Nach deiner Aufnahme",
       "afterReply": "Wenn Stella fertig geantwortet hat",
-      "devices": {
-        "thisComputer": "Dieser Computer",
-        "offline": "Bekommt es, sobald er wieder an ist",
-        "updateThisOnly": "Nur diesen Computer aktualisieren",
-        "updateAll": "Alle deine Computer aktualisieren"
-      },
       "conflicts": {
         "title": "Dieses Update überschneidet sich mit deinen Änderungen",
         "unsure": "Beim Aktualisieren führt eine Aufgabe sie zusammen",
         "allowance": "Das Zusammenführen verbraucht etwas von deinem Gratis-Kontingent"
       },
-      "arrived": {
-        "fromJustNow": "Gerade eben von {device} aktualisiert",
-        "fromAgo": "{ago} von {device} aktualisiert"
-      },
       "autoUpdate": {
         "label": "Automatische Updates",
-        "detail": "Stella installiert neue Versionen selbst. Updates, die Stella neu starten, warten, bis du zu einer anderen App wechselst."
+        "detail": "Stella installiert neue Versionen auf all deinen Computern selbst. Updates, die Stella neu starten, warten, bis du zu einer anderen App wechselst."
       }
     },
     "audioPlayer": {

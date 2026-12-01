@@ -156,13 +156,7 @@ export const AgentUpdateCard = memo(function AgentUpdateCard({
     return (
       <UpdateCard
         tone="update"
-        title={
-          offer.kind === "version"
-            ? t("shell.appSource.updates.newVersion")
-            : offer.device
-              ? t("shell.appSource.updates.fromDevice", { device: deviceLabel(offer.device) })
-              : t("shell.appSource.updates.fromOtherComputer")
-        }
+        title={t("shell.appSource.updates.newVersion")}
         detail={t("shell.appSource.updating")}
         busy={pending || offer.adding}
         disabled={blocked && !offer.adding}
@@ -227,14 +221,12 @@ export const AgentUpdateCard = memo(function AgentUpdateCard({
 export const deviceLabel = (device: string) =>
   device.replace(/\.(local|localdomain|lan|home)$/i, "").replace(/[-_]+/g, " ").trim();
 
-export const addOffer = (offer: AppSourceWaiting, targets: string[] | null = null) => {
+/** Adds what's waiting. A version goes onto every computer on the account; there is no per-computer choice. */
+export const addOffer = (offer: AppSourceWaiting) => {
   const api = appSourceApi();
   if (!api) return Promise.resolve<AppSourceActionResult>({ ok: false, error: "" });
   if (offer.kind === "version") {
-    return offer.draft ? api.apply(offer.draft) : api.applyUpstream(targets);
-  }
-  if (offer.kind === "other-computer") {
-    return offer.draft ? api.apply(offer.draft) : api.applyRemote();
+    return offer.draft ? api.apply(offer.draft) : api.applyUpstream();
   }
   return api.apply(offer.name);
 };

@@ -112,33 +112,8 @@
   box-shadow: var(--focus-ring);
 }
 
-.shell-topbar-update-targets {
-  min-width: 220px;
-}
-
-.shell-topbar-update-targets__name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.shell-topbar-update-targets__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shell-topbar-update-targets__hint {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--weight-regular, 400);
-  color: var(--text-weak, var(--muted-foreground));
-}
-
-.shell-topbar-update-targets__go {
-  justify-content: center;
-  font-weight: var(--weight-semibold);
-  color: var(--text-strong, var(--foreground));
+.shell-topbar-update-options {
+  min-width: 200px;
 }
 
 .shell-topbar-update-pill[data-state="preparing"],

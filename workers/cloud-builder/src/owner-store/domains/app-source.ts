@@ -7,7 +7,7 @@ import {
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
 import { log } from "../../build-session/shared/keys.js";
-import { array, empty, nullable, object, optional, string } from "../args.js";
+import { array, boolean, empty, nullable, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
@@ -73,6 +73,20 @@ export const APP_SOURCE_UPDATE_MIGRATION = {
        apply_device TEXT,
        apply_targets TEXT,
        apply_at INTEGER,
+       updated_at INTEGER NOT NULL
+     )`,
+  ],
+};
+
+// One account is one Stella on every computer: an Update applies to all of them (no per-computer targets), and
+// whether new versions go in by themselves is the account's choice, not each computer's.
+export const APP_SOURCE_ACCOUNT_WIDE_MIGRATION = {
+  id: "app-source.5-account-wide",
+  statements: [
+    "ALTER TABLE app_source_update DROP COLUMN apply_targets",
+    `CREATE TABLE app_source_settings (
+       id INTEGER PRIMARY KEY CHECK (id = 1),
+       auto_update INTEGER NOT NULL,
        updated_at INTEGER NOT NULL
      )`,
   ],
@@ -293,7 +307,6 @@ type UpdateRow = {
   unresolved: string | null;
   apply_device_id: string | null;
   apply_device: string | null;
-  apply_targets: string | null;
   apply_at: number | null;
   updated_at: number;
 };
@@ -336,7 +349,6 @@ const updateOf = (row: UpdateRow | null): AppSourceUpdate | null =>
             ? {
                 deviceId: row.apply_device_id,
                 device: row.apply_device ?? "",
-                targets: parseList(row.apply_targets),
                 at: row.apply_at,
               }
             : null,
@@ -355,7 +367,7 @@ const updateRowFor = (ctx: OwnerContext, version: string): UpdateRow => {
      ON CONFLICT (id) DO UPDATE SET version = excluded.version,
        preparer_device_id = NULL, preparer_device = NULL, preparer_base = NULL, preparer_at = NULL,
        result_sha = NULL, result_base = NULL, result_device_id = NULL, result_device = NULL,
-       unresolved = NULL, apply_device_id = NULL, apply_device = NULL, apply_targets = NULL,
+       unresolved = NULL, apply_device_id = NULL, apply_device = NULL,
        apply_at = NULL, updated_at = excluded.updated_at`,
     version,
     ctx.now,
@@ -432,15 +444,30 @@ const applyUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.applyUpd
   limitUpdates(ctx, "appSource.applyUpdate");
   updateRowFor(ctx, args.version);
   ctx.db.run(
-    `UPDATE app_source_update SET apply_device_id = ?, apply_device = ?, apply_targets = ?,
+    `UPDATE app_source_update SET apply_device_id = ?, apply_device = ?,
        apply_at = ?, updated_at = ? WHERE id = 1`,
     args.deviceId,
     args.device,
-    args.targets === null ? null : JSON.stringify(args.targets),
     ctx.now,
     ctx.now,
   );
   return updateResult(ctx);
+};
+
+const readAutoUpdate = (db: OwnerDbReader): boolean | null => {
+  const row = db.one<{ auto_update: number }>("SELECT auto_update FROM app_source_settings WHERE id = 1");
+  return row ? row.auto_update !== 0 : null;
+};
+
+const setAutoUpdate = (ctx: OwnerContext, args: AppSourceCalls["appSource.setAutoUpdate"]["args"]) => {
+  limitUpdates(ctx, "appSource.setAutoUpdate");
+  ctx.db.run(
+    `INSERT INTO app_source_settings (id, auto_update, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, updated_at = excluded.updated_at`,
+    args.on ? 1 : 0,
+    ctx.now,
+  );
+  return { autoUpdate: args.on };
 };
 
 const COMMIT_SHA = { pattern: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/ };
@@ -448,6 +475,11 @@ const deviceArgs = {
   deviceId: string({ min: 1, max: 256 }),
   device: string({ max: 256 }),
 };
+const applyUpdateArgs = object({
+  version: string(COMMIT_SHA),
+  ...deviceArgs,
+  targets: optional(nullable(array(string({ min: 1, max: 256 }), { max: 64 }))),
+});
 
 export const appSourceDomain = {
   name: "app-source",
@@ -456,6 +488,7 @@ export const appSourceDomain = {
     APP_SOURCE_WEB_RENDERER_MIGRATION,
     APP_SOURCE_FORK_PUSH_MIGRATION,
     APP_SOURCE_UPDATE_MIGRATION,
+    APP_SOURCE_ACCOUNT_WIDE_MIGRATION,
   ],
   internal: {
     "appSource.webRendererFork": (ctx: OwnerContext) => ({ forkName: forkNameOf(ctx.db) }),
@@ -467,6 +500,7 @@ export const appSourceDomain = {
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
     ctx.db.run("DELETE FROM app_source_update");
+    ctx.db.run("DELETE FROM app_source_settings");
     const bucket = ctx.env.APP_BUILDS;
     const listing = await bucket.list({ prefix: webRendererPrefix(fork), limit: 1000 });
     if (listing.objects.length > 0) await bucket.delete(listing.objects.map((entry) => entry.key));
@@ -518,12 +552,17 @@ export const appSourceDomain = {
     },
     "appSource.applyUpdate": {
       scope: "owner",
-      parse: object({
-        version: string(COMMIT_SHA),
-        ...deviceArgs,
-        targets: nullable(array(string({ min: 1, max: 256 }), { max: 64 })),
-      }),
+      // Desktops from before one-account-one-Stella still send the computers they chose: every computer takes it.
+      parse: (args: unknown): AppSourceCalls["appSource.applyUpdate"]["args"] => {
+        const { targets: _anyComputers, ...rest } = applyUpdateArgs(args);
+        return rest;
+      },
       handler: (ctx: OwnerContext, args: AppSourceCalls["appSource.applyUpdate"]["args"]) => applyUpdate(ctx, args),
+    },
+    "appSource.setAutoUpdate": {
+      scope: "owner",
+      parse: object({ on: boolean() }),
+      handler: (ctx: OwnerContext, args: AppSourceCalls["appSource.setAutoUpdate"]["args"]) => setAutoUpdate(ctx, args),
     },
   },
   views: {
@@ -533,7 +572,7 @@ export const appSourceDomain = {
     },
     "appSource.update": {
       parse: empty(),
-      read: (ctx) => ({ update: updateOf(readUpdateRow(ctx.db)) }),
+      read: (ctx) => ({ update: updateOf(readUpdateRow(ctx.db)), autoUpdate: readAutoUpdate(ctx.db) }),
     },
   },
 } satisfies OwnerDomain;

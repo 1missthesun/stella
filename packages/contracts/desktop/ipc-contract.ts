@@ -149,7 +149,6 @@ import {
   IPC_APP_RELOAD,
   IPC_APP_SET_READY,
   IPC_APP_SOURCE_APPLY,
-  IPC_APP_SOURCE_APPLY_REMOTE,
   IPC_APP_SOURCE_APPLY_UPSTREAM,
   IPC_APP_SOURCE_GET_STATE,
   IPC_APP_SOURCE_SKIP,
@@ -990,8 +989,7 @@ export type IpcInvokeContract = {
   [IPC_APP_SOURCE_GET_STATE]: Invoke<[], AppSourceState | null>;
   [IPC_APP_SOURCE_APPLY]: Invoke<[name: string], AppSourceActionResult>;
   [IPC_APP_SOURCE_UNDO]: Invoke<[sha: string], AppSourceActionResult>;
-  [IPC_APP_SOURCE_APPLY_REMOTE]: Invoke<[], AppSourceActionResult>;
-  [IPC_APP_SOURCE_APPLY_UPSTREAM]: Invoke<[targets?: string[] | null], AppSourceActionResult>;
+  [IPC_APP_SOURCE_APPLY_UPSTREAM]: Invoke<[], AppSourceActionResult>;
   [IPC_APP_SOURCE_SKIP]: Invoke<[key: string], AppSourceActionResult>;
   [IPC_APP_SOURCE_SET_AUTO_UPDATE]: Invoke<[on: boolean], AppSourceActionResult>;
 

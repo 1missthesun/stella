@@ -2828,7 +2828,6 @@
         "fromDevice": "Een wijziging die je op {device} hebt gemaakt",
         "fromOtherComputer": "Een wijziging die je op je andere computer hebt gemaakt",
         "fromOtherComputers": "Wijzigingen van je andere computer",
-        "get": "Ophalen",
         "history": "Geschiedenis",
         "justNow": "Zojuist",
         "newVersion": "Nieuwe versie van Stella",
@@ -2842,8 +2841,8 @@
         "waiting": "Wachtend",
         "upToDateTitle": "Je bent helemaal bij",
         "upToDateBody": "Nieuwe versies van Stella verschijnen hier.",
-        "notSharedConflict": "Wijzigingen die hier zijn gemaakt bereiken je andere computers niet: ze botsen met een wijziging van een andere computer. Haal die wijziging op om ze te delen.",
-        "notSharedBuild": "Wijzigingen die hier zijn gemaakt bereiken je andere computers niet: samen met een wijziging van een andere computer zou Stella niet bouwen. Haal die wijziging op om ze te delen.",
+        "notSharedConflict": "Wijzigingen die hier zijn gemaakt, hebben je andere computers nog niet bereikt: ze botsen met een wijziging van een andere computer. Ze gaan mee zodra Stella de twee heeft samengevoegd.",
+        "notSharedBuild": "Wijzigingen die hier zijn gemaakt, hebben je andere computers nog niet bereikt: samen met een wijziging van een andere computer zou Stella niet bouwen. Ze gaan mee zodra Stella de twee heeft samengevoegd.",
         "developerCheckout": "Stella draait hier vanuit een ontwikkelaarskopie: updates wijzigen die niet en er wordt niets gedeeld met je andere computers."
       },
       "updating": "Bijwerken…",
@@ -2851,24 +2850,14 @@
       "downloadingUpdate": "Update wordt gedownload…",
       "afterRecording": "Na je opname",
       "afterReply": "Zodra Stella klaar is met antwoorden",
-      "devices": {
-        "thisComputer": "Deze computer",
-        "offline": "Krijgt het zodra hij weer aan staat",
-        "updateThisOnly": "Alleen deze computer bijwerken",
-        "updateAll": "Al je computers bijwerken"
-      },
       "conflicts": {
         "title": "Deze update overlapt met je wijzigingen",
         "unsure": "Een taak voegt ze samen als je bijwerkt",
         "allowance": "Samenvoegen gebruikt een deel van je gratis tegoed"
       },
-      "arrived": {
-        "fromJustNow": "Zojuist bijgewerkt vanaf {device}",
-        "fromAgo": "{ago} bijgewerkt vanaf {device}"
-      },
       "autoUpdate": {
         "label": "Automatische updates",
-        "detail": "Stella installeert nieuwe versies zelf. Updates die Stella herstarten, wachten tot je naar een andere app overschakelt."
+        "detail": "Stella installeert nieuwe versies zelf op al je computers. Versies die Stella herstarten, wachten tot je naar een andere app overschakelt."
       }
     },
     "audioPlayer": {

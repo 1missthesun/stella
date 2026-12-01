@@ -2817,7 +2817,6 @@
         "fromDevice": "你在 {device} 上做的更改",
         "fromOtherComputer": "你在另一台电脑上做的更改",
         "fromOtherComputers": "来自你另一台电脑的更改",
-        "get": "获取",
         "history": "历史",
         "justNow": "刚刚",
         "newVersion": "Stella 新版本",
@@ -2831,8 +2830,8 @@
         "waiting": "待添加",
         "upToDateTitle": "已是最新版本",
         "upToDateBody": "Stella 的新版本会显示在这里。",
-        "notSharedConflict": "此处所做的更改没有同步到你的其他电脑：它们与另一台电脑上的更改冲突。获取那项更改即可共享。",
-        "notSharedBuild": "此处所做的更改没有同步到你的其他电脑：与另一台电脑上的更改合在一起时，Stella 无法构建。获取那项更改即可共享。",
+        "notSharedConflict": "在这里做的更改还没有同步到你的其他电脑：它们与另一台电脑上的更改冲突。Stella 合并两者后就会发出。",
+        "notSharedBuild": "在这里做的更改还没有同步到你的其他电脑：与另一台电脑上的更改合在一起时，Stella 无法构建。Stella 合并两者后就会发出。",
         "developerCheckout": "此处的 Stella 从开发者检出副本运行：更新不会更改它，也不会与你的其他电脑共享任何内容。"
       },
       "updating": "正在更新…",
@@ -2840,24 +2839,14 @@
       "downloadingUpdate": "正在下载更新…",
       "afterRecording": "录制结束后",
       "afterReply": "等 Stella 回复完",
-      "devices": {
-        "thisComputer": "这台电脑",
-        "offline": "重新开机后就会更新",
-        "updateThisOnly": "只更新这台电脑",
-        "updateAll": "更新你所有的电脑"
-      },
       "conflicts": {
         "title": "此更新与你的改动有重叠",
         "unsure": "更新时会由一个任务合并它们",
         "allowance": "合并会用掉一部分免费额度"
       },
-      "arrived": {
-        "fromJustNow": "刚刚从 {device} 更新",
-        "fromAgo": "{ago}从 {device} 更新"
-      },
       "autoUpdate": {
         "label": "自动更新",
-        "detail": "Stella 会自行安装新版本。需要重启 Stella 的更新会等你切换到其他应用后再安装。"
+        "detail": "Stella 会在你所有的电脑上自行安装新版本。需要重启 Stella 的版本会等到你切换到其他应用时再安装。"
       }
     },
     "audioPlayer": {

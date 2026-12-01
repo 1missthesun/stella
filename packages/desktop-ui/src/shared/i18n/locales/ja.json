@@ -2817,7 +2817,6 @@
         "fromDevice": "{device} で行った変更",
         "fromOtherComputer": "別のコンピュータで行った変更",
         "fromOtherComputers": "別のコンピュータからの変更",
-        "get": "取得",
         "history": "履歴",
         "justNow": "たった今",
         "newVersion": "Stella の新しいバージョン",
@@ -2831,8 +2830,8 @@
         "waiting": "待機中",
         "upToDateTitle": "最新の状態です",
         "upToDateBody": "Stellaの新しいバージョンがここに表示されます。",
-        "notSharedConflict": "ここでの変更が他のコンピュータに届いていません：別のコンピュータの変更と競合しています。その変更を取得すると共有されます。",
-        "notSharedBuild": "ここでの変更が他のコンピュータに届いていません：別のコンピュータの変更と合わせるとStellaがビルドできません。その変更を取得すると共有されます。",
+        "notSharedConflict": "ここで行った変更は、まだほかのコンピュータに届いていません。別のコンピュータで行った変更と競合しています。Stella が両方をマージすると送られます。",
+        "notSharedBuild": "ここで行った変更は、まだほかのコンピュータに届いていません。別のコンピュータで行った変更と合わせると Stella がビルドできません。Stella が両方をマージすると送られます。",
         "developerCheckout": "ここでは Stella が開発者のチェックアウトから実行されています。アップデートで変更されることはなく、他のコンピューターとも何も共有されません。"
       },
       "updating": "アップデート中…",
@@ -2840,24 +2839,14 @@
       "downloadingUpdate": "アップデートをダウンロード中…",
       "afterRecording": "録画の終了後",
       "afterReply": "Stellaの返信が終わったら",
-      "devices": {
-        "thisComputer": "このコンピュータ",
-        "offline": "次に起動したときに適用されます",
-        "updateThisOnly": "このコンピュータだけ更新",
-        "updateAll": "すべてのコンピュータを更新"
-      },
       "conflicts": {
         "title": "このアップデートはあなたの変更と重なっています",
         "unsure": "更新するとタスクが統合します",
         "allowance": "統合には無料枠の一部を使います"
       },
-      "arrived": {
-        "fromJustNow": "たった今 {device} から更新",
-        "fromAgo": "{ago}に {device} から更新"
-      },
       "autoUpdate": {
         "label": "自動アップデート",
-        "detail": "Stella は新しいバージョンを自動でインストールします。Stella の再起動が必要なものは、ほかのアプリに切り替えるまで待ちます。"
+        "detail": "Stella はすべてのコンピュータで新しいバージョンを自動でインストールします。Stella の再起動が必要なものは、ほかのアプリに切り替えるまで待機します。"
       }
     },
     "audioPlayer": {

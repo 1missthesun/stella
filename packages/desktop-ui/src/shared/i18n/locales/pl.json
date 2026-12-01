@@ -2850,7 +2850,6 @@
         "fromDevice": "Zmiana wprowadzona na {device}",
         "fromOtherComputer": "Zmiana wprowadzona na Twoim drugim komputerze",
         "fromOtherComputers": "Zmiany z Twojego drugiego komputera",
-        "get": "Pobierz",
         "history": "Historia",
         "justNow": "Przed chwilą",
         "newVersion": "Nowa wersja Stelli",
@@ -2864,8 +2863,8 @@
         "waiting": "Oczekuje",
         "upToDateTitle": "Masz najnowszą wersję",
         "upToDateBody": "Nowe wersje Stelli pojawią się tutaj.",
-        "notSharedConflict": "Zmiany wprowadzone tutaj nie docierają do Twoich innych komputerów: kolidują ze zmianą z innego komputera. Pobierz tę zmianę, aby je udostępnić.",
-        "notSharedBuild": "Zmiany wprowadzone tutaj nie docierają do Twoich innych komputerów: razem ze zmianą z innego komputera Stella by się nie zbudowała. Pobierz tę zmianę, aby je udostępnić.",
+        "notSharedConflict": "Zmiany wprowadzone tutaj jeszcze nie dotarły do Twoich innych komputerów: kolidują ze zmianą wprowadzoną na innym. Zostaną wysłane, gdy Stella scali obie.",
+        "notSharedBuild": "Zmiany wprowadzone tutaj jeszcze nie dotarły do Twoich innych komputerów: razem ze zmianą z innego komputera Stella by się nie zbudowała. Zostaną wysłane, gdy Stella scali obie.",
         "developerCheckout": "Stella działa tu z kopii deweloperskiej: aktualizacje jej nie zmieniają i nic nie jest udostępniane Twoim innym komputerom."
       },
       "updating": "Aktualizowanie…",
@@ -2873,24 +2872,14 @@
       "downloadingUpdate": "Pobieranie aktualizacji…",
       "afterRecording": "Po nagraniu",
       "afterReply": "Gdy Stella skończy odpowiadać",
-      "devices": {
-        "thisComputer": "Ten komputer",
-        "offline": "Otrzyma ją po ponownym włączeniu",
-        "updateThisOnly": "Zaktualizuj tylko ten komputer",
-        "updateAll": "Zaktualizuj wszystkie swoje komputery"
-      },
       "conflicts": {
         "title": "Ta aktualizacja pokrywa się z twoimi zmianami",
         "unsure": "Przy aktualizacji połączy je zadanie",
         "allowance": "Łączenie zużywa część twojego darmowego limitu"
       },
-      "arrived": {
-        "fromJustNow": "Zaktualizowano z {device} przed chwilą",
-        "fromAgo": "Zaktualizowano z {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Automatyczne aktualizacje",
-        "detail": "Stella sama instaluje nowe wersje. Te, które uruchamiają Stellę ponownie, czekają, aż przełączysz się do innej aplikacji."
+        "detail": "Stella sama instaluje nowe wersje na wszystkich Twoich komputerach. Te, które uruchamiają Stellę ponownie, czekają, aż przełączysz się na inną aplikację."
       }
     },
     "audioPlayer": {

@@ -2828,7 +2828,6 @@
         "fromDevice": "En ændring, du lavede på {device}",
         "fromOtherComputer": "En ændring, du lavede på din anden computer",
         "fromOtherComputers": "Ændringer fra din anden computer",
-        "get": "Hent",
         "history": "Historik",
         "justNow": "Lige nu",
         "newVersion": "Ny version af Stella",
@@ -2842,8 +2841,8 @@
         "waiting": "Venter",
         "upToDateTitle": "Du er opdateret",
         "upToDateBody": "Nye versioner af Stella vises her.",
-        "notSharedConflict": "Ændringer foretaget her når ikke frem til dine andre computere: de er i konflikt med en ændring fra en anden computer. Hent den ændring for at dele dem.",
-        "notSharedBuild": "Ændringer foretaget her når ikke frem til dine andre computere: sammen med en ændring fra en anden computer kan Stella ikke bygges. Hent den ændring for at dele dem.",
+        "notSharedConflict": "Ændringer foretaget her er endnu ikke nået frem til dine andre computere: De støder sammen med en ændring foretaget på en anden. De sendes ud, når Stella har flettet de to.",
+        "notSharedBuild": "Ændringer foretaget her er endnu ikke nået frem til dine andre computere: Sammen med en ændring fra en anden computer ville Stella ikke kunne bygges. De sendes ud, når Stella har flettet de to.",
         "developerCheckout": "Stella kører her fra en udviklerkopi: opdateringer ændrer den ikke, og intet deles med dine andre computere."
       },
       "updating": "Opdaterer…",
@@ -2851,24 +2850,14 @@
       "downloadingUpdate": "Henter opdatering…",
       "afterRecording": "Efter din optagelse",
       "afterReply": "Når Stella har svaret færdigt",
-      "devices": {
-        "thisComputer": "Denne computer",
-        "offline": "Får den, når den er tændt igen",
-        "updateThisOnly": "Opdater kun denne computer",
-        "updateAll": "Opdater alle dine computere"
-      },
       "conflicts": {
         "title": "Denne opdatering overlapper dine ændringer",
         "unsure": "En opgave fletter dem, når du opdaterer",
         "allowance": "Fletningen bruger lidt af din gratis kvote"
       },
-      "arrived": {
-        "fromJustNow": "Opdateret fra {device} lige nu",
-        "fromAgo": "Opdateret fra {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Automatiske opdateringer",
-        "detail": "Stella installerer selv nye versioner. Dem, der genstarter Stella, venter, til du skifter til en anden app."
+        "detail": "Stella installerer selv nye versioner på alle dine computere. Dem, der genstarter Stella, venter, til du skifter til en anden app."
       }
     },
     "audioPlayer": {

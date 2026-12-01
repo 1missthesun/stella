@@ -2839,7 +2839,6 @@
         "fromDevice": "Una modifica che hai fatto su {device}",
         "fromOtherComputer": "Una modifica che hai fatto sull’altro computer",
         "fromOtherComputers": "Modifiche dall’altro computer",
-        "get": "Ottieni",
         "history": "Cronologia",
         "justNow": "Proprio ora",
         "newVersion": "Nuova versione di Stella",
@@ -2853,8 +2852,8 @@
         "waiting": "In attesa",
         "upToDateTitle": "Tutto aggiornato",
         "upToDateBody": "Le nuove versioni di Stella compaiono qui.",
-        "notSharedConflict": "Le modifiche fatte qui non arrivano sugli altri tuoi computer: sono in conflitto con una modifica di un altro computer. Ottieni quella modifica per condividerle.",
-        "notSharedBuild": "Le modifiche fatte qui non arrivano sugli altri tuoi computer: insieme a una modifica di un altro computer, Stella non verrebbe compilata. Ottieni quella modifica per condividerle.",
+        "notSharedConflict": "Le modifiche fatte qui non hanno ancora raggiunto gli altri tuoi computer: sono in conflitto con una modifica fatta su un altro. Partiranno appena Stella avrà unito le due.",
+        "notSharedBuild": "Le modifiche fatte qui non hanno ancora raggiunto gli altri tuoi computer: insieme a una modifica fatta su un altro, Stella non si compilerebbe. Partiranno appena Stella avrà unito le due.",
         "developerCheckout": "Stella qui è avviata da una copia di sviluppo: gli aggiornamenti non la modificano e nulla viene condiviso con gli altri tuoi computer."
       },
       "updating": "Aggiornamento…",
@@ -2862,24 +2861,14 @@
       "downloadingUpdate": "Download dell'aggiornamento…",
       "afterRecording": "Dopo la registrazione",
       "afterReply": "Quando Stella ha finito di rispondere",
-      "devices": {
-        "thisComputer": "Questo computer",
-        "offline": "La riceverà quando sarà di nuovo acceso",
-        "updateThisOnly": "Aggiorna solo questo computer",
-        "updateAll": "Aggiorna tutti i tuoi computer"
-      },
       "conflicts": {
         "title": "Questo aggiornamento si sovrappone alle tue modifiche",
         "unsure": "Un'attività le unisce quando aggiorni",
         "allowance": "L'unione usa parte del tuo credito gratuito"
       },
-      "arrived": {
-        "fromJustNow": "Aggiornato da {device} proprio ora",
-        "fromAgo": "Aggiornato da {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Aggiornamenti automatici",
-        "detail": "Stella installa da sola le nuove versioni. Quelle che riavviano Stella aspettano che passi a un'altra app."
+        "detail": "Stella installa da sola le nuove versioni su tutti i tuoi computer. Quelle che riavviano Stella aspettano che tu passi a un'altra app."
       }
     },
     "audioPlayer": {

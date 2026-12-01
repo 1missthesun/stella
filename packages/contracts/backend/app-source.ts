@@ -9,10 +9,10 @@ export type AppSourceUpdate = {
   preparer: { deviceId: string; device: string; base: string; at: number } | null;
   result: { sha: string; base: string; deviceId: string; device: string } | null;
   unresolved: string[] | null;
+  /** The last Update pressed on any of the account's computers: every computer takes that version. */
   apply: {
     deviceId: string;
     device: string;
-    targets: string[] | null;
     at: number;
   } | null;
   updatedAt: number;
@@ -67,9 +67,16 @@ export type AppSourceCalls = {
     };
     result: { update: AppSourceUpdate };
   };
+  /** Update was pressed on one computer: every computer on the account takes `version`. */
   "appSource.applyUpdate": {
-    args: { version: string; deviceId: string; device: string; targets: string[] | null };
+    /** `targets` is always null (every computer): backends from before one-account-one-Stella require the field. */
+    args: { version: string; deviceId: string; device: string; targets?: null };
     result: { update: AppSourceUpdate };
+  };
+  /** Whether the account's computers take new versions by themselves. */
+  "appSource.setAutoUpdate": {
+    args: { on: boolean };
+    result: { autoUpdate: boolean };
   };
 };
 
@@ -80,7 +87,8 @@ export type AppSourceViews = {
   };
   "appSource.update": {
     args: Record<string, never>;
-    result: { update: AppSourceUpdate | null };
+    /** `autoUpdate` is null until someone on the account sets it (on by default). */
+    result: { update: AppSourceUpdate | null; autoUpdate: boolean | null };
   };
 };
 

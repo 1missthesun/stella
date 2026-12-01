@@ -2850,7 +2850,6 @@
         "fromDevice": "Změna, kterou jste udělali na {device}",
         "fromOtherComputer": "Změna, kterou jste udělali na svém druhém počítači",
         "fromOtherComputers": "Změny z vašeho druhého počítače",
-        "get": "Získat",
         "history": "Historie",
         "justNow": "Právě teď",
         "newVersion": "Nová verze Stelly",
@@ -2864,8 +2863,8 @@
         "waiting": "Čeká",
         "upToDateTitle": "Máte nejnovější verzi",
         "upToDateBody": "Nové verze Stelly se zobrazí tady.",
-        "notSharedConflict": "Změny provedené zde se nedostávají do vašich ostatních počítačů: střetávají se se změnou z jiného počítače. Získejte tuto změnu, aby se sdílely.",
-        "notSharedBuild": "Změny provedené zde se nedostávají do vašich ostatních počítačů: spolu se změnou z jiného počítače by se Stella nesestavila. Získejte tuto změnu, aby se sdílely.",
+        "notSharedConflict": "Změny provedené zde se zatím nedostaly do tvých ostatních počítačů: kolidují se změnou provedenou na jiném z nich. Odejdou, jakmile je Stella sloučí.",
+        "notSharedBuild": "Změny provedené zde se zatím nedostaly do tvých ostatních počítačů: spolu se změnou z jiného počítače by Stella nešla sestavit. Odejdou, jakmile je Stella sloučí.",
         "developerCheckout": "Stella tu běží z vývojářské kopie: aktualizace ji nemění a nic se nesdílí s vašimi ostatními počítači."
       },
       "updating": "Aktualizace…",
@@ -2873,24 +2872,14 @@
       "downloadingUpdate": "Stahuje se aktualizace…",
       "afterRecording": "Po dokončení záznamu",
       "afterReply": "Až Stella dokončí odpověď",
-      "devices": {
-        "thisComputer": "Tento počítač",
-        "offline": "Dostane ji, až bude zase zapnutý",
-        "updateThisOnly": "Aktualizovat jen tento počítač",
-        "updateAll": "Aktualizovat všechny vaše počítače"
-      },
       "conflicts": {
         "title": "Tato aktualizace se překrývá s vašimi změnami",
         "unsure": "Při aktualizaci je sloučí úloha",
         "allowance": "Sloučení spotřebuje část vašeho bezplatného limitu"
       },
-      "arrived": {
-        "fromJustNow": "Aktualizováno z {device} právě teď",
-        "fromAgo": "Aktualizováno z {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Automatické aktualizace",
-        "detail": "Stella instaluje nové verze sama. Ty, které Stellu restartují, počkají, až přepnete do jiné aplikace."
+        "detail": "Stella instaluje nové verze sama na všech tvých počítačích. Ty, které Stellu restartují, počkají, až přepneš do jiné aplikace."
       }
     },
     "audioPlayer": {

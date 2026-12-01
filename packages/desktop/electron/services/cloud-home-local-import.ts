@@ -1,5 +1,5 @@
 import { callRuntimeAppService } from "./runtime-app-services.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants as fileConstants, promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -24,6 +24,8 @@ const SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/u;
 const MAX_WARNING_COUNT = 100;
 const MAX_TRAVERSAL_ENTRIES = 4_096;
 const MAX_BUNDLED_MANIFEST_BYTES = 1024 * 1024;
+const SKILLS_GENERATION_FILE = ".cloud-home-generation";
+const GENERATION_PATTERN = /^[0-9a-f-]{36}$/u;
 
 type ReadFailure = {
   code: CloudHomeScanWarningCode;
@@ -468,6 +470,77 @@ const scanSkill = async (args: {
   };
 };
 
+const errorCode = (error: unknown): string | undefined =>
+  error && typeof error === "object" && "code" in error
+    ? String((error as { code: unknown }).code)
+    : undefined;
+
+const readSkillsGeneration = async (
+  rootRealPath: string,
+  skillsRoot: string,
+): Promise<string | null> => {
+  let stat;
+  try {
+    stat = await fs.lstat(skillsRoot, { bigint: true });
+  } catch {
+    return null;
+  }
+  if (!stat.isDirectory()) return null;
+  let marker: string;
+  try {
+    marker = UTF8.decode(
+      await readRegularFile({
+        rootRealPath,
+        absolutePath: path.join(skillsRoot, SKILLS_GENERATION_FILE),
+        relativePath: `skills/${SKILLS_GENERATION_FILE}`,
+        maxBytes: 128,
+      }),
+    ).trim();
+  } catch {
+    return null;
+  }
+  return GENERATION_PATTERN.test(marker)
+    ? `${stat.dev.toString()}:${stat.ino.toString()}:${marker}`
+    : null;
+};
+
+/**
+ * The generation of the skills folder: its own file identity plus a random marker kept inside
+ * it. A folder that was moved, restored or recreated (for example by startup seeding after the
+ * old one went missing) reads as a different generation, so earlier observations of skills in it
+ * never authorize deleting their cloud copies.
+ */
+const ensureSkillsGeneration = async (
+  rootRealPath: string,
+  skillsRoot: string,
+): Promise<string | null> => {
+  const existing = await readSkillsGeneration(rootRealPath, skillsRoot);
+  if (existing) return existing;
+  const stat = await fs.lstat(skillsRoot).catch(() => null);
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) return null;
+  const marker = path.join(skillsRoot, SKILLS_GENERATION_FILE);
+  const temporary = path.join(
+    skillsRoot,
+    `${SKILLS_GENERATION_FILE}.${randomUUID()}.tmp`,
+  );
+  try {
+    const handle = await fs.open(temporary, "wx", 0o600);
+    try {
+      await handle.writeFile(`${randomUUID()}\n`);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temporary, marker);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+    return null;
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+  }
+  return await readSkillsGeneration(rootRealPath, skillsRoot);
+};
+
 export const scanLocalCloudHome = async (
   stellaDataDir: string,
 ): Promise<LocalCloudHomeScan> => {
@@ -484,6 +557,10 @@ export const scanLocalCloudHome = async (
   const skills: LocalCloudSkillPackage[] = [];
   const warnings: CloudHomeScanWarning[] = [];
   const skillsRoot = path.join(stellaDataDir, "skills");
+  const skillsGeneration = await ensureSkillsGeneration(
+    rootRealPath,
+    skillsRoot,
+  ).catch(() => null);
   const bundledEntries = await readBundledSkillEntries(
     rootRealPath,
     skillsRoot,
@@ -543,10 +620,20 @@ export const scanLocalCloudHome = async (
     }
   }
 
+  const generationAfter = await readSkillsGeneration(rootRealPath, skillsRoot);
+  if (skillsGeneration !== generationAfter) {
+    pushWarning(warnings, "skills", {
+      code: "read_failed",
+      message: "The skills folder was moved or replaced while it was read.",
+    });
+  }
   return {
     schemaVersion: CLOUD_HOME_LOCAL_SCAN_VERSION,
     skills,
     warnings,
+    ...(skillsGeneration && skillsGeneration === generationAfter
+      ? { skillsGeneration }
+      : {}),
   };
 };
 

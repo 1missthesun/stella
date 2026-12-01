@@ -102,6 +102,15 @@ export function agentLogSync(options: {
   const again = new Set<number>();
   const retries = new Map<number, number>();
   const pendingTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  // One backoff per log: while it waits, new entries wait with it (the retry sends them), so a
+  // busy backend gets one retry of a batch at a time, not one per failure plus one per kick.
+  const retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  const cancelRetry = (conversationId: ConversationId) => {
+    const timer = retryTimers.get(conversationId);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    retryTimers.delete(conversationId);
+  };
 
   const syncOnce = async (harness: Harness, transport: AgentLogTransport, conversationId: ConversationId): Promise<void> => {
     const role = await harness.snapshot(StellaAgentDoc, conversationId, context);
@@ -182,7 +191,13 @@ export function agentLogSync(options: {
             }
             const attempt = retries.get(conversationId) ?? 0;
             retries.set(conversationId, attempt + 1);
-            setTimeout(() => void run(conversationId).catch(() => undefined), RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+            cancelRetry(conversationId);
+            const timer = setTimeout(() => {
+              retryTimers.delete(conversationId);
+              void run(conversationId).catch(() => undefined);
+            }, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+            if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
+            retryTimers.set(conversationId, timer);
             throw error;
           }
         } while (again.has(conversationId));
@@ -204,9 +219,10 @@ export function agentLogSync(options: {
 
   const kick = (conversationId: ConversationId) => {
     if (conversationId === ROOT_CONVERSATION_ID) return;
-    if (pendingTimers.has(conversationId)) return;
+    if (pendingTimers.has(conversationId) || retryTimers.has(conversationId)) return;
     const timer = setTimeout(() => {
       pendingTimers.delete(conversationId);
+      if (retryTimers.has(conversationId)) return;
       void run(conversationId).catch(options.report);
     }, KICK_DEBOUNCE_MS);
     if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") {
@@ -217,6 +233,7 @@ export function agentLogSync(options: {
 
   const flush = async (conversationId: ConversationId): Promise<void> => {
     cancelPending(conversationId);
+    cancelRetry(conversationId);
     for (let pass = 0; pass < 3; pass += 1) {
       await running.get(conversationId)?.catch(() => undefined);
       await run(conversationId);

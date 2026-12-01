@@ -1343,11 +1343,15 @@
       "online": "オンライン",
       "onlineRelay": "リレー経由でオンライン",
       "offline": "スリープ中またはオフライン",
+      "updateComputer": "Stella のアップデートが必要です",
+      "updateDevice": "接続するにはここで Stella をアップデートしてください",
       "connecting": "接続中…",
       "unpaired": "ペアリング解除済み"
     },
     "chat": {
       "offline": "{name} はスリープ中かオフラインです。自動的に再接続します。",
+      "updateComputer": "{name} のチャットを引き続き使うには、{name} で Stella をアップデートしてください。",
+      "updateDevice": "{name} の Stella のほうが新しいバージョンです。チャットを引き続き使うには、ここで Stella をアップデートしてください。",
       "held": "{name} はスリープ中かオフラインです。復帰したらメッセージを送信します。",
       "connecting": "{name} に接続中…",
       "unpaired": "{name} がこのデバイスのペアリングを解除しました。",

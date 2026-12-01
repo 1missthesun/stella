@@ -4136,11 +4136,15 @@
       "online": "En ligne",
       "onlineRelay": "En ligne via un relais",
       "offline": "En veille ou hors ligne",
+      "updateComputer": "Stella doit être mise à jour",
+      "updateDevice": "Mettez Stella à jour ici pour vous connecter",
       "connecting": "Connexion…",
       "unpaired": "N’est plus associé"
     },
     "chat": {
       "offline": "{name} est en veille ou hors ligne. Reconnexion automatique.",
+      "updateComputer": "Mettez Stella à jour sur {name} pour continuer à utiliser sa conversation.",
+      "updateDevice": "{name} a une version plus récente de Stella. Mettez Stella à jour ici pour continuer à utiliser sa conversation.",
       "held": "{name} est en veille ou hors ligne. Votre message partira dès son retour.",
       "dontSend": "Ne pas envoyer",
       "connecting": "Connexion à {name}…",

@@ -20,11 +20,14 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
   if (!computer) return null;
 
   const state = computer.link.state;
-  const away = state !== "online";
+  const update = state === "online" ? computer.update : undefined;
+  const away = state !== "online" || Boolean(update);
   const gone = state === "revoked" || state === "not_paired";
   const text = gone
     ? t("devices.chat.unpaired", { name: computer.name })
-    : away
+    : update
+      ? t(update === "computer" ? "devices.chat.updateComputer" : "devices.chat.updateDevice", { name: computer.name })
+      : away
       ? held
         ? t("devices.chat.held", { name: computer.name })
         : state === "offline"

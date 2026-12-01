@@ -16,6 +16,7 @@ import {
 } from "./conversation-channel.js";
 import {
   P2P_FILE_CHUNK,
+  P2P_PROTOCOL_VERSION,
   parseRemoteConversationId,
   peerTag,
   remoteConversationId,
@@ -41,6 +42,13 @@ type RawPeers = {
 export const createPeerStore = (transport: P2pTransport) => {
   let peers: P2pPeers = { devices: [], computers: [] };
   const listeners = new Set<() => void>();
+  /** Computers on another version of the device link, and which side needs updating. */
+  const updates = new Map<string, NonNullable<P2pComputer["update"]>>();
+  const withUpdates = (computers: P2pComputer[]): P2pComputer[] =>
+    computers.map(({ update: _update, ...computer }) => {
+      const update = updates.get(computer.id);
+      return update ? { ...computer, update } : computer;
+    });
   let refreshing: Promise<void> | null = null;
   let again = false;
   const emit = () => {
@@ -57,7 +65,7 @@ export const createPeerStore = (transport: P2pTransport) => {
       .then((raw) => {
         peers = {
           devices: raw.devices.map((d) => ({ ...d, connected: Boolean(d.connected) })),
-          computers: raw.computers.map((c) => ({ ...c, link: c.link ?? { state: "idle" } })),
+          computers: withUpdates(raw.computers.map((c) => ({ ...c, link: c.link ?? { state: "idle" } }))),
         };
         emit();
       })
@@ -92,6 +100,14 @@ export const createPeerStore = (transport: P2pTransport) => {
   return {
     refresh,
     get: () => peers,
+    /** Marks (or clears) a computer as being on another version of the device link. */
+    setUpdate(id: string, update: P2pComputer["update"] | null) {
+      if ((updates.get(id) ?? null) === (update ?? null)) return;
+      if (update) updates.set(id, update);
+      else updates.delete(id);
+      peers = { ...peers, computers: withUpdates(peers.computers) };
+      emit();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -147,7 +163,10 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   const owners = new Map<string, BackendClient>();
 
   const computer = (id: string) => store.get().computers.find((c) => c.id === id) ?? null;
-  const online = (id: string) => computer(id)?.link.state === "online";
+  /** Computers that said hello on this device link's version since they came online. */
+  const compatible = new Set<string>();
+  /** On the link and on the same version of it: what sends, streams and calls wait for. */
+  const online = (id: string) => computer(id)?.link.state === "online" && compatible.has(id);
 
   const untilOnline = (id: string, signal?: AbortSignal): Promise<void> =>
     online(id)
@@ -179,8 +198,28 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     return found ? { computer: found, conversationId: parsed.conversationId } : null;
   };
 
+  /** The computer is reachable and speaks this link's version: everything waiting for it goes. */
+  const usable = (id: string) => {
+    if (compatible.has(id)) return;
+    compatible.add(id);
+    // A computer back on the link takes this device's live views again; their values stay meanwhile.
+    for (const live of lives.values()) if (live.computerId === id) subscribeLive(live);
+    const waiters = onlineWaiters.get(id);
+    onlineWaiters.delete(id);
+    for (const done of waiters ?? []) done();
+  };
+
   const hello = async (target: P2pComputer): Promise<P2pHello> => {
-    const result = await request<P2pHello>(target.id, { m: "hello" }, 15_000);
+    const result = await request<P2pHello>(target.id, { m: "hello", v: P2P_PROTOCOL_VERSION }, 15_000);
+    // Computers from before versions were compared still say which they speak (1 at first).
+    const version = typeof result.v === "number" ? result.v : 1;
+    if (version === P2P_PROTOCOL_VERSION) {
+      store.setUpdate(target.id, null);
+      if (computer(target.id)?.link.state === "online") usable(target.id);
+    } else {
+      compatible.delete(target.id);
+      store.setUpdate(target.id, version < P2P_PROTOCOL_VERSION ? "computer" : "device");
+    }
     await remembered;
     if (result.conversationId && chats.get(target.id) !== result.conversationId) {
       chats.set(target.id, result.conversationId);
@@ -422,20 +461,32 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     return client;
   };
 
+  /** Asks a computer that just came on the link which version it speaks, until it answers or goes. */
+  const check = async (id: string) => {
+    for (let attempt = 0; wasOnline.has(id) && !compatible.has(id); attempt += 1) {
+      const target = computer(id);
+      if (!target || target.update) return;
+      try {
+        await hello(target);
+        return;
+      } catch {
+        await new Promise((done) => setTimeout(done, Math.min(30_000, 2_000 * 2 ** attempt)));
+      }
+    }
+  };
+
   const wasOnline = new Set<string>();
   store.subscribe(() => {
     for (const known of store.get().computers) {
       const isOnline = known.link.state === "online";
       if (isOnline && !wasOnline.has(known.id)) {
         wasOnline.add(known.id);
-        void hello(known).catch(() => undefined);
-        // A computer back on the link takes this device's live views again; their values stay meanwhile.
-        for (const live of lives.values()) if (live.computerId === known.id) subscribeLive(live);
-        const waiters = onlineWaiters.get(known.id);
-        onlineWaiters.delete(known.id);
-        for (const done of waiters ?? []) done();
+        void check(known.id);
       } else if (!isOnline && wasOnline.has(known.id)) {
         wasOnline.delete(known.id);
+        compatible.delete(known.id);
+        // Updating restarts it: the next time it's back, it's asked again.
+        store.setUpdate(known.id, null);
         for (const stream of [...streams.values()]) if (stream.computerId === known.id) stream.drop();
       }
     }

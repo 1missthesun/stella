@@ -4079,11 +4079,15 @@
       "online": "Online",
       "onlineRelay": "Online through a relay",
       "offline": "Asleep or offline",
+      "updateComputer": "Needs a Stella update",
+      "updateDevice": "Update Stella here to connect",
       "connecting": "Connecting…",
       "unpaired": "No longer paired"
     },
     "chat": {
       "offline": "{name} is asleep or offline. Reconnects automatically.",
+      "updateComputer": "Update Stella on {name} to keep using its chat.",
+      "updateDevice": "{name} has a newer Stella. Update Stella here to keep using its chat.",
       "held": "{name} is asleep or offline. Your message sends when it's back.",
       "dontSend": "Don't send",
       "connecting": "Connecting to {name}…",

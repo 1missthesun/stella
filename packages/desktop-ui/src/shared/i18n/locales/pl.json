@@ -4193,11 +4193,15 @@
       "online": "Online",
       "onlineRelay": "Online przez przekaźnik",
       "offline": "Uśpiony lub offline",
+      "updateComputer": "Wymaga aktualizacji Stelli",
+      "updateDevice": "Zaktualizuj tu Stellę, aby się połączyć",
       "connecting": "Łączenie…",
       "unpaired": "Już nie sparowano"
     },
     "chat": {
       "offline": "{name} jest uśpiony lub offline. Połączy się ponownie automatycznie.",
+      "updateComputer": "Zaktualizuj Stellę na {name}, aby dalej korzystać z jego czatu.",
+      "updateDevice": "{name} ma nowszą Stellę. Zaktualizuj tu Stellę, aby dalej korzystać z jego czatu.",
       "held": "{name} jest uśpiony lub offline. Wiadomość zostanie wysłana, gdy wróci.",
       "dontSend": "Nie wysyłaj",
       "connecting": "Łączenie z {name}…",

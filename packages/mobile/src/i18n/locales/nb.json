@@ -1364,11 +1364,15 @@
       "online": "På nett",
       "onlineRelay": "På nett via et relé",
       "offline": "I dvale eller frakoblet",
+      "updateComputer": "Stella må oppdateres",
+      "updateDevice": "Oppdater Stella her for å koble til",
       "connecting": "Kobler til …",
       "unpaired": "Ikke lenger paret"
     },
     "chat": {
       "offline": "{name} er i dvale eller frakoblet. Kobler til igjen automatisk.",
+      "updateComputer": "Oppdater Stella på {name} for å fortsette å bruke chatten der.",
+      "updateDevice": "{name} har en nyere Stella. Oppdater Stella her for å fortsette å bruke chatten der.",
       "held": "{name} er i dvale eller frakoblet. Meldingen din sendes når den er tilbake.",
       "connecting": "Kobler til {name} …",
       "unpaired": "{name} fjernet paringen med denne enheten.",

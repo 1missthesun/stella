@@ -4136,11 +4136,15 @@
       "online": "מקוון",
       "onlineRelay": "מקוון דרך ממסר",
       "offline": "במצב שינה או לא מקוון",
+      "updateComputer": "צריך לעדכן את Stella",
+      "updateDevice": "עדכנו את Stella כאן כדי להתחבר",
       "connecting": "מתחבר…",
       "unpaired": "כבר לא מצומד"
     },
     "chat": {
       "offline": "{name} במצב שינה או לא מקוון. יתחבר מחדש אוטומטית.",
+      "updateComputer": "עדכנו את Stella ב-{name} כדי להמשיך להשתמש בצ'אט שלו.",
+      "updateDevice": "ב-{name} יש גרסה חדשה יותר של Stella. עדכנו את Stella כאן כדי להמשיך להשתמש בצ'אט שלו.",
       "held": "{name} במצב שינה או לא מקוון. ההודעה שלך תישלח כשיחזור.",
       "dontSend": "לא לשלוח",
       "connecting": "מתחבר אל {name}…",

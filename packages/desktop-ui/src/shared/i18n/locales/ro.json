@@ -4136,11 +4136,15 @@
       "online": "Online",
       "onlineRelay": "Online printr-un releu",
       "offline": "În repaus sau offline",
+      "updateComputer": "Stella trebuie actualizată",
+      "updateDevice": "Actualizează Stella aici pentru a te conecta",
       "connecting": "Se conectează…",
       "unpaired": "Nu mai este asociat"
     },
     "chat": {
       "offline": "{name} este în repaus sau offline. Se reconectează automat.",
+      "updateComputer": "Actualizează Stella pe {name} ca să folosești în continuare chatul lui.",
+      "updateDevice": "{name} are o versiune mai nouă de Stella. Actualizează Stella aici ca să folosești în continuare chatul lui.",
       "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
       "dontSend": "Nu trimite",
       "connecting": "Se conectează la {name}…",

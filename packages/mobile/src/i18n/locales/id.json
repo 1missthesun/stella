@@ -1343,11 +1343,15 @@
       "online": "Online",
       "onlineRelay": "Online lewat relay",
       "offline": "Tidur atau offline",
+      "updateComputer": "Perlu pembaruan Stella",
+      "updateDevice": "Perbarui Stella di sini untuk terhubung",
       "connecting": "Menghubungkan…",
       "unpaired": "Tidak lagi dipasangkan"
     },
     "chat": {
       "offline": "{name} sedang tidur atau offline. Akan terhubung lagi otomatis.",
+      "updateComputer": "Perbarui Stella di {name} untuk terus memakai obrolannya.",
+      "updateDevice": "{name} memakai Stella yang lebih baru. Perbarui Stella di sini untuk terus memakai obrolannya.",
       "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",

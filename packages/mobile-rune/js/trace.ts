@@ -3,6 +3,23 @@
 // by entry point plus the bridge's render/op/byte counts, written to Documents/jstrace-<label>.json;
 // the "launch" recording runs from boot to the chat on screen.
 import { stats } from "../../desktop-rune/host/bridge";
+import { traceRoute } from "../../desktop-rune/host/services/trace";
+
+/** With STELLA_RUNE_TRACE=1 too: React's work in the recording, as time by kind of task (`react.sync` is the work
+ *  done in microtasks, which the entry points' run times above leave out), the components rendered and the ones
+ *  that started a render themselves. */
+const react = (reset: boolean) => {
+  const t = traceRoute(new URLSearchParams(reset ? "reset=1" : "")) as { enabled: boolean; rows?: [string, string, number, number][]; renders?: unknown; triggers?: unknown; renderCount?: number; updateCalls?: number; updateChanged?: number };
+  if (!t.enabled) return undefined;
+  const ms: Record<string, number> = {};
+  const n: Record<string, number> = {};
+  for (const [kind, name, , dur] of t.rows ?? []) {
+    const k = kind === "task" || kind === "commit" ? name : kind;
+    ms[k] = (ms[k] ?? 0) + dur;
+    n[k] = (n[k] ?? 0) + 1;
+  }
+  return { ms, n, renderCount: t.renderCount, renders: t.renders, triggers: t.triggers, updateCalls: t.updateCalls, updateChanged: t.updateChanged };
+};
 
 const ENTRIES = ["__runeEvent", "__timerFire", "__fetchEvent", "__wsEvent"] as const;
 
@@ -37,6 +54,7 @@ export function installTrace() {
   };
   g.__stellaTraceCtl = (label: string, on: boolean) => {
     if (on) {
+      react(true);
       rec = { label, t0: __native.now(), tasks: [], busy: {}, count: {}, stats: { ...stats } };
       return;
     }
@@ -44,7 +62,7 @@ export function installTrace() {
     rec = null;
     if (!r || r.label !== label) return;
     const delta = Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, v - (r.stats as any)[k]]));
-    const out = { label, durMs: __native.now() - r.t0, busy: r.busy, count: r.count, bridge: delta, tasks: r.tasks };
+    const out = { label, durMs: __native.now() - r.t0, busy: r.busy, count: r.count, bridge: delta, react: react(true), tasks: r.tasks };
     __native.writeFile(`${__native.env.documents}/jstrace-${label}.json`, JSON.stringify(out));
   };
   g.__stellaTraceCtl("launch", true);

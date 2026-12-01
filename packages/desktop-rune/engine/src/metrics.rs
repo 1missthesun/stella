@@ -59,6 +59,8 @@ pub struct Metrics {
     rec_work: Option<(wgpu::hal::work::Work, bool)>,
     /// How each frame had drawn (part of itself, or why whole) when the recording began.
     rec_drew: Vec<(&'static str, u64)>,
+    /// The engine process's CPU time when the recording began (`process_cpu_ms`).
+    rec_cpu: f64,
     frames_total: u64,
     unchanged: u64,
     skipped: u64,
@@ -81,6 +83,7 @@ impl Metrics {
             rec: None,
             rec_work: None,
             rec_drew: Vec::new(),
+            rec_cpu: 0.0,
             frames_total: 0,
             unchanged: 0,
             skipped: 0,
@@ -224,6 +227,7 @@ impl Metrics {
         if gpu_log { wgpu::hal::work::log(true); }
         self.rec_work = Some((wgpu::hal::work::totals(), gpu_log));
         self.rec_drew = wgpu::hal::work::tallies();
+        self.rec_cpu = process_cpu_ms();
         self.unchanged = 0;
         self.skipped = 0;
     }
@@ -258,6 +262,9 @@ impl Metrics {
         });
         self.say(v.clone());
         let mut v = v;
+        // The CPU time this process spent over the recording, on every thread: the same reading
+        // on every system, with no sampler beside it.
+        v["process_cpu_ms"] = (process_cpu_ms() - self.rec_cpu).into();
         // What the GPU was asked to do over the recording, in all and per drawn frame: work that
         // reads the same whatever clock the GPU ran at.
         if let Some((before, logged)) = self.rec_work.take() {
@@ -317,4 +324,39 @@ impl Metrics {
         }
         v
     }
+}
+
+/// The CPU time this process has used so far, user and system, over all its threads.
+#[cfg(unix)]
+fn process_cpu_ms() -> f64 {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: `getrusage` fills the struct it is given.
+    let usage = unsafe {
+        if libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) != 0 {
+            return 0.0;
+        }
+        usage.assume_init()
+    };
+    let ms = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
+    ms(usage.ru_utime) + ms(usage.ru_stime)
+}
+
+/// The CPU time this process has used so far, user and kernel, over all its threads.
+#[cfg(windows)]
+fn process_cpu_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let (mut made, mut ended, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: the pseudo handle of this process, and four structs to fill.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut made, &mut ended, &mut kernel, &mut user) }.is_err() {
+        return 0.0;
+    }
+    // 100 ns units.
+    let ms = |t: FILETIME| (((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64) as f64 / 10_000.0;
+    ms(kernel) + ms(user)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn process_cpu_ms() -> f64 {
+    0.0
 }

@@ -71,7 +71,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onS
   const platform = getPlatform();
   const isMac = platform === "darwin";
   const isWin = platform === "win32";
-  const padLeft = isMac ? 86 : 12;
+  const padLeft = isMac ? 84 : 12;
 
   return (
     <row
@@ -87,7 +87,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onS
         <TopBarUtilityCapsule />
       </row>
       <box grow={1} h="full" windowDrag />
-      <row id="shell-topbar-full-right" h="full" align="center" justify="end" pr={12} windowDrag>
+      <row id="shell-topbar-full-right" h="full" align="center" justify="end" pr={isWin ? 0 : 12} windowDrag>
         <TopBarRightControls isWin={isWin} onSignIn={onSignIn} />
       </row>
     </row>

@@ -20,6 +20,18 @@ fn emit(event: Value) {
     crate::windows::send_any_thread(frame);
 }
 
+/// Ends the node before the engine exits, so every device sees this computer leave at once instead
+/// of waiting out the silence. Bounded: a quit never waits on the network for long.
+pub fn close() {
+    let Some(node) = NODE.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let (closed, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        node.shutdown();
+        let _ = closed.send(());
+    });
+    let _ = done.recv_timeout(std::time::Duration::from_millis(500));
+}
+
 pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
     let name = cmd.trim_start_matches("p2p.").to_owned();
     if name == "start" {

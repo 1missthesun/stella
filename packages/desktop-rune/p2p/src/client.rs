@@ -2,7 +2,7 @@
 //! its own while the computer sleeps or moves networks), requests to it and its events.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use data_encoding::BASE64URL_NOPAD;
 use iroh::EndpointId;
@@ -16,6 +16,11 @@ use crate::{ALPN, CLOSE_NOT_PAIRED, CLOSE_REPLACED, CLOSE_REVOKED, ComputerLink,
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
+/// A live link hears from its computer at least every keep-alive (2 s); this long with nothing
+/// means the computer is gone. QUIC's own idle timeout can't be trusted for this: it is at least
+/// three probe timeouts of the slowest path, so one slow relay path stretches it to tens of seconds.
+const SILENT_AFTER: Duration = Duration::from_secs(5);
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 fn parse_id(id: &str) -> Result<EndpointId, String> {
     id.parse().map_err(|_| format!("{id} isn't a device id"))
@@ -221,9 +226,19 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 Err(_) => Err("unreachable".to_owned()),
             }
         };
-        let outcome = tokio::select! {
-            outcome = attempt => outcome,
-            _ = stopped.changed() => break,
+        tokio::pin!(attempt);
+        let slow = tokio::time::sleep(SILENT_AFTER);
+        tokio::pin!(slow);
+        let mut waited = offline;
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut attempt => break outcome,
+                _ = &mut slow, if !waited => {
+                    waited = true;
+                    set_state(&inner, &id, json!({ "state": "offline", "since": now_ms(), "reason": "unreachable" }), None);
+                }
+                _ = stopped.changed() => return,
+            }
         };
         match outcome {
             Ok((conn, _send, mut recv, hello)) => {
@@ -250,7 +265,9 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 }
                 let name = hello.get("name").cloned().unwrap_or(Value::Null);
                 set_state(&inner, &id, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), Some(Some(conn.clone())));
-                let mut paths = tokio::time::interval(Duration::from_secs(2));
+                let mut watch = tokio::time::interval(WATCH_EVERY);
+                let mut heard = (conn.stats().udp_rx.datagrams, Instant::now());
+                let mut last_watch = Instant::now();
                 let ended = loop {
                     tokio::select! {
                         frame = wire::read(&mut recv) => match frame {
@@ -261,7 +278,17 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                             }
                             _ => break conn.close_reason(),
                         },
-                        _ = paths.tick() => {
+                        _ = watch.tick() => {
+                            let received = conn.stats().udp_rx.datagrams;
+                            // A watch that itself ran late (this device asleep or suspended) heard
+                            // nothing because it wasn't listening: the silence counts from now.
+                            if received != heard.0 || last_watch.elapsed() > 4 * WATCH_EVERY {
+                                heard = (received, Instant::now());
+                            } else if heard.1.elapsed() >= SILENT_AFTER {
+                                conn.close(0u32.into(), b"silent");
+                                break None;
+                            }
+                            last_watch = Instant::now();
                             set_state(&inner, &id, json!({ "state": "online", "name": name, "path": crate::host::path_of(&conn) }), None);
                         }
                         error = conn.closed() => break Some(error),

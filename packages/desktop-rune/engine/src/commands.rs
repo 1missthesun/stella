@@ -158,6 +158,7 @@ pub fn route(v: Value) {
 }
 
 pub fn quit(code: i32) {
+    crate::p2p::close();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
         let _ = c.kill();
         let _ = c.wait();

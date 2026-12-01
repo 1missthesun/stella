@@ -31,7 +31,7 @@ export type PrepareJob = {
 export type PreparedUpdate = {
   head: string;
   tip: string;
-  plan: Exclude<UpdatePlan, { kind: "none" }> | null;
+  plan: Exclude<UpdatePlan, { kind: "none" }>;
   to: string | null;
   gate: GateResult | null;
   bundles: boolean;
@@ -45,6 +45,10 @@ export type PreparedUpdate = {
 type Log = (event: string, data: Record<string, unknown>) => void;
 
 const RECORD = "record.json";
+const RETRY_MIN_MS = 30_000;
+const RETRY_MAX_MS = 30 * 60_000;
+/** Failures in a row after which a version is shown anyway (Update classifies it afresh); nothing takes it by itself. */
+const SHOW_AFTER_FAILURES = 3;
 
 export const prepareKey = (head: string, tip: string) => `${head}:${tip}`;
 
@@ -112,6 +116,9 @@ export class UpdatePreparer {
   private wanted: PrepareJob[] = [];
   private running: { key: string; abort: AbortController; level: ResolveLevel } | null = null;
   private paused = 0;
+  /** Preparations that failed for a reason other than being stopped: tried again with backoff, never cached as done. */
+  private failed = new Map<string, { failures: number; at: number }>();
+  private retryTimer: NodeJS.Timeout | null = null;
 
   constructor(options: {
     cwd: string;
@@ -132,8 +139,8 @@ export class UpdatePreparer {
   }
 
   private settles(job: Pick<PrepareJob, "resolve">, record: PreparedUpdate | undefined) {
-    if (!record) return false;
-    if (record.plan?.kind !== "conflict" || record.to) return true;
+    if (!record?.plan) return false;
+    if (record.plan.kind !== "conflict" || record.to) return true;
     return rank(record.resolve) >= rank(job.resolve);
   }
 
@@ -152,6 +159,7 @@ export class UpdatePreparer {
             await fs.readFile(path.join(dir, RECORD), "utf8"),
           ) as PreparedUpdate;
           if (record.dir !== dir) throw new Error("moved");
+          if (!record.plan) throw new Error("never prepared");
           this.records.set(prepareKey(record.head, record.tip), record);
         } catch {
           await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -163,7 +171,11 @@ export class UpdatePreparer {
 
   async isReady(head: string, tip: string, resolve?: ResolveLevel) {
     await this.load();
-    return this.settles({ resolve }, this.records.get(prepareKey(head, tip)));
+    const key = prepareKey(head, tip);
+    return (
+      this.settles({ resolve }, this.records.get(key)) ||
+      (this.failed.get(key)?.failures ?? 0) >= SHOW_AFTER_FAILURES
+    );
   }
 
   async peek(head: string, tip: string): Promise<PreparedUpdate | null> {
@@ -175,6 +187,7 @@ export class UpdatePreparer {
     await this.load();
     const keys = new Set(jobs.map((job) => prepareKey(job.head, job.tip)));
     this.wanted = jobs;
+    for (const key of this.failed.keys()) if (!keys.has(key)) this.failed.delete(key);
     for (const [key, record] of this.records) {
       if (keys.has(key)) continue;
       this.records.delete(key);
@@ -204,7 +217,7 @@ export class UpdatePreparer {
   async recordFor(head: string, tip: string): Promise<PreparedUpdate | null> {
     await this.load();
     const record = this.records.get(prepareKey(head, tip));
-    if (!record?.plan || !record.to) return null;
+    if (!record?.to) return null;
     const exists = await gitRaw(this.cwd, ["cat-file", "-e", `${record.to}^{commit}`]);
     if (exists.code !== 0) return null;
     return record;
@@ -212,10 +225,22 @@ export class UpdatePreparer {
 
   private next() {
     if (this.running || this.paused > 0) return;
-    const job = this.wanted.find(
+    const now = Date.now();
+    const unsettled = this.wanted.filter(
       (candidate) => !this.settles(candidate, this.records.get(prepareKey(candidate.head, candidate.tip))),
     );
-    if (!job) return;
+    const job = unsettled.find((candidate) => (this.failed.get(prepareKey(candidate.head, candidate.tip))?.at ?? 0) <= now);
+    if (!job) {
+      const due = Math.min(...unsettled.map((candidate) => this.failed.get(prepareKey(candidate.head, candidate.tip))?.at ?? Infinity));
+      if (Number.isFinite(due) && !this.retryTimer) {
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          this.next();
+        }, Math.max(0, due - now));
+        this.retryTimer.unref?.();
+      }
+      return;
+    }
     const key = prepareKey(job.head, job.tip);
     const abort = new AbortController();
     this.running = { key, abort, level: job.resolve ?? "none" };
@@ -230,14 +255,21 @@ export class UpdatePreparer {
             .writeFile(path.join(record.dir, RECORD), JSON.stringify(record))
             .catch(() => undefined);
           this.records.set(key, record);
+          this.failed.delete(key);
           this.onPrepared();
         },
         (error: unknown) => {
-          if (!abort.signal.aborted) {
-            this.log("app-source.prepare-failed", {
-              message: error instanceof Error ? error.message : String(error),
-            });
-          }
+          if (abort.signal.aborted) return;
+          const failures = (this.failed.get(key)?.failures ?? 0) + 1;
+          const inMs = Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS);
+          this.failed.set(key, { failures, at: Date.now() + inMs });
+          this.log("app-source.prepare-failed", {
+            tip: job.tip.slice(0, 12),
+            message: error instanceof Error ? error.message : String(error),
+            failures,
+            inMs,
+          });
+          if (failures === SHOW_AFTER_FAILURES) this.onPrepared();
         },
       )
       .finally(() => {
@@ -261,10 +293,9 @@ export class UpdatePreparer {
       this.progress = { key, preparing };
       this.onProgress();
     });
-    const record = (fields: Partial<PreparedUpdate>): PreparedUpdate => ({
+    const record = (fields: Partial<PreparedUpdate> & Pick<PreparedUpdate, "plan">): PreparedUpdate => ({
       head: job.head,
       tip: job.tip,
-      plan: null,
       to: null,
       gate: null,
       bundles: false,
@@ -366,12 +397,8 @@ export class UpdatePreparer {
       });
       return done;
     } catch (error) {
-      if (signal.aborted) throw error;
-      this.log("app-source.prepare-failed", {
-        tip: job.tip.slice(0, 12),
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return record({});
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
     }
   }
 }

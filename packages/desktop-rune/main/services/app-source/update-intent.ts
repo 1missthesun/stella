@@ -25,6 +25,9 @@ export type Arrived = {
   revert?: string;
 };
 
+/** Update pressed here, owed to the account until it acknowledges, so the other computers get it too. */
+export type Announce = { version: string; at: number; owner?: string };
+
 export type UpdateIntent = {
   wanted: Wanted[];
   arrived: Arrived | null;
@@ -37,12 +40,25 @@ export type UpdateIntent = {
   autoDone: string[];
   /** This computer's copy of the account's automatic-updates switch (its own while signed out). */
   autoUpdate: boolean;
+  announce: Announce | null;
 };
 
 const FILE = "stella-update-intent.json";
 export const WANTED_MAX_AGE_MS = 24 * 60 * 60_000;
 const HANDLED_KEEP = 50;
 const AUTO_DONE_KEEP = 20;
+const ANNOUNCE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+
+const isAnnounce = (value: unknown): value is Announce => {
+  const entry = value as Partial<Announce> | null;
+  return Boolean(
+    entry &&
+      typeof entry.version === "string" &&
+      /^[0-9a-f]{40,64}$/.test(entry.version) &&
+      typeof entry.at === "number" &&
+      (entry.owner === undefined || typeof entry.owner === "string"),
+  );
+};
 
 const strings = (value: unknown) =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -69,9 +85,10 @@ export const readIntent = async (commonDir: string): Promise<UpdateIntent> => {
       handled: strings(value.handled),
       autoDone: strings(value.autoDone),
       autoUpdate: value.autoUpdate !== false,
+      announce: isAnnounce(value.announce) && now - value.announce.at < ANNOUNCE_MAX_AGE_MS ? value.announce : null,
     };
   } catch {
-    return { wanted: [], arrived: null, handled: [], autoDone: [], autoUpdate: true };
+    return { wanted: [], arrived: null, handled: [], autoDone: [], autoUpdate: true, announce: null };
   }
 };
 

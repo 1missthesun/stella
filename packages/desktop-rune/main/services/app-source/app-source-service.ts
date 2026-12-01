@@ -327,6 +327,7 @@ const RETURNED_FROM_REF = "refs/stella/returned-from";
 const CLAIM_RETRY_MS = 5 * 60_000;
 const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
+const MERGE_CLAIM_RENEW_MS = 20 * 60_000;
 const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 30 * 60_000;
 /**
@@ -510,6 +511,8 @@ export class AppSourceService {
   private refreshAgain = false;
   private syncing = false;
   private syncWanted = false;
+  private pushHeldForDraft = false;
+  private renewingClaim = false;
   private syncNotBefore = 0;
   /** Wall-clock time of the last sync that finished (published Stella checked), and when that check goes stale. */
   private upstreamCheckedAt = Date.now();
@@ -607,6 +610,9 @@ export class AppSourceService {
   private autoUpdateTimer: NodeJS.Timeout | null = null;
   private readonly disruptions = new Map<string, boolean>();
   private reloadTimer: NodeJS.Timeout | null = null;
+  private announceTimer: NodeJS.Timeout | null = null;
+  private announcing = false;
+  private announceFailures = 0;
   private readonly preparer: UpdatePreparer;
   /** The account's preparation of each version still being prepared, and its live Update request. */
   private readonly updates = new Map<string, AppSourceUpdate>();
@@ -668,10 +674,13 @@ export class AppSourceService {
     const poll = setInterval(() => {
       if (this.options.isAnyWindowVisible()) void this.refresh();
       this.followAccount();
+      void this.renewMergeClaim().catch((error: unknown) =>
+        this.options.log("app-source.merge-claim-renew-failed", { message: errorMessage(error) }),
+      );
       // A push still owed to the fork whose retry was dropped (a sync that held it while an apply was in flight, say).
       if (this.pushOwed && !this.syncWanted && !this.disposed) this.wantSync("push-retry");
       // Published Stella not checked for a while (every push of a release lost, the socket still up): one check,
-      // coalesced with any sync already wanted, which keeps its backoff and waits out a draft like any other.
+      // coalesced with any sync already wanted, which keeps its backoff.
       if (
         this.options.installed &&
         !this.syncWanted &&
@@ -755,8 +764,18 @@ export class AppSourceService {
     if (this.disposed) return;
     // With no window visible nothing shows the state; focusing one reads it again.
     if (this.options.isAnyWindowVisible()) void this.refresh();
-    // A sync waits while a draft's worktree exists; its removal shows up here.
     this.retrySync();
+    // What a sync held while a draft was open goes once its worktree is gone, which shows up here.
+    if (this.pushHeldForDraft && !this.syncWanted) {
+      void listWorktrees(this.options.stellaAppDir)
+        .then((trees) => {
+          if (this.disposed || trees.some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX))) return;
+          if (!this.pushHeldForDraft) return;
+          this.pushHeldForDraft = false;
+          this.wantSync("drafted");
+        })
+        .catch(() => undefined);
+    }
   }
 
   private followAccount() {
@@ -803,6 +822,8 @@ export class AppSourceService {
     this.syncTimer = null;
     if (this.autoTimer) clearTimeout(this.autoTimer);
     this.autoTimer = null;
+    if (this.announceTimer) clearTimeout(this.announceTimer);
+    this.announceTimer = null;
     if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
     this.autoUpdateTimer = null;
     if (this.accountTimer) clearTimeout(this.accountTimer.timer);
@@ -1205,7 +1226,8 @@ export class AppSourceService {
         return { background: true as const };
       }
     }
-    return await this.takeUpstream(cwd, version, { wanted: auto ? wanted : undefined });
+    // Nobody pressed Update: what goes from here is only a merge task, never a move judged on nothing.
+    return await this.takeUpstream(cwd, version, auto ? { wanted, approved: false } : {});
   }
 
   private async take(
@@ -1443,6 +1465,40 @@ export class AppSourceService {
     ).stdout.trim();
     if (!tip) return { state: "none" };
     return { state: (await isAncestor(cwd, "HEAD", tip)) ? "ready" : "stale", tip };
+  }
+
+  /**
+   * Keeps the account's claim on a merge this computer's task is still working on, so it lasts as long as the task does
+   * rather than passing to another computer at the same starting point, which would start the same merge again.
+   */
+  private async renewMergeClaim() {
+    if (this.disposed || this.renewingClaim) return;
+    const me = this.options.getDeviceId?.();
+    const baseUrl = this.backendUrl();
+    if (!me || !baseUrl || !this.options.hasConnectedAccount()) return;
+    const record = await this.mergeRecord(this.options.stellaAppDir);
+    if (!record?.agent || record.from !== "upstream") return;
+    const update = [...this.updates.values()].find((entry) => mergeDraftName(entry.version) === record.draft);
+    const preparer = update?.preparer;
+    if (!update || !preparer || !this.ownsMerge(update.version)) return;
+    if (serverNow() - preparer.at < MERGE_CLAIM_RENEW_MS || Date.now() - record.since > MERGE_WAIT_MS) return;
+    this.renewingClaim = true;
+    try {
+      if ((await this.agentRunning(record.agent)) !== true) return;
+      const { update: renewed } = await this.backendClient(baseUrl).call("appSource.claimUpdate", {
+        version: update.version,
+        deviceId: me,
+        device: accountDeviceName(),
+        base: preparer.base,
+      });
+      this.noteUpdate(renewed);
+      this.options.log("app-source.merge-claim-renewed", {
+        version: update.version.slice(0, 12),
+        held: renewed.preparer?.deviceId === me,
+      });
+    } finally {
+      this.renewingClaim = false;
+    }
   }
 
   private async agentRunning(agent: DispatchedAgent) {
@@ -3167,6 +3223,7 @@ export class AppSourceService {
     for (const update of updates) this.noteUpdate(update);
     this.requests = requests;
     void this.takeIncoming(requests);
+    void this.flushAnnounce();
     if (before !== JSON.stringify([...this.updates.values()])) {
       // A result recorded (or recorded again) since: looked for at once, whatever its backoff.
       this.resultWait.clear();
@@ -3256,28 +3313,77 @@ export class AppSourceService {
     }
   }
 
+  /**
+   * Update pressed here is for every computer on the account: it is saved as owed before this computer moves, and sent
+   * until the account has it, across failures and relaunches, so the others never miss one this computer took.
+   */
   private async announceApply(version: string) {
-    const me = this.options.getDeviceId?.();
-    const baseUrl = this.backendUrl();
-    if (!me || !baseUrl || !this.options.hasConnectedAccount()) return;
+    if (!this.options.hasConnectedAccount()) return;
+    const owner = await this.currentOwner().catch(() => null);
+    await this.saveIntent((intent) => {
+      intent.announce = { version, at: Date.now(), ...(owner ? { owner } : {}) };
+    });
+    await this.flushAnnounce();
+  }
+
+  private async flushAnnounce() {
+    if (this.announcing || this.disposed) return;
+    this.announcing = true;
     try {
-      const call = this.backendClient(baseUrl).call("appSource.applyUpdate", {
-        version,
-        deviceId: me,
-        device: accountDeviceName(),
-        targets: null,
-      });
-      const { update } = await Promise.race([
-        call,
-        delay(APPLY_ANNOUNCE_TIMEOUT_MS).then(() => {
-          throw new Error("timed out");
-        }),
-      ]);
-      this.noteUpdate(update);
-      this.options.log("app-source.update-announced", { version: version.slice(0, 12) });
-    } catch (error) {
-      this.options.log("app-source.update-announce-failed", { message: errorMessage(error) });
+      for (;;) {
+        const owed = (await this.loadIntent()).announce;
+        if (!owed) return;
+        const me = this.options.getDeviceId?.();
+        const baseUrl = this.backendUrl();
+        if (!me || !baseUrl || !this.options.hasConnectedAccount()) return this.announceLater();
+        const owner = await this.currentOwner().catch(() => null);
+        if (owner === null) return this.announceLater();
+        if (owed.owner && owner && owner !== owed.owner) {
+          await this.saveIntent((intent) => {
+            if (intent.announce?.at === owed.at) intent.announce = null;
+          });
+          continue;
+        }
+        try {
+          const call = this.backendClient(baseUrl).call("appSource.applyUpdate", {
+            version: owed.version,
+            deviceId: me,
+            device: accountDeviceName(),
+            targets: null,
+          });
+          const { update } = await Promise.race([
+            call,
+            delay(APPLY_ANNOUNCE_TIMEOUT_MS).then(() => {
+              throw new Error("timed out");
+            }),
+          ]);
+          this.noteUpdate(update);
+          this.announceFailures = 0;
+          await this.saveIntent((intent) => {
+            if (intent.announce?.at === owed.at && intent.announce.version === owed.version) intent.announce = null;
+          });
+          this.options.log("app-source.update-announced", { version: owed.version.slice(0, 12) });
+        } catch (error) {
+          this.announceFailures += 1;
+          this.options.log("app-source.update-announce-failed", {
+            message: errorMessage(error),
+            failures: this.announceFailures,
+          });
+          return this.announceLater();
+        }
+      }
+    } finally {
+      this.announcing = false;
     }
+  }
+
+  private announceLater() {
+    if (this.announceTimer || this.disposed) return;
+    this.announceTimer = setTimeout(() => {
+      this.announceTimer = null;
+      void this.flushAnnounce();
+    }, retryInMs(Math.max(1, this.announceFailures)));
+    this.announceTimer.unref?.();
   }
 
   private considerWanted(state: AppSourceState) {
@@ -3494,6 +3600,8 @@ export class AppSourceService {
     const cwd = this.options.stellaAppDir;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const record = offer.draft ? null : await this.preparer.peek(head, version);
+    // Not prepared yet (or its preparation keeps failing): judged again once it is.
+    if (!offer.draft && !record) return;
     const entry: Wanted = { kind: "version", version, from: null, at: Date.now(), auto: true };
     if (installsItself(record)) {
       const restart = await this.disrupts(record.to).catch(() => null);
@@ -4386,6 +4494,7 @@ export class AppSourceService {
         }),
     );
     this.updateWatch = { baseUrl, stop };
+    void this.flushAnnounce();
   }
 
   private async currentOwner() {
@@ -4481,17 +4590,16 @@ export class AppSourceService {
     this.syncing = true;
     const cwd = this.options.stellaAppDir;
     const target = this.published;
-    let outcome: "done" | "deferred" | "failed" = "failed";
+    let outcome: "done" | "failed" = "failed";
     let forkWait: number | null = null;
     // The existing fork's fetch (or push) failed: what another computer pushed is still owed, so it is tried again
     // with its own backoff even though published Stella was fetched.
     let forkFailed = false;
     try {
-      const worktrees = await listWorktrees(cwd);
-      if (worktrees.some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX))) {
-        outcome = "deferred";
-        return;
-      }
+      // An unfinished draft holds only what this computer publishes (a new fork, a push); what others published is
+      // still fetched, so one draft left open never stops updates or another computer's changes from arriving.
+      const drafting = (await listWorktrees(cwd)).some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX));
+      this.pushHeldForDraft = drafting;
       this.syncWanted = false;
       this.options.log("app-source.sync", { reason: this.syncReason });
       this.forkUnrelated = false;
@@ -4507,7 +4615,7 @@ export class AppSourceService {
       );
       await (async () => {
         let fork = access.fork;
-        if (!fork && (await this.hasOwnChanges(cwd))) {
+        if (!fork && !drafting && (await this.hasOwnChanges(cwd))) {
           try {
             fork = await this.forkAccess(1);
           } catch (error) {
@@ -4521,7 +4629,7 @@ export class AppSourceService {
         }
         if (!fork) return;
         this.forkWaits = 0;
-        await this.syncWithFork(cwd, fork);
+        await this.syncWithFork(cwd, fork, !drafting);
         this.forkFailures = 0;
       })().catch((error) => {
         forkFailed = forkWait === null;
@@ -4561,11 +4669,11 @@ export class AppSourceService {
         this.syncFailures += 1;
       }
       void this.refresh();
-      if (outcome !== "deferred" && this.syncWanted) this.wantSync(this.syncReason);
+      if (this.syncWanted) this.wantSync(this.syncReason);
     }
   }
 
-  private async syncWithFork(cwd: string, fork: ForkAccess) {
+  private async syncWithFork(cwd: string, fork: ForkAccess, push: boolean) {
     const ref = `${FORK_REF_PREFIX}${fork.branch}`;
     await git(
       cwd,
@@ -4587,7 +4695,7 @@ export class AppSourceService {
       return;
     }
     this.forkBranch = fork.branch;
-    await this.pushIfAhead(cwd, fork);
+    if (push) await this.pushIfAhead(cwd, fork);
   }
 
   private async fetchUpstream(cwd: string, upstream: AppSourceRemote) {

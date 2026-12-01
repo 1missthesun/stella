@@ -29,7 +29,12 @@ export type UpdateIntent = {
   wanted: Wanted[];
   arrived: Arrived | null;
   handled: string[];
-  autoTried: string[];
+  /**
+   * Versions an automatic update is done with: it went in, went to a merge task, or was refused for good. A temporary
+   * failure isn't recorded (it is tried again with backoff). Saved as `autoDone`: the `autoTried` list older desktops
+   * saved also held versions that only failed for a while, so it isn't read, and none of those stays blocked.
+   */
+  autoDone: string[];
   /** This computer's copy of the account's automatic-updates switch (its own while signed out). */
   autoUpdate: boolean;
 };
@@ -37,7 +42,7 @@ export type UpdateIntent = {
 const FILE = "stella-update-intent.json";
 export const WANTED_MAX_AGE_MS = 24 * 60 * 60_000;
 const HANDLED_KEEP = 50;
-const AUTO_TRIED_KEEP = 20;
+const AUTO_DONE_KEEP = 20;
 
 const strings = (value: unknown) =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -62,11 +67,11 @@ export const readIntent = async (commonDir: string): Promise<UpdateIntent> => {
           ? value.arrived
           : null,
       handled: strings(value.handled),
-      autoTried: strings(value.autoTried),
+      autoDone: strings(value.autoDone),
       autoUpdate: value.autoUpdate !== false,
     };
   } catch {
-    return { wanted: [], arrived: null, handled: [], autoTried: [], autoUpdate: true };
+    return { wanted: [], arrived: null, handled: [], autoDone: [], autoUpdate: true };
   }
 };
 
@@ -75,7 +80,7 @@ export const writeIntent = async (commonDir: string, intent: UpdateIntent) => {
   const kept: UpdateIntent = {
     ...intent,
     handled: intent.handled.slice(-HANDLED_KEEP),
-    autoTried: intent.autoTried.slice(-AUTO_TRIED_KEEP),
+    autoDone: intent.autoDone.slice(-AUTO_DONE_KEEP),
   };
   const staging = `${file}.${process.pid}.tmp`;
   await fs.writeFile(staging, JSON.stringify(kept));

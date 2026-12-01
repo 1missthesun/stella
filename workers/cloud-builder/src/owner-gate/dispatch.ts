@@ -12,6 +12,7 @@ import {
   type DevicePresenceDeviceFrame,
   type DeviceRemoteExecution,
   DISPATCH_ACCEPTED_LEASE_MS,
+  DISPATCH_BUSY_COMPUTER_GRACE_MS,
   DISPATCH_CLAIM_LEASE_MS,
   DISPATCH_OFFER_WINDOW_MS,
   DISPATCH_RECONNECT_GRACE_MS,
@@ -61,6 +62,8 @@ import {
 } from "./support.js";
 import { OwnerGateDeviceSockets } from "./device-sockets.js";
 
+const SELECTED_DEVICE_BUSY_MESSAGE =
+  "The selected computer is online but didn't pick up this message for 2 minutes. It may be overloaded. Send it again.";
 
 const FAILOVER_MAX_DEVICES = 3;
 
@@ -411,22 +414,52 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     return eligible ? presence : null;
   }
 
-  protected reconnectDeadline(row: DispatchRow, now: number): number | null {
+  /**
+   * How long a lapsed offer to an explicitly selected computer keeps waiting instead of giving up:
+   * - `busy`: the computer is still connected, ready and pinging, just slow to claim (a loaded desktop
+   *   can stall for tens of seconds). It is re-offered one window at a time for up to
+   *   DISPATCH_BUSY_COMPUTER_GRACE_MS after the send; once its pings stop it is no longer online.
+   * - `reconnect`: its presence socket dropped; it gets DISPATCH_RECONNECT_GRACE_MS to come back
+   *   (offerAgainTo re-offers on reconnect).
+   * null when it isn't the selected computer's open offer, or the computer has had its time.
+   */
+  protected selectedDeviceWait(
+    row: DispatchRow,
+    now: number,
+  ): { until: number; busy: boolean } | null {
     if (
       row.requested_target_mode !== "device" ||
       !row.requested_executor_device_id
     ) {
       return null;
     }
-    const until = row.created_at + DISPATCH_RECONNECT_GRACE_MS;
-    if (until <= now) return null;
     const offered = this.openOffers(row.dispatch_id).some(
       (offer) => offer.device_id === row.requested_executor_device_id,
     );
     if (!offered) return null;
     const presence = this.presenceRow(row.requested_executor_device_id);
-    if (presence?.connected && presence.ready) return null;
-    return until;
+    if (presence?.connected && presence.ready) {
+      const ceiling = row.created_at + DISPATCH_BUSY_COMPUTER_GRACE_MS;
+      const online = presence.lastSeenAt + DEVICE_PRESENCE_STALE_AFTER_MS > now;
+      if (!online || ceiling <= now) return null;
+      return { until: Math.min(ceiling, now + DISPATCH_OFFER_WINDOW_MS), busy: true };
+    }
+    const until = row.created_at + DISPATCH_RECONNECT_GRACE_MS;
+    if (until <= now) return null;
+    return { until, busy: false };
+  }
+
+  /** The selected computer is still online and ready, yet never claimed within its busy grace. */
+  protected selectedDeviceStayedBusy(row: DispatchRow, now: number): boolean {
+    if (row.requested_target_mode !== "device" || !row.requested_executor_device_id) {
+      return false;
+    }
+    const presence = this.presenceRow(row.requested_executor_device_id);
+    return Boolean(
+      presence?.connected &&
+        presence.ready &&
+        presence.lastSeenAt + DEVICE_PRESENCE_STALE_AFTER_MS > now,
+    );
   }
 
   protected pushOffer(
@@ -623,6 +656,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         : committed.row;
     }
     const explicitDevice = row.requested_target_mode === "device";
+    const stayedBusy = explicitDevice && fallbackReason === "selected-device-busy";
     const ownWork = isOwnScheduledWork(row, row.requested_executor_device_id);
     const refusal = explicitDevice
       ? this.selectedDeviceRefusal({
@@ -649,7 +683,9 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         fallback_reason: refusal
           ? refusal.fallbackReason
           : explicitDevice
-            ? "selected-device-unavailable"
+            ? stayedBusy
+              ? "selected-device-busy"
+              : "selected-device-unavailable"
             : "no-eligible-paired-computer",
         error_code: refusal
           ? refusal.errorCode
@@ -659,7 +695,9 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
         error_message: refusal
           ? refusal.errorMessage
           : explicitDevice
-            ? "The selected computer did not accept the request."
+            ? stayedBusy
+              ? SELECTED_DEVICE_BUSY_MESSAGE
+              : "The selected computer did not accept the request."
             : "This work requires your paired computer, but no eligible computer is reachable.",
       },
       now,
@@ -1283,25 +1321,36 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       const leaseLapsed =
         row.lease_expires_at !== null && row.lease_expires_at <= now;
       if (offerLapsed) {
-        const waitUntil = this.reconnectDeadline(row, now);
-        if (waitUntil !== null) {
-          await this.transitionDispatch(
+        const wait = this.selectedDeviceWait(row, now);
+        if (wait !== null) {
+          const moved = await this.transitionDispatch(
             row,
             "offering",
-            { offer_deadline_at: waitUntil },
+            { offer_deadline_at: wait.until },
             now,
             { notifyExecutor: false },
           );
-          log("info", "dispatch_offer_awaits_reconnect", {
+          const deviceId = row.requested_executor_device_id!;
+          const presence = wait.busy ? this.presenceRow(deviceId) : undefined;
+          if (moved.applied && presence) {
+            // Offer it again: the first frame may have been lost, or skipped while the computer wasn't ready.
+            // The computer ignores an offer it is already claiming.
+            this.openOffer(row.dispatch_id, presence, wait.until, now);
+            this.pushOffer(moved.row, deviceId, wait.until);
+          }
+          log("info", wait.busy ? "dispatch_offer_awaits_busy_computer" : "dispatch_offer_awaits_reconnect", {
             dispatchId: row.dispatch_id,
-            deviceId: row.requested_executor_device_id,
+            deviceId,
+            ...(wait.busy ? { sinceSubmitMs: now - row.created_at } : {}),
           });
           continue;
         }
         await this.resolveUnaccepted(
           row,
           now,
-          "computer-offer-expired-unaccepted",
+          this.selectedDeviceStayedBusy(row, now)
+            ? "selected-device-busy"
+            : "computer-offer-expired-unaccepted",
         );
         continue;
       }

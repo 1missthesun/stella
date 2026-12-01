@@ -3,7 +3,7 @@ import {
   chatTurnFingerprintSource,
   type CloudChatPreparation,
 } from "../cloud-chat-admission.js";
-import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { runsOnOwnAccountPlan, type CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { PiBrainClaimDecision, PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
 import { TERMINAL_DISPATCH_STATES } from "@stella/contracts/turn-plane/placement";
 import type {
@@ -603,6 +603,14 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         (conversationExecution && allowed(conversationExecution)
           ? conversationExecution
           : snapshot.execution);
+      if (start.piAgent?.ownPlan && !runsOnOwnAccountPlan(execution)) {
+        log("info", "turn_refused_not_own_plan", { conversationId, turnId, engine: execution.engine });
+        return await refuse(
+          "execution_unavailable",
+          "This upkeep runs only on the user's own Claude or ChatGPT plan.",
+          false,
+        );
+      }
       const refusal = cloudTurnRefusal(snapshot, execution, lane);
       if (refusal) {
         if (refusal.code === "usage_limit") {

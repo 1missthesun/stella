@@ -234,7 +234,8 @@ export const parseCloudTurnStartRequest = (
       typeof agent.threadId !== "string" ||
       !PI_AGENT_THREAD_ID_PATTERN.test(agent.threadId) ||
       (agent.description !== undefined &&
-        (typeof agent.description !== "string" || agent.description.length > 1_000))
+        (typeof agent.description !== "string" || agent.description.length > 1_000)) ||
+      (agent.ownPlan !== undefined && agent.ownPlan !== true)
     ) {
       return fail("piAgent is malformed.");
     }
@@ -244,6 +245,7 @@ export const parseCloudTurnStartRequest = (
       ...(typeof agent.description === "string" && agent.description.trim()
         ? { description: agent.description.trim() }
         : {}),
+      ...(agent.ownPlan === true ? { ownPlan: true as const } : {}),
     };
   }
   const agentWake =

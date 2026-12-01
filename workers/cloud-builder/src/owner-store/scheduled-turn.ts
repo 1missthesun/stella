@@ -92,6 +92,7 @@ const startInCloud = async (
             op: "start" as const,
             threadId: scheduledAgentThreadId(input.clientMsgId),
             description: input.agent.description.slice(0, 1_000),
+            ...(input.agent.ownPlan ? { ownPlan: true as const } : {}),
           },
         }
       : {}),

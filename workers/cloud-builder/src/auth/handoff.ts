@@ -1,14 +1,28 @@
 import { isAppIntegrityPurpose } from "@stella/contracts/app-integrity";
+import {
+  MAX_STATUS_ATTEMPT_IDS,
+  SIGN_IN_ATTEMPT_ID_PATTERN,
+  type SignInHandoffStatus,
+  type SignInHandoffStatusEntry,
+} from "@stella/contracts/auth-handoff";
 import type { BetterAuthPlugin } from "better-auth";
 import { Effect } from "effect";
-import { createAuthEndpoint } from "better-auth/api";
+import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from "better-auth/crypto";
 import { isDisposableEmail } from "./disposable-email-domains.js";
 import { issueIntegrityNonce } from "./integrity.js";
 import { readOttCookie, withClearedOttCookie } from "./ott-cookie.js";
 
+type MagicLinkVerifyQuery = {
+  token: string;
+  callbackURL?: string;
+  errorCallbackURL?: string;
+  newUserCallbackURL?: string;
+};
+
 export type HandoffApi = {
   signInMagicLink(input: { body: { email: string; callbackURL: string }; headers: Headers }): Promise<unknown>;
+  magicLinkVerify(input: { query: MagicLinkVerifyQuery; headers: Headers; asResponse: true }): Promise<Response>;
   verifyOneTimeToken(input: {
     body: { token: string };
     headers: Headers;
@@ -33,6 +47,9 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CLAIM_HASH_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const CLAIM_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
+const MAGIC_LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,256}$/;
+const MAGIC_LINK_VERIFY_PATH = "/magic-link/verify";
+const MAGIC_LINK_LANDING_PATH = "/link/open";
 const OTT_PATTERN = /^[A-Za-z0-9._~-]{8,2048}$/;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
@@ -81,6 +98,11 @@ const CONFIRM_COPY = {
   },
 } as const;
 
+const EMAIL_CONFIRM_COPY = {
+  title: "Finish signing in to Stella",
+  detail: "Continue to sign in with this email link. Only continue if you asked Stella for a sign-in link just now.",
+} as const;
+
 const TWIN_SUBMIT_WAIT_MS = 2_500;
 
 const EXPIRED_COPY = {
@@ -96,7 +118,12 @@ const escapeHtml = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-const confirmPage = (copy: { title: string; detail: string }, action: string | null, websiteUrl: string): Response =>
+const confirmPage = (
+  copy: { title: string; detail: string },
+  action: string | null,
+  websiteUrl: string,
+  redirectOrigins: readonly string[] = [],
+): Response =>
   new Response(
     `<!doctype html>
 <html lang="en">
@@ -128,7 +155,7 @@ ${action ? `<form method="post" action="${escapeHtml(action)}"><button type="sub
         ...noStore,
         "content-type": "text/html; charset=utf-8",
         "referrer-policy": "same-origin",
-        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${websiteUrl}; frame-ancestors 'none'; base-uri 'none'`,
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${["'self'", websiteUrl, ...redirectOrigins].join(" ")}; frame-ancestors 'none'; base-uri 'none'`,
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY",
       },
@@ -184,6 +211,12 @@ const sessionTokenOf = (result: { headers: Headers; response: { user?: { id?: un
   userId: typeof result.response?.user?.id === "string" ? result.response.user.id : "",
 });
 
+export const magicLinkLandingUrl = (verifyUrl: string): string => {
+  const url = new URL(verifyUrl);
+  url.pathname = url.pathname.replace(new RegExp(`${MAGIC_LINK_VERIFY_PATH}$`), MAGIC_LINK_LANDING_PATH);
+  return url.toString();
+};
+
 export const stellaHandoff = (config: HandoffConfig) => {
   const db = (): D1Database => {
     if (!config.env.DB) throw new Error("D1 is not bound.");
@@ -195,16 +228,59 @@ export const stellaHandoff = (config: HandoffConfig) => {
   const linkRow = (requestId: string) =>
     db().prepare("SELECT * FROM auth_link_requests WHERE request_id = ?").bind(requestId).first<LinkRow>();
 
-  const insertLinkRequest = async (row: { requestId: string; email: string; claimHash: string }) => {
+  // A client-made attempt id lets the app watch its request before the start reply arrives. Sending
+  // it again (a lost reply, a resend of the same attempt) is the same request only with the same
+  // claim hash and email; the id alone never takes over another request.
+  const startLinkRequest = async (row: {
+    attemptId: string;
+    email: string;
+    claimHash: string;
+  }): Promise<{ requestId: string; expiresAt: number; repeat: boolean } | null> => {
     const now = Date.now();
-    await db()
+    const requestId = row.attemptId || crypto.randomUUID();
+    const expiresAt = now + MAGIC_LINK_EXPIRY_MS;
+    const inserted = await db()
       .prepare(
         `INSERT INTO auth_link_requests
            (request_id, email, status, from_user_id, claim_hash, token_enc, expires_at, created_at)
-         VALUES (?, ?, 'pending', NULL, ?, NULL, ?, ?)`,
+         VALUES (?, ?, 'pending', NULL, ?, NULL, ?, ?)
+         ON CONFLICT (request_id) DO NOTHING`,
       )
-      .bind(row.requestId, row.email, row.claimHash, now + MAGIC_LINK_EXPIRY_MS, now)
+      .bind(requestId, row.email, row.claimHash, expiresAt, now)
       .run();
+    if ((inserted.meta.changes ?? 0) > 0) return { requestId, expiresAt, repeat: false };
+    const existing = await linkRow(requestId);
+    const same =
+      existing?.status === "pending" &&
+      existing.expires_at > now &&
+      existing.email === row.email &&
+      hashesMatch(existing.claim_hash, row.claimHash);
+    return same ? { requestId, expiresAt: existing.expires_at, repeat: true } : null;
+  };
+
+  const started = (requestId: string, expiresAt: number, extra: Record<string, unknown> = {}) =>
+    reply({ requestId, ...extra, expiresAt, expiresInMs: Math.max(0, expiresAt - Date.now()) });
+
+  const statusEntry = (row: LinkRow | null, now: number): SignInHandoffStatusEntry => {
+    if (!row) return { status: "missing" };
+    if (now > row.expires_at) return { status: "expired" };
+    const status: SignInHandoffStatus = row.status === "completed" || row.status === "claimed" ? "completed" : "pending";
+    return { status, expiresInMs: row.expires_at - now };
+  };
+
+  const linkRows = async (requestIds: string[]): Promise<Map<string, LinkRow>> => {
+    if (requestIds.length === 0) return new Map();
+    const { results } = await db()
+      .prepare(`SELECT * FROM auth_link_requests WHERE request_id IN (${requestIds.map(() => "?").join(", ")})`)
+      .bind(...requestIds)
+      .all<LinkRow>();
+    return new Map(results.map((row) => [row.request_id, row]));
+  };
+
+  const attemptIdOf = (body: Record<string, unknown>): string | null => {
+    if (body.attemptId === undefined) return "";
+    const attemptId = text(body.attemptId);
+    return SIGN_IN_ATTEMPT_ID_PATTERN.test(attemptId) ? attemptId : null;
   };
 
   const completeLinkRequest = async (requestId: string, token: string, toUserId: string) => {
@@ -275,9 +351,142 @@ export const stellaHandoff = (config: HandoffConfig) => {
     return withClearedOttCookie(doneRedirect(303));
   };
 
+  const landingQuery = (query: Record<string, unknown> | undefined): MagicLinkVerifyQuery | null => {
+    const token = text(query?.token);
+    if (!MAGIC_LINK_TOKEN_PATTERN.test(token)) return null;
+    const out: MagicLinkVerifyQuery = { token };
+    for (const key of ["callbackURL", "errorCallbackURL", "newUserCallbackURL"] as const) {
+      const value = text(query?.[key]);
+      if (value) out[key] = value;
+    }
+    return out;
+  };
+
+  const landingAction = (query: MagicLinkVerifyQuery): string =>
+    `${config.backendUrl}/api/auth${MAGIC_LINK_LANDING_PATH}?${new URLSearchParams(query).toString()}`;
+
+  // Read straight from the table: Better Auth's own lookup also prunes expired rows, and a page a
+  // mail scanner opens must change nothing.
+  const magicLinkUsable = async (token: string): Promise<boolean> => {
+    const row = await db()
+      .prepare(
+        `SELECT "expiresAt" AS expiresAt FROM "verification" WHERE "identifier" = ? ORDER BY "createdAt" DESC LIMIT 1`,
+      )
+      .bind(`magic-link:${await sha256Base64Url(token)}`)
+      .first<{ expiresAt: string | number }>();
+    if (!row) return false;
+    const at = typeof row.expiresAt === "number" ? row.expiresAt : Date.parse(row.expiresAt);
+    return Number.isFinite(at) && at > Date.now();
+  };
+
+  const handoffRequestOf = (query: MagicLinkVerifyQuery): string | null => {
+    if (!query.callbackURL) return null;
+    try {
+      const target = new URL(query.callbackURL);
+      const verify = new URL(`${config.backendUrl}/api/auth/link/verify`);
+      if (target.origin !== verify.origin || target.pathname !== verify.pathname) return null;
+      const requestId = target.searchParams.get("requestId") ?? "";
+      return REQUEST_ID_PATTERN.test(requestId) ? requestId : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const openMagicLink = async (ctx: {
+    query?: Record<string, unknown>;
+    request?: Request;
+    context: { isTrustedOrigin(url: string, settings?: { allowRelativePaths: boolean }): boolean };
+  }): Promise<Response> => {
+    const isPost = ctx.request?.method === "POST";
+    const expiredPage = (reason: string) => {
+      console.warn(JSON.stringify({ event: "auth_magic_link_stale", method: isPost ? "POST" : "GET", reason }));
+      return confirmPage(EXPIRED_COPY, null, config.websiteUrl);
+    };
+    const query = landingQuery(ctx.query);
+    if (!query) return expiredPage("malformed");
+    for (const value of [query.callbackURL, query.errorCallbackURL, query.newUserCallbackURL]) {
+      if (!value) continue;
+      let decoded = "";
+      try {
+        decoded = decodeURIComponent(value);
+      } catch {
+        return bridgeResponse(403);
+      }
+      if (!ctx.context.isTrustedOrigin(decoded, { allowRelativePaths: true })) return bridgeResponse(403);
+    }
+    const requestId = handoffRequestOf(query);
+    const row = requestId ? await linkRow(requestId) : null;
+    if (requestId) {
+      if (row && row.status !== "pending") return doneRedirect(isPost ? 303 : 302);
+      if (!row || row.expires_at <= Date.now()) return expiredPage("request_expired");
+    }
+    if (!isPost) {
+      if (!(await magicLinkUsable(query.token))) return expiredPage("link_used_or_expired");
+      // A form's redirect must also pass form-action, so the page allows where the link returns to.
+      const redirectOrigins = [query.callbackURL, query.errorCallbackURL, query.newUserCallbackURL].flatMap((value) => {
+        try {
+          return value ? [new URL(decodeURIComponent(value), config.backendUrl).origin] : [];
+        } catch {
+          return [];
+        }
+      });
+      return confirmPage(
+        requestId ? CONFIRM_COPY.app : EMAIL_CONFIRM_COPY,
+        landingAction(query),
+        config.websiteUrl,
+        redirectOrigins,
+      );
+    }
+    if (!isSameOriginPost(ctx.request)) return bridgeResponse(403);
+    const headers = new Headers(ctx.request?.headers);
+    if (!requestId) {
+      return await config.api().magicLinkVerify({ query, headers, asResponse: true });
+    }
+    // The app's own request: the link is spent here, on the confirming click, and the session goes
+    // to the request the app is polling.
+    const verified = await config
+      .api()
+      .magicLinkVerify({ query: { token: query.token }, headers, asResponse: true })
+      .catch(() => null);
+    const token = verified?.status === 200 ? (verified.headers.get("set-auth-token")?.trim() ?? "") : "";
+    const body = token ? ((await verified!.json().catch(() => null)) as { user?: { id?: unknown } } | null) : null;
+    const userId = typeof body?.user?.id === "string" ? body.user.id : "";
+    if (token && userId) {
+      await completeLinkRequest(requestId, token, userId);
+      return doneRedirect(303);
+    }
+    let after = await linkRow(requestId);
+    if (after?.status === "pending") {
+      await Effect.runPromise(Effect.sleep(TWIN_SUBMIT_WAIT_MS));
+      after = await linkRow(requestId);
+    }
+    if (after && after.status !== "pending") return doneRedirect(303);
+    return expiredPage("link_rejected");
+  };
+
   return {
     id: "stella-handoff",
+    hooks: {
+      before: [
+        {
+          // Better Auth spends the email link on a GET, so a mail scanner opening it would use it
+          // up. Browser visits go to the confirming page instead; only its POST spends the link.
+          // Server-side calls carry no request and are unaffected.
+          matcher: (ctx) => ctx.path === MAGIC_LINK_VERIFY_PATH && Boolean(ctx.request),
+          handler: createAuthMiddleware(async (ctx) => {
+            const search = ctx.request ? new URL(ctx.request.url).search : "";
+            throw ctx.redirect(`${config.backendUrl}/api/auth${MAGIC_LINK_LANDING_PATH}${search}`);
+          }),
+        },
+      ],
+    },
     endpoints: {
+      linkOpen: createAuthEndpoint(
+        MAGIC_LINK_LANDING_PATH,
+        { method: ["GET", "POST"], metadata: { allowedMediaTypes: [FORM_MEDIA_TYPE] } },
+        async (ctx) => openMagicLink(ctx),
+      ),
+
       linkSend: createAuthEndpoint("/link/send", { method: "POST" }, async (ctx) => {
         const body = isRecord(ctx.body) ? ctx.body : null;
         if (!body) return fail(400, "Invalid JSON body");
@@ -286,8 +495,11 @@ export const stellaHandoff = (config: HandoffConfig) => {
         if (isDisposableEmail(email)) return reply({ error: "email_not_supported" }, 400);
         const claimHash = text(body.claimHash);
         if (!CLAIM_HASH_PATTERN.test(claimHash)) return fail(400, "A valid claimHash is required");
-        const requestId = crypto.randomUUID();
-        await insertLinkRequest({ requestId, email, claimHash });
+        const attemptId = attemptIdOf(body);
+        if (attemptId === null) return fail(400, "A valid attemptId is required");
+        const request = await startLinkRequest({ attemptId, email, claimHash });
+        if (!request) return reply({ error: "attempt_conflict" }, 409);
+        const { requestId, expiresAt } = request;
         try {
           await config.api().signInMagicLink({
             body: { email, callbackURL: `${config.backendUrl}/api/auth/link/verify?requestId=${encodeURIComponent(requestId)}` },
@@ -297,16 +509,31 @@ export const stellaHandoff = (config: HandoffConfig) => {
           console.error("[auth] Failed to send magic link:", error instanceof Error ? error.message : String(error));
           return fail(500, "Failed to send sign-in email.");
         }
-        return reply({ requestId });
+        return started(requestId, expiresAt);
       }),
 
+      // `requestIds` (comma-separated) asks about every attempt a dialog still waits on at once;
+      // older clients send only `requestId` and read the top-level status.
       linkStatus: createAuthEndpoint("/link/status", { method: "GET" }, async (ctx) => {
         const requestId = text(ctx.query?.requestId);
         if (!requestId) return fail(400, "requestId is required");
-        const row = REQUEST_ID_PATTERN.test(requestId) ? await linkRow(requestId) : null;
-        if (!row) return fail(404, "Request not found");
-        if (Date.now() > row.expires_at) return reply({ status: "expired" });
-        return reply({ status: row.status === "completed" ? "completed" : "pending" });
+        const now = Date.now();
+        const others = text(ctx.query?.requestIds)
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => REQUEST_ID_PATTERN.test(id));
+        const asked = [...new Set([requestId, ...others].filter((id) => REQUEST_ID_PATTERN.test(id)))].slice(
+          0,
+          MAX_STATUS_ATTEMPT_IDS + 1,
+        );
+        const rows = await linkRows(asked);
+        const row = rows.get(requestId) ?? null;
+        if (others.length === 0) {
+          if (!row) return fail(404, "Request not found");
+          return reply(statusEntry(row, now));
+        }
+        const attempts = Object.fromEntries(asked.map((id) => [id, statusEntry(rows.get(id) ?? null, now)]));
+        return reply({ ...statusEntry(row, now), attempts });
       }),
 
       linkClaim: createAuthEndpoint("/link/claim", { method: "POST" }, async (ctx) => {
@@ -325,7 +552,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
         }
         const now = Date.now();
         const fresh =
-          row.status === "completed" &&
+          (row.status === "completed" || row.status === "claimed") &&
           row.completed_at !== null &&
           now <= row.completed_at + CLAIM_WINDOW_MS &&
           now <= row.expires_at;
@@ -336,11 +563,17 @@ export const stellaHandoff = (config: HandoffConfig) => {
             .run();
           return fail(400, "Unable to claim sign-in");
         }
-        const deleted = await db()
-          .prepare("DELETE FROM auth_link_requests WHERE request_id = ? AND claim_attempts = ?")
-          .bind(requestId, row.claim_attempts)
-          .run();
-        if ((deleted.meta.changes ?? 0) === 0) return fail(400, "Unable to claim sign-in");
+        // The session was made when the browser confirmed; a claim only hands it over. The same
+        // proven client asking again inside the claim window (its first reply was lost) gets the
+        // same session, never a second one.
+        if (row.status === "claimed") {
+          console.log(JSON.stringify({ event: "auth_link_claim_repeat" }));
+        } else {
+          await db()
+            .prepare("UPDATE auth_link_requests SET status = 'claimed' WHERE request_id = ? AND status = 'completed'")
+            .bind(requestId)
+            .run();
+        }
         try {
           const token = await symmetricDecrypt({ key: config.cipherKey, data: row.token_enc });
           if (!token.trim()) throw new Error("empty token");
@@ -362,10 +595,13 @@ export const stellaHandoff = (config: HandoffConfig) => {
         if (!body) return fail(400, "Invalid JSON body");
         const claimHash = text(body.claimHash);
         if (!CLAIM_HASH_PATTERN.test(claimHash)) return fail(400, "A valid claimHash is required");
-        const requestId = crypto.randomUUID();
+        const attemptId = attemptIdOf(body);
+        if (attemptId === null) return fail(400, "A valid attemptId is required");
+        const request = await startLinkRequest({ attemptId, email: "desktop-social:google", claimHash });
+        if (!request) return reply({ error: "attempt_conflict" }, 409);
+        const { requestId, expiresAt } = request;
         const callbackURL = `${config.backendUrl}/api/auth/desktop-social/verify?requestId=${encodeURIComponent(requestId)}`;
-        await insertLinkRequest({ requestId, email: "desktop-social:google", claimHash });
-        return reply({ requestId, callbackURL });
+        return started(requestId, expiresAt, { callbackURL });
       }),
 
       desktopSocialVerify: createAuthEndpoint(

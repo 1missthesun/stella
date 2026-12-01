@@ -26,7 +26,7 @@ import {
   getMagicLinkSubject,
   NEW_SIGN_IN_SUBJECT,
 } from "./email-templates.js";
-import { stellaHandoff, type HandoffApi } from "./handoff.js";
+import { magicLinkLandingUrl, stellaHandoff, type HandoffApi } from "./handoff.js";
 import { integrityErrorMessage, integrityPurposeForPath, verifyAuthRequestProof } from "./integrity.js";
 import { oauthStateBinding } from "./oauth-binding.js";
 import { ottCookieHeader } from "./ott-cookie.js";
@@ -560,7 +560,10 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
       pushSignOutTeardown(env),
       oneTimeToken({ storeToken: "hashed", expiresIn: 3, disableClientRequest: true, setOttHeaderOnNewSession: true }),
       nativeOttRedirect(),
-      magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => sendMagicLinkEmail(env, email, url) }),
+      magicLink({
+        storeToken: "hashed",
+        sendMagicLink: ({ email, url }) => sendMagicLinkEmail(env, email, magicLinkLandingUrl(url)),
+      }),
       jwt({
         jwks: { keyPairConfig: { alg: "RS256", modulusLength: 2048 } },
         jwt: {

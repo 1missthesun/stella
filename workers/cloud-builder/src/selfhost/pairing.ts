@@ -1,4 +1,6 @@
 import {
+  PAIRING_CLAIM_PROOF_PATTERN,
+  PAIRING_IN_PROGRESS_CODE,
   PAIRING_MAX_ATTEMPTS,
   PAIRING_TTL_MS,
   REVIEW_PAIRING_DEFAULT_DAYS,
@@ -9,7 +11,7 @@ import {
   type PairingStartResponse,
   type PairingStatusResponse,
 } from "@stella/contracts/self-host";
-import { makeSignature } from "better-auth/crypto";
+import { makeSignature, symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { bearerCredential } from "../../../shared/bearer.js";
 import { adminAccessDenied } from "../admin/access.js";
 import { createAuth, backendUrl, ownerInternalCall } from "../auth/auth.js";
@@ -20,6 +22,7 @@ import { fail, json } from "../http/response.js";
 import { fixedWorkSha256SecretEqual } from "../service-bearer.js";
 import { serverDiscovery } from "./discovery.js";
 import { ownerModeEnabled } from "./owner-mode.js";
+import { betterAuthCipherKey, betterAuthKeys } from "../secret-rotation.js";
 import { readServerIdentity, type ServerIdentity } from "./owner.js";
 
 export const DEVICE_PAIRING_PREFIX = "/api/auth/device-pairing/";
@@ -28,6 +31,9 @@ const CLAIM_WINDOW_MS = 10 * 60_000;
 const CLAIMS_PER_IP_PER_WINDOW = 10;
 const STARTS_PER_WINDOW = 30;
 const DEVICE_NAME_MAX = 80;
+const RECEIPT_WINDOW_MS = 10 * 60_000;
+const RECEIPT_MAX_DELIVERIES = 5;
+const CLAIM_LEASE_MS = 30_000;
 const PLATFORMS = new Set(["ios", "android", "macos", "windows", "linux", "web", "cli"]);
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/u;
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
@@ -41,6 +47,7 @@ type PairingRow = {
   expires_at: number;
   device_name: string | null;
   claimed_at: number | null;
+  session_id: string | null;
   reusable: number;
   uses: number;
 };
@@ -275,12 +282,79 @@ const readClaim = async (request: Request): Promise<PairingClaimRequest | null> 
     typeof body.platform === "string" && PLATFORMS.has(body.platform)
       ? (body.platform as PairingClaimRequest["platform"])
       : undefined;
+  if (body.proof !== undefined && (typeof body.proof !== "string" || !PAIRING_CLAIM_PROOF_PATTERN.test(body.proof))) {
+    return null;
+  }
   return {
     pairingId: body.pairingId,
     secret: body.secret,
     ...(deviceName ? { deviceName } : {}),
     ...(platform ? { platform } : {}),
+    ...(typeof body.proof === "string" ? { proof: body.proof } : {}),
   };
+};
+
+type ReceiptRow = {
+  pairing_id: string;
+  proof_hash: string;
+  state: string;
+  session_id: string | null;
+  user_id: string | null;
+  token_enc: string | null;
+  deliveries: number;
+  updated_at: number;
+  expires_at: number;
+};
+
+const cipherKey = (env: Cloudflare.Env) => {
+  const keys = betterAuthKeys(env);
+  if (!keys) throw new Error("Missing required auth secret: BETTER_AUTH_SECRET");
+  return betterAuthCipherKey(keys);
+};
+
+const loadReceipt = async (env: Cloudflare.Env, pairingId: string, proofHash: string) =>
+  await db(env)
+    .prepare("SELECT * FROM device_pairing_receipts WHERE pairing_id = ? AND proof_hash = ?")
+    .bind(pairingId, proofHash)
+    .first<ReceiptRow>();
+
+const inProgress = (): Response =>
+  refuse(409, PAIRING_IN_PROGRESS_CODE, "Still finishing the connection. Try again in a moment.");
+
+const claimBody = async (env: Cloudflare.Env, sessionToken: string, userId: string): Promise<Response> => {
+  const body: PairingClaimResponse = { sessionToken, userId, server: await serverDiscovery(env) };
+  return json(body);
+};
+
+/** The device that made the claim, asking again with its proof: the same outcome, no new session. */
+const redeliver = async (
+  env: Cloudflare.Env,
+  input: PairingClaimRequest,
+  receipt: ReceiptRow,
+  now: number,
+): Promise<Response> => {
+  const row = await db(env).prepare("SELECT * FROM device_pairings WHERE id = ?").bind(input.pairingId).first<PairingRow>();
+  if (!row || !constantTimeEqual(await sha256Hex(input.secret), row.secret_hash)) {
+    return refuse(401, "pairing_invalid", "That pairing code isn't valid.");
+  }
+  if (receipt.state !== "complete" || !receipt.token_enc || !receipt.user_id) return inProgress();
+  if (receipt.expires_at <= now) return refuse(410, "pairing_claimed", "This pairing code was already used.");
+  const counted = await db(env)
+    .prepare(
+      `UPDATE device_pairing_receipts SET deliveries = deliveries + 1, updated_at = ?
+       WHERE pairing_id = ? AND proof_hash = ? AND state = 'complete' AND deliveries < ?`,
+    )
+    .bind(now, receipt.pairing_id, receipt.proof_hash, RECEIPT_MAX_DELIVERIES)
+    .run();
+  if ((counted.meta.changes ?? 0) === 0) return refuse(410, "pairing_claimed", "This pairing code was already used.");
+  const sessionToken = await symmetricDecrypt({ key: cipherKey(env), data: receipt.token_enc });
+  console.log(JSON.stringify({ event: "device_pairing_redelivered", deliveries: receipt.deliveries + 1 }));
+  return await claimBody(env, sessionToken, receipt.user_id);
+};
+
+const deleteSession = async (env: Cloudflare.Env, sessionId: string, ownerUserId: string) => {
+  await db(env).prepare(`DELETE FROM "session" WHERE "id" = ? AND "userId" = ?`).bind(sessionId, ownerUserId).run();
+  await revokeOwnerSessions(env, ownerUserId, { sessionId }).catch(() => undefined);
 };
 
 const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> => {
@@ -293,47 +367,153 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
   }
   const input = await readClaim(request);
   if (!input) return refuse(400, "bad_request", "That pairing code isn't valid.");
-  const attempt = await db(env)
-    .prepare(
-      `UPDATE device_pairings SET attempts = attempts + 1
-       WHERE id = ? AND status = 'pending' AND expires_at > ? AND attempts < ?
-       RETURNING secret_hash, owner_user_id, attempts, reusable`,
-    )
-    .bind(input.pairingId, now, PAIRING_MAX_ATTEMPTS)
-    .first<{ secret_hash: string; owner_user_id: string; attempts: number; reusable: number }>();
-  const providedHash = await sha256Hex(input.secret);
-  if (!attempt) {
-    const row = await db(env).prepare("SELECT * FROM device_pairings WHERE id = ?").bind(input.pairingId).first<PairingRow>();
-    if (!row) return refuse(404, "pairing_invalid", "That pairing code isn't valid.");
-    const state = statusOf(row, now);
-    if (state === "claimed") return refuse(410, "pairing_claimed", "This pairing code was already used.");
-    if (state === "canceled") return refuse(410, "pairing_canceled", "This pairing code was canceled.");
-    if (row.attempts >= PAIRING_MAX_ATTEMPTS) {
-      return refuse(403, "pairing_too_many_attempts", "Too many wrong tries. Make a new pairing code.");
+  const proofHash = input.proof ? await sha256Hex(`${input.pairingId}\n${input.proof}`) : null;
+
+  // A claim this device started: hand back its outcome, wait for it, or take over a stalled one.
+  let resumed: ReceiptRow | null = null;
+  if (proofHash) {
+    const receipt = await loadReceipt(env, input.pairingId, proofHash);
+    if (receipt) {
+      const stalled = receipt.state === "claiming" && receipt.updated_at <= now - CLAIM_LEASE_MS;
+      if (!stalled) return await redeliver(env, input, receipt, now);
+      const taken = await db(env)
+        .prepare(
+          `UPDATE device_pairing_receipts SET updated_at = ?
+           WHERE pairing_id = ? AND proof_hash = ? AND state = 'claiming' AND updated_at = ?`,
+        )
+        .bind(now, input.pairingId, proofHash, receipt.updated_at)
+        .run();
+      if ((taken.meta.changes ?? 0) === 0) return inProgress();
+      resumed = receipt;
     }
-    return refuse(410, "pairing_expired", "This pairing code expired. Make a new one.");
   }
-  if (!constantTimeEqual(providedHash, attempt.secret_hash)) {
-    console.warn(JSON.stringify({ event: "device_pairing_wrong_secret", attempts: attempt.attempts }));
-    return attempt.attempts >= PAIRING_MAX_ATTEMPTS
-      ? refuse(403, "pairing_too_many_attempts", "Too many wrong tries. Make a new pairing code.")
-      : refuse(401, "pairing_invalid", "That pairing code isn't valid.");
+
+  // A single-use claim whose worker died before finishing goes back to pending after the lease,
+  // so the code is usable again (its device's proof, if any, is forgotten with it).
+  if (!resumed) {
+    await db(env).batch([
+      db(env)
+        .prepare(
+          `DELETE FROM device_pairing_receipts WHERE pairing_id = ? AND state = 'claiming' AND updated_at <= ?
+             AND EXISTS (SELECT 1 FROM device_pairings WHERE id = ? AND status = 'claiming' AND claimed_at <= ? AND session_id IS NULL)`,
+        )
+        .bind(input.pairingId, now - CLAIM_LEASE_MS, input.pairingId, now - CLAIM_LEASE_MS),
+      db(env)
+        .prepare(
+          `UPDATE device_pairings SET status = 'pending', claimed_at = NULL
+           WHERE id = ? AND status = 'claiming' AND claimed_at <= ? AND session_id IS NULL`,
+        )
+        .bind(input.pairingId, now - CLAIM_LEASE_MS),
+    ]);
   }
-  const reusable = attempt.reusable === 1;
-  const claimed = await db(env)
-    .prepare(
-      reusable
-        ? `UPDATE device_pairings SET attempts = 0, uses = uses + 1, claimed_at = ?, device_name = ?, platform = ?
-           WHERE id = ? AND status = 'pending' AND reusable = 1 AND secret_hash = ? RETURNING owner_user_id`
-        : `UPDATE device_pairings SET status = 'claimed', claimed_at = ?, device_name = ?, platform = ?
+
+  const providedHash = await sha256Hex(input.secret);
+  let pairing: { secret_hash: string; owner_user_id: string; reusable: number; claimedAt: number };
+  if (resumed) {
+    const row = await db(env).prepare("SELECT * FROM device_pairings WHERE id = ?").bind(input.pairingId).first<PairingRow>();
+    if (!row || !constantTimeEqual(providedHash, row.secret_hash)) {
+      return refuse(401, "pairing_invalid", "That pairing code isn't valid.");
+    }
+    const ours = row.reusable === 1 ? row.status === "pending" : row.status === "claiming" && row.session_id === null;
+    if (!ours || row.expires_at <= now) {
+      await db(env)
+        .prepare("DELETE FROM device_pairing_receipts WHERE pairing_id = ? AND proof_hash = ? AND state = 'claiming'")
+        .bind(input.pairingId, proofHash)
+        .run();
+      return refuse(410, "pairing_claimed", "This pairing code was already used.");
+    }
+    if (row.reusable !== 1) {
+      await db(env).prepare("UPDATE device_pairings SET claimed_at = ? WHERE id = ? AND status = 'claiming'").bind(now, input.pairingId).run();
+    }
+    pairing = { secret_hash: row.secret_hash, owner_user_id: row.owner_user_id, reusable: row.reusable, claimedAt: now };
+  } else {
+    const attempt = await db(env)
+      .prepare(
+        `UPDATE device_pairings SET attempts = attempts + 1
+         WHERE id = ? AND status = 'pending' AND expires_at > ? AND attempts < ?
+         RETURNING secret_hash, owner_user_id, attempts, reusable`,
+      )
+      .bind(input.pairingId, now, PAIRING_MAX_ATTEMPTS)
+      .first<{ secret_hash: string; owner_user_id: string; attempts: number; reusable: number }>();
+    if (!attempt) {
+      const row = await db(env).prepare("SELECT * FROM device_pairings WHERE id = ?").bind(input.pairingId).first<PairingRow>();
+      if (!row) return refuse(404, "pairing_invalid", "That pairing code isn't valid.");
+      if (row.status === "claiming" && row.expires_at > now) return refuse(410, "pairing_claimed", "This pairing code was already used.");
+      const state = statusOf(row, now);
+      if (state === "claimed") return refuse(410, "pairing_claimed", "This pairing code was already used.");
+      if (state === "canceled") return refuse(410, "pairing_canceled", "This pairing code was canceled.");
+      if (row.attempts >= PAIRING_MAX_ATTEMPTS) {
+        return refuse(403, "pairing_too_many_attempts", "Too many wrong tries. Make a new pairing code.");
+      }
+      return refuse(410, "pairing_expired", "This pairing code expired. Make a new one.");
+    }
+    if (!constantTimeEqual(providedHash, attempt.secret_hash)) {
+      console.warn(JSON.stringify({ event: "device_pairing_wrong_secret", attempts: attempt.attempts }));
+      return attempt.attempts >= PAIRING_MAX_ATTEMPTS
+        ? refuse(403, "pairing_too_many_attempts", "Too many wrong tries. Make a new pairing code.")
+        : refuse(401, "pairing_invalid", "That pairing code isn't valid.");
+    }
+    if (proofHash) {
+      const recorded = await db(env)
+        .prepare(
+          `INSERT INTO device_pairing_receipts (pairing_id, proof_hash, state, created_at, updated_at, expires_at)
+           VALUES (?, ?, 'claiming', ?, ?, ?) ON CONFLICT (pairing_id, proof_hash) DO NOTHING`,
+        )
+        .bind(input.pairingId, proofHash, now, now, now + RECEIPT_WINDOW_MS)
+        .run();
+      if ((recorded.meta.changes ?? 0) === 0) return inProgress();
+    }
+    if (attempt.reusable !== 1) {
+      const held = await db(env)
+        .prepare(
+          `UPDATE device_pairings SET status = 'claiming', claimed_at = ?, device_name = ?, platform = ?
            WHERE id = ? AND status = 'pending' AND secret_hash = ? RETURNING owner_user_id`,
-    )
-    .bind(now, input.deviceName ?? null, input.platform ?? null, input.pairingId, attempt.secret_hash)
-    .first<{ owner_user_id: string }>();
-  if (!claimed) return refuse(410, "pairing_claimed", "This pairing code was already used.");
+        )
+        .bind(now, input.deviceName ?? null, input.platform ?? null, input.pairingId, attempt.secret_hash)
+        .first<{ owner_user_id: string }>();
+      if (!held) {
+        if (proofHash) {
+          await db(env)
+            .prepare("DELETE FROM device_pairing_receipts WHERE pairing_id = ? AND proof_hash = ? AND state = 'claiming'")
+            .bind(input.pairingId, proofHash)
+            .run();
+        }
+        return refuse(410, "pairing_claimed", "This pairing code was already used.");
+      }
+    }
+    pairing = { secret_hash: attempt.secret_hash, owner_user_id: attempt.owner_user_id, reusable: attempt.reusable, claimedAt: now };
+  }
+
+  const reusable = pairing.reusable === 1;
+  const ownerUserId = pairing.owner_user_id;
+  let session: { id: string; token: string } | null = null;
+  // Undo everything this request did, so the code and the device's proof can be used again.
+  const compensate = async () => {
+    if (session) await deleteSession(env, session.id, ownerUserId).catch(() => undefined);
+    const undo = [
+      ...(proofHash
+        ? [
+            db(env)
+              .prepare("DELETE FROM device_pairing_receipts WHERE pairing_id = ? AND proof_hash = ? AND state = 'claiming'")
+              .bind(input.pairingId, proofHash),
+          ]
+        : []),
+      ...(reusable
+        ? []
+        : [
+            db(env)
+              .prepare(
+                `UPDATE device_pairings SET status = 'pending', claimed_at = NULL
+                 WHERE id = ? AND status = 'claiming' AND claimed_at = ? AND session_id IS NULL`,
+              )
+              .bind(input.pairingId, pairing.claimedAt),
+          ]),
+    ];
+    if (undo.length > 0) await db(env).batch(undo).catch(() => undefined);
+  };
   try {
     const context = await createAuth(env).$context;
-    const session = (await context.internalAdapter.createSession(claimed.owner_user_id, false, {
+    session = (await context.internalAdapter.createSession(ownerUserId, false, {
       ipAddress: clientIp(request),
       userAgent: [input.deviceName, input.platform, request.headers.get("user-agent")]
         .filter(Boolean)
@@ -341,28 +521,74 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
         .slice(0, 400),
     })) as { id: string; token: string } | null;
     if (!session?.token) throw new Error("No session was created.");
-    await db(env)
-      .prepare(
-        reusable
-          ? "INSERT INTO device_pairing_sessions (pairing_id, session_id, created_at) VALUES (?, ?, ?)"
-          : "UPDATE device_pairings SET session_id = ? WHERE id = ?",
-      )
-      .bind(...(reusable ? [input.pairingId, session.id, now] : [session.id, input.pairingId]))
-      .run();
-    console.log(JSON.stringify({ event: "device_pairing_claimed", platform: input.platform ?? null, reusable }));
-    const body: PairingClaimResponse = {
-      sessionToken: await signedSessionToken(env, session.token),
-      userId: claimed.owner_user_id,
-      server: await serverDiscovery(env),
-    };
-    return json(body);
-  } catch (error) {
-    if (!reusable) {
-      await db(env)
-        .prepare("UPDATE device_pairings SET status = 'pending', claimed_at = NULL WHERE id = ? AND session_id IS NULL")
-        .bind(input.pairingId)
-        .run();
+    const sessionToken = await signedSessionToken(env, session.token);
+    const finish = [
+      reusable
+        ? db(env)
+            .prepare(
+              `UPDATE device_pairings SET attempts = 0, uses = uses + 1, claimed_at = ?, device_name = ?, platform = ?
+               WHERE id = ? AND status = 'pending' AND reusable = 1 AND secret_hash = ?`,
+            )
+            .bind(now, input.deviceName ?? null, input.platform ?? null, input.pairingId, pairing.secret_hash)
+        : db(env)
+            .prepare(
+              `UPDATE device_pairings SET status = 'claimed', session_id = ?
+               WHERE id = ? AND status = 'claiming' AND claimed_at = ? AND session_id IS NULL`,
+            )
+            .bind(session.id, input.pairingId, pairing.claimedAt),
+      ...(reusable
+        ? [
+            db(env)
+              .prepare("INSERT INTO device_pairing_sessions (pairing_id, session_id, created_at) VALUES (?, ?, ?)")
+              .bind(input.pairingId, session.id, now),
+          ]
+        : []),
+      ...(proofHash
+        ? [
+            db(env)
+              .prepare(
+                `UPDATE device_pairing_receipts
+                   SET state = 'complete', session_id = ?, user_id = ?, token_enc = ?, deliveries = 1, updated_at = ?, expires_at = ?
+                 WHERE pairing_id = ? AND proof_hash = ? AND state = 'claiming'`,
+              )
+              .bind(
+                session.id,
+                ownerUserId,
+                await symmetricEncrypt({ key: cipherKey(env), data: sessionToken }),
+                now,
+                now + RECEIPT_WINDOW_MS,
+                input.pairingId,
+                proofHash,
+              ),
+          ]
+        : []),
+    ];
+    const results = await db(env).batch(finish);
+    const lost = results.some((result) => (result.meta.changes ?? 0) === 0);
+    if (lost) {
+      // Someone else finished or took over this pairing meanwhile: this session never reaches a device.
+      await deleteSession(env, session.id, ownerUserId).catch(() => undefined);
+      const undo = [
+        ...(reusable
+          ? [db(env).prepare("DELETE FROM device_pairing_sessions WHERE pairing_id = ? AND session_id = ?").bind(input.pairingId, session.id)]
+          : []),
+        ...(proofHash
+          ? [
+              db(env)
+                .prepare("DELETE FROM device_pairing_receipts WHERE pairing_id = ? AND proof_hash = ? AND session_id = ?")
+                .bind(input.pairingId, proofHash, session.id),
+            ]
+          : []),
+      ];
+      if (undo.length > 0) await db(env).batch(undo).catch(() => undefined);
+      return refuse(410, "pairing_claimed", "This pairing code was already used.");
     }
+    console.log(
+      JSON.stringify({ event: "device_pairing_claimed", platform: input.platform ?? null, reusable, proof: Boolean(proofHash) }),
+    );
+    return await claimBody(env, sessionToken, ownerUserId);
+  } catch (error) {
+    await compensate();
     console.error(
       JSON.stringify({
         event: "device_pairing_claim_failed",
@@ -389,6 +615,7 @@ export const sweepDevicePairings = async (env: Cloudflare.Env, now = Date.now())
       .prepare("DELETE FROM device_pairing_sessions WHERE pairing_id IN (SELECT id FROM device_pairings WHERE expires_at < ?)")
       .bind(now - DAY_MS),
     db(env).prepare("DELETE FROM device_pairings WHERE expires_at < ?").bind(now - DAY_MS),
+    db(env).prepare("DELETE FROM device_pairing_receipts WHERE expires_at < ?").bind(now),
     db(env).prepare("DELETE FROM device_pairing_rate WHERE window_start < ?").bind(now - CLAIM_WINDOW_MS),
   ]);
 };

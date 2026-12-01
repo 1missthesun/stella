@@ -10,6 +10,14 @@ import {
 import { forkAbortTimer } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import { RpcError, toBackendError, unknownOperation } from "./errors.js";
 import { sessionRevokedBy, type SessionRevocations } from "../session-revocation.js";
+import {
+  OWNER_WRITER_GENERATION,
+  OwnerWriterFloorError,
+  migrationWriterFloor,
+  writerFloorLedgerId,
+  writerFloorOfLedgerId,
+  type OwnerClient,
+} from "./writer-floor.js";
 import type {
   InternalDef,
   OwnerCaller,
@@ -272,8 +280,21 @@ export class OwnerStore {
       .exec<{ id: string; contracts: number }>("SELECT id, contracts FROM _owner_migrations")
       .toArray();
     const known = new Set(this.registry.migrations.map((migration) => migration.id));
+    let floor = 0;
+    let floorRaisedBy: string | null = null;
+    for (const row of ledger) {
+      const generation = writerFloorOfLedgerId(row.id);
+      if (generation !== null && generation > floor) {
+        floor = generation;
+        floorRaisedBy = row.id;
+      }
+    }
+    if (floor > OWNER_WRITER_GENERATION) {
+      this.log("error", "owner_writer_floor_refused", { floor, generation: OWNER_WRITER_GENERATION });
+      throw new OwnerWriterFloorError(floor, floorRaisedBy);
+    }
     const unknownContractions = ledger
-      .filter((row) => row.contracts === 1 && !known.has(row.id))
+      .filter((row) => row.contracts === 1 && !known.has(row.id) && writerFloorOfLedgerId(row.id) === null)
       .map((row) => row.id);
     if (unknownContractions.length > 0) {
       throw new Error(
@@ -284,7 +305,19 @@ export class OwnerStore {
     for (const migration of this.registry.migrations) {
       if (applied.has(migration.id)) continue;
       const contracts = migration.statements.some((statement) => CONTRACTING_STATEMENT.test(statement));
+      const needs = migrationWriterFloor(migration);
+      if (needs > OWNER_WRITER_GENERATION) {
+        throw new Error(`Owner migration ${migration.id} needs writer ${needs}; this code is writer ${OWNER_WRITER_GENERATION}.`);
+      }
       this.transaction(() => {
+        // The floor goes up in the same commit as the first data that needs it, never after.
+        for (let generation = floor + 1; generation <= needs; generation++) {
+          this.sql.exec(
+            "INSERT OR IGNORE INTO _owner_migrations (id, applied_at, contracts) VALUES (?, ?, 1)",
+            writerFloorLedgerId(generation),
+            Date.now(),
+          );
+        }
         for (const statement of migration.statements) this.sql.exec(statement);
         this.forgetSchema();
         this.sql.exec(
@@ -294,8 +327,28 @@ export class OwnerStore {
           contracts ? 1 : 0,
         );
       });
+      if (needs > floor) floor = needs;
     }
+    this.raiseWriterFloor(floor);
     this.schemaReady = true;
+  }
+
+  /**
+   * Migrations applied before they declared a floor (and owners created before the floor existed)
+   * still need it: raise it to the highest floor any applied migration needs.
+   */
+  private raiseWriterFloor(current: number): void {
+    const needs = this.registry.migrations.reduce((max, migration) => Math.max(max, migrationWriterFloor(migration)), 0);
+    if (needs <= current) return;
+    this.transaction(() => {
+      for (let generation = current + 1; generation <= needs; generation++) {
+        this.sql.exec(
+          "INSERT OR IGNORE INTO _owner_migrations (id, applied_at, contracts) VALUES (?, ?, 1)",
+          writerFloorLedgerId(generation),
+          Date.now(),
+        );
+      }
+    });
   }
 
   private transaction<T>(fn: () => T): T {
@@ -455,9 +508,10 @@ export class OwnerStore {
     };
   }
 
-  context(caller: OwnerCaller | null, now = Date.now()): OwnerContext {
+  context(caller: OwnerCaller | null, now = Date.now(), client?: OwnerClient): OwnerContext {
     this.ensureSchema();
     return {
+      ...(client ? { client } : {}),
       ownerId: this.ownerIdOf(),
       host: this.host,
       caller,
@@ -473,6 +527,7 @@ export class OwnerStore {
     name: string,
     args: unknown,
     caller: OwnerCaller | null,
+    client?: OwnerClient,
   ): Promise<RpcResponse> {
     const def = this.registry.calls.get(name);
     if (!def || def.scope !== "owner") {
@@ -486,7 +541,7 @@ export class OwnerStore {
         throw new RpcError("FORBIDDEN", "This request belongs to another account.");
       }
       const parsed = def.parse(args ?? {});
-      const value = await def.handler(this.context(caller), parsed as never);
+      const value = await def.handler(this.context(caller, Date.now(), client), parsed as never);
       return { ok: true, value: value ?? null };
     } catch (error) {
       if (!(error instanceof RpcError)) {

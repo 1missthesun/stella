@@ -1,4 +1,5 @@
 import { rpcErrorStatus, type RpcResponse } from "@stella/contracts/backend/protocol";
+import { CLIENT_CAPABILITIES_HEADER, parseClientCapabilities } from "@stella/contracts/backend/client-capabilities";
 import { emailFeatureOnFor } from "@stella/contracts/email-feature";
 import {
   FINISH_CONNECT_PATH,
@@ -83,8 +84,19 @@ const authenticate = async (
 const failBody = (body: Extract<BodyResult<unknown>, { ok: false }>, invalid: string): Response =>
   fail(body.status, body.status === 413 ? body.error : invalid);
 
-const rpc = async (env: RouteEnv, caller: OwnerCaller, name: string, args: unknown): Promise<RpcResponse> =>
-  await ownerGateStub(env.OWNER_GATES, caller.ownerId).ownerRpc({ name, args, caller });
+const rpc = async (
+  env: RouteEnv,
+  caller: OwnerCaller,
+  name: string,
+  args: unknown,
+  request: Request,
+): Promise<RpcResponse> =>
+  await ownerGateStub(env.OWNER_GATES, caller.ownerId).ownerRpc({
+    name,
+    args,
+    caller,
+    capabilities: parseClientCapabilities(request.headers.get(CLIENT_CAPABILITIES_HEADER)),
+  });
 
 const internal = async (env: RouteEnv, ownerId: string, name: string, args: unknown): Promise<RpcResponse> => {
   const gate = ownerGateStub(env.OWNER_GATES, ownerId);
@@ -106,7 +118,7 @@ const ownerCall = async (
     if (!read.ok) return failBody(read, "Invalid JSON body.");
     body = read.value;
   }
-  return respond(await rpc(env, auth.caller, name, args(body, new URL(request.url))));
+  return respond(await rpc(env, auth.caller, name, args(body, new URL(request.url)), request));
 };
 
 const actions = async (request: Request, env: RouteEnv): Promise<Response> => {
@@ -194,7 +206,7 @@ const xRequest = async (request: Request, env: RouteEnv): Promise<Response> => {
     path: body.path,
     ...(body.query !== undefined ? { query: body.query } : {}),
     ...(body.body !== undefined ? { body: body.body } : {}),
-  });
+  }, request);
   if (!response.ok) return respond(response);
   const { status, payload } = response.value as { status: number; payload: unknown };
   return json(payload, status);

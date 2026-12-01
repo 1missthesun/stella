@@ -239,6 +239,8 @@ export type OwnerContext = {
   host: OwnerHost;
   caller: OwnerCaller | null;
   crew?: OwnerCrewScope;
+  /** What the calling HTTP client said it understands; absent for internal callers. See `requireClientCapability`. */
+  client?: import("./writer-floor.js").OwnerClient;
   db: OwnerDb;
   jobs: OwnerJobs;
   env: Cloudflare.Env;

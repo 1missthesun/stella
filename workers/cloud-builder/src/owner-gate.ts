@@ -19,6 +19,7 @@ import type {
   OwnerPurgeMode,
 } from "./owner-store/registry.js";
 import { createGateHost } from "./owner-store/gate-host.js";
+import { ownerClient } from "./owner-store/writer-floor.js";
 import { isUnknownOperation, RpcError, toBackendError } from "./owner-store/errors.js";
 import { crewRefusal } from "./owner-store/crew-scope.js";
 import type { OwnerCrewScope } from "./owner-store/registry.js";
@@ -416,6 +417,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     name: string;
     args: unknown;
     caller: OwnerCaller;
+    /** The HTTP client's `x-stella-capabilities`; absent when another part of the cloud calls on the owner's behalf. */
+    capabilities?: string[];
   }): Promise<RpcResponse> {
     await this.ensureTestClaude();
     const store = this.ownerStore();
@@ -432,7 +435,12 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     noteCallerIdentity(db, input.caller);
-    const response = await store.call(input.name, input.args, input.caller);
+    const response = await store.call(
+      input.name,
+      input.args,
+      input.caller,
+      input.capabilities ? ownerClient(input.capabilities) : undefined,
+    );
     if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());
     }

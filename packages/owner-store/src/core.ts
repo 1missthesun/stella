@@ -35,6 +35,13 @@ export type OwnerJobs = {
 export type Migration = {
   id: string;
   statements: string[];
+  /**
+   * The owner writer generation this migration's semantics need. Applying it raises the owner's
+   * durable writer floor to this value first, so a store whose code is older refuses the owner
+   * instead of writing old-shape rows past the new rules. Leave it out for purely additive changes
+   * an older writer can't misuse.
+   */
+  writerFloor?: number;
 };
 
 /** A call's context in any store. */

@@ -105,7 +105,7 @@ export const runtimeWorkerEntryVariants = (workerEntryPath: string): string[] =>
     workerEntryPath,
     runtimeSourceEntryPath(root),
     runtimeBytecodeLoaderPath(root),
-    path.join(root, "packages", "desktop", "dist-electron", "runtime-aot", "worker-"),
+    path.join(root, "packages", "desktop", "dist", "runtime-aot", "worker-"),
   ];
   return variants.filter((entry, index) => variants.indexOf(entry) === index);
 };

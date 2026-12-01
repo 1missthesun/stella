@@ -29,7 +29,7 @@ import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
-import type { AgentMessageDelivery, AgentStopMiss, AgentStopResult } from "@stella/contracts/backend/agent-threads";
+import { agentStopMissText, type AgentMessageDelivery, type AgentStopResult } from "@stella/contracts/backend/agent-threads";
 import { agentReportReceipt, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import { agentInputAction, agentInputSender, isAutomaticInputId, isOwnWakeId, type AgentInputSender } from "@stella/contracts/agent-rules";
 import { deviceEngineSignIns, deviceModelRefusal, type ExecutionContextSnapshot, type ExecutionDestination } from "@stella/contracts/execution-context";
@@ -104,6 +104,7 @@ import {
   StellaAgentsDoc,
   type AgentDirectoryHost,
   type AgentModelChoice,
+  type AgentSubtreeStop,
   type RemoteAgentHost,
   type RunsOn,
   unansweredText,
@@ -1554,15 +1555,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       stop: async ({ key, threadId, requesterThreadId, elsewhere }) => {
         if (!requesterThreadId && !elsewhere) {
           const here = await stopLocalAgent(threadId);
-          if (here !== "not_found") {
-            return {
-              threadId,
-              outcome: "stopped",
-              where: "on this computer",
-              ...(here.elsewhere.length ? { descendants: here.elsewhere } : {}),
-              ...(here.missed.length ? { missed: here.missed } : {}),
-            };
-          }
+          if (here !== "not_found") return localStopReceipt(threadId, here);
         }
         if (!cloud) {
           throw new Error(
@@ -1622,14 +1615,32 @@ export function desktopChats(options: DesktopChatsOptions) {
     return undefined;
   };
 
-  const stopLocalAgent = async (threadId: string): Promise<{ elsewhere: AgentStopResult[]; missed: AgentStopMiss[] } | "not_found"> => {
+  const stopLocalAgent = async (threadId: string): Promise<Pick<AgentSubtreeStop, "root" | "elsewhere" | "missed"> | "not_found"> => {
     const conversationId = await chatOfTask(threadId);
     if (!conversationId) return "not_found";
     const chat = await ready(conversationId);
     const stopped = await chat.stopAgent(threadId, context);
     if (!stopped) return "not_found";
     for (const local of stopped.local) for (const engine of cliEngines) engine.stop(conversationId, local);
-    return { elsewhere: stopped.elsewhere, missed: stopped.missed };
+    return { root: stopped.root, elsewhere: stopped.elsewhere, missed: stopped.missed };
+  };
+
+  /**
+   * The receipt of a stop of an agent indexed here, from its own root: "stopped on this computer" only when it ran
+   * here; the answer of where it runs now when it had moved; and no receipt at all (an error naming what is not known
+   * to have stopped) when that answer never came.
+   */
+  const localStopReceipt = (threadId: string, stopped: Pick<AgentSubtreeStop, "root" | "elsewhere" | "missed">): AgentStopResult => {
+    const { root } = stopped;
+    if ("miss" in root) throw new Error(agentStopMissText([root.miss, ...stopped.missed.filter((miss) => miss !== root.miss)]));
+    const own = "receipt" in root ? root.receipt : undefined;
+    const below = stopped.elsewhere.filter((result) => result !== own);
+    const missed = [...(own?.missed ?? []), ...stopped.missed.filter((miss) => !own?.missed?.includes(miss))];
+    return {
+      ...(own ?? { threadId, outcome: "stopped" as const, where: "on this computer" }),
+      ...(below.length || own?.descendants?.length ? { descendants: [...(own?.descendants ?? []), ...below] } : {}),
+      ...(missed.length ? { missed } : {}),
+    };
   };
 
   const appendHiddenNote = async (chat: Chat, conversationId: string, appendId: string, text: string, at: number) => {

@@ -247,7 +247,12 @@ export const runsHandlers: WorkerRpcHandlers = {
     const threadId = String(payload.threadId ?? "");
     session.runnerCell.get()?.computerAgents.dropQueuedStarts(threadId);
     const stopped = await piStopAgent(session, ctx.hostBus, threadId);
-    return { outcome: stopped === "not_found" ? "not_found" : "stopped" };
+    if (stopped === "not_found") return { outcome: "not_found" };
+    // Its own root receipt: stopped here, the answer of where it had moved, or refused when that answer never came
+    // (so it is reported as not known to have stopped, never as stopped).
+    const { root } = stopped;
+    if ("miss" in root) return { outcome: "refused" };
+    return { outcome: "receipt" in root && root.receipt.outcome === "not_running" ? "not_running" : "stopped" };
   },
 
   [METHOD_NAMES.INTERNAL_WORKER_PLACEMENT_RECONCILED]: () => {

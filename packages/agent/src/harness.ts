@@ -19,6 +19,7 @@ import {
   stellaAgents,
   STELLA_AGENT_WAITING_EXTENSION,
   type AgentOrigin,
+  type AgentSubtreeStop,
   type PlacedAgentResult,
   type PlacedAgentRun,
   type StellaAgentRecord,
@@ -103,7 +104,7 @@ export type OpenStellaHarness = {
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }>;
   markCatchUp(threadId: string, context: Context): Promise<void>;
-  stopAgent(threadId: string, context: Context): Promise<{ local: string[]; elsewhere: AgentStopResult[]; missed: AgentStopMiss[] } | undefined>;
+  stopAgent(threadId: string, context: Context): Promise<AgentSubtreeStop | undefined>;
   agentStanding(
     threadId: string,
     context: Context,

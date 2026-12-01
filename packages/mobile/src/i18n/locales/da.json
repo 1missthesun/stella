@@ -61,13 +61,10 @@
       "usage": {
         "title": "Forbrug",
         "oneTimeNote": "Engangs, nulstilles ikke",
-        "rolling": "{hours}-timersgrænse",
-        "weekly": "Ugentlig grænse",
         "resets": "Nulstilles {date}",
-        "startsNext": "Starter ved din næste brug",
         "credit": "Ekstra kredit",
         "outTitle": "Dit forbrug er opbrugt for nu",
-        "outBody": "Den nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
+        "outBody": "Dit budget nulstilles {date}. Tilføj kredit eller opgrader for at fortsætte nu.",
         "outBodyNoDate": "Tilføj kredit eller opgrader for at fortsætte nu.",
         "freeOutTitle": "Du har brugt dit gratis forbrug",
         "freeOutBody": "Vælg et abonnement eller tilføj kredit for at fortsætte.",
@@ -75,17 +72,11 @@
         "creditBody": "Dit abonnements grænse er opbrugt indtil {date}. Kreditten dækker, hvad Stella laver indtil da.",
         "upgradeTo": "Opgrader til {plan}",
         "percentUsed": "{percent} brugt",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Du har brugt {percent} af din {hours}-timersgrænse, så nye chats bruger den lettere model indtil {date}.",
-          "weekly": "Du har brugt {percent} af din ugentlige grænse, så nye chats bruger den lettere model indtil {date}.",
-          "monthly": "Du har brugt {percent} af denne måneds forbrug, så nye chats bruger den lettere model indtil {date}."
-        },
-        "outLimit": {
-          "rolling": "Du har brugt hele din {hours}-timersgrænse",
-          "weekly": "Du har brugt hele din ugentlige grænse",
-          "monthly": "Du har brugt hele denne måneds forbrug"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "heading": "Vælg dit abonnement",

@@ -61,13 +61,10 @@
       "usage": {
         "title": "Gebruik",
         "oneTimeNote": "Eenmalig, wordt niet gereset",
-        "rolling": "Limiet van {hours} uur",
-        "weekly": "Weeklimiet",
         "resets": "Reset: {date}",
-        "startsNext": "Begint bij je volgende gebruik",
         "credit": "Extra tegoed",
         "outTitle": "Je gebruik is voorlopig op",
-        "outBody": "Hij wordt {date} gereset. Voeg tegoed toe of upgrade om nu verder te gaan.",
+        "outBody": "Je budget wordt gereset: {date}. Voeg tegoed toe of upgrade om nu door te gaan.",
         "outBodyNoDate": "Voeg tegoed toe of upgrade om nu door te gaan.",
         "freeOutTitle": "Je hebt je gratis gebruik opgebruikt",
         "freeOutBody": "Kies een abonnement of voeg tegoed toe om door te gaan.",
@@ -75,17 +72,11 @@
         "creditBody": "De limiet van je abonnement is op tot {date}. Je tegoed dekt wat Stella tot dan doet.",
         "upgradeTo": "Upgrade naar {plan}",
         "percentUsed": "{percent} gebruikt",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Je hebt {percent} van je limiet van {hours} uur gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "weekly": "Je hebt {percent} van je weeklimiet gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model.",
-          "monthly": "Je hebt {percent} van het tegoed van deze maand gebruikt, dus nieuwe chats gebruiken tot {date} het lichtere model."
-        },
-        "outLimit": {
-          "rolling": "Je hebt je hele limiet van {hours} uur gebruikt",
-          "weekly": "Je hebt je hele weeklimiet gebruikt",
-          "monthly": "Je hebt het hele tegoed van deze maand gebruikt"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "heading": "Kies je abonnement",

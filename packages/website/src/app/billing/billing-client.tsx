@@ -19,7 +19,6 @@ import {
   type BillingPlan,
   type PaidBillingPlan,
 } from "@/lib/plans";
-import { LIGHTER_MODEL_AT_USED_SHARE, limitingUsageLimit } from "@stella/contracts/billing-plans";
 import { billingMockStatus, readBillingMockMode, type BillingMockMode } from "./billing-mock";
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
@@ -388,14 +387,15 @@ function UsageSection({
   const reserved = Number.isFinite(usage.reservedUsd) ? usage.reservedUsd : 0;
   const available: number | null | undefined = usage.availableUsd;
   const blocked = typeof available === "number" && available <= 0.0001;
-  const hours = def.budget.rollingWindowHours;
-  const limitName = (kind: "rolling" | "weekly" | "monthly") =>
-    kind === "rolling" ? `your ${hours}-hour limit` : kind === "weekly" ? "your weekly limit" : "this month's allowance";
-  const outLimit = oneTime ? null : limitingUsageLimit(usage, 1);
-  const blockingReset = outLimit?.resetsAt ?? null;
-  const lighterUntil =
-    !oneTime && typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
-  const lighterLimit = lighterUntil ? limitingUsageLimit(usage, LIGHTER_MODEL_AT_USED_SHARE) : null;
+  const blockingReset = (() => {
+    if (oneTime) return null;
+    const windows = [
+      { used: usage.rollingUsedUsd, limit: usage.rollingLimitUsd, at: usage.rollingResetsAt },
+      { used: usage.weeklyUsedUsd, limit: usage.weeklyLimitUsd, at: usage.weeklyResetsAt },
+      { used: usage.monthlyUsedUsd, limit: usage.monthlyLimitUsd, at: usage.monthlyResetsAt },
+    ].filter((w) => w.used >= w.limit && w.limit > 0 && typeof w.at === "number");
+    return windows.length ? Math.max(...windows.map((w) => w.at)) : null;
+  })();
   const next = plan === "free" ? "plus" : plan === "plus" ? "pro" : plan === "pro" ? "max" : null;
   const windowCaption = (used: number, limit: number, at: number) => (
     <>
@@ -404,12 +404,29 @@ function UsageSection({
     </>
   );
 
+  const left = usage.left;
+  const leftSummary = left
+    ? left.replies <= 0 && left.voiceMinutes <= 0
+      ? "0 replies left"
+      : left.voiceMinutes > 0
+        ? `~${left.replies.toLocaleString("en-US")} replies or ~${left.voiceMinutes.toLocaleString("en-US")} min live voice left`
+        : `~${left.replies.toLocaleString("en-US")} replies left`
+    : null;
+  const activeResetAt = left && left.limit !== "lifetime" && left.resetsAt ? left.resetsAt : usage.monthlyResetsAt;
+  const lighterUntil = typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now ? usage.lighterModelUntil : null;
+
   return (
     <Section id="usage" title="Usage" lede={lede}>
       <div className="billing-total">
         <div className="billing-total-head">
-          <span className="billing-total-amount">{usedPercent(mainUsed, mainLimit)}</span>
-          <span className="billing-muted">{oneTime ? "of your free usage used" : "used this month"}</span>
+          {leftSummary ? (
+            <span className="billing-total-amount">{leftSummary}</span>
+          ) : (
+            <>
+              <span className="billing-total-amount">{usedPercent(mainUsed, mainLimit)}</span>
+              <span className="billing-muted">{oneTime ? "of your free usage used" : "used this month"}</span>
+            </>
+          )}
         </div>
         <Meter
           large
@@ -428,19 +445,16 @@ function UsageSection({
                   </>
                 ) : null}
               </span>
-              <span className="billing-muted">{oneTime ? "One-time, doesn't reset" : resetLabel(usage.monthlyResetsAt, now)}</span>
+              <span className="billing-muted">{oneTime ? "One-time, doesn't reset" : resetLabel(activeResetAt, now)}</span>
             </>
           }
         />
       </div>
 
-      {lighterUntil && lighterLimit && lighterLimit.kind !== "lifetime" && !blocked ? (
+      {lighterUntil && !blocked ? (
         <div className="billing-callout billing-callout--info" role="status">
           <div>
-            <span>
-              You&apos;ve used {usedPercent(lighterLimit.share, 1)} of {limitName(lighterLimit.kind)}, so new chats use the
-              lighter model until {whenLabel(lighterUntil, now).replace(/^(at|on) /, "")}.
-            </span>
+            <span>You&apos;re near your limit, so new chats use the lighter model until it resets at {timeFormat.format(lighterUntil)}.</span>
           </div>
         </div>
       ) : null}
@@ -448,18 +462,12 @@ function UsageSection({
       {blocked ? (
         <div className="billing-callout" role="status">
           <div>
-            <strong>
-              {oneTime
-                ? "You've used your free usage"
-                : outLimit && outLimit.kind !== "lifetime"
-                  ? `You've used all of ${limitName(outLimit.kind)}`
-                  : "You're out of usage for now"}
-            </strong>
+            <strong>{oneTime ? "You've used your free usage" : "You're out of usage for now"}</strong>
             <span>
               {oneTime
                 ? "Choose a plan or add credit to keep going."
                 : blockingReset
-                  ? `It resets ${whenLabel(blockingReset, now)}. Add credit or upgrade to keep going now.`
+                  ? `Stella picks up again ${whenLabel(blockingReset, now)}. Add credit or upgrade to keep going now.`
                   : "Add credit or upgrade to keep going now."}
             </span>
           </div>
@@ -486,7 +494,7 @@ function UsageSection({
       {oneTime ? null : (
         <div className="billing-rows">
           <Row
-            label={`${hours}-hour limit`}
+            label={`Next ${def.budget.rollingWindowHours} hours`}
             hint="Spreads your usage so one busy stretch can't use up the week."
           >
             <Meter
@@ -495,7 +503,7 @@ function UsageSection({
               caption={windowCaption(usage.rollingUsedUsd, usage.rollingLimitUsd, usage.rollingResetsAt)}
             />
           </Row>
-          <Row label="Weekly limit" hint="Spreads your usage so one week can't use up the month.">
+          <Row label="This week" hint="Spreads your usage so one week can't use up the month.">
             <Meter
               used={usage.weeklyUsedUsd}
               limit={usage.weeklyLimitUsd}

@@ -580,14 +580,14 @@
         "oneTimeNote": "ครั้งเดียว ไม่รีเซ็ต",
         "used": "ใช้ไปแล้ว",
         "held": "กันไว้สำหรับงานที่กำลังทำ",
-        "rolling": "ขีดจำกัด {hours} ชั่วโมง",
-        "weekly": "ขีดจำกัดรายสัปดาห์",
+        "rolling": "{hours} ชั่วโมงถัดไป",
+        "weekly": "สัปดาห์นี้",
         "resets": "รีเซ็ต {date}",
         "startsNext": "เริ่มเมื่อคุณใช้งานครั้งถัดไป",
         "credit": "เครดิตเพิ่มเติม",
         "creditHint": "ใช้เมื่องบของแพ็กเกจหมด",
         "outTitle": "การใช้งานของคุณหมดแล้วในตอนนี้",
-        "outBody": "จะรีเซ็ต {date} เพิ่มเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
+        "outBody": "งบของคุณจะรีเซ็ต {date} เติมเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
         "outBodyNoDate": "เติมเครดิตหรืออัปเกรดเพื่อใช้งานต่อทันที",
         "freeOutTitle": "คุณใช้การใช้งานฟรีหมดแล้ว",
         "freeOutBody": "เลือกแพ็กเกจหรือเติมเครดิตเพื่อใช้งานต่อ",
@@ -599,17 +599,11 @@
         "usedOneTime": "ของการใช้งานฟรีที่ใช้ไป",
         "rollingNote": "กระจายการใช้งานเพื่อไม่ให้ช่วงที่ยุ่งช่วงเดียวใช้หมดทั้งสัปดาห์",
         "weeklyNote": "กระจายการใช้งานเพื่อไม่ให้สัปดาห์เดียวใช้หมดทั้งเดือน",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "คุณใช้ไป {percent} ของขีดจำกัด {hours} ชั่วโมงแล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}",
-          "weekly": "คุณใช้ไป {percent} ของขีดจำกัดรายสัปดาห์แล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}",
-          "monthly": "คุณใช้ไป {percent} ของโควตาเดือนนี้แล้ว แชทใหม่จึงใช้โมเดลที่เบากว่าจนถึง {date}"
-        },
-        "outLimit": {
-          "rolling": "คุณใช้ขีดจำกัด {hours} ชั่วโมงหมดแล้ว",
-          "weekly": "คุณใช้ขีดจำกัดรายสัปดาห์หมดแล้ว",
-          "monthly": "คุณใช้โควตาเดือนนี้หมดแล้ว"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "แพ็กเกจ",

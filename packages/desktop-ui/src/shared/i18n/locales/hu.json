@@ -586,14 +586,14 @@
         "oneTimeNote": "Egyszeri, nem újul meg",
         "used": "Felhasznált",
         "held": "Futó munkára lefoglalva",
-        "rolling": "{hours} órás korlát",
-        "weekly": "Heti korlát",
+        "rolling": "Következő {hours} óra",
+        "weekly": "Ezen a héten",
         "resets": "Megújul: {date}",
         "startsNext": "A következő használattal indul",
         "credit": "Extra kredit",
         "creditHint": "Akkor használódik, amikor a csomagod kerete elfogy.",
         "outTitle": "Egyelőre elfogyott a kereted",
-        "outBody": "{date} nullázódik. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
+        "outBody": "A kereted megújul: {date}. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "outBodyNoDate": "Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "freeOutTitle": "Elhasználtad az ingyenes keretet",
         "freeOutBody": "Válassz csomagot vagy adj hozzá kreditet a folytatáshoz.",
@@ -605,17 +605,11 @@
         "usedOneTime": "az ingyenes keretedből felhasználva",
         "rollingNote": "Elosztja a használatot, hogy egy sűrű időszak ne merítse ki az egész hetet.",
         "weeklyNote": "Elosztja a használatot, hogy egy hét ne merítse ki az egész hónapot.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "A {hours} órás korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "weekly": "A heti korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "monthly": "Az e havi keret {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják."
-        },
-        "outLimit": {
-          "rolling": "Felhasználtad a teljes {hours} órás korlátodat",
-          "weekly": "Felhasználtad a teljes heti korlátodat",
-          "monthly": "Felhasználtad a teljes e havi keretet"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Csomag",

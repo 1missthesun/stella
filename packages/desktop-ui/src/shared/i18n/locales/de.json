@@ -586,14 +586,14 @@
         "oneTimeNote": "Einmalig, wird nicht zurückgesetzt",
         "used": "Verbraucht",
         "held": "Für laufende Arbeit reserviert",
-        "rolling": "{hours}-Stunden-Limit",
-        "weekly": "Wochenlimit",
+        "rolling": "Nächste {hours} Stunden",
+        "weekly": "Diese Woche",
         "resets": "Wird zurückgesetzt: {date}",
         "startsNext": "Beginnt mit deiner nächsten Nutzung",
         "credit": "Zusatzguthaben",
         "creditHint": "Wird genutzt, wenn das Budget deines Plans aufgebraucht ist.",
         "outTitle": "Dein Nutzungsbudget ist vorerst aufgebraucht",
-        "outBody": "Es wird {date} zurückgesetzt. Füge Guthaben hinzu oder führe ein Upgrade durch, um jetzt weiterzumachen.",
+        "outBody": "Dein Budget wird zurückgesetzt: {date}. Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
         "outBodyNoDate": "Lade Guthaben auf oder upgrade, um sofort weiterzumachen.",
         "freeOutTitle": "Du hast deine kostenlose Nutzung aufgebraucht",
         "freeOutBody": "Wähle einen Plan oder lade Guthaben auf, um weiterzumachen.",
@@ -605,17 +605,11 @@
         "usedOneTime": "deiner Gratis-Nutzung verbraucht",
         "rollingNote": "Verteilt deine Nutzung, damit eine intensive Phase nicht die ganze Woche aufbraucht.",
         "weeklyNote": "Verteilt deine Nutzung, damit eine Woche nicht den ganzen Monat aufbraucht.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Du hast {percent} deines {hours}-Stunden-Limits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
-          "weekly": "Du hast {percent} deines Wochenlimits genutzt, daher nutzen neue Chats bis {date} das leichtere Modell.",
-          "monthly": "Du hast {percent} deines Monatskontingents genutzt, daher nutzen neue Chats bis {date} das leichtere Modell."
-        },
-        "outLimit": {
-          "rolling": "Du hast dein {hours}-Stunden-Limit aufgebraucht",
-          "weekly": "Du hast dein Wochenlimit aufgebraucht",
-          "monthly": "Du hast dein Monatskontingent aufgebraucht"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Plan",

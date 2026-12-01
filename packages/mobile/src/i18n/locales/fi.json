@@ -61,13 +61,10 @@
       "usage": {
         "title": "Käyttö",
         "oneTimeNote": "Kertaluonteinen, ei nollaudu",
-        "rolling": "{hours} tunnin raja",
-        "weekly": "Viikkoraja",
         "resets": "Nollautuu {date}",
-        "startsNext": "Alkaa seuraavasta käytöstä",
         "credit": "Lisäsaldo",
         "outTitle": "Käyttösi on toistaiseksi lopussa",
-        "outBody": "Se nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
+        "outBody": "Budjettisi nollautuu {date}. Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "outBodyNoDate": "Lisää saldoa tai päivitä tilaus jatkaaksesi heti.",
         "freeOutTitle": "Olet käyttänyt ilmaisen käyttösi",
         "freeOutBody": "Valitse tilaus tai lisää saldoa jatkaaksesi.",
@@ -75,17 +72,11 @@
         "creditBody": "Tilauksesi raja on käytetty {date} asti. Saldo kattaa Stellan työn siihen asti.",
         "upgradeTo": "Päivitä tilaukseen {plan}",
         "percentUsed": "{percent} käytetty",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Olet käyttänyt {percent} {hours} tunnin rajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
-          "weekly": "Olet käyttänyt {percent} viikkorajastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti.",
-          "monthly": "Olet käyttänyt {percent} tämän kuun käyttövarastasi, joten uudet keskustelut käyttävät kevyempää mallia {date} asti."
-        },
-        "outLimit": {
-          "rolling": "Olet käyttänyt koko {hours} tunnin rajasi",
-          "weekly": "Olet käyttänyt koko viikkorajasi",
-          "monthly": "Olet käyttänyt koko tämän kuun käyttövarasi"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "heading": "Valitse tilauksesi",

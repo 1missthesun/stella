@@ -61,13 +61,10 @@
       "usage": {
         "title": "Användning",
         "oneTimeNote": "Engångs, återställs inte",
-        "rolling": "{hours}-timmarsgräns",
-        "weekly": "Veckogräns",
         "resets": "Återställs {date}",
-        "startsNext": "Börjar vid din nästa användning",
         "credit": "Extra saldo",
         "outTitle": "Din användning är slut för tillfället",
-        "outBody": "Den återställs {date}. Lägg till kredit eller uppgradera för att fortsätta nu.",
+        "outBody": "Din budget återställs {date}. Fyll på saldo eller uppgradera för att fortsätta nu.",
         "outBodyNoDate": "Fyll på saldo eller uppgradera för att fortsätta nu.",
         "freeOutTitle": "Du har använt din gratisanvändning",
         "freeOutBody": "Välj en plan eller fyll på saldo för att fortsätta.",
@@ -75,17 +72,11 @@
         "creditBody": "Din plans gräns är förbrukad till {date}. Saldot täcker det Stella gör fram till dess.",
         "upgradeTo": "Uppgradera till {plan}",
         "percentUsed": "{percent} använt",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Du har använt {percent} av din {hours}-timmarsgräns, så nya chattar använder den lättare modellen till {date}.",
-          "weekly": "Du har använt {percent} av din veckogräns, så nya chattar använder den lättare modellen till {date}.",
-          "monthly": "Du har använt {percent} av månadens utrymme, så nya chattar använder den lättare modellen till {date}."
-        },
-        "outLimit": {
-          "rolling": "Du har använt hela din {hours}-timmarsgräns",
-          "weekly": "Du har använt hela din veckogräns",
-          "monthly": "Du har använt hela månadens utrymme"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "heading": "Välj abonnemang",

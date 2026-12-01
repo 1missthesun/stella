@@ -27,9 +27,7 @@ import {
   normalizeBillingPlan,
   planLabel as catalogPlanLabel,
 } from "@stella/contracts/billing-plans";
-import { lighterModelLine, outLimitCopy } from "@stella/contracts/billing-usage-copy";
 import { tapLight } from "../lib/haptics";
-import { UsageLimitBars } from "./UsageLimitBars";
 
 function formatAmount(dollars) {
   if (typeof dollars !== "number" || !Number.isFinite(dollars)) return "";
@@ -66,6 +64,38 @@ function formatReset(ms, locale) {
   }
 }
 
+function formatCount(value, locale) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "0";
+  try {
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(value)));
+  } catch {
+    return String(Math.max(0, Math.round(value)));
+  }
+}
+
+function formatLeftSummary(left, locale, t) {
+  if (!left) return "";
+  if (left.replies <= 0 && left.voiceMinutes <= 0) return t("billing.v3.usage.leftNone");
+  if (left.voiceMinutes > 0) {
+    return t("billing.v3.usage.leftSummary", {
+      replies: formatCount(left.replies, locale),
+      voice: formatCount(left.voiceMinutes, locale),
+    });
+  }
+  return t("billing.v3.usage.leftRepliesOnly", {
+    replies: formatCount(left.replies, locale),
+  });
+}
+
+function formatTime(ms, locale) {
+  if (typeof ms !== "number" || ms <= 0) return "";
+  try {
+    return new Date(ms).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 function planIncludes(plan, t) {
   if (plan === "free") {
     return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
@@ -97,19 +127,40 @@ function formatDate(ms) {
   }
 }
 
-function deriveUsageMetrics(status, plan, t) {
+function deriveUsageMetrics(status, plan) {
   const usage = status ? status.usage : null;
   if (!usage || !status || status.usagePolicy.kind !== "managed_cost") return null;
   const oneTime = plan === "free" && usage.lifetimeLimitUsd !== null;
-  const limit = oneTime ? (usage.lifetimeLimitUsd ?? 0) : usage.monthlyLimitUsd;
-  const used = Math.min(limit, oneTime ? usage.lifetimeUsedUsd : usage.monthlyUsedUsd);
+  // The meter follows the window the "left" figure and reset time describe
+  // (the one closest to its limit), so a near-full 5-hour window never shows
+  // beside an almost empty monthly bar.
+  const windows = {
+    rolling: [usage.rollingUsedUsd, usage.rollingLimitUsd],
+    weekly: [usage.weeklyUsedUsd, usage.weeklyLimitUsd],
+    monthly: [usage.monthlyUsedUsd, usage.monthlyLimitUsd],
+  };
+  const active = !oneTime && usage.left ? windows[usage.left.limit] : undefined;
+  const [windowUsed, windowLimit] =
+    active && active[1] > 0
+      ? active
+      : oneTime
+        ? [usage.lifetimeUsedUsd, usage.lifetimeLimitUsd]
+        : [usage.monthlyUsedUsd, usage.monthlyLimitUsd];
+  const limit = windowLimit;
+  const used = Math.min(limit, windowUsed);
   const percent = limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
   const reserved = Number.isFinite(usage.reservedUsd) ? usage.reservedUsd : 0;
   const heldPercent = limit > 0 ? Math.min(100 - percent, (reserved / limit) * 100) : 0;
   const credit = status.credits ? status.credits.balanceUsd : 0;
   const blocked = typeof usage.availableUsd === "number" && usage.availableUsd <= 0.0001;
-  const out = oneTime ? null : outLimitCopy(status, t);
-  const resumesAt = out ? out.resetsAt : null;
+  const exceeded = oneTime
+    ? []
+    : [
+        [usage.rollingUsedUsd, usage.rollingLimitUsd, usage.rollingResetsAt],
+        [usage.weeklyUsedUsd, usage.weeklyLimitUsd, usage.weeklyResetsAt],
+        [usage.monthlyUsedUsd, usage.monthlyLimitUsd, usage.monthlyResetsAt],
+      ].filter(([u, l, at]) => l > 0 && u >= l && typeof at === "number");
+  const resumesAt = exceeded.length ? Math.max(...exceeded.map((w) => w[2])) : null;
   return {
     usage,
     oneTime,
@@ -120,7 +171,6 @@ function deriveUsageMetrics(status, plan, t) {
     credit,
     blocked,
     resumesAt,
-    outTitle: out ? out.title : null,
   };
 }
 
@@ -138,13 +188,19 @@ export function SubscriptionSummaryCard({ onPress }) {
 
   const plan = normalizeBillingPlan(status.plan);
   const isPaid = isPaidBillingPlan(plan);
-  const metrics = deriveUsageMetrics(status, plan, t);
+  const metrics = deriveUsageMetrics(status, plan);
   const renewalDate = isPaid && status.currentPeriodEnd ? formatDate(status.currentPeriodEnd) : "";
+  const activeResetAt =
+    metrics && metrics.usage.left && metrics.usage.left.limit !== "lifetime" && metrics.usage.left.resetsAt
+      ? metrics.usage.left.resetsAt
+      : metrics
+        ? metrics.usage.monthlyResetsAt
+        : null;
   const resetText = metrics
     ? metrics.oneTime
       ? t("billing.v3.usage.oneTimeNote")
       : t("billing.v3.usage.resets", {
-          date: formatReset(metrics.usage.monthlyResetsAt, locale),
+          date: formatReset(activeResetAt, locale),
         })
     : renewalDate
       ? status.cancelAtPeriodEnd
@@ -153,11 +209,14 @@ export function SubscriptionSummaryCard({ onPress }) {
       : "";
 
   const planTitle = t("billing.mobile.planValue", { plan: catalogPlanLabel(plan) });
-  const percentText = metrics
-    ? t("billing.v3.usage.percentUsed", {
-        percent: `${usedPercent(metrics.used, metrics.limit)}%`,
-      })
-    : "";
+  const leftText = metrics ? formatLeftSummary(metrics.usage.left, locale, t) : "";
+  const percentText = leftText
+    ? leftText
+    : metrics
+      ? t("billing.v3.usage.percentUsed", {
+          percent: `${usedPercent(metrics.used, metrics.limit)}%`,
+        })
+      : "";
   const metaLine = [
     percentText,
     resetText,
@@ -226,7 +285,7 @@ export function SubscriptionSummaryCard({ onPress }) {
             <Text style={styles.heroMetaDanger} numberOfLines={1}>
               {metrics.oneTime
                 ? t("billing.v3.usage.freeOutTitle")
-                : metrics.outTitle || t("billing.v3.usage.outTitle")}
+                : t("billing.v3.usage.outTitle")}
             </Text>
           </View>
         ) : metaLine ? (
@@ -298,7 +357,7 @@ export function SubscriptionSection({ embedded = false } = {}) {
     return null;
   }
 
-  const metrics = deriveUsageMetrics(status, plan, t);
+  const metrics = deriveUsageMetrics(status, plan);
   const renewalDate = isPaid && status.currentPeriodEnd ? formatDate(status.currentPeriodEnd) : "";
 
   return (
@@ -326,21 +385,74 @@ export function SubscriptionSection({ embedded = false } = {}) {
 
         {metrics ? (
           <View style={styles.usage}>
-            <UsageLimitBars status={status} />
-            {metrics.credit > 0 ? (
-              <Text style={styles.usageMuted}>
-                {t("billing.v3.usage.credit")}: {formatUsd(metrics.credit)}
+            <View style={styles.usageHead}>
+              <Text style={styles.usageLabel}>
+                {metrics.oneTime
+                  ? t("billing.v3.mobile.usageOneTime")
+                  : metrics.usage.left
+                    ? t("billing.v3.usage.title")
+                    : t("billing.v3.mobile.usageRow")}
               </Text>
-            ) : null}
+              <Text style={styles.usageValue}>
+                {formatLeftSummary(metrics.usage.left, locale, t) ||
+                  t("billing.v3.usage.percentUsed", {
+                    percent: `${usedPercent(metrics.used, metrics.limit)}%`,
+                  })}
+              </Text>
+            </View>
+            <View
+              style={styles.track}
+              accessibilityRole="progressbar"
+              accessibilityValue={{ min: 0, max: 100, now: Math.round(metrics.percent) }}
+            >
+              <View
+                style={[
+                  styles.fill,
+                  metrics.percent >= 100 && styles.fillFull,
+                  { width: `${metrics.percent}%` },
+                ]}
+              />
+              {metrics.heldPercent > 0 ? (
+                <View style={[styles.held, { width: `${metrics.heldPercent}%` }]} />
+              ) : null}
+            </View>
+            <View style={styles.usageFoot}>
+              <Text style={styles.usageMuted}>
+                {metrics.oneTime
+                  ? t("billing.v3.usage.oneTimeNote")
+                  : t("billing.v3.usage.resets", {
+                      date: formatReset(
+                        metrics.usage.left &&
+                          metrics.usage.left.limit !== "lifetime" &&
+                          metrics.usage.left.resetsAt
+                          ? metrics.usage.left.resetsAt
+                          : metrics.usage.monthlyResetsAt,
+                        locale,
+                      ),
+                    })}
+              </Text>
+              {metrics.credit > 0 ? (
+                <Text style={styles.usageMuted}>
+                  {t("billing.v3.usage.credit")}: {formatUsd(metrics.credit)}
+                </Text>
+              ) : null}
+            </View>
             {!metrics.oneTime ? (
               <Text style={styles.usageMuted}>{t("billing.v3.usage.pacingNote")}</Text>
             ) : null}
           </View>
         ) : null}
 
-        {metrics && !metrics.blocked && lighterModelLine(status, Date.now(), locale, t) ? (
+        {metrics &&
+        !metrics.blocked &&
+        typeof metrics.usage.lighterModelUntil === "number" &&
+        metrics.usage.lighterModelUntil > Date.now() ? (
           <View style={styles.notice}>
-            <Text style={styles.noticeBody}>{lighterModelLine(status, Date.now(), locale, t)}</Text>
+            <Text style={styles.noticeBody}>
+              {t("billing.v3.usage.lighterModelNote", {
+                time: formatTime(metrics.usage.lighterModelUntil, locale),
+              })}
+            </Text>
           </View>
         ) : null}
 
@@ -351,7 +463,7 @@ export function SubscriptionSection({ embedded = false } = {}) {
               <Text style={styles.noticeTitle}>
                 {metrics.oneTime
                   ? t("billing.v3.usage.freeOutTitle")
-                  : metrics.outTitle || t("billing.v3.usage.outTitle")}
+                  : t("billing.v3.usage.outTitle")}
               </Text>
             </View>
             <Text style={styles.noticeBody}>
@@ -653,10 +765,42 @@ const makeStyles = (colors, isDark) => {
     usage: {
       gap: 8,
     },
+    usageHead: {
+      alignItems: "baseline",
+      flexDirection: "row",
+      gap: 12,
+      justifyContent: "space-between",
+    },
+    usageLabel: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.semiBold,
+      fontSize: 15,
+    },
+    usageValue: {
+      flexShrink: 1,
+      textAlign: "right",
+      color: colors.text,
+      fontFamily: fonts.sans.semiBold,
+      fontSize: 16,
+      fontVariant: ["tabular-nums"],
+    },
+    usageFoot: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 10,
+      justifyContent: "space-between",
+    },
     usageMuted: {
       color: colors.textMuted,
       fontFamily: fonts.sans.medium,
       fontSize: 13.5,
+    },
+    track: {
+      backgroundColor: trackBg,
+      borderRadius: 2.5,
+      flexDirection: "row",
+      height: 5,
+      overflow: "hidden",
     },
     fill: {
       backgroundColor: colors.text,

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { lighterModelLine } from "@stella/contracts/billing-usage-copy";
 import { Text } from "./Text";
 import { useRouter } from "expo-router";
 import {
@@ -57,10 +56,18 @@ export function ComposerNotice({
     return () => clearTimeout(timer);
   }, [lighterUntil]);
 
-  const lighterText = useMemo(
-    () => lighterModelLine(billingStatus, now, locale, t),
-    [billingStatus, locale, now, t],
-  );
+  const lighterText = useMemo(() => {
+    if (typeof lighterUntil !== "number" || lighterUntil <= now) return null;
+    try {
+      const time = new Date(lighterUntil).toLocaleTimeString(locale, {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      return t("billing.v3.usage.lighterModelNote", { time });
+    } catch {
+      return null;
+    }
+  }, [lighterUntil, locale, now, t]);
 
   if (!notice) {
     if (!lighterText) return null;

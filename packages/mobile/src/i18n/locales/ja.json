@@ -60,13 +60,10 @@
       "usage": {
         "title": "利用状況",
         "oneTimeNote": "1回限り・リセットされません",
-        "rolling": "{hours}時間の上限",
-        "weekly": "週間の上限",
         "resets": "{date} にリセット",
-        "startsNext": "次に使ったときから始まります",
         "credit": "追加クレジット",
         "outTitle": "利用枠を使い切りました",
-        "outBody": "{date}にリセットされます。今すぐ続けるには、クレジットを追加するかアップグレードしてください。",
+        "outBody": "予算は {date} にリセットされます。今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "outBodyNoDate": "今すぐ続けるにはクレジットを追加するかアップグレードしてください。",
         "freeOutTitle": "無料の利用枠を使い切りました",
         "freeOutBody": "続けるにはプランを選ぶかクレジットを追加してください。",
@@ -74,17 +71,11 @@
         "creditBody": "プランの上限は {date} まで使い切っています。それまでの Stella の作業はクレジットでまかないます。",
         "upgradeTo": "{plan} にアップグレード",
         "percentUsed": "{percent} 使用済み",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours}時間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "weekly": "週間の上限の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。",
-          "monthly": "今月の利用枠の{percent}を使用したため、{date}まで新しいチャットは軽量モデルを使います。"
-        },
-        "outLimit": {
-          "rolling": "{hours}時間の上限をすべて使用しました",
-          "weekly": "週間の上限をすべて使用しました",
-          "monthly": "今月の利用枠をすべて使用しました"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "heading": "プランを選択",

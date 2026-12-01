@@ -580,14 +580,14 @@
         "oneTimeNote": "1회성, 초기화되지 않음",
         "used": "사용함",
         "held": "실행 중인 작업에 예약됨",
-        "rolling": "{hours}시간 한도",
-        "weekly": "주간 한도",
+        "rolling": "다음 {hours}시간",
+        "weekly": "이번 주",
         "resets": "{date}에 초기화",
         "startsNext": "다음에 사용할 때부터 시작",
         "credit": "추가 크레딧",
         "creditHint": "요금제 예산을 다 쓰면 사용돼요.",
         "outTitle": "지금은 사용량을 모두 썼어요",
-        "outBody": "{date}에 초기화됩니다. 지금 계속하려면 크레딧을 추가하거나 업그레이드하세요.",
+        "outBody": "예산은 {date}에 초기화돼요. 지금 계속하려면 크레딧을 추가하거나 업그레이드하세요.",
         "outBodyNoDate": "지금 계속하려면 크레딧을 추가하거나 업그레이드하세요.",
         "freeOutTitle": "무료 사용량을 모두 썼어요",
         "freeOutBody": "계속하려면 요금제를 고르거나 크레딧을 추가하세요.",
@@ -599,17 +599,11 @@
         "usedOneTime": "무료 사용량 중 사용함",
         "rollingNote": "바쁜 한때가 한 주 사용량을 다 쓰지 않도록 사용량을 나눕니다.",
         "weeklyNote": "한 주가 한 달 사용량을 다 쓰지 않도록 사용량을 나눕니다.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours}시간 한도의 {percent}를 사용해서 {date}까지 새 채팅은 더 가벼운 모델을 사용합니다.",
-          "weekly": "주간 한도의 {percent}를 사용해서 {date}까지 새 채팅은 더 가벼운 모델을 사용합니다.",
-          "monthly": "이번 달 사용량의 {percent}를 사용해서 {date}까지 새 채팅은 더 가벼운 모델을 사용합니다."
-        },
-        "outLimit": {
-          "rolling": "{hours}시간 한도를 모두 사용했습니다",
-          "weekly": "주간 한도를 모두 사용했습니다",
-          "monthly": "이번 달 사용량을 모두 사용했습니다"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "요금제",

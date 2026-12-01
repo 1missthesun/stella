@@ -2783,6 +2783,7 @@
         "gone": "That change isn't available anymore.",
         "wouldNotStart": "Stella wouldn't start with this change, so it wasn't applied.",
         "takenBack": "This change stopped Stella from showing, so it was taken back.",
+        "takeBackIncomplete": "This change stopped Stella from showing, and taking it back didn't finish. Quit and reopen Stella to recover.",
         "unexpected": "Something went wrong while applying it on this computer. Try again, or ask Stella to look into it."
       },
       "files": {

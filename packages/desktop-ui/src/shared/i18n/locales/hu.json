@@ -2783,6 +2783,7 @@
         "gone": "Ez a módosítás már nem érhető el.",
         "wouldNotStart": "A Stella nem indulna el ezzel a módosítással, ezért nem lett alkalmazva.",
         "takenBack": "Ez a módosítás miatt a Stella nem jelent meg, ezért visszavonásra került.",
+        "takeBackIncomplete": "Ez a módosítás miatt a Stella nem jelent meg, és a visszavonása nem fejeződött be. A helyreállításhoz lépj ki a Stellából, majd nyisd meg újra.",
         "unexpected": "Hiba történt az alkalmazásakor ezen a számítógépen. Próbáld újra, vagy kérd meg a Stellát, hogy nézzen utána."
       },
       "files": {

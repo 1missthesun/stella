@@ -283,6 +283,17 @@ class RendererRejected extends Error {
   }
 }
 
+/** The renderer rejected a change and putting the checkout back didn't finish: it still holds the change. */
+class TakeBackIncomplete extends Error {
+  constructor(
+    readonly from: string,
+    readonly to: string,
+    readonly left: string,
+  ) {
+    super("This change stopped Stella from showing, and taking it back didn't finish.");
+  }
+}
+
 /**
  * How far an apply got. Until "kept" a failure puts the checkout back where it was;
  * from "kept" on the change stays (its draft branch is gone, its records are written).
@@ -292,6 +303,7 @@ type ApplyPhase =
   | "moved"
   | "installing"
   | "swapping"
+  | "taking-back"
   | "taken-back"
   | "kept"
   | "relaunching";
@@ -315,7 +327,12 @@ const failureOf = (error: unknown): { reason: AppSourceFailure; detail?: string 
     ? { reason: error.reason }
     : error instanceof RendererRejected
       ? { reason: "taken-back", detail: error.detail }
-      : { reason: "unexpected", detail: errorMessage(error) };
+      : error instanceof TakeBackIncomplete
+        ? {
+            reason: "take-back-incomplete",
+            detail: `${error.left} (checkout should be ${error.from.slice(0, 12)}, change ${error.to.slice(0, 12)})`,
+          }
+        : { reason: "unexpected", detail: errorMessage(error) };
 
 const RECORDING_HOLD_MAX_MS = 20 * 60_000;
 const REPLY_HOLD_MAX_MS = 3 * 60_000;
@@ -1267,8 +1284,10 @@ export class AppSourceService {
       const swap = async () => {
         const outcome = (await this.options.applyRendererChanges(paths)) ?? { mode: "none" as const };
         if (outcome.mode === "failed") {
-          phase = "taken-back";
+          // Not rolled back again by the catch below: takeBack restores and verifies itself.
+          phase = "taking-back";
           await this.takeBack(cwd, from, to, paths, outcome);
+          phase = "taken-back";
         }
         return outcome;
       };
@@ -1390,8 +1409,25 @@ export class AppSourceService {
     paths: string[],
     failure: Extract<RendererApplyOutcome, { mode: "failed" }>,
   ) {
-    const left = await this.restoreCheckout(cwd, from, to);
-    if (left) this.options.log("app-source.take-back-incomplete", { to: to.slice(0, 12), message: left });
+    // Taken back only once the checkout is `from` again: a failed restore (a ref lock held for a
+    // moment, say) is tried again a few times, and if it still doesn't hold, nothing is signed and
+    // the caller hears that the change is still there rather than that it was taken back.
+    let left: string | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await delay(250 * attempt);
+      left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      if (!left) break;
+      this.options.log("app-source.take-back-retry", { to: to.slice(0, 12), attempt, message: left });
+    }
+    if (left) {
+      this.options.log("app-source.take-back-incomplete", {
+        from: from.slice(0, 12),
+        to: to.slice(0, 12),
+        error: failure.error,
+        message: left,
+      });
+      throw new TakeBackIncomplete(from, to, left);
+    }
     await this.options.afterApply?.(cwd);
     let restored = (await this.options.applyRendererChanges(paths, { reload: failure.reloaded })) ?? {
       mode: "none" as const,

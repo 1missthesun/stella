@@ -2783,6 +2783,7 @@
         "gone": "Bu değişiklik artık kullanılamıyor.",
         "wouldNotStart": "Stella bu değişiklikle açılmayacaktı, bu yüzden uygulanmadı.",
         "takenBack": "Bu değişiklik Stella'nın görünmesini engelledi, bu yüzden geri alındı.",
+        "takeBackIncomplete": "Bu değişiklik Stella’nın görünmesini engelledi ve geri alınması tamamlanamadı. Kurtarmak için Stella’dan çıkıp yeniden açın.",
         "unexpected": "Bu bilgisayarda uygulanırken bir sorun oluştu. Tekrar dene ya da Stella'dan buna bakmasını iste."
       },
       "files": {

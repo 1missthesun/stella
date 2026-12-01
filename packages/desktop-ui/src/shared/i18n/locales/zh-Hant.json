@@ -2773,6 +2773,7 @@
         "gone": "這項變更已無法使用。",
         "wouldNotStart": "套用這項變更後 Stella 將無法啟動，所以沒有套用。",
         "takenBack": "這項變更導致 Stella 無法顯示，所以已撤回。",
+        "takeBackIncomplete": "此變更導致 Stella 無法顯示，且復原未能完成。請結束並重新開啟 Stella 以恢復。",
         "unexpected": "在這台電腦上套用時出了問題。請重試，或請 Stella 查看一下。"
       },
       "files": {

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ENGINE_DIR,
   engineTreeOf,
   enginePinProblems,
   hasElectronAt,
@@ -333,6 +334,19 @@ try {
   if (fetched) git(["reset", "-q", "--soft", "FETCH_HEAD"]);
   git(["add", "-A"]);
   git(["add", "-f", "AGENTS.md"]);
+  // The engine folder goes up exactly as the source has it, including tracked files a .gitignore
+  // matches (engine/.cargo/config.toml): the published engine tree is the version launcher.json
+  // pins, and the bundle build and approval refuse a pin that isn't it.
+  const sourceEngineTree = engineTreeOf(repoRoot, sourceSha);
+  if (sourceEngineTree) {
+    git(["add", "-f", "--", ENGINE_DIR]);
+    const stagedEngineTree = git(["rev-parse", `${git(["write-tree"])}:${ENGINE_DIR}`]);
+    if (stagedEngineTree !== sourceEngineTree) {
+      throw new Error(
+        `The published ${ENGINE_DIR} would be ${stagedEngineTree.slice(0, 12)}, not the source's ${sourceEngineTree.slice(0, 12)}.`,
+      );
+    }
+  }
   if (fetched && spawnSync("git", ["diff", "--cached", "--quiet", "FETCH_HEAD"], { cwd: workDir }).status === 0) {
     publishedTip = git(["rev-parse", "HEAD"]);
     if (branchExists) {

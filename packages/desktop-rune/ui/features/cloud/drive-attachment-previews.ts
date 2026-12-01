@@ -1,4 +1,3 @@
-import { steadyNow } from "@stella/contracts/server-clock";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { Attachment, MessageRecord } from "@stella/contracts/local-chat";
 import {
@@ -17,18 +16,25 @@ import {
 } from "@stella/contracts/request-deadline";
 
 const DRIVE_ATTACHMENT_ID_PREFIX = "drive:";
+/** Previews kept beyond what an open conversation shows; those it shows are never evicted. */
 const MAX_RESOLVED = 48;
 const MAX_SENT = 32;
 const MAX_CONCURRENT = 4;
 const RETRY_MS = 30_000;
+const MAX_RETRY_MS = 10 * 60_000;
 const MAX_FILE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 type Resolved =
   | { status: "pending" }
   | { status: "ready"; url: string; mimeType: string; name: string; size: number }
-  | { status: "failed"; at: number };
+  | { status: "failed"; retryMs: number };
 
 const resolved = new Map<string, Resolved>();
+/** Paths an open conversation shows, by how many conversations show each. */
+const wanted = new Map<string, number>();
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Retry delays by path, carried from a failure to the attempt after it. */
+const lastRetryMs = new Map<string, number>();
 const sentPreviews = new Map<string, Attachment[]>();
 const listeners = new Set<() => void>();
 const queue: string[] = [];
@@ -56,6 +62,9 @@ const forget = (entry: Resolved | undefined) => {
 const clearAll = () => {
   for (const entry of resolved.values()) forget(entry);
   resolved.clear();
+  for (const timer of retryTimers.values()) clearTimeout(timer);
+  retryTimers.clear();
+  lastRetryMs.clear();
   sentPreviews.clear();
   queue.length = 0;
   notify();
@@ -66,14 +75,55 @@ subscribeBackendAccount(() => {
   clearAll();
 });
 
+/**
+ * Drops the oldest previews no open conversation shows once there are more than MAX_RESOLVED.
+ * Evicting one a conversation still shows would have it asked for again at once, and with more
+ * than MAX_RESOLVED shown that never settles: each download evicts another shown preview.
+ */
+const trim = (): boolean => {
+  let dropped = false;
+  for (const [path, entry] of resolved) {
+    if (resolved.size <= MAX_RESOLVED) break;
+    if (wanted.has(path) || entry.status === "pending") continue;
+    forget(entry);
+    resolved.delete(path);
+    dropped = true;
+  }
+  return dropped;
+};
+
 const remember = (path: string, entry: Resolved) => {
   resolved.delete(path);
   resolved.set(path, entry);
-  while (resolved.size > MAX_RESOLVED) {
-    const oldest = resolved.keys().next().value as string;
-    forget(resolved.get(oldest));
-    resolved.delete(oldest);
-  }
+  trim();
+};
+
+const want = (paths: readonly string[]): (() => void) => {
+  for (const path of paths) wanted.set(path, (wanted.get(path) ?? 0) + 1);
+  return () => {
+    for (const path of paths) {
+      const count = (wanted.get(path) ?? 0) - 1;
+      if (count > 0) wanted.set(path, count);
+      else wanted.delete(path);
+    }
+    // After the effect that replaces this one has said what it shows.
+    queueMicrotask(() => {
+      if (trim()) notify();
+    });
+  };
+};
+
+/** A preview that failed is asked for again while it is shown, waiting longer each time. */
+const scheduleRetry = (path: string, entry: Extract<Resolved, { status: "failed" }>) => {
+  clearTimeout(retryTimers.get(path));
+  retryTimers.set(
+    path,
+    setTimeout(() => {
+      retryTimers.delete(path);
+      if (resolved.get(path) !== entry || !wanted.has(path)) return;
+      enqueue(path, entry.retryMs);
+    }, entry.retryMs),
+  );
 };
 
 const fetchPreview = async (path: string): Promise<Resolved> => {
@@ -118,15 +168,21 @@ const pump = () => {
   while (active < MAX_CONCURRENT && queue.length > 0) {
     const path = queue.shift()!;
     const startedEpoch = epoch;
+    const previousRetryMs = lastRetryMs.get(path);
+    lastRetryMs.delete(path);
     active += 1;
     void fetchPreview(path)
-      .catch((): Resolved => ({ status: "failed", at: steadyNow() }))
+      .catch((): Resolved => ({
+        status: "failed",
+        retryMs: previousRetryMs === undefined ? RETRY_MS : Math.min(previousRetryMs * 2, MAX_RETRY_MS),
+      }))
       .then((entry) => {
         active -= 1;
         if (startedEpoch !== epoch) {
           forget(entry);
         } else {
           remember(path, entry);
+          if (entry.status === "failed") scheduleRetry(path, entry);
           notify();
         }
         pump();
@@ -134,13 +190,23 @@ const pump = () => {
   }
 };
 
-const request = (path: string) => {
-  const current = resolved.get(path);
-  if (current?.status === "ready" || current?.status === "pending") return;
-  if (current?.status === "failed" && steadyNow() - current.at < RETRY_MS) return;
+const enqueue = (path: string, retryMs?: number) => {
+  if (retryMs !== undefined) lastRetryMs.set(path, retryMs);
   resolved.set(path, { status: "pending" });
   queue.push(path);
   pump();
+};
+
+const request = (path: string) => {
+  const current = resolved.get(path);
+  if (current?.status === "ready" || current?.status === "pending") return;
+  // While shown, a failed preview is asked for again by its retry timer, never by a render; shown
+  // again after its timer lapsed unseen (the conversation reopened), it is asked for now.
+  if (current?.status === "failed") {
+    if (!retryTimers.has(path)) enqueue(path, current.retryMs);
+    return;
+  }
+  enqueue(path);
 };
 
 const subscribe = (listener: () => void) => {
@@ -257,10 +323,15 @@ export const useDriveAttachmentPreviews = (
     return [...paths].sort().join("\n");
   }, [messages, state]);
 
+  // Once per set of shown paths: what it shows stays kept while it is shown, so no store change
+  // needs to ask again (a failed preview retries on its own timer).
   useEffect(() => {
     if (!pathsKey) return;
-    for (const path of pathsKey.split("\n")) request(path);
-  }, [pathsKey, state]);
+    const paths = pathsKey.split("\n");
+    const release = want(paths);
+    for (const path of paths) request(path);
+    return release;
+  }, [pathsKey]);
 
   return useMemo(() => {
     if (!messages.some((message) => attachmentsOf(message))) return messages;

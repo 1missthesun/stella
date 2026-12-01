@@ -1,9 +1,7 @@
 /**
- * The managed gateway lane answers with one complete provider-native JSON
- * body and rejects `stream: true`. pi-ai's adapters only stream, so the
- * `stella` provider asks for JSON and replays it to the adapter as the
- * provider's own SSE stream: the same events a streaming call would have
- * produced, delivered at once.
+ * A complete provider-native JSON answer from the managed gateway (a replayed
+ * request, an upstream that answered in JSON, or a gateway from before it
+ * streamed), replayed to pi-ai's streaming adapters as the provider's own SSE.
  */
 
 type Json = Record<string, unknown>;

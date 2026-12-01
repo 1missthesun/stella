@@ -93,6 +93,24 @@ const protocolForPath = (pathname: string): string | undefined => {
   return undefined;
 };
 
+const isEventStream = (response: Response): boolean =>
+  /text\/event-stream/iu.test(response.headers.get("content-type") ?? "");
+
+const refusedStreaming = async (response: Response): Promise<boolean> => {
+  if (response.status !== 400) return false;
+  try {
+    const payload = (await response.clone().json()) as { error?: { code?: unknown } };
+    return payload?.error?.code === "stream_unsupported";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Streams when the gateway does: its SSE goes straight to pi-ai's adapter. A
+ * complete JSON answer (a replayed request, a provider that answered in JSON,
+ * or a gateway from before streaming) is replayed as the provider's own SSE.
+ */
 export function managedRelayFetch(host: StellaGatewayAccess["fetch"]) {
   return async (input: string | URL | Request, init?: RequestInit, route?: StellaRequestRoute): Promise<Response> => {
     const request = input instanceof Request ? new Request(input, init) : new Request(String(input), init);
@@ -101,10 +119,6 @@ export function managedRelayFetch(host: StellaGatewayAccess["fetch"]) {
     const body = (await request.json()) as Record<string, unknown>;
     const headers = new Headers(request.headers);
     const streamed = body.stream === true;
-    if (streamed) {
-      body.stream = false;
-      delete body.stream_options;
-    }
     if (typeof body.model === "string") {
       const parsed = parseStellaModelId(body.model);
       if (parsed) {
@@ -121,12 +135,15 @@ export function managedRelayFetch(host: StellaGatewayAccess["fetch"]) {
     if (!headers.has(GATEWAY_REQUEST_ID_HEADER)) headers.set(GATEWAY_REQUEST_ID_HEADER, crypto.randomUUID());
     headers.set("content-type", "application/json");
     headers.delete("content-length");
-    const response = await host(
-      request.url,
-      { method: "POST", headers, body: JSON.stringify(body), signal: request.signal },
-      route,
-    );
-    if (!streamed || !response.ok) return response;
+    const send = (json: Record<string, unknown>) =>
+      host(request.url, { method: "POST", headers, body: JSON.stringify(json), signal: request.signal }, route);
+    let response = await send(body);
+    if (streamed && (await refusedStreaming(response))) {
+      const { stream: _stream, stream_options: _options, ...whole } = body;
+      headers.set(GATEWAY_REQUEST_ID_HEADER, crypto.randomUUID());
+      response = await send({ ...whole, stream: false });
+    }
+    if (!streamed || !response.ok || isEventStream(response)) return response;
     const convert = toSse[protocol]!;
     const text = convert(await response.json());
     const replayHeaders = new Headers(response.headers);

@@ -30,19 +30,36 @@ import WebKit
 @_silgen_name("JSContextGroupTakeSamplesFromSamplingProfiler") private func JSContextGroupTakeSamplesFromSamplingProfiler(_ group: JSContextGroupRef) -> JSStringRef?
 
 enum DebugDriver {
-  private static var timer: Timer?
+  private static var watch: DispatchSourceFileSystemObject?
   /// Where a held drag's finger rests (`drag?…&hold=1`), for `lift`.
   private static var held: CGPoint?
 
-  /// Polls Documents/driver.txt: runs each line, then removes the file.
+  /// Watches Documents for driver.txt: runs each line, then removes the file. The app wakes only
+  /// when the folder changes, so an idle app measured with the driver on stays idle.
   static func start() {
-    let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("driver.txt")
-    timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-      guard let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty else { return }
-      try? FileManager.default.removeItem(at: file)
-      for line in text.split(separator: "\n") where !line.isEmpty {
-        if let url = URL(string: "stella-rune://debug/" + line) { _ = handle(url) }
-      }
+    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let file = docs.appendingPathComponent("driver.txt")
+    let fd = open(docs.path, O_EVTONLY)
+    guard fd >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+    source.setEventHandler { run(file, tries: 5) }
+    source.setCancelHandler { close(fd) }
+    source.resume()
+    watch = source
+    run(file, tries: 1)
+  }
+
+  /// Runs driver.txt's lines. A writer creates the file before its line lands in it, so an empty
+  /// one is read again shortly.
+  private static func run(_ file: URL, tries: Int) {
+    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    guard let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty else {
+      if tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { run(file, tries: tries - 1) } }
+      return
+    }
+    try? FileManager.default.removeItem(at: file)
+    for line in text.split(separator: "\n") where !line.isEmpty {
+      if let url = URL(string: "stella-rune://debug/" + line) { _ = handle(url) }
     }
   }
 

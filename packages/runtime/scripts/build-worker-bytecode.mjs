@@ -343,8 +343,9 @@ const bundle = async (stagingDir) => {
             });
             build.onLoad({ filter: /packages[/\\]runtime[/\\]kernel[/\\]tools[/\\]defs[/\\]view\.ts$/ }, (args) => {
               let source = readFileSync(args.path, "utf8").replace(
-                /import\("@stella\/views\/icons"\)/g,
-                `import(${fileUrlOf(`globalThis.__stellaAppPath("packages/views/src/icons.ts")`)})`,
+                // Loaded from the app's files when a view is saved: icons, and the prop check (TypeScript).
+                /import\("@stella\/views\/(icons|typecheck)"\)/g,
+                (_m, name) => `import(${fileUrlOf(`globalThis.__stellaAppPath("packages/views/src/${name}.ts")`)})`,
               );
               if (MODULE_PATHS.test(source)) {
                 source = relocateModulePaths(source, args.path, repoRoot, AT_APP);

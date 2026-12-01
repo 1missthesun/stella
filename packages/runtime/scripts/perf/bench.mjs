@@ -1376,7 +1376,8 @@ const cmdBundle = async () => {
       "runtime/worker/entry": "packages/runtime/worker/entry.ts",
       "runtime/extensions/stella-runtime/index": "packages/runtime/extensions/stella-runtime/index.ts",
     },
-    external: ["electron", "bun:*", "undici", "@silvia-odwyer/photon-node"],
+    // The view prop check (TypeScript) loads from the app's files, as build-worker-bytecode makes it.
+    external: ["electron", "bun:*", "undici", "@silvia-odwyer/photon-node", "@stella/views/typecheck"],
     format: "esm",
     splitting: true,
     chunkNames: "runtime/worker/chunks/[name]-[hash]",

@@ -54,7 +54,6 @@ fn bg(eng: &Engine, node: u32) -> rune::Color {
 pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
     let accent = cx.accent().hex();
-    let a11y = A11y { reduce_transparency: cx.system_reduced_transparency(), increase_contrast: cx.system_increased_contrast(), forced_colors: cx.system_contrast().is_some() };
     let maximized = cx.is_maximized();
     let full = cx.is_full_screen();
     let node = s.node;
@@ -79,7 +78,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.h = None;
             inner.id = None;
             root = crate::style::paint(root, &inner);
-            root = crate::view::children(s, eng, node, n, root);
+            root = crate::view::children(s, eng, n, root);
             for l in eng.tree.lifted_in(node) {
                 #[cfg(feature = "webview")]
                 let mut layer = if !eng.tree.web_above.is_empty() && !crate::webview::is_overlay(eng, l) { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
@@ -110,7 +109,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
         Some(slot) => root.child(slot),
         None => root,
     };
-    note_state(node, dark, maximized, full, accent, a11y);
+    note_state(node, dark, maximized, full, accent);
     settle_rect(node, cx);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
@@ -148,15 +147,6 @@ thread_local! {
     static MINIMIZED: std::cell::RefCell<HashMap<u32, bool>> = std::cell::RefCell::new(HashMap::new());
     static SYSTEM_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static ACCENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    static A11Y: std::cell::Cell<A11y> = const { std::cell::Cell::new(A11y { reduce_transparency: false, increase_contrast: false, forced_colors: false }) };
-}
-
-/// The system's display accessibility settings that change how the UI draws its materials.
-#[derive(Clone, Copy, PartialEq)]
-struct A11y {
-    reduce_transparency: bool,
-    increase_contrast: bool,
-    forced_colors: bool,
 }
 
 pub fn system_dark() -> Option<bool> {
@@ -166,17 +156,10 @@ pub fn system_dark() -> Option<bool> {
 /// What `appearance.get` answers and `appearance` events carry.
 pub fn appearance() -> serde_json::Value {
     let accent = ACCENT.with(|a| a.borrow().clone());
-    let a = A11Y.with(|a| a.get());
-    json!({
-        "dark": system_dark().unwrap_or(false),
-        "accentColor": (!accent.is_empty()).then_some(accent),
-        "reduceTransparency": a.reduce_transparency,
-        "increaseContrast": a.increase_contrast,
-        "forcedColors": a.forced_colors,
-    })
+    json!({ "dark": system_dark().unwrap_or(false), "accentColor": (!accent.is_empty()).then_some(accent) })
 }
 
-fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String, a11y: A11y) {
+fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String) {
     let accent_changed = ACCENT.with(|a| {
         let changed = *a.borrow() != accent;
         if changed {
@@ -184,8 +167,7 @@ fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String
         }
         changed
     });
-    let a11y_changed = A11Y.with(|a| a.replace(a11y)) != a11y;
-    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || a11y_changed {
+    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed {
         let mut ev = appearance();
         ev["t"] = json!("appearance");
         engine::send(ev);
@@ -987,19 +969,12 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     crate::webview::tick();
     drain(s.node);
     let closed = crate::fx::take_closed();
-    let trigger_sync = crate::fx::take_trigger_sync();
-    let lens_sync = crate::fx::take_lens_sync();
     if engine::with(|e| {
         let held = !e.tree.closing.is_empty();
         if held {
             e.tree.finish_closing(&closed);
         }
-        let triggers_changed = !trigger_sync.is_empty() && e.tree.sync_morph_triggers(&trigger_sync);
-        let lens_changed = !lens_sync.is_empty();
-        for &n in &lens_sync {
-            e.tree.touch(n);
-        }
-        held || triggers_changed || lens_changed
+        held
     }) {
         wake_dirty(s.node);
     }

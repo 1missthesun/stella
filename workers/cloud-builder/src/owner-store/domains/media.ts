@@ -8,7 +8,7 @@ import type {
 } from "@stella/contracts/backend/media";
 import { buildCapabilityDenial, hasCapability, toCapabilityAudience } from "@stella/contracts/capabilities";
 import { TARIFF_VERSION, type CostOutcome } from "@stella/contracts/billing-tariffs";
-import { MEDIA_MODELS, mediaModel, type MediaModel } from "@stella/contracts/media-models";
+import { MEDIA_MODELS, mediaModel, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
 import { sha256Hex } from "../../hash.js";
 import {
   cancelFal,
@@ -19,6 +19,14 @@ import {
   pollFal,
   submitFal,
 } from "../../media/fal.js";
+import {
+  declaredTypeOf,
+  deliveredArtifact,
+  resultNamesArtifact,
+  servedTypeOf,
+  SNIFF_BYTES,
+  type SavedMediaFile,
+} from "../../media/artifacts.js";
 import { mediaInputTypeError, sniffMediaInputType } from "../../media/input-sniff.js";
 import { presignR2Url, r2Signer, type R2Signer } from "../../r2-presign.js";
 import { json, literal, number, object, optional, string, type Parser } from "../args.js";
@@ -63,6 +71,7 @@ const DEFAULT_LIST_LIMIT = 50;
 // retry is one) before the job fails as Stella's own fault: nothing charged.
 const OUTPUT_STORE_ATTEMPTS = 6;
 const OUTPUT_STORE_FAILED = "output_store_failed";
+const ARTIFACT_MISSING = "artifact_missing";
 const MAX_LIST_LIMIT = 100;
 const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
 
@@ -244,13 +253,13 @@ const putStream = async (
   body: ReadableStream<Uint8Array>,
   length: number | null,
   contentType: string,
-): Promise<void> => {
+): Promise<number> => {
   const httpMetadata = { contentType };
   if (length !== null && length > 0) {
     if (length > MAX_OBJECT_BYTES) throw new OutputStoreError("Media output is too large to store.", true);
     const fixed = new FixedLengthStream(length);
     await Promise.all([body.pipeTo(fixed.writable), bucket.put(key, fixed.readable, { httpMetadata })]);
-    return;
+    return length;
   }
   const upload = await bucket.createMultipartUpload(key, { httpMetadata });
   const parts: R2UploadedPart[] = [];
@@ -278,6 +287,7 @@ const putStream = async (
       parts.push(await upload.uploadPart(parts.length + 1, concat(pending, pendingBytes)));
     }
     await upload.complete(parts);
+    return total;
   } catch (error) {
     await upload.abort().catch(() => undefined);
     throw error;
@@ -339,14 +349,29 @@ class OutputStoreError extends Error {
   }
 }
 
-const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unknown): Promise<unknown> => {
+/** A provider result copied into Stella's storage: the output to keep and the files saved for it. */
+type StoredOutputs = { output: unknown; saved: SavedMediaFile[] };
+
+const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unknown): Promise<StoredOutputs> => {
   let index = 0;
   const now = Date.now();
+  const saved: SavedMediaFile[] = [];
   // A model can name one file under several keys (Tripo's `model_mesh` and
   // `model_urls.glb`); each source URL is copied once.
   const copies = new Map<string, Promise<{ url: string; r2Key: string }>>();
-  const copy = async (url: string, declaredType: unknown): Promise<{ url: string; r2Key: string }> => {
-    const key = `${jobPrefix}${index++}`;
+  const copyInline = async (key: string, url: string, declaredType: unknown): Promise<SavedMediaFile> => {
+    const { mimeType, bytes } = dataUriParts(url);
+    if (bytes.byteLength > MAX_OBJECT_BYTES) throw new OutputStoreError("Media output is too large to store.", true);
+    await bucketOf(ctx).put(key, bytes, { httpMetadata: { contentType: mimeType } });
+    return {
+      sourceUrl: "data:",
+      sizeBytes: bytes.byteLength,
+      servedType: servedTypeOf(mimeType),
+      declaredType: declaredTypeOf(declaredType),
+      head: bytes.slice(0, SNIFF_BYTES),
+    };
+  };
+  const download = async (key: string, url: string, declaredType: unknown): Promise<SavedMediaFile> => {
     const response = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) });
     if (!response.ok || !response.body) {
       const status = response.status;
@@ -356,10 +381,31 @@ const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unkno
       );
     }
     const declared = Number(response.headers.get("content-length"));
+    const servedType = response.headers.get("content-type");
     const contentType =
-      response.headers.get("content-type")?.split(";")[0]?.trim() ||
-      (typeof declaredType === "string" ? declaredType : "application/octet-stream");
-    await putStream(bucketOf(ctx), key, response.body, Number.isSafeInteger(declared) && declared > 0 ? declared : null, contentType);
+      servedType?.split(";")[0]?.trim() || (typeof declaredType === "string" ? declaredType : "application/octet-stream");
+    let head: Uint8Array = new Uint8Array(0);
+    const probe = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        if (head.byteLength < SNIFF_BYTES) {
+          const take = chunk.subarray(0, SNIFF_BYTES - head.byteLength);
+          head = concat([head, take], head.byteLength + take.byteLength);
+        }
+        controller.enqueue(chunk);
+      },
+    });
+    const sizeBytes = await putStream(
+      bucketOf(ctx),
+      key,
+      response.body.pipeThrough(probe),
+      Number.isSafeInteger(declared) && declared > 0 ? declared : null,
+      contentType,
+    );
+    return { sourceUrl: url, sizeBytes, servedType: servedTypeOf(servedType), declaredType: declaredTypeOf(declaredType), head };
+  };
+  const copy = async (url: string, declaredType: unknown): Promise<{ url: string; r2Key: string }> => {
+    const key = `${jobPrefix}${index++}`;
+    saved.push(isDataUri(url) ? await copyInline(key, url, declaredType) : await download(key, url, declaredType));
     return { url: await signGet(signerOf(ctx), key, OUTPUT_URL_SECONDS, now), r2Key: key };
   };
   const visit = async (value: unknown, depth: number): Promise<unknown> => {
@@ -369,13 +415,14 @@ const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unkno
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) out[key] = await visit(entry, depth + 1);
     const url = value.url;
-    if (typeof url === "string" && /^https?:\/\//i.test(url) && (copies.has(url) || copies.size < MAX_OUTPUT_FILES)) {
+    const copyable = typeof url === "string" && (/^https?:\/\//i.test(url) || isDataUri(url));
+    if (copyable && (copies.has(url) || copies.size < MAX_OUTPUT_FILES)) {
       if (!copies.has(url)) copies.set(url, copy(url, value.content_type));
       Object.assign(out, await copies.get(url)!);
     }
     return out;
   };
-  return await visit(payload, 0);
+  return { output: await visit(payload, 0), saved };
 };
 
 const resignOutputs = async (ctx: OwnerContext, output: unknown): Promise<unknown> => {
@@ -504,30 +551,46 @@ const settleLater = (ctx: OwnerContext, jobId: string, delayMs = 30_000): void =
   ctx.jobs.schedule(MEDIA_SETTLE_JOB, Date.now() + delayMs, { jobId, check: 0 }, { id: settleJobId(jobId) });
 };
 
+const kindOf = (row: Pick<JobRow, "model">): MediaModelKind => mediaModel(row.model)?.kind ?? "image";
+
+const KIND_NOUN: Record<MediaModelKind, string> = {
+  image: "an image",
+  video: "a video",
+  music: "any audio",
+  speech: "any audio",
+  transcription: "a transcript",
+  "3d": "a 3D model",
+};
+
 /**
  * A provider finished: save its outputs, then commit the saved outputs, the
- * succeeded state and the customer's settlement in one synchronous step. Nothing
- * is charged before the output is saved; a save that keeps failing ends the job
- * failed with no customer charge (the provider's cost is still recorded).
+ * succeeded state and the customer's settlement in one synchronous step. The
+ * customer pays only when what was saved is what the model makes (a non-empty
+ * file of its kind, or a transcript). A result without one fails the job, and a
+ * save that keeps failing ends it failed too; neither is charged to the
+ * customer (the provider's cost is still recorded).
  */
 const completeJob = async (ctx: OwnerContext, row: JobRow, payload: unknown): Promise<unknown> => {
   const before = getRow(ctx.db, row.job_id);
   if (!before) return undefined;
+  const kind = kindOf(before);
   const cost = jobCost(before, payload);
   if (cost === null) log("media_job_unpriced", { jobId: row.job_id, model: row.model });
   if (TERMINAL.has(before.status)) {
-    settleJob(ctx, row.job_id, lateSettlement(before, cost ?? 0));
+    settleJob(ctx, row.job_id, lateSettlement(before, cost ?? 0, resultNamesArtifact(kind, payload)));
     return undefined;
   }
   const prefix = `${await mediaOwnerPrefix(ctx.ownerId)}${row.job_id}/`;
-  let output: unknown;
+  let stored: StoredOutputs;
   try {
-    output = await storeOutputs(ctx, prefix, payload);
+    if (!isRecord(payload)) throw new OutputStoreError("The provider's result could not be read.", false);
+    stored = await storeOutputs(ctx, prefix, payload);
   } catch (error) {
-    await recordStoreFailure(ctx, row.job_id, error, cost ?? estimatedCost(before));
+    await recordStoreFailure(ctx, row.job_id, error, cost ?? estimatedCost(before), resultNamesArtifact(kind, payload));
     return undefined;
   }
-  // No await from here to the settlement: the saved output, the succeeded row
+  const delivered = deliveredArtifact(kind, stored.saved, payload);
+  // No await from here to the settlement: the saved output, the terminal row
   // and the charge are one durable step.
   const current = getRow(ctx.db, row.job_id);
   if (!current) {
@@ -535,9 +598,27 @@ const completeJob = async (ctx: OwnerContext, row: JobRow, payload: unknown): Pr
     return undefined;
   }
   if (TERMINAL.has(current.status)) {
-    // Canceled or expired while saving: settle as a late result (unchanged
-    // policy) and drop the outputs nobody will reference.
-    settleJob(ctx, row.job_id, lateSettlement(current, cost ?? 0));
+    // Canceled or expired while saving: settle as a late result and drop the
+    // outputs nobody will reference.
+    settleJob(ctx, row.job_id, lateSettlement(current, cost ?? 0, delivered));
+    await deleteJobObjects(ctx, row.job_id).catch((error) =>
+      log("media_output_cleanup_failed", { jobId: row.job_id, message: String(error) }),
+    );
+    return undefined;
+  }
+  if (!delivered) {
+    failJob(ctx, row.job_id, {
+      code: ARTIFACT_MISSING,
+      message: `${mediaModel(current.model)?.name ?? current.model} finished without producing ${KIND_NOUN[kind]}.`,
+      details: { savedFiles: stored.saved.length },
+    });
+    settleJob(ctx, row.job_id, {
+      chargeMicroCents: 0,
+      outcome: "failed",
+      reachedProvider: true,
+      providerCostMicroCents: cost ?? estimatedCost(current),
+    });
+    log("media_job_artifact_missing", { jobId: row.job_id, model: row.model, kind, savedFiles: stored.saved.length });
     await deleteJobObjects(ctx, row.job_id).catch((error) =>
       log("media_output_cleanup_failed", { jobId: row.job_id, message: String(error) }),
     );
@@ -545,22 +626,26 @@ const completeJob = async (ctx: OwnerContext, row: JobRow, payload: unknown): Pr
   }
   ctx.db.run(
     `UPDATE media_jobs SET status = 'succeeded', outputs_json = ?, error_json = NULL, updated_at = ? WHERE job_id = ?`,
-    JSON.stringify(output),
+    JSON.stringify(stored.output),
     Date.now(),
     row.job_id,
   );
   clearJobs(ctx, row.job_id);
   settleJob(ctx, row.job_id, { chargeMicroCents: cost ?? 0, outcome: "succeeded", reachedProvider: true });
   log("media_job_succeeded", { jobId: row.job_id, model: row.model, costMicroCents: cost });
-  return output;
+  return stored.output;
 };
 
-/** Settlement for a provider result that arrived after the job was already terminal. */
+/**
+ * Settlement for a provider result that arrived after the job was already
+ * terminal. A result without an output of the model's kind is never charged.
+ */
 const lateSettlement = (
   row: JobRow,
   providerCost: number,
+  delivered: boolean,
 ): { chargeMicroCents: number; outcome: CostOutcome; reachedProvider: true; providerCostMicroCents: number } => ({
-  chargeMicroCents: outputStoreFailed(row) ? 0 : providerCost,
+  chargeMicroCents: outputStoreFailed(row) || !delivered ? 0 : providerCost,
   outcome: lateOutcome(row),
   reachedProvider: true,
   providerCostMicroCents: providerCost,
@@ -576,6 +661,7 @@ const recordStoreFailure = async (
   jobId: string,
   error: unknown,
   providerCost: number,
+  namesArtifact: boolean,
 ): Promise<void> => {
   const current = getRow(ctx.db, jobId);
   if (!current) return;
@@ -590,7 +676,7 @@ const recordStoreFailure = async (
   };
   log("media_output_store_failed", { jobId, attempts, message: cause });
   if (TERMINAL.has(current.status)) {
-    settleJob(ctx, jobId, lateSettlement(current, providerCost));
+    settleJob(ctx, jobId, lateSettlement(current, providerCost, namesArtifact));
     await deleteJobObjects(ctx, jobId).catch(() => undefined);
     return;
   }
@@ -874,11 +960,15 @@ const runSettle = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   if (!row || row.settled_at !== null) return;
   const outcome = lateOutcome(row);
   if (outputStoreFailed(row)) {
-    settleJob(ctx, row.job_id, lateSettlement(row, estimatedCost(row)));
+    settleJob(ctx, row.job_id, lateSettlement(row, estimatedCost(row), false));
     return;
   }
   if (payload.result !== undefined) {
-    settleJob(ctx, row.job_id, lateSettlement(row, jobCost(row, payload.result) ?? estimatedCost(row)));
+    settleJob(
+      ctx,
+      row.job_id,
+      lateSettlement(row, jobCost(row, payload.result) ?? estimatedCost(row), resultNamesArtifact(kindOf(row), payload.result)),
+    );
     return;
   }
   if (payload.failed) {
@@ -901,7 +991,11 @@ const runSettle = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   const apiKey = secret(ctx.env, "FAL_KEY");
   const polled = apiKey ? await pollFal(apiKey, row.model, row.provider_request_id).catch(() => null) : null;
   if (polled?.state === "succeeded") {
-    settleJob(ctx, row.job_id, lateSettlement(row, jobCost(row, polled.payload) ?? estimatedCost(row)));
+    settleJob(
+      ctx,
+      row.job_id,
+      lateSettlement(row, jobCost(row, polled.payload) ?? estimatedCost(row), resultNamesArtifact(kindOf(row), polled.payload)),
+    );
   } else if (polled?.state === "failed") {
     settleJob(ctx, row.job_id, { chargeMicroCents: 0, outcome, reachedProvider: true });
   } else if (check + 1 >= SETTLE_MAX_CHECKS) {

@@ -196,10 +196,11 @@ function AccountRoot({
   const runDelete = async (): Promise<void> => {
     setDeleting(true);
     let scheduled: boolean;
+    let appleManual: boolean;
     try {
       // Withdrawn first: the account's saved-logins roster and push need the session.
       await leaveAccount();
-      ({ scheduled } = await deleteAuthUser());
+      ({ scheduled, appleManual } = await deleteAuthUser());
     } catch (e) {
       setDeleting(false);
       const retry = await phoneSheet({
@@ -218,7 +219,10 @@ function AccountRoot({
     setDeleting(false);
     void phoneAlert(
       t(scheduled ? "mobile.settings.deletionScheduledTitle" : "mobile.settings.deleteConfirmTitle"),
-      t(scheduled ? "settings.account.toasts.deletionScheduled" : "settings.account.toasts.accountDeleted"),
+      [
+        t(scheduled ? "settings.account.toasts.deletionScheduled" : "settings.account.toasts.accountDeleted"),
+        ...(appleManual ? [t("settings.account.toasts.appleRevokeManual")] : []),
+      ].join("\n\n"),
       t("common.gotIt"),
     );
   };

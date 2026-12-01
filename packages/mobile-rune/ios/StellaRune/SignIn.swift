@@ -94,7 +94,7 @@ final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding, A
           let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else {
       return PhoneRequests.fail(pending.request, "Apple returned no identity token.", code: "no-token")
     }
-    var value: [String: Any] = ["identityToken": token, "user": cred.user]
+    var value: [String: Any] = ["identityToken": token, "user": cred.user, "clientId": Bundle.main.bundleIdentifier ?? ""]
     if let code = cred.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) { value["authorizationCode"] = code }
     if let email = cred.email { value["email"] = email }
     if let n = cred.fullName {

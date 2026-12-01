@@ -5,6 +5,7 @@ import { buildAccountDeletionEmail, type AccountDeletionEmailKind } from "./emai
 import { ownerGateStub } from "../rpc-release.js";
 import { signOutEverywhere } from "./sign-out-everywhere.js";
 import { ownerModeEnabled } from "../selfhost/owner-mode.js";
+import { collectAppleGrants, revokeAppleGrants } from "./apple-grants.js";
 
 export const ACCOUNT_DELETION_GRACE_MS = 7 * 24 * 60 * 60_000;
 const TEST_ACCOUNT_SUFFIX = "@test.stella.local";
@@ -33,6 +34,7 @@ type DeletionRow = {
   notice_claimed_at?: number | null;
   notice_unknown_at?: number | null;
   notice_attempts?: number;
+  apple_manual?: number;
 };
 
 const log = (level: "info" | "error", event: string, fields: Record<string, unknown> = {}) =>
@@ -54,11 +56,12 @@ const sendDeletionEmail = (
   email: string,
   kind: AccountDeletionEmailKind,
   dueAt: number,
+  appleManual = false,
 ): Promise<void> =>
   sendAccountEmail(
     env,
     email,
-    (logo) => buildAccountDeletionEmail(kind, logo, dueLabel(dueAt)),
+    (logo) => buildAccountDeletionEmail(kind, logo, dueLabel(dueAt), { appleManual }),
     `account_deletion_email_${kind}`,
   );
 
@@ -72,6 +75,15 @@ const isSelfHostOwner = async (env: Cloudflare.Env, userId: string): Promise<boo
 };
 
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
+
+/** Keeps every Apple token this user has for revocation; true when one of their Apple sign-ins has none. */
+const noteAppleGrants = async (env: Cloudflare.Env, userId: string): Promise<boolean> => {
+  const { manual } = await collectAppleGrants(env, userId);
+  if (manual) {
+    await d1(env).prepare("UPDATE account_deletions SET apple_manual = 1 WHERE user_id = ?").bind(userId).run();
+  }
+  return manual;
+};
 
 export const requestAccountDeletion = async (request: Request, env: Cloudflare.Env): Promise<Response> => {
   const session = await createAuth(env)
@@ -133,12 +145,16 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
   }
 
   log("info", "account_deletion_requested", { dueAt: row.due_at, repeat: !inserted });
+  const appleManual = await noteAppleGrants(env, user.id).catch((error: unknown) => {
+    log("error", "account_deletion_apple_grants_failed", { message: messageOf(error) });
+    return row.apple_manual === 1;
+  });
   await gate.stopRenewal().catch((error: unknown) =>
     log("error", "account_deletion_stop_renewal_failed", { message: messageOf(error) }),
   );
   if (email && row.confirmation_sent_at === null) {
     try {
-      await sendDeletionEmail(env, email, "requested", row.due_at);
+      await sendDeletionEmail(env, email, "requested", row.due_at, appleManual);
       await d1(env)
         .prepare("UPDATE account_deletions SET confirmation_sent_at = ? WHERE user_id = ?")
         .bind(Date.now(), user.id)
@@ -151,6 +167,7 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
     success: true,
     message: "Deletion scheduled",
     deleteAfter: new Date(row.due_at).toISOString(),
+    ...(appleManual ? { appleRevoke: "manual" } : {}),
   });
 };
 
@@ -208,7 +225,7 @@ const advancePending = async (env: Cloudflare.Env, row: DeletionRow, now: number
   }
   if (row.email && row.confirmation_sent_at === null && row.due_at > now) {
     try {
-      await sendDeletionEmail(env, row.email, "requested", row.due_at);
+      await sendDeletionEmail(env, row.email, "requested", row.due_at, row.apple_manual === 1);
       await d1(env)
         .prepare("UPDATE account_deletions SET confirmation_sent_at = ? WHERE user_id = ?")
         .bind(now, row.user_id)
@@ -233,8 +250,13 @@ const advancePending = async (env: Cloudflare.Env, row: DeletionRow, now: number
 const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: number): Promise<void> => {
   const gate = ownerGateStub(env.OWNER_GATES, row.user_id);
   if (row.owner_closed_at === null) {
+    // Apple's tokens live on the account rows deleted below: keep them first, and revoke
+    // while the record still exists. A revoke Apple refuses is retried from apple_grants.
+    await noteAppleGrants(env, row.user_id);
+    await revokeAppleGrants(env, row.user_id, now);
     await d1(env).batch([
       d1(env).prepare('DELETE FROM "session" WHERE "userId" = ?').bind(row.user_id),
+      d1(env).prepare('DELETE FROM "account" WHERE "userId" = ?').bind(row.user_id),
       d1(env).prepare('DELETE FROM "user" WHERE "id" = ?').bind(row.user_id),
     ]);
     await gate.closeOwner();
@@ -255,6 +277,11 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
     }
     return;
   }
+  const apple = await revokeAppleGrants(env, row.user_id, now);
+  if (apple.abandoned) {
+    await d1(env).prepare("UPDATE account_deletions SET apple_manual = 1 WHERE user_id = ?").bind(row.user_id).run();
+  }
+  if (apple.pending) return;
   // Done and the completion notice owed, in one write: a sweep that stops after this can't
   // purge again, and the notice is delivered from the record (deliverCompletionNotice).
   const finished = await d1(env)
@@ -337,7 +364,7 @@ const deliverCompletionNotice = async (env: Cloudflare.Env, row: DeletionRow, no
     await sendAccountEmailVia(
       env,
       row.email,
-      (logo) => buildAccountDeletionEmail("completed", logo, dueLabel(row.due_at)),
+      (logo) => buildAccountDeletionEmail("completed", logo, dueLabel(row.due_at), { appleManual: row.apple_manual === 1 }),
       "account_deletion_email_completed",
       transport,
       await noticeKey(row, "completed"),

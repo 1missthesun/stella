@@ -87,9 +87,9 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padSt
 async function appleSignIn(): Promise<NativeSignInResult> {
   const raw = hex(__native.random(32));
   const nonce = hex(__native.digest("SHA-256", new TextEncoder().encode(raw)));
-  let credential: { identityToken: string };
+  let credential: AppleCredential;
   try {
-    credential = await phoneRequest<{ identityToken: string }>("auth.apple", { nonce });
+    credential = await phoneRequest<AppleCredential>("auth.apple", { nonce });
   } catch (error) {
     if (error instanceof PhoneRequestError && error.code === "canceled") return { canceled: true };
     // No Sign in with Apple here (a build without the entitlement, a device without an Apple
@@ -103,7 +103,32 @@ async function appleSignIn(): Promise<NativeSignInResult> {
     fetchOptions: { headers: NATIVE_HEADERS },
   })) as SocialResult;
   if (result?.error) return { error: errorOf(result, t("mobile.login.appleCompleteFailed")) };
-  return await adoptSession();
+  const adopted = await adoptSession();
+  if ("ok" in adopted && credential.authorizationCode) await keepAppleGrant(credential.authorizationCode, credential.clientId);
+  return adopted;
+}
+
+type AppleCredential = { identityToken: string; authorizationCode?: string; clientId?: string };
+
+/**
+ * Hands Apple's one-time authorization code to the backend, which trades it for the refresh
+ * token it needs to revoke Stella's Apple access when the account is deleted (Apple TN3194).
+ * The code lasts five minutes, so it goes now; sign-in has already succeeded either way.
+ */
+async function keepAppleGrant(code: string, clientId: string | undefined): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = (await authClient.$fetch("/apple/authorization-code", {
+        method: "POST",
+        body: { code, ...(clientId ? { clientId } : {}) },
+      })) as { error?: { status?: number; message?: string } | null };
+      if (!result?.error) return;
+      console.warn(`[sign-in] Apple grant not kept: ${result.error.message ?? result.error.status}`);
+      if ((result.error.status ?? 500) < 500) return;
+    } catch (error) {
+      console.warn(`[sign-in] Apple grant not kept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
 
 const LINK_POLL_INTERVAL_MS = 2_500;

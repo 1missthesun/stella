@@ -2033,6 +2033,7 @@
         "deleteAccountFailed": "Could not delete your account. Please try again.",
         "deleteDataFailed": "Could not delete your data. Please try again.",
         "deletionScheduled": "Your account is scheduled for deletion. We'll email you when it's done.",
+        "appleRevokeManual": "You signed in with Apple. To also end Stella's access to your Apple Account, open Settings, tap your name, then Sign-In & Security › Sign in with Apple, choose Stella and stop using Sign in with Apple.",
         "signInBeforeDelete": "Sign in before deleting your account."
       },
       "signedInToStellaAs": "Signed in to Stella as {email}"

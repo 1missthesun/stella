@@ -466,8 +466,12 @@ export const signOutAuthSession = async (options: SignOutOptions = {}) => {
   emit();
 };
 
-export const deleteAuthUser = async (): Promise<{ scheduled: boolean }> => {
+export const deleteAuthUser = async (): Promise<{
+  scheduled: boolean;
+  appleManual: boolean;
+}> => {
   let scheduled = true;
+  let appleManual = false;
   if (getStellaInteriorBridge()) {
     throw new Error(
       "Account deletion must be completed by the trusted Stella browser shell.",
@@ -482,6 +486,8 @@ export const deleteAuthUser = async (): Promise<{ scheduled: boolean }> => {
       );
     }
     scheduled = result.data.message !== "User deleted";
+    appleManual =
+      (result.data as { appleRevoke?: unknown }).appleRevoke === "manual";
     clearBrowserSessionToken();
     writeBrowserIdentityIntent("anonymous");
     writeBrowserCachedSession(null);
@@ -501,7 +507,7 @@ export const deleteAuthUser = async (): Promise<{ scheduled: boolean }> => {
     isPending: false,
   });
   emit();
-  return { scheduled };
+  return { scheduled, appleManual };
 };
 
 export function getAuthSessionSnapshot(): AuthSessionResult {

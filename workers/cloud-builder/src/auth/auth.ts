@@ -17,8 +17,8 @@ import { expo } from "@better-auth/expo";
 // the Reflect polyfill has not run yet, and bundler chunk order does not
 // otherwise guarantee it.
 const { passkey } = await import("@better-auth/passkey");
-import { importPKCS8, SignJWT } from "jose";
 import { bearerCredential } from "../../../shared/bearer.js";
+import { appleGrantEndpoint, appleProvider, keepBrowserAppleGrant } from "./apple-grants.js";
 import { isDisposableEmail } from "./disposable-email-domains.js";
 import {
   buildMagicLinkEmail,
@@ -69,47 +69,6 @@ export {
 };
 
 type AuthEnv = Cloudflare.Env;
-
-const DAY_SECONDS = 24 * 60 * 60;
-const APPLE_CLIENT_SECRET_TTL_SECONDS = 180 * DAY_SECONDS;
-
-const APPLE_CLIENT_SECRET_REUSE_MS = DAY_SECONDS * 1000;
-
-// A signed string, never a promise: each request's Better Auth builds its own.
-let appleClientSecret: { signer: string; value: string; reuseUntilMs: number } | undefined;
-
-const signedAppleClientSecret = async (clientId: string, teamId: string, keyId: string, privateKey: string) => {
-  const signer = `${clientId}\n${teamId}\n${keyId}\n${privateKey}`;
-  const cached = appleClientSecret;
-  if (cached && cached.signer === signer && Date.now() < cached.reuseUntilMs) return cached.value;
-  const key = await importPKCS8(privateKey.replace(/\\n/g, "\n"), "ES256");
-  const now = Math.floor(Date.now() / 1000);
-  const value = await new SignJWT({})
-    .setProtectedHeader({ alg: "ES256", kid: keyId })
-    .setIssuer(teamId)
-    .setSubject(clientId)
-    .setAudience("https://appleid.apple.com")
-    .setIssuedAt(now)
-    .setExpirationTime(now + APPLE_CLIENT_SECRET_TTL_SECONDS)
-    .sign(key);
-  appleClientSecret = { signer, value, reuseUntilMs: now * 1000 + APPLE_CLIENT_SECRET_REUSE_MS };
-  return value;
-};
-
-const appleProvider = async (env: AuthEnv) => {
-  const clientId = configured(env, "APPLE_CLIENT_ID");
-  const teamId = configured(env, "APPLE_TEAM_ID");
-  const keyId = configured(env, "APPLE_KEY_ID");
-  const privateKey = configured(env, "APPLE_PRIVATE_KEY");
-  const enabled = Boolean(clientId && teamId && keyId && privateKey);
-  const clientSecret = enabled ? await signedAppleClientSecret(clientId!, teamId!, keyId!, privateKey!) : "";
-  return {
-    clientId: clientId ?? "",
-    clientSecret,
-    appBundleIdentifier: configured(env, "APPLE_APP_BUNDLE_IDENTIFIER") ?? "com.stella.mobile",
-    enabled,
-  };
-};
 
 const sendMagicLinkEmail = async (env: AuthEnv, email: string, url: string): Promise<void> => {
   if (isDisposableEmail(email)) {
@@ -424,6 +383,13 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
   const authKeys = betterAuthKeys(env);
   if (!authKeys) throw new Error("Missing required auth secret: BETTER_AUTH_SECRET");
   const googleClientSecret = configured(env, "GOOGLE_CLIENT_SECRET");
+  const keepAppleGrant = (account: Record<string, unknown>) =>
+    keepBrowserAppleGrant(env, account).catch((error: unknown) =>
+      console.error(JSON.stringify({
+        event: "apple_grant_keep_failed",
+        message: error instanceof Error ? error.message.slice(0, 300) : String(error),
+      })),
+    );
 
   return {
     appName: "Stella",
@@ -500,6 +466,12 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
           after: async (account, ctx) => {
             if (account.providerId !== "google" && account.providerId !== "apple") return;
             await ctx?.context.internalAdapter.updateUser(account.userId, { identityLevel: 2 });
+            await keepAppleGrant(account);
+          },
+        },
+        update: {
+          after: async (account) => {
+            await keepAppleGrant(account);
           },
         },
       },
@@ -555,6 +527,7 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
       oauthStateBinding(),
       bearer({ requireSignature: true }),
       signOutEverywhereEndpoint(env),
+      appleGrantEndpoint(env),
       revokedSessionTeardown(env),
       signedInDevices(env),
       pushSignOutTeardown(env),

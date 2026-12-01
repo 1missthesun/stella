@@ -1633,7 +1633,18 @@ const runningEmailDomain = {
   purge: async (ctx) => {
     for (const job of [TICK_JOB, READ_JOB, WAKE_JOB, ...RETIRED_JOBS]) ctx.jobs.cancel(job);
     const addresses = ctx.db.all<{ email: string }>("SELECT email FROM email_accounts");
-    for (const { email } of addresses) await indexWatch(ctx, email, false).catch(() => undefined);
+    let unindexed = false;
+    for (const { email } of addresses) {
+      try {
+        await indexWatch(ctx, email, false);
+      } catch (error) {
+        unindexed = true;
+        log("purge_index_failed", { owner: ctx.ownerId.slice(0, 12), message: errorText(error) });
+      }
+    }
+    // The address stays in email_accounts until its gmail_watch row is gone, so the owner
+    // purge retries it instead of reporting the account erased with the index left behind.
+    if (unindexed) return { pending: true };
     for (const table of [
       "email_mail",
       "email_page",

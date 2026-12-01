@@ -156,11 +156,16 @@ const accountNoticeEmail = (logoSrc: string, title: string, paragraphs: string[]
 
 export type AccountDeletionEmailKind = "requested" | "canceled" | "completed";
 
+export const APPLE_MANUAL_REVOKE_STEPS =
+  "You signed in with Apple. To also end Stella's access to your Apple Account, open Settings on your iPhone, tap your name, then Sign-In & Security › Sign in with Apple, choose Stella and stop using Sign in with Apple. You can do the same at account.apple.com under Sign-In & Security.";
+
 export const buildAccountDeletionEmail = (
   kind: AccountDeletionEmailKind,
   logoSrc: string,
   dueLabel: string,
+  options: { appleManual?: boolean } = {},
 ): { subject: string; html: string } => {
+  const apple = options.appleManual ? [APPLE_MANUAL_REVOKE_STEPS] : [];
   if (kind === "requested") {
     return {
       subject: "Your Stella account is scheduled for deletion",
@@ -168,6 +173,7 @@ export const buildAccountDeletionEmail = (
         "We received a request to delete your Stella account. You have been signed out on every device, and the account is disabled.",
         `Your account and its data will be deleted after ${dueLabel}. We'll email you when it's done.`,
         "Changed your mind? Sign in to Stella before then and the deletion is canceled. If you didn't ask for this, sign in now to keep your account, then review your sessions in Stella on your computer, in Settings › Account.",
+        ...apple,
       ]),
     };
   }
@@ -185,6 +191,7 @@ export const buildAccountDeletionEmail = (
     html: accountNoticeEmail(logoSrc, "Account deleted", [
       "Your Stella account and the data stored with it on our servers have been deleted, and any subscription was canceled.",
       "Files on your own devices are not affected. If you sign in again later, you'll start a new, empty account.",
+      ...apple,
     ]),
   };
 };

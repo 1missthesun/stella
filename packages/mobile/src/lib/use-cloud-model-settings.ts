@@ -195,6 +195,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   const providers = loaded?.providers;
   const computerAntigravity = loaded?.computerAntigravity ?? null;
 
+  /** The chat whose model list already failed to load once: a flapping link doesn't stack alerts. */
+  const alertedScope = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     if (!scope || !active || writePending.current || (!computer && !owner)) return;
     const revision = ++readRevision.current;
@@ -233,7 +235,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       });
       if (next && currentScope.current === scope && readRevision.current === revision) setState({ scope, ...next });
     } catch (error) {
-      if (currentScope.current === scope) {
+      if (currentScope.current === scope && readRevision.current === revision && alertedScope.current !== scope) {
+        alertedScope.current = scope;
         Alert.alert(t("settings.compactModelList.loadFailed"), userFacingError(error));
       }
     } finally {

@@ -466,7 +466,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
             ? run.shown === false
               ? task
                 ? `View "${title}" rendered (first screen in ${ms} ms); saved at ${where}.${chat}${link}`
-                : `View "${title}" rendered (first screen in ${ms} ms) and shows in the chat with this reply; saved at ${where}.`
+                : `View "${title}" rendered (first screen in ${ms} ms) and shows as a card under your reply; saved at ${where}.`
               : `View "${title}" is on screen (rendered in ${ms} ms); saved at ${where}.${chat}${link}`
             : options.rendersHere
               ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`

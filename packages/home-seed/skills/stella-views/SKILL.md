@@ -15,7 +15,7 @@ With the `view` tool, call it with a `slug`, a `title` and the whole file as `so
 
 To change only what a view shows (fresh numbers, a new list), call `view({ slug, data })` with no `source`: every open copy on every device swaps to the new `useData()` at once, with its code and `useStorage` values unchanged. It works from Stella, a task, a scheduled task or a watch in the chat that has the view, so a schedule can keep a dashboard current without rewriting it.
 
-Stella's own views show live in her reply. A task's view stays out of the user's chat: name it in your report by its slug, and Stella shows it in the chat (her `view` call with just that slug) when it helps. The view is the deliverable: don't also make an HTML page or Markdown copy of it.
+Stella's own views show live as a card under her reply. A task's view stays out of the user's chat: name it in your report by its slug, and Stella shows it in the chat (her `view` call with just that slug) when it helps. The view is the deliverable: don't also make an HTML page or Markdown copy of it.
 
 Without the tool (`STELLA_VIEWS=1` only), the view reaches only this computer:
 

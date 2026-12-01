@@ -694,10 +694,14 @@ const createPendingPrompts = (
           }
         } catch (error) {
           if (settled) return null;
-          next = {
-            ...next,
-            send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
-          };
+          // A Stop the server hasn't confirmed outlives a full disk: the step happens here only, the saved
+          // copy keeps its last stopped state, and withdrawing goes on needing no larger write.
+          if (!stopPendingIn(send)) {
+            next = {
+              ...next,
+              send: { kind: "not_sent", reason: "storage", message: reliableStorageError(error) },
+            };
+          }
         }
       }
       replacePending(authority, clientMsgId, next);

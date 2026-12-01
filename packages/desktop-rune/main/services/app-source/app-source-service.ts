@@ -818,6 +818,9 @@ export class AppSourceService {
     }
     const tip = checked ?? now;
     const subject = await git(cwd, ["log", "-1", "--format=%s", tip]);
+    // A merge task's draft for another computer's change: the change it names goes in the apply's journal itself, read
+    // before anything moves (a read that fails stops the try as temporary; it is never taken as "none").
+    const named = isRemoteMergeDraft(name) ? await this.readMergedChange(cwd, name) : null;
     return await this.take(cwd, {
       kind: "draft",
       ref,
@@ -831,7 +834,7 @@ export class AppSourceService {
       pendingDraftExists: true,
       ...(recheck ? { recheck } : {}),
       // The draft's own records (its named change, then its branch and agent) are the receipt: replayed after a crash.
-      receipt: { draft: name, draftTip: tip },
+      receipt: { draft: name, draftTip: tip, ...(named ? { change: named } : {}) },
       settle: async (to) => {
         await this.shareTaskMerge(name, to);
         await after?.(to);
@@ -1293,7 +1296,7 @@ export class AppSourceService {
           brief = { ...brief, description: `${brief.description} (${friendlyDeviceName(accountDeviceName())})` };
         }
       }
-      // Saved before the task starts: its draft names this change whenever it goes in (`noteMergedChange`).
+      // Saved before the task starts: its draft names this change whenever it goes in (read into its apply journal).
       if (source.kind === "remote" && source.change) await this.saveMergedChange(cwd, name, source.change);
       agent = await dispatch(brief);
       this.options.log("app-source.brief-dispatched", {
@@ -1429,7 +1432,7 @@ export class AppSourceService {
       try {
         // A move left torn or unfinished is put back first: nothing goes in on top of it.
         if (!(await this.settleApply(this.options.stellaAppDir, false))) {
-          throw new PlainFailure("in-progress", "The last change is still being put back. It's tried again shortly.");
+          throw new PlainFailure("in-progress", "The last change is still being finished. It's tried again shortly.");
         }
         await this.options.beforeAction?.(this.options.stellaAppDir);
         this.mark("verify");
@@ -2083,7 +2086,8 @@ export class AppSourceService {
     const { from, to, phase } = journal;
     if (phase === "kept" || (head === to && launch && phase !== "taking-back")) {
       // Kept (or started on at launch): it stays. Only its receipt may be owed, written again here; the journal goes
-      // once it is. Nothing is held back meanwhile: a receipt that still can't be written is tried again later.
+      // once it is. Until then nothing else moves the checkout (a new apply would replace this journal): the next
+      // action, launch or safety poll writes it again.
       const written = head === to ? await this.settleReceipt(cwd, to, journal.receipt) : true;
       if (written) await this.endApply(cwd);
       this.options.log("app-source.apply-settled", {
@@ -2092,10 +2096,10 @@ export class AppSourceService {
         head: head.slice(0, 12),
         phase,
         launch,
-        settled: true,
+        settled: written,
         ...(journal.receipt ? { receipt: written } : {}),
       });
-      return true;
+      return written;
     }
     let left: string | null;
     if (head === from) {
@@ -3592,35 +3596,45 @@ export class AppSourceService {
     }
   }
 
+  /**
+   * The change a merge task saved for its draft, or null when it saved none. Only a missing file is "none": any other
+   * read failure is thrown, as temporary, so the draft isn't taken (or retired) without it.
+   */
   private async readMergedChange(cwd: string, draft: string): Promise<MergedChange | null> {
-    const text = await fs.readFile(await this.mergeChangeFile(cwd, draft), "utf8").catch(() => null);
-    if (text === null) return null;
+    const file = await this.mergeChangeFile(cwd, draft);
+    let text: string;
     try {
-      return validMergedChange(JSON.parse(text));
-    } catch {
-      return null;
+      text = await fs.readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      this.options.log("app-source.merged-change-unreadable", { draft, message: errorMessage(error) });
+      throw new PlainFailure("not-ready", "Couldn't read what that merge brings. It's tried again shortly.");
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const change = validMergedChange(parsed);
+    // Written whole by a rename, so this is a file that will never read differently: no change is named for it.
+    if (!change) this.options.log("app-source.merged-change-invalid", { draft });
+    return change;
   }
 
   /**
-   * A merge task's draft for another computer's change went in as `to`: that change is what arrived, named by its own
-   * commit, once `to` is seen to hold both it and the fork tip it came with. Without that proof nothing is recorded
-   * (an Undo of the merge itself would take back more than the change).
+   * Another computer's change went in as `to` (directly, or as a merge task's draft): it is what arrived, named by its
+   * own commit, once `to` is seen to hold both it and the fork tip it came with. Without that proof nothing is recorded
+   * (an Undo of a merge would take back more than the change). True once that is settled on disk.
    */
-  private async noteMergedChange(cwd: string, draft: string, to: string) {
-    const change = await this.readMergedChange(cwd, draft);
-    if (change) {
-      const holds = (await isAncestor(cwd, change.named, to)) && (await isAncestor(cwd, change.tip, to));
-      // Kept until the arrival is on disk: a failed write is tried again with the apply's receipt.
-      if (holds && !(await this.noteChangeArrived(to, change))) return false;
-      this.options.log("app-source.merged-change-arrived", {
-        draft,
-        named: change.named.slice(0, 12),
-        to: to.slice(0, 12),
-        recorded: holds,
-      });
-    }
-    await fs.rm(await this.mergeChangeFile(cwd, draft), { force: true });
+  private async noteNamedChange(cwd: string, to: string, change: MergedChange) {
+    const holds = (await isAncestor(cwd, change.named, to)) && (await isAncestor(cwd, change.tip, to));
+    if (holds && !(await this.noteChangeArrived(to, change))) return false;
+    this.options.log("app-source.named-change-arrived", {
+      named: change.named.slice(0, 12),
+      to: to.slice(0, 12),
+      recorded: holds,
+    });
     return true;
   }
 
@@ -3632,10 +3646,12 @@ export class AppSourceService {
   private async settleReceipt(cwd: string, to: string, receipt: Receipt | undefined) {
     if (!receipt) return true;
     try {
-      if (receipt.change && !(await this.noteChangeArrived(to, receipt.change))) return false;
+      // The journal holds the named change itself: nothing here depends on reading the merge task's file.
+      if (receipt.change && !(await this.noteNamedChange(cwd, to, receipt.change))) return false;
       const { draft, draftTip } = receipt;
       if (draft && draftTip) {
-        if (isRemoteMergeDraft(draft) && !(await this.noteMergedChange(cwd, draft, to))) return false;
+        // Recorded (or nothing to record): the task's own copy goes. A failure to delete it throws, tried again.
+        if (isRemoteMergeDraft(draft)) await fs.rm(await this.mergeChangeFile(cwd, draft), { force: true });
         const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, draft);
         // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
         // draft still to take.

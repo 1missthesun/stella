@@ -13,6 +13,10 @@ import {
 
 const MAX_WALK_ENTRIES = 5_000;
 const ROOT_MARKER = ".stella-sync-root";
+const INTENT_TAG = "stella-sync";
+const NO_SHA = "0".repeat(32);
+type IntentKind = "staged" | "hold" | "deleting";
+const INTENT_PATTERN = /^\.(.+)\.stella-sync\.([0-9a-f]{32})\.[0-9a-f-]{36}\.(staged|hold|deleting)$/u;
 
 /**
  * Which memories/ folder a scan saw: the folder's own file identity plus a random generation
@@ -185,8 +189,16 @@ export class LocalMemoryFiles {
 
   private async sha(relative: string): Promise<string | null> {
     const file = this.absolute(relative);
-    const stat = await fs.stat(file).catch(() => null);
-    if (!stat?.isFile()) return null;
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch (error) {
+      // Only a file that is confirmed gone reads as deleted; any other failure fails the scan, so an
+      // unreadable memory never becomes a deletion on the account and every other device.
+      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
+      throw error;
+    }
+    if (!stat.isFile()) return null;
     const cached = this.hashes.get(relative);
     if (
       cached &&
@@ -224,29 +236,53 @@ export class LocalMemoryFiles {
     return bytes === null ? null : sha256Hex(bytes);
   }
 
-  private sibling(relative: string, suffix: string): string {
+  /**
+   * A file this sync stages or holds aside while it changes `relative`. Its name records the bytes
+   * the change expected to replace, so an interrupted change can be finished or undone later.
+   */
+  private intent(relative: string, expectSha: string | null, kind: IntentKind): string {
     const file = this.absolute(relative);
     return path.join(
       path.dirname(file),
-      `.${path.basename(file)}.${randomUUID()}.${suffix}`,
+      `.${path.basename(file)}.${INTENT_TAG}.${(expectSha ?? NO_SHA).slice(0, 32)}.${randomUUID()}.${kind}`,
     );
   }
 
-  private async release(
-    relative: string,
-    held: string,
-    expectSha: string,
-  ): Promise<boolean> {
-    const bytes = await fs.readFile(held).then(
-      (buffer) => new Uint8Array(buffer),
-      () => null,
-    );
-    const displaced = bytes !== null && sha256Hex(bytes) !== expectSha;
+  /** Puts a held file back under its name without replacing anything there; keeps its bytes either way. */
+  private async restore(relative: string, held: string, bytes: Uint8Array): Promise<boolean> {
+    try {
+      await fs.link(held, this.absolute(relative));
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+      await this.preserve(relative, bytes);
+      await fs.rm(held, { force: true });
+      return true;
+    }
+    await fs.rm(held, { force: true });
+    return false;
+  }
+
+  /**
+   * Retires the original a write held aside once the new bytes are published. A writer that still had
+   * the original open may have changed it since, so its bytes are compared and kept as a conflict copy
+   * when they differ; an unreadable hold stays on disk for recovery rather than counting as unchanged.
+   */
+  private async retire(relative: string, held: string, expectSha: string): Promise<boolean> {
+    const bytes = new Uint8Array(await fs.readFile(held));
+    const displaced = sha256Hex(bytes) !== expectSha;
     if (displaced) await this.preserve(relative, bytes);
     await fs.rm(held, { force: true });
     return displaced;
   }
 
+  /**
+   * Replaces `relative` with `bytes` only while it still holds `expectSha` (null: only while absent).
+   *
+   * The live file is first moved aside and the new bytes then linked in, which never replaces a name:
+   * a writer that saves the same file meanwhile (an atomic rename onto the path) keeps its file, and the
+   * write reports "moved" so the next pass reconciles both. Overwriting the path instead would let a
+   * concurrent save vanish with no conflict copy.
+   */
   async write(
     relative: string,
     bytes: Uint8Array,
@@ -261,12 +297,18 @@ export class LocalMemoryFiles {
       expectSha === null
         ? 0o644
         : ((await fs.stat(file).catch(() => null))?.mode ?? 0o644) & 0o777;
-    const temporary = this.sibling(relative, "tmp");
+    const staged = this.intent(relative, expectSha, "staged");
     try {
-      await fs.writeFile(temporary, bytes, { mode });
+      const handle = await fs.open(staged, "wx", mode);
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       if (expectSha === null) {
         try {
-          await fs.link(temporary, file);
+          await fs.link(staged, file);
         } catch (error) {
           if (errorCode(error) === "EEXIST") return { status: "moved" };
           throw error;
@@ -274,25 +316,44 @@ export class LocalMemoryFiles {
         this.hashes.delete(relative);
         return { status: "done" };
       }
-      const held = this.sibling(relative, "replaced");
+      const held = this.intent(relative, expectSha, "hold");
       try {
-        await fs.link(file, held);
+        await fs.rename(file, held);
       } catch (error) {
         if (errorCode(error) === "ENOENT") return { status: "moved" };
         throw error;
       }
+      this.hashes.delete(relative);
+      let original: Uint8Array;
       try {
-        await fs.rename(temporary, file);
+        original = new Uint8Array(await fs.readFile(held));
       } catch (error) {
-        await fs.rm(held, { force: true }).catch(() => undefined);
+        await fs.link(held, file).then(
+          () => fs.rm(held, { force: true }),
+          () => undefined,
+        );
         throw error;
       }
-      this.hashes.delete(relative);
-      return (await this.release(relative, held, expectSha))
+      if (sha256Hex(original) !== expectSha) {
+        return (await this.restore(relative, held, original))
+          ? { status: "displaced" }
+          : { status: "moved" };
+      }
+      try {
+        await fs.link(staged, file);
+      } catch (error) {
+        if (errorCode(error) === "EEXIST") {
+          await this.retire(relative, held, expectSha);
+          return { status: "moved" };
+        }
+        await this.restore(relative, held, original);
+        throw error;
+      }
+      return (await this.retire(relative, held, expectSha))
         ? { status: "displaced" }
         : { status: "done" };
     } finally {
-      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      await fs.rm(staged, { force: true }).catch(() => undefined);
     }
   }
 
@@ -300,31 +361,90 @@ export class LocalMemoryFiles {
     const current = await this.currentSha(relative);
     if (current === null) return { status: "done" };
     if (current !== expectSha) return { status: "moved" };
-    const file = this.absolute(relative);
-    const held = this.sibling(relative, "deleting");
+    const held = this.intent(relative, expectSha, "deleting");
     try {
-      await fs.rename(file, held);
+      await fs.rename(this.absolute(relative), held);
     } catch (error) {
       if (errorCode(error) === "ENOENT") return { status: "done" };
       throw error;
     }
     this.hashes.delete(relative);
-    const moved = await fs.readFile(held).then(
-      (buffer) => sha256Hex(new Uint8Array(buffer)) !== expectSha,
-      () => false,
-    );
-    if (!moved) {
+    let original: Uint8Array;
+    try {
+      original = new Uint8Array(await fs.readFile(held));
+    } catch (error) {
+      await fs.link(held, this.absolute(relative)).then(
+        () => fs.rm(held, { force: true }),
+        () => undefined,
+      );
+      throw error;
+    }
+    if (sha256Hex(original) === expectSha) {
       await fs.rm(held, { force: true });
       return { status: "done" };
     }
-    try {
-      await fs.link(held, file);
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-      await this.release(relative, held, expectSha);
-      return { status: "displaced" };
-    }
-    await fs.rm(held, { force: true });
-    return { status: "moved" };
+    return (await this.restore(relative, held, original))
+      ? { status: "displaced" }
+      : { status: "moved" };
+  }
+
+  /**
+   * Finishes or undoes changes a previous run was interrupted in, from the intent files they left: a
+   * held original goes back under its name unless its replacement or deletion was what it expected,
+   * and anything that can't go back is kept as a conflict copy. Staged bytes are never live and go.
+   */
+  async recover(): Promise<number> {
+    let recovered = 0;
+    let visited = 0;
+    const visit = async (relativeDir: string | null, recurse: boolean): Promise<void> => {
+      const directory = relativeDir === null ? this.stellaDataDir : this.absolute(relativeDir);
+      let entries;
+      try {
+        entries = await fs.readdir(directory, { withFileTypes: true });
+      } catch (error) {
+        if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return;
+        throw error;
+      }
+      for (const entry of entries) {
+        visited += 1;
+        if (visited > MAX_WALK_ENTRIES) return;
+        if (recurse && entry.isDirectory() && !entry.name.startsWith(".")) {
+          await visit(`${relativeDir}/${entry.name}`, true);
+          continue;
+        }
+        const match = INTENT_PATTERN.exec(entry.name);
+        if (!match || !entry.isFile()) continue;
+        const [, base, expected, kind] = match as unknown as [string, string, string, IntentKind];
+        const relative = relativeDir === null ? base : `${relativeDir}/${base}`;
+        if (!isSyncedMemoryPath(relative)) continue;
+        const intent = path.join(directory, entry.name);
+        if (kind === "staged") {
+          await fs.rm(intent, { force: true });
+          recovered += 1;
+          continue;
+        }
+        let bytes: Uint8Array;
+        try {
+          bytes = new Uint8Array(await fs.readFile(intent));
+        } catch {
+          continue;
+        }
+        const asExpected = sha256Hex(bytes).startsWith(expected);
+        const live = (await this.read(relative)) !== null;
+        if (asExpected && (kind === "deleting" || live)) {
+          await fs.rm(intent, { force: true });
+        } else if (live) {
+          await this.preserve(relative, bytes);
+          await fs.rm(intent, { force: true });
+        } else {
+          await this.restore(relative, intent, bytes);
+        }
+        this.hashes.delete(relative);
+        recovered += 1;
+      }
+    };
+    await visit(null, false);
+    await visit(MEMORIES_DIR, true);
+    return recovered;
   }
 }

@@ -526,25 +526,33 @@ const noteImageSize = (src: string, size: { w: number; h: number }) => {
 const PLACEHOLDER_ASPECT = 16 / 10;
 const PRELOAD_MAX = 16;
 
-/** Loads an Image's `preload` sources into the memory and disk caches, Drive files through their signed URLs. */
-function usePreload(sources: readonly string[]) {
-  const key = sources.join("\n");
+/**
+ * Loads an Image's `preload` sources into the memory and disk caches, Drive files through their signed URLs. Each source stays
+ * the exact string it was given (never joined and split again, so one source can't become two), and in a sealed view each URI
+ * handed to the loader is checked again at this last step: only one the view carries itself is fetched.
+ */
+function usePreload(sources: readonly string[], sealed: boolean) {
+  const key = JSON.stringify(sources);
+  const latest = useRef(sources);
+  latest.current = sources;
   useEffect(() => {
-    if (!key) return;
+    const wanted = latest.current;
+    if (!wanted.length) return;
     let live = true;
     void Promise.all(
-      key.split("\n").map((src) => {
+      wanted.map((src) => {
+        if (sealed) return Promise.resolve(isContainedSource(src) ? src : null);
         const path = driveImagePath(src);
         return path ? resolveCloudDriveFileUri(path).catch(() => null) : Promise.resolve(src);
       }),
     ).then((uris) => {
-      const ready = uris.filter((u): u is string => !!u);
+      const ready = uris.filter((u): u is string => !!u && (!sealed || isContainedSource(u)));
       if (live && ready.length) void Image.prefetch(ready, "memory-disk").catch(() => false);
     });
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, sealed]);
 }
 
 /**
@@ -585,7 +593,7 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
     ...(natural ? {} : { backgroundColor: mix(colors.text, 4, colors.background) }),
   };
   const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given && (!sealed || isContainedSource(s))))].slice(0, PRELOAD_MAX) : [];
-  usePreload(preload);
+  usePreload(preload, sealed);
   const image = (
     <Image
       source={src ? { uri: src } : null}

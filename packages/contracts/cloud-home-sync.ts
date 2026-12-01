@@ -53,6 +53,11 @@ export type LocalCloudHomeScan = {
   warnings: CloudHomeScanWarning[];
   /** Identifies the skills folder that was read; a moved, replaced or recreated folder gets a new one. */
   skillsGeneration?: string;
+  /**
+   * Every skill folder present, whether or not it could be packaged (too large, unreadable, invalid,
+   * an unchanged bundled copy). Absent when the folder couldn't be listed completely.
+   */
+  observedSlugs?: string[];
 };
 
 export type CloudSkillHead = {

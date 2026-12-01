@@ -408,7 +408,12 @@ const skillIdempotencyKey = async (
   ).slice(0, 48)}`;
 
 const scanIsComplete = (scan: LocalCloudHomeScan): boolean =>
+  scan.observedSlugs !== undefined &&
   !scan.warnings.some((warning) => SKILL_SCAN_INCOMPLETE_CODES.has(warning.code));
+
+/** Skills still on this computer, packaged or not: none of them was deleted here. */
+const presentSlugs = (scan: LocalCloudHomeScan): Set<string> =>
+  new Set([...scan.skills.map((local) => local.slug), ...(scan.observedSlugs ?? [])]);
 
 /**
  * Only a skill this computer verifiably mirrored (its local tree equal to the cloud's at that
@@ -574,7 +579,7 @@ export const runCloudHomeSync = async (
   ) {
     // Observations made in another skills folder (or before folders were identified) say
     // nothing about this one: a skill missing here was never deleted by the user from it.
-    const present = new Set(scan.skills.map((local) => local.slug));
+    const present = presentSlugs(scan);
     for (const slug of Object.keys(cursor.skills)) {
       if (!present.has(slug)) delete cursor.skills[slug];
     }
@@ -723,7 +728,7 @@ export const runCloudHomeSync = async (
     publishStatus();
   }
 
-  const deviceSlugs = new Set(scan.skills.map((local) => local.slug));
+  const deviceSlugs = presentSlugs(scan);
   let deletionAuthority =
     scan.skillsGeneration !== undefined && scanIsComplete(scan);
   const deletable = deletionAuthority
@@ -751,7 +756,7 @@ export const runCloudHomeSync = async (
     ) {
       deletionAuthority = false;
     } else {
-      for (const local of recheck.skills) deviceSlugs.add(local.slug);
+      for (const slug of presentSlugs(recheck)) deviceSlugs.add(slug);
     }
   }
   if (deletionAuthority) {

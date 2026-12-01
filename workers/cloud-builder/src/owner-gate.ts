@@ -32,6 +32,8 @@ import {
   GATEWAY_BUDGET_UNLIMITED,
   GATEWAY_SESSION_CAPABILITY_TTL_MS,
   GATEWAY_TURN_CAPABILITY_TTL_MS,
+  type GatewayCapabilityCloseRequest,
+  type GatewayCapabilityCloseResult,
 } from "@stella/contracts/gateway/capability";
 import { signCapability } from "@stella/contracts/gateway/jwt";
 import type {
@@ -82,7 +84,9 @@ import {
   cloudSandboxAccess,
   recordBillingIdentity,
   releaseSpend,
+  openHolderGrants,
   reserveSessionGrant,
+  type ReplacedGrant,
   reserveSpend,
   reservationHeld,
   setAdminPlan,
@@ -261,6 +265,9 @@ const turnGrantId = (turnId: string): string => `turn:${turnId}`;
 const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
 
 type AgentSpare = { sandboxId: string; reservedAt: number };
+
+/** How long a mint waits for the gateway to close the device's previous capability. */
+const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
 
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
@@ -720,9 +727,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       (Math.floor(now / 1000) +
         Math.ceil(GATEWAY_SESSION_CAPABILITY_TTL_MS / 1000)) *
       1000;
+    const holder = request.deviceKeyHash;
+    const replaced = await this.closeReplacedCapabilities(holder, now);
     const grant = await this.billingWrite((ctx) => {
       recordBillingIdentity(ctx, { identityLevel });
-      return reserveSessionGrant(ctx, { jti, expiresAt });
+      return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
     });
     const signed = await signCapability(
       {
@@ -751,6 +760,45 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         identityLevel: grant.identityLevel,
       },
     };
+  }
+
+  /**
+   * Closes the capabilities this device was given before, at the gateway, so
+   * their unspent grants can be released for the one being minted. A grant
+   * the gateway didn't confirm closed keeps its reservation.
+   */
+  private async closeReplacedCapabilities(holder: string, now: number): Promise<ReplacedGrant[]> {
+    const control = this.env.MODEL_GATEWAY_CONTROL as unknown as
+      | { closeSessionCapability(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> }
+      | undefined;
+    if (!control || !holder) return [];
+    const open = openHolderGrants(this.ownerStore().context(null, now), holder);
+    if (open.length === 0) return [];
+    const closed = await Promise.allSettled(
+      open.map(async (grant): Promise<ReplacedGrant> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const result = await Promise.race([
+          control.closeSessionCapability({
+            jti: grant.jti,
+            budgetMicroCents: grant.budget,
+            expiresAt: grant.expiresAt,
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("timed out")), CLOSE_CAPABILITY_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        return { jti: grant.jti, keepMicroCents: result.spentMicroCents + result.reservedMicroCents };
+      }),
+    );
+    const failed = closed.filter((result) => result.status === "rejected");
+    if (failed.length > 0) {
+      log("error", "session_capability_close_failed", {
+        ownerId: this.ownerId(),
+        failed: failed.length,
+        message: String((failed[0] as PromiseRejectedResult).reason).slice(0, 200),
+      });
+    }
+    return closed.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   }
 
   async applyGatewayUsage(

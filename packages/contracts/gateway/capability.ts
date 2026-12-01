@@ -71,3 +71,16 @@ export const isManagedModelAudience = (
 ): value is ManagedModelAudience =>
   typeof value === "string" &&
   (MANAGED_MODEL_AUDIENCES as readonly string[]).includes(value);
+
+/** Cloud-builder asks the gateway to stop a replaced session capability taking new requests. */
+export type GatewayCapabilityCloseRequest = {
+  jti: string;
+  budgetMicroCents: number;
+  expiresAt: number;
+};
+
+/** What the closed capability had spent and still holds for requests in flight. */
+export type GatewayCapabilityCloseResult = {
+  spentMicroCents: number;
+  reservedMicroCents: number;
+};

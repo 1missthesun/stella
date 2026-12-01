@@ -1,4 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import type {
+  GatewayCapabilityCloseRequest,
+  GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import { authenticateCapability } from "./capability.js";
 import { GatewayError } from "./errors.js";
 import { managedCancellationIdentity } from "./managed-cancellation.js";
@@ -27,6 +31,22 @@ export class ModelGatewayControl extends WorkerEntrypoint<Env> {
     await this.env.OWNER_RELAY_GATE.get(
       this.env.OWNER_RELAY_GATE.idFromName(ownerId),
     ).prepare(ownerId);
+  }
+
+  /** Stops a session capability that its device has replaced from taking new requests. */
+  async closeSessionCapability(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> {
+    if (
+      typeof args?.jti !== "string" ||
+      args.jti.length === 0 ||
+      args.jti.length > 256 ||
+      !Number.isSafeInteger(args.budgetMicroCents) ||
+      !Number.isSafeInteger(args.expiresAt)
+    ) {
+      throw new GatewayError(400, "bad_request", "The capability close request is invalid.");
+    }
+    return await this.env.CAPABILITY_LEDGER.get(
+      this.env.CAPABILITY_LEDGER.idFromName(args.jti),
+    ).close(args);
   }
 
   async applyOwnerEnforcement(input: unknown): Promise<void> {

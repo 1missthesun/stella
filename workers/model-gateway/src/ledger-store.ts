@@ -3,7 +3,11 @@ import {
   GATEWAY_RESULT_CACHE_TTL_MS,
   GATEWAY_UPSTREAM_MAX_DURATION_MS,
 } from "@stella/contracts/gateway/api";
-import { GATEWAY_BUDGET_UNLIMITED } from "@stella/contracts/gateway/capability";
+import {
+  GATEWAY_BUDGET_UNLIMITED,
+  type GatewayCapabilityCloseRequest,
+  type GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import type { GatewayUsageEvent } from "@stella/contracts/gateway/usage";
 
 export const RESERVATION_LEASE_MS = GATEWAY_UPSTREAM_MAX_DURATION_MS + 60_000;
@@ -146,6 +150,26 @@ export class LedgerStore {
         .exec<LedgerRow>("SELECT * FROM ledger WHERE jti = ?", jti)
         .toArray()[0] ?? null
     );
+  }
+
+  /**
+   * Stops a capability taking new requests once its device has been given a
+   * replacement; requests already in flight keep their holds and settle as
+   * usual. A capability never used yet is recorded closed, so it can't start.
+   */
+  closeSync(args: GatewayCapabilityCloseRequest): GatewayCapabilityCloseResult {
+    const row = this.ledgerRow(args.jti);
+    if (!row) {
+      this.storage.sql.exec(
+        "INSERT INTO ledger (jti, budget, spent, reserved, requests, max_requests, expires_at) VALUES (?, ?, 0, 0, 0, 0, ?)",
+        args.jti,
+        Math.round(args.budgetMicroCents),
+        Math.round(args.expiresAt),
+      );
+      return { spentMicroCents: 0, reservedMicroCents: 0 };
+    }
+    this.storage.sql.exec("UPDATE ledger SET max_requests = requests WHERE jti = ?", args.jti);
+    return { spentMicroCents: row.spent, reservedMicroCents: row.reserved };
   }
 
   snapshot(jti: string): LedgerSnapshot {

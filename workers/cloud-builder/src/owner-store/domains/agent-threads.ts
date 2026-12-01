@@ -2637,7 +2637,7 @@ const finishRouting = async (
     ctx.db.run(
       `UPDATE agent_commands SET state = 'pending', outcome = ?, offered_attempt = NULL
         WHERE command_id = ? AND state = 'pending'`,
-      routed.hold === "stopped" ? STOP_HELD : result.outcome,
+      routed.hold === "stopped" ? HELD_WHILE_STOPPED : result.outcome,
       input.commandId,
     );
   } else if (routed.offeredAttempt !== undefined) {
@@ -2971,7 +2971,6 @@ const supersedeHeldStops = (ctx: OwnerContext, threadId: string, commandId: stri
   }
 };
 
-const STOP_HELD = HELD_WHILE_STOPPED;
 const MAX_STOP_FOLLOWS = 3;
 
 /** A message (or a model switch) came after this stop and runs on: the stop is over, whatever it was still doing. */
@@ -2994,7 +2993,7 @@ const holdUndispatchedInput = (ctx: OwnerContext, thread: ThreadRow, turn: TurnR
   if (input) {
     ctx.db.run(
       "UPDATE agent_commands SET state = 'pending', outcome = ?, updated_at = ? WHERE command_id = ?",
-      STOP_HELD,
+      HELD_WHILE_STOPPED,
       ctx.now,
       input.command_id,
     );
@@ -3018,7 +3017,7 @@ const stopPending = (db: OwnerDbReader, threadId: string, except: string): boole
 
 // An input decided on a snapshot taken before its awaits: a stop that started or finished meanwhile is newer than it.
 const stopOvertook = (ctx: OwnerContext, input: ControlInput): boolean => {
-  if (readCommand(ctx.db, input.commandId)?.outcome === STOP_HELD) return true;
+  if (readCommand(ctx.db, input.commandId)?.outcome === HELD_WHILE_STOPPED) return true;
   if (stopPending(ctx.db, input.thread.thread_id, input.commandId)) return true;
   const current = readThread(ctx.db, input.thread.thread_id);
   return current !== null && stoppedByStop(current) && !stoppedByStop(input.thread);
@@ -3048,7 +3047,7 @@ const holdInputsForStop = (ctx: OwnerContext, threadId: string, stopCommandId: s
     ctx.jobs.cancel(commandJobId(row.command_id));
     ctx.db.run(
       "UPDATE agent_commands SET outcome = ?, updated_at = ? WHERE command_id = ? AND state = 'pending'",
-      STOP_HELD,
+      HELD_WHILE_STOPPED,
       ctx.now,
       row.command_id,
     );
@@ -3075,7 +3074,7 @@ const releaseInputsAfterStop = (ctx: OwnerContext, threadId: string, resumedBy: 
     "UPDATE agent_commands SET outcome = NULL, updated_at = ? WHERE thread_id = ? AND state = 'pending' AND outcome = ?",
     ctx.now,
     threadId,
-    STOP_HELD,
+    HELD_WHILE_STOPPED,
   );
   waiting.forEach((row, index) => {
     ctx.jobs.schedule(COMMAND_JOB, ctx.now + index, { messageId: row.command_id }, { id: commandJobId(row.command_id) });
@@ -3092,7 +3091,7 @@ const routeCommand = async (
   const stopped = stoppedByStop(input.thread);
   if (
     (stopped && input.kind === "message" && agentInputAction("stopped", inputSender(input)) === "hold") ||
-    readCommand(ctx.db, input.commandId)?.outcome === STOP_HELD
+    readCommand(ctx.db, input.commandId)?.outcome === HELD_WHILE_STOPPED
   ) {
     return { hold: "stopped" };
   }
@@ -3101,7 +3100,7 @@ const routeCommand = async (
     ctx.db.one<{ found: number }>(
       "SELECT 1 AS found FROM agent_commands WHERE thread_id = ? AND state = 'pending' AND outcome = ? LIMIT 1",
       input.thread.thread_id,
-      STOP_HELD,
+      HELD_WHILE_STOPPED,
     ) !== null;
   const routed = await routeInput(ctx, input, executor, deviceId);
   if (heldForStop && !("hold" in routed)) releaseInputsAfterStop(ctx, input.thread.thread_id, input.commandId);
@@ -3600,7 +3599,7 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
   }
   if ("hold" in routed) {
     if (routed.hold === "stopped") {
-      ctx.db.run("UPDATE agent_commands SET outcome = ?, updated_at = ? WHERE command_id = ?", STOP_HELD, ctx.now, row.command_id);
+      ctx.db.run("UPDATE agent_commands SET outcome = ?, updated_at = ? WHERE command_id = ?", HELD_WHILE_STOPPED, ctx.now, row.command_id);
       return;
     }
     ctx.jobs.schedule(

@@ -795,13 +795,14 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
   }
 
   async closeRemote(sessionId?: string): Promise<RemoteCloseOutcome> {
+    const target = sessionId ?? this.currentSessionId;
     if (
-      sessionId !== undefined &&
-      (sessionId !== this.currentSessionId || !this.browser)
+      target !== undefined &&
+      (target !== this.currentSessionId || !this.browser)
     ) {
       if (!this.browser) await this.closeContext();
-      const outcome = await this.closeRemoteById(sessionId);
-      if (!this.browser && sessionId === this.currentSessionId) {
+      const outcome = await this.closeRemoteById(target);
+      if (!this.browser && target === this.currentSessionId) {
         this.currentSessionId = undefined;
         this.currentPolicyDigest = undefined;
       }
@@ -814,7 +815,10 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     }
     this.currentSessionId = undefined;
     this.currentPolicyDigest = undefined;
-    return "closed";
+    // A shutdown that failed leaves the session running on its own: it is closed only once the provider no longer
+    // lists it.
+    if (target === undefined) return "closed";
+    return (await this.remoteSessionIsActive(target)) ? "pending" : "closed";
   }
 
   // Closes a session other than the attached one on its own connection, so an old close can never reach a replacement.

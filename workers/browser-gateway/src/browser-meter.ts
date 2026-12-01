@@ -28,7 +28,26 @@ type MeterRow = {
   last_used_at: number;
   seq: number;
   closed_at: number | null;
+  /** The interval sent under `seq` and not yet acknowledged; a retry resends exactly it. */
+  pending_through: number | null;
+  pending_basis: "actual" | "estimated" | null;
+  pending_final: number | null;
+  pending_outcome: "succeeded" | "aborted" | null;
 };
+
+type Interval = {
+  through: number;
+  basis: "actual" | "estimated";
+  final: boolean;
+  outcome: "succeeded" | "aborted";
+};
+
+const PENDING_COLUMNS = [
+  ["pending_through", "INTEGER"],
+  ["pending_basis", "TEXT"],
+  ["pending_final", "INTEGER"],
+  ["pending_outcome", "TEXT"],
+] as const;
 
 type IntentRow = { run: string; owner_id: string; created_at: number };
 
@@ -39,6 +58,7 @@ const INTENT_RECHECK_MS = 60_000;
 export class BrowserSessionMeter {
   private pending: { run: string; ownerId: string } | null = null;
   private owner: string | undefined;
+  private migrated = false;
 
   constructor(
     private readonly sql: SqlStorage,
@@ -69,6 +89,17 @@ export class BrowserSessionMeter {
       owner_id TEXT NOT NULL,
       created_at INTEGER NOT NULL
     )`);
+    if (this.migrated) return;
+    const columns = new Set(
+      this.sql
+        .exec<{ name: string }>("SELECT name FROM pragma_table_info('browser_meter')")
+        .toArray()
+        .map((column) => column.name),
+    );
+    for (const [name, type] of PENDING_COLUMNS) {
+      if (!columns.has(name)) this.sql.exec(`ALTER TABLE browser_meter ADD COLUMN ${name} ${type}`);
+    }
+    this.migrated = true;
   }
 
   forOwner(ownerId: string): void {
@@ -227,6 +258,11 @@ export class BrowserSessionMeter {
     return this.sql.exec<MeterRow>("SELECT * FROM browser_meter").toArray();
   }
 
+  /**
+   * Bills a row's time through `until` under its current sequence. The interval is stored before it is sent and
+   * resent unchanged until the owner acknowledges it; only then does the row advance to its end. Time past an
+   * interval still owed goes under the next sequence.
+   */
   private async settle(
     row: MeterRow,
     until: number,
@@ -234,24 +270,56 @@ export class BrowserSessionMeter {
     final: boolean,
     outcome: "succeeded" | "aborted" = "succeeded",
   ): Promise<HoldResult | null> {
-    const end = Math.max(row.settled_through, until);
+    let current = row;
+    if (current.pending_through !== null) {
+      const owed: Interval = {
+        through: current.pending_through,
+        basis: current.pending_basis ?? "estimated",
+        final: current.pending_final === 1,
+        outcome: current.pending_outcome ?? "succeeded",
+      };
+      const result = await this.send(current, owed);
+      if (!result || owed.final || !final) return result;
+      const advanced = this.rows().find((candidate) => candidate.run === row.run);
+      if (!advanced) return result;
+      current = advanced;
+    }
+    const interval: Interval = { through: Math.max(current.settled_through, until), basis, final, outcome };
+    this.sql.exec(
+      `UPDATE browser_meter SET pending_through = ?, pending_basis = ?, pending_final = ?, pending_outcome = ?
+       WHERE run = ? AND seq = ?`,
+      interval.through,
+      interval.basis,
+      interval.final ? 1 : 0,
+      interval.outcome,
+      current.run,
+      current.seq,
+    );
+    return await this.send(current, interval);
+  }
+
+  private async send(row: MeterRow, interval: Interval): Promise<HoldResult | null> {
+    const seconds = (interval.through - row.settled_through) / 1000;
     try {
       const result = await this.billing!.browserSettle({
         ownerId: row.owner_id,
         run: row.run,
         seq: row.seq,
-        seconds: (end - row.settled_through) / 1000,
-        basis,
-        final,
-        outcome,
+        seconds,
+        basis: interval.basis,
+        final: interval.final,
+        outcome: interval.outcome,
       });
-      if (final) {
-        this.sql.exec("DELETE FROM browser_meter WHERE run = ?", row.run);
+      if (interval.final) {
+        this.sql.exec("DELETE FROM browser_meter WHERE run = ? AND seq = ?", row.run, row.seq);
       } else {
         this.sql.exec(
-          "UPDATE browser_meter SET settled_through = ?, seq = seq + 1 WHERE run = ?",
-          end,
+          `UPDATE browser_meter SET settled_through = ?, seq = seq + 1, pending_through = NULL, pending_basis = NULL,
+             pending_final = NULL, pending_outcome = NULL
+           WHERE run = ? AND seq = ?`,
+          interval.through,
           row.run,
+          row.seq,
         );
       }
       console.log(
@@ -259,10 +327,10 @@ export class BrowserSessionMeter {
           service: "browser-gateway",
           event: "browser_meter_settled",
           seq: row.seq,
-          seconds: Math.round((end - row.settled_through) / 1000),
-          basis,
-          final,
-          outcome,
+          seconds: Math.round(seconds),
+          basis: interval.basis,
+          final: interval.final,
+          outcome: interval.outcome,
           held: result.ok,
         }),
       );
@@ -272,6 +340,7 @@ export class BrowserSessionMeter {
         JSON.stringify({
           service: "browser-gateway",
           event: "browser_meter_settle_failed",
+          seq: row.seq,
           message: error instanceof Error ? error.message : String(error),
         }),
       );

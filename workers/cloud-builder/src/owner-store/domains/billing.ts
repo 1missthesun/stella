@@ -899,6 +899,21 @@ export const settleSpend = (
   pruneReceipts(ctx);
   const amount = Math.max(0, Math.floor(input.chargeMicroCents));
   const fresh = claimReceipt(ctx, input.receiptId, amount);
+  if (!fresh) {
+    // A retry resends what it sent first; a different amount under the same receipt is a meter fault, never billed.
+    const first = ctx.db.one<{ charged: number }>("SELECT charged FROM billing_receipts WHERE id = ?", input.receiptId);
+    if (first && first.charged !== amount) {
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "billing_receipt_conflict",
+          receiptId: input.receiptId,
+          firstChargedMicroCents: first.charged,
+          retriedChargedMicroCents: amount,
+        }),
+      );
+    }
+  }
   if (fresh) {
     const fromCredit = amount > 0 ? charge(ctx, amount) : 0;
     if (input.reservationId && amount > 0) {

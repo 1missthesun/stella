@@ -35,7 +35,6 @@ export type UserRowViewModel = {
   reactionAt?: number;
   attachments: Attachment[];
   sendFailed?: string;
-  sendPending?: "sending" | "unsynced";
   channelEnvelope?: ChannelEnvelope;
   hidden?: boolean;
   spawnedThreadIds?: string[];

@@ -38,7 +38,7 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { UserMessageBody } from "./UserMessageBody";
-import { isBrowserUploadId, SendFailedMark, SendPendingMark, UploadFailedMark } from "./SendFailureMarks";
+import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
 import { UserAskRecordCard } from "./UserAskRecordCard";
 import { VoiceSessionCard } from "./VoiceSessionCard";
@@ -378,7 +378,7 @@ export const UserMessageRow = memo(
             ) : null}
           </row>
         ) : null}
-        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : row.sendPending ? <SendPendingMark state={row.sendPending} sinceMs={row.timestampMs ?? null} /> : null}
+        {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : null}
       </col>
     );
   },

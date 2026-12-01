@@ -6,7 +6,7 @@ import { provideCloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
 import { desktopSendOutbox, type QueuedSend } from "./desktop-send-outbox";
 
 const markOf = (entry: QueuedSend) => ({
-  ...(entry.failed ? { sendFailed: entry.failed } : { sendPending: "sending" as const }),
+  ...(entry.failed ? { sendFailed: entry.failed } : {}),
   ...(entry.sentAfterSequence !== undefined
     ? { sentAfterSequence: entry.sentAfterSequence }
     : {}),

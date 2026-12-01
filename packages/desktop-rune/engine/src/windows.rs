@@ -1273,15 +1273,18 @@ pub fn keyboard_live() -> f32 {
     0.0
 }
 
-/// Limits an effect slot's backdrop copy to its neighbourhood on the phone (whose Rune has
-/// `El::effect_backdrop_reach`); desktops copy the whole target.
-pub fn backdrop_reach(e: rune::El, _pt: f32) -> rune::El {
-    e
+/// Limits an effect slot's backdrop copy to its rect grown by `pt` points: a lens reads only
+/// its neighbourhood, and a whole-window copy per glass element is most of a frame's GPU work.
+pub fn backdrop_reach(e: rune::El, pt: f32) -> rune::El {
+    e.effect_backdrop_reach(pt)
 }
 
-/// What the compositor's effect slots read below them this frame, on the phone; desktops copy
-/// the whole target for each.
-pub fn backdrop_reads(_ui: &mut rune::render::Renderer, _reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {}
+/// What the compositor's effect slots read below them this frame (`Renderer::set_backdrop_reads`):
+/// a glass group's lead copies around the whole union it draws and the members it draws none,
+/// so the group's glass shares one split with the bars'.
+pub fn backdrop_reads(ui: &mut rune::render::Renderer, reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {
+    ui.set_backdrop_reads(reads);
+}
 
 /// A finger's long-press time on this element: touch holds keep Rune's own on desktops.
 pub fn touch_hold_after(e: rune::El, _secs: f32) -> rune::El {

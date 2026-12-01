@@ -13,7 +13,9 @@ import { isComputerOnlyExecution, useCloudRealtimeConfig } from "./use-conversat
 // The web, and a desktop sending this chat to Cloud, wake the chat's Claude Code
 // container while the message is being typed, as the phone does: its start and
 // Claude Code's install then overlap the typing instead of following the send.
-// The server decides whether the turn would really run there.
+// With any other engine the server boots only the owner's spare task container,
+// so a task this message starts doesn't wait for one. The server decides
+// whether the turn would really run there.
 const prewarmTarget = (webShell: boolean): ComposerPrewarmTarget | null => {
   const target = getExecutionTargetSnapshot();
   if (target.mode === "cloud") return "cloud";
@@ -35,7 +37,6 @@ export const useComposerPrewarm = (args: {
     const target = prewarmTarget(isWebShell());
     if (!target) return;
     const selection = getCloudExecutionSelectionSnapshot();
-    if (selection && selection.engine !== "anthropic") return;
     const execution =
       selection && !isComputerOnlyExecution(selection) ? selection : undefined;
     void (async () => {

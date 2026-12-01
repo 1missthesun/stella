@@ -23,6 +23,7 @@ import { createBuildSessionHost, type BuildSessionInternals } from "./host.js";
 import { retryOwnerFenceLeaseRetirements } from "./owner-fence-leases.js";
 import { retryOwnerEventDebt } from "./session-core.js";
 import {
+  prepareOwnerAgentSpare,
   prewarmOrchestratorContainer,
   retryDueSandboxDestroyDebts,
 } from "./session-sandbox.js";
@@ -108,6 +109,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     }
     if (url.pathname === "/orchestrator-turn/prewarm") {
       return await prewarmOrchestratorContainer(this.host, request);
+    }
+    if (url.pathname === "/agent-spare/prepare") {
+      return await prepareOwnerAgentSpare(this.host, request);
     }
     if (url.pathname === "/steer") {
       return await steerContainerAgent(this.host, request);

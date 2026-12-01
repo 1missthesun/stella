@@ -13,6 +13,7 @@ import {
   materializeAgentWorld,
   openAgentSession,
   piAgentContainerSizeKeys,
+  piAgentThreadSandboxKey,
   probeAgentContainerPressure,
   releaseAgentContainer,
   releaseAgentContainerSlot,
@@ -34,7 +35,7 @@ import { egressForConversation, prepareSlackEnvironment, slackEnvironmentsEnable
 import { isSlackConversationId } from "./slack/conversation-id.js";
 import { conversationWorldName } from "./slack/scope.js";
 import { startTurnExecution } from "./turn-cancellation.js";
-import type { InstanceSize } from "./instance-size.js";
+import { initialInstanceSize, type InstanceSize } from "./instance-size.js";
 import { issueWorldCapability } from "./world-capability.js";
 import { agentSandboxId, WORLD_ROOT, worldName } from "./workspace.js";
 
@@ -50,6 +51,8 @@ export type PiComputeHost = {
   env: PiComputeEnv;
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
+  /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
+  claimAgentSpare?(owner: PiComputeOwner, threadId: string): Promise<string | null>;
 };
 
 export type PiComputeRecord = {
@@ -142,6 +145,36 @@ export const releasePiCompute = async (
   if (broker) await host.storage.put(brokerKey, revokeTurnBrokerCredential(broker, Date.now())).catch(() => undefined);
 };
 
+/**
+ * The thread's container: the owner's spare it started in, else one named for the thread. Only a new thread's first
+ * attempt at the spare's size takes the spare (a Slack conversation's agents use their crew's world instead), and it
+ * keeps it for every later run.
+ */
+const piAgentSandboxId = async (
+  host: PiComputeHost,
+  args: { owner: PiComputeOwner; threadId: string; attemptGeneration: number; size: InstanceSize },
+): Promise<{ sandboxId: string; spare: boolean }> => {
+  const { owner, threadId } = args;
+  const slack = isSlackConversationId(owner.conversationId);
+  const pinnedKey = piAgentThreadSandboxKey(threadId);
+  const pinned = await host.storage.get<string>(pinnedKey);
+  if (pinned) return { sandboxId: pinned, spare: false };
+  if (host.claimAgentSpare && !slack && args.attemptGeneration === 1 && args.size === initialInstanceSize({})) {
+    const spare = await host.claimAgentSpare(owner, threadId).catch(() => null);
+    if (spare) {
+      await host.storage.put(pinnedKey, spare);
+      return { sandboxId: spare, spare: true };
+    }
+  }
+  return {
+    sandboxId: await agentSandboxId(
+      owner.ownerId,
+      `${slack ? "crew-world:" : ""}pi:${owner.conversationId}:${threadId}`,
+    ),
+    spare: false,
+  };
+};
+
 export const openPiComputeLease = async (
   host: PiComputeHost,
   args: { owner: PiComputeOwner; agentConversationId: number; threadId: string; turnId: string },
@@ -153,6 +186,8 @@ export const openPiComputeLease = async (
   const hash = (await hex(`${turnId}:${attemptGeneration}`)).slice(0, 32);
   const sizeKeys = piAgentContainerSizeKeys(threadId);
   const size = await agentContainerSize(host.storage, sizeKeys, "small");
+  const leaseOpened = Date.now();
+  const container = await piAgentSandboxId(host, { owner, threadId, attemptGeneration, size });
   const record: PiComputeRecord = {
     version: 1,
     owner,
@@ -160,10 +195,7 @@ export const openPiComputeLease = async (
     attemptGeneration,
     size,
     threadId,
-    sandboxId: await agentSandboxId(
-      owner.ownerId,
-      `${isSlackConversationId(owner.conversationId) ? "crew-world:" : ""}pi:${owner.conversationId}:${threadId}`,
-    ),
+    sandboxId: container.sandboxId,
     sessionId: `pi-agent-${hash}`,
     daemonDirectory: attachedToolPathsForDirectory(`/workspace/attached/pi-${hash}-${attemptGeneration}`).directory,
   };
@@ -248,6 +280,8 @@ export const openPiComputeLease = async (
       turnId,
       attemptGeneration,
       instanceSize: size,
+      containerWaitMs: coldContainerStartMs,
+      ...(container.spare ? { spare: true } : {}),
       ms: Date.now() - started,
     });
     return { session, coldContainerStartMs, restoreMs: Date.now() - restoring };
@@ -326,7 +360,15 @@ export const openPiComputeLease = async (
 
   let bootNotice: string | undefined;
   const ready = (async () => {
-    await attachment.boot(target);
+    const booted = await attachment.boot(target);
+    host.log("pi_agent_workspace_ready", {
+      threadId,
+      turnId,
+      attemptGeneration,
+      containerWaitMs: booted.coldStartMs,
+      ...(container.spare ? { spare: true } : {}),
+      readyMs: Date.now() - leaseOpened,
+    });
     const report = await attachment.control({ sandboxId: record.sandboxId, control: "boot_report", ...identity });
     const notices = [
       ...(environmentNotice ? [environmentNotice] : []),

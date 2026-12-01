@@ -138,6 +138,9 @@ export const materializeAgentWorld = async (
 
 export type AgentContainerSizeKeys = { size: string; oomBaseline: string; legacyLarge?: string };
 
+/** The container a pi agent thread keeps across its runs when it started in the owner's spare. */
+export const piAgentThreadSandboxKey = (threadId: string): string => `piThreadSandbox:${threadId}`;
+
 export const piAgentContainerSizeKeys = (threadId: string): AgentContainerSizeKeys => ({
   size: `piContainerSize:${threadId}`,
   oomBaseline: `piContainerOomBaseline:${threadId}`,

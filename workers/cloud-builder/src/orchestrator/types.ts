@@ -26,6 +26,7 @@ export type Env = Pick<
     Pick<
       Cloudflare.Env,
       | "AGENT_HOME"
+      | "AGENT_SPARES"
       | "BACKUP_BUCKET"
       | "CONVERSATION_ARCHIVE"
       | "MODEL_GATEWAY"

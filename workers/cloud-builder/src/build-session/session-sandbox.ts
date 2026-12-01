@@ -187,17 +187,34 @@ const agentSpareSleepAfterMs = (env: Pick<Env, "AGENT_SPARE_IDLE_TIMEOUT_MS">): 
     : DEFAULT_AGENT_SPARE_IDLE_TIMEOUT_MS;
 };
 
+/** What woke an owner's spare, in `agent_spare_prepared`, so its cost can be split by path. */
+export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "pi_composer" | "pi_turn" | "pi_claim";
+
+const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn", "pi_claim"];
+
 /**
- * Boots (or keeps awake) the owner's spare agent container, so the next new agent thread starts in a running one
- * instead of waiting for Cloudflare to place, pull and boot a container. Stella pays for it until a thread adopts it.
+ * Names the owner's spare: null while spares are off, or for an owner whose plan has no cloud containers or who has
+ * not run a cloud agent lately (the owner gate decides).
  */
-export const prepareAgentSpare = async (env: Env, ownerId: string): Promise<void> => {
-  if (env.AGENT_SPARES !== "1") return;
+const reserveAgentSpare = async (env: Env, ownerId: string): Promise<string | null> => {
+  if (env.AGENT_SPARES !== "1") return null;
   const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
     .reserveAgentSpare({ candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`) })
     .catch(() => null);
-  if (!reserved) return;
-  const spare = sandboxClient(env.Sandbox, reserved.sandboxId, {
+  return reserved?.sandboxId ?? null;
+};
+
+/**
+ * Boots (or keeps awake) the reserved spare agent container, so the next new agent thread starts in a running one
+ * instead of waiting for Cloudflare to place, pull and boot a container. Stella pays for it until a thread adopts it.
+ */
+const bootAgentSpare = async (
+  env: Env,
+  ownerId: string,
+  sandboxId: string,
+  source: AgentSpareSource,
+): Promise<void> => {
+  const spare = sandboxClient(env.Sandbox, sandboxId, {
     size: initialInstanceSize({}),
     workload: "world",
     idleTimeoutMs: agentSpareSleepAfterMs(env),
@@ -211,17 +228,29 @@ export const prepareAgentSpare = async (env: Env, ownerId: string): Promise<void
     await withInfrastructureDeadline(spare.exec("true"), 120_000, "The spare agent container did not start.");
   } catch (error) {
     log("error", "agent_spare_prepare_failed", {
-      sandbox: reserved.sandboxId.slice(0, 16),
+      sandbox: sandboxId.slice(0, 16),
+      source,
       ...sandboxLifecycleFailureFields(error),
     });
     return;
   }
   if (!alreadyRunning) await spare.exec(SANDBOX_PAGE_CACHE_WARM_COMMAND).catch(() => undefined);
   log("info", "agent_spare_prepared", {
-    sandbox: reserved.sandboxId.slice(0, 16),
+    sandbox: sandboxId.slice(0, 16),
+    source,
     alreadyRunning,
     startMs: Math.round(performance.now() - started),
   });
+};
+
+/** Reserves the owner's spare when they may have one, and boots or keeps it awake. */
+export const prepareAgentSpare = async (
+  env: Env,
+  ownerId: string,
+  source: AgentSpareSource,
+): Promise<void> => {
+  const sandboxId = await reserveAgentSpare(env, ownerId);
+  if (sandboxId) await bootAgentSpare(env, ownerId, sandboxId, source);
 };
 
 /** The owner's spare for a new agent thread's first turn, when one fits it. The next spare starts booting. */
@@ -239,7 +268,7 @@ export const claimAgentSpare = async (
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpare()
     .catch(() => null);
-  host.ctx.waitUntil(prepareAgentSpare(host.env, turn.ownerId).catch(() => undefined));
+  host.ctx.waitUntil(prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined));
   if (claimed) {
     log("info", "agent_spare_claimed", {
       turnId: turn.turnId,
@@ -250,10 +279,14 @@ export const claimAgentSpare = async (
   return claimed;
 };
 
-export const prewarmOrchestratorContainer = async (
-  host: SessionSandboxHost,
+/**
+ * The owner a prewarm request for this session may act for: its stored turn's owner (or none yet), with a plan that
+ * allows cloud containers. Otherwise the refusal to answer with.
+ */
+const prewarmOwner = async (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
   request: Request,
-): Promise<Response> => {
+): Promise<{ ownerId: string; threadId: string; raw: Record<string, unknown> | null } | Response> => {
   const raw = (await request.json().catch(() => null)) as Record<
     string,
     unknown
@@ -278,7 +311,40 @@ export const prewarmOrchestratorContainer = async (
   if (!snapshot || !snapshotAllowsCloudSandbox(snapshot)) {
     return json({ prewarmed: false, reason: "subscription_required" }, 403);
   }
-  host.ctx.waitUntil(prepareAgentSpare(host.env, ownerId).catch(() => undefined));
+  return { ownerId, threadId, raw };
+};
+
+/**
+ * Boots only the owner's spare agent container, for an orchestrator that runs without a container of its own (pi):
+ * its first cloud task then starts in a running container. Answers `eligible: false` for an owner who may not have
+ * one, so the caller stops asking for a while.
+ */
+export const prepareOwnerAgentSpare = async (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
+  request: Request,
+): Promise<Response> => {
+  const owner = await prewarmOwner(host, request);
+  if (owner instanceof Response) return owner;
+  const source =
+    PI_AGENT_SPARE_SOURCES.find((candidate) => candidate === owner.raw?.source) ?? "pi_turn";
+  const sandboxId = await reserveAgentSpare(host.env, owner.ownerId);
+  if (!sandboxId) return json({ preparing: false, eligible: false });
+  host.ctx.waitUntil(
+    bootAgentSpare(host.env, owner.ownerId, sandboxId, source).catch(() => undefined),
+  );
+  return json({ preparing: true, eligible: true }, 202);
+};
+
+export const prewarmOrchestratorContainer = async (
+  host: SessionSandboxHost,
+  request: Request,
+): Promise<Response> => {
+  const owner = await prewarmOwner(host, request);
+  if (owner instanceof Response) return owner;
+  const { ownerId, threadId } = owner;
+  host.ctx.waitUntil(
+    prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
+  );
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,

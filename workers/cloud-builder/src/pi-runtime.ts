@@ -386,6 +386,8 @@ export type PiRuntimeOptions = {
   noteLedgerReport(report: AgentReport, turnId: string, agent: PiAgentInfo): void;
   deliverThreadReport?(report: PiThreadReport): Promise<void>;
   agentStarted?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
+  /** Takes the owner's spare agent container for a new agent thread (see `PiComputeHost`). */
+  claimAgentSpare?: PiComputeHost["claimAgentSpare"];
   agentStopped?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
   agentWaiting?(event: PiAgentInfo & { threadId: string; turnId: string; waitingFor: string }): void;
   wakeSources?(threadId: string, authority: PiAuthority): Promise<string[]>;
@@ -1408,6 +1410,7 @@ export class PiConversationRuntime {
       env: this.#options.env,
       storage: this.#options.storage,
       log: this.#options.log,
+      ...(this.#options.claimAgentSpare ? { claimAgentSpare: this.#options.claimAgentSpare } : {}),
     };
   }
 

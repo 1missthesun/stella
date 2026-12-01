@@ -735,6 +735,8 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
           turn.execution.engine === "anthropic" ? undefined : turn.execution;
         if (!harnessExecution) {
           this.prewarmCliContainer(turn.ownerId, turn.conversationId);
+        } else if (snapshotAllowsCloudSandbox(snapshot)) {
+          this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
         }
         const work = (
           harnessExecution

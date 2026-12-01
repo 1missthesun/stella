@@ -89,13 +89,13 @@ export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => 
   if (plan === "pro") {
     return [
       t("billing.v3.includes.proReach"),
-      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.smarterChat"),
       t("billing.v3.includes.manyTasks"),
       t("billing.v3.includes.media"),
       drive,
     ];
   }
-  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media"), drive];
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media"), drive];
 };
 
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {

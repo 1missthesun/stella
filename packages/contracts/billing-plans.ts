@@ -124,6 +124,12 @@ export type PlanDefinition = {
     modelRequestsAtOnce: number;
     modelRequestsPerMinute: number;
     modelBudgetChunkUsd: number;
+    /**
+     * The least a session capability gets while the plan has that much left:
+     * one long request on the plan's main-chat model must fit in it, so a
+     * capability sized at a quarter of what's left can't refuse it near a limit.
+     */
+    modelHoldFloorUsd: number;
     /** Drive is limited by total size only; there is no per-plan file count. */
     driveBytes: number;
     driveFileBytes: number;
@@ -193,6 +199,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
       modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
+      // DeepSeek: ~200K tokens of uncached input.
+      modelHoldFloorUsd: 0.02,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,
       crewPreviewBytes: 250 * MB,
@@ -220,6 +228,8 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 600,
       modelBudgetChunkUsd: 1,
+      // Terra: ~200K tokens of uncached input with a 16K-token reply.
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.plus,
       driveFileBytes: 100 * MB,
       crewPreviewBytes: 1 * GB,
@@ -247,16 +257,17 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 1_000,
       modelBudgetChunkUsd: 2,
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.pro,
       driveFileBytes: 250 * MB,
       crewPreviewBytes: 5 * GB,
       scheduleFiresPerDay: 120,
       readAloudCharsPerDay: 1_000_000,
     },
-    tagline: "Smarter everywhere, more use",
+    tagline: "Smarter Stella, more use",
     includes: [
       "~450 smarter replies or ~800 min live voice a month",
-      "Smarter model in chat and every task",
+      "Smarter model in chat",
       "Run many tasks at once",
       "Image, video, music and 3D generation",
       driveLine("pro"),
@@ -275,16 +286,17 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.paid,
       modelRequestsPerMinute: 1_500,
       modelBudgetChunkUsd: 4,
+      modelHoldFloorUsd: 0.3,
       driveBytes: DRIVE_BYTES.max,
       driveFileBytes: 500 * MB,
       crewPreviewBytes: 10 * GB,
       scheduleFiresPerDay: 240,
       readAloudCharsPerDay: 2_000_000,
     },
-    tagline: "Smarter everywhere, highest use",
+    tagline: "Smarter Stella, highest use",
     includes: [
       "~950 smarter replies or ~1,700 min live voice a month",
-      "Smarter model in chat and every task",
+      "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("max"),
     ],

@@ -578,7 +578,12 @@ const reap = async (ctx: OwnerContext): Promise<void> => {
       ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ?", lease.lease_id);
       settleHangup(ctx, lease, Date.now());
     } else if (now - (lease.closed_at ?? now) > VOICE_RESERVATION_MS) {
+      // Past the reservation window the provider session (at most
+      // SESSION_MAX_MS long) is long over: settle once and stop retrying, or
+      // the reaper would re-settle and re-dial the provider every minute forever.
+      ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ?", lease.lease_id);
       settleHangup(ctx, lease, Date.now());
+      log("info", "voice_hangup_abandoned", { leaseId: lease.lease_id });
     }
   }
   ctx.db.run(

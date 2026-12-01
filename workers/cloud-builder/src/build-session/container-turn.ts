@@ -67,7 +67,6 @@ import {
 import { conversationWorldName } from "../slack/scope.js";
 import {
   SANDBOX_EXECUTOR,
-  SANDBOX_PAGE_CACHE_WARM_COMMAND,
 } from "../sandbox-code.js";
 import type { BuildSessionInternals } from "./host.js";
 import type { Env } from "./shared/env.js";
@@ -512,18 +511,14 @@ export const runContainerAgentTurn = async (
       const started = performance.now();
       try {
         const warming = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
-        const wasRunning = await host.sandboxContainerRunning(warming);
+        // The turn's own executor starts right after this, so nothing reads the Claude Code binary ahead of it
+        // here: a full read would compete with the executor's start for the new container's disk.
         await withInfrastructureDeadline(
           warming.exec("true"),
           120_000,
           "Agent container prewarm did not settle.",
         );
         prewarmMs = Math.round(performance.now() - started);
-        if (!wasRunning) {
-          await warming
-            .exec(SANDBOX_PAGE_CACHE_WARM_COMMAND)
-            .catch(() => undefined);
-        }
       } catch (error) {
         log("error", "agent_container_prewarm_failed", {
           turnId: turn.turnId,

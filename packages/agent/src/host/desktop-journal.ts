@@ -51,6 +51,7 @@ import {
   journalSeqOf,
   JournalSyncDoc,
   applyMirrorEvents,
+  startsJournalTurn,
   mirrorTurnsOf,
   type JournalMessage,
   type JournalStart,
@@ -845,7 +846,7 @@ export async function journalMirror(args: {
                 payloadJson: JSON.stringify(journaled?.message ?? message),
                 hidden: journaled?.hidden ?? said.stella?.hidden === true,
               });
-            } else if (entry.kind === "pi.user" && message.role === "user") {
+            } else if (startsJournalTurn(entry)) {
               if (open) {
                 await apply(events.splice(0));
                 // The turn before goes into the journal whole before the next one starts after it.

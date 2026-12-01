@@ -821,6 +821,29 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     emitUsageLimit(conversationId, { text: status.text, resumed: status.resumed });
   };
+  /**
+   * Stella's reply here runs on a model off Claude now (the person switched): a Claude usage limit
+   * no longer holds it. The pause goes, here and for every device showing the chat, so its notice
+   * never stands in for a reply that is running; the chat's tasks keep their own pauses.
+   */
+  /** Which engine on this computer paused each chat's reply (a pause from elsewhere names none). */
+  const replyPausedBy = new Map<string, "claude-code" | "antigravity">();
+  /**
+   * Chats whose reply an engine on this computer is holding for a usage limit right now. Only these
+   * name a usage limit as what this computer's turn waits on: a pause another device or the cloud
+   * noted (shown as its own notice) doesn't stop the reply running here.
+   */
+  const replyHeldHere = new Set<string>();
+  const releaseReplyUsageLimit = (conversationId: string, model: ModelRef | undefined) => {
+    const pauses = usageLimitPauses.get(conversationId);
+    if (!pauses?.held.has("")) return;
+    const engine = replyPausedBy.get(conversationId) ?? "claude-code";
+    if (engine === "claude-code" ? onClaudeCode(model) : onAntigravityCli(model)) return;
+    replyPausedBy.delete(conversationId);
+    applyUsageLimitCard(pauses, { type: "usage-limit", state: "resumed" }, serverNow());
+    recordUsageLimit(conversationId, { key: "", state: "resumed" });
+    emitUsageLimit(conversationId, pauses.held.size > 0 ? undefined : { text: USAGE_LIMIT_RESUMED_TITLE, resumed: false });
+  };
   const noteCloudUsageLimit = (conversationId: string, card: ClaudeUsageLimitCard, at: number) => {
     if (!card.resume && card.deviceId && card.deviceId === options.deviceId) return;
     const pauses = pausesOf(conversationId);
@@ -991,8 +1014,9 @@ export function desktopChats(options: DesktopChatsOptions) {
     const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
     const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
     if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
-    const paused = usageLimitPauses.get(conversationId)?.held.get("");
-    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId)) {
+    const paused = replyHeldHere.has(conversationId) ? usageLimitPauses.get(conversationId)?.held.get("") : undefined;
+    // Past its reset time a pause holds nothing: the reply is running again, or about to.
+    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId) && (paused.until === undefined || paused.until > serverNow())) {
       return {
         reason: "usage-limit",
         ...(paused.until !== undefined ? { until: paused.until } : {}),
@@ -1002,7 +1026,20 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     return null;
   };
+  const holdResets = new Map<string, ReturnType<typeof setTimeout>>();
   const publishReplyHold = (conversationId: string) => {
+    clearTimeout(holdResets.get(conversationId));
+    holdResets.delete(conversationId);
+    const until = usageLimitPauses.get(conversationId)?.held.get("")?.until;
+    if (until !== undefined && until > serverNow()) {
+      // The hold names its reset time: once that passes, it is lifted from what devices show.
+      const reset = setTimeout(() => {
+        holdResets.delete(conversationId);
+        publishReplyHold(conversationId);
+      }, Math.min(until - serverNow() + 1_000, 2 ** 31 - 1));
+      reset.unref?.();
+      holdResets.set(conversationId, reset);
+    }
     void chats
       .get(conversationId)
       ?.then((chat) => chat.mirror?.hold(replyHold(conversationId)))
@@ -1026,6 +1063,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     cliEngine.onProviderChange((provider) => models.setProvider(provider));
     cliEngine.onStatus((session, status) => {
       if (status.state === "usage-limit" || status.state === "usage-limit-end") {
+        if (!session.threadId) {
+          if (status.state === "usage-limit") {
+            replyPausedBy.set(session.conversationId, engineName);
+            replyHeldHere.add(session.conversationId);
+          } else replyHeldHere.delete(session.conversationId);
+        }
         noteUsageLimit(session.conversationId, session.threadId, status);
         return;
       }
@@ -2018,6 +2061,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         harnessRef = harness;
         const orchestrator = orchestratorAgent(stellaModelRef("orchestrator"));
         const root = await harness.root(context, { agent: orchestrator });
+        rootConversations.set(root, conversationId);
         turnLimits.bind(harness, root);
         if (offersAgentTools(await root.agent(context))) await root.configure(orchestrator, context);
         resumedRun = (await harness.snapshot(LiveDoc, root.id, context))?.run?.taskId;
@@ -2703,7 +2747,16 @@ export function desktopChats(options: DesktopChatsOptions) {
     return next;
   };
 
+  /** Each chat's root conversation, by the chat id the usage-limit pauses and journal use. */
+  const rootConversations = new WeakMap<object, string>();
+
   const followPickedModelNow = async (chat: Following): Promise<void> => {
+    await followModel(chat);
+    const conversationId = rootConversations.get(chat.root);
+    if (conversationId) releaseReplyUsageLimit(conversationId, (await chat.root.agent(context)).model);
+  };
+
+  const followModel = async (chat: Following): Promise<void> => {
     // Another computer's handoff first, so the context this turn (and any fit below) starts from is as short as there.
     const adopted = await chat.mirror?.adoptCheckpoint().catch((error: unknown) => {
       options.report(error);

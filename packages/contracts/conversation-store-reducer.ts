@@ -114,6 +114,8 @@ export const liveTurnWithTool = (
   }
   return {
     ...current,
+    // A tool starting means the turn is working: whatever held it (a sign-in, a usage limit) has let go.
+    ...(tool.phase === "start" ? { hold: null } : {}),
     toolName: tool.phase === "start" ? workingToolName(tool.name, tool.argsPreview) : null,
     toolCallId: tool.phase === "start" ? tool.toolCallId : null,
     toolLabel: tool.phase === "start" ? (tool.label ?? null) : null,

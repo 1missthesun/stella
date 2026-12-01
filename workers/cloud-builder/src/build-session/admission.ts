@@ -21,6 +21,7 @@ import {
 } from "../owner-gate.js";
 import {
   startTurnExecution,
+  type TurnExecution,
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { agentSandboxId } from "../workspace.js";
@@ -30,6 +31,7 @@ import {
   AGENT_RECOVERY_PENDING_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  agentRecoveryIdentity,
   CLOUD_TURN_SOURCES,
   OWNER_GATE_REFUSAL_STATUS,
   agentExecutionMarkerKey,
@@ -61,6 +63,7 @@ export type AdmissionHost = Pick<
   | "deleteTurnStoragePreservingExactCancellations"
   | "deliverTerminal"
   | "deliverOwnerEventsDurable"
+  | "exactAgentExecutionMarker"
   | "mutateExactTurn"
   | "ownerEventBase"
   | "ownerGateFor"
@@ -68,6 +71,7 @@ export type AdmissionHost = Pick<
   | "quiesceCurrentAgentSession"
   | "redeliverOrphan"
   | "releaseOwnerGate"
+  | "runAdoptedAgentTurn"
   | "runAgentTurn"
   | "runContainerAgentTurn"
   | "startAgentTurn"
@@ -116,16 +120,28 @@ export const startAgentTurn = (
   if (existing) return existing.settled;
   const execution = startTurnExecution({
     work: (context) => host.runAgentTurn(turn, sandboxId, context),
-    onInterrupt: () =>
-      host.builderFallbackRecoveries.has(turn.turnId)
-        ? host.quiesceCurrentAgentSession(turn)
-        : host.terminateCurrentAgentSession(turn),
-    // createSession() may ignore AbortSignal and resolve after the immediate destroy.
-    afterInterrupt: () =>
-      host.builderFallbackRecoveries.has(turn.turnId)
-        ? host.quiesceCurrentAgentSession(turn)
-        : host.terminateCurrentAgentSession(turn),
+    ...executionHooks(host, turn),
   });
+  return trackAgentExecution(host, turn, execution);
+};
+
+const executionHooks = (host: AdmissionHost, turn: TurnRequest) => ({
+  onInterrupt: () =>
+    host.builderFallbackRecoveries.has(turn.turnId)
+      ? host.quiesceCurrentAgentSession(turn)
+      : host.terminateCurrentAgentSession(turn),
+  // createSession() may ignore AbortSignal and resolve after the immediate destroy.
+  afterInterrupt: () =>
+    host.builderFallbackRecoveries.has(turn.turnId)
+      ? host.quiesceCurrentAgentSession(turn)
+      : host.terminateCurrentAgentSession(turn),
+});
+
+const trackAgentExecution = (
+  host: AdmissionHost,
+  turn: TurnRequest,
+  execution: TurnExecution<void>,
+): Promise<void> => {
   host.agentTurnExecutions.set(turn.turnId, execution);
   const tracked = host.trackTurn(turn.turnId, execution.settled);
   const clear = () => {
@@ -135,6 +151,80 @@ export const startAgentTurn = (
   };
   void tracked.then(clear, clear);
   return tracked;
+};
+
+/**
+ * A fresh instance (a deploy, or a reset) holds no in-memory execution for a turn
+ * whose executor may still be running in its container. It takes that executor
+ * back before serving anything, so the executor's broker calls stay answered and
+ * the turn finishes through the same result path. Runs inside the constructor's
+ * blockConcurrencyWhile: storage reads only, no remote calls.
+ */
+export const adoptRunningAgentTurn = async (
+  host: AdmissionHost,
+): Promise<void> => {
+  const [turn, terminal, pendingTerminal, recoveryPending] = await Promise.all([
+    host.ctx.storage.get<TurnRequest>("turn"),
+    host.ctx.storage.get<boolean>("terminal"),
+    host.ctx.storage.get<PendingTerminal>("pendingTerminal"),
+    host.ctx.storage.get<string>(AGENT_RECOVERY_PENDING_KEY),
+  ]);
+  if (
+    !turn ||
+    turn.kind !== "agent" ||
+    !turn.threadId ||
+    !turn.turnBrokerRoute ||
+    !Number.isSafeInteger(turn.attemptGeneration) ||
+    terminal === true ||
+    pendingTerminal ||
+    recoveryPending === agentRecoveryIdentity(turn) ||
+    (turn.agentRole !== "orchestrator" && turn.execution?.engine === "stella") ||
+    host.agentTurnExecutions.has(turn.turnId)
+  ) {
+    return;
+  }
+  const [marker, fallbackJournal] = await Promise.all([
+    host.exactAgentExecutionMarker(turn).catch(() => undefined),
+    host.ctx.storage.get<BuilderFallbackTranscript>(
+      builderFallbackTranscriptKey(turn.turnId, turn.attemptGeneration!),
+    ),
+  ]);
+  if (fallbackJournal) return;
+  if (!marker) {
+    const [sandboxId, watchdogDeadlineAt] = await Promise.all([
+      host.ctx.storage.get<string>("sandboxId"),
+      host.ctx.storage.get<number>(AGENT_WATCHDOG_DEADLINE_KEY),
+    ]);
+    if (
+      !sandboxId ||
+      typeof watchdogDeadlineAt !== "number" ||
+      watchdogDeadlineAt <= Date.now()
+    ) {
+      return;
+    }
+    // The executor never started, so no model work ran: set the turn up again.
+    log("info", "agent_turn_setup_restarted", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      attemptGeneration: turn.attemptGeneration,
+    });
+    host.ctx.waitUntil(
+      host.startAgentTurn(turn, sandboxId).catch(() => undefined),
+    );
+    return;
+  }
+  log("info", "agent_turn_adoption_started", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    attemptGeneration: turn.attemptGeneration,
+  });
+  const execution = startTurnExecution({
+    work: (context) => host.runAdoptedAgentTurn(turn, marker, context),
+    ...executionHooks(host, turn),
+  });
+  host.ctx.waitUntil(
+    trackAgentExecution(host, turn, execution).catch(() => undefined),
+  );
 };
 
 export const admitAgentTurnThroughOwnerGate = async (

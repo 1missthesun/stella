@@ -13,6 +13,7 @@ import {
 } from "../turn-start-request.js";
 import {
   acceptAgentTurn,
+  adoptRunningAgentTurn,
   admitAgentTurnThroughOwnerGate,
   turnRequestFromAgentStart,
 } from "./admission.js";
@@ -59,6 +60,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     super(ctx, env);
     configureThreadTranscriptCrypto(ctx.storage.sql, storageKeks(env));
     this.host = createBuildSessionHost(ctx, env);
+    void ctx.blockConcurrencyWhile(async () => {
+      await adoptRunningAgentTurn(this.host);
+    });
   }
 
   async alarm(): Promise<void> {

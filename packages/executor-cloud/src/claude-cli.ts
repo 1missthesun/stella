@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
-import { setPriority } from "node:os";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
@@ -8,18 +7,20 @@ import {
   readClaudeCliVersion,
   runClaudeCliCommand,
 } from "@stella/runtime/kernel/integrations/claude-cli-update.js";
-import { markTurnStep } from "./turn-timing.js";
 
 const CLI_HOME = "/opt/stella/claude-cli";
 const NATIVE_CLI = path.join(CLI_HOME, ".local", "bin", "claude");
 const IMAGE_CLI = "/usr/local/bin/claude";
 const IMAGE_CLI_PACKAGE =
   "/opt/stella/node_modules/@anthropic-ai/claude-code/package.json";
-// The oldest Claude Code a turn may start on while the current release
-// installs. 2.1.294 takes every flag Stella passes (--thinking,
-// --resume-session-at and --system-prompt-snapshot included) and renews a
-// login the way the store expects. Raise it when Stella starts relying on
-// something newer; an image copy below it waits for the install instead.
+// Turns run the official Claude Code the image ships (pinned in
+// workers/cloud-builder/scripts/prepare-image.mjs, bumped with each release),
+// so a container writes no CLI to its disk and its snapshot stays small. This
+// is the oldest copy a turn may run: 2.1.294 takes every flag Stella passes
+// (--thinking, --resume-session-at and --system-prompt-snapshot included) and
+// renews a login the way the store expects. Raise it when Stella starts
+// relying on something newer; below it, the container installs the current
+// release and the turn waits for it.
 const IMAGE_CLI_FLOOR = [2, 1, 294] as const;
 const STATUS_FILE = path.join(CLI_HOME, "refresh.json");
 const LOCK_DIR = path.join(CLI_HOME, "refresh.lock");
@@ -152,24 +153,13 @@ export const refreshCloudClaudeCli = async (
   }
 };
 
-/**
- * `behindTurn`: a turn is running on the image's copy meanwhile, so the install (download, unpack, check) runs at the
- * lowest CPU priority and leaves the container's one vCPU to that turn's Claude Code.
- */
-const startRefreshHoldingLock = (options: { behindTurn?: boolean } = {}): void => {
+const startRefreshHoldingLock = (): void => {
   const release = () => void rm(LOCK_DIR, { recursive: true, force: true });
   const child = spawn(EXECUTOR, [CLAUDE_CLI_REFRESH_FLAG, CLAUDE_CLI_LOCK_HELD_FLAG], {
     detached: true,
     stdio: "ignore",
   });
   child.on("error", release);
-  if (options.behindTurn && child.pid !== undefined) {
-    try {
-      setPriority(child.pid, 19);
-    } catch {
-      // The install still runs, at normal priority.
-    }
-  }
   child.unref();
 };
 
@@ -206,24 +196,19 @@ const meetsImageFloor = (version: string): boolean => {
   return true;
 };
 
+const imageServes = async (): Promise<boolean> => {
+  const version = await imageCliVersion();
+  return version !== null && meetsImageFloor(version);
+};
+
 export const prepareCloudClaudeCli = async (): Promise<void> => {
-  if (!existsSync(EXECUTOR) || (await pointAtNativeCli())) return;
-  if (isExecutable(NATIVE_CLI)) {
-    console.error(JSON.stringify({ event: "claude_cli_native_unusable", last: await readStatus() }));
-    if (await takeRefreshLock()) startRefreshHoldingLock({ behindTurn: true });
+  if (!existsSync(EXECUTOR)) return;
+  if (await imageServes()) {
+    // A copy a container installed before the image shipped a current one stays unused.
+    if (process.env.STELLA_CLAUDE_CLI_PATH === NATIVE_CLI) delete process.env.STELLA_CLAUDE_CLI_PATH;
     return;
   }
-  // A container's first turn starts at once on the image's copy while the
-  // current release installs beside it; the turns after it run that release.
-  const imageVersion = await imageCliVersion();
-  if (imageVersion && meetsImageFloor(imageVersion)) {
-    if (await takeRefreshLock()) startRefreshHoldingLock({ behindTurn: true });
-    markTurnStep("claudeCliImageFirst");
-    console.error(
-      JSON.stringify({ event: "claude_cli_image_first", imageVersion }),
-    );
-    return;
-  }
+  if (await pointAtNativeCli()) return;
   const startedAt = Date.now();
   if (await takeRefreshLock()) startRefreshHoldingLock();
   while (
@@ -243,12 +228,14 @@ export const prepareCloudClaudeCli = async (): Promise<void> => {
   }
 };
 
+/** Reads the CLI a turn will start into the page cache (and installs one first when the image's is too old). */
 export const warmCloudClaudeCli = async (): Promise<void> => {
   if (!existsSync(EXECUTOR)) return;
-  if (!(await nativeStarts())) {
-    await refreshCloudClaudeCli().catch(() => undefined);
+  let cli = IMAGE_CLI;
+  if (!(await imageServes())) {
+    if (!(await nativeStarts())) await refreshCloudClaudeCli().catch(() => undefined);
+    if (await nativeStarts()) cli = NATIVE_CLI;
   }
-  const cli = (await nativeStarts()) ? NATIVE_CLI : IMAGE_CLI;
   await new Promise<void>((resolve) => {
     const reader = spawn("sh", ["-c", 'cat -- "$(readlink -f -- "$0")" >/dev/null', cli], {
       stdio: "ignore",
@@ -257,5 +244,4 @@ export const warmCloudClaudeCli = async (): Promise<void> => {
     reader.on("close", () => resolve());
   });
   await readClaudeCliVersion(cli, installerEnv()).catch(() => null);
-  await refreshCloudClaudeCli().catch(() => undefined);
 };

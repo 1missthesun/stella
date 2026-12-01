@@ -33,8 +33,7 @@ import { useComputerControl } from "../lib/main-shell-store";
 import type { ModelSettings } from "../lib/use-cloud-model-settings";
 import { takeChatSettingsBrainRequest } from "../lib/connect-plan";
 import { useLocale, useT } from "../i18n";
-import { lighterModelLine } from "@stella/contracts/billing-usage-copy";
-import { UsageLimitBars } from "./UsageLimitBars";
+import { normalizeBillingPlan, planLabel } from "@stella/contracts/billing-plans";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { useColors } from "../theme/theme-context";
@@ -104,14 +103,67 @@ export function ChatSettingsPanel({
   const settings = computerChat ? computerChat.settings : computer?.model?.settings;
   const accountsFor = settings && !computerChat ? accountsEngine(settings) : null;
   const stellaUsage = useMemo(() => {
-    if (!signedIn || settings?.engine !== "stella" || !billingStatus) return null;
-    const usage = billingStatus.usage;
-    if (!usage || billingStatus.usagePolicy.kind !== "managed_cost") return null;
-    const oneTime = usage.lifetimeLimitUsd !== null;
+    if (!signedIn || settings?.engine !== "stella") return null;
+    const usage = billingStatus?.usage;
+    if (!usage || billingStatus?.usagePolicy.kind !== "managed_cost") return null;
+    const left = usage.left;
+    if (!left) return null;
+    const plan = normalizeBillingPlan(billingStatus.plan);
+    const fmtCount = (n: number) => {
+      try {
+        return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(n)));
+      } catch {
+        return String(Math.max(0, Math.round(n)));
+      }
+    };
+    const summary =
+      left.replies <= 0 && left.voiceMinutes <= 0
+        ? t("billing.v3.usage.leftNone")
+        : left.voiceMinutes > 0
+          ? t("billing.v3.usage.leftSummary", {
+              replies: fmtCount(left.replies),
+              voice: fmtCount(left.voiceMinutes),
+            })
+          : t("billing.v3.usage.leftRepliesOnly", {
+              replies: fmtCount(left.replies),
+            });
+    const now = Date.now();
+    const formatWhen = (ms: number) => {
+      const delta = ms - now;
+      try {
+        return new Date(ms).toLocaleString(
+          locale,
+          delta < 24 * 60 * 60 * 1000
+            ? { hour: "numeric", minute: "2-digit" }
+            : delta < 7 * 24 * 60 * 60 * 1000
+              ? { weekday: "long", hour: "numeric", minute: "2-digit" }
+              : { month: "short", day: "numeric" },
+        );
+      } catch {
+        return "";
+      }
+    };
+    const resetText =
+      left.limit === "lifetime"
+        ? t("billing.v3.usage.oneTimeNote")
+        : left.resetsAt
+          ? t("billing.v3.usage.resets", { date: formatWhen(left.resetsAt) })
+          : "";
+    const lighterText =
+      typeof usage.lighterModelUntil === "number" && usage.lighterModelUntil > now
+        ? t("billing.v3.usage.lighterModelNote", {
+            time: new Date(usage.lighterModelUntil).toLocaleTimeString(locale, {
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          })
+        : null;
     return {
-      status: billingStatus,
-      lighterText: lighterModelLine(billingStatus, Date.now(), locale, t),
-      pacingText: oneTime ? null : t("billing.v3.usage.pacingNote"),
+      plan: planLabel(plan),
+      summary,
+      resetText,
+      pacingText: left.limit === "lifetime" ? null : t("billing.v3.usage.pacingNote"),
+      lighterText,
     };
   }, [billingStatus, locale, settings?.engine, signedIn, t]);
   const title = t("mobile.nav.chatSettingsLabel");
@@ -168,7 +220,12 @@ export function ChatSettingsPanel({
                 <Hairline space={14} />
                 <SectionLabel>{t("billing.v3.usage.title")}</SectionLabel>
                 <View style={styles.usageBlock}>
-                  <UsageLimitBars status={stellaUsage.status} compact />
+                  <Text style={styles.usageSummary}>{stellaUsage.summary}</Text>
+                  {stellaUsage.resetText ? (
+                    <Text style={styles.usageMeta}>
+                      {stellaUsage.plan} · {stellaUsage.resetText}
+                    </Text>
+                  ) : null}
                   {stellaUsage.lighterText ? (
                     <Note>{stellaUsage.lighterText}</Note>
                   ) : stellaUsage.pacingText ? (
@@ -312,5 +369,17 @@ const makeStyles = (colors: Colors) =>
     },
     usageBlock: {
       gap: 4,
+    },
+    usageSummary: {
+      color: colors.text,
+      fontFamily: fonts.sans.medium,
+      fontSize: 14,
+      lineHeight: 19,
+    },
+    usageMeta: {
+      color: colors.textMuted,
+      fontFamily: fonts.sans.regular,
+      fontSize: 12.5,
+      lineHeight: 17,
     },
   });

@@ -581,14 +581,14 @@
         "oneTimeNote": "Tek seferlik, sıfırlanmaz",
         "used": "Kullanılan",
         "held": "Süren işler için ayrıldı",
-        "rolling": "{hours} saatlik limit",
-        "weekly": "Haftalık limit",
+        "rolling": "Sonraki {hours} saat",
+        "weekly": "Bu hafta",
         "resets": "Sıfırlanma: {date}",
         "startsNext": "Bir sonraki kullanımınla başlar",
         "credit": "Ek kredi",
         "creditHint": "Planının bütçesi bittiğinde kullanılır.",
         "outTitle": "Şimdilik kullanımın bitti",
-        "outBody": "{date} sıfırlanır. Hemen devam etmek için kredi ekleyin veya planınızı yükseltin.",
+        "outBody": "Bütçen sıfırlanma tarihi: {date}. Hemen devam etmek için kredi ekle veya yükselt.",
         "outBodyNoDate": "Hemen devam etmek için kredi ekle veya yükselt.",
         "freeOutTitle": "Ücretsiz kullanımını bitirdin",
         "freeOutBody": "Devam etmek için bir plan seç veya kredi ekle.",
@@ -600,17 +600,11 @@
         "usedOneTime": "ücretsiz kullanımınızdan kullanıldı",
         "rollingNote": "Kullanımınızı yayar; yoğun bir dönem tüm haftayı tüketmez.",
         "weeklyNote": "Kullanımınızı yayar; bir hafta tüm ayı tüketmez.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "{hours} saatlik limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
-          "weekly": "Haftalık limitinizin {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır.",
-          "monthly": "Bu ayki kullanım hakkınızın {percent} kadarını kullandınız, bu yüzden yeni sohbetler {date} tarihine kadar daha hafif modeli kullanır."
-        },
-        "outLimit": {
-          "rolling": "{hours} saatlik limitinizin tamamını kullandınız",
-          "weekly": "Haftalık limitinizin tamamını kullandınız",
-          "monthly": "Bu ayki kullanım hakkınızın tamamını kullandınız"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Plan",

@@ -587,14 +587,14 @@
         "oneTimeNote": "O singură dată, nu se resetează",
         "used": "Folosit",
         "held": "Rezervat de lucrul în desfășurare",
-        "rolling": "Limită de {hours} ore",
-        "weekly": "Limită săptămânală",
+        "rolling": "Următoarele {hours} ore",
+        "weekly": "Săptămâna aceasta",
         "resets": "Se resetează {date}",
         "startsNext": "Începe la următoarea utilizare",
         "credit": "Credit suplimentar",
         "creditHint": "Folosit când bugetul planului tău se termină.",
         "outTitle": "Ai epuizat utilizarea deocamdată",
-        "outBody": "Se resetează {date}. Adaugă credit sau fă upgrade ca să continui acum.",
+        "outBody": "Bugetul tău se resetează {date}. Adaugă credit sau treci la un plan superior ca să continui acum.",
         "outBodyNoDate": "Adaugă credit sau treci la un plan superior ca să continui acum.",
         "freeOutTitle": "Ai folosit utilizarea gratuită",
         "freeOutBody": "Alege un plan sau adaugă credit ca să continui.",
@@ -606,17 +606,11 @@
         "usedOneTime": "din utilizarea gratuită folosit",
         "rollingNote": "Îți împarte utilizarea ca o perioadă aglomerată să nu consume toată săptămâna.",
         "weeklyNote": "Îți împarte utilizarea ca o săptămână să nu consume toată luna.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Ai folosit {percent} din limita de {hours} ore, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
-          "weekly": "Ai folosit {percent} din limita săptămânală, așa că chaturile noi folosesc modelul mai ușor până la {date}.",
-          "monthly": "Ai folosit {percent} din alocarea acestei luni, așa că chaturile noi folosesc modelul mai ușor până la {date}."
-        },
-        "outLimit": {
-          "rolling": "Ai folosit toată limita de {hours} ore",
-          "weekly": "Ai folosit toată limita săptămânală",
-          "monthly": "Ai folosit toată alocarea acestei luni"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Plan",

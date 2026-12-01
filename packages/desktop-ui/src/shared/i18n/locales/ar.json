@@ -605,14 +605,14 @@
         "oneTimeNote": "لمرة واحدة، لا تتجدد",
         "used": "المستخدَم",
         "held": "محجوز للعمل الجاري",
-        "rolling": "حد {hours} ساعات",
-        "weekly": "الحد الأسبوعي",
+        "rolling": "الساعات الـ{hours} القادمة",
+        "weekly": "هذا الأسبوع",
         "resets": "تتجدد {date}",
         "startsNext": "تبدأ مع استخدامك التالي",
         "credit": "رصيد إضافي",
         "creditHint": "يُستخدم عند نفاد ميزانية خطتك.",
         "outTitle": "نفد استخدامك حاليًا",
-        "outBody": "يُعاد ضبطه {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
+        "outBody": "تتجدد ميزانيتك {date}. أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "outBodyNoDate": "أضف رصيدًا أو قم بالترقية للمتابعة الآن.",
         "freeOutTitle": "لقد استخدمت استخدامك المجاني",
         "freeOutBody": "اختر خطة أو أضف رصيدًا للمتابعة.",
@@ -624,17 +624,11 @@
         "usedOneTime": "من استخدامك المجاني مستخدم",
         "rollingNote": "يوزّع استخدامك حتى لا تستهلك فترة مزدحمة واحدة الأسبوع كله.",
         "weeklyNote": "يوزّع استخدامك حتى لا يستهلك أسبوع واحد الشهر كله.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "استخدمت {percent} من حد {hours} ساعات، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
-          "weekly": "استخدمت {percent} من حدك الأسبوعي، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}.",
-          "monthly": "استخدمت {percent} من رصيد هذا الشهر، لذا تستخدم المحادثات الجديدة النموذج الأخف حتى {date}."
-        },
-        "outLimit": {
-          "rolling": "استخدمت حد {hours} ساعات بالكامل",
-          "weekly": "استخدمت حدك الأسبوعي بالكامل",
-          "monthly": "استخدمت رصيد هذا الشهر بالكامل"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "الخطة",

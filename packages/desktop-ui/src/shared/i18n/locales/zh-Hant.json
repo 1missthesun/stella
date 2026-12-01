@@ -575,14 +575,14 @@
         "oneTimeNote": "一次性,不會重設",
         "used": "已用",
         "held": "執行中的工作已預留",
-        "rolling": "{hours} 小時限額",
-        "weekly": "每週限額",
+        "rolling": "接下來 {hours} 小時",
+        "weekly": "本週",
         "resets": "{date} 重設",
         "startsNext": "下次使用時開始",
         "credit": "額外額度",
         "creditHint": "方案預算用完後使用。",
         "outTitle": "你暫時沒有可用額度了",
-        "outBody": "將於{date}重設。現在加值或升級即可繼續。",
+        "outBody": "你的預算將於 {date} 重設。新增額度或升級即可立即繼續。",
         "outBodyNoDate": "新增額度或升級即可立即繼續。",
         "freeOutTitle": "你的免費額度已用完",
         "freeOutBody": "選擇一個方案或新增額度以繼續。",
@@ -594,17 +594,11 @@
         "usedOneTime": "免費用量已用",
         "rollingNote": "分散你的用量，避免某段忙碌時間用完整週額度。",
         "weeklyNote": "分散你的用量，避免某一週用完整月額度。",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "你已用掉 {hours} 小時限額的 {percent}，因此在{date}之前，新對話會使用較輕量的模型。",
-          "weekly": "你已用掉每週限額的 {percent}，因此在{date}之前，新對話會使用較輕量的模型。",
-          "monthly": "你已用掉本月額度的 {percent}，因此在{date}之前，新對話會使用較輕量的模型。"
-        },
-        "outLimit": {
-          "rolling": "你已用完 {hours} 小時限額",
-          "weekly": "你已用完每週限額",
-          "monthly": "你已用完本月額度"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "方案",

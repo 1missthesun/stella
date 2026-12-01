@@ -56,13 +56,10 @@
       "usage": {
         "title": "Használat",
         "oneTimeNote": "Egyszeri, nem újul meg",
-        "rolling": "{hours} órás korlát",
-        "weekly": "Heti korlát",
         "resets": "Megújul: {date}",
-        "startsNext": "A következő használattal indul",
         "credit": "Extra kredit",
         "outTitle": "Egyelőre elfogyott a kereted",
-        "outBody": "{date} nullázódik. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
+        "outBody": "A kereted megújul: {date}. Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "outBodyNoDate": "Adj hozzá kreditet vagy válts nagyobb csomagra, hogy most folytathasd.",
         "freeOutTitle": "Elhasználtad az ingyenes keretet",
         "freeOutBody": "Válassz csomagot vagy adj hozzá kreditet a folytatáshoz.",
@@ -70,17 +67,11 @@
         "creditBody": "A csomagod korlátja {date}-ig elfogyott. Addig a kredit fedezi, amit a Stella csinál.",
         "upgradeTo": "Váltás erre: {plan}",
         "percentUsed": "{percent} felhasználva",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "A {hours} órás korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "weekly": "A heti korlátod {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják.",
-          "monthly": "Az e havi keret {percent}-át felhasználtad, ezért az új csevegések {date}-ig a könnyebb modellt használják."
-        },
-        "outLimit": {
-          "rolling": "Felhasználtad a teljes {hours} órás korlátodat",
-          "weekly": "Felhasználtad a teljes heti korlátodat",
-          "monthly": "Felhasználtad a teljes e havi keretet"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "Ugyanaz a Stella minden csomagban. A nagyobb csomagok több használatot adnak.",

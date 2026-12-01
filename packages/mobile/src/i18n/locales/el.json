@@ -56,13 +56,10 @@
       "usage": {
         "title": "Χρήση",
         "oneTimeNote": "Εφάπαξ, δεν ανανεώνεται",
-        "rolling": "Όριο {hours} ωρών",
-        "weekly": "Εβδομαδιαίο όριο",
         "resets": "Ανανεώνεται {date}",
-        "startsNext": "Ξεκινά με την επόμενη χρήση σου",
         "credit": "Επιπλέον πίστωση",
         "outTitle": "Η χρήση σου εξαντλήθηκε προς το παρόν",
-        "outBody": "Μηδενίζεται {date}. Πρόσθεσε πίστωση ή αναβάθμισε για να συνεχίσεις τώρα.",
+        "outBody": "Ο προϋπολογισμός σου ανανεώνεται {date}. Πρόσθεσε πίστωση ή αναβάθμισε για να συνεχίσεις τώρα.",
         "outBodyNoDate": "Πρόσθεσε πίστωση ή αναβάθμισε για να συνεχίσεις τώρα.",
         "freeOutTitle": "Χρησιμοποίησες τη δωρεάν χρήση σου",
         "freeOutBody": "Διάλεξε πρόγραμμα ή πρόσθεσε πίστωση για να συνεχίσεις.",
@@ -70,17 +67,11 @@
         "creditBody": "Το όριο του προγράμματός σου έχει εξαντληθεί έως {date}. Η πίστωση καλύπτει ό,τι κάνει η Stella μέχρι τότε.",
         "upgradeTo": "Αναβάθμιση σε {plan}",
         "percentUsed": "{percent} σε χρήση",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Έχεις χρησιμοποιήσει το {percent} του ορίου {hours} ωρών, οπότε οι νέες συνομιλίες χρησιμοποιούν το ελαφρύτερο μοντέλο έως {date}.",
-          "weekly": "Έχεις χρησιμοποιήσει το {percent} του εβδομαδιαίου ορίου, οπότε οι νέες συνομιλίες χρησιμοποιούν το ελαφρύτερο μοντέλο έως {date}.",
-          "monthly": "Έχεις χρησιμοποιήσει το {percent} του μηνιαίου ποσού, οπότε οι νέες συνομιλίες χρησιμοποιούν το ελαφρύτερο μοντέλο έως {date}."
-        },
-        "outLimit": {
-          "rolling": "Εξάντλησες το όριο {hours} ωρών",
-          "weekly": "Εξάντλησες το εβδομαδιαίο όριο",
-          "monthly": "Εξάντλησες το ποσό αυτού του μήνα"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "Η ίδια Stella σε κάθε πρόγραμμα. Τα μεγαλύτερα προγράμματα δίνουν περισσότερη χρήση.",

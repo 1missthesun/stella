@@ -57,13 +57,10 @@
       "usage": {
         "title": "Uso",
         "oneTimeNote": "Único, não é renovado",
-        "rolling": "Limite de {hours} horas",
-        "weekly": "Limite semanal",
         "resets": "Renova: {date}",
-        "startsNext": "Começa no seu próximo uso",
         "credit": "Crédito extra",
         "outTitle": "Seu uso acabou por enquanto",
-        "outBody": "Ele é redefinido {date}. Adicione crédito ou faça upgrade para continuar agora.",
+        "outBody": "Seu orçamento renova: {date}. Adicione crédito ou faça upgrade para continuar agora.",
         "outBodyNoDate": "Adicione crédito ou faça upgrade para continuar agora.",
         "freeOutTitle": "Você usou seu uso gratuito",
         "freeOutBody": "Escolha um plano ou adicione crédito para continuar.",
@@ -71,17 +68,11 @@
         "creditBody": "O limite do seu plano está esgotado até {date}. O crédito cobre o que a Stella fizer até lá.",
         "upgradeTo": "Fazer upgrade para {plan}",
         "percentUsed": "{percent} usado",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Você usou {percent} do seu limite de {hours} horas, então novos chats usam o modelo mais leve até {date}.",
-          "weekly": "Você usou {percent} do seu limite semanal, então novos chats usam o modelo mais leve até {date}.",
-          "monthly": "Você usou {percent} da franquia deste mês, então novos chats usam o modelo mais leve até {date}."
-        },
-        "outLimit": {
-          "rolling": "Você usou todo o seu limite de {hours} horas",
-          "weekly": "Você usou todo o seu limite semanal",
-          "monthly": "Você usou toda a franquia deste mês"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "O mesmo Stella em todos os planos. Planos maiores dão mais uso.",

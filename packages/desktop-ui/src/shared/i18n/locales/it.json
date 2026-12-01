@@ -587,14 +587,14 @@
         "oneTimeNote": "Una tantum, non si rinnova",
         "used": "Usato",
         "held": "Riservato dal lavoro in corso",
-        "rolling": "Limite di {hours} ore",
-        "weekly": "Limite settimanale",
+        "rolling": "Prossime {hours} ore",
+        "weekly": "Questa settimana",
         "resets": "Si azzera: {date}",
         "startsNext": "Inizia al tuo prossimo utilizzo",
         "credit": "Credito extra",
         "creditHint": "Usato quando il budget del tuo piano è esaurito.",
         "outTitle": "Per ora hai esaurito l'utilizzo",
-        "outBody": "Si azzera {date}. Aggiungi credito o passa a un piano superiore per continuare subito.",
+        "outBody": "Il tuo budget si azzera: {date}. Aggiungi credito o passa a un piano superiore per continuare subito.",
         "outBodyNoDate": "Aggiungi credito o passa a un piano superiore per continuare subito.",
         "freeOutTitle": "Hai usato il tuo utilizzo gratuito",
         "freeOutBody": "Scegli un piano o aggiungi credito per continuare.",
@@ -606,17 +606,11 @@
         "usedOneTime": "del tuo utilizzo gratuito usato",
         "rollingNote": "Distribuisce l'utilizzo così un periodo intenso non consuma tutta la settimana.",
         "weeklyNote": "Distribuisce l'utilizzo così una settimana non consuma tutto il mese.",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Hai usato il {percent} del limite di {hours} ore, quindi le nuove chat usano il modello più leggero fino a {date}.",
-          "weekly": "Hai usato il {percent} del limite settimanale, quindi le nuove chat usano il modello più leggero fino a {date}.",
-          "monthly": "Hai usato il {percent} della quota di questo mese, quindi le nuove chat usano il modello più leggero fino a {date}."
-        },
-        "outLimit": {
-          "rolling": "Hai usato tutto il limite di {hours} ore",
-          "weekly": "Hai usato tutto il limite settimanale",
-          "monthly": "Hai usato tutta la quota di questo mese"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "title": "Piano",

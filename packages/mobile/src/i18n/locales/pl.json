@@ -58,13 +58,10 @@
       "usage": {
         "title": "Wykorzystanie",
         "oneTimeNote": "Jednorazowo, nie odnawia się",
-        "rolling": "Limit {hours}-godzinny",
-        "weekly": "Limit tygodniowy",
         "resets": "Odnowienie: {date}",
-        "startsNext": "Zaczyna się przy następnym użyciu",
         "credit": "Dodatkowe środki",
         "outTitle": "Na razie wykorzystano cały limit",
-        "outBody": "Odnowi się {date}. Dodaj środki lub przejdź na wyższy plan, aby kontynuować teraz.",
+        "outBody": "Twój budżet odnowi się: {date}. Dodaj środki lub zmień plan na wyższy, aby kontynuować teraz.",
         "outBodyNoDate": "Dodaj środki lub zmień plan na wyższy, aby kontynuować teraz.",
         "freeOutTitle": "Wykorzystano darmowy limit",
         "freeOutBody": "Wybierz plan lub dodaj środki, aby kontynuować.",
@@ -72,17 +69,11 @@
         "creditBody": "Limit Twojego planu jest wyczerpany do {date}. Do tego czasu środki pokrywają pracę Stelli.",
         "upgradeTo": "Przejdź na {plan}",
         "percentUsed": "Wykorzystano {percent}",
+        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
+        "leftRepliesOnly": "~{replies} replies left",
+        "leftNone": "0 replies left",
         "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModel": {
-          "rolling": "Wykorzystano {percent} limitu {hours}-godzinnego, więc nowe czaty używają lżejszego modelu do {date}.",
-          "weekly": "Wykorzystano {percent} limitu tygodniowego, więc nowe czaty używają lżejszego modelu do {date}.",
-          "monthly": "Wykorzystano {percent} puli na ten miesiąc, więc nowe czaty używają lżejszego modelu do {date}."
-        },
-        "outLimit": {
-          "rolling": "Wykorzystano cały limit {hours}-godzinny",
-          "weekly": "Wykorzystano cały limit tygodniowy",
-          "monthly": "Wykorzystano całą pulę na ten miesiąc"
-        }
+        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
       },
       "plan": {
         "lede": "Ta sama Stella w każdym planie. Większe plany dają więcej użycia.",

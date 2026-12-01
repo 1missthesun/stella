@@ -482,7 +482,12 @@ export class AppSourceService {
     null;
   private readonly onFocus = () => void this.refresh();
   private readonly rejected = new Map<string, string>();
-  private readonly autoTried = new Set<string>();
+  /** Interface-only drafts applied by themselves this session (or refused for good); a temporary failure backs off. */
+  private readonly autoApplied = new Set<string>();
+  private readonly autoApplyRetry = new Map<string, { failures: number; at: number }>();
+  /** The version an automatic update is taking now, and the backoff of versions that failed only for a while. */
+  private autoTaking: string | null = null;
+  private readonly autoRetry = new Map<string, { failures: number; at: number }>();
   private readonly toldTasks = new Set<string>();
   private autoTimer: NodeJS.Timeout | null = null;
   private autoVersion: string | null = null;
@@ -1564,9 +1569,10 @@ export class AppSourceService {
         entry.interfaceOnly &&
         !entry.stale &&
         !entry.adding &&
-        !this.autoTried.has(entry.sha),
+        !this.autoApplied.has(entry.sha),
     );
     if (!offer) return;
+    const wait = Math.max(0, (this.autoApplyRetry.get(offer.sha)?.at ?? 0) - steadyNow());
     const attempt = async () => {
       this.autoTimer = null;
       if (this.disposed) return;
@@ -1580,15 +1586,26 @@ export class AppSourceService {
         this.autoTimer.unref?.();
         return;
       }
-      this.autoTried.add(offer.sha);
       const result = await this.applyDraft(offer.name);
       this.options.log("app-source.auto-applied", {
         draft: offer.name,
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
       });
+      if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
+        const failures = (this.autoApplyRetry.get(offer.sha)?.failures ?? 0) + 1;
+        const inMs = retryInMs(failures);
+        if (this.autoApplyRetry.size > 64) this.autoApplyRetry.clear();
+        this.autoApplyRetry.set(offer.sha, { failures, at: steadyNow() + inMs });
+        this.options.log("app-source.auto-apply-retry", { draft: offer.name, failures, inMs });
+      } else {
+        this.autoApplyRetry.delete(offer.sha);
+        if (this.autoApplied.size > 64) this.autoApplied.clear();
+        this.autoApplied.add(offer.sha);
+      }
+      this.considerAutoApply(this.state);
     };
-    this.autoTimer = setTimeout(() => void attempt(), 0);
+    this.autoTimer = setTimeout(() => void attempt(), wait);
   }
 
   private async moveHead(cwd: string, from: string, to: string) {
@@ -2704,8 +2721,10 @@ export class AppSourceService {
     if (!version || this.autoUpdateTimer || this.disposed || state.busy || state.merging) return;
     if (!this.autoOffer(version)) return;
     const intent = this.intent;
-    if (!intent || !this.autoUpdateOn() || intent.wanted.length > 0 || intent.autoTried.includes(version)) return;
-    this.autoUpdateTimer = setTimeout(() => void this.attemptAutoUpdate(version), 0);
+    if (!intent || !this.autoUpdateOn() || intent.wanted.length > 0 || intent.autoDone.includes(version)) return;
+    if (this.autoTaking === version) return;
+    const wait = Math.max(0, (this.autoRetry.get(version)?.at ?? 0) - steadyNow());
+    this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), wait);
     this.autoUpdateTimer.unref?.();
   }
 
@@ -2715,6 +2734,17 @@ export class AppSourceService {
         entry.kind === "version" && entry.key === `version:${version}`,
     );
     return offer && !offer.adding ? offer : null;
+  }
+
+  /** An attempt that throws is a temporary failure like any other: retried with backoff, never left blocking. */
+  private runAutoUpdate(version: string) {
+    void this.attemptAutoUpdate(version)
+      .catch((error: unknown) =>
+        this.settleAuto(version, { ok: false, reason: "unexpected", error: errorMessage(error) }),
+      )
+      .catch((error: unknown) =>
+        this.options.log("app-source.auto-update-failed", { message: errorMessage(error) }),
+      );
   }
 
   private async attemptAutoUpdate(version: string) {
@@ -2727,7 +2757,8 @@ export class AppSourceService {
       !intent ||
       !this.autoUpdateOn() ||
       intent.wanted.length > 0 ||
-      intent.autoTried.includes(version)
+      intent.autoDone.includes(version) ||
+      this.autoTaking === version
     ) {
       return;
     }
@@ -2741,11 +2772,11 @@ export class AppSourceService {
       const restart = await this.disrupts(record.to).catch(() => null);
       const moment = restart === null ? null : await this.quietMoment(restart);
       if (!moment) {
-        this.autoUpdateTimer = setTimeout(() => void this.attemptAutoUpdate(version), AUTO_UPDATE_POLL_MS);
+        this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), AUTO_UPDATE_POLL_MS);
         this.autoUpdateTimer.unref?.();
         return;
       }
-      await this.markAutoTried(version);
+      this.autoTaking = version;
       this.options.log("app-source.auto-update", { version: version.slice(0, 12), restart, moment });
       const key = `version:${version}`;
       this.publish({
@@ -2759,12 +2790,17 @@ export class AppSourceService {
         ok: result.ok,
         ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
       });
+      await this.settleAuto(version, result);
       return;
     }
-    await this.markAutoTried(version);
+    this.autoTaking = version;
     this.options.log("app-source.auto-merge", { version: version.slice(0, 12), draft: offer.draft ?? null });
     if (offer.draft) {
-      await this.want(entry);
+      const saved = await this.want(entry).catch(() => false);
+      await this.settleAuto(
+        version,
+        saved ? { ok: true } : { ok: false, reason: "in-progress", error: "Another update was wanted meanwhile." },
+      );
       void this.refresh();
       return;
     }
@@ -2774,12 +2810,28 @@ export class AppSourceService {
       ok: result.ok,
       ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
     });
+    await this.settleAuto(version, result);
   }
 
-  private markAutoTried(version: string) {
-    return this.saveIntent((intent) => {
-      intent.autoTried = [...intent.autoTried.filter((tried) => tried !== version), version];
-    });
+  /**
+   * Records how an automatic update of `version` ended. Only a real outcome (it went in, went to a merge task, or was
+   * refused for good) marks it done, on disk; a temporary failure is tried again with backoff.
+   */
+  private async settleAuto(version: string, result: AppSourceActionResult) {
+    if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
+      const failures = (this.autoRetry.get(version)?.failures ?? 0) + 1;
+      const inMs = retryInMs(failures);
+      if (this.autoRetry.size > 64) this.autoRetry.clear();
+      this.autoRetry.set(version, { failures, at: steadyNow() + inMs });
+      this.options.log("app-source.auto-update-retry", { version: version.slice(0, 12), failures, inMs });
+    } else {
+      this.autoRetry.delete(version);
+      await this.saveIntent((intent) => {
+        intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
+      });
+    }
+    this.autoTaking = null;
+    this.considerAutoUpdate(this.state);
   }
 
   private async dropAutoWanted() {

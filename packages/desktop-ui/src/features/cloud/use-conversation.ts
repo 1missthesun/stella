@@ -59,7 +59,9 @@ import {
 import type { SocketStatus } from "./conversation-socket";
 import {
   isRemoteConversation,
+  onRemoteConversationsProvided,
   remoteConversations,
+  subscribeRemoteConversations,
   type RemoteTurnFile,
 } from "@stella/contracts/remote-conversations";
 import { reportCloudReadiness } from "./cloud-readiness-timing";
@@ -441,79 +443,6 @@ export const useConversation = (
     [allPending, authority, conversationId],
   );
 
-  const dispatchToComputer = useCallback(async (entry: PendingPrompt): Promise<void> => {
-    const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
-    const clientMsgId = entry.clientMsgId;
-    if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
-    const stop = new AbortController();
-    remoteSendStops.set(clientMsgId, stop);
-    const chainKey = entry.submission.requestedConversationId ?? "";
-    const before = remoteSendChains.get(chainKey) ?? Promise.resolve();
-    let done = () => {};
-    const gate = new Promise<void>((resolve) => { done = resolve; });
-    const chained = before.then(() => gate);
-    remoteSendChains.set(chainKey, chained);
-    const stopped = (): boolean => {
-      if (stop.signal.aborted) return true;
-      const send = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
-      return send?.kind === "admitting" && send.cancelRequested === true;
-    };
-    try {
-      const claimed = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
-      if (claimed?.kind === "admitting" && claimed.cancelRequested) {
-        remotePendingPrompts.drop(sendAuthority, clientMsgId);
-        return;
-      }
-      // An earlier message to this chat goes first; Stop doesn't wait for it.
-      await Promise.race([
-        before,
-        new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve(), { once: true })),
-      ]);
-      const target = entry.submission.requestedConversationId;
-      const link = remoteConversations();
-      if (!target || !link) {
-        throw new SendFailure("rejected", "That computer isn't paired with this device anymore.");
-      }
-      await link.startTurn(target, {
-        clientMsgId,
-        prompt: entry.submission.prompt,
-        files: entry.submission.attachments.map((file) => ({
-          path: file.path,
-          name: file.name,
-          ...(file.contentType ? { mimeType: file.contentType } : {}),
-        })),
-        ...(entry.submission.context ? { context: entry.submission.context } : {}),
-        ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      }, stop.signal);
-      remotePendingPrompts.transition(
-        sendAuthority,
-        clientMsgId,
-        { type: "dispatched" },
-        { dispatchId: clientMsgId },
-      );
-    } catch (error) {
-      // Stopped while the computer was away: the message never reached it, so it goes.
-      if (stopped()) {
-        remotePendingPrompts.drop(sendAuthority, clientMsgId);
-        return;
-      }
-      remotePendingPrompts.transition(sendAuthority, clientMsgId, {
-        type: "failed",
-        ...classifySendFailure(error),
-      });
-    } finally {
-      if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
-      done();
-      // The chain's tail goes only once everything before it settled too: a stopped send finishing
-      // ahead of the one it waited on mustn't let a newer message start before that one.
-      void chained.then(() => {
-        if (remoteSendChains.get(chainKey) === chained) remoteSendChains.delete(chainKey);
-      });
-      remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
-    }
-  }, []);
-
   const dispatch = useCallback(
     async (entry: PendingPrompt): Promise<void> => {
       if (entry.accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope) {
@@ -709,7 +638,7 @@ export const useConversation = (
         pendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
       }
     },
-    [config.httpOrigin, decoratePrompt, dispatchToComputer, onSent],
+    [config.httpOrigin, decoratePrompt, onSent],
   );
 
   useEffect(() => {
@@ -968,3 +897,126 @@ const classifySendFailure = (
   }
   return { reason: "rejected", message };
 };
+
+/**
+ * Sends one saved message to the paired computer whose chat it was written in, after every earlier
+ * message to that chat. Nothing here depends on which chat is on screen.
+ */
+const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
+  const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
+  const clientMsgId = entry.clientMsgId;
+  if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
+  const stop = new AbortController();
+  remoteSendStops.set(clientMsgId, stop);
+  const chainKey = entry.submission.requestedConversationId ?? "";
+  const before = remoteSendChains.get(chainKey) ?? Promise.resolve();
+  let done = () => {};
+  const gate = new Promise<void>((resolve) => { done = resolve; });
+  const chained = before.then(() => gate);
+  remoteSendChains.set(chainKey, chained);
+  const stopped = (): boolean => {
+    if (stop.signal.aborted) return true;
+    const send = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+    return send?.kind === "admitting" && send.cancelRequested === true;
+  };
+  try {
+    const claimed = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+    if (claimed?.kind === "admitting" && claimed.cancelRequested) {
+      remotePendingPrompts.drop(sendAuthority, clientMsgId);
+      return;
+    }
+    // An earlier message to this chat goes first; Stop doesn't wait for it.
+    await Promise.race([
+      before,
+      new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve(), { once: true })),
+    ]);
+    const target = entry.submission.requestedConversationId;
+    const link = remoteConversations();
+    if (!target || !link) {
+      throw new SendFailure("rejected", "That computer isn't paired with this device anymore.");
+    }
+    await link.startTurn(target, {
+      clientMsgId,
+      prompt: entry.submission.prompt,
+      files: entry.submission.attachments.map((file) => ({
+        path: file.path,
+        name: file.name,
+        ...(file.contentType ? { mimeType: file.contentType } : {}),
+      })),
+      ...(entry.submission.context ? { context: entry.submission.context } : {}),
+      ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }, stop.signal);
+    remotePendingPrompts.transition(
+      sendAuthority,
+      clientMsgId,
+      { type: "dispatched" },
+      { dispatchId: clientMsgId },
+    );
+  } catch (error) {
+    // Stopped while the computer was away: the message never reached it, so it goes.
+    if (stopped()) {
+      remotePendingPrompts.drop(sendAuthority, clientMsgId);
+      return;
+    }
+    remotePendingPrompts.transition(sendAuthority, clientMsgId, {
+      type: "failed",
+      ...classifySendFailure(error),
+    });
+  } finally {
+    if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
+    done();
+    // The chain's tail goes only once everything before it settled too: a stopped send finishing
+    // ahead of the one it waited on mustn't let a newer message start before that one.
+    void chained.then(() => {
+      if (remoteSendChains.get(chainKey) === chained) remoteSendChains.delete(chainKey);
+    });
+    remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
+  }
+};
+
+/**
+ * Every message saved for a paired computer goes once that computer can take it, whichever chat
+ * is on screen: at launch (a restored outbox), when a computer comes or goes, and when the outbox
+ * changes. Each goes to the chat it was written in, after the earlier ones to that chat; a
+ * computer that is away holds up only its own chats. Never through the account.
+ */
+const pumpRemoteOutbox = (): void => {
+  if (!remoteConversations()) return;
+  if (!remotePendingPrompts.isAuthorityReady(REMOTE_OUTBOX_AUTHORITY)) {
+    remotePendingPrompts.activateAuthority(REMOTE_OUTBOX_AUTHORITY);
+    if (!remotePendingPrompts.isAuthorityReady(REMOTE_OUTBOX_AUTHORITY)) return;
+  }
+  // In send order, so each chat's chain is laid down oldest first. A dispatched one the computer
+  // already holds; a queued one (new, or restored at launch) is waiting to be sent.
+  for (const entry of remotePendingPrompts.getSnapshot()) {
+    if (
+      entry.accountScope !== REMOTE_OUTBOX_AUTHORITY.accountScope ||
+      entry.ownerGeneration !== REMOTE_OUTBOX_AUTHORITY.ownerGeneration ||
+      entry.send.kind !== "queued"
+    ) {
+      continue;
+    }
+    void dispatchToComputer(entry);
+  }
+};
+
+let pumpScheduled = false;
+const schedulePump = (): void => {
+  if (pumpScheduled) return;
+  pumpScheduled = true;
+  queueMicrotask(() => {
+    pumpScheduled = false;
+    pumpRemoteOutbox();
+  });
+};
+
+let offPairedComputers: (() => void) | null = null;
+const watchPairedComputers = (): void => {
+  offPairedComputers?.();
+  offPairedComputers = remoteConversations() ? subscribeRemoteConversations(schedulePump) : null;
+  schedulePump();
+};
+onRemoteConversationsProvided(watchPairedComputers);
+remotePendingPrompts.subscribe(schedulePump);
+watchPairedComputers();

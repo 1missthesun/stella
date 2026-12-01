@@ -35,6 +35,8 @@ export type PreserveDisplaced = (
 
 export class LocalMemoryFiles {
   private readonly hashes = new Map<string, CachedHash>();
+  /** Whether the last scan found a memories/ folder at all. */
+  memoriesDirFound = true;
 
   constructor(
     private readonly stellaDataDir: string,
@@ -48,6 +50,7 @@ export class LocalMemoryFiles {
   async scan(): Promise<Map<string, string>> {
     const relatives = [PERSONALITY_FILE];
     let visited = 0;
+    let memoriesDirFound = true;
     const walk = async (relativeDir: string): Promise<void> => {
       let entries;
       try {
@@ -56,6 +59,7 @@ export class LocalMemoryFiles {
         });
       } catch (error) {
         if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") {
+          if (relativeDir === MEMORIES_DIR) memoriesDirFound = false;
           return;
         }
         throw error;
@@ -85,6 +89,7 @@ export class LocalMemoryFiles {
     for (const relative of this.hashes.keys()) {
       if (!files.has(relative)) this.hashes.delete(relative);
     }
+    this.memoriesDirFound = memoriesDirFound;
     return files;
   }
 

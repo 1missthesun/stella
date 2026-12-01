@@ -444,6 +444,7 @@ fn sequence(e: El, l: &crate::props::LoopP) -> El {
         Some("ease") => rune::Easing::EASE,
         Some("easeIn") => rune::Easing::EASE_IN,
         Some("easeOut") => rune::Easing::EASE_OUT,
+        Some("step") => rune::Easing::Steps(1, rune::StepPosition::End),
         _ => rune::Easing::EASE_IN_OUT,
     };
     let beats: Vec<rune::Beat> = l

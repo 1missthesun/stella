@@ -4,16 +4,20 @@ import {
   ACTIVITY_OF,
   BODY_R,
   INKS,
+  SCAN_MS,
   SQ_CYCLE,
+  TURN_MS,
   SQ_FACE_GIVE,
   VIEW_SPAN,
   ambientTargets,
   eyeLayout,
   placeEyes,
+  scanAt,
   spawnParticles,
   squeezeBand,
   squeezeWarp,
   stepParticle,
+  turnAt,
   type Activity,
   type Particle,
   type StellaCharacterShape,
@@ -27,15 +31,13 @@ import {
   MarkSim,
   PROGRESS_MS,
   RADAR_IMAGE_MS,
-  SPARK_COUNT,
-  SPARK_PERIOD,
+  STANDBY_BREATH_MS,
   TIMING,
   TRANSITION_MS,
   TWINKLE_MS,
   eyeStepPoints,
   pulseAt,
   restPulseAt,
-  sparkAt,
   standbyAt,
   swayAt,
   type EyeStep,
@@ -57,7 +59,6 @@ export type MarkNode =
   | { kind: "flip"; key: string; x: number; y: number; layout: SheetLayout; svg: string; loop: Loop | null; still: Pose }
   | { kind: "image"; key: string; x: number; y: number; w: number; h: number; svg: string }
   | { kind: "glow"; key: string; x: number; y: number; d: number; opacity: number; loop: Loop | null; still: Pose }
-  | { kind: "spark"; key: string; x: number; y: number; d: number; color: string; loop: Loop | null; still: Pose }
   | { kind: "levels"; key: string; levels: { key: string; loop: Loop | null; still: Pose; child: MarkNode }[] }
   | { kind: "eyes"; scale: number };
 
@@ -78,7 +79,7 @@ export function perScale(build: (scale: number) => MarkNode | null): EyeSource {
 export const fpsFor = (size: number) => (size <= 48 ? 30 : 60);
 
 /** Slow body motion a small mark shows as well in fewer steps; each period is a whole number of them. */
-const SMALL_SLOW: ReadonlySet<Activity> = new Set(["twinkle", "squeeze", "radar", "progress"]);
+const SMALL_SLOW: ReadonlySet<Activity> = new Set(["twinkle", "squeeze", "radar", "progress", "turn", "scan"]);
 const steadyFps = (size: number, a: Activity | null) => (size <= 48 && a && SMALL_SLOW.has(a) ? 20 : fpsFor(size));
 
 type Ctx = Omit<MarkConfig, "ink"> & { u: number; stepMs: number; ink: Ink; inkName: "aurora" | "vivid"; defs: string; grain: Grain };
@@ -223,23 +224,6 @@ export function burstLayer(cfg: MarkConfig, count: number, epoch: number): { nod
   return { node, ms: cells.length * stepMs };
 }
 
-/** The ink's colour at `offset` along its gradient. */
-function inkAt(stops: Ink["stops"], offset: number): string {
-  const hex = (s: string) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
-  for (let i = 1; i < stops.length; i++) {
-    const [ca, oa] = stops[i - 1]!;
-    const [cb, ob] = stops[i]!;
-    if (offset <= ob || i === stops.length - 1) {
-      const k = Math.min(1, Math.max(0, (offset - oa) / (ob - oa || 1)));
-      const a = hex(ca),
-        b = hex(cb);
-      return "#" + a.map((v, j) => Math.round(v + (b[j]! - v) * k).toString(16).padStart(2, "0")).join("");
-    }
-  }
-  return stops[0]![0];
-}
-const inkOffsetAt = (y: number) => (C * 1.86 - y) / (C * 1.72);
-
 const STEADY = new Map<string, MarkScene["layers"]>();
 
 /**
@@ -294,22 +278,6 @@ function buildSteady(base: Ctx, state: StellaCharacterState, shape: StellaCharac
     }
   }
 
-  if (a === "orbit") {
-    const d = 34 * c.u;
-    const back = inkAt(c.ink.stops, inkOffsetAt(C * 1.42));
-    const front = inkAt(c.ink.stops, inkOffsetAt(C * 0.58));
-    const grain = { ...c.grain, radius: d / 2 };
-    const times = clocks(SPARK_PERIOD, activityClock);
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      const pose = (t: number, mix: (y: number) => number): Pose => {
-        const sp = sparkAt(i, t, 1);
-        return { x: (sp.x - C) * c.u, y: (sp.y - C) * c.u, scale: sp.scale / 17, rotate: sp.rotate, opacity: sp.opacity * mix(sp.y) };
-      };
-      const place = { x: centre.x - d / 2, y: centre.y - d / 2, d };
-      layers.push({ kind: "spark", key: `s${i}-${id}`, ...place, color: back, ...track(c, times.map((t) => pose(t, () => 1)), true, grain) });
-      layers.push({ kind: "spark", key: `S${i}-${id}`, ...place, color: front, ...track(c, times.map((t) => pose(t, (y) => Math.min(1, Math.max(0, (C * 1.42 - y) / (C * 0.84))))), true, grain) });
-    }
-  }
   if (a === "radar") {
     const cells = looks(RADAR_IMAGE_MS).map((l, k) => lookSvg(l, c.ink, String(k), { decor: true }));
     layers.push(flip(c, `r-${id}`, cells, VIEW, true));
@@ -328,8 +296,8 @@ function buildSteady(base: Ctx, state: StellaCharacterState, shape: StellaCharac
   }
 
   let body: MarkNode;
-  if (a === "twinkle" || a === "squeeze") {
-    const cells = looks(a === "twinkle" ? TWINKLE_MS : SQ_CYCLE).map((l, k) => lookSvg(l, c.ink, String(k), { body: true }));
+  if (a === "twinkle" || a === "squeeze" || a === "turn") {
+    const cells = looks(a === "twinkle" ? TWINKLE_MS : a === "turn" ? TURN_MS : SQ_CYCLE).map((l, k) => lookSvg(l, c.ink, String(k), { body: true }));
     body = flip(c, `b-${id}`, cells, VIEW, true);
   } else {
     const bodyAt = (k: number): MarkNode => {
@@ -340,7 +308,16 @@ function buildSteady(base: Ctx, state: StellaCharacterState, shape: StellaCharac
   }
 
   let eyes: MarkNode = { kind: "eyes", scale: 1 };
-  if (a === "squeeze") {
+  if (a === "turn") {
+    const values = clocks(TURN_MS, activityClock).map((t) => ({ y: turnAt(t).eyeLift * c.u }));
+    eyes = { kind: "group", key: `et-${id}`, ...track(c, values), children: [{ kind: "eyes", scale: 1 }] };
+  } else if (a === "scan") {
+    const values = clocks(SCAN_MS, activityClock).map((t) => {
+      const sc = scanAt(t);
+      return { x: sc.gazeX * s * c.u, y: sc.gazeY * s * c.u };
+    });
+    eyes = { kind: "group", key: `es-${id}`, ...track(c, values), children: [{ kind: "eyes", scale: 1 }] };
+  } else if (a === "squeeze") {
     const sh = SHAPES[shape] ?? SHAPES.star;
     const lay = eyeLayout(sh.face, state, 1, 1);
     const l0: Point = [lay.socketX - lay.half, lay.socketY];
@@ -373,12 +350,18 @@ function buildSteady(base: Ctx, state: StellaCharacterState, shape: StellaCharac
       return { x: amb.bobX * c.u, y: amb.bobY * c.u };
     });
     layers.push({ kind: "group", key: `w-${id}`, ...track(c, values), children: inner });
-  } else if (a === "orbit" || a === "progress") {
+  } else if (a === "progress") {
     const period = TIMING[a].sway;
     const values = clocks(period, activityClock).map((t) => ({ rotate: (swayAt(t, period) * Math.PI) / 180 }));
     layers.push({ kind: "group", key: `w-${id}`, origin: [0.5, 0.5], ...track(c, values), children: inner });
+  } else if (a === "scan") {
+    const values = clocks(SCAN_MS, activityClock).map((t) => {
+      const sc = scanAt(t);
+      return { x: sc.tx * c.u, y: sc.ty * c.u, rotate: (sc.rotDeg * Math.PI) / 180 };
+    });
+    layers.push({ kind: "group", key: `w-${id}`, origin: [0.5, 0.5], ...track(c, values), children: inner });
   } else if (a === "standby") {
-    const values = clocks(SPARK_PERIOD, activityClock).map((t) => ({ opacity: standbyAt(t, 1) }));
+    const values = clocks(STANDBY_BREATH_MS, activityClock).map((t) => ({ opacity: standbyAt(t, 1) }));
     layers.push({ kind: "group", key: `w-${id}`, ...track(c, values), children: inner });
   } else layers.push(...inner);
   return layers;

@@ -25,7 +25,7 @@ import {
 } from "./rig-math";
 import type { WorkingIndicatorCharacterState } from "../working-indicator-character";
 
-export type RigActivity = "dots" | "twinkle" | "orbit";
+export type RigActivity = "dots" | "twinkle" | "scan" | "turn";
 
 export type RigInput = {
   state: WorkingIndicatorCharacterState;
@@ -46,13 +46,10 @@ export type RigOut = {
   matrix: number[];
   eyeL: string;
   eyeR: string;
-  sparkD: string[];
-  sparkO: number[];
   dots: RigDots;
   bodyDirty: boolean;
   matrixDirty: boolean;
   eyesDirty: boolean;
-  sparksDirty: boolean;
   dotsDirty: boolean;
 };
 
@@ -84,7 +81,8 @@ export type RigState = {
   lx: number[];
   ly: number[];
   span: number[];
-  sparksShown: boolean;
+  tx: number[];
+  ty: number[];
   dotsIdle: boolean;
   out: RigOut;
 };
@@ -103,10 +101,11 @@ const DOTS_ZOOM = 1.5;
 const ZOOM_SMALL_PX = 44;
 const ZOOM_LARGE_PX = 134;
 const BOUNCE_RELEASE_MS = 220;
-const SPARK_COUNT = 5;
-const ORBIT_RX = C * 1.02;
-const ORBIT_RY = C * 0.42;
-const SPARK_SIZE = 17;
+/** Reading: one 60° step from ray to ray, then a hold. Mirrors desktop-ui's rig-model `turnAt`. */
+const TURN_MS = 1300;
+const TURN_MOVE_END = 0.62;
+/** Searching: a look left and back right with a hold at each side. Mirrors rig-model `scanAt`. */
+const SCAN_MS = 2200;
 
 const RING_COS: number[] = [];
 const RING_SIN: number[] = [];
@@ -126,13 +125,38 @@ for (let i = 0; i < N; i++) {
 const STAR_PROFILE = STELLA_STAR_PROFILE.slice();
 const ORB_D = ringPath(ORB_XS, ORB_YS);
 
-const SPARK_UX: number[] = [];
-const SPARK_UY: number[] = [];
-for (let i = 0; i < 8; i++) {
-  const a = -Math.PI / 2 + (i * TAU) / 8;
-  const r = i % 2 === 0 ? 1 : 0.19;
-  SPARK_UX.push(Number((Math.cos(a) * r).toFixed(3)));
-  SPARK_UY.push(Number((Math.sin(a) * r).toFixed(3)));
+function phaseOf(t: number, period: number): number {
+  "worklet";
+  return (((t / period) % 1) + 1) % 1;
+}
+
+/** The turn's angle (radians), body scale and eye lift (viewBox units) `t` ms into its loop. */
+function turnAt(t: number): number[] {
+  "worklet";
+  const p = phaseOf(t, TURN_MS);
+  if (p >= TURN_MOVE_END) return [0, 1, 0];
+  const u = p / TURN_MOVE_END;
+  const bell = Math.sin(Math.PI * u);
+  return [easeInOutCubic(u) * (TAU / 6), 1 - 0.045 * bell, -2.5 * bell];
+}
+
+/** The scan's x, y (viewBox units), lean (degrees) and gaze x, y `t` ms into its loop. */
+function scanAt(t: number): number[] {
+  "worklet";
+  const p = phaseOf(t, SCAN_MS);
+  let dir = 1;
+  let hop = 0;
+  if (p < 0.26) {
+    const u = p / 0.26;
+    dir = 1 - 2 * easeInOutCubic(u);
+    hop = Math.sin(Math.PI * u);
+  } else if (p < 0.5) dir = -1;
+  else if (p < 0.76) {
+    const u = (p - 0.5) / 0.26;
+    dir = -1 + 2 * easeInOutCubic(u);
+    hop = Math.sin(Math.PI * u);
+  }
+  return [dir * 15, -7 * hop, dir * 10, dir * 19, -4 + 2.5 * Math.abs(dir)];
 }
 
 const EYE_FLAT: Record<EyePoseName, number[]> = (() => {
@@ -150,14 +174,15 @@ const ACTIVITY_OF: Record<WorkingIndicatorCharacterState, RigActivity> = {
   thinking: "dots",
   working: "twinkle",
   writing: "twinkle",
-  searching: "orbit",
-  reading: "orbit",
+  searching: "scan",
+  reading: "turn",
 };
 
 const BODY_R: Record<RigActivity, number> = {
   dots: DOT_RADIUS_UNITS,
   twinkle: C,
-  orbit: C * 0.9,
+  scan: C * 0.94,
+  turn: C,
 };
 
 const POSES: Record<WorkingIndicatorCharacterState, EyePoseName[]> = {
@@ -379,20 +404,18 @@ export function createRig(state: WorkingIndicatorCharacterState): RigState {
     lx: zeros.slice(),
     ly: zeros.slice(),
     span: [C, C],
-    sparksShown: true,
+    tx: zeros.slice(),
+    ty: zeros.slice(),
     dotsIdle: false,
     out: {
       bodyD: "",
       matrix: [1, 0, 0, 1, 0, 0],
       eyeL: EMPTY_D,
       eyeR: EMPTY_D,
-      sparkD: [EMPTY_D, EMPTY_D, EMPTY_D, EMPTY_D, EMPTY_D],
-      sparkO: [0, 0, 0, 0, 0],
       dots: { w: 0, z: 1, bodyScale: 1, hop: REST_HOP.slice() },
       bodyDirty: true,
       matrixDirty: true,
       eyesDirty: true,
-      sparksDirty: true,
       dotsDirty: true,
     },
   };
@@ -486,7 +509,11 @@ export function stepRig(rig: RigState, dtMs: number, input: RigInput): void {
   const act = clamp(rig.env.x, 0, 1);
   const wDots = weightOf(rig, "dots");
   const wTwinkle = weightOf(rig, "twinkle");
-  const wOrbit = weightOf(rig, "orbit");
+  const wScan = weightOf(rig, "scan");
+  const wTurn = weightOf(rig, "turn");
+  const local = t - rig.activityStart;
+  const turn = wTurn > 0.004 && !reduced ? turnAt(local) : null;
+  const scan = wScan > 0.004 && !reduced ? scanAt(local) : null;
 
   const morph = clamp(wDots / MORPH_END, 0, 1);
   let bodyD = ORB_D;
@@ -534,7 +561,18 @@ export function stepRig(rig: RigState, dtMs: number, input: RigInput): void {
       lx[i] = m > 0 ? px + (ORB_XS[i] - px) * m : px;
       ly[i] = m > 0 ? py + (ORB_YS[i] - py) * m : py;
     }
-    bodyD = ringPath(lx, ly);
+    const angle = turn ? turn[0] * wTurn : 0;
+    if (angle) {
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      for (let i = 0; i < N; i++) {
+        const dx = lx[i] - C;
+        const dy = ly[i] - C;
+        rig.tx[i] = C + dx * ca - dy * sa;
+        rig.ty[i] = C + dx * sa + dy * ca;
+      }
+      bodyD = ringPath(rig.tx, rig.ty);
+    } else bodyD = ringPath(lx, ly);
   }
   if (bodyD !== out.bodyD) {
     out.bodyD = bodyD;
@@ -548,10 +586,16 @@ export function stepRig(rig: RigState, dtMs: number, input: RigInput): void {
       (rig.prev ? BODY_R[rig.prev] : BODY_R[activity]) * (1 - fade)
     : C;
   const rest = 1 - act;
-  const scale = rest * rig.breathe.x + (bodyR / C) * act;
-  const tx = C + rig.bobX.x * rest;
-  const ty = C + rig.bobY.x * rest;
-  const rot = wOrbit > 0.004 ? Math.sin(t * 0.0009) * 3 * wOrbit : 0;
+  let scale = rest * rig.breathe.x + (bodyR / C) * act;
+  let tx = C + rig.bobX.x * rest;
+  let ty = C + rig.bobY.x * rest;
+  let rot = 0;
+  if (turn) scale *= 1 + (turn[1] - 1) * wTurn;
+  if (scan) {
+    tx += scan[0] * wScan;
+    ty += scan[1] * wScan;
+    rot += scan[2] * wScan;
+  }
   const z = 1 + (DOTS_ZOOM - 1) * wDots * input.smallness;
   const rad = (rot * Math.PI) / 180;
   const cos = Math.cos(rad);
@@ -588,9 +632,12 @@ export function stepRig(rig: RigState, dtMs: number, input: RigInput): void {
     spanAt(lx, ly, socketY, C, rig.span);
     const left = rig.span[0];
     const right = rig.span[1];
-    const cy = socketY + rig.bobY.x * 0.25;
-    const cxL = clamp(socketX - half, left + ew * 0.8, right - ew * 0.8);
-    const cxR = clamp(socketX + half, left + ew * 0.8, right - ew * 0.8);
+    const gazeX = scan ? scan[3] * wScan : 0;
+    const gazeY = scan ? scan[4] * wScan : 0;
+    const lift = turn ? turn[2] * wTurn : 0;
+    const cy = socketY + gazeY + lift + rig.bobY.x * 0.25;
+    const cxL = clamp(socketX - half + gazeX, left + ew * 0.8, right - ew * 0.8);
+    const cxR = clamp(socketX + half + gazeX, left + ew * 0.8, right - ew * 0.8);
     eyeL = eyePath(pts, cxL, cy, ew, eh);
     eyeR = eyePath(pts, cxR, cy, ew, eh);
   }
@@ -598,48 +645,6 @@ export function stepRig(rig: RigState, dtMs: number, input: RigInput): void {
     out.eyeL = eyeL;
     out.eyeR = eyeR;
     out.eyesDirty = true;
-  }
-
-  if (wOrbit > 0.004) {
-    const a0 = t * 0.0016;
-    const sparkD: string[] = [];
-    const sparkO: number[] = [];
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      const angle = a0 + (i * TAU) / SPARK_COUNT;
-      const ca = Math.cos(angle);
-      const front = 0.5 + 0.5 * clamp(ca, 0, 1);
-      const s = SPARK_SIZE * front * wOrbit;
-      const spin = (((angle * 40) % 360) * Math.PI) / 180;
-      const sc = Math.cos(spin);
-      const ss = Math.sin(spin);
-      const px = C + ORBIT_RX * Math.sin(angle);
-      const py = C - ORBIT_RY * ca;
-      let d = "";
-      for (let j = 0; j < 8; j++) {
-        const ux = SPARK_UX[j];
-        const uy = SPARK_UY[j];
-        const x = C + z * (px + s * (ux * sc - uy * ss) - C);
-        const y = C + z * (py + s * (ux * ss + uy * sc) - C);
-        d +=
-          (j === 0 ? "M" : "L") +
-          Math.round(x * 100) / 100 +
-          " " +
-          Math.round(y * 100) / 100;
-      }
-      sparkD.push(d + "Z");
-      sparkO.push(
-        Math.round(clamp((ca + 0.5) / 0.7, 0.2, 1) * wOrbit * 1000) / 1000,
-      );
-    }
-    out.sparkD = sparkD;
-    out.sparkO = sparkO;
-    out.sparksDirty = true;
-    rig.sparksShown = true;
-  } else if (rig.sparksShown) {
-    out.sparkD = [EMPTY_D, EMPTY_D, EMPTY_D, EMPTY_D, EMPTY_D];
-    out.sparkO = [0, 0, 0, 0, 0];
-    out.sparksDirty = true;
-    rig.sparksShown = false;
   }
 
   const releasing = rig.releaseAt >= 0 && t - rig.releaseAt < BOUNCE_RELEASE_MS;

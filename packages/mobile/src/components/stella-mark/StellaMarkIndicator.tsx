@@ -22,7 +22,6 @@ import Svg, {
 import {
   STELLA_MARK_CENTER,
   STELLA_MARK_VIEWBOX,
-  STELLA_MARK_VIEWBOX_SPAN,
   STELLA_ORB_PATH,
 } from "./geometry";
 import { stellaMarkLayout } from "./layout";
@@ -45,8 +44,6 @@ const DEFAULT_SIZE = 34;
 const C = STELLA_MARK_CENTER;
 const INK_FROM = C * 1.86;
 const INK_TO = C * 0.14;
-const SPARK_CANVAS = 1.6;
-const SPARK_FILL = "#be57a4";
 const DOT_STAGGER = 0.12;
 const REDUCED_SETTLE_MS = 120;
 const INK_STOPS: [string, number][] = [
@@ -59,22 +56,6 @@ const INK_STOPS: [string, number][] = [
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const AnimatedG = Animated.createAnimatedComponent(G);
-
-type SparkFrame = { d: string[]; o: number[] };
-
-function SparkPath({
-  index,
-  sparks,
-}: {
-  index: number;
-  sparks: SharedValue<SparkFrame>;
-}) {
-  const props = useAnimatedProps(() => ({
-    d: sparks.value.d[index],
-    opacity: sparks.value.o[index],
-  }));
-  return <AnimatedPath animatedProps={props} fill={SPARK_FILL} />;
-}
 
 function useSideDotStyle(
   dots: SharedValue<RigDots>,
@@ -164,10 +145,6 @@ export function StellaMarkIndicator({
   const bodyM = useSharedValue(initial.matrix);
   const eyeL = useSharedValue(initial.eyeL);
   const eyeR = useSharedValue(initial.eyeR);
-  const sparks = useSharedValue<SparkFrame>({
-    d: initial.sparkD,
-    o: initial.sparkO,
-  });
   const dots = useSharedValue<RigDots>(initial.dots);
 
   useEffect(() => {
@@ -198,16 +175,12 @@ export function StellaMarkIndicator({
         eyeR.value = out.eyeR;
         out.eyesDirty = false;
       }
-      if (out.sparksDirty) {
-        sparks.value = { d: out.sparkD, o: out.sparkO };
-        out.sparksDirty = false;
-      }
       if (out.dotsDirty) {
         dots.value = out.dots;
         out.dotsDirty = false;
       }
     },
-    [bodyD, bodyM, dots, eyeL, eyeR, inputSV, rigSV, sparks],
+    [bodyD, bodyM, dots, eyeL, eyeR, inputSV, rigSV],
   );
   const frame = useFrameCallback(onFrame, false);
 
@@ -277,23 +250,6 @@ export function StellaMarkIndicator({
     }),
     [sideDotPx, size],
   );
-  const sparkCanvas = useMemo(() => {
-    const px = size * SPARK_CANVAS;
-    const span = STELLA_MARK_VIEWBOX_SPAN * SPARK_CANVAS;
-    const min = C - span / 2;
-    return {
-      px,
-      viewBox: `${min} ${min} ${span} ${span}`,
-      style: {
-        height: px,
-        left: (size - px) / 2,
-        position: "absolute" as const,
-        top: (size - px) / 2,
-        width: px,
-      },
-    };
-  }, [size]);
-
   const inkId = `${uid}-ink`;
   const coreId = `${uid}-core`;
   const clipId = `${uid}-clip`;
@@ -318,17 +274,6 @@ export function StellaMarkIndicator({
           inkTo={INK_TO}
         />
       </Animated.View>
-      <Svg
-        pointerEvents="none"
-        width={sparkCanvas.px}
-        height={sparkCanvas.px}
-        viewBox={sparkCanvas.viewBox}
-        style={sparkCanvas.style}
-      >
-        {[0, 1, 2, 3, 4].map((index) => (
-          <SparkPath key={index} index={index} sparks={sparks} />
-        ))}
-      </Svg>
       <Animated.View style={[styles.layer, bodyStyle]}>
         <Svg
           pointerEvents="none"

@@ -114,7 +114,8 @@ export function squeezeWarp(band: number, amount: number, scale = 1): Warp {
 export const ACTIVITIES = [
   "dots",
   "twinkle",
-  "orbit",
+  "scan",
+  "turn",
   "radar",
   "progress",
   "squeeze",
@@ -126,8 +127,8 @@ export const ACTIVITY_OF: Partial<Record<StellaCharacterState, Activity>> = {
   thinking: "dots",
   working: "twinkle",
   writing: "twinkle",
-  searching: "orbit",
-  reading: "orbit",
+  searching: "scan",
+  reading: "turn",
   listening: "radar",
   speaking: "squeeze",
   loading: "squeeze",
@@ -141,7 +142,8 @@ export const ACTIVITY_OF: Partial<Record<StellaCharacterState, Activity>> = {
 export const BODY_R: Record<Activity, number> = {
   dots: DOT_R,
   twinkle: C,
-  orbit: C * 0.9,
+  scan: C * 0.94,
+  turn: C,
   radar: C * 0.94,
   progress: C * 0.78,
   squeeze: C,
@@ -290,7 +292,7 @@ export const glowPulse = (t: number) => 1 + 0.05 * Math.sin(t * 0.0011);
 export const standbyAlpha = (t: number, w: number) =>
   1 - (0.3 + 0.18 * Math.sin(t * 0.0016)) * w;
 
-/** The body's sway while it orbits or shows progress, in degrees (`w` their summed weight). */
+/** The body's sway while it shows progress, in degrees (`w` its weight). */
 export const swayDegrees = (t: number, w: number) => Math.sin(t * 0.0009) * 3 * w;
 
 const RING_COS = new Float64Array(N);
@@ -373,22 +375,60 @@ export function sideDots(w: number) {
   });
 }
 
-/** The five sparkles circling the body while searching or reading (`w` the orbit weight). */
-export function orbitSparks(w: number, t: number, count = 5) {
-  const a0 = t * 0.0016;
-  const rx = C * 1.02,
-    ry = C * 0.42;
-  return Array.from({ length: count }, (_, i) => {
-    const a = a0 + (i * TAU) / count;
-    const front = 0.5 + 0.5 * clamp(Math.cos(a), 0, 1);
-    return {
-      opacity: clamp((Math.cos(a) + 0.5) / 0.7, 0.2, 1) * w,
-      x: C + rx * Math.sin(a),
-      y: C - ry * Math.cos(a),
-      rotate: (a * 40) % 360,
-      scale: 17 * front * w,
-    };
-  });
+/** One turn of the body while reading: a step from ray to ray, then a hold. */
+export const TURN_MS = 1300;
+/** One look left and back right while searching, with a hold at each side. */
+export const SCAN_MS = 2200;
+
+const phaseOf = (t: number, period: number) => (((t / period) % 1) + 1) % 1;
+
+/**
+ * Reading, `t` ms into its loop: the outline steps 60° (one ray to the next, so the star lands on
+ * itself) while the ink and eyes stay upright, dipping slightly as it goes, then holds. `angle` in
+ * radians, `scale` on the body, `eyeLift` in viewBox units.
+ */
+export function turnAt(t: number) {
+  const p = phaseOf(t, TURN_MS);
+  const moveEnd = 0.62;
+  if (p >= moveEnd) return { angle: 0, scale: 1, eyeLift: 0 };
+  const u = p / moveEnd;
+  const bell = Math.sin(Math.PI * u);
+  return { angle: easeInOutCubic(u) * (TAU / 6), scale: 1 - 0.045 * bell, eyeLift: -2.5 * bell };
+}
+
+/**
+ * Searching, `t` ms into its loop: the body leans and hops across to one side while the eyes
+ * look that way, holds, then crosses back. `tx`/`ty`/`gazeX`/`gazeY` in viewBox units, `rotDeg`
+ * in degrees.
+ */
+export function scanAt(t: number) {
+  const p = phaseOf(t, SCAN_MS);
+  let dir = 1;
+  let hop = 0;
+  if (p < 0.26) {
+    const u = p / 0.26;
+    dir = 1 - 2 * easeInOutCubic(u);
+    hop = Math.sin(Math.PI * u);
+  } else if (p < 0.5) dir = -1;
+  else if (p < 0.76) {
+    const u = (p - 0.5) / 0.26;
+    dir = -1 + 2 * easeInOutCubic(u);
+    hop = Math.sin(Math.PI * u);
+  }
+  return { tx: dir * 15, ty: -7 * hop, rotDeg: dir * 10, gazeX: dir * 19, gazeY: -4 + 2.5 * Math.abs(dir) };
+}
+
+/** `ring` turned `angle` radians about the mark's centre, into `out`. */
+export function turnRing(ring: readonly Point[], angle: number, out: Point[]): Point[] {
+  const ca = Math.cos(angle),
+    sa = Math.sin(angle);
+  for (let i = 0; i < ring.length; i++) {
+    const dx = ring[i][0] - C,
+      dy = ring[i][1] - C;
+    out[i][0] = C + dx * ca - dy * sa;
+    out[i][1] = C + dx * sa + dy * ca;
+  }
+  return out;
 }
 
 /** The three rings spreading out from the body while listening (`from` the body's radius). */

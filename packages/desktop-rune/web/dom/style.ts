@@ -68,7 +68,7 @@ export function springCurve(bounce = 0): string {
 
 const TRANSITIONED = "transform, opacity, background-color, box-shadow, color, width, height, min-width, max-width, min-height, max-height, filter, border-radius, left, top, right, bottom, padding, margin";
 
-const SEQUENCE_EASE: Record<NonNullable<Loop["ease"]>, string> = { linear: "linear", ease: "ease", easeIn: "ease-in", easeOut: "ease-out", easeInOut: "ease-in-out" };
+const SEQUENCE_EASE: Record<NonNullable<Loop["ease"]>, string> = { linear: "linear", ease: "ease", easeIn: "ease-in", easeOut: "ease-out", easeInOut: "ease-in-out", step: "step-end" };
 
 function loopAnimation(l: Loop, base = ""): string | undefined {
   const pre = base ? `${base} ` : "";

@@ -47,12 +47,12 @@ import {
   easeInOutCubic,
   eyeLayout,
   glowPulse,
-  orbitSparks,
   particleLook,
   placeEyes,
   posePickMs,
   progressArc,
   radarRings,
+  scanAt,
   sideDots,
   smallness as smallnessAt,
   spawnParticles,
@@ -63,6 +63,8 @@ import {
   stepParticle,
   stepSpring,
   swayDegrees,
+  turnAt,
+  turnRing,
   type Activity,
   type Particle as ParticleState,
   type StellaCharacterShape,
@@ -346,14 +348,6 @@ export function createStellaMark(
     return p;
   });
 
-  const sparks = Array.from({ length: 5 }, () => {
-    const p = document.createElementNS(SVGNS, "path");
-    p.setAttribute("d", SPARKLE_PATH);
-    p.setAttribute("fill", inkFill);
-    p.style.display = "none";
-    zoomG.appendChild(p);
-    return p;
-  });
   const rings = Array.from({ length: 4 }, () => {
     const c = document.createElementNS(SVGNS, "circle");
     c.setAttribute("cx", String(C));
@@ -644,6 +638,7 @@ export function createStellaMark(
   const workProfile = new Float64Array(N);
   const workRing = Array.from({ length: N }, (): Point => [0, 0]);
   const warpedRing = Array.from({ length: N }, (): Point => [0, 0]);
+  const turnedRing = Array.from({ length: N }, (): Point => [0, 0]);
   const eyeBuf = [
     Array.from({ length: EYE_N }, (): Point => [0, 0]),
     Array.from({ length: EYE_N }, (): Point => [0, 0]),
@@ -799,7 +794,8 @@ export function createStellaMark(
     const act = clamp(env.x, 0, 1);
     const wDots = weightOf("dots");
     const wTwinkle = weightOf("twinkle");
-    const wOrbit = weightOf("orbit");
+    const wScan = weightOf("scan");
+    const wTurn = weightOf("turn");
     const wRadar = weightOf("radar");
     const wProgress = weightOf("progress");
     const wSqueeze = weightOf("squeeze");
@@ -823,9 +819,11 @@ export function createStellaMark(
           ? ORB_RING
           : lerpRing(ring, ORB_RING, easeInOutCubic(morph));
     let finalRing = layoutRing;
+    const turn = wTurn > 0.004 ? turnAt(t - activityStart) : null;
+    if (turn && turn.angle) finalRing = turnRing(layoutRing, turn.angle * wTurn, turnedRing);
     if (warp) {
       for (let i = 0; i < N; i++) {
-        const [wx, wy] = warp(layoutRing[i][0], layoutRing[i][1]);
+        const [wx, wy] = warp(finalRing[i][0], finalRing[i][1]);
         warpedRing[i][0] = wx;
         warpedRing[i][1] = wy;
       }
@@ -862,10 +860,27 @@ export function createStellaMark(
     const scale = rest * breathe.x + (bodyR / C) * act;
     let scaleX = scale,
       scaleY = scale;
-    const tx = C + bobX.x * rest;
+    let tx = C + bobX.x * rest;
     let ty = C + bobY.x * rest;
     let rot = 0;
     let bodyAlpha = 1;
+    let lookX = 0,
+      lookY = 0,
+      eyeLift = bobY.x * 0.25;
+    if (turn) {
+      const k = 1 + (turn.scale - 1) * wTurn;
+      scaleX *= k;
+      scaleY *= k;
+      eyeLift += turn.eyeLift * wTurn;
+    }
+    if (wScan > 0.004) {
+      const scan = scanAt(t - activityStart);
+      tx += scan.tx * wScan;
+      ty += scan.ty * wScan;
+      rot += scan.rotDeg * wScan;
+      lookX = scan.gazeX * wScan;
+      lookY = scan.gazeY * wScan;
+    }
 
     if (wSqueeze > 0.004) {
       const inside = Math.exp(-(band * band) / (2 * 0.72 * 0.72));
@@ -875,8 +890,7 @@ export function createStellaMark(
     }
     if (wStandby > 0.004)
       bodyAlpha *= standbyAlpha(t, wStandby);
-    if (wProgress > 0.004 || wOrbit > 0.004)
-      rot += swayDegrees(t, wProgress + wOrbit);
+    if (wProgress > 0.004) rot += swayDegrees(t, wProgress);
 
     const bodyTransform =
       `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) rotate(${rot.toFixed(2)}) ` +
@@ -916,9 +930,9 @@ export function createStellaMark(
         eyeLayout(shape.face, state, eyeSize.x, blink.x),
         currentPosePoints(),
         layoutRing,
-        gazeX.x,
-        gazeY.x,
-        bobY.x * 0.25,
+        gazeX.x + lookX,
+        gazeY.x + lookY,
+        eyeLift,
         faceWarp,
         eyeBuf,
       );
@@ -932,16 +946,14 @@ export function createStellaMark(
     }
 
     const decorActive =
-      wDots > 0.004 || wOrbit > 0.004 || wRadar > 0.004 || wProgress > 0.004;
+      wDots > 0.004 || wRadar > 0.004 || wProgress > 0.004;
     if (decorActive || !decorHidden) {
-      for (const s of sparks) s.style.display = "none";
       for (const r of rings) r.style.display = "none";
       for (const p of dots) p.style.display = "none";
       decorHidden = !decorActive;
     }
 
     if (wDots > 0.004) drawDots(wDots);
-    if (wOrbit > 0.004) drawOrbit(wOrbit, t);
     if (wRadar > 0.004) drawRadar(wRadar, t, (bodyR / C) * C);
     if (wProgress > 0.004) drawProgress(wProgress, t);
 
@@ -1008,19 +1020,6 @@ export function createStellaMark(
         `translate(${d.x.toFixed(1)} ${d.y.toFixed(1)}) scale(${d.scale.toFixed(4)}) translate(${-C} ${-C})`,
       );
       dots[i].setAttribute("opacity", d.opacity.toFixed(3));
-    });
-  }
-
-  function drawOrbit(w: number, t: number) {
-    orbitSparks(w, t, sparks.length).forEach((s, i) => {
-      const el = sparks[i];
-      el.style.display = "";
-      el.setAttribute("opacity", s.opacity.toFixed(3));
-      el.setAttribute(
-        "transform",
-        `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)}) ` +
-          `rotate(${s.rotate.toFixed(1)}) scale(${s.scale.toFixed(2)})`,
-      );
     });
   }
 

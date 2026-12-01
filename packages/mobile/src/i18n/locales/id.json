@@ -1031,9 +1031,6 @@
           "openFailed": "Tidak dapat membuka tautan"
         }
       },
-      "media": {
-        "expand": "Perbesar"
-      },
       "folder": {
         "emptyTitle": "Folder ini kosong",
         "truncated": "Hanya {count} item pertama yang ditampilkan."

@@ -1425,7 +1425,9 @@
       "shortMismatchNew": "Mã này không khớp. Hãy kiểm tra và thử lại với mã mới từ máy tính.",
       "shortMismatch": "Mã này không khớp. Hãy kiểm tra và thử lại.",
       "linkNotRunning": "Liên kết thiết bị không chạy.",
-      "pairingUnfinished": "Ghép nối chưa hoàn tất."
+      "pairingUnfinished": "Ghép nối chưa hoàn tất.",
+      "saveFailed": "Không thể lưu trên thiết bị này. Hãy thử lại.",
+      "readFailed": "Không thể đọc các ghép nối của thiết bị này. Hãy thử lại."
     }
   }
 }

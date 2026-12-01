@@ -1448,7 +1448,9 @@
       "shortMismatchNew": "Koden passer ikke. Tjek den, og prøv igen med en ny kode fra computeren.",
       "shortMismatch": "Koden passer ikke. Tjek den, og prøv igen.",
       "linkNotRunning": "Enhedsforbindelsen kører ikke.",
-      "pairingUnfinished": "Parringen blev ikke fuldført."
+      "pairingUnfinished": "Parringen blev ikke fuldført.",
+      "saveFailed": "Det kunne ikke gemmes på denne enhed. Prøv igen.",
+      "readFailed": "Denne enheds parringer kunne ikke læses. Prøv igen."
     }
   }
 }

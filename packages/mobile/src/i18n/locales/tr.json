@@ -1448,7 +1448,9 @@
       "shortMismatchNew": "Bu kod eşleşmiyor. Kontrol edip bilgisayardan alacağınız yeni bir kodla yeniden deneyin.",
       "shortMismatch": "Bu kod eşleşmiyor. Kontrol edip yeniden deneyin.",
       "linkNotRunning": "Cihaz bağlantısı çalışmıyor.",
-      "pairingUnfinished": "Eşleştirme tamamlanmadı."
+      "pairingUnfinished": "Eşleştirme tamamlanmadı.",
+      "saveFailed": "Bu cihaza kaydedilemedi. Tekrar deneyin.",
+      "readFailed": "Bu cihazın eşleştirmeleri okunamadı. Tekrar deneyin."
     }
   }
 }

@@ -1425,7 +1425,9 @@
       "shortMismatchNew": "代碼不符。請檢查後，用電腦上的新代碼再試一次。",
       "shortMismatch": "代碼不符。請檢查後再試一次。",
       "linkNotRunning": "裝置連線未執行。",
-      "pairingUnfinished": "配對未完成。"
+      "pairingUnfinished": "配對未完成。",
+      "saveFailed": "無法在此裝置上儲存。請再試一次。",
+      "readFailed": "無法讀取此裝置的配對。請再試一次。"
     }
   }
 }

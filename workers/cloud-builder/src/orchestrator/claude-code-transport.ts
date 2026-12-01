@@ -243,7 +243,9 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
         : side
           ? orchestratorCliCompactThreadId(turn.conversationId)
           : orchestratorCliThreadId(turn.conversationId),
-      turnId: `${turn.turnId}.cc${attemptGeneration}`,
+      // A CLI turn id names files in its container, so an agent run's id (`pi:<conversation>:agent-run:<n>`) keeps only
+      // the characters those names allow.
+      turnId: `${agentThreadId ? turn.turnId.replace(/[^A-Za-z0-9._~-]/gu, ".") : turn.turnId}.cc${attemptGeneration}`,
       attemptGeneration,
     };
     const staged = hydrated.get(spec.session.sessionKey);

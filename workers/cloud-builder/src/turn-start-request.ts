@@ -495,6 +495,8 @@ export const parseCloudAgentTurnStartRequest = (
     request.source !== "orchestrator" ||
     request.execution.engine !== "anthropic" ||
     request.turnId === undefined ||
+    // The turn id names the CLI's files in its container; one those names can't hold would never start.
+    !/^[A-Za-z0-9._~-]{1,128}$/u.test(request.turnId) ||
     request.parentThreadId !== undefined ||
     request.parentTurnId !== undefined ||
     !isOrchestratorCliThreadId(request.conversationId, request.threadId)

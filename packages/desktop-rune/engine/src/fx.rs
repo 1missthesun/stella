@@ -67,10 +67,21 @@ pub struct MorphSpec {
 /// width fits a 315 ms spring with 0.23 bounce, overshooting about 3%).
 const MORPH_SPRING: Spring = Spring::new(0.315, 0.23);
 
-/// The spring a unified morph (a menu back into its button) goes back on: UIKit's is slower than
-/// its open (about 400 ms, 0.2 bounce), so the blob lands a little smaller than the button and swells back.
+/// The spring a unified morph (a menu back into its button) goes back on: critically damped so a
+/// large popover never overshoots past its small button in proportion to its own height/width.
+/// A subtle, size-independent landing settle is applied directly to `from` in `Morph::pose`.
 fn unified_close_spring(open: Spring) -> Spring {
-    Spring::new((open.duration * 1.25).max(0.01), 0.2)
+    Spring::new((open.duration * 0.90).max(0.01), 0.0)
+}
+
+/// Strictly non-negative smooth pulse peaking at `1.0` at `t = peak` and decaying monotonically
+/// to `0.0` (zero negative rebound lobe).
+fn settle_pulse(t: f32, peak: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let u = t / peak.max(1e-3);
+    u * (1.0 - u).exp()
 }
 
 /// Response of a spring to a kick, normalised to peak at 1: what lifts UIKit's menu blob off its
@@ -100,14 +111,15 @@ fn crit(t: f32, duration: f32) -> f32 {
     1.0 - (1.0 + w * t) * (-w * t).exp()
 }
 
-/// The spring a morph goes back on: slightly quicker and softly damped into the trigger.
+/// The spring a non-unified morph goes back on: critically damped into the trigger so large
+/// popovers settle cleanly without size-scaled overshoot.
 fn close_spring(open: Spring) -> Spring {
-    Spring::new((open.duration * 0.78).max(0.01), (open.bounce * 0.25).clamp(0.0, 0.06))
+    Spring::new((open.duration * 0.78).max(0.01), 0.0)
 }
 
-/// How long a closing unified morph keeps its blob after it starts back: the landing's overshoot
-/// has settled by then.
-const UNIFIED_LANDING: f64 = 0.5;
+/// How long a closing unified morph keeps its blob after it starts back: the subtle landing
+/// cushion has settled cleanly by then.
+const UNIFIED_LANDING: f64 = 0.38;
 
 /// How far through a morph its glass is drawn: none at the source's shape, so the source
 /// (glass, icon and label) shows as itself at both ends, and full by `MORPH_SHOWN`.
@@ -991,45 +1003,62 @@ impl Morph {
         }
     }
 
-    /// A unified morph's blob at `now`, after UIKit's menu measured frame by frame on iOS 26.2:
-    /// its size on the morph spring; its centre lifted off the button toward the menu by a damped
-    /// kick (about 0.6 of the travel, peaking at 80 ms, then landing with a small overshoot),
-    /// stretched along the way it goes, and round while it moves. `axis` is the anchor's (0 sideways, 1 up and down).
+    /// A unified morph's blob at `now`:
+    /// - Opening (`target == 1.0`): UIKit's menu measured frame by frame on iOS 26.2 — size on the
+    ///   morph spring, centre lifted off the button by a damped kick, stretched along travel.
+    /// - Closing (`target == 0.0`): critically damped return with a capped mid-flight arc that
+    ///   never overshoots past the source in proportion to the popover's size, plus a subtle,
+    ///   strictly size-independent micro-cushion on `from` as it lands (`<= 1.2 pt`).
     fn pose(&self, from: Shape, to: Shape, axis: Option<usize>, now: f64) -> Pose {
         let tau = (now - self.t0).max(0.0) as f32;
-        let p = self.at(now).0;
+        let raw_p = self.at(now).0;
+        let p = if self.target == 0.0 { raw_p.max(0.0) } else { raw_p };
         let mut s = mix_shape(from, to, p);
         let (fc, tc) = (centre(from), centre(to));
         let ax = axis.unwrap_or(if (tc[1] - fc[1]).abs() >= (tc[0] - fc[0]).abs() { 1 } else { 0 });
         let travel = tc[ax] - fc[ax];
+        let dir = travel.signum();
         let extent = if ax == 0 { to.rect.w } else { to.rect.h };
-        let (gain, kick) = if self.target == 1.0 { (0.6, impulse(tau + 0.01, 0.38, 0.3)) } else { (0.65, impulse(tau, 0.36, 0.5)) };
-        let lift = (travel.abs() * gain).min(0.25 * extent) * travel.signum() * kick;
-        // And it stretches along the way it travels while it moves: UIKit's grows about a fifth of
-        // the travel longer as it leaves, and nearly half as it drops back into the button.
-        let stretch = if self.target == 1.0 {
-            0.22 * smoothstep(-0.01, 0.06, tau) * (1.0 - smoothstep(0.05, 0.19, tau))
-        } else {
-            0.43 * smoothstep(0.0, 0.15, tau) * (1.0 - smoothstep(0.17, 0.29, tau))
-        };
-        let stretch = (travel.abs() * stretch).min(0.3 * extent);
-        // Across that way it leads a little toward the menu: ahead of its size as it grows, behind
-        // it as it goes back (UIKit's centre sits about an eighth of the travel nearer the menu).
         let across = tc[1 - ax] - fc[1 - ax];
-        let lead = if self.target == 1.0 {
-            0.145 * (1.0 - p.clamp(0.0, 1.0)) * smoothstep(0.0, 0.04, p)
+        if self.target == 1.0 {
+            let lift = (travel.abs() * 0.6).min(0.25 * extent) * dir * impulse(tau + 0.01, 0.38, 0.3);
+            let stretch = 0.22 * smoothstep(-0.01, 0.06, tau) * (1.0 - smoothstep(0.05, 0.19, tau));
+            let stretch = (travel.abs() * stretch).min(0.3 * extent);
+            let lead = across * (0.145 * (1.0 - p.clamp(0.0, 1.0)) * smoothstep(0.0, 0.04, p));
+            if ax == 0 {
+                s.rect.x += lift - stretch * 0.5;
+                s.rect.w += stretch;
+                s.rect.y += lead;
+            } else {
+                s.rect.y += lift - stretch * 0.5;
+                s.rect.h += stretch;
+                s.rect.x += lead;
+            }
         } else {
-            0.12 * smoothstep(0.85, 0.15, p) * (1.0 - smoothstep(0.19, 0.29, tau))
-        };
-        let lead = across * lead;
-        if ax == 0 {
-            s.rect.x += lift - stretch * 0.5;
-            s.rect.w += stretch;
-            s.rect.y += lead;
-        } else {
-            s.rect.y += lift - stretch * 0.5;
-            s.rect.h += stretch;
-            s.rect.x += lead;
+            // Mid-flight arc & stretch: strictly 0 at both p=1 and p=0, capped in points so a
+            // tall panel never flings past its small button.
+            let mid = smoothstep(0.0, 0.25, p) * smoothstep(1.0, 0.55, p);
+            let lift = (travel.abs() * 0.14).min(24.0) * dir * mid;
+            let stretch = (travel.abs() * 0.18).min(28.0) * mid;
+            let lead = across * (0.08 * mid);
+            // Gentle, size-independent landing settle bounded solely by `from` (identical whether
+            // closing an 80 pt menu or a 564 pt board).
+            let cush = settle_pulse(tau - 0.16, 0.055) * smoothstep(0.22, 0.03, p);
+            let dip = 1.2 * (-dir) * cush;
+            let (from_along, from_across) = if ax == 0 { (from.rect.w, from.rect.h) } else { (from.rect.h, from.rect.w) };
+            let squash = (from_along * 0.035).min(1.2) * cush;
+            let spread = (from_across * 0.02).min(1.6) * cush;
+            if ax == 0 {
+                s.rect.x += lift - stretch * 0.5 + dip + squash * 0.5;
+                s.rect.w = (s.rect.w + stretch - squash).max(1.0);
+                s.rect.y += lead - spread * 0.5;
+                s.rect.h = (s.rect.h + spread).max(1.0);
+            } else {
+                s.rect.y += lift - stretch * 0.5 + dip + squash * 0.5;
+                s.rect.h = (s.rect.h + stretch - squash).max(1.0);
+                s.rect.x += lead - spread * 0.5;
+                s.rect.w = (s.rect.w + spread).max(1.0);
+            }
         }
         let half = s.rect.w.min(s.rect.h) * 0.5;
         let k = self.roundness(tau) * smoothstep(0.0, 0.04, p.abs());
@@ -1376,14 +1405,15 @@ impl Compositor<Win> for Comp {
                                                         lensing.insert(node, (pose.shape, content_bulge(pose.tau)));
                                                     }
                                                     // Landing, the button's glass wells back up under
-                                                    // the blob and they pull together into one drop,
-                                                    // a neck between them, until they meet.
-                                                    if closing && at <= 0.3 {
-                                                        let g = smoothstep(0.3, 0.15, at);
+                                                    // the blob and they bridge smoothly into one drop;
+                                                    // once the blob reaches `from` (at <= 0.03) it
+                                                    // finishes as a single unified pill with no split.
+                                                    if closing && at > 0.03 && at <= 0.3 {
+                                                        let g = smoothstep(0.3, 0.12, at);
                                                         let (c, r) = (centre(from), from.rect);
                                                         let (w, h) = (r.w * g, r.h * g);
                                                         lens.second = Some(Shape::rounded(c[0] - w * 0.5, c[1] - h * 0.5, w, h, from.radius * g));
-                                                        lens.union_k = 16.0 * (at / 0.12).clamp(0.0, 1.0);
+                                                        lens.union_k = 16.0 * smoothstep(0.03, 0.16, at);
                                                         lens.morph = 0.0;
                                                     }
                                                 }
@@ -1394,7 +1424,7 @@ impl Compositor<Win> for Comp {
                                             if !m.unified {
                                             moving |= !settled;
                                             let from = if kin { tucked(m.from, shape) } else { m.from };
-                                            let morphed = mix_shape(from, shape, at);
+                                            let morphed = mix_shape(from, shape, if closing { at.max(0.0) } else { at });
                                             lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, at_c);
                                             // Living "liquid energy" mid-morph: slightly clearer veil, brighter
                                             // specular rim, richer edge curvature and organic oval rounding while flowing.

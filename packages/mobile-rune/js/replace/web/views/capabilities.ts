@@ -10,6 +10,8 @@ import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/share
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
 import { command, engine } from "../../../../../desktop-rune/host/bridge";
 import { browserFileCapabilities } from "./view-files";
+import { requestAiConsent } from "../../../../ui/phone/ai-consent/ai-consent";
+import { chooseViewLocation, placeLocation } from "../../../../ui/phone/view-location/view-location";
 
 /** The web's relay for sites a browser can't read (CORS); the phone's own fetch has no such limit, so it goes unused here. */
 export type RelayFetch = (request: ViewFetchArgs) => Promise<ViewFetchResult>;
@@ -19,7 +21,7 @@ const MAX_BODY = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 30_000;
 /** How often one view may ask, on top of the backend's hourly limit per account. */
 const ASK_PER_VIEW_PER_MINUTE = 10;
-/** Where the phone is, by its IP address, when there is no location service yet (city-level). */
+/** Where the phone is, by its IP address (city-level), once the person chose that for the view. */
 const IP_ACCURACY_M = 25_000;
 const LOCATION_TTL_MS = 5 * 60_000;
 
@@ -74,6 +76,7 @@ export function browserCapabilities(
   const asked = new Map<string, number[]>();
   return {
     ask: async (args, context) => {
+      if (!(await requestAiConsent())) throw new Error("The person hasn't agreed to share data with AI services");
       const plan = viewAskPlan(args);
       const at = performance.now();
       const recent = (asked.get(context.viewId) ?? []).filter((t) => at - t < 60_000);
@@ -170,6 +173,10 @@ export function browserCapabilities(
       if (!accepted) throw new Error("The chat didn't take the message");
     },
     ...browserFileCapabilities(options.drive ?? (() => null)),
-    location: async () => ipLocation(),
+    location: async (_args, context) => {
+      const choice = await chooseViewLocation({ viewId: context.viewId, title: context.title });
+      if (choice.kind === "declined") throw new Error("The person didn't share their location");
+      return choice.kind === "place" ? placeLocation(choice) : ipLocation();
+    },
   };
 }

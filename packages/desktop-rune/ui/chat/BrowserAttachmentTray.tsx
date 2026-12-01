@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useT } from "@/shared/i18n";
-import { browserAttachmentUploads, useBrowserAttachmentUploads, type BrowserAttachmentUpload } from "@/features/cloud/browser-chat-attachments";
+import { browserAttachmentUploads, useUnsentBrowserAttachments, type BrowserAttachmentUpload } from "@/features/cloud/browser-chat-attachments";
 import { platformCapabilities } from "@/platform/capabilities";
 import { Icon, Icons } from "../kit";
 import { AttachmentTileRow, type AttachmentTileItem } from "./AttachmentTiles";
@@ -32,7 +32,7 @@ function UploadTile({ upload }: { upload: BrowserAttachmentUpload }) {
   }
   return (
     <box>
-      <FileAttachmentChip name={upload.name} mimeType={upload.file.type} removeLabel={removeLabel} onRemove={remove} />
+      <FileAttachmentChip name={upload.name} mimeType={upload.contentType} removeLabel={removeLabel} onRemove={remove} />
       <UploadFailedMark uploadId={upload.id} />
     </box>
   );
@@ -44,7 +44,7 @@ function UploadTile({ upload }: { upload: BrowserAttachmentUpload }) {
  * the × in its corner (no name, no size) and any other file a tile with its icon and name.
  */
 export const BrowserAttachmentTray = memo(function BrowserAttachmentTray() {
-  const uploads = useBrowserAttachmentUploads().filter((upload) => upload.sentWith === null);
+  const uploads = useUnsentBrowserAttachments();
   if (!platformCapabilities.browserUploads || uploads.length === 0) return null;
   const items: AttachmentTileItem[] = uploads.map((upload) => ({ key: upload.id, node: <UploadTile upload={upload} /> }));
   return (

@@ -58,6 +58,7 @@ import {
   type PendingPrompt,
 } from "./conversation-outbox";
 import type { SocketStatus } from "./conversation-socket";
+import type { QueuedSend } from "@/features/chat/streaming/chat-types";
 import {
   isRemoteConversation,
   onRemoteConversationsProvided,
@@ -72,8 +73,10 @@ import { getExecutionTargetSnapshot } from "../execution-placement/execution-tar
 import { isComputerOnlyProviderId } from "@stella/contracts/backend/providers";
 import {
   AttachmentUploadFailedError,
+  attachmentOwnerKey,
   browserAttachmentUploads,
   hasUnsentBrowserAttachments,
+  setBrowserAttachmentOwner,
   untilOnline,
   waitForAttachmentUploads,
 } from "./browser-chat-attachments";
@@ -143,7 +146,10 @@ export type CloudConversationView = {
     prompt: string,
     context?: CloudTurnContext,
     files?: readonly RemoteTurnFile[],
+    onQueued?: (queued: QueuedSend | null) => void,
   ) => Promise<void>;
+  /** The account's outbox has loaded what it kept, so a send made now is kept too. */
+  outboxReady: boolean;
   retrySend: (clientMsgId: string) => Promise<void>;
   dismissSend: (clientMsgId: string) => void;
   cancelTurn: (turnId: string) => Promise<boolean>;
@@ -365,6 +371,30 @@ export const useConversation = (
     : null;
   const activeAuthorityKeyRef = useRef(activeAuthorityKey);
   activeAuthorityKeyRef.current = activeAuthorityKey;
+  const attachmentOwner =
+    webShell && !remote && authority
+      ? attachmentOwnerKey(authority.accountScope, conversationId)
+      : null;
+  useEffect(() => {
+    setBrowserAttachmentOwner(attachmentOwner);
+  }, [attachmentOwner]);
+  useEffect(() => {
+    if (!webShell || remote || !authority) return;
+    const releaseSent = () => {
+      if (!pendingPrompts.isAuthorityReady(authority)) return;
+      const waiting = new Set(
+        pendingPrompts.getSnapshot().map((entry) => entry.clientMsgId),
+      );
+      browserAttachmentUploads.releaseSent(authority.accountScope, waiting);
+    };
+    releaseSent();
+    const offPending = pendingPrompts.subscribe(releaseSent);
+    const offUploads = browserAttachmentUploads.subscribe(releaseSent);
+    return () => {
+      offPending();
+      offUploads();
+    };
+  }, [authority, remote, webShell]);
   const activatedAuthorityKeyRef = useRef<string | null>(null);
   const dispatchByTurnRef = useRef(new Map<string, string>());
   const cloudEngine = useCloudEngines(isCloudConversationReady);
@@ -673,11 +703,12 @@ export const useConversation = (
     webShell,
   ]);
 
-  const send = useCallback(
+  const sendNow = useCallback(
     async (
       prompt: string,
-      context?: CloudTurnContext,
-      files?: readonly RemoteTurnFile[],
+      context: CloudTurnContext | undefined,
+      files: readonly RemoteTurnFile[] | undefined,
+      tell: (queued: QueuedSend | null) => void,
     ): Promise<void> => {
       if (remote) {
         if (!authority || !conversationId) return;
@@ -698,6 +729,7 @@ export const useConversation = (
           locale: locale !== "en" ? locale : null,
           execution: null,
         });
+        tell({ clientMsgId, durable: entry.durable });
         if (entry.durable && entry.send.kind === "queued") await dispatch(entry);
         return;
       }
@@ -706,7 +738,7 @@ export const useConversation = (
       if (
         !text &&
         !attachments.length &&
-        !(webShell && hasUnsentBrowserAttachments())
+        !(webShell && attachmentOwner && hasUnsentBrowserAttachments(attachmentOwner))
       ) {
         return;
       }
@@ -714,9 +746,10 @@ export const useConversation = (
       const selectedExecution =
         getCloudExecutionSelectionSnapshot() ?? cloudSelection ?? null;
       if (!authority) return;
-      const uploadIds = webShell
-        ? browserAttachmentUploads.takeForMessage(clientMsgId)
-        : [];
+      const uploadIds =
+        webShell && attachmentOwner
+          ? browserAttachmentUploads.unsentIds(attachmentOwner)
+          : [];
       const requestedConversationId =
         conversationId ?? (webShell ? null : newCloudConversationId());
       const submission: PendingCloudTurnSubmission = {
@@ -740,6 +773,8 @@ export const useConversation = (
         conversationId,
         submission,
       );
+      browserAttachmentUploads.claimForMessage(clientMsgId, uploadIds);
+      tell({ clientMsgId, durable: entry.durable });
       if (paused) return;
       if (entry.durable && entry.send.kind === "queued") await dispatch(entry);
     },
@@ -754,6 +789,28 @@ export const useConversation = (
       remote,
       webShell,
     ],
+  );
+
+  const send = useCallback(
+    async (
+      prompt: string,
+      context?: CloudTurnContext,
+      files?: readonly RemoteTurnFile[],
+      onQueued?: (queued: QueuedSend | null) => void,
+    ): Promise<void> => {
+      let told = false;
+      const tell = (queued: QueuedSend | null) => {
+        if (told) return;
+        told = true;
+        onQueued?.(queued);
+      };
+      try {
+        await sendNow(prompt, context, files, tell);
+      } finally {
+        tell(null);
+      }
+    },
+    [sendNow],
   );
 
   const retrySend = useCallback(
@@ -853,6 +910,8 @@ export const useConversation = (
     status: state.status,
     pending,
     send,
+    outboxReady:
+      remote || (authority !== null && queue.isAuthorityReady(authority)),
     retrySend,
     dismissSend,
     cancelTurn,

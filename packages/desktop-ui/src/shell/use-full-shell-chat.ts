@@ -30,7 +30,7 @@ import { useChatScrollManagement } from "./use-chat-scroll-management";
 import { useAgentInputRouting } from "./use-agent-input-routing";
 import { useStellaSendMessageBridge } from "./use-stella-send-message-bridge";
 import { useChatStore } from "@/context/chat-store-context";
-import type { SendMessageArgs } from "@/features/chat/streaming/chat-types";
+import type { QueuedSend, SendMessageArgs } from "@/features/chat/streaming/chat-types";
 import {
   addWaitingMessage,
   isAccountScope,
@@ -38,8 +38,9 @@ import {
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
 import { showToast } from "@/ui/toast";
-import { useTPlural } from "@/shared/i18n";
-import { useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
+import { useT, useTPlural } from "@/shared/i18n";
+import { cloudSendFromSendArgs, useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
+import { TURN_CONTEXT_TEXT_MAX_CHARS } from "@stella/contracts/turn-plane/turn-start";
 import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
@@ -77,6 +78,7 @@ import type { EventRecord } from "@stella/contracts/local-chat";
 import { isSilentAssistantChatEvent } from "@stella/contracts/chat-event-visibility";
 import { parseWelcomeMark } from "@stella/contracts/welcome-message";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
+import { hasAiConsent, requestAiConsent } from "@/global/ai-consent/ai-consent-gate";
 
 const composerOwner = viewAtom("composer.owner", "");
 const isSignedOutScope = (scope: string | undefined) =>
@@ -114,6 +116,7 @@ export function useFullShellChat({
   const remoteChat = isRemoteConversation(activeConversationId);
   const cloudChatShown = remoteChat || cloudFeaturesEnabled || cloudChatPaused;
   const ownConversationId = remoteChat ? null : activeConversationId;
+  const t = useT();
   const tPlural = useTPlural();
   const {
     accountScope,
@@ -465,26 +468,63 @@ export function useFullShellChat({
     : localPendingUserMessageId;
   const queueWhilePaused = useCallback(
     async (args: SendMessageArgs) => {
-      const queued = addWaitingMessage(accountScope, args.text);
-      if (queued) args.onClear();
-      return queued;
+      if (!(await requestAiConsent())) return false;
+      const { context } = cloudSendFromSendArgs(args);
+      if (context?.text && context.text.length > TURN_CONTEXT_TEXT_MAX_CHARS) {
+        showToast({
+          title: t("global.sessionPaused.tooLong"),
+          variant: "error",
+        });
+        return false;
+      }
+      const queued = addWaitingMessage(accountScope, {
+        text: args.text,
+        conversationId: activeConversationId,
+        selectedText: args.selectedText,
+        chatContext: args.chatContext,
+        ...(args.metadata ? { metadata: args.metadata } : {}),
+      });
+      if (queued === "queued") {
+        args.onClear();
+        return true;
+      }
+      if (queued !== "empty") {
+        showToast({
+          title: t(
+            queued === "full"
+              ? "global.sessionPaused.full"
+              : "global.sessionPaused.tooLarge",
+          ),
+          variant: "error",
+        });
+      }
+      return false;
     },
-    [accountScope],
+    [accountScope, activeConversationId, t],
   );
-  const sendMessage = cloudChatPaused
-    ? queueWhilePaused
-    : cloudChat.sendsThroughJournal
-      ? cloudChat.sendMessage
-      : localSendMessage;
-  const waitingMessages = useWaitingMessages(accountScope);
-  const flushingWaitingRef = useRef<string | null>(null);
-  const flushedWaitingCountRef = useRef(0);
   const sendWhenSignedIn = cloudChat.sendsThroughJournal
     ? cloudChat.sendMessage
     : localSendMessage;
+  const sendWithConsent = useCallback(
+    async (args: SendMessageArgs) =>
+      (await requestAiConsent()) ? sendWhenSignedIn(args) : false,
+    [sendWhenSignedIn],
+  );
+  const sendMessage = cloudChatPaused ? queueWhilePaused : sendWithConsent;
+  const waitingMessages = useWaitingMessages(accountScope);
+  const flushingWaitingRef = useRef<string | null>(null);
+  const flushedWaitingCountRef = useRef(0);
+  const stalledWaitingRef = useRef<string | null>(null);
+  const outboxReady = cloudChat.conversation.outboxReady;
   useEffect(() => {
     if (!cloudFeaturesEnabled || cloudChatPaused || !activeConversationId) return;
-    const next = waitingMessages[0];
+    if (!hasAiConsent()) return;
+    if (cloudChat.sendsThroughJournal && !outboxReady) return;
+    const next = waitingMessages.find(
+      (message) =>
+        message.conversationId === null ||
+        message.conversationId === activeConversationId,
+    );
     if (!next) {
       if (flushedWaitingCountRef.current > 0) {
         showToast({
@@ -499,15 +539,33 @@ export function useFullShellChat({
       return;
     }
     if (isStreaming || flushingWaitingRef.current) return;
+    if (stalledWaitingRef.current === next.id) return;
     flushingWaitingRef.current = next.id;
+    const journal = cloudChat.sendsThroughJournal;
+    let resolveQueued: (queued: QueuedSend | null) => void = () => {};
+    const queued = new Promise<QueuedSend | null>((resolve) => {
+      resolveQueued = resolve;
+    });
     void sendWhenSignedIn({
       text: next.text,
-      selectedText: null,
-      chatContext: null,
+      selectedText: next.selectedText,
+      chatContext: next.chatContext,
+      ...(next.metadata ? { metadata: next.metadata } : {}),
       onClear: () => {},
+      ...(journal ? { onQueued: resolveQueued } : {}),
     })
-      .then((accepted) => {
+      .then(async (accepted) => {
         if (!accepted) return;
+        if (journal) {
+          const kept = await queued;
+          if (!kept) return;
+          if (!kept.durable) {
+            // Only in memory: the outbox shows it as not sent, and this copy stays until it can be kept.
+            cloudChat.conversation.dismissSend(kept.clientMsgId);
+            stalledWaitingRef.current = next.id;
+            return;
+          }
+        }
         removeWaitingMessage(accountScope, next.id);
         flushedWaitingCountRef.current += 1;
       })
@@ -517,9 +575,12 @@ export function useFullShellChat({
   }, [
     accountScope,
     activeConversationId,
+    cloudChat.conversation,
+    cloudChat.sendsThroughJournal,
     cloudChatPaused,
     cloudFeaturesEnabled,
     isStreaming,
+    outboxReady,
     sendWhenSignedIn,
     tPlural,
     waitingMessages,

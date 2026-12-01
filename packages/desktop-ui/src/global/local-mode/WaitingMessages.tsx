@@ -2,14 +2,14 @@ import { useT } from "@/shared/i18n";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import {
   removeWaitingMessage,
-  useWaitingMessages,
+  useWaitingMessagesFor,
 } from "@/features/cloud/paused-account";
 import "./local-mode.css";
 
-export function WaitingMessages() {
+export function WaitingMessages({ conversationId }: { conversationId: string | null }) {
   const t = useT();
   const { accountScope, isCloudConversationReady } = useCloudConversationSession();
-  const waiting = useWaitingMessages(accountScope);
+  const waiting = useWaitingMessagesFor(accountScope, conversationId);
   if (!waiting.length) return null;
   return (
     <div className="waiting-messages" data-testid="waiting-messages">

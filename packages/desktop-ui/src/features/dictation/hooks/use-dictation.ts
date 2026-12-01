@@ -30,6 +30,7 @@ import { showToast } from "@/ui/toast";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { useT } from "@/shared/i18n";
+import { hasAiConsent, requestAiConsent } from "@/global/ai-consent/ai-consent-gate";
 
 export const DICTATION_TOGGLE_EVENT = "stella:dictation-toggle";
 
@@ -239,6 +240,11 @@ export const useDictation = ({
     async (source: "button" | "shortcut", captureId: string) => {
       if (sessionRef.current || pendingStartRef.current || disabled) {
         discardNativeCapture(captureId);
+        return;
+      }
+      if (!hasAiConsent()) {
+        discardNativeCapture(captureId);
+        void requestAiConsent();
         return;
       }
       const cached = cachedDictationRoute();

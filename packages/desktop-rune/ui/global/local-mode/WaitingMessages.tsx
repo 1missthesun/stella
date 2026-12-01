@@ -4,19 +4,19 @@ import { useT } from "@/shared/i18n";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import {
   removeWaitingMessage,
-  useWaitingMessages,
+  useWaitingMessagesFor,
 } from "@/features/cloud/paused-account";
 
-export function WaitingMessages() {
+export function WaitingMessages({ conversationId }: { conversationId: string | null }) {
   const s = useLocalMode();
   const t = useT();
   const { accountScope, isCloudConversationReady } = useCloudConversationSession();
-  const waiting = useWaitingMessages(accountScope);
+  const waiting = useWaitingMessagesFor(accountScope, conversationId);
   if (!waiting.length) return null;
   return (
     <col {...s.waitingMessages}>
       {waiting.map((message) => (
-        <T w="full" {...s.waitingMessage} key={message.id}>
+        <T w="full" {...s.waitingMessage} maxLines={6} truncate="end" key={message.id}>
           {message.text}
         </T>
       ))}

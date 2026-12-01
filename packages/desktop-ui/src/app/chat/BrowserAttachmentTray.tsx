@@ -1,7 +1,7 @@
 import { memo } from "react";
 import {
   browserAttachmentUploads,
-  useBrowserAttachmentUploads,
+  useUnsentBrowserAttachments,
 } from "@/features/cloud/browser-chat-attachments";
 import { platformCapabilities } from "@/platform/capabilities";
 import { UploadFailedMark } from "./SendFailureMarks";
@@ -12,9 +12,7 @@ const formatSize = (bytes: number) =>
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 export const BrowserAttachmentTray = memo(function BrowserAttachmentTray() {
-  const uploads = useBrowserAttachmentUploads().filter(
-    (upload) => upload.sentWith === null,
-  );
+  const uploads = useUnsentBrowserAttachments();
   if (!platformCapabilities.browserUploads || uploads.length === 0) return null;
   return (
     <div className="browser-attachment-tray" aria-label="Attachments">

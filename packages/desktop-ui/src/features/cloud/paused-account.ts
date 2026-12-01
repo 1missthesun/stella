@@ -1,5 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
+import type { ChatContext } from "@/shared/types/electron";
+import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import { pendingPrompts } from "./conversation-outbox";
 import { cloudConversationCacheClient } from "./cloud-conversation-cache-client";
 import { forgetNotificationHistory } from "@/features/notifications/notification-store";
@@ -10,7 +12,7 @@ const ACTIVE_CONVERSATION_PREFIX = "stella:activeCloudConversationId:";
 const LAST_ACCOUNT_SCOPE_KEY = "stella:lastAccountScope";
 const SIGNED_OUT_SCOPE = "signed-out";
 const MAX_WAITING = 20;
-const MAX_TEXT = 8_000;
+const MAX_ENTRY_BYTES = 512_000;
 
 const scopeKey = (prefix: string, accountScope: string) =>
   `${prefix}${encodeURIComponent(accountScope)}`;
@@ -32,7 +34,17 @@ export const readOwnerGeneration = (accountScope: string): string | null =>
     ? uiState.getItem(scopeKey(GENERATION_PREFIX, accountScope))
     : null;
 
-export type WaitingMessage = { id: string; text: string; createdAtMs: number };
+/** A send made while the account needed signing in again, kept whole until it can go to the chat it was written in. */
+export type WaitingMessage = {
+  id: string;
+  text: string;
+  createdAtMs: number;
+  /** Null only for messages kept before chats were remembered: they go to the open chat. */
+  conversationId: string | null;
+  selectedText: string | null;
+  chatContext: ChatContext | null;
+  metadata?: MessageMetadata;
+};
 
 const EMPTY: readonly WaitingMessage[] = Object.freeze([]);
 const snapshots = new Map<string, readonly WaitingMessage[]>();
@@ -44,13 +56,33 @@ const parseWaiting = (raw: string | null): readonly WaitingMessage[] => {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return EMPTY;
-    const messages = parsed.filter(
-      (entry): entry is WaitingMessage =>
-        Boolean(entry) &&
-        typeof entry.id === "string" &&
-        typeof entry.text === "string" &&
-        typeof entry.createdAtMs === "number",
-    );
+    const messages = parsed.flatMap((entry): WaitingMessage[] => {
+      if (
+        !entry ||
+        typeof entry.id !== "string" ||
+        typeof entry.text !== "string" ||
+        typeof entry.createdAtMs !== "number"
+      ) {
+        return [];
+      }
+      const objectOrNull = (value: unknown) =>
+        value && typeof value === "object" ? value : null;
+      return [
+        {
+          id: entry.id,
+          text: entry.text,
+          createdAtMs: entry.createdAtMs,
+          conversationId:
+            typeof entry.conversationId === "string" ? entry.conversationId : null,
+          selectedText:
+            typeof entry.selectedText === "string" ? entry.selectedText : null,
+          chatContext: objectOrNull(entry.chatContext) as ChatContext | null,
+          ...(objectOrNull(entry.metadata)
+            ? { metadata: entry.metadata as MessageMetadata }
+            : {}),
+        },
+      ];
+    });
     return messages.length ? Object.freeze(messages) : EMPTY;
   } catch {
     return EMPTY;
@@ -90,16 +122,33 @@ const writeWaiting = (accountScope: string, messages: readonly WaitingMessage[])
   window.dispatchEvent(new Event(OUTBOX_EVENT));
 };
 
-export const addWaitingMessage = (accountScope: string, text: string): boolean => {
-  const trimmed = text.trim().slice(0, MAX_TEXT);
-  if (!isAccountScope(accountScope) || !trimmed) return false;
+export type WaitingMessageDraft = Omit<WaitingMessage, "id" | "createdAtMs">;
+
+export type AddWaitingResult = "queued" | "empty" | "full" | "too-large";
+
+export const addWaitingMessage = (
+  accountScope: string,
+  draft: WaitingMessageDraft,
+): AddWaitingResult => {
+  if (!isAccountScope(accountScope)) return "empty";
+  const message: WaitingMessage = {
+    id: crypto.randomUUID(),
+    createdAtMs: Date.now(),
+    ...draft,
+    text: draft.text.trim(),
+  };
+  if (!message.text && !message.selectedText && !message.chatContext) return "empty";
   const current = waitingMessages(accountScope);
-  if (current.length >= MAX_WAITING) return false;
-  writeWaiting(accountScope, [
-    ...current,
-    { id: crypto.randomUUID(), text: trimmed, createdAtMs: Date.now() },
-  ]);
-  return true;
+  if (current.length >= MAX_WAITING) return "full";
+  if (new TextEncoder().encode(JSON.stringify(message)).length > MAX_ENTRY_BYTES) {
+    return "too-large";
+  }
+  try {
+    writeWaiting(accountScope, [...current, message]);
+  } catch {
+    return "too-large";
+  }
+  return "queued";
 };
 
 export const removeWaitingMessage = (accountScope: string, id: string): void => {
@@ -114,6 +163,21 @@ export const useWaitingMessages = (accountScope: string | null) =>
     () => waitingMessages(accountScope),
     () => EMPTY,
   );
+
+/** What waits for this chat: its own messages, and any kept before chats were remembered. */
+export const useWaitingMessagesFor = (
+  accountScope: string | null,
+  conversationId: string | null,
+): readonly WaitingMessage[] => {
+  const all = useWaitingMessages(accountScope);
+  return useMemo(() => {
+    const mine = all.filter(
+      (message) =>
+        message.conversationId === null || message.conversationId === conversationId,
+    );
+    return mine.length === all.length ? all : mine;
+  }, [all, conversationId]);
+};
 
 export const lastAccountScope = (): string | null => {
   const value = uiState.getItem(LAST_ACCOUNT_SCOPE_KEY);

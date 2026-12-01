@@ -448,7 +448,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         {extraTail}
         <UsageLimitChatCard conversationId={conversationId} />
         <SafeguardChatCard conversationId={conversationId} replying={replying} />
-        <WaitingMessages />
+        <WaitingMessages conversationId={conversationId} />
       </>
     ),
     [conversationId, extraTail, replying],

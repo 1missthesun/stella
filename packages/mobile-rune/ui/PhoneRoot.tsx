@@ -12,6 +12,9 @@ import { drawerTravel, noteWindowSize, pageCardTracks, pageTracks, setDrawerHost
 import { ConnectComputerLayer } from "./computer/ConnectComputer";
 import { ConnectServerLayer } from "./servers/ConnectServer";
 import { ReportResponseLayer } from "./phone/ReportResponseSheet";
+import { AiConsentLayer } from "./phone/ai-consent/AiConsentLayer";
+import "./phone/attachment-files";
+import { ViewLocationLayer } from "./phone/view-location/ViewLocationLayer";
 import { usePhoneOnboardingShown } from "./phone/onboarding/state";
 import { usePhoneFocusOpen } from "./phone/ConversationFocus";
 
@@ -101,6 +104,8 @@ export function PhoneRoot() {
       <ConnectComputerLayer />
       <ConnectServerLayer />
       <ReportResponseLayer />
+      <AiConsentLayer />
+      <ViewLocationLayer />
     </window>
   );
 }

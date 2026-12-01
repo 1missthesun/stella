@@ -20,4 +20,8 @@ export type SendMessageArgs = {
   onOptimisticStart?: () => void
   onRestore?: () => void
   metadata?: MessageMetadata
+  /** Told once the send is in the cloud outbox (durably, or only in memory), or null when nothing was queued. */
+  onQueued?: (queued: QueuedSend | null) => void
 }
+
+export type QueuedSend = { clientMsgId: string; durable: boolean }

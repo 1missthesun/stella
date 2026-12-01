@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import {
   CHAT_ATTACHMENT_FOLDERS,
   chatAttachmentDrivePath,
@@ -22,7 +22,13 @@ const BROWSER_IMAGE_SOURCE_MAX_BYTES = 100 * 1024 * 1024;
 
 export type BrowserAttachmentUpload = {
   id: string;
-  file: File;
+  /** `attachmentOwnerKey` of the chat it was picked in: only that chat shows and sends it. */
+  owner: string;
+  /** Null after a restart when its bytes can't be read again (an upload that had already finished needs none). */
+  file: File | null;
+  /** Where the picked file sits on this device, so a restart can upload it again. */
+  localPath: string | null;
+  contentType: string;
   name: string;
   sizeBytes: number;
   path: string | null;
@@ -35,10 +41,98 @@ export type BrowserAttachmentUpload = {
   poster?: true;
 };
 
+export const attachmentOwnerKey = (
+  accountScope: string,
+  conversationId: string | null,
+): string => `${accountScope}\u0000${conversationId ?? ""}`;
+
+const ownerAccountScope = (owner: string): string => owner.split("\u0000")[0] ?? "";
+
+/**
+ * How a build reads a picked file again after a restart, and lets go of its staged copy once the
+ * send carrying it is accepted. Only builds whose picks are files on disk provide one.
+ */
+export type AttachmentFileSource = {
+  open(localPath: string): File | null;
+  discard(localPath: string): void;
+};
+
+let fileSource: AttachmentFileSource | null = null;
+let restored = false;
+let currentOwner = "";
 let uploads: readonly BrowserAttachmentUpload[] = [];
 const listeners = new Set<() => void>();
+const ownerListeners = new Set<() => void>();
 const activeRequests = new Map<string, XMLHttpRequest>();
-const notify = () => listeners.forEach((listener) => listener());
+
+const STORAGE_KEY = "stella-chat-attachments.v1";
+const MAX_STORED = 64;
+
+type StoredUpload = {
+  id: string;
+  owner: string;
+  name: string;
+  sizeBytes: number;
+  contentType: string;
+  localPath: string | null;
+  path: string | null;
+  sentWith: string | null;
+};
+
+const storage = (): Storage | null => {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const isStoredUpload = (value: unknown): value is StoredUpload => {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  const optionalString = (x: unknown) => x === null || typeof x === "string";
+  return (
+    typeof v.id === "string" &&
+    typeof v.owner === "string" &&
+    typeof v.name === "string" &&
+    typeof v.sizeBytes === "number" &&
+    typeof v.contentType === "string" &&
+    optionalString(v.localPath) &&
+    optionalString(v.path) &&
+    optionalString(v.sentWith)
+  );
+};
+
+let lastStored = "";
+const persist = (): void => {
+  const records: StoredUpload[] = uploads
+    .filter((entry) => entry.localPath !== null || entry.status === "ready")
+    .slice(-MAX_STORED)
+    .map((entry) => ({
+      id: entry.id,
+      owner: entry.owner,
+      name: entry.name,
+      sizeBytes: entry.sizeBytes,
+      contentType: entry.contentType,
+      localPath: entry.localPath,
+      path: entry.status === "ready" ? entry.path : null,
+      sentWith: entry.sentWith,
+    }));
+  const raw = JSON.stringify(records);
+  if (raw === lastStored) return;
+  const store = storage();
+  if (!store) return;
+  try {
+    if (records.length) store.setItem(STORAGE_KEY, raw);
+    else store.removeItem(STORAGE_KEY);
+    lastStored = raw;
+  } catch {}
+};
+
+const notify = () => {
+  persist();
+  listeners.forEach((listener) => listener());
+};
 const replace = (id: string, patch: Partial<BrowserAttachmentUpload>) => {
   uploads = uploads.map((entry) =>
     entry.id === id ? { ...entry, ...patch } : entry,
@@ -48,6 +142,10 @@ const replace = (id: string, patch: Partial<BrowserAttachmentUpload>) => {
 
 const revokePreview = (entry: BrowserAttachmentUpload): void => {
   if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+};
+
+const discardStaged = (entry: BrowserAttachmentUpload): void => {
+  if (entry.localPath) fileSource?.discard(entry.localPath);
 };
 
 const videoPosterUrl = (file: File): Promise<string | null> =>
@@ -103,6 +201,7 @@ export class AttachmentUploadFailedError extends Error {
 export const waitForAttachmentUploads = async (
   ids: readonly string[],
 ): Promise<CloudAttachment[]> => {
+  restore();
   for (;;) {
     const entries = ids.map((id) => uploads.find((entry) => entry.id === id));
     const missing = ids.findIndex((_, index) => !entries[index]);
@@ -119,10 +218,7 @@ export const waitForAttachmentUploads = async (
         path: entry!.path!,
         name: entry!.name,
         sizeBytes: entry!.sizeBytes,
-        contentType: attachmentContentType({
-          declared: entry!.file.type,
-          name: entry!.name,
-        }),
+        contentType: entry!.contentType,
       }));
     }
     await waitForUploadChange();
@@ -152,8 +248,10 @@ const uploadFailure = (message: string, retryable: boolean): Error =>
 const uploadCanceled = (): Error =>
   Object.assign(new Error("Upload canceled."), { name: "AbortError" });
 
+type UploadingFile = BrowserAttachmentUpload & { file: File };
+
 const putOnceWithProgress = (
-  upload: BrowserAttachmentUpload,
+  upload: UploadingFile,
   url: string,
   contentType: string,
 ): Promise<void> =>
@@ -195,7 +293,7 @@ const putOnceWithProgress = (
   });
 
 const putWithProgress = (
-  upload: BrowserAttachmentUpload,
+  upload: UploadingFile,
   url: string,
   contentType: string,
 ): Promise<void> =>
@@ -284,6 +382,7 @@ const uploadOne = async (
   upload: BrowserAttachmentUpload,
   attempt = 0,
 ): Promise<void> => {
+  if (!upload.file) return;
   try {
     const file = await fitBrowserChatImage(upload.file);
     const path = browserAttachmentDrivePath(file, upload.id);
@@ -294,6 +393,7 @@ const uploadOne = async (
     const preparedUpload = { ...upload, file };
     replace(upload.id, {
       file,
+      contentType,
       name: file.name,
       sizeBytes: file.size,
       status: "uploading",
@@ -371,33 +471,152 @@ if (typeof window !== "undefined") {
   });
 }
 
+const posterFor = (id: string, file: File): void => {
+  if (
+    !attachmentContentType({ declared: file.type, name: file.name }).startsWith(
+      "video/",
+    )
+  ) {
+    return;
+  }
+  void videoPosterUrl(file).then((previewUrl) => {
+    if (!previewUrl) return;
+    if (!uploads.some((upload) => upload.id === id)) {
+      URL.revokeObjectURL(previewUrl);
+      return;
+    }
+    replace(id, { previewUrl, poster: true });
+  });
+};
+
+const imagePreviewUrl = (file: File): string | null =>
+  attachmentContentType({ declared: file.type, name: file.name }).startsWith(
+    "image/",
+  )
+    ? URL.createObjectURL(file)
+    : null;
+
+const openLocal = (localPath: string | null): File | null => {
+  if (!localPath || !fileSource) return null;
+  try {
+    return fileSource.open(localPath);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Uploads that were picked, or already in the Drive, when the app last stopped: a finished one
+ * keeps its Drive path, an unfinished one uploads again from its staged copy.
+ */
+const restore = (): void => {
+  if (restored) return;
+  restored = true;
+  let records: unknown;
+  try {
+    const raw = storage()?.getItem(STORAGE_KEY);
+    if (!raw) return;
+    lastStored = raw;
+    records = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(records)) return;
+  const revived: BrowserAttachmentUpload[] = [];
+  for (const record of records) {
+    if (!isStoredUpload(record)) continue;
+    if (uploads.some((entry) => entry.id === record.id)) continue;
+    const file = openLocal(record.localPath);
+    const ready = record.path !== null;
+    revived.push({
+      id: record.id,
+      owner: record.owner,
+      file,
+      localPath: record.localPath,
+      contentType: record.contentType,
+      name: record.name,
+      sizeBytes: record.sizeBytes,
+      path: record.path,
+      previewUrl: file ? imagePreviewUrl(file) : null,
+      progress: ready ? 1 : 0,
+      status: ready ? "ready" : file ? "pending" : "error",
+      error:
+        ready || file
+          ? null
+          : "This attachment is no longer available. Attach it again.",
+      sentWith: record.sentWith,
+      retryable: false,
+    });
+  }
+  if (!revived.length) return;
+  uploads = [...revived, ...uploads];
+  // Restoring can happen while a component reads the store, so whoever is listening hears of it,
+  // and the uploads start, just after.
+  queueMicrotask(() => {
+    notify();
+    for (const entry of revived) {
+      if (entry.file) posterFor(entry.id, entry.file);
+      if (entry.status === "pending") void uploadOne(entry);
+    }
+  });
+};
+
+/** Called once at startup, before the composer first renders. */
+export const provideAttachmentFileSource = (source: AttachmentFileSource): void => {
+  fileSource = source;
+};
+
+/** The chat the composer is in now: what's picked from here on belongs to it. */
+export const setBrowserAttachmentOwner = (owner: string | null): void => {
+  if ((owner ?? "") === currentOwner) return;
+  currentOwner = owner ?? "";
+  ownerListeners.forEach((listener) => listener());
+};
+
+const subscribeOwner = (listener: () => void) => {
+  ownerListeners.add(listener);
+  return () => ownerListeners.delete(listener);
+};
+const getOwner = () => currentOwner;
+
+export const useBrowserAttachmentOwner = (): string =>
+  useSyncExternalStore(subscribeOwner, getOwner, () => "");
+
+const unsentFor = (owner: string) =>
+  uploads.filter((entry) => entry.sentWith === null && entry.owner === owner);
+
 export const browserAttachmentUploads = {
   subscribe(listener: () => void) {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  getSnapshot: () => uploads,
-  add(files: readonly File[]) {
+  getSnapshot: () => {
+    restore();
+    return uploads;
+  },
+  add(files: readonly File[], owner: string = currentOwner) {
+    restore();
     const room = Math.max(
       0,
-      BROWSER_ATTACHMENT_MAX_FILES -
-        uploads.filter((entry) => entry.sentWith === null).length,
+      BROWSER_ATTACHMENT_MAX_FILES - unsentFor(owner).length,
     );
     for (const file of files.slice(0, room)) {
       const id = `upload-${crypto.randomUUID()}`;
       const error = rejectReason(file);
+      const localPath = Reflect.get(file, "path");
       const entry: BrowserAttachmentUpload = {
         id,
+        owner,
         file,
+        localPath: typeof localPath === "string" && localPath ? localPath : null,
+        contentType: attachmentContentType({
+          declared: file.type,
+          name: file.name,
+        }),
         name: file.name,
         sizeBytes: file.size,
         path: null,
-        previewUrl: attachmentContentType({
-          declared: file.type,
-          name: file.name,
-        }).startsWith("image/")
-          ? URL.createObjectURL(file)
-          : null,
+        previewUrl: imagePreviewUrl(file),
         progress: 0,
         status: error ? "error" : "pending",
         error,
@@ -407,48 +626,51 @@ export const browserAttachmentUploads = {
       uploads = [...uploads, entry];
       notify();
       if (entry.status === "pending") void uploadOne(entry);
-      if (
-        attachmentContentType({ declared: file.type, name: file.name }).startsWith(
-          "video/",
-        )
-      ) {
-        void videoPosterUrl(file).then((previewUrl) => {
-          if (!previewUrl) return;
-          if (!uploads.some((upload) => upload.id === id)) {
-            URL.revokeObjectURL(previewUrl);
-            return;
-          }
-          replace(id, { previewUrl, poster: true });
-        });
-      }
+      posterFor(id, file);
     }
   },
   retry(id: string) {
     const entry = uploads.find((upload) => upload.id === id);
-    if (entry?.status !== "error" || rejectReason(entry.file)) return;
+    if (entry?.status !== "error" || !entry.file || rejectReason(entry.file)) return;
     replace(id, { status: "pending", error: null });
     void uploadOne(entry);
   },
-  takeForMessage(clientMsgId: string): string[] {
-    const taken = uploads.filter((entry) => entry.sentWith === null);
-    if (taken.length === 0) return [];
+  /** The uploads a message written now in this chat would carry. */
+  unsentIds(owner: string): string[] {
+    restore();
+    return unsentFor(owner).map((entry) => entry.id);
+  },
+  /**
+   * Ties uploads to a message that is already in the outbox: claimed any earlier, `releaseSent`
+   * would see a message it isn't waiting on and let them go before the send reads them.
+   */
+  claimForMessage(clientMsgId: string, ids: readonly string[]) {
+    const claimed = new Set(ids);
+    const taken = uploads.filter((entry) => claimed.has(entry.id) && entry.sentWith === null);
+    if (taken.length === 0) return;
+    const takenIds = new Set(taken.map((entry) => entry.id));
+    uploads = uploads.map((entry) =>
+      takenIds.has(entry.id) ? { ...entry, sentWith: clientMsgId } : entry,
+    );
+    notify();
     for (const entry of taken) {
-      if (entry.status === "error" && !rejectReason(entry.file)) {
+      if (entry.status === "error" && entry.file && !rejectReason(entry.file)) {
         replace(entry.id, { status: "pending", error: null });
         void uploadOne(entry);
       }
     }
-    uploads = uploads.map((entry) =>
-      entry.sentWith === null ? { ...entry, sentWith: clientMsgId } : entry,
-    );
-    notify();
-    return taken.map((entry) => entry.id);
   },
-  find: (id: string) => uploads.find((entry) => entry.id === id) ?? null,
+  find: (id: string) => {
+    restore();
+    return uploads.find((entry) => entry.id === id) ?? null;
+  },
   remove(id: string) {
     const entry = uploads.find((upload) => upload.id === id);
     activeRequests.get(id)?.abort();
-    if (entry) revokePreview(entry);
+    if (entry) {
+      revokePreview(entry);
+      discardStaged(entry);
+    }
     uploads = uploads.filter((upload) => upload.id !== id);
     notify();
   },
@@ -458,21 +680,56 @@ export const browserAttachmentUploads = {
     if (gone.length === 0) return;
     uploads = uploads.filter((entry) => !released.has(entry.id));
     notify();
-    setTimeout(() => gone.forEach(revokePreview), PREVIEW_RELEASE_DELAY_MS);
+    setTimeout(() => {
+      gone.forEach(revokePreview);
+      gone.forEach(discardStaged);
+    }, PREVIEW_RELEASE_DELAY_MS);
+  },
+  /** Lets go of this account's uploads whose send is no longer waiting (accepted or dismissed). */
+  releaseSent(accountScope: string, waitingClientMsgIds: ReadonlySet<string>) {
+    restore();
+    const finished = uploads.filter(
+      (entry) =>
+        entry.sentWith !== null &&
+        !waitingClientMsgIds.has(entry.sentWith) &&
+        ownerAccountScope(entry.owner) === accountScope,
+    );
+    if (finished.length) {
+      browserAttachmentUploads.release(finished.map((entry) => entry.id));
+    }
   },
 };
 
 const PREVIEW_RELEASE_DELAY_MS = 60_000;
 
-export const hasUnsentBrowserAttachments = (): boolean =>
-  uploads.some((entry) => entry.sentWith === null);
+export const hasUnsentBrowserAttachments = (
+  owner: string = currentOwner,
+): boolean => {
+  restore();
+  return unsentFor(owner).length > 0;
+};
+
+const subscribeUnsent = (listener: () => void) => {
+  const offUploads = browserAttachmentUploads.subscribe(listener);
+  const offOwner = subscribeOwner(listener);
+  return () => {
+    offUploads();
+    offOwner();
+  };
+};
 
 export const useHasUnsentBrowserAttachments = (): boolean =>
-  useSyncExternalStore(
-    browserAttachmentUploads.subscribe,
-    hasUnsentBrowserAttachments,
-    () => false,
+  useSyncExternalStore(subscribeUnsent, () => hasUnsentBrowserAttachments(), () => false);
+
+/** What the composer's tray shows: the current chat's picks not yet sent. */
+export const useUnsentBrowserAttachments = (): readonly BrowserAttachmentUpload[] => {
+  const all = useBrowserAttachmentUploads();
+  const owner = useBrowserAttachmentOwner();
+  return useMemo(
+    () => all.filter((entry) => entry.sentWith === null && entry.owner === owner),
+    [all, owner],
   );
+};
 
 const EMPTY: readonly BrowserAttachmentUpload[] = [];
 export const useBrowserAttachmentUploads = () =>

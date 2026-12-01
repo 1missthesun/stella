@@ -3,6 +3,7 @@
 
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { phoneVoice, usePhoneVoiceCall } from "../../../../ui/phone/voice/voice-store";
+import { requestAiConsent } from "../../../../ui/phone/ai-consent/ai-consent";
 
 export function useRealtimeVoiceToggle(conversationId: string | null): { active: boolean; toggle: () => void } {
   const call = usePhoneVoiceCall();
@@ -12,7 +13,9 @@ export function useRealtimeVoiceToggle(conversationId: string | null): { active:
       if (call) return phoneVoice.close();
       if (!conversationId) return;
       void rune().blur();
-      phoneVoice.open(conversationId);
+      void requestAiConsent().then((agreed) => {
+        if (agreed) phoneVoice.open(conversationId);
+      });
     },
   };
 }

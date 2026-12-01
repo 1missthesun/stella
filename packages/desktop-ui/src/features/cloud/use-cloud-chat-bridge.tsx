@@ -68,7 +68,7 @@ import {
   useCloudConversationActivity,
 } from "./use-cloud-activity";
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
-import { pendingPrompts, type PendingPrompt } from "./conversation-outbox";
+import { type PendingPrompt } from "./conversation-outbox";
 import {
   useConversation,
   type CloudConversationView,
@@ -78,7 +78,6 @@ import { isRemoteConversation, type RemoteTurnFile } from "@stella/contracts/rem
 import { useRemoteAway } from "./use-remote-away";
 import { withAttachmentPreamble } from "@stella/contracts/chat-attachments";
 import {
-  browserAttachmentUploads,
   hasUnsentBrowserAttachments,
   useBrowserAttachmentUploads,
   type BrowserAttachmentUpload,
@@ -123,7 +122,7 @@ const pendingAttachments = (
         id,
         name: upload.name,
         size: upload.sizeBytes,
-        mimeType: upload.poster ? "image/jpeg" : upload.file.type,
+        mimeType: upload.poster ? "image/jpeg" : upload.contentType,
         ...(upload.previewUrl ? { url: upload.previewUrl } : {}),
       },
     ];
@@ -561,17 +560,6 @@ export function useCloudChatBridge({
         : EMPTY_EVENTS,
     [conversation.pending, enabled, uploads, sendsHere],
   );
-  useEffect(() => {
-    const live = new Set(
-      pendingPrompts.getSnapshot().map((entry) => entry.clientMsgId),
-    );
-    const finished = uploads.filter(
-      (upload) => upload.sentWith !== null && !live.has(upload.sentWith),
-    );
-    if (finished.length) {
-      browserAttachmentUploads.release(finished.map((upload) => upload.id));
-    }
-  }, [conversation.pending, uploads]);
   const { retrySend, dismissSend } = conversation;
   useEffect(() => {
     if (!enabled || !sendsHere) return;
@@ -603,7 +591,7 @@ export function useCloudChatBridge({
         });
         return false;
       }
-      void send(prompt, context, files);
+      void send(prompt, context, files, args.onQueued);
       args.onClear();
       args.onOptimisticStart?.();
       return true;

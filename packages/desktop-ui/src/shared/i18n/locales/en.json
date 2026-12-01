@@ -1087,12 +1087,15 @@
       "body": "Sign in to continue.",
       "bodyAs": "Sign in to continue as {account}.",
       "dontSend": "Don't send",
+      "full": "Too many messages are waiting. Sign in to send them first.",
       "sending": "Sending…",
       "sent": {
         "one": "Signed in. 1 waiting message sent.",
         "other": "Signed in. {count} waiting messages sent."
       },
       "title": "Signed out.",
+      "tooLarge": "This message is too large to keep until you sign in. Remove some attachments, or sign in first.",
+      "tooLong": "That paste is too long to send. Attach it as a file instead.",
       "waiting": "Sends when you sign in"
     },
     "signOut": {
@@ -1221,6 +1224,15 @@
         "tomorrow": "Tomorrow",
         "earlierThisMonth": "Earlier this month"
       }
+    },
+    "aiConsent": {
+      "title": "Before you start",
+      "data": "What data is sent",
+      "recipients": "Who receives it",
+      "handling": "How it's handled",
+      "privacy": "Read the full Privacy Policy",
+      "agree": "I Understand & Agree",
+      "decline": "Don't Agree"
     },
     "apps": {
       "empty": "Apps Stella builds for you live here.",
@@ -1852,6 +1864,17 @@
       "problem": "Can’t check your devices",
       "startOverTitle": "Start over?",
       "startOverBody": "This starts a new list with only this phone. Your other devices will each need to be allowed again."
+    },
+    "viewLocation": {
+      "decline": "Don't Allow",
+      "estimate": "Stella can estimate your area, about the size of a city, from your internet address. Your internet address is sent to {services} to do this.",
+      "notFound": "Couldn't find that place.",
+      "place": "Or type a city. Only what you type is sent, to {service}, to find it.",
+      "placeLabel": "City",
+      "searchFailed": "Couldn't look that up. Check your connection and try again.",
+      "title": "Share your location with “{view}”?",
+      "useEstimate": "Use My Approximate Location",
+      "usePlace": "Use This City"
     },
     "views": {
       "share": "Share",

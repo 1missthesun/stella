@@ -57,6 +57,8 @@ pub struct Metrics {
     /// The GPU work totals when the recording began (`wgpu::hal::work`), and whether it keeps
     /// the list of passes and copies.
     rec_work: Option<(wgpu::hal::work::Work, bool)>,
+    /// How each frame had drawn (part of itself, or why whole) when the recording began.
+    rec_drew: Vec<(&'static str, u64)>,
     frames_total: u64,
     unchanged: u64,
     skipped: u64,
@@ -78,6 +80,7 @@ impl Metrics {
             commits_seen: 0,
             rec: None,
             rec_work: None,
+            rec_drew: Vec::new(),
             frames_total: 0,
             unchanged: 0,
             skipped: 0,
@@ -220,6 +223,7 @@ impl Metrics {
         self.rec = Some((label.to_owned(), Vec::with_capacity(4096)));
         if gpu_log { wgpu::hal::work::log(true); }
         self.rec_work = Some((wgpu::hal::work::totals(), gpu_log));
+        self.rec_drew = wgpu::hal::work::tallies();
         self.unchanged = 0;
         self.skipped = 0;
     }
@@ -293,6 +297,16 @@ impl Metrics {
                 "texture_mb": wgpu::hal::work::texture_bytes() as f64 / 1048576.0,
                 "buffer_mb": wgpu::hal::work::buffer_bytes() as f64 / 1048576.0,
             });
+            // How the frames drew: "partial" redrew only what changed, any other name is why a
+            // frame drew whole.
+            let before = std::mem::take(&mut self.rec_drew);
+            let drew: serde_json::Map<String, serde_json::Value> = wgpu::hal::work::tallies()
+                .into_iter()
+                .map(|(what, n)| (what, n - before.iter().find(|b| b.0 == what).map_or(0, |b| b.1)))
+                .filter(|(_, n)| *n > 0)
+                .map(|(what, n)| (what.to_string(), n.into()))
+                .collect();
+            v["gpu"]["drew"] = drew.into();
             if logged {
                 v["gpu_log"] = serde_json::json!(wgpu::hal::work::take_log());
                 wgpu::hal::work::log(false);

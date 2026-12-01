@@ -151,6 +151,7 @@ const PILL_STYLE = { h: 28 } as const;
 
 export const ComposerNotice = ({ compact = false, conversationId }: { compact?: boolean; conversationId?: string | null }) => {
   const t = useT();
+  const tokens = useTokens();
   const notice = useComposerNotice(conversationId);
 
   useEffect(() => registerComposerNoticeSurface(), []);

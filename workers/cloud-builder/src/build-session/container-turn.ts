@@ -2032,6 +2032,7 @@ export const runAgentAttempt = async (
         },
         ...(claudeAccount ? { claudeAccount } : {}),
         ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
+        resultFields: ["finished"],
         history: args.history,
         ...(cloudSkills ? { skills: cloudSkills } : {}),
         ...(turn.execution ? { execution: turn.execution } : {}),

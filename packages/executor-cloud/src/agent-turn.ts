@@ -151,6 +151,11 @@ export type AgentTurnInput = CloudCliTurnRoleInput & {
   world: WorldSyncAccess;
   claudeAccount?: CloudClaudeAccountInput;
   handoffAtTokens?: number;
+  /**
+   * Optional result fields the Worker that wrote this input accepts. An older Worker rejects a result with a field it
+   * doesn't know, so after a Worker-only rollback a newer executor still running in a container must not send one.
+   */
+  resultFields?: string[];
   history?: AgentHistoryRow[];
   execution: CloudExecutionSelection;
   skills?: GeneralAgentPromptSkills;
@@ -889,7 +894,12 @@ export const runAgentTurn = (
                   // Already finished (its report is in) and nothing from its starter or the user this run (a teammate's
                   // note woke it): a quiet end owes nothing, and it stays finished, as on a computer. Unless this run
                   // started a helper or a schedule aimed at itself: that is a promised follow-up it waits for.
-                  if (!live && !standing.startedWork && finishedBefore([...turnLog].reverse().concat(earlierHistory()))) {
+                  if (
+                    !live &&
+                    !standing.startedWork &&
+                    input.resultFields?.includes("finished") === true &&
+                    finishedBefore([...turnLog].reverse().concat(earlierHistory()))
+                  ) {
                     finishedAgain = true;
                     return undefined;
                   }

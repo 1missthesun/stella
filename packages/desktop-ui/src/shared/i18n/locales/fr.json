@@ -2916,10 +2916,6 @@
       "failedDescription": "Un problème est survenu lors de la capture d’écran. Réessayez.",
       "failedTitle": "Impossible de capturer cela"
     },
-    "chatSidebar": {
-      "add": "Ajouter",
-      "dictationError": "Dictée : {error}"
-    },
     "connectors": {
       "desktopRequired": "Les connecteurs sont disponibles dans l'app Stella pour ordinateur.",
       "empty": "Aucun connecteur disponible pour l'instant.",
@@ -3179,18 +3175,9 @@
         "publicLink": "Lien public de la vue"
       }
     },
-    "displayPanel": {
-      "closePanel": "Fermer le panneau",
-      "openPanel": "Ouvrir le panneau"
-    },
     "models": {
       "title": "Modèles",
       "showInComposer": "Afficher dans la zone de message"
-    },
-    "rightSidebar": {
-      "resize": "Redimensionner le panneau d’affichage",
-      "resizeHint": "Faites glisser pour redimensionner · double-cliquez pour réinitialiser",
-      "workspace": "Espace de travail"
     },
     "sidebar": {
       "account": {

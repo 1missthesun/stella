@@ -19,9 +19,8 @@ import { provideRemoteConversations } from "@stella/contracts/remote-conversatio
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-execution-store";
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
-import { fileViewer, useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
+import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
-import { CHAT_DISPLAY_TAB_ID, ensureChatDisplayTab, openChatDisplayTab } from "@/shell/display/default-tabs";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
 import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivityNotificationsBridge";
@@ -35,7 +34,6 @@ import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNot
 import { useDisplayPayloadRouting } from "@/shell/root-chrome/use-display-payload-routing";
 import { useLastLocationRestore } from "../../replace/shell/root-chrome/use-last-location-restore";
 import { usePersistLastLocation } from "../../replace/shell/root-chrome/use-persist-last-location";
-import { shellBreakpointStore } from "@/shell/shell-breakpoints";
 import { platformCapabilities } from "@/platform/capabilities";
 import type { ChatColumnProps } from "@/features/chat/chat-column-types";
 import { dismissLaunchSplash } from "../../shell/launch-splash";
@@ -454,7 +452,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
   const activeDialog = useRouterState({ select: (s) => (s.location.search as { dialog?: "auth" | "connect" }).dialog });
   const chat = useChatRuntime();
 
-  const rightSidebarRef = useRef<WorkspaceStageHandle>(null) as RefObject<WorkspaceStageHandle | null>;
+  const workspaceStageRef = useRef<WorkspaceStageHandle>(null) as RefObject<WorkspaceStageHandle | null>;
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isOnChatRoute = pathname === "/chat";
@@ -537,50 +535,30 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
         ? (detail.chatContext ?? null)
         : selectedTextContext;
 
-      if (isOnChatRoute) {
-        if (hasPrefillText) {
-          chat.composer.setMessage(text);
-        }
-        if (hasChatContext || selectedTextContext) {
-          chat.composer.setChatContext(nextChatContext);
-        }
-        if (hasSelectedText) {
-          chat.composer.setSelectedText(detail.selectedText ?? null);
-        }
-        chat.composer.requestFocus?.();
-        return;
+      if (hasPrefillText) {
+        chat.composer.setMessage(text);
       }
-
-      openChatDisplayTab({
-        id: Date.now(),
-        chatContext: nextChatContext,
-        ...(hasPrefillText ? { prefillText: text } : {}),
-      });
+      if (hasChatContext || selectedTextContext) {
+        chat.composer.setChatContext(nextChatContext);
+      }
+      if (hasSelectedText) {
+        chat.composer.setSelectedText(detail.selectedText ?? null);
+      }
+      if (!isOnChatRoute) void navigate({ to: "/chat" });
+      chat.composer.requestFocus?.();
     };
 
     window.addEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     return () => {
       window.removeEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     };
-  }, [chat.composer, isOnChatRoute]);
-
-  useEffect(() => {
-    ensureChatDisplayTab();
-  }, []);
+  }, [chat.composer, isOnChatRoute, navigate]);
 
   useDisplayPayloadRouting({
-    rightSidebarRef,
+    workspaceStageRef,
   });
 
   useDictationToggleBridge();
-
-  useEffect(() => {
-    if (isOnChatRoute && fileViewer.getSnapshot().fileId === CHAT_DISPLAY_TAB_ID) {
-      fileViewer.close();
-    }
-  }, [isOnChatRoute]);
-
-  const onShellLayout = useCallback((r: { w: number }) => shellBreakpointStore.setWidth(r.w), []);
 
   return (
     <>
@@ -592,7 +570,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
       <ScheduleZoneReporter />
       {platformCapabilities.phoneAccess ? <MobileActivityNotificationsBridge /> : null}
 
-      <col id="content-area" grow={1} minW={0} h="full" onLayout={onShellLayout}>
+      <col id="content-area" grow={1} minW={0} h="full">
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
         <col id="persistent-chat-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!isOnChatRoute}>
           <ChatCover isOnChatRoute={isOnChatRoute}>
@@ -611,7 +589,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
 
       <ShellTopBarFull onSignIn={showAuthDialog} />
 
-      <WorkspaceStage ref={rightSidebarRef} />
+      <WorkspaceStage ref={workspaceStageRef} />
 
       <FullShellDialogs activeDialog={activeDialog ?? null} onDialogOpenChange={handleDialogOpenChange} />
       <SettingsDialogHost />

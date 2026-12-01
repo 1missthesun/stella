@@ -460,8 +460,6 @@ export function BrowserSection() {
       return;
     }
 
-    const panel = surface.closest<HTMLElement>(".right-sidebar");
-    let frame = 0;
     let lastKey = "";
 
     const syncLayout = () => {
@@ -487,40 +485,14 @@ export function BrowserSection() {
       }
     };
 
-    const panelIsMoving = () =>
-      panel
-        ?.getAnimations({ subtree: true })
-        .some(
-          (animation) =>
-            animation instanceof CSSTransition &&
-            animation.playState === "running",
-        ) ?? false;
-
-    const followMotion = () => {
-      frame = 0;
-      syncLayout();
-      if (panelIsMoving()) frame = requestAnimationFrame(followMotion);
-    };
-    const startFollowingMotion = () => {
-      if (!frame) frame = requestAnimationFrame(followMotion);
-    };
-
     const observer = new ResizeObserver(syncLayout);
     observer.observe(surface);
     observer.observe(page);
     window.addEventListener("resize", syncLayout);
-    panel?.addEventListener("transitionrun", startFollowingMotion);
-    panel?.addEventListener("transitionend", syncLayout);
-    panel?.addEventListener("transitioncancel", syncLayout);
     syncLayout();
-    startFollowingMotion();
     return () => {
-      if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", syncLayout);
-      panel?.removeEventListener("transitionrun", startFollowingMotion);
-      panel?.removeEventListener("transitionend", syncLayout);
-      panel?.removeEventListener("transitioncancel", syncLayout);
       if (shownRef.current) void api.hide();
       shownRef.current = false;
     };

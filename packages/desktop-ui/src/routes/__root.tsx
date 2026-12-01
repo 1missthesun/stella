@@ -67,12 +67,6 @@ const SubscriptionUpgradeDialog = lazy(() =>
   })),
 );
 import { ShellTopBarFull } from "@/shell/ShellTopBarFull";
-import { fileViewer } from "@/features/workspace-display/file-viewer-store";
-import {
-  CHAT_DISPLAY_TAB_ID,
-  ensureChatDisplayTab,
-  openChatDisplayTab,
-} from "@/shell/display/default-tabs";
 import { FullShellDialogs } from "@/shell/full-shell-dialogs";
 import { SettingsDialogHost } from "@/shell/SettingsDialogHost";
 import { WhatsNewDialogHost } from "@/features/whats-new/WhatsNewDialog";
@@ -99,9 +93,6 @@ import { SavedValuesNotifications } from "@/features/saved-values/SavedValuesNot
 import { useDisplayPayloadRouting } from "@/shell/root-chrome/use-display-payload-routing";
 import { useLastLocationRestore } from "@/shell/root-chrome/use-last-location-restore";
 import { usePersistLastLocation } from "@/shell/root-chrome/use-persist-last-location";
-import {
-  shellBreakpointStore,
-} from "@/shell/shell-breakpoints";
 import "@/shell/error-boundary.css";
 import { platformCapabilities } from "@/platform/capabilities";
 import { dismissLaunchSplash } from "@/shell/launch-splash";
@@ -484,7 +475,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
   const { dialog: activeDialog } = Route.useSearch();
   const chat = useChatRuntime();
 
-  const rightSidebarRef = useRef<WorkspaceStageHandle>(null);
+  const workspaceStageRef = useRef<WorkspaceStageHandle>(null);
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isOnChatRoute = pathname === "/chat";
@@ -570,48 +561,30 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
         ? (detail.chatContext ?? null)
         : selectedTextContext;
 
-      if (isOnChatRoute) {
-        if (hasPrefillText) {
-          chat.composer.setMessage(text);
-        }
-        if (hasChatContext || selectedTextContext) {
-          chat.composer.setChatContext(nextChatContext);
-        }
-        if (hasSelectedText) {
-          chat.composer.setSelectedText(detail.selectedText ?? null);
-        }
-        chat.composer.requestFocus?.();
-        return;
+      if (hasPrefillText) {
+        chat.composer.setMessage(text);
       }
-
-      openChatDisplayTab({
-        id: Date.now(),
-        chatContext: nextChatContext,
-        ...(hasPrefillText ? { prefillText: text } : {}),
-      });
+      if (hasChatContext || selectedTextContext) {
+        chat.composer.setChatContext(nextChatContext);
+      }
+      if (hasSelectedText) {
+        chat.composer.setSelectedText(detail.selectedText ?? null);
+      }
+      if (!isOnChatRoute) void navigate({ to: "/chat" });
+      chat.composer.requestFocus?.();
     };
 
     window.addEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     return () => {
       window.removeEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     };
-  }, [chat.composer, isOnChatRoute]);
-
-  useEffect(() => {
-    ensureChatDisplayTab();
-  }, []);
+  }, [chat.composer, isOnChatRoute, navigate]);
 
   useDisplayPayloadRouting({
-    rightSidebarRef,
+    workspaceStageRef,
   });
 
   useDictationToggleBridge();
-
-  useEffect(() => {
-    if (isOnChatRoute && fileViewer.getSnapshot().fileId === CHAT_DISPLAY_TAB_ID) {
-      fileViewer.close();
-    }
-  }, [isOnChatRoute]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -641,49 +614,6 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
     };
   }, []);
 
-  const applyShellBreakpoints = useCallback((width: number) => {
-    shellBreakpointStore.setWidth(width);
-  }, []);
-
-  const shellWidthRef = useRef(0);
-
-  useEffect(() => {
-    const shell = document.querySelector<HTMLElement>(".full-body");
-    if (!shell) return;
-
-    let frame = 0;
-    const syncWidth = (width: number) => {
-      shellWidthRef.current = width;
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        applyShellBreakpoints(shellWidthRef.current);
-      });
-    };
-
-    syncWidth(shell.getBoundingClientRect().width);
-
-    if (typeof ResizeObserver === "undefined") {
-      const onResize = () => syncWidth(shell.getBoundingClientRect().width);
-      window.addEventListener("resize", onResize);
-      return () => {
-        cancelAnimationFrame(frame);
-        window.removeEventListener("resize", onResize);
-      };
-    }
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      syncWidth(entry.contentRect.width);
-    });
-    observer.observe(shell);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [applyShellBreakpoints]);
 
 
 
@@ -725,7 +655,7 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
       {/* Tabs on the stage and the floating file viewer, both over the chat.
           The Models and run-location controls live in the top bar. */}
       <Suspense fallback={null}>
-        <WorkspaceStage ref={rightSidebarRef} />
+        <WorkspaceStage ref={workspaceStageRef} />
       </Suspense>
 
       <FullShellDialogs

@@ -2894,10 +2894,6 @@
       "failedDescription": "스크린샷을 찍는 중 문제가 발생했습니다. 다시 시도하세요.",
       "failedTitle": "캡처하지 못했습니다"
     },
-    "chatSidebar": {
-      "add": "추가",
-      "dictationError": "받아쓰기: {error}"
-    },
     "connectors": {
       "desktopRequired": "커넥터는 Stella 데스크톱 앱에서 사용할 수 있습니다.",
       "empty": "아직 사용할 수 있는 커넥터가 없습니다.",
@@ -3145,18 +3141,9 @@
         "publicLink": "뷰 공개 링크"
       }
     },
-    "displayPanel": {
-      "closePanel": "패널 닫기",
-      "openPanel": "패널 열기"
-    },
     "models": {
       "title": "모델",
       "showInComposer": "메시지 입력창에 표시"
-    },
-    "rightSidebar": {
-      "resize": "표시 패널 크기 조절",
-      "resizeHint": "드래그해 크기 조절 · 더블클릭해 초기화",
-      "workspace": "작업 공간"
     },
     "sidebar": {
       "account": {

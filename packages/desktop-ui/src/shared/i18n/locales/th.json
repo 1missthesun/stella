@@ -2894,10 +2894,6 @@
       "failedDescription": "เกิดปัญหาขณะถ่ายภาพหน้าจอ ลองอีกครั้ง",
       "failedTitle": "จับภาพไม่สำเร็จ"
     },
-    "chatSidebar": {
-      "add": "เพิ่ม",
-      "dictationError": "การบอกตามคำพูด: {error}"
-    },
     "connectors": {
       "desktopRequired": "ตัวเชื่อมต่อใช้ได้ในแอป Stella บนเดสก์ท็อป",
       "empty": "ยังไม่มีตัวเชื่อมต่อที่ใช้ได้",
@@ -3145,18 +3141,9 @@
         "publicLink": "ลิงก์สาธารณะของมุมมอง"
       }
     },
-    "displayPanel": {
-      "closePanel": "ปิดแผง",
-      "openPanel": "เปิดแผง"
-    },
     "models": {
       "title": "โมเดล",
       "showInComposer": "แสดงในช่องข้อความ"
-    },
-    "rightSidebar": {
-      "resize": "ปรับขนาดแผงแสดงผล",
-      "resizeHint": "ลากเพื่อปรับขนาด · ดับเบิลคลิกเพื่อรีเซ็ต",
-      "workspace": "พื้นที่ทำงาน"
     },
     "sidebar": {
       "account": {

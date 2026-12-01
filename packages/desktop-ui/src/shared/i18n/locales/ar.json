@@ -2949,10 +2949,6 @@
       "failedDescription": "حدث خطأ ما أثناء التقاط الشاشة. حاول مرة أخرى.",
       "failedTitle": "تعذّر التقاط ذلك"
     },
-    "chatSidebar": {
-      "add": "إضافة",
-      "dictationError": "الإملاء: {error}"
-    },
     "connectors": {
       "desktopRequired": "الموصلات متاحة في تطبيق Stella لسطح المكتب.",
       "empty": "لا توجد موصلات متاحة بعد.",
@@ -3227,18 +3223,9 @@
         "publicLink": "رابط عام للعرض"
       }
     },
-    "displayPanel": {
-      "closePanel": "أغلق اللوحة",
-      "openPanel": "افتح اللوحة"
-    },
     "models": {
       "title": "النماذج",
       "showInComposer": "إظهار في مربع الرسالة"
-    },
-    "rightSidebar": {
-      "resize": "غيّر حجم لوحة العرض",
-      "resizeHint": "اسحب لتغيير الحجم · انقر مرتين لإعادة التعيين",
-      "workspace": "مساحة العمل"
     },
     "sidebar": {
       "account": {

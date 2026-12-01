@@ -291,7 +291,7 @@ html[data-viewer-gesture="true"] {
 
 .file-viewer:is([data-mode="stage"], [data-mode="window"])
   .file-viewer__item
-  > :is(.right-sidebar__rich--markdown, .right-sidebar__rich--diff) {
+  > :is(.display-rich--markdown, .display-rich--diff) {
   width: 100%;
   max-width: 1040px;
   margin-inline: auto;

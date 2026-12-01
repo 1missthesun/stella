@@ -8,19 +8,19 @@ import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStag
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 
 type UseDisplayPayloadRoutingOptions = {
-  rightSidebarRef: RefObject<WorkspaceStageHandle | null>;
+  workspaceStageRef: RefObject<WorkspaceStageHandle | null>;
 };
 
 export function useDisplayPayloadRouting({
-  rightSidebarRef,
+  workspaceStageRef,
 }: UseDisplayPayloadRoutingOptions): void {
   const routeDisplayPayload = useCallback(
     (payload: DisplayTabPayload) => {
-      const ds = rightSidebarRef.current;
+      const ds = workspaceStageRef.current;
       if (!ds) return;
       ds.update(payload);
     },
-    [rightSidebarRef],
+    [workspaceStageRef],
   );
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export function useDisplayPayloadRouting({
       ?.then((result: { items?: unknown[] } | null) => {
         if (cancelled || !result || !Array.isArray(result.items)) return;
         if (result.items.length === 0) return;
-        rightSidebarRef.current?.update(
+        workspaceStageRef.current?.update(
           {
             kind: "trash",
             title: "Trash",
@@ -58,13 +58,13 @@ export function useDisplayPayloadRouting({
     return () => {
       cancelled = true;
     };
-  }, [rightSidebarRef]);
+  }, [workspaceStageRef]);
 
   const routeMaterializedPayload = useCallback(
     (payload: DisplayTabPayload) => {
-      rightSidebarRef.current?.update(payload, { tab: false });
+      workspaceStageRef.current?.update(payload, { tab: false });
     },
-    [rightSidebarRef],
+    [workspaceStageRef],
   );
 
   useMediaMaterializer({ onMaterialized: routeMaterializedPayload });

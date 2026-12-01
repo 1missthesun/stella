@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 
 export type DisplayTabKind =
-  | "home"
-  | "chat"
   | "canvas"
   | "app"
   | "url"

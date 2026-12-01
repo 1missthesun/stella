@@ -2916,10 +2916,6 @@
       "failedDescription": "Algo salió mal al hacer la captura. Inténtalo de nuevo.",
       "failedTitle": "No se pudo capturar"
     },
-    "chatSidebar": {
-      "add": "Añadir",
-      "dictationError": "Dictado: {error}"
-    },
     "connectors": {
       "desktopRequired": "Los conectores están disponibles en la app de escritorio de Stella.",
       "empty": "Aún no hay conectores disponibles.",
@@ -3179,18 +3175,9 @@
         "publicLink": "Enlace público de la vista"
       }
     },
-    "displayPanel": {
-      "closePanel": "Cerrar el panel",
-      "openPanel": "Abrir el panel"
-    },
     "models": {
       "title": "Modelos",
       "showInComposer": "Mostrar en el cuadro de mensaje"
-    },
-    "rightSidebar": {
-      "resize": "Redimensionar el panel de visualización",
-      "resizeHint": "Arrastra para redimensionar · doble clic para restablecer",
-      "workspace": "Espacio de trabajo"
     },
     "sidebar": {
       "account": {

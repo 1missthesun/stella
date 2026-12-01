@@ -2927,10 +2927,6 @@
       "failedDescription": "Coś poszło nie tak przy robieniu zrzutu ekranu. Spróbuj ponownie.",
       "failedTitle": "Nie udało się zrobić zrzutu"
     },
-    "chatSidebar": {
-      "add": "Dodaj",
-      "dictationError": "Dyktowanie: {error}"
-    },
     "connectors": {
       "desktopRequired": "Łączniki są dostępne w aplikacji Stella na komputer.",
       "empty": "Brak dostępnych łączników.",
@@ -3195,18 +3191,9 @@
         "publicLink": "Publiczny link do widoku"
       }
     },
-    "displayPanel": {
-      "closePanel": "Zamknij panel",
-      "openPanel": "Otwórz panel"
-    },
     "models": {
       "title": "Modele",
       "showInComposer": "Pokaż w polu wiadomości"
-    },
-    "rightSidebar": {
-      "resize": "Zmień rozmiar panelu wyświetlania",
-      "resizeHint": "Przeciągnij, aby zmienić rozmiar · dwuklik resetuje",
-      "workspace": "Przestrzeń robocza"
     },
     "sidebar": {
       "account": {

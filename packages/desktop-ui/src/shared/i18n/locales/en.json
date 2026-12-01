@@ -2905,10 +2905,6 @@
       "failedDescription": "Something went wrong taking the screenshot. Try again.",
       "failedTitle": "Couldn’t capture that"
     },
-    "chatSidebar": {
-      "add": "Add",
-      "dictationError": "Dictation: {error}"
-    },
     "connectors": {
       "desktopRequired": "Connectors are available in the Stella desktop app.",
       "empty": "No connectors available yet.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Public view link"
       }
     },
-    "displayPanel": {
-      "closePanel": "Close panel",
-      "openPanel": "Open panel"
-    },
     "models": {
       "title": "Models",
       "showInComposer": "Show in composer"
-    },
-    "rightSidebar": {
-      "resize": "Resize display panel",
-      "resizeHint": "Drag to resize · double-click to reset",
-      "workspace": "Workspace"
     },
     "sidebar": {
       "account": {

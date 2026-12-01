@@ -31,7 +31,6 @@ import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
 import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
-import { useViewport } from "../kit/viewport";
 import { useComputerModelKnown } from "../settings/model-preferences";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
@@ -86,11 +85,7 @@ type ComposerProps = {
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
   suggestionsActive?: boolean;
-  /** `.chat-sidebar-composer` / `.chat-sidebar-form` (chat-sidebar.css); `sidebar-wide` is `.chat-panel-tab--wide`. */
-  variant?: ComposerVariant;
 };
-
-export type ComposerVariant = "full" | "sidebar" | "sidebar-wide";
 
 /** `.composer-shell`'s look: panel surface, primary-tinted border while focused, a glow ring on file drag. */
 export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
@@ -146,20 +141,16 @@ function ComposerImpl({
   onStop,
   isDragOver = false,
   replyPeek,
-  suggestionsActive: suggestionsRequested = true,
-  variant = "full",
+  suggestionsActive = true,
 }: ComposerProps) {
-  const sidebar = variant !== "full";
-  const suggestionsActive = suggestionsRequested && !sidebar;
   const t = useT();
   const tokens = useTokens();
   const { state: uiState } = useUiState();
-  const voiceVisible = useRealtimeVoiceVisible() && !sidebar;
+  const voiceVisible = useRealtimeVoiceVisible();
   const inputId = `composer-input:${useId()}`;
   const modelMentionMenuRef = useRef<ComposerModelMentionMenuHandle | null>(null);
   const [modelMentionTrigger, setModelMentionTrigger] = useState<ComposerModelMentionTrigger | null>(null);
   const [narrow, setNarrow] = useState(false);
-  const narrowWindow = useViewport((w) => w <= COMPOSER_NARROW_W);
   const caretRef = useRef<number | null>(null);
   const valueRef = useRef(message);
   valueRef.current = message;
@@ -186,7 +177,7 @@ function ComposerImpl({
     onSend();
   };
 
-  const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: !sidebar });
+  const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: true });
   const placeholder = t(composerState.placeholderKey);
   const dictationInFlight = dictation.isRecording || dictation.isTranscribing;
   const canSubmitWithDictation = canSubmit || dictationInFlight;
@@ -194,9 +185,9 @@ function ComposerImpl({
   const hasText = message.trim().length > 0;
   const dictationBelow = dictation.isRecordingVisible;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
-  const modelPinned = useComposerModelPinned() && !sidebar;
+  const modelPinned = useComposerModelPinned();
   // Another computer's chat shows the model that computer runs, once it has said which.
-  const computerChat = useComputerModelKnown(conversationId) && !sidebar;
+  const computerChat = useComputerModelKnown(conversationId);
   const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
 
   useEffect(() => {
@@ -255,14 +246,11 @@ function ComposerImpl({
 
   const look = composerShellLook(tokens);
   const mentionMarks = useMentionMarks(message, tokens);
-  const capped = !(variant === "sidebar" || (variant === "full" && narrow));
+  const capped = !narrow;
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
-  const column = sidebar
-    ? { gap: 6, pt: 4, pb: 8, px: capped ? COMPOSER_CAPPED_PAD_X : narrowWindow ? 6 : 12 }
-    : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
+  const column = { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
-  const insetGlassAdd = !sidebar;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} insetGlass={insetGlassAdd} />;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} insetGlass />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
@@ -272,9 +260,9 @@ function ComposerImpl({
         value={message}
         placeholder={placeholder}
         disabled={!conversationId && !platformCapabilities.website}
-        minH={isExpanded ? 36 : sidebar ? 26 : 28}
-        pt={isExpanded ? 10 : sidebar ? 2 : 3.5}
-        pb={isExpanded ? 2 : sidebar ? 2 : 3.5}
+        minH={isExpanded ? 36 : 28}
+        pt={isExpanded ? 10 : 3.5}
+        pb={isExpanded ? 2 : 3.5}
         px={isExpanded ? 16 : PILL_INPUT_PAD_X}
         maxH={INPUT_MAX_H}
         marks={mentionMarks}
@@ -329,13 +317,13 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <col
-        id={sidebar ? undefined : COMPOSER_GLASS_ID}
+        id={COMPOSER_GLASS_ID}
         w="full"
         maxW={shellMaxW}
         minH={MIN_COMPOSER_SHELL_HEIGHT}
         pad={1}
         radius={radius}
-        fx={sidebar ? chromeGlass(tokens).composer.fx : composerGroupGlass(tokens)}
+        fx={composerGroupGlass(tokens)}
         fill={chromeGlass(tokens).composer.fill}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}
@@ -354,9 +342,9 @@ function ComposerImpl({
             align="center"
             gap={8}
             minH={isExpanded ? undefined : 44}
-            py={isExpanded ? 0 : insetGlassAdd ? 5 : 6}
-            pl={isExpanded ? 0 : insetGlassAdd ? 5 : sidebar ? 6 : 8}
-            pr={isExpanded ? 0 : sidebar ? 6 : 8}
+            py={isExpanded ? 0 : 5}
+            pl={isExpanded ? 0 : 5}
+            pr={isExpanded ? 0 : 8}
           >
             {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
             {field}

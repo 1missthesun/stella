@@ -166,7 +166,7 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
     const seenPaths = new Set<string>();
 
     for (const tab of displayItems) {
-      if (tab.kind === "chat" || tab.kind === "home" || tab.kind === "trash" || tab.kind === "app") continue;
+      if (tab.kind === "trash" || tab.kind === "app") continue;
       if (tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath)) continue;
       const isOpen = viewer.fileId === tab.id;
       const isMin = minimizedIds.has(tab.id);

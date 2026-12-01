@@ -15,7 +15,6 @@ import { addAgentDisplayPayload, openDisplayPayloadTab } from "@/features/worksp
 import { isDocumentTab, sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type SidebarTab } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
-import { CHAT_DISPLAY_TAB_ID } from "@/features/workspace-display/default-tabs";
 import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useT } from "@/shared/i18n";
@@ -229,7 +228,7 @@ function TabStage({ visible, activeTab }: { visible: boolean; activeTab: Sidebar
   const hidden = useDelayedHidden(visible, 120);
   const { tabs } = useDisplayTabList();
   const [opened, setOpened] = useState(visible);
-  if ((visible || tabs.some((tab) => tab.id !== CHAT_DISPLAY_TAB_ID)) && !opened) setOpened(true);
+  if ((visible || tabs.length > 0) && !opened) setOpened(true);
 
   const [mode, setMode] = useState<FileViewerMode>("float");
   const [savedRect, setSavedRect] = useState<FileViewerRect | null>(null);
@@ -849,7 +848,7 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
   const gesture = useRef<{ start: FileViewerRect; stage: boolean } | null>(null);
   const carry = useRef<ReturnType<typeof startViewerDrag> | null>(null);
   const hidden = !item || (!stage && hiddenForExclusiveTab) || !docked;
-  const detachable = item?.kind !== "chat" && canDetachViewer();
+  const detachable = canDetachViewer();
   const shown = live ?? floatRect;
   const width = stage ? geo.viewportWidth - STAGE_INSET * 2 : shown.width;
 
@@ -1009,8 +1008,6 @@ const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "li
   if (isStellaView(tab)) return "skip";
   switch (tab.kind) {
     case "app":
-    case "chat":
-    case "home":
     case "trash":
       return "skip";
     case "canvas":
@@ -1156,7 +1153,6 @@ function useViewerChatAttachment(item: DisplayTab): { added: boolean; toggle: ()
     );
     chat.composer.requestFocus?.();
   }, [added, chat.composer, detail, item, setChatContext]);
-  if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }
 

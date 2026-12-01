@@ -2905,10 +2905,6 @@
       "failedDescription": "Er ging iets mis bij het maken van de schermafbeelding. Probeer het opnieuw.",
       "failedTitle": "Kon dat niet vastleggen"
     },
-    "chatSidebar": {
-      "add": "Toevoegen",
-      "dictationError": "Dictee: {error}"
-    },
     "connectors": {
       "desktopRequired": "Connectors zijn beschikbaar in de Stella-desktopapp.",
       "empty": "Nog geen connectors beschikbaar.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Openbare weergavelink"
       }
     },
-    "displayPanel": {
-      "closePanel": "Paneel sluiten",
-      "openPanel": "Paneel openen"
-    },
     "models": {
       "title": "Modellen",
       "showInComposer": "Tonen in het berichtvak"
-    },
-    "rightSidebar": {
-      "resize": "Weergavepaneel vergroten of verkleinen",
-      "resizeHint": "Sleep om te vergroten · dubbelklik om te resetten",
-      "workspace": "Werkruimte"
     },
     "sidebar": {
       "account": {

@@ -1,5 +1,3 @@
-export const CHAT_DISPLAY_TAB_ID = "chat";
-export const HOME_DISPLAY_TAB_ID = "home";
 export const TRASH_DISPLAY_TAB_ID = "trash:deferred-delete";
 
 type WorkspaceDefaultTabsAdapter = {

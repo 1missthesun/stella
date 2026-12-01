@@ -1,6 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { AppWindowMac, Folder, Globe, Image as ImageGlyph, MessageSquare, Trash2 } from "@/ui/icons";
-import { CustomHouse } from "@/ui/nav-icons";
+import { AppWindowMac, Folder, Globe, Image as ImageGlyph, Trash2 } from "@/ui/icons";
 import type { DisplayTabKind } from "./types";
 
 const TYPE_COLORS = {
@@ -331,14 +330,6 @@ const CanvasIcon = ({ size = 18, style }: IconProps) => (
   </svg>
 );
 
-const ChatIcon = ({ size = 18, style }: IconProps) => (
-  <MessageSquare size={size} strokeWidth={1.5} style={style} />
-);
-
-const HomeIcon = ({ size = 18, style }: IconProps) => (
-  <CustomHouse size={size} strokeWidth={1.6} style={style} />
-);
-
 const TrashIcon = ({ size = 18, style }: IconProps) => (
   <Trash2 size={size} strokeWidth={1.5} style={style} />
 );
@@ -365,10 +356,6 @@ export const DisplayTabIcon = ({
   style?: CSSProperties;
 }) => {
   switch (kind) {
-    case "home":
-      return <HomeIcon size={size} style={style} />;
-    case "chat":
-      return <ChatIcon size={size} style={style} />;
     case "canvas":
       return <CanvasIcon size={size} style={style} />;
     case "app":

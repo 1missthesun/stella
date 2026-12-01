@@ -64,7 +64,7 @@ export const UrlTabContent = ({
   const t = useT();
   const [reloadKey, setReloadKey] = useState(0);
   return (
-    <div className="right-sidebar__rich right-sidebar__rich--url">
+    <div className="display-rich display-rich--url">
       <header className="display-file-preview__header">
         <div className="display-file-preview__title-group">
           <span className="display-file-preview__eyebrow">
@@ -110,7 +110,7 @@ export const OfficeTabContent = ({
 }: {
   previewRef: OfficePreviewRef;
 }) => (
-  <div className="right-sidebar__rich">
+  <div className="display-rich">
     <Suspense fallback={null}>
       <OfficeArtifactPanel previewRef={previewRef} />
     </Suspense>
@@ -175,7 +175,7 @@ export const OfficeFileTabContent = ({
   }
 
   return (
-    <div className="right-sidebar__rich">
+    <div className="display-rich">
       <section className="display-artifact-panel">
         <div className="display-artifact-panel__body">
           {error ? (
@@ -268,7 +268,7 @@ const DelimitedTableView = ({
   });
 
   return (
-    <div className="right-sidebar__rich right-sidebar__rich--table">
+    <div className="display-rich display-rich--table">
       <section className="display-file-preview display-file-preview--table">
         <header className="display-file-preview__header">
           <div className="display-file-preview__title-group">
@@ -389,7 +389,7 @@ export const PdfTabContent = ({
     [reportDetail],
   );
   return (
-    <div className="right-sidebar__rich right-sidebar__rich--pdf">
+    <div className="display-rich display-rich--pdf">
       <Suspense fallback={null}>
         <PdfViewerCard
           filePath={filePath}
@@ -447,7 +447,7 @@ const MarkdownView = ({
   });
 
   return (
-    <div className="right-sidebar__rich right-sidebar__rich--markdown">
+    <div className="display-rich display-rich--markdown">
       <section className="display-file-preview display-file-preview--markdown">
         <header className="display-file-preview__header">
           <div className="display-file-preview__title-group">
@@ -782,7 +782,7 @@ export const SourceDiffTabContent = () => {
     : t("shell.display.diff.codeChanges");
 
   return (
-    <div className="right-sidebar__rich right-sidebar__rich--diff">
+    <div className="display-rich display-rich--diff">
       <section className="display-file-preview display-file-preview--diff">
         <header className="display-file-preview__header">
           <div className="display-file-preview__title-group">

@@ -2894,10 +2894,6 @@
       "failedDescription": "截图时出了点问题。请重试。",
       "failedTitle": "无法截取"
     },
-    "chatSidebar": {
-      "add": "添加",
-      "dictationError": "听写：{error}"
-    },
     "connectors": {
       "desktopRequired": "连接器可在 Stella 桌面应用中使用。",
       "empty": "暂无可用的连接器。",
@@ -3145,18 +3141,9 @@
         "publicLink": "视图公开链接"
       }
     },
-    "displayPanel": {
-      "closePanel": "关闭面板",
-      "openPanel": "打开面板"
-    },
     "models": {
       "title": "模型",
       "showInComposer": "在消息输入框中显示"
-    },
-    "rightSidebar": {
-      "resize": "调整显示面板大小",
-      "resizeHint": "拖动以调整大小 · 双击以重置",
-      "workspace": "工作区"
     },
     "sidebar": {
       "account": {

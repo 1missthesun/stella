@@ -2894,10 +2894,6 @@
       "failedDescription": "Đã xảy ra sự cố khi chụp màn hình. Hãy thử lại.",
       "failedTitle": "Không chụp được"
     },
-    "chatSidebar": {
-      "add": "Thêm",
-      "dictationError": "Đọc chính tả: {error}"
-    },
     "connectors": {
       "desktopRequired": "Trình kết nối có sẵn trong ứng dụng Stella trên máy tính.",
       "empty": "Chưa có trình kết nối nào.",
@@ -3145,18 +3141,9 @@
         "publicLink": "Liên kết công khai của chế độ xem"
       }
     },
-    "displayPanel": {
-      "closePanel": "Đóng bảng",
-      "openPanel": "Mở bảng"
-    },
     "models": {
       "title": "Mô hình",
       "showInComposer": "Hiện trong ô nhập tin nhắn"
-    },
-    "rightSidebar": {
-      "resize": "Đổi kích thước bảng hiển thị",
-      "resizeHint": "Kéo để đổi kích thước · nhấp đúp để đặt lại",
-      "workspace": "Không gian làm việc"
     },
     "sidebar": {
       "account": {

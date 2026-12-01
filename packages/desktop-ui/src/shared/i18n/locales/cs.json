@@ -2927,10 +2927,6 @@
       "failedDescription": "Při pořizování snímku obrazovky se něco pokazilo. Zkuste to znovu.",
       "failedTitle": "Snímek se nepodařilo pořídit"
     },
-    "chatSidebar": {
-      "add": "Přidat",
-      "dictationError": "Diktování: {error}"
-    },
     "connectors": {
       "desktopRequired": "Konektory jsou dostupné v desktopové aplikaci Stella.",
       "empty": "Zatím nejsou k dispozici žádné konektory.",
@@ -3195,18 +3191,9 @@
         "publicLink": "Veřejný odkaz na zobrazení"
       }
     },
-    "displayPanel": {
-      "closePanel": "Zavřít panel",
-      "openPanel": "Otevřít panel"
-    },
     "models": {
       "title": "Modely",
       "showInComposer": "Zobrazit v poli zprávy"
-    },
-    "rightSidebar": {
-      "resize": "Změnit velikost zobrazovacího panelu",
-      "resizeHint": "Tažením změníte velikost · dvojklik obnoví",
-      "workspace": "Pracovní plocha"
     },
     "sidebar": {
       "account": {

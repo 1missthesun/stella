@@ -2905,10 +2905,6 @@
       "failedDescription": "Hiba történt a képernyőkép készítésekor. Próbáld újra.",
       "failedTitle": "Nem sikerült rögzíteni"
     },
-    "chatSidebar": {
-      "add": "Hozzáadás",
-      "dictationError": "Diktálás: {error}"
-    },
     "connectors": {
       "desktopRequired": "Az összekötők a Stella asztali alkalmazásában érhetők el.",
       "empty": "Még nincs elérhető összekötő.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Nézet nyilvános linkje"
       }
     },
-    "displayPanel": {
-      "closePanel": "Panel bezárása",
-      "openPanel": "Panel megnyitása"
-    },
     "models": {
       "title": "Modellek",
       "showInComposer": "Megjelenítés az üzenetmezőben"
-    },
-    "rightSidebar": {
-      "resize": "Megjelenítő panel átméretezése",
-      "resizeHint": "Húzd az átméretezéshez · dupla kattintás a visszaállításhoz",
-      "workspace": "Munkaterület"
     },
     "sidebar": {
       "account": {

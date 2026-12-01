@@ -2905,10 +2905,6 @@
       "failedDescription": "Ekran görüntüsü alınırken bir sorun oluştu. Tekrar deneyin.",
       "failedTitle": "Bu yakalanamadı"
     },
-    "chatSidebar": {
-      "add": "Ekle",
-      "dictationError": "Dikte: {error}"
-    },
     "connectors": {
       "desktopRequired": "Bağlayıcılar Stella masaüstü uygulamasında kullanılabilir.",
       "empty": "Henüz kullanılabilir bağlayıcı yok.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Görünümün herkese açık bağlantısı"
       }
     },
-    "displayPanel": {
-      "closePanel": "Paneli kapat",
-      "openPanel": "Paneli aç"
-    },
     "models": {
       "title": "Modeller",
       "showInComposer": "Mesaj kutusunda göster"
-    },
-    "rightSidebar": {
-      "resize": "Görüntü panelini yeniden boyutlandır",
-      "resizeHint": "Boyutlandırmak için sürükleyin · sıfırlamak için çift tıklayın",
-      "workspace": "Çalışma alanı"
     },
     "sidebar": {
       "account": {

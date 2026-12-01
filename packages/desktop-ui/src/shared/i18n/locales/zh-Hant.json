@@ -2894,10 +2894,6 @@
       "failedDescription": "擷取螢幕截圖時出了問題。請再試一次。",
       "failedTitle": "無法擷取"
     },
-    "chatSidebar": {
-      "add": "新增",
-      "dictationError": "聽寫：{error}"
-    },
     "connectors": {
       "desktopRequired": "連接器可在 Stella 桌面應用程式中使用。",
       "empty": "尚無可用的連接器。",
@@ -3145,18 +3141,9 @@
         "publicLink": "檢視公開連結"
       }
     },
-    "displayPanel": {
-      "closePanel": "關閉面板",
-      "openPanel": "開啟面板"
-    },
     "models": {
       "title": "模型",
       "showInComposer": "在訊息輸入框中顯示"
-    },
-    "rightSidebar": {
-      "resize": "調整顯示面板大小",
-      "resizeHint": "拖曳以調整大小 · 按兩下以重設",
-      "workspace": "工作區"
     },
     "sidebar": {
       "account": {

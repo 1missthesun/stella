@@ -22,28 +22,8 @@ export const isSidebarSection = (value: unknown): value is SidebarSection =>
   typeof value === "string" &&
   (SIDEBAR_SECTIONS as readonly string[]).includes(value);
 
-const LEGACY_SECTION_ALIASES: Readonly<Record<string, SidebarSection>> = {
-  tasks: "home",
-  search: "home",
-  settings: "home",
-  quickchat: "home",
-};
-
-export const resolveSidebarSection = (value: unknown): SidebarSection => {
-  if (isSidebarSection(value)) return value;
-  if (typeof value === "string" && Object.hasOwn(LEGACY_SECTION_ALIASES, value))
-    return LEGACY_SECTION_ALIASES[value];
-  return "home";
-};
-
-const restoreTabKind = (
-  value: unknown,
-): { kind: SidebarSection; keepLocation: boolean } | null => {
-  if (isSidebarSection(value)) return { kind: value, keepLocation: true };
-  if (typeof value === "string" && Object.hasOwn(LEGACY_SECTION_ALIASES, value))
-    return { kind: LEGACY_SECTION_ALIASES[value], keepLocation: false };
-  return null;
-};
+const resolveSidebarSection = (value: unknown): SidebarSection =>
+  isSidebarSection(value) ? value : "home";
 
 const SINGLE_TAB_SECTIONS: ReadonlySet<SidebarSection> = new Set(["updates", "email", "schedule"]);
 
@@ -91,10 +71,6 @@ export type SidebarSectionsSnapshot = {
 type Listener = () => void;
 
 const STORAGE_KEY_TABS = "stella.topbar.tabs";
-const STORAGE_KEY_SIDEBAR_TABS = "stella.sidebar.tabs";
-const STORAGE_KEY_SECTION = "stella.sidebar.activeSection";
-const STORAGE_KEY_LOCATIONS = "stella.sidebar.sectionLocations";
-const STORAGE_KEY_OPEN_TABS = "stella.sidebar.openTabs";
 
 const createTabId = (): string =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -191,64 +167,8 @@ const withActive = (
   return places[places.length - 1]?.id ?? null;
 };
 
-const migrateLegacyTabs = (): PersistedState | null => {
-  if (typeof window === "undefined") return null;
-  const rawOpenTabs = uiState.getItem(STORAGE_KEY_OPEN_TABS);
-  if (!rawOpenTabs) return null;
-  try {
-    const parsedOpen: unknown = JSON.parse(rawOpenTabs);
-    if (!Array.isArray(parsedOpen)) return null;
-    const rawLocations = uiState.getItem(STORAGE_KEY_LOCATIONS);
-    const locations: Record<string, unknown> = rawLocations
-      ? (JSON.parse(rawLocations) as Record<string, unknown>)
-      : {};
-    const activeSection = resolveSidebarSection(
-      uiState.getItem(STORAGE_KEY_SECTION),
-    );
-    const tabs: SidebarTab[] = [];
-    for (const item of parsedOpen) {
-      const restored = restoreTabKind(item);
-      if (!restored) continue;
-      const loc = restored.keepLocation ? locations[item as string] : undefined;
-      tabs.push(
-        makeTab(restored.kind, typeof loc === "string" && loc ? loc : null),
-      );
-    }
-    if (tabs.length === 0) return null;
-    const active =
-      tabs.find((tab) => tab.kind === activeSection) ?? tabs[tabs.length - 1]!;
-    return { tabs, activeTabId: active.id };
-  } catch {
-    return null;
-  }
-};
-
-const keptFromSidebar = (tab: SidebarTab): boolean => {
-  if (tab.kind === "browser") return true;
-  if (tab.kind === "apps") return tab.location !== null;
-  if (tab.kind === "files" && tab.location) {
-    return tab.file?.kind === "canvas" || tab.location.startsWith("canvas:");
-  }
-  return false;
-};
-
-const fromSidebarLayout = (
-  state: PersistedState | null,
-): PersistedState | null => {
-  if (!state) return null;
-  const tabs = state.tabs.filter(keptFromSidebar);
-  return { tabs, activeTabId: withActive(tabs, state.activeTabId) };
-};
-
 const readPersistedState = (): PersistedState => {
   if (typeof window === "undefined") {
-    return { tabs: defaultTabs(), activeTabId: null };
-  }
-  if (uiState.getItem(STORAGE_KEY_TABS) === null) {
-    const migrated =
-      fromSidebarLayout(readSavedTabs(STORAGE_KEY_SIDEBAR_TABS)) ??
-      fromSidebarLayout(migrateLegacyTabs());
-    if (migrated) return migrated;
     return { tabs: defaultTabs(), activeTabId: null };
   }
   return (
@@ -269,23 +189,21 @@ const readSavedTabs = (key: string): PersistedState | null => {
             if (!entry || typeof entry !== "object") continue;
             const candidate = entry as Partial<SidebarTab>;
             if (typeof candidate.id !== "string") continue;
-            const restored = restoreTabKind(candidate.kind);
-            if (!restored) continue;
-            if (restored.kind === "takeover") continue;
-            if (restored.kind === "home") continue;
+            const kind = candidate.kind;
+            if (!isSidebarSection(kind)) continue;
+            if (kind === "takeover") continue;
+            if (kind === "home") continue;
             const location =
-              restored.keepLocation &&
-              typeof candidate.location === "string" &&
-              candidate.location
+              typeof candidate.location === "string" && candidate.location
                 ? candidate.location
                 : null;
             const file =
-              restored.kind === "files" && location !== null
+              kind === "files" && location !== null
                 ? readFileRecord(candidate.file)
                 : undefined;
             tabs.push({
               id: candidate.id,
-              kind: restored.kind,
+              kind,
               location,
               ...(file ? { file } : {}),
               ...(candidate.unread === true ? { unread: true } : {}),

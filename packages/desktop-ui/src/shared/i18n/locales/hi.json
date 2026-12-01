@@ -2905,10 +2905,6 @@
       "failedDescription": "स्क्रीनशॉट लेते समय कुछ गड़बड़ हुई। फिर कोशिश करें।",
       "failedTitle": "वह कैप्चर नहीं हो सका"
     },
-    "chatSidebar": {
-      "add": "जोड़ें",
-      "dictationError": "श्रुतलेखन: {error}"
-    },
     "connectors": {
       "desktopRequired": "कनेक्टर Stella डेस्कटॉप ऐप में उपलब्ध हैं।",
       "empty": "अभी कोई कनेक्टर उपलब्ध नहीं है।",
@@ -3163,18 +3159,9 @@
         "publicLink": "व्यू का सार्वजनिक लिंक"
       }
     },
-    "displayPanel": {
-      "closePanel": "पैनल बंद करें",
-      "openPanel": "पैनल खोलें"
-    },
     "models": {
       "title": "मॉडल",
       "showInComposer": "मैसेज बॉक्स में दिखाएँ"
-    },
-    "rightSidebar": {
-      "resize": "डिस्प्ले पैनल का आकार बदलें",
-      "resizeHint": "आकार बदलने के लिए खींचें · रीसेट के लिए डबल-क्लिक करें",
-      "workspace": "वर्कस्पेस"
     },
     "sidebar": {
       "account": {

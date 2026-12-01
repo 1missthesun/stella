@@ -272,8 +272,7 @@
     display: none;
   }
 
-  .session-messages,
-  .chat-sidebar-conversation {
+  .session-messages {
     transition: none;
   }
 }

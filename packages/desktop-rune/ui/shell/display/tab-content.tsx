@@ -81,7 +81,7 @@ function PreviewHeader({ id, eyebrow, title, tooltip, actions, status }: { id: s
   );
 }
 
-/** `.right-sidebar__rich` without a variant: `clamp(1rem, 2vw, 1.5rem)` around, 12 on top. */
+/** `.display-rich` without a variant: `clamp(1rem, 2vw, 1.5rem)` around, 12 on top. */
 const richPad = (w: number) => Math.round(Math.min(24, Math.max(16, w * 0.02)));
 
 function Rich({ id, pad = 12, children, fill }: { id: string; pad?: number | "rich"; children: ReactNode; fill?: string }) {

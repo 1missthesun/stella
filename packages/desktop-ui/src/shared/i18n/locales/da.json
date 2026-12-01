@@ -2905,10 +2905,6 @@
       "failedDescription": "Noget gik galt, da skærmbilledet blev taget. Prøv igen.",
       "failedTitle": "Kunne ikke optage det"
     },
-    "chatSidebar": {
-      "add": "Tilføj",
-      "dictationError": "Diktering: {error}"
-    },
     "connectors": {
       "desktopRequired": "Forbindelser er tilgængelige i Stella-skrivebordsappen.",
       "empty": "Ingen forbindelser tilgængelige endnu.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Offentligt link til visning"
       }
     },
-    "displayPanel": {
-      "closePanel": "Luk panel",
-      "openPanel": "Åbn panel"
-    },
     "models": {
       "title": "Modeller",
       "showInComposer": "Vis i beskedfeltet"
-    },
-    "rightSidebar": {
-      "resize": "Tilpas størrelsen på visningspanelet",
-      "resizeHint": "Træk for at ændre størrelse · dobbeltklik for at nulstille",
-      "workspace": "Arbejdsområde"
     },
     "sidebar": {
       "account": {

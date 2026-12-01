@@ -2905,10 +2905,6 @@
       "failedDescription": "Jokin meni pieleen kuvakaappausta otettaessa. Yritä uudelleen.",
       "failedTitle": "Kuvakaappaus ei onnistunut"
     },
-    "chatSidebar": {
-      "add": "Lisää",
-      "dictationError": "Sanelu: {error}"
-    },
     "connectors": {
       "desktopRequired": "Liitännät ovat käytettävissä Stellan työpöytäsovelluksessa.",
       "empty": "Liitäntöjä ei ole vielä saatavilla.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Näkymän julkinen linkki"
       }
     },
-    "displayPanel": {
-      "closePanel": "Sulje paneeli",
-      "openPanel": "Avaa paneeli"
-    },
     "models": {
       "title": "Mallit",
       "showInComposer": "Näytä viestikentässä"
-    },
-    "rightSidebar": {
-      "resize": "Muuta näyttöpaneelin kokoa",
-      "resizeHint": "Vedä muuttaaksesi kokoa · kaksoisnapsautus palauttaa",
-      "workspace": "Työtila"
     },
     "sidebar": {
       "account": {

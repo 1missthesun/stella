@@ -2916,10 +2916,6 @@
       "failedDescription": "משהו השתבש בצילום המסך. נסה שוב.",
       "failedTitle": "לא ניתן היה לצלם את זה"
     },
-    "chatSidebar": {
-      "add": "הוסף",
-      "dictationError": "הכתבה: {error}"
-    },
     "connectors": {
       "desktopRequired": "המחברים זמינים באפליקציית Stella למחשב.",
       "empty": "אין עדיין מחברים זמינים.",
@@ -3179,18 +3175,9 @@
         "publicLink": "קישור ציבורי לתצוגה"
       }
     },
-    "displayPanel": {
-      "closePanel": "סגור פאנל",
-      "openPanel": "פתח פאנל"
-    },
     "models": {
       "title": "מודלים",
       "showInComposer": "הצגה בתיבת ההודעה"
-    },
-    "rightSidebar": {
-      "resize": "שנה את גודל פאנל התצוגה",
-      "resizeHint": "גרור כדי לשנות גודל · לחיצה כפולה לאיפוס",
-      "workspace": "סביבת עבודה"
     },
     "sidebar": {
       "account": {

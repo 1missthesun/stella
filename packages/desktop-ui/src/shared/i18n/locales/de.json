@@ -2905,10 +2905,6 @@
       "failedDescription": "Beim Erstellen des Screenshots ist etwas schiefgelaufen. Versuch es erneut.",
       "failedTitle": "Aufnahme nicht möglich"
     },
-    "chatSidebar": {
-      "add": "Hinzufügen",
-      "dictationError": "Diktat: {error}"
-    },
     "connectors": {
       "desktopRequired": "Connectors sind in der Stella-Desktop-App verfügbar.",
       "empty": "Noch keine Connectors verfügbar.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Öffentlicher Ansichtslink"
       }
     },
-    "displayPanel": {
-      "closePanel": "Panel schließen",
-      "openPanel": "Panel öffnen"
-    },
     "models": {
       "title": "Modelle",
       "showInComposer": "Im Eingabefeld anzeigen"
-    },
-    "rightSidebar": {
-      "resize": "Anzeigepanel skalieren",
-      "resizeHint": "Ziehen zum Skalieren · Doppelklick zum Zurücksetzen",
-      "workspace": "Workspace"
     },
     "sidebar": {
       "account": {

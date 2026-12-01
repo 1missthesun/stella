@@ -39,9 +39,6 @@ const SELECTION_HIDE_SELECTORS = [
   "[contenteditable='']",
   "[contenteditable]:not([contenteditable='false'])",
   ".composer",
-  ".chat-panel-tab",
-  ".chat-sidebar",
-  ".chat-sidebar-shell",
   "[data-stella-chrome]",
 ] as const;
 

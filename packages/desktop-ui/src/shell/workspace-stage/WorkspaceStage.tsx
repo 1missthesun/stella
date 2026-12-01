@@ -120,7 +120,7 @@ import {
 } from "./viewer-windows";
 import { ViewerStrip } from "./ViewerStrip";
 import { showSibling, useViewerSiblings } from "./viewer-siblings";
-import "@/shell/right-sidebar.css";
+import "@/shell/display-content.css";
 import "./workspace-stage.css";
 
 export interface WorkspaceStageHandle {
@@ -711,7 +711,7 @@ function DockedViewer({
     [geo, rect],
   );
   const hidden = !item || (!stage && hiddenForExclusiveTab);
-  const detachable = item?.kind !== "chat" && canDetachViewer();
+  const detachable = canDetachViewer();
 
   const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (stage || !item || event.button !== 0) return;
@@ -906,8 +906,6 @@ const warmBucketOf = (
 ): "skip" | "frame" | "pdf" | "media" | "light" => {
   switch (kind) {
     case "app":
-    case "chat":
-    case "home":
     case "trash":
       return "skip";
     case "canvas":
@@ -1155,7 +1153,6 @@ function useViewerChatAttachment(
     );
     chat.composer.requestFocus?.();
   }, [added, chat.composer, detail, item, setChatContext]);
-  if (item.kind === "chat" || item.kind === "home") return null;
   return { added, toggle };
 }
 

@@ -2916,10 +2916,6 @@
       "failedDescription": "Ceva nu a mers la realizarea capturii de ecran. Încearcă din nou.",
       "failedTitle": "Nu s-a putut face captura"
     },
-    "chatSidebar": {
-      "add": "Adaugă",
-      "dictationError": "Dictare: {error}"
-    },
     "connectors": {
       "desktopRequired": "Conectorii sunt disponibili în aplicația Stella pentru desktop.",
       "empty": "Încă nu există conectori disponibili.",
@@ -3179,18 +3175,9 @@
         "publicLink": "Link public al vizualizării"
       }
     },
-    "displayPanel": {
-      "closePanel": "Închide panoul",
-      "openPanel": "Deschide panoul"
-    },
     "models": {
       "title": "Modele",
       "showInComposer": "Afișează în caseta de mesaj"
-    },
-    "rightSidebar": {
-      "resize": "Redimensionează panoul de afișare",
-      "resizeHint": "Trage pentru a redimensiona · dublu clic pentru a reseta",
-      "workspace": "Spațiu de lucru"
     },
     "sidebar": {
       "account": {

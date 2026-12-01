@@ -2905,10 +2905,6 @@
       "failedDescription": "Något gick fel när skärmbilden togs. Försök igen.",
       "failedTitle": "Det gick inte att fånga det"
     },
-    "chatSidebar": {
-      "add": "Lägg till",
-      "dictationError": "Diktering: {error}"
-    },
     "connectors": {
       "desktopRequired": "Anslutningar finns i Stellas skrivbordsapp.",
       "empty": "Inga anslutningar tillgängliga än.",
@@ -3163,18 +3159,9 @@
         "publicLink": "Offentlig länk till vyn"
       }
     },
-    "displayPanel": {
-      "closePanel": "Stäng panel",
-      "openPanel": "Öppna panel"
-    },
     "models": {
       "title": "Modeller",
       "showInComposer": "Visa i meddelandefältet"
-    },
-    "rightSidebar": {
-      "resize": "Ändra storlek på visningspanelen",
-      "resizeHint": "Dra för att ändra storlek · dubbelklicka för att återställa",
-      "workspace": "Arbetsyta"
     },
     "sidebar": {
       "account": {

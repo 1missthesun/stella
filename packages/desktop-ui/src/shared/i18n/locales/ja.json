@@ -2894,10 +2894,6 @@
       "failedDescription": "スクリーンショットの取得中に問題が発生しました。もう一度お試しください。",
       "failedTitle": "キャプチャできませんでした"
     },
-    "chatSidebar": {
-      "add": "追加",
-      "dictationError": "音声入力: {error}"
-    },
     "connectors": {
       "desktopRequired": "コネクタは Stella デスクトップアプリで利用できます。",
       "empty": "利用できるコネクタはまだありません。",
@@ -3145,18 +3141,9 @@
         "publicLink": "ビューの公開リンク"
       }
     },
-    "displayPanel": {
-      "closePanel": "パネルを閉じる",
-      "openPanel": "パネルを開く"
-    },
     "models": {
       "title": "モデル",
       "showInComposer": "メッセージ入力欄に表示"
-    },
-    "rightSidebar": {
-      "resize": "表示パネルのサイズを変更",
-      "resizeHint": "ドラッグでサイズ変更 · ダブルクリックでリセット",
-      "workspace": "ワークスペース"
     },
     "sidebar": {
       "account": {

@@ -187,6 +187,7 @@ const ensureSubscribed = () => {
   displayTabs.subscribeLayout(syncFromStores);
   displayTabs.subscribeTabList(syncFromStores);
   sidebarSections.subscribe(syncFromStores);
+  syncFromStores();
 };
 
 const activateTarget = (target: TrayItem) => {

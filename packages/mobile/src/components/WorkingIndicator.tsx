@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import Svg, { Rect } from "react-native-svg";
 import { Text } from "./Text";
 import Reanimated, {
   Easing as ReanimatedEasing,
@@ -479,12 +480,12 @@ export const WorkingIndicator = memo(function WorkingIndicator({
               }}
               accessibilityRole="button"
               accessibilityLabel={t("app.chat.composer.stop")}
-              hitSlop={10}
-              style={styles.stop}
+              hitSlop={6}
+              style={({ pressed }) => [styles.stop, pressed && styles.stopPressed]}
             >
-              <Text style={styles.stopText} maxFontSizeMultiplier={CONTENT_MAX_FONT_SCALE}>
-                {t("app.chat.composer.stop")}
-              </Text>
+              <Svg width={STOP_ICON_SIZE} height={STOP_ICON_SIZE} viewBox="0 0 10 10">
+                <Rect width={10} height={10} rx={2.25} fill={colors.textMuted} />
+              </Svg>
             </Pressable>
           ) : null}
         </Reanimated.View>
@@ -492,6 +493,10 @@ export const WorkingIndicator = memo(function WorkingIndicator({
     </View>
   );
 });
+
+// The late Stop beside the indicator: a filled, softly rounded square in a round 32pt target.
+const STOP_TARGET = 32;
+const STOP_ICON_SIZE = 11;
 
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
@@ -528,14 +533,16 @@ const makeStyles = (colors: Colors) =>
     },
     stop: {
       flexShrink: 0,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
+      width: STOP_TARGET,
+      height: STOP_TARGET,
+      marginLeft: 4,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: STOP_TARGET / 2,
     },
-    stopText: {
-      color: colors.textMuted,
-      fontFamily: fonts.sans.medium,
-      fontSize: 14,
-      lineHeight: 20,
+    stopPressed: {
+      backgroundColor: colors.muted,
+      transform: [{ scale: 0.9 }],
     },
     originLeftTop: {
       transformOrigin: "left top",

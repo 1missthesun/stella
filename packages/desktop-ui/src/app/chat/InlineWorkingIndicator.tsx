@@ -249,8 +249,12 @@ export function InlineWorkingIndicator({
           type="button"
           className="inline-working-indicator__stop"
           onClick={onStop}
+          aria-label={t("app.chat.composer.stop")}
+          title={t("app.chat.composer.stop")}
         >
-          {t("app.chat.composer.stop")}
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect width="10" height="10" rx="2.25" fill="currentColor" />
+          </svg>
         </button>
       ) : null}
     </div>

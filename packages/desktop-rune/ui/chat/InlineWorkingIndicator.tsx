@@ -7,10 +7,11 @@ import {
   type InlineWorkingIndicatorProps,
 } from "@/features/chat/working-indicator-state";
 import { useT } from "@/shared/i18n";
-import { fontSize, radius, useTokens } from "../theme";
+import { radius, useTokens } from "../theme";
 import { WorkingIndicator } from "./WorkingIndicator";
 import { useReplyHandoffController } from "@/app/chat/reply-handoff";
 import { useChatSurfaceLook } from "./chat-text";
+import { INDICATOR_STOP_ICON } from "./stop-icon";
 
 export type { InlineWorkingIndicatorMountProps, InlineWorkingIndicatorProps } from "@/features/chat/working-indicator-state";
 
@@ -20,6 +21,9 @@ const LEAVE_MS = 220;
 const INDICATOR_IN = { opacity: 0, y: 4, scale: 0.96, dur: ENTER_ANIMATION_MS / 1000 } as const;
 const MIN_VISIBLE_MS = INLINE_WORKING_INDICATOR_MIN_VISIBLE_MS;
 const SHOW_DELAY_MS = INLINE_WORKING_INDICATOR_SHOW_DELAY_MS;
+// The late Stop beside the indicator: the stop square in a round 28px target.
+const STOP_TARGET = 28;
+const STOP_ICON_SIZE = 10;
 
 function newReasoningSeed(): string {
   return `${Date.now()}-${Math.random()}`;
@@ -221,10 +225,27 @@ export function InlineWorkingIndicator({
             animationActive={active && !leaving}
           />
           {onStop && !leaving ? (
-            <box ml={4} px={10} py={4} radius={radius["3xl"]} hoverColor={tokens.c.textStrong} hoverGroup enter={{ opacity: 0, y: 4, dur: 0.4 }} onPress={onStop} role="button" focusable label={t("app.chat.composer.stop")}>
-              <text size={fontSize.sm} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong}>
-                {t("app.chat.composer.stop")}
-              </text>
+            <box
+              ml={4}
+              w={STOP_TARGET}
+              h={STOP_TARGET}
+              center
+              radius={radius.full}
+              hoverFill={tokens.c.ghostHover}
+              press={tokens.c.ghostPress}
+              pressScale={0.9}
+              hoverGroup
+              motion={{ dur: 0.12, bounce: 0 }}
+              focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+              enter={{ opacity: 0, y: 4, dur: 0.4 }}
+              onPress={onStop}
+              role="button"
+              focusable
+              cursor="pointer"
+              label={t("app.chat.composer.stop")}
+              title={t("app.chat.composer.stop")}
+            >
+              <icon svg={INDICATOR_STOP_ICON.body} name={INDICATOR_STOP_ICON.name} view={INDICATOR_STOP_ICON.view} size={STOP_ICON_SIZE} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
             </box>
           ) : null}
         </row>

@@ -128,21 +128,35 @@
 }
 
 .inline-working-indicator__stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
   margin-left: 4px;
-  padding: 4px 10px;
+  padding: 0;
   border: none;
-  border-radius: var(--radius-3xl);
+  border-radius: 999px;
   background: transparent;
   color: var(--text-weak);
-  font: inherit;
-  font-size: var(--font-size-sm);
   cursor: pointer;
   pointer-events: auto;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease;
   animation: stream-fade-in 0.4s ease-out both;
 }
 
 .inline-working-indicator__stop:hover {
+  background: color-mix(in oklch, var(--foreground) 6%, transparent);
   color: var(--text-strong);
+}
+
+.inline-working-indicator__stop:active {
+  background: color-mix(in oklch, var(--foreground) 10%, transparent);
+  transform: scale(0.9);
 }
 
 .inline-working-indicator__stop:focus-visible {

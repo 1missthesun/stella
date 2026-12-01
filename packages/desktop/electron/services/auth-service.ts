@@ -1384,6 +1384,14 @@ export class AuthService {
     return this.hostHasConnectedAccount;
   }
 
+  /**
+   * Whether an account is signed in on this computer, from what it has stored (no network): still
+   * true while its session can't be renewed, false once someone signs out.
+   */
+  hasStoredAccount(): boolean {
+    return this.getIdentityIntent() === "connected";
+  }
+
   getBackendUrl(): string | null {
     return (
       readConfiguredBackendUrl(this.pendingBackendUrl) ??

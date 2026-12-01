@@ -135,9 +135,11 @@ export function startP2p(api: ElectronApi): void {
       const history = services().localChatHistoryService as { getOrCreateDefaultConversationId(): string | Promise<string> } | undefined;
       return history ? await history.getOrCreateDefaultConversationId() : null;
     },
+    // From the stored session, not a token fetch: one that fails (offline, an expired session) mustn't
+    // open this computer's signed-out store to devices.
     signedIn: async () => {
-      const auth = services().authService as { getAuthToken(): Promise<string | null> } | undefined;
-      return Boolean(await auth?.getAuthToken().catch(() => null));
+      const auth = services().authService as { hasStoredAccount(): boolean } | undefined;
+      return auth ? auth.hasStoredAccount() : true;
     },
     inboxDir: join(p2pDataDir(), "inbox"),
     owner: { ...localOwnerApi(), driveFile: localDriveFile },

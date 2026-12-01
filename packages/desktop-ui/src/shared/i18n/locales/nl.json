@@ -1825,8 +1825,12 @@
     },
     "p2p": {
       "title": "Stella op je computer gebruiken",
+      "scan": "Code scannen",
+      "orType": "of typ de code",
+      "noCamera": "Hier is geen camera. Typ de code in plaats daarvan.",
+      "leave": "Verlaten",
       "intro": "Open Instellingen › Account › Apparaat verbinden op je computer en scan de getoonde code. Er wordt rechtstreeks verbinding gemaakt met je computer, zonder account.",
-      "cameraDenied": "Stella kan de camera niet gebruiken. Sta dit toe in Instellingen of plak de code.",
+      "cameraDenied": "Stella kan de camera niet gebruiken. Sta het toe in Instellingen of typ de code.",
       "invalidCode": "Dat is geen koppelcode van Stella.",
       "confirmTitle": "Koppelen met {name}?",
       "confirmTitleUnknown": "Koppelen met deze computer?",

@@ -902,8 +902,12 @@
     },
     "p2p": {
       "title": "Använd din dators Stella",
+      "scan": "Skanna kod",
+      "orType": "eller skriv koden",
+      "noCamera": "Det finns ingen kamera här. Skriv koden i stället.",
+      "leave": "Lämna",
       "intro": "Öppna Inställningar › Konto › Anslut en enhet på din dator och skanna koden som visas. Den ansluter direkt till din dator, utan konto.",
-      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar eller klistra in koden i stället.",
+      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar, eller skriv koden.",
       "invalidCode": "Det är inte en parkopplingskod från Stella.",
       "confirmTitle": "Parkoppla med {name}?",
       "confirmTitleUnknown": "Parkoppla med den här datorn?",

@@ -1815,8 +1815,12 @@
     },
     "p2p": {
       "title": "使用你電腦上的 Stella",
+      "scan": "掃描代碼",
+      "orType": "或輸入代碼",
+      "noCamera": "這裡沒有相機。請改為輸入代碼。",
+      "leave": "離開",
       "intro": "在電腦上開啟「設定 › 帳號 › 連線裝置」，掃描顯示的代碼。它會直接連線到你的電腦，不需要帳號。",
-      "cameraDenied": "Stella 無法使用相機。請在設定中允許，或改為貼上代碼。",
+      "cameraDenied": "Stella 無法使用相機。請在設定中允許，或輸入代碼。",
       "invalidCode": "這不是 Stella 的配對碼。",
       "confirmTitle": "要與 {name} 配對嗎？",
       "confirmTitleUnknown": "要與這台電腦配對嗎？",

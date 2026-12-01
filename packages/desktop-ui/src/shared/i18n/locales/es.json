@@ -1835,8 +1835,12 @@
     },
     "p2p": {
       "title": "Usar la Stella de tu ordenador",
+      "scan": "Escanear código",
+      "orType": "o escribe el código",
+      "noCamera": "Aquí no hay cámara. Escribe el código.",
+      "leave": "Salir",
       "intro": "En tu ordenador, abre Ajustes › Cuenta › Conectar un dispositivo y escanea el código que aparece. Se conecta directamente a tu ordenador, sin cuenta.",
-      "cameraDenied": "Stella no puede usar la cámara. Permítelo en Ajustes o pega el código en su lugar.",
+      "cameraDenied": "Stella no puede usar la cámara. Permítelo en Ajustes o escribe el código.",
       "invalidCode": "Ese no es un código de vinculación de Stella.",
       "confirmTitle": "¿Vincular con {name}?",
       "confirmTitleUnknown": "¿Vincular con este ordenador?",

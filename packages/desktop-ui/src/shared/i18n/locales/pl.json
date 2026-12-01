@@ -1845,8 +1845,12 @@
     },
     "p2p": {
       "title": "Użyj Stella na swoim komputerze",
+      "scan": "Zeskanuj kod",
+      "orType": "lub wpisz kod",
+      "noCamera": "Brak aparatu. Wpisz kod.",
+      "leave": "Wyjdź",
       "intro": "Na komputerze otwórz Ustawienia › Konto › Połącz urządzenie i zeskanuj wyświetlony kod. Połączy się bezpośrednio z komputerem, bez konta.",
-      "cameraDenied": "Stella nie może używać aparatu. Zezwól na to w Ustawieniach albo wklej kod.",
+      "cameraDenied": "Stella nie może użyć aparatu. Zezwól na to w Ustawieniach lub wpisz kod.",
       "invalidCode": "To nie jest kod parowania Stella.",
       "confirmTitle": "Sparować z {name}?",
       "confirmTitleUnknown": "Sparować z tym komputerem?",

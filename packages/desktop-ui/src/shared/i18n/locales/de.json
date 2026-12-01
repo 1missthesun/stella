@@ -1825,8 +1825,12 @@
     },
     "p2p": {
       "title": "Stella auf deinem Computer nutzen",
+      "scan": "Code scannen",
+      "orType": "oder Code eingeben",
+      "noCamera": "Hier gibt es keine Kamera. Gib den Code stattdessen ein.",
+      "leave": "Verlassen",
       "intro": "Öffne auf deinem Computer Einstellungen › Konto › Gerät verbinden und scanne den angezeigten Code. Die Verbindung geht direkt zu deinem Computer, ohne Konto.",
-      "cameraDenied": "Stella kann die Kamera nicht nutzen. Erlaube es in den Einstellungen oder füge stattdessen den Code ein.",
+      "cameraDenied": "Stella kann die Kamera nicht verwenden. Erlaube es in den Einstellungen oder gib den Code ein.",
       "invalidCode": "Das ist kein Kopplungscode von Stella.",
       "confirmTitle": "Mit {name} koppeln?",
       "confirmTitleUnknown": "Mit diesem Computer koppeln?",

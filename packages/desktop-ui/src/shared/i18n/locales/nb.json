@@ -1825,8 +1825,12 @@
     },
     "p2p": {
       "title": "Bruk Stella på datamaskinen din",
+      "scan": "Skann kode",
+      "orType": "eller skriv inn koden",
+      "noCamera": "Det finnes ikke noe kamera her. Skriv inn koden i stedet.",
+      "leave": "Forlat",
       "intro": "Åpne Innstillinger › Konto › Koble til en enhet på datamaskinen din, og skann koden som vises. Den kobler direkte til datamaskinen din, uten konto.",
-      "cameraDenied": "Stella kan ikke bruke kameraet. Tillat det i Innstillinger, eller lim inn koden i stedet.",
+      "cameraDenied": "Stella kan ikke bruke kameraet. Tillat det i Innstillinger, eller skriv inn koden.",
       "invalidCode": "Det er ikke en paringskode fra Stella.",
       "confirmTitle": "Koble sammen med {name}?",
       "confirmTitleUnknown": "Koble sammen med denne datamaskinen?",

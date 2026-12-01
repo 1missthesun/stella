@@ -1825,8 +1825,12 @@
     },
     "p2p": {
       "title": "Bilgisayarınızın Stella'sını kullanın",
+      "scan": "Kodu tara",
+      "orType": "veya kodu yaz",
+      "noCamera": "Burada kamera yok. Bunun yerine kodu yaz.",
+      "leave": "Ayrıl",
       "intro": "Bilgisayarınızda Ayarlar › Hesap › Cihaz bağla bölümünü açıp gösterilen kodu tarayın. Hesap olmadan doğrudan bilgisayarınıza bağlanır.",
-      "cameraDenied": "Stella kamerayı kullanamıyor. Ayarlar'dan izin verin ya da bunun yerine kodu yapıştırın.",
+      "cameraDenied": "Stella kamerayı kullanamıyor. Ayarlar'dan izin ver veya kodu yaz.",
       "invalidCode": "Bu bir Stella eşleştirme kodu değil.",
       "confirmTitle": "{name} ile eşlensin mi?",
       "confirmTitleUnknown": "Bu bilgisayarla eşlensin mi?",

@@ -901,8 +901,12 @@
     },
     "p2p": {
       "title": "Gunakan Stella di komputermu",
+      "scan": "Pindai kode",
+      "orType": "atau ketik kodenya",
+      "noCamera": "Tidak ada kamera di sini. Ketik kodenya saja.",
+      "leave": "Keluar",
       "intro": "Di komputermu, buka Pengaturan › Akun › Hubungkan perangkat dan pindai kode yang ditampilkan. Koneksi langsung ke komputermu, tanpa akun.",
-      "cameraDenied": "Stella tidak dapat menggunakan kamera. Izinkan di Pengaturan, atau tempel kode sebagai gantinya.",
+      "cameraDenied": "Stella tidak dapat menggunakan kamera. Izinkan di Pengaturan, atau ketik kodenya.",
       "invalidCode": "Itu bukan kode penyandingan dari Stella.",
       "confirmTitle": "Pasangkan dengan {name}?",
       "confirmTitleUnknown": "Pasangkan dengan komputer ini?",

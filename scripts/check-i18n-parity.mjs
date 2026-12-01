@@ -56,8 +56,70 @@ const leafPaths = (node, prefix = "", out = new Set()) => {
   return out;
 };
 
-const readCatalog = (dir, locale) =>
-  JSON.parse(readFileSync(join(dir, `${locale}.json`), "utf8"));
+/**
+ * The paths of keys that appear twice in one object. JSON.parse keeps the last silently, so a second
+ * block hides the first block's strings at runtime.
+ */
+const duplicateKeys = (text) => {
+  const found = [];
+  let at = 0;
+  const space = () => {
+    while (/\s/.test(text[at] ?? "")) at += 1;
+  };
+  const string = () => {
+    const start = at;
+    at += 1;
+    while (text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
+    at += 1;
+    return JSON.parse(text.slice(start, at));
+  };
+  const value = (path) => {
+    space();
+    if (text[at] === "{") {
+      at += 1;
+      const seen = new Set();
+      space();
+      if (text[at] === "}") return void (at += 1);
+      for (;;) {
+        space();
+        const key = string();
+        const child = path ? `${path}.${key}` : key;
+        if (seen.has(key)) found.push(child);
+        seen.add(key);
+        space();
+        at += 1; // :
+        value(child);
+        space();
+        if (text[at++] === "}") return;
+      }
+    }
+    if (text[at] === "[") {
+      at += 1;
+      space();
+      if (text[at] === "]") return void (at += 1);
+      for (let index = 0; ; index += 1) {
+        value(`${path}[${index}]`);
+        space();
+        if (text[at++] === "]") return;
+      }
+    }
+    if (text[at] === '"') return void string();
+    while (at < text.length && !/[\s,}\]]/.test(text[at])) at += 1;
+  };
+  value("");
+  return found;
+};
+
+const readCatalog = (dir, locale) => {
+  const text = readFileSync(join(dir, `${locale}.json`), "utf8");
+  const parsed = JSON.parse(text);
+  const duplicates = duplicateKeys(text);
+  if (duplicates.length) duplicated.push({ file: join(dir, `${locale}.json`), duplicates });
+  return parsed;
+};
+
+/** Catalogs with a key twice in one object. */
+const duplicated = [];
 
 const checkRoot = ({ name, dir }) => {
   const locales = readdirSync(dir)
@@ -109,4 +171,9 @@ if (process.argv.includes("--json")) {
   }
 }
 
-if (results.some((result) => result.report.length > 0)) process.exitCode = 1;
+for (const { file, duplicates } of duplicated) {
+  console.log(`\n  ✗ ${file}: a key appears twice in one object (only the last one is used)`);
+  for (const path of duplicates) console.log(`      ! duplicate ${path}`);
+}
+
+if (results.some((result) => result.report.length > 0) || duplicated.length > 0) process.exitCode = 1;

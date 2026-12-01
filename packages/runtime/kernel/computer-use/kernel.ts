@@ -71,6 +71,7 @@ import { createNodeReplWorkerSource } from "./kernel-worker.js";
 import {
   CODE_POSITIONAL_ARG_KEY,
   codeRuntimeErrorHint,
+  directCodeToolMessage,
   logCodeWrongCall,
   repairCodeToolArgs,
   resolveCodeToolName,
@@ -2656,8 +2657,14 @@ class NodeReplKernel {
     const resolved = resolveCodeToolName(message.toolName, new Set(callable));
     const agentType = active.context.agentType;
     if (!resolved) {
-      const text = unknownCodeToolMessage(message.toolName, callable, (name) => this.toolParameters?.(name));
-      void logCodeWrongCall(this.wrongCallLogPath, { kind: "unknown_tool", called: message.toolName, agentType });
+      const direct = directCodeToolMessage(message.toolName, new Set(callable));
+      const text =
+        direct ?? unknownCodeToolMessage(message.toolName, callable, (name) => this.toolParameters?.(name));
+      void logCodeWrongCall(this.wrongCallLogPath, {
+        kind: direct ? "direct_tool" : "unknown_tool",
+        called: message.toolName,
+        agentType,
+      });
       this.postToolError(message.callId, new TypeError(text));
       return undefined;
     }

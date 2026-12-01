@@ -192,6 +192,18 @@ export const resolveCodeToolName = (
   return alias ? { name: alias, via: "alias" } : undefined;
 };
 
+/**
+ * Other harnesses' names (compared without case or punctuation) for the tools `available` has, so a runtime
+ * that can't call back for each guess (the cloud sandbox) still runs `tools.read_file(...)` as `tools.Read(...)`.
+ */
+export const codeToolAliasMap = (available: ReadonlySet<string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(TOOL_NAME_ALIASES).flatMap(([guess, names]) => {
+      const name = names.find((candidate) => available.has(candidate));
+      return name && !available.has(guess) ? [[guess, name]] : [];
+    }),
+  );
+
 const editDistance = (left: string, right: string): number => {
   let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
   for (let i = 1; i <= left.length; i++) {
@@ -236,6 +248,29 @@ export const codeToolAccess = (name: string): string =>
   IDENTIFIER_RE.test(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`;
 
 type Schema = Record<string, unknown> | undefined;
+
+/**
+ * Tools the agent harness offers as tools of their own on models that keep today's split: a call to one inside
+ * `code` there means the model should call it directly, not a different tool with a similar name.
+ */
+const HARNESS_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "Bash",
+  "exec_command",
+  "write_stdin",
+  "Read",
+  "Write",
+  "Edit",
+  "apply_patch",
+  "Grep",
+]);
+
+/** The error for a harness tool called inside `code` where it isn't callable there, or undefined for any other name. */
+export const directCodeToolMessage = (called: string, available: ReadonlySet<string>): string | undefined => {
+  const direct = resolveCodeToolName(called, HARNESS_DIRECT_TOOLS);
+  if (!direct || available.has(direct.name)) return undefined;
+  const shell = available.has("Bash") ? " Inside code, tools.Bash can do the same with a shell command." : "";
+  return `${codeToolAccess(called)} isn't callable inside code here: ${direct.name} is one of your own tools, so call it directly, outside code.${shell}`;
+};
 
 /** An unknown name's error: the nearest real tool with its signature, then every callable name. */
 export const unknownCodeToolMessage = (
@@ -479,7 +514,7 @@ export const codeRuntimeErrorHint = (
 };
 
 export type CodeWrongCall = {
-  kind: "alias" | "unknown_tool" | "args_repaired" | "args_invalid" | "runtime_error";
+  kind: "alias" | "unknown_tool" | "direct_tool" | "args_repaired" | "args_invalid" | "runtime_error";
   called: string;
   resolved?: string;
   detail?: string;

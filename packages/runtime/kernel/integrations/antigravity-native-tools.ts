@@ -54,11 +54,15 @@ export const resolveAntigravityToolSet = <T extends { name: string }>(args: {
   role: AntigravityRole;
   catalog: readonly T[];
   builtinsOff: boolean;
+  /** `code` carries every tool, web and files included: Antigravity keeps none of its own. */
+  allTools?: boolean;
 }): { nativeTools: readonly string[]; tools: T[] } => {
   const offersWeb = args.catalog.some((tool) => tool.name === "web");
-  const native: string[] = (args.role === "orchestrator" ? ORCHESTRATOR_TOOLS : WORKER_TOOLS).filter((name) =>
-    name === "search_web" ? offersWeb : !args.builtinsOff,
-  );
+  const native: string[] = args.allTools
+    ? []
+    : (args.role === "orchestrator" ? ORCHESTRATOR_TOOLS : WORKER_TOOLS).filter((name) =>
+        name === "search_web" ? offersWeb : !args.builtinsOff,
+      );
   const replaced = new Set<string>(args.role === "orchestrator" ? ORCHESTRATOR_WITHHELD : []);
   for (const name of native) for (const stellaName of STELLA_TOOLS_REPLACED[name] ?? []) replaced.add(stellaName);
   return { nativeTools: native, tools: args.catalog.filter((tool) => !replaced.has(tool.name)) };

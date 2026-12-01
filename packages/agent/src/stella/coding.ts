@@ -14,12 +14,6 @@ export const StellaCoding = defineExtension({
   tools: [{ ...createBashTool(), name: "Bash" }, ...fileTools],
 });
 
-/** With all tools in `code` (`STELLA_CODE_ALL_TOOLS=1`), the model reaches Bash/Read/Edit/Write only there. */
-export const StellaCodingInCode = defineExtension({
-  name: STELLA_CODING_EXTENSION,
-  tools: [],
-});
-
 export const StellaCodingFiles = defineExtension({
   name: STELLA_CODING_EXTENSION,
   tools: fileTools,

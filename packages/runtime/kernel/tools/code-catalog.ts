@@ -383,6 +383,10 @@ export const DEMOTED_WORKFLOW_TEXT =
 export const ALL_TOOLS_WORKFLOW_TEXT =
   "Every tool runs inside this one, as JavaScript: await tools.<name>({ ...input }) with one object argument. Do several steps in one call (loops, Promise.all over independent calls) and return only what you need to see. Names and inputs are exactly as listed; a wrong one fails with the closest real tool and its signature.";
 
+/** Whether a `code` description carries every tool (the all-tools catalog), so a CLI engine needs none of its own. */
+export const codeCarriesAllTools = (description: string | undefined): boolean =>
+  typeof description === "string" && description.includes(`\n\n${ALL_TOOLS_WORKFLOW_TEXT}`);
+
 /** Each pinned tool in full: its whole description's first line and its complete signature. */
 const pinnedSection = (tools: readonly DemotedToolCatalogEntry[]): string =>
   tools

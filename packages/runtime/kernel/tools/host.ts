@@ -1,4 +1,4 @@
-import { codeWrongCallLogPath } from "./code-call-guide.js";
+import { codeWrongCallLogPath, directCodeToolMessage } from "./code-call-guide.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { AGENT_IDS, getAgentDefinition } from "@stella/contracts/agent-runtime";
@@ -404,8 +404,10 @@ export const createToolHost = ({
           (entry) => entry.name === name,
         ) ?? (await listConnectorTools()).find((entry) => entry.name === name);
       if (!tool) {
+        const reachable = new Set(collectReplSearchableTools(toolCatalog.values(), context).map((entry) => entry.name));
         throw new Error(
-          `Tool "${name}" is unknown or not available to describe in this context.`,
+          directCodeToolMessage(name, reachable) ??
+            `Tool "${name}" is unknown or not available to describe in this context.`,
         );
       }
 

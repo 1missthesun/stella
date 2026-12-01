@@ -52,16 +52,21 @@ export const agentContainerHandle = (
   });
 };
 
+export type AgentContainerState = "running" | "stopped" | "unknown";
+
 // Any container RPC starts the container.
-export const agentContainerRunning = async (sandbox: SandboxHandle, log?: Log): Promise<boolean> => {
+export const agentContainerState = async (sandbox: SandboxHandle, log?: Log): Promise<AgentContainerState> => {
   try {
     const state = await withInfrastructureDeadline(sandbox.getState(), 10_000, "Sandbox state read did not settle.");
-    return state.status === "running";
+    return state.status === "running" ? "running" : "stopped";
   } catch (error) {
     log?.("error", "sandbox_state_read_failed", { ...sandboxLifecycleFailureFields(error) });
-    return false;
+    return "unknown";
   }
 };
+
+export const agentContainerRunning = async (sandbox: SandboxHandle, log?: Log): Promise<boolean> =>
+  (await agentContainerState(sandbox, log)) === "running";
 
 export class AgentContainerRefusedError extends Error {
   constructor() {

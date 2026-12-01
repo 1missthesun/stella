@@ -176,6 +176,7 @@ export type ContainerTurnHost = Pick<
   | "runAgentAttempt"
   | "sandbox"
   | "sandboxContainerRunning"
+  | "sandboxContainerState"
   | "setExactTurnAlarm"
   | "settleTerminalTransientWrites"
   | "terminateCurrentAgentSession"
@@ -1535,26 +1536,54 @@ export const runRestartedAgentTurn = async (
   sandboxId: string,
   execution: TurnExecutionContext,
 ): Promise<void> => {
-  const marker = await startedExecutorMarker(host, turn, sandboxId);
-  if (marker) {
-    log("info", "agent_turn_unrecorded_executor_adopted", {
+  // Setting the turn up again rotates its broker credential and recreates its attempt directory, which destroys a
+  // live executor's work, so it waits for positive absence. The durable watchdog alarm bounds an unknown that never
+  // resolves, and a restart before then probes again from storage.
+  for (let probes = 1; ; probes += 1) {
+    await host.assertAgentExecutionActive(turn, execution);
+    const probe = await probeStartedExecutor(host, turn, sandboxId);
+    if (probe.kind === "present") {
+      log("info", "agent_turn_unrecorded_executor_adopted", {
+        turnId: turn.turnId,
+        threadId: turn.threadId,
+        attemptGeneration: turn.attemptGeneration,
+      });
+      await runAdoptedAgentTurn(host, turn, probe.marker, execution);
+      return;
+    }
+    if (probe.kind === "absent") {
+      await runContainerAgentTurn(host, turn, sandboxId, execution);
+      return;
+    }
+    log("error", "agent_turn_restart_probe_inconclusive", {
       turnId: turn.turnId,
       threadId: turn.threadId,
       attemptGeneration: turn.attemptGeneration,
+      probes,
+      reason: probe.reason,
     });
-    await runAdoptedAgentTurn(host, turn, marker, execution);
-    return;
+    await adoptionSleep(
+      Math.min(RESTART_PROBE_RETRY_MAX_MS, RESTART_PROBE_RETRY_BASE_MS * 2 ** Math.min(probes - 1, 4)),
+      execution,
+    );
   }
-  await runContainerAgentTurn(host, turn, sandboxId, execution);
 };
 
-const startedExecutorMarker = async (
+const RESTART_PROBE_RETRY_BASE_MS = 2_000;
+const RESTART_PROBE_RETRY_MAX_MS = 30_000;
+
+type StartedExecutorProbe =
+  | { kind: "present"; marker: AgentExecutionMarker }
+  | { kind: "absent" }
+  | { kind: "unknown"; reason: string };
+
+const probeStartedExecutor = async (
   host: ContainerTurnHost,
   turn: TurnRequest,
   sandboxId: string,
-): Promise<AgentExecutionMarker | undefined> => {
+): Promise<StartedExecutorProbe> => {
   const size = await host.ctx.storage.get<InstanceSize>("sandboxSize");
-  if (!size) return undefined;
+  if (!size) return { kind: "absent" };
   const sandbox = host.sandbox(
     sandboxId,
     size,
@@ -1564,20 +1593,23 @@ const startedExecutorMarker = async (
     turn.ownerId,
   );
   // Any call into a stopped container starts a fresh one, which holds no executor.
-  if (!(await host.sandboxContainerRunning(sandbox))) return undefined;
+  const container = await host.sandboxContainerState(sandbox);
+  if (container === "stopped") return { kind: "absent" };
+  if (container === "unknown") return { kind: "unknown", reason: "container_state_unreadable" };
   const executorProcessId = sessionName(`agent-executor-${turn.turnId}-${turn.attemptGeneration}`);
-  let process: Awaited<ReturnType<typeof sandbox.getProcess>> | undefined;
-  for (let read = 0; read < 3 && process === undefined; read += 1) {
-    if (read > 0) await Effect.runPromise(Effect.sleep(2_000));
+  let process: Awaited<ReturnType<typeof sandbox.getProcess>>;
+  try {
     process = await withInfrastructureDeadline(
       sandbox.getProcess(executorProcessId),
       20_000,
       "Agent executor status did not settle.",
-    ).catch(() => undefined);
+    );
+  } catch (error) {
+    return { kind: "unknown", reason: errorMessage(error) };
   }
-  if (!process) return undefined;
+  if (process === null) return { kind: "absent" };
   const markerKey = agentExecutionMarkerKey(turn.turnId, turn.attemptGeneration!);
-  return await host.ctx.storage.transaction(async (transaction) => {
+  const marker = await host.ctx.storage.transaction(async (transaction) => {
     if (!exactTurnIdentityMatches(await transaction.get<TurnRequest>("turn"), turn)) return undefined;
     const recorded = await transaction.get<AgentExecutionMarker>(markerKey);
     if (recorded) return recorded;
@@ -1592,6 +1624,8 @@ const startedExecutorMarker = async (
     await transaction.put(markerKey, value);
     return value;
   });
+  if (!marker) throw new AgentTurnAuthorityLostError();
+  return { kind: "present", marker };
 };
 
 export const attachAgentWorld = async (

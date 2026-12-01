@@ -1,5 +1,6 @@
 import { ownerFenceClient, type OwnerFenceClient } from "../owner-fence-client.js";
 import type { ExecutionSession } from "../sandbox-client.js";
+import type { AgentContainerState } from "../agent-container.js";
 import type {
   TurnBrokerTurnStateCheckpointReceipt,
   TurnBrokerTurnStateCheckpointRequest,
@@ -94,6 +95,7 @@ import {
   releaseAgentSessionResources,
   sandbox,
   sandboxContainerRunning,
+  sandboxContainerState,
   scheduleSandboxDestroyDebtAlarm,
   terminateCurrentAgentSession,
 } from "./session-sandbox.js";
@@ -289,6 +291,9 @@ export interface BuildSessionInternals {
   sandboxContainerRunning(
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
   ): Promise<boolean>;
+  sandboxContainerState(
+    sandbox: ReturnType<BuildSessionInternals["sandbox"]>,
+  ): Promise<AgentContainerState>;
   destroySandboxDurably(target: SandboxTarget, event: string): Promise<void>;
   deliverExecutorLossTerminal(
     turn: TurnRequest,
@@ -476,6 +481,7 @@ export const createBuildSessionHost = (
     assertAgentExecutionActive: bound(assertAgentExecutionActive),
     sandbox: bound(sandbox),
     sandboxContainerRunning: bound(sandboxContainerRunning),
+    sandboxContainerState: bound(sandboxContainerState),
     destroySandboxDurably: bound(destroySandboxDurably),
     deliverExecutorLossTerminal: bound(deliverExecutorLossTerminal),
     scheduleSandboxDestroyDebtAlarm: bound(scheduleSandboxDestroyDebtAlarm),

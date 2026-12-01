@@ -19,7 +19,7 @@ import {
   APPROVAL_LABEL,
   APPROVAL_TAG_PREFIX,
   approvalMessage,
-  engineTreeOf,
+  engineKeyOf,
   enginePinProblems,
   hasElectronAt,
   publishedEngineProblems,
@@ -70,7 +70,7 @@ if (branch === "main" && !electron) fail("This tree has no Electron app: it can 
 if (!["main", "rune"].includes(branch)) fail(`Bad --branch ${branch}.`);
 
 const launcher = JSON.parse(git(["show", `${source}:packages/desktop/launcher.json`]));
-const engineTree = engineTreeOf(repoRoot, source);
+const engineTree = engineKeyOf(repoRoot, source);
 const problems = enginePinProblems(launcher, engineTree);
 if (!problems.length) problems.push(...(await publishedEngineProblems(launcher)));
 if (problems.length) fail(`Not approvable:\n  ${problems.join("\n  ")}`);

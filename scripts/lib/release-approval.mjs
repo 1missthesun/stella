@@ -2,9 +2,11 @@
 // source (scripts/publish-app-source.mjs) and the app bundles' manifest (scripts/publish-app-bundle.mjs).
 //
 // Engine pin. packages/desktop/launcher.json pins the stella-engine build a launcher runs the source
-// on. A build's version is the git tree of packages/desktop-rune/engine it was built from (the first
-// 12 hex digits; .github/workflows/publish-rune-engine.yml), so the pin is right exactly when it
-// names the tree of the source it ships with. A SHA-256 only proves the download is the build the
+// on. A build's version is the engine key of the source it was built from (the first 12 hex digits;
+// engineKeyOf, which scripts/engine-version.mjs prints for .github/workflows/publish-rune-engine.yml):
+// the git tree of every folder the engine compiles from this repo, packages/desktop-rune/engine and
+// the ../p2p crate it links (Cargo.toml's stella-p2p path dependency). So the pin is right exactly
+// when it names the key of the source it ships with; a p2p change is a new engine. A SHA-256 only proves the download is the build the
 // pin names, not that it understands this source: a pin left on another engine tree (a stale pin
 // after an engine change, or a pin for a different line's engine) is refused, as is a pin missing a
 // platform. There is no "equivalent tree" escape: when only dependency metadata changed, publish the
@@ -19,6 +21,10 @@
 import { spawnSync } from "node:child_process";
 
 export const ENGINE_DIR = "packages/desktop-rune/engine";
+/** The engine's in-repo path dependencies, beside ENGINE_DIR (engine/Cargo.toml). Each is part of the engine key. */
+export const ENGINE_PATH_DEPS = ["packages/desktop-rune/p2p"];
+/** Every folder the engine is built from: published verbatim and hashed into the engine key. */
+export const ENGINE_SOURCE_DIRS = [ENGINE_DIR, ...ENGINE_PATH_DEPS];
 export const ENGINE_PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win-x64", "win-arm64"];
 export const ELECTRON_ENTRY = "packages/desktop/electron/start.mjs";
 export const PRODUCTION_NAMESPACES = new Set(["stella-app-prod"]);
@@ -30,9 +36,32 @@ const git = (cwd, args, options = {}) => {
   return { ok: result.status === 0, out: (result.stdout ?? "").trim(), err: (result.stderr ?? "").trim() };
 };
 
-/** The engine version `commit`'s source asks for: its packages/desktop-rune/engine tree, as CI names the build (null: no engine). */
-export const engineTreeOf = (cwd, commit) => {
-  const tree = git(cwd, ["rev-parse", "--verify", "--quiet", `${commit}:${ENGINE_DIR}`]);
+/**
+ * `commit`'s engine key (full 40 hex; the build's version is its first 12), null when it has no
+ * engine: a git tree holding the engine folder as `engine` and each path dependency by its folder
+ * name (`p2p`), so it changes whenever any of them does. A source without the path dependencies
+ * (before p2p existed) keys on the engine tree alone, the name its builds were published under.
+ * `gitArgs` goes before each git command (["--git-dir", dir] for a bare repository). Writes the
+ * small tree object into that repository (git mktree).
+ */
+export const engineKeyOf = (cwd, commit, gitArgs = []) => {
+  const treeAt = (dir) => {
+    const tree = git(cwd, [...gitArgs, "rev-parse", "--verify", "--quiet", `${commit}:${dir}`]);
+    return tree.ok && /^[0-9a-f]{40}$/.test(tree.out) ? tree.out : null;
+  };
+  const engine = treeAt(ENGINE_DIR);
+  if (!engine) return null;
+  const deps = ENGINE_PATH_DEPS.map((dir) => [dir.slice(dir.lastIndexOf("/") + 1), treeAt(dir)]).filter(([, tree]) => tree);
+  if (!deps.length) return engine;
+  const entries = [["engine", engine], ...deps].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const made = git(cwd, [...gitArgs, "mktree"], { input: entries.map(([name, tree]) => `040000 tree ${tree}\t${name}\n`).join("") });
+  if (!made.ok || !/^[0-9a-f]{40}$/.test(made.out)) throw new Error(`Could not compute the engine key of ${commit}: ${made.err.slice(-300)}`);
+  return made.out;
+};
+
+/** The tree of `dir` at `commit` (null: none). */
+export const treeAt = (cwd, commit, dir) => {
+  const tree = git(cwd, ["rev-parse", "--verify", "--quiet", `${commit}:${dir}`]);
   return tree.ok && /^[0-9a-f]{40}$/.test(tree.out) ? tree.out : null;
 };
 
@@ -43,14 +72,14 @@ export const hasElectronAt = (cwd, commit) => git(cwd, ["cat-file", "-e", `${com
  * Why launcher.json's stella-engine pin can't ship with a source whose engine tree is `engineTree`
  * (null when the source has none); empty when it can. `platforms` limits the per-platform check.
  */
-export const enginePinProblems = (launcher, engineTree, { platforms = ENGINE_PLATFORMS } = {}) => {
+export const enginePinProblems = (launcher, engineKey, { platforms = ENGINE_PLATFORMS } = {}) => {
   const pin = launcher?.stellaEngine;
-  if (!pin?.version) return engineTree ? [`launcher.json pins no stella-engine build for this source's engine ${engineTree.slice(0, 12)}.`] : [];
-  if (!engineTree) return [`launcher.json pins stella-engine ${pin.version}, but this source has no ${ENGINE_DIR}.`];
-  const wanted = engineTree.slice(0, 12);
+  if (!pin?.version) return engineKey ? [`launcher.json pins no stella-engine build for this source's engine ${engineKey.slice(0, 12)}.`] : [];
+  if (!engineKey) return [`launcher.json pins stella-engine ${pin.version}, but this source has no ${ENGINE_DIR}.`];
+  const wanted = engineKey.slice(0, 12);
   if (pin.version !== wanted) {
     return [
-      `launcher.json pins stella-engine ${pin.version}, but this source's engine (${ENGINE_DIR}) is ${wanted}: ` +
+      `launcher.json pins stella-engine ${pin.version}, but this source's engine key (${ENGINE_SOURCE_DIRS.join(" + ")}) is ${wanted}: ` +
         `publish the engine built from this tree (workflow "Publish Rune Engine") and pin it (node scripts/pin-rune-engine.mjs), ` +
         `or release the source the pinned build was made from.`,
     ];

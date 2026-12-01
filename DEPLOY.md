@@ -677,13 +677,15 @@ after the app-source publish; stella.sh after the website deploy.
    (which defaults to the approved one). Pushing to `master` is not
    approval: master holds work that isn't released.
    **Engine pin:** both publication paths refuse a source whose
-   `launcher.json` `stellaEngine.version` isn't the first 12 hex digits of
-   its own `packages/desktop-rune/engine` tree (the name
-   `publish-rune-engine.yml` gives the build), or whose pin lacks a
+   `launcher.json` `stellaEngine.version` isn't its own engine key
+   (`node scripts/engine-version.mjs <commit>`: one git tree of
+   `packages/desktop-rune/engine` and the `../p2p` crate it links, the name
+   `publish-rune-engine.yml` gives the build, so a p2p change is a new
+   engine), or whose pin lacks a
    platform, a matching URL or a sha256; `approve-release.mjs` also checks
    the pin against the published build's `manifest.json`. In production this
    is fatal; dev and `--out` only warn. Fix a mismatch by publishing the
-   engine for the new tree and pinning it (`scripts/pin-rune-engine.mjs`),
+   engine for the new key and pinning it (`scripts/pin-rune-engine.mjs`),
    never by approving around it. It then tells
    that namespace's backend, which pushes the version to connected desktops
    (pill within seconds); desktops don't poll, so if the notice fails, rerun

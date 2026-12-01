@@ -254,6 +254,15 @@ export type AttachedToolControlResponse =
       worldSync?: WorldSyncTiming;
     }>
   | Readonly<{
+      // Quiesce stopped admitting calls and canceled the running ones, but
+      // `running` of them had not settled in time, so nothing was synced back
+      // and the workspace must not be kept or reused.
+      version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
+      status: "unsettled";
+      running: number;
+      error: string;
+    }>
+  | Readonly<{
       version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
       status: "failed";
       error: string;
@@ -558,6 +567,18 @@ export const parseAttachedToolControlResponse = (
       ...(row.worldSync === undefined
         ? {}
         : { worldSync: worldSyncTimingOf(row.worldSync) }),
+    };
+  }
+  if (row.status === "unsettled") {
+    exactKeys(row, ["version", "status", "running", "error"], "control");
+    if (!Number.isSafeInteger(row.running) || (row.running as number) < 1) {
+      throw new AttachedToolProtocolError("running");
+    }
+    return {
+      version,
+      status: "unsettled",
+      running: row.running as number,
+      error: boundedError(row.error, "error"),
     };
   }
   if (row.status === "failed") {

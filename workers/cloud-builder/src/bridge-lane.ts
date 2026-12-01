@@ -6,8 +6,9 @@
  * once, at most `queued` wait (in arrival order, each for at most `waitMs`),
  * and anything beyond that is refused before it reaches the workspace, so a
  * refusal always means the call did not run. `fence` closes the lane for new
- * calls and waits (bounded) for the admitted ones to finish, which is what
- * quiesce needs before it syncs the workspace back.
+ * calls and waits (bounded) for the admitted ones to finish: "drained" when
+ * none is left, "busy" when the bound passed with calls still admitted, which
+ * quiesce must not treat as an empty lane.
  */
 
 import * as Effect from "effect/Effect";
@@ -28,9 +29,11 @@ export class BridgeLaneRefusedError extends Error {
   }
 }
 
+export type BridgeLaneFence = "drained" | "busy";
+
 export type BridgeLane = Readonly<{
   enter(): Promise<() => void>;
-  fence(maxWaitMs: number): Promise<void>;
+  fence(maxWaitMs: number): Promise<BridgeLaneFence>;
   readonly running: number;
   readonly waiting: number;
 }>;
@@ -118,7 +121,7 @@ export const createBridgeLane = (limits: {
     },
     fence: async (maxWaitMs) => {
       fenced = true;
-      if (running === 0) return;
+      if (running === 0) return "drained";
       let cancel: (() => void) | undefined;
       await Promise.race([
         new Promise<void>((resolve) => idle.push(resolve)),
@@ -127,6 +130,7 @@ export const createBridgeLane = (limits: {
         }),
       ]);
       cancel?.();
+      return running === 0 ? "drained" : "busy";
     },
   };
 };

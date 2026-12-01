@@ -73,7 +73,8 @@ export type PiComputeLease = {
   readonly record: PiComputeRecord;
   readonly ready: Promise<void>;
   call(call: PiWorkspaceCall): Promise<SerializedAgentToolResult>;
-  quiesce(linkedPaths: readonly string[]): Promise<{ deliveredFiles: readonly string[] }>;
+  /** `settled: false` means calls may still be changing the workspace; release then discards it. */
+  quiesce(linkedPaths: readonly string[]): Promise<{ deliveredFiles: readonly string[]; settled: boolean }>;
   probePressure(): Promise<AgentContainerPressure | undefined>;
   release(options?: { warm?: boolean }): Promise<void>;
   readonly expiresAt: number;
@@ -126,7 +127,7 @@ const piWorldName = async (host: PiComputeHost, owner: PiComputeOwner): Promise<
 export const releasePiCompute = async (
   host: PiComputeHost,
   record: PiComputeRecord,
-  options: { warm?: boolean } = {},
+  options: { warm?: boolean; snapshot?: boolean } = {},
 ) => {
   await releaseAgentContainer({
     env: host.env,
@@ -140,7 +141,7 @@ export const releasePiCompute = async (
     sandboxId: record.sandboxId,
     sessionId: record.sessionId,
     daemonDirectory: record.daemonDirectory,
-    release: { warm: options.warm === true },
+    release: { warm: options.warm === true, ...(options.snapshot === false ? { snapshot: false } : {}) },
     holder: record.sessionId,
     log: piLog(host),
   });
@@ -221,6 +222,7 @@ export const openPiComputeLease = async (
   const expiresAt = Date.now() + CREDENTIAL_TTL_MS;
   let sandbox: SandboxHandle | undefined;
   let releaseWarm = false;
+  let unsettled = false;
   let workspaceEnv: Record<string, string> = {};
   let environmentNotice: string | undefined;
 
@@ -346,7 +348,10 @@ export const openPiComputeLease = async (
         processId: options.processId,
       });
     },
-    release: async () => await releasePiCompute(host, record, { warm: releaseWarm }),
+    // An unsettled workspace is neither kept warm nor snapshotted: the container stops and the next lease starts
+    // from the world's last clean sync.
+    release: async () =>
+      await releasePiCompute(host, record, unsettled ? { warm: false, snapshot: false } : { warm: releaseWarm }),
     destroy: async (target) => {
       await releaseAgentContainerSlot(host.env, owner.ownerId, target.sandboxId);
       await sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId })
@@ -381,7 +386,7 @@ export const openPiComputeLease = async (
     if (notices.length > 0) bootNotice = notices.join(" ");
   })();
   ready.catch(() => undefined);
-  let quiesced: Promise<{ deliveredFiles: readonly string[] }> | undefined;
+  let quiesced: Promise<{ deliveredFiles: readonly string[]; settled: boolean }> | undefined;
   let releasing: Promise<void> | undefined;
 
   const failure = (message: string): SerializedAgentToolResult => ({
@@ -437,7 +442,11 @@ export const openPiComputeLease = async (
           linkedPaths: [...linkedPaths],
           ...identity,
         });
-        return { deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [] };
+        if (response.status === "unsettled") unsettled = true;
+        return {
+          deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [],
+          settled: response.status !== "unsettled",
+        };
       })()),
     probePressure: async () => {
       if (!sandbox) return undefined;

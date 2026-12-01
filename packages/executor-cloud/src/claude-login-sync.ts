@@ -226,12 +226,22 @@ const stageRenewal = async (key: string, lease: string, credentials: string): Pr
  * turn (which signals the turn's whole process group) never stops it between
  * Anthropic renewing the login and Claude Code writing the new file. Stella
  * only reads back the file Claude Code wrote.
+ *
+ * Its supervisor (the shell that becomes `timeout`, keeping its pid and start
+ * time) waits for a go-ahead until its identity is in the pending file, so a
+ * turn that finds this renewal left behind always knows whether Claude Code may
+ * still be writing it. An executor killed before the go-ahead closes the pipe
+ * and Claude Code never starts.
  */
 const renewWithClaudeCode = async (directory: string, pending: PendingRenewal): Promise<void> => {
   await prepareCloudClaudeCli();
   const child = spawn(
-    "timeout",
+    "sh",
     [
+      "-c",
+      'read -r go && exec "$@" </dev/null',
+      "sh",
+      "timeout",
       "-k",
       "5",
       `${Math.ceil(RENEW_RUN_TIMEOUT_MS / 1_000)}s`,
@@ -253,7 +263,7 @@ const renewWithClaudeCode = async (directory: string, pending: PendingRenewal): 
     {
       cwd: directory,
       detached: true,
-      stdio: "ignore",
+      stdio: ["pipe", "ignore", "ignore"],
       env: {
         PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
         HOME: directory,
@@ -271,8 +281,17 @@ const renewWithClaudeCode = async (directory: string, pending: PendingRenewal): 
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code));
   });
-  const claude = await processIdentity(child.pid);
-  if (claude) await writePending(directory, { ...pending, claude }).catch(() => undefined);
+  child.stdin?.on("error", () => undefined);
+  try {
+    const claude = await processIdentity(child.pid);
+    if (!claude) throw new Error("The renewing Claude Code didn't start.");
+    await writePending(directory, { ...pending, claude });
+  } catch (error) {
+    child.stdin?.end();
+    await exited;
+    throw error;
+  }
+  child.stdin?.end("go\n");
   const exitCode = await exited;
   note("renew_run", { exitCode });
 };
@@ -362,9 +381,16 @@ const settleLeftovers = async (
       await rm(directory, { recursive: true, force: true });
       continue;
     }
-    const busy = async () =>
-      (await running(pending.claude)) ||
-      (pending.executor !== null && pending.executor !== self && (await running(pending.executor)));
+    // Read again on every check: a live executor writes its Claude Code's
+    // identity after this scan first read the file.
+    const busy = async () => {
+      const current = await readPending(directory);
+      return (
+        current !== null &&
+        ((await running(current.claude)) ||
+          (current.executor !== null && current.executor !== self && (await running(current.executor))))
+      );
+    };
     if (await busy()) {
       if (pending.key !== waitFor) {
         left = true;
@@ -377,11 +403,12 @@ const settleLeftovers = async (
       markTurnStep("claudeLoginLeftoverWait");
       const until = Date.now() + WAIT_FOR_LEFTOVER_MS;
       while (Date.now() < until && (await busy()) && (await readPending(directory))) await sleep(500);
-      if (await running(pending.claude)) {
+      const current = await readPending(directory);
+      if (!current) continue;
+      if (await running(current.claude)) {
         left = true;
         continue;
       }
-      if (!(await readPending(directory))) continue;
     }
     const settled = await settleRenewal(post, directory, pending);
     note("leftover", { key: pending.key.slice(0, 8), outcome: settled.kind });

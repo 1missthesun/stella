@@ -51,16 +51,23 @@ import { CoveredSurface } from "../../kit";
 import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
 
 // Chats on paired computers go through the same conversation client as cloud chats, over the device link.
-const pairedComputers = () => globalThis.stella?.host?.p2p?.conversations ?? null;
-provideRemoteConversations({
-  owns: (conversationId) => pairedComputers()?.owns(conversationId) ?? false,
-  channel: (conversationId) => pairedComputers()!.channel(conversationId),
-  startTurn: (conversationId, turn, signal) => pairedComputers()!.startTurn(conversationId, turn, signal),
-  localCopy: async (conversationId, path) => (await pairedComputers()?.localCopy(conversationId, path)) ?? null,
-  away: (conversationId) => pairedComputers()?.away(conversationId) ?? false,
-  subscribe: (listener) => globalThis.stella?.host?.p2p?.subscribe(listener) ?? (() => {}),
-  drive: (conversationId) => pairedComputers()?.owner(conversationId)?.client ?? null,
-});
+// Provided once the host is (this module is read before the host installs `stella.host`): the outbox
+// starts sending saved messages to paired computers as soon as it is, so it must reach a real link.
+const pairedComputers = () => globalThis.stella!.host!.p2p.conversations;
+let pairedProvided = false;
+const providePairedComputers = () => {
+  if (pairedProvided || !globalThis.stella?.host?.p2p) return;
+  pairedProvided = true;
+  provideRemoteConversations({
+    owns: (conversationId) => pairedComputers().owns(conversationId),
+    channel: (conversationId) => pairedComputers().channel(conversationId),
+    startTurn: (conversationId, turn, signal) => pairedComputers().startTurn(conversationId, turn, signal),
+    localCopy: async (conversationId, path) => (await pairedComputers().localCopy(conversationId, path)) ?? null,
+    away: (conversationId) => pairedComputers().away(conversationId),
+    subscribe: (listener) => globalThis.stella!.host!.p2p.subscribe(listener),
+    drive: (conversationId) => pairedComputers().owner(conversationId)?.client ?? null,
+  });
+};
 
 const glob = <T,>(modules: Record<string, Record<string, unknown>>, name: string) => mounted<T>(modules, name, Nothing as never);
 const ChatColumn = mounted<ChatColumnProps>(import.meta.glob("../../chat/ChatColumn.tsx", { eager: true }), "ChatColumn", Nothing);
@@ -84,6 +91,7 @@ const SHOWN_AT_ONCE = { dur: 0 };
 
 /** desktop-ui's `RootLayout` (routes/__root.tsx): which conversation the shell shows, and its startup failures. */
 export function RootLayout() {
+  providePairedComputers();
   const { state, setConversationId } = useUiState();
   const storageMode = useChatStorageMode();
   const isPrivate = storageMode === "local";

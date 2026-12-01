@@ -4,6 +4,7 @@ import {
   type BackendError,
 } from "@stella/contracts/backend/protocol";
 import {
+  VOICE_CALL_ATTEMPT_PARAM,
   VOICE_LEASE_HEADER,
   VOICE_LIVE_SDP_PATH,
   VOICE_TTS_HLS_PREFIX,
@@ -164,7 +165,12 @@ const liveSdp = async (request: Request, env: VoiceEnv): Promise<Response> => {
   const body = await readBodyText(request, MAX_SDP_BYTES);
   const sdp = body.ok ? body.value : "";
   if (sdp.length < 10) throw new RpcError("BAD_REQUEST", "Missing or invalid SDP offer.");
-  const answer = await callOwner<{ sdp: string }>(env, caller.ownerId, "voice.sdp", { leaseId, sdp });
+  const attempt = new URL(request.url).searchParams.get(VOICE_CALL_ATTEMPT_PARAM)?.trim() || undefined;
+  const answer = await callOwner<{ sdp: string }>(env, caller.ownerId, "voice.sdp", {
+    leaseId,
+    sdp,
+    ...(attempt ? { attempt } : {}),
+  });
   return new Response(answer.sdp, {
     headers: { "content-type": "application/sdp", "cache-control": "no-store" },
   });

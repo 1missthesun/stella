@@ -19,6 +19,7 @@ import {
   voiceTtsPlaylistPath,
   type VoiceHistoryMessage,
   type VoiceLease,
+  type VoiceLeaseEvent,
   type VoiceSession,
 } from "@stella/contracts/backend/voice";
 import { DEFAULT_GPT_LIVE_VOICE } from "@stella/contracts/realtime-voice-catalog";
@@ -45,6 +46,15 @@ const MIN_BILLED_SECONDS = REALTIME_VOICE_TARIFF.minimumBilledSeconds;
 /** The least a session may be admitted with: the provider's up-front 15 seconds. */
 const SESSION_MIN_CHARGE = MIN_BILLED_SECONDS * ENVELOPE_MICRO_CENTS_PER_SECOND;
 const VOICE_RESERVATION_MS = SESSION_MAX_MS + 2 * IDLE_REAP_MS + 30 * 60_000;
+/** How long a confirming client has, from call creation, to report the call connected (its own setup gives up after 25 s). */
+const CONNECT_CONFIRM_WINDOW_MS = 30_000;
+/**
+ * Calls that never confirmed a connection and are Stella's cost, per owner per
+ * hour. Past that, an unconfirmed call bills from creation like an older
+ * client's, so withholding the confirmation can't make talking free.
+ */
+const FREE_UNCONFIRMED_PER_HOUR = 3;
+const CALL_ATTEMPT_ID = /^[A-Za-z0-9-]{16,64}$/u;
 const voiceSpendId = (leaseId: string) => `voice:${leaseId}`;
 
 const OPENAI_LIVE_SESSIONS_URL = "https://api.openai.com/v1/live/sessions";
@@ -127,6 +137,22 @@ export const VOICE_LEASE_LIMIT_MIGRATION = {
   statements: ["ALTER TABLE voice_leases ADD COLUMN max_ms INTEGER"],
 };
 
+/**
+ * `call_created_at`: when the provider call was bound to the lease.
+ * `call_confirm`: null for a client that never confirms its connection (older
+ * apps, and leases from before this column), whose call bills from creation;
+ * otherwise `pending` until the client confirms the attempt connected, then
+ * `confirmed`, or how an unconfirmed call was settled (`unconfirmed`, Stella's
+ * cost; `unconfirmed_billed`, past the free allowance of failed connections).
+ */
+export const VOICE_CALL_CONFIRM_MIGRATION = {
+  id: "voice.5-call-confirm",
+  statements: [
+    "ALTER TABLE voice_leases ADD COLUMN call_created_at INTEGER",
+    "ALTER TABLE voice_leases ADD COLUMN call_confirm TEXT",
+  ],
+};
+
 type LeaseRow = {
   lease_id: string;
   model: string;
@@ -144,6 +170,8 @@ type LeaseRow = {
   /** The one create-call attempt allowed to bind a provider call to this lease. */
   call_attempt: string | null;
   max_ms: number | null;
+  call_created_at: number | null;
+  call_confirm: "pending" | "confirmed" | "unconfirmed" | "unconfirmed_billed" | null;
 };
 
 const leaseMaxMs = (lease: Pick<LeaseRow, "max_ms">): number =>
@@ -306,17 +334,44 @@ const settleUndeliveredCall = (ctx: OwnerContext, lease: LeaseRow): void => {
 };
 
 /**
+ * A confirming client's call that closes before it confirmed a connection is
+ * Stella's cost, up to FREE_UNCONFIRMED_PER_HOUR; past that it bills from the
+ * call's creation. Returns the lease as it now bills.
+ */
+const settleUnconfirmedCall = (ctx: OwnerContext, lease: LeaseRow): LeaseRow => {
+  if (lease.call_id === null || lease.call_confirm !== "pending") return lease;
+  const now = Date.now();
+  const recent =
+    ctx.db.one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM voice_leases WHERE call_confirm = 'unconfirmed' AND closed_at > ?",
+      now - 60 * 60_000,
+    )?.n ?? 0;
+  const billed = recent >= FREE_UNCONFIRMED_PER_HOUR;
+  const callStartedAt = billed ? (lease.call_created_at ?? now) : null;
+  const callConfirm = billed ? "unconfirmed_billed" : "unconfirmed";
+  ctx.db.run(
+    "UPDATE voice_leases SET call_confirm = ?, call_started_at = ? WHERE lease_id = ? AND call_confirm = 'pending'",
+    callConfirm,
+    callStartedAt,
+    lease.lease_id,
+  );
+  log("info", "voice_call_unconfirmed", { leaseId: lease.lease_id, billed, recent });
+  return { ...lease, call_confirm: callConfirm, call_started_at: callStartedAt };
+};
+
+/**
  * Closes an open lease and settles what its delivered call owes. Its hold stays
  * until the provider call is gone unless `releaseHold`. Returns the provider
  * call still to hang up.
  */
 const closeLeaseNow = (
   ctx: OwnerContext,
-  lease: LeaseRow,
+  leaseRow: LeaseRow,
   reason: string,
   closedAt: number,
-  releaseHold = !lease.call_id,
+  releaseHold = !leaseRow.call_id,
 ): string | null => {
+  const lease = settleUnconfirmedCall(ctx, leaseRow);
   ctx.db.run(
     "UPDATE voice_leases SET status = 'closed', closed_at = ?, close_reason = ?, hangup_pending = ? WHERE lease_id = ? AND status = 'open'",
     Date.now(),
@@ -454,15 +509,19 @@ const openSession = async (
   return { leaseId, model, voice, leaseExpiresAt: now + Math.min(LEASE_TTL_MS, maxMs) };
 };
 
+/** A confirming client's call that has had its whole window to connect and never confirmed it. */
+const confirmOverdue = (lease: LeaseRow, now: number): boolean =>
+  lease.call_confirm === "pending" && (lease.call_created_at ?? now) + CONNECT_CONFIRM_WINDOW_MS <= now;
+
 const leaseEvent = async (
   ctx: OwnerContext,
-  args: { leaseId: string; event: "heartbeat" | "ended" | "expired" | "lost" },
+  args: { leaseId: string; event: VoiceLeaseEvent; attempt?: string },
 ): Promise<VoiceLease> => {
   const lease = readLease(ctx, args.leaseId);
   if (!lease) return closedLease("unknown_session");
   if (lease.status !== "open") return closedLease(lease.close_reason);
   const deadline = leaseDeadline(lease);
-  if (args.event !== "heartbeat") {
+  if (args.event !== "heartbeat" && args.event !== "connected") {
     await closeLease(ctx, lease.lease_id, args.event, Math.min(ctx.now, deadline));
     return closedLease(args.event);
   }
@@ -472,12 +531,40 @@ const leaseEvent = async (
     await closeLease(ctx, lease.lease_id, reason, Math.min(deadline, renewable));
     return closedLease(reason);
   }
+  if (
+    args.event === "connected" &&
+    lease.call_confirm === "pending" &&
+    lease.call_id !== null &&
+    args.attempt !== undefined &&
+    args.attempt === lease.call_attempt &&
+    !confirmOverdue(lease, ctx.now)
+  ) {
+    // The attempt that created this call reports it connected: the call bills
+    // from now, not from its creation.
+    ctx.db.run(
+      "UPDATE voice_leases SET call_confirm = 'confirmed', call_started_at = ? WHERE lease_id = ? AND call_confirm = 'pending' AND call_attempt = ?",
+      ctx.now,
+      lease.lease_id,
+      args.attempt,
+    );
+    log("info", "voice_call_confirmed", { leaseId: lease.lease_id, afterMs: ctx.now - (lease.call_created_at ?? ctx.now) });
+  } else if (confirmOverdue(lease, ctx.now)) {
+    await closeLease(ctx, lease.lease_id, "connect_unconfirmed", ctx.now);
+    return closedLease("connect_unconfirmed");
+  }
   ctx.db.run("UPDATE voice_leases SET last_seen_at = ? WHERE lease_id = ?", ctx.now, lease.lease_id);
   return { directive: "continue", leaseExpiresAt: Math.min(ctx.now + LEASE_TTL_MS, deadline), reason: null };
 };
 
 const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: string }> => {
-  const args = object({ leaseId: string({ min: 1, max: 200 }), sdp: string({ min: 10, max: 1_000_000 }) })(raw);
+  const args = object({
+    leaseId: string({ min: 1, max: 200 }),
+    sdp: string({ min: 10, max: 1_000_000 }),
+    attempt: optional(string({ max: 100 })),
+  })(raw);
+  if (args.attempt !== undefined && !CALL_ATTEMPT_ID.test(args.attempt)) {
+    throw new RpcError("BAD_REQUEST", "attempt must be 16–64 letters, digits or dashes.");
+  }
   const lease = readLease(ctx, args.leaseId);
   if (
     !lease ||
@@ -490,9 +577,11 @@ const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: strin
   }
   const apiKey = secret(ctx.env, "OPENAI_API_KEY");
   if (!apiKey) throw new RpcError("UNAVAILABLE", "Voice sessions are not configured yet.", { retryable: false });
-  // Only this attempt may bind a provider call to the lease; billing starts
-  // when it does, not before.
-  const attempt = crypto.randomUUID();
+  // Only this attempt may bind a provider call to the lease. A client that
+  // names its attempt confirms the connection with it, and billing starts at
+  // that confirmation; an older client's call bills from its creation.
+  const confirms = args.attempt !== undefined;
+  const attempt = args.attempt ?? crypto.randomUUID();
   ctx.db.run(
     "UPDATE voice_leases SET call_attempt = ?, last_seen_at = ? WHERE lease_id = ? AND status = 'open' AND call_attempt IS NULL",
     attempt,
@@ -527,16 +616,20 @@ const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: strin
   const created = await readLiveSession(response);
   const current = readLease(ctx, lease.lease_id);
   if (created && current?.status === "open" && current.call_attempt === attempt && current.call_id === null) {
-    const connectedAt = Date.now();
+    const createdAt = Date.now();
     ctx.db.run(
-      "UPDATE voice_leases SET call_id = ?, call_started_at = ?, last_seen_at = ? WHERE lease_id = ? AND call_attempt = ?",
+      `UPDATE voice_leases SET call_id = ?, call_created_at = ?, call_started_at = ?, call_confirm = ?, last_seen_at = ?
+       WHERE lease_id = ? AND call_attempt = ?`,
       created.sessionId,
-      connectedAt,
-      connectedAt,
+      createdAt,
+      confirms ? null : createdAt,
+      confirms ? "pending" : null,
+      createdAt,
       lease.lease_id,
       attempt,
     );
-    log("info", "voice_session_created", { leaseId: lease.lease_id });
+    if (confirms) scheduleReap(ctx, createdAt + CONNECT_CONFIRM_WINDOW_MS + 1_000);
+    log("info", "voice_session_created", { leaseId: lease.lease_id, confirms });
     return { sdp: created.sdp };
   }
   // No usable call reached the customer: the lease closed (superseded) while
@@ -574,6 +667,8 @@ const reap = async (ctx: OwnerContext): Promise<void> => {
       await closeLease(ctx, lease.lease_id, "idle", Math.min(lease.last_seen_at + LEASE_TTL_MS, deadline));
     } else if (now >= deadline + IDLE_REAP_MS) {
       await closeLease(ctx, lease.lease_id, deadlineReason(lease), deadline);
+    } else if (confirmOverdue(lease, now)) {
+      await closeLease(ctx, lease.lease_id, "connect_unconfirmed", now);
     }
   }
   for (const lease of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE hangup_pending = 1 AND call_id IS NOT NULL")) {
@@ -597,8 +692,14 @@ const reap = async (ctx: OwnerContext): Promise<void> => {
     "SELECT MIN(last_seen_at) AS at FROM voice_leases WHERE status = 'open'",
   )?.at;
   const pendingHangup = ctx.db.one<{ n: number }>("SELECT COUNT(*) AS n FROM voice_leases WHERE hangup_pending = 1")?.n ?? 0;
-  if (typeof oldestOpen === "number") scheduleReap(ctx, Math.max(now + 1_000, oldestOpen + IDLE_REAP_MS + 1_000));
-  else if (pendingHangup > 0) scheduleReap(ctx, now + 60_000);
+  const confirmDue = ctx.db.one<{ at: number | null }>(
+    "SELECT MIN(call_created_at) AS at FROM voice_leases WHERE status = 'open' AND call_confirm = 'pending'",
+  )?.at;
+  if (typeof oldestOpen === "number") {
+    const idleAt = oldestOpen + IDLE_REAP_MS + 1_000;
+    const at = typeof confirmDue === "number" ? Math.min(idleAt, confirmDue + CONNECT_CONFIRM_WINDOW_MS + 1_000) : idleAt;
+    scheduleReap(ctx, Math.max(now + 1_000, at));
+  } else if (pendingHangup > 0) scheduleReap(ctx, now + 60_000);
 };
 
 const utcDay = (now: number): string => new Date(now).toISOString().slice(0, 10);
@@ -1058,7 +1159,13 @@ const historyArg: Parser<VoiceHistoryMessage> = object({
 
 export const voiceDomain = {
   name: "voice",
-  migrations: [VOICE_MIGRATION, DICTATION_SESSIONS_MIGRATION, VOICE_CALL_ATTEMPT_MIGRATION, VOICE_LEASE_LIMIT_MIGRATION],
+  migrations: [
+    VOICE_MIGRATION,
+    DICTATION_SESSIONS_MIGRATION,
+    VOICE_CALL_ATTEMPT_MIGRATION,
+    VOICE_LEASE_LIMIT_MIGRATION,
+    VOICE_CALL_CONFIRM_MIGRATION,
+  ],
   calls: {
     "voice.session": {
       scope: "owner",
@@ -1074,7 +1181,8 @@ export const voiceDomain = {
       scope: "owner",
       parse: object({
         leaseId: string({ min: 1, max: 200 }),
-        event: literal("heartbeat", "ended", "expired", "lost"),
+        event: literal("heartbeat", "connected", "ended", "expired", "lost"),
+        attempt: optional(string({ max: 100 })),
       }),
       handler: leaseEvent,
     },

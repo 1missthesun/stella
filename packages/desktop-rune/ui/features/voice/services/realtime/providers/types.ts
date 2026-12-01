@@ -12,11 +12,14 @@ export type RealtimeTransportKind =
 export type VoiceSessionAuthority = {
   leaseId: string;
   leaseExpiresAt: number;
+  /** The call attempt this app reports connected; the call bills from that report. */
+  callAttempt?: string;
 };
 
 export const requireVoiceSessionAuthority = (value: {
   leaseId?: unknown;
   leaseExpiresAt?: unknown;
+  callAttempt?: unknown;
 }): VoiceSessionAuthority => {
   const leaseId = typeof value.leaseId === "string" ? value.leaseId.trim() : "";
   const leaseExpiresAt = value.leaseExpiresAt;
@@ -30,7 +33,11 @@ export const requireVoiceSessionAuthority = (value: {
       "Stella voice session response did not include a valid lease.",
     );
   }
-  return { leaseId, leaseExpiresAt };
+  const callAttempt =
+    typeof value.callAttempt === "string" && value.callAttempt
+      ? value.callAttempt
+      : undefined;
+  return { leaseId, leaseExpiresAt, ...(callAttempt ? { callAttempt } : {}) };
 };
 
 export interface VoiceSessionToken {
@@ -43,6 +50,7 @@ export interface VoiceSessionToken {
   sessionId?: string;
   leaseId?: string;
   leaseExpiresAt?: number;
+  callAttempt?: string;
 }
 
 export interface ProviderTokenContext {

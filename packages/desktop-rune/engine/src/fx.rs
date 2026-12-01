@@ -1889,6 +1889,20 @@ impl Compositor<Win> for Comp {
             (true, None) => None,
         });
         crate::windows::backdrop_reads(f.ui, reads);
+        // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
+        // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let mut rim: Vec<[f32; 4]> = Vec::new();
+            let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
+            for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
+                rim.clear();
+                if gpu.fx.sharp_reads(o.layer, &mut rim) {
+                    sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                }
+            }
+            f.ui.set_backdrop_sharp(sharp);
+        }
         // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
         // the glass it reaches with what that glass reads: say which slots look different from
         // the last frame for reasons their instances don't show. Moving, morphing, pressed or
@@ -1957,7 +1971,7 @@ impl Compositor<Win> for Comp {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
                             #[cfg(any(target_os = "ios", target_os = "android"))]
-                            fx.stage_blur(device, queue, enc, bd, on.layer);
+                            fx.stage_blur(device, queue, enc, bd, s.frame, on.layer);
                             #[cfg(not(any(target_os = "ios", target_os = "android")))]
                             fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }
@@ -2000,6 +2014,7 @@ impl Compositor<Win> for Comp {
                 EffectPhase::BackdropsDone(_) => {}
             }
         });
+        gpu.fx.end_frame();
         gpu.lights.retain(|_, l| l.seen);
         crate::metrics::Metrics::runtime_compiles(device);
         if !watched.is_empty() {

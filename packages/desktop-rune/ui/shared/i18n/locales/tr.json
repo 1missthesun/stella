@@ -3209,6 +3209,10 @@
         "title": "Yedek bir modele geçildi",
         "description": "Seçtiğin model kullanılamıyordu, bu yüzden Stella başka bir model kullandı."
       },
+      "cutOff": {
+        "title": "Stella’nın yanıtı modelin çıktı sınırında kesildi",
+        "continue": "Devam et"
+      },
       "loadFailed": {
         "activity": "Etkinlik yüklenemedi",
         "chatActivity": "Sohbet etkinliği yüklenemedi",

@@ -3189,6 +3189,10 @@
         "title": "代替モデルに切り替えました",
         "description": "選んだモデルが使えなかったため、Stella は別のモデルを使いました。"
       },
+      "cutOff": {
+        "title": "Stella の回答はモデルの出力上限で途切れました",
+        "continue": "続ける"
+      },
       "loadFailed": {
         "activity": "アクティビティを読み込めませんでした",
         "chatActivity": "チャットのアクティビティを読み込めませんでした",

@@ -3209,6 +3209,10 @@
         "title": "Skiftede til en reservemodel",
         "description": "Den model, du valgte, var ikke tilgængelig, så Stella brugte en anden."
       },
+      "cutOff": {
+        "title": "Stellas svar blev afbrudt ved modellens outputgrænse",
+        "continue": "Fortsæt"
+      },
       "loadFailed": {
         "activity": "Kunne ikke indlæse aktivitet",
         "chatActivity": "Kunne ikke indlæse chataktivitet",

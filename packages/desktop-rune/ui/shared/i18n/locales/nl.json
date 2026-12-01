@@ -3209,6 +3209,10 @@
         "title": "Overgeschakeld naar een reservemodel",
         "description": "Het gekozen model was niet beschikbaar, dus Stella gebruikte een ander."
       },
+      "cutOff": {
+        "title": "Het antwoord van Stella werd afgebroken bij de uitvoerlimiet van het model",
+        "continue": "Doorgaan"
+      },
       "loadFailed": {
         "activity": "Kan activiteit niet laden",
         "chatActivity": "Kan chatactiviteit niet laden",

@@ -3209,6 +3209,10 @@
         "title": "Átváltás tartalék modellre",
         "description": "A választott modell nem volt elérhető, ezért Stella egy másikat használt."
       },
+      "cutOff": {
+        "title": "Stella válasza megszakadt a modell kimeneti korlátjánál",
+        "continue": "Folytatás"
+      },
       "loadFailed": {
         "activity": "Nem sikerült betölteni a tevékenységet",
         "chatActivity": "Nem sikerült betölteni a csevegés tevékenységét",

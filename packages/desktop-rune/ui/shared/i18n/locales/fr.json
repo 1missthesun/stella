@@ -3227,6 +3227,10 @@
         "title": "Passage à un modèle de secours",
         "description": "Le modèle choisi n’était pas disponible, Stella en a donc utilisé un autre."
       },
+      "cutOff": {
+        "title": "La réponse de Stella a été coupée à la limite de sortie du modèle",
+        "continue": "Continuer"
+      },
       "loadFailed": {
         "activity": "Impossible de charger l’activité",
         "chatActivity": "Impossible de charger l’activité du chat",

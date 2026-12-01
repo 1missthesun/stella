@@ -600,35 +600,38 @@ export const ChatTimeline = memo(function ChatTimeline({
               onVisibleRows={onVisibleRows}
               onSize={mainChat ? (r) => { chatFit.content = r.h + padding.pt + padding.pb; } : undefined}
             >
-              {listItems.flatMap((item, index) => {
-                const key = rowKeys.get(item.id) ?? item.id;
-                const followStop = item.id === heldReplyId ? PHONE_REPLY_TOP : undefined;
-                const timeHeaderMs = item.type === "message" ? item.timeHeaderMs : undefined;
-                const row = (
-                  <TimelineRow
-                    key={key}
-                    rowKey={key}
-                    followStop={timeHeaderMs === undefined ? followStop : undefined}
-                    item={item}
-                    index={index}
-                    conversationId={conversationId}
-                    latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
-                    liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
-                    indicator={item.type === "working-indicator" ? indicator : undefined}
-                    onVacated={setIndicatorVacated}
-                  />
-                );
-                if (timeHeaderMs === undefined) return [row];
-                // A message's time is a row of its own, so the list holds the message where it is
-                // when the time above it goes or comes: the oldest message loaded carries one
-                // until the messages before it land.
-                return [
-                  <col key={`time:${key}`} w="full" arrivesWhole followStop={followStop}>
-                    <ChatTimeDivider timestampMs={timeHeaderMs} />
-                  </col>,
-                  row,
-                ];
-              })}
+              {(() => {
+                // `<list>` reports visible rows by its direct child index, which includes time dividers.
+                let childIndex = 0;
+                return listItems.flatMap((item) => {
+                  const key = rowKeys.get(item.id) ?? item.id;
+                  const followStop = item.id === heldReplyId ? PHONE_REPLY_TOP : undefined;
+                  const timeHeaderMs = item.type === "message" ? item.timeHeaderMs : undefined;
+                  const header =
+                    timeHeaderMs === undefined ? null : (
+                      <col key={`time:${key}`} w="full" arrivesWhole followStop={followStop}>
+                        <ChatTimeDivider timestampMs={timeHeaderMs} />
+                      </col>
+                    );
+                  if (header) childIndex += 1;
+                  const rowIndex = childIndex++;
+                  const row = (
+                    <TimelineRow
+                      key={key}
+                      rowKey={key}
+                      followStop={timeHeaderMs === undefined ? followStop : undefined}
+                      item={item}
+                      index={rowIndex}
+                      conversationId={conversationId}
+                      latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
+                      liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
+                      indicator={item.type === "working-indicator" ? indicator : undefined}
+                      onVacated={setIndicatorVacated}
+                    />
+                  );
+                  return header ? [header, row] : [row];
+                });
+              })()}
               {tail ? (
                 <col key={TAIL_ROW_KEY} id={TAIL_ROW_KEY} w="full" arrivesWhole>
                   {tail}

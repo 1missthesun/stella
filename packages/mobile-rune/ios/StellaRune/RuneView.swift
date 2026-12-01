@@ -449,6 +449,7 @@ final class RuneView: UIView {
       dismissKeyboardOnCross(id, phase, p)
       sme_touch(host, id, phase, Float(p.x), Float(p.y), t.timestamp)
     }
+    if !fingers.isEmpty, let link { pace(link, fast: true) }
     wake()
   }
 
@@ -502,6 +503,7 @@ final class RuneView: UIView {
     track(id, phase, p)
     dismissKeyboardOnCross(id, phase, p)
     sme_touch(host, id, phase, Float(p.x), Float(p.y), time ?? CACurrentMediaTime())
+    if !fingers.isEmpty, let link { pace(link, fast: true) }
     wake()
   }
 

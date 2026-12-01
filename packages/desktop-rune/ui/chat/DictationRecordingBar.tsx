@@ -12,6 +12,7 @@ import {
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { derive, mixOklch, useTokens } from "../theme";
 import type { VectorPath } from "../../host/rune-jsx/props";
+import type { HostElement } from "../../host/reconciler";
 import { onPhone } from "../shell/phone";
 
 const CONTROL = 32;
@@ -119,27 +120,42 @@ function DictationControl({ icon, iconSize, color, hoverColor, fill, title, labe
   );
 }
 
+const WAVEFORM_PHONE_FRAME_MS = 1000 / 30;
+const EMPTY_PATHS: VectorPath[] = [];
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
 const barPath = (x: number, y: number, w: number, h: number): string => {
-  const r = Math.min(w / 2, h / 2);
-  return `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+  const rx = round1(x);
+  const ry = round1(y);
+  const rw = round1(w);
+  const rh = round1(h);
+  const r = round1(Math.min(rw / 2, rh / 2));
+  const dx = round1(rw - 2 * r);
+  const dy = round1(rh - 2 * r);
+  return `M${round1(rx + r)} ${ry}h${dx}a${r} ${r} 0 0 1 ${r} ${r}v${dy}a${r} ${r} 0 0 1 ${-r} ${r}h${-dx}a${r} ${r} 0 0 1 ${-r} ${-r}v${-dy}a${r} ${r} 0 0 1 ${r} ${-r}z`;
 };
 
 function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
   const readLevelRef = useRef(readLevel);
   readLevelRef.current = readLevel;
+  const vectorEl = useRef<HostElement | null>(null);
   const [width, setWidth] = useState(0);
-  const [paths, setPaths] = useState<VectorPath[]>([]);
 
   useEffect(() => {
     if (width === 0) return;
     const wave = createDictationWaveformState();
     const midY = WAVEFORM_H / 2;
     const maxHeight = WAVEFORM_H * WAVEFORM_FILL;
+    const minIntervalMs = onPhone() ? WAVEFORM_PHONE_FRAME_MS : 0;
+    let lastDrawAt = -Infinity;
     let frame = 0;
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
+      if (minIntervalMs > 0 && now - lastDrawAt < minIntervalMs - 1) return;
+      lastDrawAt = now;
       stepDictationWaveform(wave, now, readLevelRef.current());
       const next: VectorPath[] = [];
+      let solid = "";
       const count = dictationWaveformBarCount(width);
       for (let age = 0; age < count; age += 1) {
         const offset = dictationWaveformOffset(wave, age);
@@ -147,9 +163,16 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
         if (x + DICTATION_WAVEFORM_BAR_WIDTH <= 0) break;
         const bar = dictationWaveformBarLook(dictationWaveformLevel(wave, age) ?? 0, offset, width, maxHeight);
         if (bar.height <= 0 || bar.opacity <= 0) continue;
-        next.push({ d: barPath(x, midY - bar.height / 2, DICTATION_WAVEFORM_BAR_WIDTH, bar.height), fill: color, opacity: bar.opacity });
+        const d = barPath(x, midY - bar.height / 2, DICTATION_WAVEFORM_BAR_WIDTH, bar.height);
+        if (bar.opacity >= 0.995) {
+          solid += d;
+        } else {
+          next.push({ d, fill: color, opacity: Math.round(bar.opacity * 100) / 100 });
+        }
       }
-      setPaths(next);
+      if (solid) next.push({ d: solid, fill: color });
+      // Direct host update avoids 60+ React commits/s and hits the engine's live-shape redraw path.
+      vectorEl.current?.set({ paths: next });
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
@@ -157,7 +180,7 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
 
   return (
     <box grow={1} minW={0} h={WAVEFORM_H} clip={0} inert onSize={(r) => setWidth(Math.round(r.w))}>
-      {width > 0 ? <vector w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} paths={paths} /> : null}
+      {width > 0 ? <vector ref={vectorEl} w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} paths={EMPTY_PATHS} /> : null}
     </box>
   );
 }

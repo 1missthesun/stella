@@ -317,12 +317,13 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
     for hp in haptics {
         crate::native::send(json!({ "t": "haptic", "kind": format!("{hp:?}") }));
     }
-    let scrolling = h.host.runtime().scroll_active();
+    let stage_moving = crate::stage::moving();
+    let scrolling = h.host.runtime().scroll_active() || stage_moving;
     let wake_after = match (f.wake_after_secs, covers_wake) {
         (Some(a), Some(b)) => a.min(b),
         (a, b) => a.or(b).unwrap_or(-1.0),
     };
-    SmeFrame { drew: f.drew, animating: f.animating || crate::stage::moving(), wake_after, cpu_us: f.cpu_us, scrolling }
+    SmeFrame { drew: f.drew, animating: f.animating || stage_moving, wake_after, cpu_us: f.cpu_us, scrolling }
 }
 
 #[unsafe(no_mangle)]

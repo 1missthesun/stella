@@ -254,8 +254,9 @@ export const endedKind = (applied: AgentChangeApplied): AgentEventKind => {
 export const startedKind = (applied: AgentChangeApplied): AgentEventKind =>
   applied.threadBefore?.status === "canceled" || applied.threadBefore?.status === "paused" ? "resumed" : "attempt_started";
 
+/** Run in the change's transaction, after it is recorded; `applied` has the thread's row before and after. */
 export const agentChangeHooks: Array<
-  (db: OwnerDb, threadId: string, now: number) => void
+  (db: OwnerDb, threadId: string, now: number, applied: AgentChangeApplied) => void
 > = [];
 
 export const recordAgentChange = <T>(
@@ -322,7 +323,7 @@ const applyAgentChange = <T>(
     ...(change.detail ? { detail: change.detail } : {}),
     createdAt: change.now,
   });
-  for (const hook of agentChangeHooks) hook(db, change.threadId, change.now);
+  for (const hook of agentChangeHooks) hook(db, change.threadId, change.now, applied);
   return value;
 };
 

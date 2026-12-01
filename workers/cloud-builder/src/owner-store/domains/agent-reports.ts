@@ -6,10 +6,12 @@ import {
   type AgentReportOutcome,
   type DeviceAgentReport,
   AGENT_REPORT_MAX_CHARS,
+  AGENT_VIEW_EVENT,
   silentRunReport,
+  withAgentViews,
 } from "@stella/contracts/backend/agent-reports";
 import { agentReportRecipient, agentStanding, recordedAgentFacts } from "@stella/contracts/agent-rules";
-import { resultWaitingFor, resultWakers, scheduleGoneText } from "@stella/contracts/agent-waiting";
+import { resultWaitingFor, resultWakers, scheduleGoneText, teammatesGoneText, teammateWakerThreadId } from "@stella/contracts/agent-waiting";
 import {
   AGENT_STOPPED_REASON,
   LIVE_STORED_AGENT_STATUSES,
@@ -18,7 +20,7 @@ import {
 } from "@stella/contracts/agent-status";
 import { runsAsPiAgent } from "../../cloud-agent-dispatch.js";
 import { parseCloudExecutionSelection } from "../../turn-start-request.js";
-import { agentChangeHooks, appendAgentEvent } from "./agent-events.js";
+import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent } from "./agent-events.js";
 import { deliverReportToAgent } from "./agent-threads.js";
 import { resolveCurrentDeviceId } from "./devices.js";
 import { object, optional, string } from "../args.js";
@@ -319,6 +321,55 @@ export const fileEarlierAttemptReport = (
   fileReport(db, { ...thread, attempt_generation: attemptGeneration, status: "completed" }, reportId, "completed", boundReportText(text.trim(), thread.thread_id), now);
 };
 
+const VIEWS_TOLD_EVENT = "views_told";
+
+const slugsOf = (rows: readonly { detail: string | null }[], key: "slug" | "slugs"): string[] => {
+  const slugs = new Set<string>();
+  for (const { detail } of rows) {
+    try {
+      const value = (JSON.parse(detail ?? "{}") as Record<string, unknown>)[key];
+      for (const slug of Array.isArray(value) ? value : [value]) if (typeof slug === "string" && slug) slugs.add(slug);
+    } catch {
+      // An unreadable event names no View.
+    }
+  }
+  return [...slugs];
+};
+
+/** The Views a task wrote since its last message to Stella go with this one (`itemId`, its outbox row). */
+const tellViews = (db: OwnerDb, threadId: string, conversationId: string, itemId: string, now: number): void => {
+  const told = db.one<{ seq: number | null }>(
+    "SELECT MAX(seq) AS seq FROM agent_events WHERE thread_id = ? AND kind = ?",
+    threadId,
+    VIEWS_TOLD_EVENT,
+  )?.seq ?? 0;
+  const slugs = slugsOf(
+    db.all<{ detail: string | null }>(
+      "SELECT detail FROM agent_events WHERE thread_id = ? AND kind = ? AND seq > ? ORDER BY seq",
+      threadId,
+      AGENT_VIEW_EVENT,
+      told,
+    ),
+    "slug",
+  );
+  if (slugs.length === 0) return;
+  appendAgentEvent(db, {
+    key: `${VIEWS_TOLD_EVENT}:${itemId}`,
+    kind: VIEWS_TOLD_EVENT,
+    source: "owner:report-outbox",
+    threadId,
+    conversationId,
+    detail: { reportId: itemId, slugs },
+    createdAt: now,
+  });
+};
+
+/** The Views that go with an outbox row to Stella. */
+const viewsOf = (db: OwnerDbReader, row: OutboxRow): string[] =>
+  row.requester_kind !== "conversation"
+    ? []
+    : slugsOf(db.all<{ detail: string | null }>("SELECT detail FROM agent_events WHERE event_key = ?", `${VIEWS_TOLD_EVENT}:${row.report_id}`), "slugs");
+
 const fileReport = (
   db: OwnerDb,
   thread: ThreadRow,
@@ -375,6 +426,7 @@ const fileReport = (
     now,
     now,
   );
+  if (requester.kind === "conversation" && outcome === "completed") tellViews(db, thread.thread_id, thread.conversation_id, reportId, now);
   scheduleDelivery(db, reportId, now);
 };
 
@@ -496,6 +548,71 @@ const remindLeadsOfWaitingHelpers = (db: OwnerDb, threadId: string, now: number)
 };
 
 agentChangeHooks.push(remindLeadsOfWaitingHelpers);
+
+/** A teammate that can still answer: a live attempt that isn't itself waiting. */
+const atWork = (row: ThreadRow): boolean => LIVE_STATUSES.has(row.status) && !waitOf(row);
+
+/** A task's wait when every one of its wakers is a teammate's possible reply: those teammates' threads. */
+const teammateWait = (row: ThreadRow): { key: string; teammates: string[] } | undefined => {
+  const wait = waitOf(row);
+  if (!wait?.wakers?.length) return undefined;
+  const teammates = wait.wakers.map(teammateWakerThreadId);
+  if (teammates.some((id) => id === undefined)) return undefined;
+  return { key: wait.key, teammates: [...new Set(teammates as string[])] };
+};
+
+const TEAMMATE_WAIT_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
+
+const wakeIfNoTeammateAtWork = (db: OwnerDb, waiter: ThreadRow, now: number): void => {
+  const wait = teammateWait(waiter);
+  if (!wait || !leadIdle(db, waiter)) return;
+  const teammates = wait.teammates.map((id) => ({ id, row: readThread(db, id) }));
+  if (teammates.some(({ row }) => row !== null && atWork(row))) return;
+  const noteId = agentReportReceipt(`teammates-gone:${waiter.thread_id}:${wait.key}`);
+  if (readOutbox(db, noteId)) return;
+  queueAgentNote(
+    { db, now },
+    {
+      noteId,
+      parentThreadId: waiter.thread_id,
+      conversationId: waiter.conversation_id,
+      ownerGeneration: waiter.owner_generation!,
+      fromThreadId: teammates[0]!.id,
+      text: teammatesGoneText(teammates.map(({ id, row }) => ({ threadId: id, description: row?.description || id }))),
+    },
+  );
+};
+
+/**
+ * A task that ended waiting only for teammates' replies (a teammate owes no answer to a note) is woken once none of
+ * them is at work any more, so the wait always resolves: whichever lands second here, the task's wait or the last
+ * teammate leaving work, wakes it with a note saying no reply is coming. Once per wait. Wherever either runs: a
+ * computer's tasks and their waits are recorded here too.
+ */
+const wakeTasksPastTheirTeammates = (db: OwnerDb, threadId: string, now: number, applied: AgentChangeApplied): void => {
+  const thread = readThread(db, threadId);
+  if (!thread) return;
+  wakeIfNoTeammateAtWork(db, thread, now);
+  const before = applied.threadBefore as ThreadRow | null;
+  if (!before || !atWork(before) || atWork(thread)) return;
+  // It just left work: tasks waiting on its reply. Their wakers name its thread. instr, not LIKE: the owner store's
+  // SQLite refuses LIKE patterns over 50 bytes ("pattern too complex"), which would roll back this thread's change.
+  const named = `(thread_id: ${threadId})`;
+  for (const waiter of db.all<ThreadRow>(
+    `SELECT * FROM agent_threads
+      WHERE updated_at >= ? AND thread_id <> ?
+        AND ((status = 'completed' AND instr(result_json, ?) > 0) OR (status = 'running' AND instr(idle_json, ?) > 0))
+      LIMIT 50`,
+    now - TEAMMATE_WAIT_LOOKBACK_MS,
+    threadId,
+    named,
+    named,
+  )) {
+    if (teammateWait(waiter)?.teammates.includes(threadId)) wakeIfNoTeammateAtWork(db, waiter, now);
+  }
+};
+
+agentChangeHooks.push(wakeTasksPastTheirTeammates);
 
 const settle = (
   ctx: OwnerContext,
@@ -648,7 +765,7 @@ const deliverToConversation = async (
       ownerGeneration,
       conversationId: row.requester_id,
       clientMsgId: row.report_id,
-      prompt: row.text,
+      prompt: withAgentViews(row.text, viewsOf(ctx.db, row)),
     });
   } else {
     await ctx.host.deliverAgentCompletion({
@@ -661,6 +778,7 @@ const deliverToConversation = async (
       ...(row.outcome === "completed"
         ? { resultJson: JSON.stringify({ finalText: row.text }) }
         : { errorMessage: row.text }),
+      views: viewsOf(ctx.db, row),
       threadUpdatedAt: thread?.updated_at ?? row.created_at,
       clientMsgId: agentReportReceipt(row.report_id),
     });
@@ -832,6 +950,7 @@ export const queueStellaNote = (
     ctx.now,
     ctx.now,
   );
+  tellViews(ctx.db, args.fromThreadId, args.conversationId, args.noteId, ctx.now);
   scheduleDelivery(ctx.db, args.noteId, ctx.now);
 };
 
@@ -905,7 +1024,8 @@ const deviceReports = (
       description: row.description,
       agentType: row.agent_type,
       outcome: row.outcome,
-      text: row.text,
+      // After the result: the computer puts a report's whole text under `result:`, and `presentation:` ends its body.
+      text: withAgentViews(row.text, viewsOf(db, row)),
       createdAt: row.created_at,
     }));
 

@@ -2,7 +2,7 @@
 // here. journalMirror writes it exactly as it writes a cloud chat's journal, and a paired device reads
 // it over the device link with the cloud's conversation protocol, so both paths share one model.
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { JournalHubHead } from "@stella/contracts/conversation-channel";
@@ -29,11 +29,13 @@ type Book = {
   turns: Map<string, { turnId: string; leaseToken: string; promptSeq?: number; ended: boolean }>;
   live: Map<string, LiveTurnSnapshot>;
   fresh: boolean;
+  /** The file's length after its last whole line: a write that fails part-way is cut back to it. */
+  bytes: number;
 };
 
 export type LocalJournalChange =
   | { conversationId: string; records: JournalRecord[] }
-  | { conversationId: string; frame: Extract<ServerFrame, { type: "tool" }> };
+  | { conversationId: string; frame: Extract<ServerFrame, { type: "tool" | "hold" }> };
 
 const READ_PAGE = 500;
 const LOCAL_GENERATION = "local";
@@ -53,29 +55,60 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
     }
   };
 
+  const writeLines = (opened: Book, values: object[]) => {
+    const text = values.map((value) => `${JSON.stringify(value)}\n`).join("");
+    try {
+      appendFileSync(opened.file, text, { mode: 0o600 });
+    } catch (error) {
+      try {
+        truncateSync(opened.file, opened.bytes);
+      } catch {}
+      throw error;
+    }
+    opened.bytes += Buffer.byteLength(text);
+  };
+
   const book = (conversationId: string): Book => {
     const known = books.get(conversationId);
     if (known) return known;
     mkdirSync(options.dir, { recursive: true, mode: 0o700 });
     const file = join(options.dir, `${encodeURIComponent(conversationId)}.jsonl`);
-    const opened: Book = { file, epoch: 0, records: [], appendIds: new Set(), turns: new Map(), live: new Map(), fresh: false };
-    let raw = "";
+    const opened: Book = { file, epoch: 0, records: [], appendIds: new Set(), turns: new Map(), live: new Map(), fresh: false, bytes: 0 };
+    let raw = Buffer.alloc(0);
     try {
-      raw = readFileSync(file, "utf8");
+      raw = readFileSync(file);
     } catch {}
-    for (const line of raw.split("\n")) {
-      if (!line.trim()) continue;
+    // Read whole lines in order, up to the first one that doesn't follow on. What comes after goes:
+    // a last line with no newline is a write cut short that nobody read, but whole lines after a
+    // damaged one may have reached paired devices, so their seqs start over under a new epoch.
+    let kept = 0;
+    let broken = false;
+    for (let start = 0; start < raw.length; ) {
+      const end = raw.indexOf(0x0a, start);
+      if (end < 0) break;
+      const line = raw.toString("utf8", start, end);
+      start = end + 1;
+      if (!line.trim()) {
+        kept = start;
+        continue;
+      }
       let value: Stored | { epoch: number };
       try {
         value = JSON.parse(line) as Stored | { epoch: number };
       } catch {
-        continue;
+        broken = true;
+        break;
       }
       if (!("seq" in value)) {
         opened.epoch = value.epoch;
+        kept = start;
         continue;
       }
-      if (value.seq !== (opened.records.at(-1)?.seq ?? 0) + 1) continue;
+      if (value.seq !== (opened.records.at(-1)?.seq ?? 0) + 1) {
+        broken = true;
+        break;
+      }
+      kept = start;
       opened.records.push(value);
       if (value.appendId) opened.appendIds.add(value.appendId);
       if (value.localTurnId && value.leaseToken) {
@@ -91,11 +124,23 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
         if (turn) turn.ended = true;
       }
     }
+    opened.bytes = kept;
+    if (kept < raw.length) {
+      appendFileSync(`${file}.dropped`, raw.subarray(kept), { mode: 0o600 });
+      truncateSync(file, kept);
+      options.report(new Error(`Moved a damaged end of ${file} (${raw.length - kept} bytes) to ${file}.dropped`));
+      if (broken && opened.epoch) {
+        opened.epoch = Math.max(Date.now(), opened.epoch + 1);
+        writeLines(opened, [{ epoch: opened.epoch }]);
+        // With nothing left, the chat's history goes back in as it does for a new journal.
+        opened.fresh = opened.records.length === 0;
+      }
+    }
     for (const turn of opened.turns.values()) if (!turn.ended) opened.live.set(turn.turnId, { turnId: turn.turnId, tools: [] });
     if (!opened.epoch) {
       opened.epoch = Date.now();
       opened.fresh = true;
-      appendFileSync(file, `${JSON.stringify({ epoch: opened.epoch })}\n`, { mode: 0o600 });
+      writeLines(opened, [{ epoch: opened.epoch }]);
     }
     books.set(conversationId, opened);
     return opened;
@@ -110,7 +155,7 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
       seq += 1;
       written.push({ ...draft, seq, createdAtMs: draft.createdAtMs ?? now });
     }
-    appendFileSync(opened.file, written.map((record) => `${JSON.stringify(record)}\n`).join(""));
+    writeLines(opened, written);
     opened.records.push(...written);
     for (const record of written) if (record.appendId) opened.appendIds.add(record.appendId);
     emit({ conversationId, records: written.map(publicRecord) });
@@ -215,6 +260,14 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
           });
         }
         opened.live.set(known.turnId, live);
+      },
+      hold: (update) => {
+        const opened = book(conversationId);
+        const known = opened.turns.get(update.localTurnId);
+        if (!known || known.ended || known.leaseToken !== update.leaseToken) return;
+        const { hold: _was, ...live } = opened.live.get(known.turnId) ?? { turnId: known.turnId, tools: [] };
+        opened.live.set(known.turnId, update.hold ? { ...live, hold: update.hold } : live);
+        emit({ conversationId, frame: { type: "hold", turnId: known.turnId, hold: update.hold } });
       },
       appendVoice: async (said) => {
         appendOnce(said.appendId, [

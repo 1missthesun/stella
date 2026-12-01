@@ -35,6 +35,8 @@ export function canonicalWorkingState(args: {
   hasQueuedSend?: boolean;
   caughtUp?: boolean;
   authoritativeActivity?: "idle" | "running";
+  /** The running turn's hold (`live.hold`) in the phone's words. */
+  holdStatus?: string | null;
 }): { sending: boolean; workingIndicator: WorkingIndicatorState } {
   const trustRecords = args.caughtUp !== false;
   const runningTurnId = trustRecords
@@ -80,6 +82,7 @@ export function canonicalWorkingState(args: {
             }
           : {}),
         ...((!journal.answerLanded || args.hasQueuedSend) && live?.toolLabel ? { statusText: live.toolLabel } : {}),
+        ...(live?.hold && args.holdStatus && !journal.answerLanded ? { statusText: args.holdStatus } : {}),
         ...(deviceTool ? { toolName: deviceTool,
           toolCallId: args.localIndicator.toolCallId,
           statusText: args.localIndicator.status } : {}),

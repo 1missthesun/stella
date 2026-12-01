@@ -7,7 +7,11 @@ import {
   type SharedMicrophoneLease,
 } from "@/features/voice/services/shared-microphone";
 import { DictationRefusedError, DictationStream } from "./dictation-stream";
-import { transcribeDictation, type DictationRoute } from "./dictation-transcriber";
+import {
+  DictationRequestError,
+  transcribeDictation,
+  type DictationRoute,
+} from "./dictation-transcriber";
 import {
   NativeCapture,
   nativeMicrophoneReady,
@@ -28,6 +32,15 @@ const PRE_ROLL_MS = 300;
 const WARM_CONTEXT_IDLE_MS = 60_000;
 const ARMED_PRE_ROLL_MS = 1_500;
 const BROWSER_DRAIN_MS = 120;
+const STREAM_FINAL_HEDGE_MS = 700;
+// A press often lands while the last word is still sounding, or still on its
+// way from the microphone; stopping there clips the word and the recognizer
+// can drop it. The capture runs on while the voice does, until it has been
+// quiet this long, and never longer than the cap.
+const VOICE_TAIL_QUIET_MS = 60;
+const VOICE_TAIL_MAX_MS = 250;
+const VOICE_MIN_RMS = 0.004;
+const VOICE_OVER_FLOOR = 3;
 const LIVE_TIMEOUT_MS = 10_000;
 // The browser pads a microphone that is still starting with zeros, but a quiet
 // headset that gates its noise delivers nothing else.
@@ -60,6 +73,23 @@ const rmsOf = (pcm: Int16Array): number => {
 };
 
 const NATIVE_ROOM_RMS = 0.02;
+
+const retryable = (error: unknown): boolean =>
+  !(error instanceof DictationRequestError) ||
+  error.status >= 500 ||
+  error.status === 408;
+
+const transcribeRecording = async (
+  wav: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<string> => {
+  try {
+    return await transcribeDictation(wav, signal);
+  } catch (error) {
+    if (signal.aborted || !retryable(error)) throw error;
+    return await transcribeDictation(wav, signal);
+  }
+};
 
 const aboveRoomNoise = (rms: number): number =>
   Math.sqrt(Math.max(0, rms * rms - NATIVE_ROOM_RMS * NATIVE_ROOM_RMS));
@@ -351,6 +381,8 @@ export class DictationSession {
   private stopRequested = false;
   private readonly meter = createDictationLevelMeter();
   private pressedAt = 0;
+  private noiseFloor = 0;
+  private lastVoiceAt = 0;
   private marks: Record<string, number> = {};
 
   isActive(): boolean {
@@ -374,6 +406,8 @@ export class DictationSession {
     this.needsKey = false;
     this.heard = false;
     this.silentSamples = 0;
+    this.noiseFloor = 0;
+    this.lastVoiceAt = 0;
     this.streaming = false;
     this.recording = new PcmRecording();
     this.unrouted = [];
@@ -454,6 +488,7 @@ export class DictationSession {
     const controller = new AbortController();
     this.transcription = controller;
     this.setState("transcribing");
+    await this.voiceTail();
     const capture = this.capture;
     this.capture = null;
     await capture?.drain();
@@ -606,6 +641,7 @@ export class DictationSession {
       }, 1500);
     }
     this.meter.pushRms(frame.rms, (frame.pcm.length * 1000) / TARGET_SAMPLE_RATE);
+    this.trackVoice(frame.rms);
     this.record(frame.pcm);
     if (!this.heard) {
       this.silentSamples += frame.pcm.length;
@@ -617,6 +653,28 @@ export class DictationSession {
     if (this.recording.full && this.state === "listening") {
       console.warn("[dictation] hit max recording length, auto-stopping");
       void this.stop();
+    }
+  }
+
+  private trackVoice(rms: number): void {
+    // The floor follows the room down at once and up slowly, so speech never becomes the floor.
+    this.noiseFloor =
+      this.noiseFloor === 0 || rms < this.noiseFloor
+        ? rms
+        : this.noiseFloor * 0.995 + rms * 0.005;
+    if (rms > Math.max(VOICE_MIN_RMS, this.noiseFloor * VOICE_OVER_FLOOR)) {
+      this.lastVoiceAt = performance.now();
+    }
+  }
+
+  private async voiceTail(): Promise<void> {
+    const deadline = performance.now() + VOICE_TAIL_MAX_MS;
+    while (
+      performance.now() < deadline &&
+      performance.now() - this.lastVoiceAt < VOICE_TAIL_QUIET_MS &&
+      !this.cancelled
+    ) {
+      await wait(10);
     }
   }
 
@@ -723,20 +781,58 @@ export class DictationSession {
     signal: AbortSignal,
   ): Promise<string> {
     const stream = this.stream;
-    let failure: unknown = null;
-    const text = await this.finishStream().catch((error: unknown) => {
-      failure = error;
-      return "";
+    const speech = recording.hasSpeech();
+    const wav = recording.toWav();
+    const batch = new AbortController();
+    const abortBatch = () => batch.abort();
+    signal.addEventListener("abort", abortBatch, { once: true });
+    let transcribing: Promise<string> | null = null;
+    const transcribe = () =>
+      (transcribing ??= transcribeRecording(wav, batch.signal));
+    let hedged: (text: string) => void = () => undefined;
+    const hedge = new Promise<string>((resolve) => {
+      hedged = resolve;
     });
-    if (text || signal.aborted) return text;
-    if (failure === null && !recording.hasSpeech()) return "";
+    // The relay normally answers endStream within half a second; past that the
+    // recording is transcribed alongside, so a stalled stream costs no more wait.
+    const hedgeTimer = speech
+      ? setTimeout(() => {
+          transcribe().then(hedged, () => undefined);
+        }, STREAM_FINAL_HEDGE_MS)
+      : null;
     try {
-      return await transcribeDictation(recording.toWav(), signal);
-    } catch (error) {
+      const first = await Promise.race([
+        this.finishStream().then(
+          (text) => ({ text, failure: null as unknown }),
+          (failure: unknown) => ({ text: "", failure: failure ?? new Error("Dictation failed.") }),
+        ),
+        hedge.then((text) => ({ text, failure: null as unknown, batch: true })),
+      ]);
       if (signal.aborted) return "";
-      const partial = stream?.partial ?? "";
-      if (partial || failure === null) return partial;
-      throw error;
+      if ("batch" in first) {
+        stream?.cancel();
+        return first.text;
+      }
+      if (first.failure === null && (first.text || !speech)) return first.text;
+      // The relay closed without a final (or with an empty one while there was
+      // speech): its partial can lack the last words, so the recording decides.
+      console.warn(
+        "[dictation] stream ended without a final; transcribing the recording:",
+        first.failure instanceof Error ? first.failure.message : "empty final",
+      );
+      try {
+        return await transcribe();
+      } catch (error) {
+        if (signal.aborted) return "";
+        const partial = stream?.partial ?? "";
+        if (!partial) throw error;
+        console.error("[dictation] transcribing the recording failed; keeping the live transcript:", error);
+        return partial;
+      }
+    } finally {
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      signal.removeEventListener("abort", abortBatch);
+      batch.abort();
     }
   }
 

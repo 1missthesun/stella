@@ -6,6 +6,7 @@ import { builtinModules } from "node:module";
 import {
   mkdir,
   mkdtemp,
+  readFile,
   rename,
   rm,
   writeFile,
@@ -53,6 +54,21 @@ export const serverRelease = () => {
   };
 };
 
+// TypeScript (the view tool's prop check) takes a bundle for Node, since esbuild's `require`
+// shim always exists, and then reaches for fs. It runs here as in a browser: the check gives it
+// every file itself.
+const NODE_CHECK = "function isNodeLikeSystem() {";
+const typescriptOffNode = {
+  name: "typescript-off-node",
+  setup(worker) {
+    worker.onLoad({ filter: /[/\\]typescript[/\\]lib[/\\]typescript\.js$/ }, async (args) => {
+      const source = await readFile(args.path, "utf8");
+      if (!source.includes(NODE_CHECK)) throw new Error(`${args.path} no longer has ${NODE_CHECK}`);
+      return { contents: source.replace(NODE_CHECK, `${NODE_CHECK}\n  return false;`), loader: "js" };
+    });
+  },
+};
+
 /** Keep real import() boundaries; Wrangler's normal bundle flattens them. */
 export const buildWorker = async ({ outdir = workerBuildDirectory } = {}) => {
   const sandboxCode = await buildSandboxCode();
@@ -84,6 +100,7 @@ export const buildWorker = async ({ outdir = workerBuildDirectory } = {}) => {
     metafile: true,
     write: false,
     logLevel: "warning",
+    plugins: [typescriptOffNode],
   });
   const modules = Object.entries(result.metafile.outputs).filter(([file]) =>
     file.endsWith(".js"),

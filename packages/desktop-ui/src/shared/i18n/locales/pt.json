@@ -705,6 +705,14 @@
       "description": "Não precisa de nenhuma assinatura de IA. Sua mensagem é enviada assim que você entrar.",
       "signIn": "Entrar"
     },
+    "turnHold": {
+      "signIn": "Aguardando você entrar no {provider} em {computer}",
+      "signInNoComputer": "Aguardando você entrar no {provider}",
+      "keychain": "Aguardando {computer} encontrar seu login do {provider}",
+      "usageLimitUntil": "Pausado pelo limite de uso do Claude até {time}",
+      "usageLimit": "Pausado pelo limite de uso do Claude",
+      "usageLimitMonthly": "Pausado pelo limite de gastos mensal do Claude"
+    },
     "connectPlan": {
       "outTitle": "Você usou seu uso gratuito",
       "outBody": "Continue grátis com o plano de IA que você já tem.",
@@ -3170,6 +3178,10 @@
       "closePanel": "Fechar o painel",
       "openPanel": "Abrir o painel"
     },
+    "models": {
+      "title": "Modelos",
+      "showInComposer": "Mostrar na caixa de mensagem"
+    },
     "rightSidebar": {
       "resize": "Redimensionar o painel de exibição",
       "resizeHint": "Arraste para redimensionar · clique duas vezes para redefinir",
@@ -4139,7 +4151,8 @@
     },
     "enter": {
       "title": "Usar o Stella de outro computador",
-      "intro": "Ou digite o código de Configurações › Conta › Conectar um dispositivo daquele computador.",
+      "intro": "Digite o código de Configurações › Conta › Conectar um dispositivo daquele computador.",
+      "introAfterNearby": "Ou digite o código de Configurações › Conta › Conectar um dispositivo daquele computador.",
       "label": "Código",
       "connect": "Conectar",
       "connecting": "Conectando…"
@@ -4157,6 +4170,7 @@
     "chat": {
       "offline": "{name} está em repouso ou offline. Reconecta automaticamente.",
       "held": "{name} está em repouso ou offline. Sua mensagem será enviada quando ele voltar.",
+      "dontSend": "Não enviar",
       "connecting": "Conectando a {name}…",
       "unpaired": "{name} desemparelhou este dispositivo.",
       "back": "Voltar a este computador",
@@ -4183,6 +4197,55 @@
       "deny": "Não permitir",
       "allow": "Permitir",
       "allowIntro": "Permita apenas se estiver a ligar {name} agora."
+    },
+    "errors": {
+      "notACode": "Isso não é um código de pareamento do Stella.",
+      "codeIncomplete": "Esse código de pareamento está incompleto. Copie-o novamente.",
+      "codeDamaged": "Esse código de pareamento está danificado. Copie-o novamente.",
+      "codeNewer": "Esse código de pareamento é de uma versão mais nova do Stella. Atualize o Stella neste dispositivo.",
+      "codeNoComputer": "Esse código de pareamento não indica nenhum computador.",
+      "ownCode": "Esse é o código de pareamento deste próprio dispositivo. Abra-o no outro dispositivo.",
+      "unreachable": "Não foi possível acessar esse computador. Verifique se o Stella está aberto nele e tente novamente.",
+      "noAnswerOpen": "O computador não respondeu. Verifique se o Stella está aberto nele.",
+      "noAnswer": "O computador não respondeu.",
+      "closed": "O computador encerrou a conexão.",
+      "codeUsed": "Esse código de pareamento expirou ou já foi usado. Mostre um novo no computador.",
+      "notPaired": "Este dispositivo não está pareado com esse computador.",
+      "nearbyUnavailable": "A busca de computadores nesta rede não está disponível aqui.",
+      "nearbyOff": "A busca de computadores nesta rede está desativada. Ative-a em Configurações.",
+      "nearbyBusy": "Esse computador está respondendo a outro dispositivo. Tente novamente em instantes.",
+      "nearbyRefused": "Esse computador não aceita dispositivos próximos.",
+      "nearbyNotLocal": "Esse computador só pareia dispositivos próximos na própria rede. Use o código QR ou o código curto dele.",
+      "nearbyPaused": {
+        "many": "Esse computador pausou o pareamento por proximidade após muitas tentativas. Tente novamente em {count} minutos ou use o código QR dele.",
+        "one": "Esse computador pausou o pareamento por proximidade após muitas tentativas. Tente novamente em {count} minuto ou use o código QR dele.",
+        "other": "Esse computador pausou o pareamento por proximidade após muitas tentativas. Tente novamente em {count} minutos ou use o código QR dele."
+      },
+      "nearbyDeclined": "Esse computador não aceitou a solicitação.",
+      "nearbyDenied": "Esse computador não permitiu.",
+      "digitsNeeded": "Digite os seis dígitos mostrados no computador.",
+      "requestEnded": "Essa solicitação terminou. Peça ao computador novamente.",
+      "digitsWrong": {
+        "many": "Esses dígitos não correspondem. Restam {count} tentativas.",
+        "one": "Esses dígitos não correspondem. Resta {count} tentativa.",
+        "other": "Esses dígitos não correspondem. Restam {count} tentativas."
+      },
+      "digitsUsedUp": "Esses dígitos não corresponderam. Peça ao computador novamente.",
+      "requestEndedByComputer": "O computador encerrou a solicitação. Peça novamente.",
+      "serviceUnreachable": "Não foi possível acessar o serviço de pareamento do Stella. Verifique a conexão com a internet ou use o código offline.",
+      "shortOff": "Os códigos curtos estão desativados neste dispositivo. Use o código offline.",
+      "shortUsedUp": "As tentativas erradas esgotaram os códigos curtos deste pareamento. Use o código QR ou comece o pareamento de novo.",
+      "tooManyCodes": "Muitos códigos desta rede agora há pouco. Aguarde um minuto ou use o código offline.",
+      "serviceRefused": "O serviço de pareamento do Stella recusou o código ({status}). Use o código offline.",
+      "serviceBusy": "O serviço de pareamento do Stella está ocupado. Tente novamente ou use o código offline.",
+      "shortFormat": "Esse código deve ter 9 letras e números, como K7M-Q2X-49P.",
+      "shortGone": "Esse código expirou ou não existe. Verifique-o ou mostre um novo no computador.",
+      "tooManyTries": "Muitas tentativas desta rede agora há pouco. Aguarde um minuto e tente novamente.",
+      "shortUsed": "Esse código já foi usado. Mostre um novo no computador.",
+      "shortMismatchNew": "Esse código não corresponde. Verifique-o e tente novamente com um novo código do computador.",
+      "shortMismatch": "Esse código não corresponde. Verifique-o e tente novamente.",
+      "linkNotRunning": "A conexão entre dispositivos não está em execução.",
+      "pairingUnfinished": "O pareamento não foi concluído."
     }
   }
 }

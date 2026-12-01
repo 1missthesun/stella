@@ -694,7 +694,9 @@ export class Sandbox extends DurableObject<Env> {
       else await booting;
     }
     if (this.#container.running && !boot.spare && boot.owner && this.ctx.storage.kv.get<string>(SPARE_KEY) !== undefined) {
-      await this.#adoptSpare(boot);
+      // A spare holds the world it booted into; work of any other world must never see those files.
+      if (boot.world && this.ctx.storage.kv.get<string>(WORLD_KEY) !== boot.world) await this.#discardSpare();
+      else await this.#adoptSpare(boot);
     }
     if (this.#container.running) {
       if (!joined) await touchContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
@@ -764,6 +766,29 @@ export class Sandbox extends DurableObject<Env> {
     });
     this.#booting = adopting;
     await adopting;
+  }
+
+  // Stops a spare that was handed to work of another world, so the caller boots a clean container for its own world.
+  // The spare stays marked until it is gone: a failed stop must never leave it to be relabelled and reused.
+  async #discardSpare(): Promise<void> {
+    const discarding: Promise<void> = (async () => {
+      const cpuUsec = await this.#readCpu();
+      await this.#container.destroy();
+      await this.#closeMeter(Date.now(), cpuUsec, "succeeded");
+      this.ctx.storage.kv.delete(SPARE_KEY);
+      await settleContainer(this.env, this.ctx.id.toString()).catch(() => undefined);
+      console.log(
+        JSON.stringify({
+          level: "warn",
+          event: "sandbox_spare_world_refused",
+          sandbox: this.ctx.id.toString().slice(0, 12),
+        }),
+      );
+    })().finally(() => {
+      if (this.#booting === discarding) this.#booting = null;
+    });
+    this.#booting = discarding;
+    await discarding;
   }
 
   #withWorld(input: SandboxBoot): SandboxBoot {

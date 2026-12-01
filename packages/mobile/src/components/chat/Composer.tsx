@@ -89,7 +89,6 @@ export const draftHasText = (draft: string) => draft.trim().length > 0;
 type ComposerStyles = ReturnType<typeof makeComposerStyles>;
 
 export type ComposerModelPickerConfig = {
-  pinned: boolean;
   label: string;
   loading?: boolean;
   effortLabel: string;
@@ -436,7 +435,7 @@ export const Composer = memo(function Composer({
     resolveComposerExpanded({
       expanded,
       dictationBelow,
-      modelPickerPinned: Boolean(modelPicker?.pinned),
+      modelPickerShown: Boolean(modelPicker),
       hasAttachments:
         (attachments?.length ?? 0) > 0 || (pastedTexts?.length ?? 0) > 0,
       hasQuotes: (quotes?.length ?? 0) > 0,
@@ -493,7 +492,7 @@ export const Composer = memo(function Composer({
   const toolbarMicButton = renderMicButton({
     top: TOOLBAR_MIC_TOP_REACH,
     bottom: TOOLBAR_MIC_BOTTOM_REACH,
-    left: modelPicker?.pinned ? TOOLBAR_GAP_SHARE : OPEN_SPACE_REACH,
+    left: modelPicker ? TOOLBAR_GAP_SHARE : OPEN_SPACE_REACH,
     right: TOOLBAR_GAP_SHARE,
   });
 
@@ -781,7 +780,7 @@ export const Composer = memo(function Composer({
                 <View style={styles.toolbar}>
                   <View style={styles.toolbarLeft}>{plusButton}</View>
                   <View style={styles.toolbarRight}>
-                    {modelPicker?.pinned ? (
+                    {modelPicker ? (
                       <View ref={modelPickerAnchorRef} collapsable={false}>
                         <Pressable
                           onPress={onPressModelPicker}

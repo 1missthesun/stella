@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { runDirFor } from "./run-dirs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const args = process.argv.slice(2);
@@ -30,7 +31,7 @@ const ONLY = new Set((flag("--only", "launch,scroll,stream,viewers,detach,settin
 const OUT = flag("--out", path.join(os.tmpdir(), `rune-perf-${Date.now()}.json`))!;
 const MODE = flag("--mode", "production")!;
 const FIXTURES = flag("--fixtures", path.join(ROOT, "scripts/perf-fixtures"))!;
-const RUN_DIR = `/tmp/sr-${RUN}`;
+const RUN_DIR = runDirFor(RUN);
 
 const sleep = (ms: number) => Bun.sleep(ms);
 const log = (...a: unknown[]) => console.error(`[perf ${new Date().toISOString().slice(11, 23)}]`, ...a);
@@ -154,7 +155,7 @@ const memory = () => { const m = byRole(pss); return { totalPssMB: r1(Object.val
 const results: Record<string, any> = { at: new Date().toISOString(), run: RUN, mode: MODE, n: N, git: spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(), load: os.loadavg() };
 
 const start = (fresh: boolean) => {
-  if (existsSync(path.join(RUN_DIR, "run.json"))) session(["stop"]);
+  if (existsSync(path.join(RUN_DIR, "run.json"))) session(["stop", ...(fresh ? [] : ["--keep-data"])]);
   // A start rewrites metrics.jsonl: read it from the first line this launch wrote.
   metricsOffset = Infinity;
   const at = Date.now();

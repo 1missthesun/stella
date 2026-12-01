@@ -142,6 +142,7 @@ export class DictationStream {
   private socket: WebSocket | null = null;
   private transcript = "";
   private finalTranscript = "";
+  private sawFinal = false;
   private streamError: Error | null = null;
   private finishResolve: ((value: string) => void) | null = null;
   private finishReject: ((reason: Error) => void) | null = null;
@@ -189,14 +190,12 @@ export class DictationStream {
         );
       } else if (this.finishReject && this.streamError) {
         this.finishReject(this.streamError);
-      } else if (
-        this.finishResolve &&
-        (event.code === 1000 || this.finalTranscript)
-      ) {
-        this.finishResolve(this.finalTranscript || this.transcript);
+      } else if (this.finishResolve && this.sawFinal) {
+        this.finishResolve(this.finalTranscript);
       } else if (this.finishReject) {
+        // A close without a final, even a clean one, can leave the last words untranscribed.
         this.finishReject(
-          new Error(event.reason || "Dictation disconnected."),
+          new Error(event.reason || "Dictation ended without a final transcript."),
         );
       } else if (!this.cancelled) {
         this.fail(
@@ -266,6 +265,7 @@ export class DictationStream {
   cancel(): void {
     this.cancelled = true;
     this.openSettle?.(new Error("Dictation cancelled."));
+    this.finishReject?.(new Error("Dictation cancelled."));
     this.clearFinishHandlers();
     this.socket?.close(1000, "Cancelled");
     this.socket = null;
@@ -307,7 +307,10 @@ export class DictationStream {
           ? frame.text
           : "";
     this.transcript = text;
-    if (frame.final === true) this.finalTranscript = text;
+    if (frame.final === true) {
+      this.finalTranscript = text;
+      this.sawFinal = true;
+    }
   }
 
   private clearFinishHandlers(): void {

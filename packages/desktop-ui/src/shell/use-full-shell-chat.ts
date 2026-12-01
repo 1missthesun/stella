@@ -33,6 +33,7 @@ import { useChatStore } from "@/context/chat-store-context";
 import type { SendMessageArgs } from "@/features/chat/streaming/chat-types";
 import {
   addWaitingMessage,
+  isAccountScope,
   removeWaitingMessage,
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
@@ -43,6 +44,7 @@ import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-at
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
+import { useTurnHoldStatus } from "@/features/chat/use-turn-hold-status";
 import {
   turnActivity,
   turnActivityBusy,
@@ -77,6 +79,8 @@ import { parseWelcomeMark } from "@stella/contracts/welcome-message";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 
 const composerOwner = viewAtom("composer.owner", "");
+const isSignedOutScope = (scope: string | undefined) =>
+  scope === "signed-out" || Boolean(scope?.startsWith("anonymous:"));
 const NO_NEWER_CLOUD_MESSAGES = () => false;
 const EMPTY_EVENTS: EventRecord[] = [];
 const NO_JOURNALED_TURNS: ReturnType<typeof journaledPiTurns> = new Map();
@@ -130,10 +134,20 @@ export function useFullShellChat({
   // Null at first, so the open chat's kept draft comes back when Stella starts.
   const previousComposerConversationIdRef = useRef<string | null>(null);
   const pendingAutoSendTextRef = useRef<string | null>(null);
+  const signedInFromSignedOutRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
     const scope = `${accountScope}\0${storageMode}`;
-    if (composerOwner.get() === scope) return;
+    const previousScope = composerOwner.get();
+    if (previousScope === scope) return;
+    // Signing in from a signed-out (or trial) chat is the same person: what they were typing stays,
+    // through the sign-in and the storage switch that follows it.
+    const previousAccountScope = previousScope.split("\0")[0];
+    const keepDraft =
+      isAccountScope(accountScope) &&
+      (isSignedOutScope(previousAccountScope) ||
+        (previousAccountScope === accountScope && signedInFromSignedOutRef.current === accountScope));
+    signedInFromSignedOutRef.current = keepDraft && previousAccountScope !== accountScope ? accountScope : null;
     discardViewState();
     composerOwner.set(scope);
     closeOpenItems();
@@ -145,6 +159,7 @@ export function useFullShellChat({
     }
     composerTabMemory.clear();
     previousComposerConversationIdRef.current = null;
+    if (keepDraft) return;
     setMessage("");
     setChatContext(null);
     setSelectedText(null);
@@ -333,15 +348,6 @@ export function useFullShellChat({
       noteChatHead(activeConversationId, newestRecordedSequence);
     }
   }, [activeConversationId, newestRecordedSequence]);
-  const awaitingLocalAdmission = useMemo(() => {
-    const persistedIds = acceptedUserMessageIds(persistedMessages);
-    return localOptimisticEvents.some(
-      (event) => event.type === "user_message" && !persistedIds.has(event._id),
-    );
-  }, [localOptimisticEvents, persistedMessages]);
-  const awaitingMessageAdmission = cloudChat.sendsThroughJournal
-    ? cloudChat.awaitingAdmission
-    : awaitingLocalAdmission;
   const piAgentEvents = useMemo(
     () => piAgentActivityEvents(threadActivityRecords),
     [threadActivityRecords],
@@ -376,6 +382,19 @@ export function useFullShellChat({
   const optimisticEvents = cloudChat.sendsThroughJournal
     ? cloudChat.optimisticEvents
     : desktopOptimisticEvents;
+  // A send marked not sent isn't being taken in, so it doesn't keep the chat working.
+  const awaitingLocalAdmission = useMemo(() => {
+    const persistedIds = acceptedUserMessageIds(persistedMessages);
+    return desktopOptimisticEvents.some(
+      (event) =>
+        event.type === "user_message" &&
+        !persistedIds.has(event._id) &&
+        event.payload?.sendFailed === undefined,
+    );
+  }, [desktopOptimisticEvents, persistedMessages]);
+  const awaitingMessageAdmission = cloudChat.sendsThroughJournal
+    ? cloudChat.awaitingAdmission
+    : awaitingLocalAdmission;
   const runtimeStatusText = piChat.runtimeStatusText;
   const isCompacting = piChat.isCompacting;
   const latestCompletedTool = piChat.latestCompletedTool;
@@ -390,7 +409,7 @@ export function useFullShellChat({
         records: cloudChat.records,
         polled: piChat.remoteTurns,
         ownDeviceId,
-        deviceless: cloudChat.isWebShell,
+        deviceless: cloudChat.isWebShell || remoteChat,
       }),
     [
       cloudChat.conversation.state.live,
@@ -403,6 +422,9 @@ export function useFullShellChat({
       piChat.remoteTurns,
       remoteChat,
     ],
+  );
+  const heldStatusText = useTurnHoldStatus(
+    runningElsewhere && !piChat.isRunningHere ? cloudChat.conversation.state.live?.hold : null,
   );
   const awaitingTurnHandoff = useTurnHandoff({
     conversationId: activeConversationId,
@@ -772,6 +794,7 @@ export function useFullShellChat({
         isStreaming,
         answerLanded,
         runtimeStatusText,
+        heldStatusText,
         isCompacting,
         activeToolCallId,
         activeToolName,
@@ -818,6 +841,7 @@ export function useFullShellChat({
       pendingUserMessageId,
       persistedFiles,
       runtimeStatusText,
+      heldStatusText,
       isCompacting,
       isStreaming,
       answerLanded,

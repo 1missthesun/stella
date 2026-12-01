@@ -97,6 +97,7 @@ interface ChatPanelTabProps {
   isStreaming: boolean;
   answerLanded?: boolean;
   runtimeStatusText?: string | null;
+  heldStatusText?: string | null;
   isCompacting?: boolean;
   activeToolCallId?: string | null;
   activeToolName?: string | null;
@@ -153,6 +154,7 @@ function AccountScopedChatPanelTab({
   isStreaming,
   answerLanded,
   runtimeStatusText,
+  heldStatusText,
   isCompacting,
   activeToolCallId,
   activeToolName,
@@ -245,6 +247,7 @@ function AccountScopedChatPanelTab({
         activeToolName,
         activeToolCallId,
         runtimeStatusText,
+        heldStatusText,
         isCompacting: Boolean(isCompacting),
         onStop: overdueStop,
       }),
@@ -255,6 +258,7 @@ function AccountScopedChatPanelTab({
       activeToolName,
       activeToolCallId,
       runtimeStatusText,
+      heldStatusText,
       isCompacting,
       overdueStop,
     ],

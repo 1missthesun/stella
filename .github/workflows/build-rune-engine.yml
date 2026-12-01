@@ -223,7 +223,8 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/launch"
           export BIN="$RUNNER_TEMP/engine/stella-engine-linux-x64"
-          trap '"$BUN" scripts/session.ts stop || true; cp /tmp/sr-ci/host.log "$out/services-host.log" 2>/dev/null || true' EXIT
+          run_dir="$("$BUN" scripts/session.ts dir)"
+          trap '"$BUN" scripts/session.ts stop --keep-data || true; cp "$run_dir/host.log" "$out/services-host.log" 2>/dev/null || true' EXIT
           # The copy plays and records through the runner's Pulse (null sink, ci_mic = its monitor): the
           # harness's muting and stand-in microphone protect a developer's machine, and would leave the
           # voice loop below nothing to hear.
@@ -237,7 +238,7 @@ jobs:
           jq -r '"audio: playing after \(.value.playingMs|floor) ms, ended after \(.value.endedMs|floor) ms (message-chime.mp3 is 0.68 s); devices \(.value.devices)"' "$out/audio.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e '.ok and .value.endedMs > 600' "$out/audio.json" >/dev/null
           # The engine plays on silently when it cannot open an output; that is a failure here.
-          if grep -m1 "audio output unavailable" /tmp/sr-ci/host.log; then echo "engine audio output unavailable" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if grep -m1 "audio output unavailable" "$run_dir/host.log"; then echo "engine audio output unavailable" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
           media='const m = stella.host.media; const t0 = performance.now(); const release = await m.use(); const readyMs = performance.now() - t0; const caps = m.caps;
             let mic; try { const got = await m.invoke("acquireSharedMicrophone"); await m.invoke("releaseMicrophone", [got.lease, { immediate: true }]); mic = "granted"; } catch (error) { mic = String(error && error.message || error); }
             release(); return { readyMs, caps, mic };'

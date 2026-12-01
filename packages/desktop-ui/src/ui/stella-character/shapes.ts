@@ -142,6 +142,7 @@ function buildShape(
   };
 }
 
+/** The outlines the mark wears: the Stella icon's curved star, and the orb the thinking dots morph into. */
 export const SHAPES = {
   star: buildShape("Star", 1, {
     core: 0.46,
@@ -150,24 +151,6 @@ export const SHAPES = {
     even: 1,
     balance: 0.94,
     smooth: 0.7,
-  }),
-
-  pebble: buildShape("Pebble", 1, {
-    core: 0.78,
-    gamma: 1.15,
-    sharp: 1.2,
-    even: 1,
-    balance: 0.94,
-    smooth: 1.1,
-  }),
-
-  brand: buildShape("Brand star", 0.1, {
-    core: 0.3,
-    gamma: 1,
-    sharp: 1,
-    even: 0,
-    balance: 0,
-    smooth: 0.4,
   }),
 
   orb: buildShape("Orb", 1, {

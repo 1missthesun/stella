@@ -44,6 +44,7 @@ import { READY_RUNNING_AGENTS_LIMIT, type AgentActivityEntry } from "@stella/con
 import { sha256Hex } from "./hash.js";
 import { sessionRevokedBy, type SessionRevocations } from "./session-revocation.js";
 import type { PiBrainRecord } from "@stella/contracts/turn-plane/pi-brain";
+import type { TurnHold } from "@stella/contracts/turn-hold";
 
 export type ReadyFrame = {
   type: "ready";
@@ -90,6 +91,8 @@ export type AuthExpiringFrame = { type: "auth.expiring"; atMs: number };
 
 export type BrainFrame = { type: "brain"; record: PiBrainRecord | null };
 
+export type HoldFrame = { type: "hold"; turnId: string; hold: TurnHold | null };
+
 export type ErrorFrame = {
   type: "error";
   code: string;
@@ -115,6 +118,7 @@ export type ServerFrame =
   | ToolFrame
   | AuthExpiringFrame
   | BrainFrame
+  | HoldFrame
   | ErrorFrame;
 
 export type ClientFrame =
@@ -768,6 +772,17 @@ class ConversationHubImpl implements ConversationHub {
     }
   }
 
+  broadcastHold(turnId: string, hold: TurnHold | null): void {
+    try {
+      this.broadcast({ type: "hold", turnId, hold });
+    } catch (error) {
+      this.deps.log("error", "conversation_hold_frame_failed", {
+        turnId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   endTurn(turnId: string): void {
     try {
       this.turns.delete(turnId);
@@ -799,6 +814,7 @@ class ConversationHubImpl implements ConversationHub {
       streamId: live.streamId,
       partialText: "",
       tools,
+      ...(live.hold ? { hold: live.hold } : {}),
     };
   }
 

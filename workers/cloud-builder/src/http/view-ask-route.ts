@@ -89,6 +89,8 @@ async function readImages(
         if (typeof file.sizeBytes === "number" && file.sizeBytes > VIEW_ASK_IMAGE_LIMITS.maxImageBytes) throw tooBig();
         return fromBytes(new Uint8Array(file.bytes), file.contentType?.split(";")[0]?.trim().toLowerCase(), where);
       }
+      // Counted before it is fetched, like a view's own fetch: a URL that turns out not to be an image still counts.
+      await call("views.reserveAskFetch", {});
       const fetched = await relayViewFetchBytes({ url }, { ownHosts }, VIEW_ASK_IMAGE_LIMITS.maxImageBytes);
       if (fetched.status < 200 || fetched.status >= 300) throw new RpcError("BAD_REQUEST", `${where} couldn't be read (${new URL(fetched.url).host} answered ${fetched.status}).`);
       return fromBytes(fetched.bytes, fetched.headers["content-type"]?.split(";")[0]?.trim().toLowerCase(), where);

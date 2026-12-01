@@ -6,7 +6,7 @@ import { AGENT_STOPPED_REASON, isAgentStopReason } from "@stella/contracts/agent
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
+import type { PiChatAgent, PiChatRequest, PiChatUsageRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
 import {
   METHOD_NAMES,
   NOTIFICATION_NAMES,
@@ -56,6 +56,7 @@ import {
   HOST_DEVICE_SIGNING_METHOD,
 } from "../../host/device-signing-method.js";
 import type * as HostBus from "./host-bus.js";
+import { noteTaskStarted, type TaskStatusHere } from "../../kernel/upkeep/computer-cleanup.js";
 import type { OpenSession } from "./sessions.js";
 
 type DesktopChats = import("@stella/agent/host/desktop-chats").DesktopChats;
@@ -427,6 +428,40 @@ export const terminatePiChatCommands = async (session: OpenSession): Promise<voi
   await chats?.terminateCommands();
 };
 
+const UPKEEP_STATUS: Record<PiChatAgent["status"], TaskStatusHere> = {
+  running: "running",
+  waiting: "waiting",
+  completed: "finished",
+  error: "finished",
+};
+
+const computerCleanupAfter = (
+  session: OpenSession,
+  hostBus: HostBus.Interface,
+  agent: { conversationId: string; description: string },
+): Promise<void> =>
+  noteTaskStarted(
+    {
+      dataDir: session.config.get().stellaDataDirPath,
+      now: () => Date.now(),
+      ownPlanProblem: async () => await (await piChatsFor(session, hostBus)).ownPlanProblem(),
+      taskStatuses: async () => {
+        const { agents } = await (await piChatsFor(session, hostBus)).agents(agent.conversationId);
+        return new Map(
+          agents.map((task) => [task.threadId, task.waitingFor ? "waiting" : UPKEEP_STATUS[task.status]] as const),
+        );
+      },
+      start: async (brief) =>
+        await (await piChatsFor(session, hostBus)).startAgent(agent.conversationId, {
+          key: `upkeep:cleanup:${crypto.randomUUID()}`,
+          ...brief,
+          ownPlan: true,
+        }),
+      log: (event, data) => console.info(`[${event}]`, data ?? {}),
+    },
+    agent,
+  );
+
 export const piChatsFor = (
   session: OpenSession,
   hostBus: HostBus.Interface,
@@ -654,6 +689,7 @@ export const piChatsFor = (
       agentStarted: (agent) => {
         session.runnerCell.get()?.backgroundExits.disarm({ conversationId: agent.conversationId, agentId: agent.threadId });
         session.runnerCell.get()?.piTools.agentBrowserStarted(agent.threadId);
+        if (agent.attempt === 1) void computerCleanupAfter(session, hostBus, agent);
         if (agent.conversationId.startsWith("local_")) return;
         void (async () => {
           const runner = session.runnerCell.get();

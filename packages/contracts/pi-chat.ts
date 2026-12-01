@@ -117,7 +117,7 @@ export type PiChatEvent =
   | {
       type: "journal";
       records?: import("./conversation-protocol.js").JournalRecord[];
-      frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" | "agents" }>;
+      frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" | "agents" | "hold" }>;
     }
   | { type: "run_start"; inputs: number[] }
   | { type: "run_end"; inputs: number[] }

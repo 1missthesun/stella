@@ -25,6 +25,7 @@ import {
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
+import type { TurnHold } from "@stella/contracts/turn-hold";
 import type { AgentAttemptOutcome } from "@stella/contracts/agent-status";
 import { PLACED_AGENT_STOPPED, PLACED_CALL_PREFIX } from "../stella/agents.ts";
 import type { AgentMessageDelivery, AgentStopResult } from "@stella/contracts/backend/agent-threads";
@@ -193,6 +194,11 @@ const IMPORT_RECORD_MAX_BYTES = 1024 * 1024;
 
 export type ResumedTask = { threadId: string; description: string; startedBy?: AgentMessageSender };
 export type ResumedChat = { conversationId: string; agents: ResumedTask[] };
+
+/** A built-in upkeep task wasn't started: Stella isn't on the user's own plan on this computer. */
+export class OwnPlanRefused extends Error {
+  override readonly name = "OwnPlanRefused";
+}
 
 export const restartNoteText = (
   computer: { name: string; deviceId?: string },
@@ -742,6 +748,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       usageLimitEvent(conversationId) ??
       (ended ? { type: "engine_status", state: "usage-limit-end", text: ended.text, resumed: ended.resumed } : undefined);
     if (event) options.emit({ conversationId, events: [event] });
+    publishReplyHold(conversationId);
   };
   const holdSerial = new Map<string, number>();
   const startedAt = Date.now();
@@ -841,7 +848,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
     return { woken, cloud };
   };
-  const loginHolds = new Map<string, Map<string, { text: string; email?: string; cause?: "keychain" }>>();
+  const loginHolds = new Map<string, Map<string, { text: string; email?: string; cause?: "keychain"; reply: boolean }>>();
   const loginHoldEvent = (conversationId: string): PiChatEvent | undefined => {
     const first = loginHolds.get(conversationId)?.values().next().value;
     return first
@@ -924,6 +931,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         text: status.text,
         ...(status.email ? { email: status.email } : {}),
         ...(status.cause ? { cause: status.cause } : {}),
+        reply: !threadId,
       });
       if (!held) loginHeldSince.set(conversationId, (held = new Map()));
       let episode = loginEpisodes.get(conversationId);
@@ -965,6 +973,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         episode.end.unref?.();
       }
     }
+    if (!threadId) publishReplyHold(conversationId);
     const event: PiChatEvent | undefined =
       loginHoldEvent(conversationId) ??
       (status.state === "login-required-end"
@@ -976,6 +985,27 @@ export function desktopChats(options: DesktopChatsOptions) {
       ?.then((chat) => {
         if (chat.watchers > 0) options.emit({ conversationId, events: [event] });
       })
+      .catch(() => undefined);
+  };
+  const replyHold = (conversationId: string): TurnHold | null => {
+    const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
+    const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
+    if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
+    const paused = usageLimitPauses.get(conversationId)?.held.get("");
+    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId)) {
+      return {
+        reason: "usage-limit",
+        ...(paused.until !== undefined ? { until: paused.until } : {}),
+        ...(paused.monthly ? { monthly: true as const } : {}),
+        ...computer,
+      };
+    }
+    return null;
+  };
+  const publishReplyHold = (conversationId: string) => {
+    void chats
+      .get(conversationId)
+      ?.then((chat) => chat.mirror?.hold(replyHold(conversationId)))
       .catch(() => undefined);
   };
   const usageLimitPaused = (conversationId: string, threadId: string): boolean =>
@@ -1185,6 +1215,21 @@ export function desktopChats(options: DesktopChatsOptions) {
       return await modelOfPick(standIn, "orchestrator");
     }
     return await modelOfPick(pick, "orchestrator");
+  };
+
+  /**
+   * The model a built-in upkeep task runs on: the user's own Claude, ChatGPT or Gemini plan Stella is on here. It never
+   * stands in with another model, so upkeep costs the user nothing on Stella's models.
+   */
+  const ownPlanModel = async (): Promise<{ model: ModelRef } | { refused: string }> => {
+    const pick = parseModelPick(options.stellaModel?.());
+    const ownPlan =
+      pick?.kind === "engine" ||
+      (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !(await hasOwnKey(pick.provider, pick.modelId)));
+    if (!pick || !ownPlan) return { refused: "Stella isn't on the user's own Claude, ChatGPT or Gemini plan on this computer." };
+    const problem = await pickProblem(pick);
+    if (problem) return { refused: problem };
+    return { model: await modelOfPick(pick, "general") };
   };
 
   const agentModel = async (
@@ -2912,11 +2957,19 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   const startAgent = async (
     conversationId: string,
-    agent: { key: string; description: string; prompt: string },
+    agent: { key: string; description: string; prompt: string; ownPlan?: true },
   ): Promise<{ threadId: string }> => {
+    const { ownPlan, ...start } = agent;
+    const plan = ownPlan ? await ownPlanModel() : undefined;
+    if (plan && "refused" in plan) throw new OwnPlanRefused(plan.refused);
     const chat = await ready(conversationId);
-    const { threadId } = await chat.startAgent(agent, context);
+    const { threadId } = await chat.startAgent({ ...start, ...(plan ? { model: plan.model } : {}) }, context);
     return { threadId };
+  };
+
+  const ownPlanProblem = async (): Promise<string | undefined> => {
+    const plan = await ownPlanModel().catch((error: unknown) => ({ refused: error instanceof Error ? error.message : String(error) }));
+    return "refused" in plan ? plan.refused : undefined;
   };
 
   const agents = async (conversationId: string): Promise<PiChatAgentsResult> => {
@@ -3108,6 +3161,8 @@ export function desktopChats(options: DesktopChatsOptions) {
     automation,
     resumeUsageLimit,
     startAgent,
+    ownPlanProblem,
+    agents,
     messageAgent,
     runPlacedAgent,
     steerPlacedAgent,

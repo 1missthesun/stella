@@ -81,6 +81,7 @@ import {
 } from "./execution-placement";
 import { createActivityHubArtifacts } from "./activity-hub-model";
 import { useTurnHandoff } from "./use-turn-handoff";
+import { useTurnHoldStatus } from "./use-turn-hold-status";
 import { createTurnStatusWake } from "./turn-status-wake";
 import {
   canonicalWorkingState,
@@ -1076,10 +1077,12 @@ export const useCloudCanonicalChatThread = (
     records: state.records,
   });
   const sendMessageId = local.activeSendMessageId ?? handoffMessageId;
+  const holdStatus = useTurnHoldStatus(state.live?.hold);
   const { sending, workingIndicator: canonicalIndicator } = useMemo(
     () => canonicalWorkingState({
       index: journalWindow,
       live: state.live,
+      holdStatus,
       localSending: local.sending || handoffMessageId !== null,
       localIndicator: local.workingIndicator,
       caughtUp,
@@ -1090,7 +1093,7 @@ export const useCloudCanonicalChatThread = (
         ? dispatchBindings.get(sendMessageId) ?? null
         : null,
     }),
-    [caughtUp, dispatchBindings, handoffMessageId, local.sending, sendMessageId,
+    [caughtUp, dispatchBindings, handoffMessageId, holdStatus, local.sending, sendMessageId,
       local.workingIndicator, local.hasQueuedSend, state.activity, state.live,
       journalWindow],
   );

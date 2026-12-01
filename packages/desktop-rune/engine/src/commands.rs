@@ -130,7 +130,9 @@ pub fn route(v: Value) {
         "app.setBadge" => reply(rid, crate::services::badge(&v)),
         "tray.create" | "tray.setMenu" | "tray.setTooltip" | "tray.setIcon" | "tray.destroy" => reply(rid, crate::services::tray(&cmd, &v)),
         "shortcut.register" | "shortcut.unregister" | "shortcut.unregisterAll" => reply(rid, crate::services::shortcut(&cmd, &v)),
-        "quit" => quit(),
+        // The host's exit code: main failing at startup quits with a nonzero one, which the
+        // launcher must see as a failure rather than a person quitting.
+        "quit" => quit(v.get("code").and_then(Value::as_i64).map_or(0, |c| c as i32)),
         "swapfx.begin" => engine::with(crate::swapfx::begin),
         "swapfx.cancel" => engine::with(crate::swapfx::cancel),
         "swapfx.warm" => engine::with(crate::swapfx::warm),
@@ -155,12 +157,13 @@ pub fn route(v: Value) {
     }
 }
 
-pub fn quit() {
+pub fn quit(code: i32) {
+    crate::p2p::close();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
         let _ = c.kill();
         let _ = c.wait();
     }
-    std::process::exit(0);
+    std::process::exit(code);
 }
 
 fn fonts(v: &Value) -> Result<Value, String> {
@@ -345,7 +348,10 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
             "scrollKeyTo" => tx.scroll_key_to(v.get("key").and_then(|k| k.as_str()).ok_or("scrollKeyTo: needs a key")?, f(&v, "at").unwrap_or(0.0)),
             "keepOnScreen" => tx.keep_on_screen(v.get("key").and_then(|k| k.as_str()).ok_or("keepOnScreen: needs a key")?),
             "focus" => match tkey.clone() {
-                Some(key) => tx.focus(key, v.get("ring").and_then(|r| r.as_bool()).unwrap_or(false)),
+                Some(key) => {
+                    crate::webview::keys_to_window(window_node(st));
+                    tx.focus(key, v.get("ring").and_then(|r| r.as_bool()).unwrap_or(false));
+                }
                 None => return Ok(json!(false)),
             },
             "view.restore" => crate::swap_view::arm(st, tx),

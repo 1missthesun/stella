@@ -24,8 +24,10 @@ export type LocalDriveBlobs = {
   uploadUrl(uploadId: string, expiresAt: number): string;
   /** How many bytes an upload received, or null when none arrived. */
   staged(uploadId: string): number | null;
-  /** Makes an upload's bytes a file's content and names them; the name is the file's version. */
-  commit(uploadId: string): string;
+  /** A new name for a version of a file's content. */
+  name(): string;
+  /** Makes an upload's bytes the content named `blob` (a `name()`); throws when it can't. */
+  commit(uploadId: string, blob: string): void;
   /** Forgets an upload that won't be finalized. */
   discard(uploadId: string): void;
   /** Removes content no file names any more. */
@@ -232,30 +234,51 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
         const staged = blobs.staged(pending.upload_id);
         if (staged === null) throw new RpcError("NOT_FOUND", "That upload did not reach storage. Try uploading again.", { reason: "upload_not_found" });
-        if (staged > pending.claimed_bytes) {
+        if (staged !== pending.claimed_bytes) {
+          // Larger than it said, or cut short (a send that broke off): either way not the file it named.
           ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
           blobs.discard(pending.upload_id);
-          throw invalid("The upload is larger than it said it would be.");
+          throw invalid(
+            staged > pending.claimed_bytes
+              ? "The upload is larger than it said it would be."
+              : "The upload didn't arrive whole. Start the upload again.",
+          );
         }
-        const blob = blobs.commit(pending.upload_id);
-        const previous = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
-        const now = Date.now();
         const contentType = args.contentType ? normalizeContentType(args.contentType) : pending.content_type;
-        ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
-        ctx.db.run(
-          `INSERT INTO local_drive_files (path, blob, name, size_bytes, content_type, source, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
-             content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
-          path,
-          blob,
-          nameOf(path),
-          staged,
-          contentType,
-          args.source?.trim() || "upload",
-          previous?.created_at ?? now,
-          now,
-        );
+        // The rows change and the bytes become the file's in one transaction. The bytes move last:
+        // a failure before that leaves the upload pending; the commit failing after it removes
+        // them, so no bytes are left that no file names.
+        const blob = blobs.name();
+        let moved = false;
+        const inTransaction = ctx.db.transaction ?? (<T,>(fn: () => T): T => fn());
+        let previous: FileRow | null;
+        try {
+          previous = inTransaction(() => {
+            const replaced = ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path);
+            const now = Date.now();
+            ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
+            ctx.db.run(
+              `INSERT INTO local_drive_files (path, blob, name, size_bytes, content_type, source, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET blob = excluded.blob, name = excluded.name, size_bytes = excluded.size_bytes,
+                 content_type = excluded.content_type, source = excluded.source, updated_at = excluded.updated_at`,
+              path,
+              blob,
+              nameOf(path),
+              staged,
+              contentType,
+              args.source?.trim() || "upload",
+              replaced?.created_at ?? now,
+              now,
+            );
+            blobs.commit(pending.upload_id, blob);
+            moved = true;
+            return replaced;
+          });
+        } catch (error) {
+          if (moved) blobs.remove(blob);
+          throw error;
+        }
         if (previous && previous.blob !== blob) releaseBlob(ctx, blobs, previous.blob);
         return recordOf(ctx.db.one<FileRow>("SELECT * FROM local_drive_files WHERE path = ?", path)!);
       },

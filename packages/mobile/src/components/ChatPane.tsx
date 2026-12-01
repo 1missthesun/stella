@@ -1408,7 +1408,7 @@ export function ChatPane({
   }, []);
 
   const modelPickerOptions = useMemo<PlusMenuOption[]>(() => {
-    if (!composerModelPicker?.pinned) return [];
+    if (!composerModelPicker) return [];
     const disabled = Boolean(composerModelPicker.loading);
     const thinkingOptions: PlusMenuOption[] =
       composerModelPicker.effortOptions.length === 0
@@ -1447,7 +1447,7 @@ export function ChatPane({
   }, [composerModelPicker, t]);
 
   const onPressModelPicker = useCallback(() => {
-    if (!composerModelPicker?.pinned || !modelPickerAnchorRef.current) return;
+    if (!composerModelPicker || !modelPickerAnchorRef.current) return;
     tapLight();
     composerModelPicker.onOpen();
     const measureAnchor = () => {
@@ -1806,10 +1806,10 @@ export function ChatPane({
   const dictationInline = isListening && !hasText;
 
   useEffect(() => {
-    if (!composerModelPicker?.pinned || dictationInline) {
+    if (!composerModelPicker || dictationInline) {
       setModelPickerAnchor(null);
     }
-  }, [composerModelPicker?.pinned, dictationInline]);
+  }, [composerModelPicker, dictationInline]);
 
   const showRealtimeVoice = Boolean(
     voiceEnabled &&

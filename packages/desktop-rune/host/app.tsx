@@ -52,7 +52,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   }
 
   const quit = (code: number) => {
-    command({ cmd: "quit" });
+    command({ cmd: "quit", code });
     setTimeout(() => process.exit(code), 1000).unref();
   };
 

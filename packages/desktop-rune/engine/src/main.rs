@@ -188,6 +188,7 @@ fn end_host_on_signals() {
             libc::sigwait(&set, &mut sig);
             sig
         };
+        p2p::close();
         let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
         if g > 0 {
             // SAFETY: signals the process group this process created.
@@ -434,6 +435,7 @@ fn main() {
         engine::send(msg);
     })
     .on_quit(|_s: &mut Win, _| {
+        p2p::close();
         to_host::flush(std::time::Duration::from_millis(200));
         if let Some(c) = engine::with(|e| e.child.take()) {
             end_host(c);

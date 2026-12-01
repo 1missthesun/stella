@@ -83,7 +83,24 @@ type DictationCapture = {
   firstAudioAt: number;
   leftApp: boolean;
   marks: Record<string, number>;
+  onAudio: (() => void) | null;
 };
+
+// The recorder hands audio over in buffers (iOS's tap fills ~100 ms before it
+// delivers), and stopping it drops the one still filling: what was said just
+// before the stop. Waiting for the next delivery brings that in.
+const RECORDER_TAIL_MAX_MS = 250;
+
+const nextRecorderDelivery = (capture: DictationCapture): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(done, RECORDER_TAIL_MAX_MS);
+    function done() {
+      clearTimeout(timer);
+      if (capture.onAudio === done) capture.onAudio = null;
+      resolve();
+    }
+    capture.onAudio = done;
+  });
 
 type DictationLive = {
   stream: DictationStream;
@@ -127,25 +144,65 @@ const lostAudioMs = (capture: DictationCapture, stoppedAt: number): number => {
   return Math.max(0, uncoveredMs) + capture.silencedBytes / PCM_BYTES_PER_MS;
 };
 
+// The relay normally answers endStream within half a second; past that the
+// recording is transcribed alongside, so a stalled stream costs no more wait.
+const LIVE_FINAL_HEDGE_MS = 700;
+
+const transcribeRecording = async (
+  wav: Uint8Array,
+  signal: AbortSignal,
+): Promise<string> => {
+  try {
+    return await transcribeDictationWav(wav, signal);
+  } catch (error) {
+    // A refusal (sign-in, allowance, size) won't change; a dropped request may.
+    if (signal.aborted || (error instanceof DictationTranscribeError && error.code)) throw error;
+    return await transcribeDictationWav(wav, signal);
+  }
+};
+
 const transcribeCaptured = async (
   capture: DictationCapture,
 ): Promise<{ text: string; complete: boolean }> => {
   const live = capture.live;
-  if (live && live.pacer.queuedMs <= LIVE_BACKLOG_LIMIT_MS) {
-    try {
-      return { text: await finishLive(live), complete: true };
-    } catch (error) {
-      console.warn("[dictation] live transcription ended early", error);
-    }
-  }
   const wav = wavFromPcm16(capture.chunks, capture.bytes);
+  const batch = new AbortController();
+  let transcribing: Promise<string> | null = null;
+  const transcribe = () => (transcribing ??= transcribeRecording(wav, batch.signal));
   try {
-    return { text: await transcribeDictationWav(wav), complete: true };
-  } catch (error) {
-    const partial = live?.stream.partialTranscript.trim() ?? "";
-    if (!partial) throw error;
-    console.warn("[dictation] recorded audio failed to transcribe", error);
-    return { text: partial, complete: false };
+    if (live && live.pacer.queuedMs <= LIVE_BACKLOG_LIMIT_MS) {
+      let hedged: (text: string) => void = () => undefined;
+      const hedge = new Promise<string>((resolve) => {
+        hedged = resolve;
+      });
+      const hedgeTimer = setTimeout(() => {
+        transcribe().then(hedged, () => undefined);
+      }, LIVE_FINAL_HEDGE_MS);
+      try {
+        const first = await Promise.race([
+          finishLive(live).then((text) => ({ text, batch: false })),
+          hedge.then((text) => ({ text, batch: true })),
+        ]);
+        if (first.batch) live.stream.cancel();
+        return { text: first.text, complete: true };
+      } catch (error) {
+        // The relay closed without a final: its partial can lack the last
+        // words, so the recording decides.
+        console.warn("[dictation] live transcription ended early", error);
+      } finally {
+        clearTimeout(hedgeTimer);
+      }
+    }
+    try {
+      return { text: await transcribe(), complete: true };
+    } catch (error) {
+      const partial = live?.stream.partialTranscript.trim() ?? "";
+      if (!partial) throw error;
+      console.warn("[dictation] recorded audio failed to transcribe", error);
+      return { text: partial, complete: false };
+    }
+  } finally {
+    batch.abort();
   }
 };
 
@@ -303,6 +360,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       firstAudioAt: 0,
       leftApp: false,
       marks: { prewarmed: prewarmMark, pressedAt },
+      onAudio: null,
     };
     let capture: DictationCapture | null = current;
     captureRef.current = current;
@@ -411,6 +469,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
         current.bytes += bytes.byteLength;
         if (isSilenced(bytes)) current.silencedBytes += bytes.byteLength;
         current.live?.pacer.send(bytes);
+        current.onAudio?.();
         if (current.bytes < DICTATION_MAX_PCM_BYTES) return;
         current.full = true;
         if (statusRef.current === "recording") void stopRecordingRef.current?.();
@@ -486,6 +545,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       tapLight();
       safeSetStatus(commit ? "transcribing" : "idle");
 
+      const stopping = captureRef.current;
+      if (commit && stopping && stopping.firstAudioAt > 0 && !stopping.full) {
+        await nextRecorderDelivery(stopping);
+      }
       const stoppedAt = steadyNow();
       let uri: string | null = null;
       try {

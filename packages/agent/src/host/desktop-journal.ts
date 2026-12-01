@@ -11,6 +11,7 @@ import {
   type SafeguardEvent,
 } from "@stella/contracts/safeguard-block";
 import { serverNow } from "@stella/contracts/server-clock";
+import { sameTurnHold, type TurnHold } from "@stella/contracts/turn-hold";
 import { randomUUID } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -114,6 +115,7 @@ export type DesktopJournal = {
   }): Promise<void>;
   finishOutcome?(localTurnId: string): { s: "pending" } | { s: "delivered" } | { s: "dead"; reason: string };
   tools?(update: { localTurnId: string; leaseToken: string; tools: JournalTool[] }): void;
+  hold?(update: { localTurnId: string; leaseToken: string; hold: TurnHold | null }): void;
   appendVoice(append: { appendId: string; role: "user" | "assistant"; payloadJson: string; hidden: boolean }): Promise<void>;
   appendNote?(append: { appendId: string; payloadJson: string }): Promise<void>;
   appendHistory?(append: {
@@ -216,6 +218,8 @@ export type JournalMirror = {
    */
   adoptCheckpoint(): Promise<boolean>;
   delivered(withinMs: number): Promise<boolean>;
+  /** What this computer's reply in the chat waits on now; devices show it on the open turn. */
+  hold(hold: TurnHold | null): void;
   standing: Promise<boolean>;
   sync(): void;
   stop(): Promise<void>;
@@ -927,6 +931,17 @@ export async function journalMirror(args: {
     await noteCheckpointPublished(harness, root, pending.markerId, context);
   };
 
+  let replyHold: TurnHold | null = null;
+  let holdSent: { localTurnId: string; hold: TurnHold | null } | undefined;
+  const sendHold = () => {
+    const open = heldTurn();
+    if (!journal.hold || stopped || !open || open.holder !== holder) return;
+    const unchanged = holdSent?.localTurnId === open.localTurnId ? sameTurnHold(holdSent.hold, replyHold) : !replyHold;
+    if (unchanged) return;
+    holdSent = { localTurnId: open.localTurnId, hold: replyHold };
+    journal.hold({ localTurnId: open.localTurnId, leaseToken: open.leaseToken, hold: replyHold });
+  };
+
   const sync = () => {
     if (stopped) return;
     if (running) {
@@ -938,6 +953,7 @@ export async function journalMirror(args: {
       do {
         again = false;
         await mirror().catch(report);
+        sendHold();
       } while (again && !stopped);
       running = false;
     })();
@@ -972,6 +988,10 @@ export async function journalMirror(args: {
         if (stopped || performance.now() >= deadline) return false;
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
+    },
+    hold(hold) {
+      replyHold = hold;
+      sendHold();
     },
     standing,
     sync,

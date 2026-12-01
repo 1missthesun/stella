@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 import type { TurnPhase } from "./conversation-types.js";
+import { parseTurnHold, type TurnHold } from "@stella/contracts/turn-hold";
 
 export const LOCAL_DEVICE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const LOCAL_TURN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -253,4 +254,29 @@ export const parseLocalFinishRecords = (
     });
   }
   return { records: parsed, totalBytes };
+};
+
+export type ParsedLocalTurnHold = {
+  deviceId: string;
+  localTurnId: string;
+  leaseToken: string;
+  hold: TurnHold | null;
+};
+
+export const parseLocalTurnHold = (value: unknown): ParsedLocalTurnHold | null => {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Record<string, unknown>;
+  const deviceId = typeof candidate.deviceId === "string" ? candidate.deviceId.trim() : "";
+  const localTurnId = typeof candidate.localTurnId === "string" ? candidate.localTurnId.trim() : "";
+  const leaseToken = typeof candidate.leaseToken === "string" ? candidate.leaseToken.trim() : "";
+  if (
+    !LOCAL_DEVICE_ID_PATTERN.test(deviceId) ||
+    !LOCAL_TURN_ID_PATTERN.test(localTurnId) ||
+    !LOCAL_LEASE_TOKEN_PATTERN.test(leaseToken)
+  ) {
+    return null;
+  }
+  const hold = candidate.hold === null ? null : parseTurnHold(candidate.hold);
+  if (candidate.hold !== null && !hold) return null;
+  return { deviceId, localTurnId, leaseToken, hold };
 };

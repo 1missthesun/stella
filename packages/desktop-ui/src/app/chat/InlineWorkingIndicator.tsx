@@ -32,6 +32,7 @@ export function InlineWorkingIndicator({
   runningTool,
   runningToolId,
   status,
+  waitingOn,
   compacting,
   minimumVisibleMs,
   onStop,
@@ -42,10 +43,11 @@ export function InlineWorkingIndicator({
       runningTool,
       runningToolId,
       status,
+      waitingOn,
       compacting,
       minimumVisibleMs,
     }),
-    [runningTool, runningToolId, status, compacting, minimumVisibleMs],
+    [runningTool, runningToolId, status, waitingOn, compacting, minimumVisibleMs],
   );
   const frozenPropsRef = useRef<InlineWorkingIndicatorProps>(liveProps);
 
@@ -235,6 +237,7 @@ export function InlineWorkingIndicator({
         <WorkingIndicator
           className="inline-working-indicator__indicator"
           status={displayProps.status ?? undefined}
+          waitingOn={displayProps.waitingOn}
           toolName={displayProps.runningTool}
           toolCallId={displayProps.runningToolId}
           compacting={displayProps.compacting}

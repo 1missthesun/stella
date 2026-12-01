@@ -366,7 +366,7 @@ export function describeError(message: string, stack: string | undefined, view: 
 const KNOWN = new Set<string>([...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS]);
 /** Type-only names, fine to import: TypeScript erases them. */
 const TYPE_NAMES_RE =
-  /^(Key|Child|Element|Component|HostComponent|Color|Size|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|DateString|DateRange|LatLng|MapMarker|MapRegion|MapProps|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile|ReactNode|ReactElement|FC|FunctionComponent|ComponentType|ComponentProps|PropsWithChildren|CSSProperties|Dispatch|SetStateAction|MutableRefObject|RefObject|Ref|ChangeEvent|MouseEvent|FormEvent|KeyboardEvent|SyntheticEvent|HTMLAttributes|ButtonHTMLAttributes|InputHTMLAttributes|JSX)$/u;
+  /^(Key|Child|Element|Component|HostComponent|Color|Size|Scale|Space|Padding|IconName|BoxProps|DragEvent|TextStyle|Option|TableColumn|ChartType|DateString|DateRange|LatLng|MapMarker|MapRegion|MapProps|Paint|TextPaint|Graphics|PointerEvent|Context|FetchInit|FetchResponse|PickedFile|ReactNode|ReactElement|FC|FunctionComponent|ComponentType|ComponentProps|PropsWithChildren|CSSProperties|Dispatch|SetStateAction|MutableRefObject|RefObject|Ref|ChangeEvent|MouseEvent|FormEvent|KeyboardEvent|SyntheticEvent|HTMLAttributes|ButtonHTMLAttributes|InputHTMLAttributes|JSX)$/u;
 
 /**
  * Problems a device would only find when it runs the view: imports from modules a view can't have,

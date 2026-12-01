@@ -3,7 +3,11 @@ import {
   GATEWAY_RESULT_CACHE_TTL_MS,
   GATEWAY_UPSTREAM_MAX_DURATION_MS,
 } from "@stella/contracts/gateway/api";
-import { GATEWAY_BUDGET_UNLIMITED } from "@stella/contracts/gateway/capability";
+import {
+  GATEWAY_BUDGET_UNLIMITED,
+  type GatewayCapabilityCloseRequest,
+  type GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import type { GatewayUsageEvent } from "@stella/contracts/gateway/usage";
 
 export const RESERVATION_LEASE_MS = GATEWAY_UPSTREAM_MAX_DURATION_MS + 60_000;
@@ -16,6 +20,8 @@ export type LedgerReserveArgs = {
   requestId: string;
   estimatedMicroCents: number;
   minimumMicroCents?: number;
+  /** What a usable reply costs; a request sharing the capability is never held below it while there's room. */
+  usableMicroCents?: number;
 };
 
 export type LedgerReserveResult =
@@ -76,6 +82,9 @@ type ResultRow = {
   reserved: number;
   created_at: number;
 };
+
+/** How many requests a capability carries at once before one has to wait for another to settle. */
+const CONCURRENT_HOLDS_PER_CAPABILITY = 4;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ledger (
@@ -148,6 +157,26 @@ export class LedgerStore {
     );
   }
 
+  /**
+   * Stops a capability taking new requests once its device has been given a
+   * replacement; requests already in flight keep their holds and settle as
+   * usual. A capability never used yet is recorded closed, so it can't start.
+   */
+  closeSync(args: GatewayCapabilityCloseRequest): GatewayCapabilityCloseResult {
+    const row = this.ledgerRow(args.jti);
+    if (!row) {
+      this.storage.sql.exec(
+        "INSERT INTO ledger (jti, budget, spent, reserved, requests, max_requests, expires_at) VALUES (?, ?, 0, 0, 0, 0, ?)",
+        args.jti,
+        Math.round(args.budgetMicroCents),
+        Math.round(args.expiresAt),
+      );
+      return { spentMicroCents: 0, reservedMicroCents: 0 };
+    }
+    this.storage.sql.exec("UPDATE ledger SET max_requests = requests WHERE jti = ?", args.jti);
+    return { spentMicroCents: row.spent, reservedMicroCents: row.reserved };
+  }
+
   snapshot(jti: string): LedgerSnapshot {
     const row = this.ledgerRow(jti);
     return row
@@ -190,6 +219,12 @@ export class LedgerStore {
       );
       row = this.ledgerRow(args.jti);
       if (!row) throw new Error("ledger row vanished after insert");
+    } else if (Math.round(args.expiresAt) > row.expires_at) {
+      // A capability re-issued under the same jti (an anonymous trial's) keeps
+      // the row alive: had it lapsed between capabilities, the next one would
+      // open a fresh row from its own budget, which can't know what this row
+      // spent after that capability was minted.
+      this.storage.sql.exec("UPDATE ledger SET expires_at = ? WHERE jti = ?", Math.round(args.expiresAt), args.jti);
     }
 
     const existing = this.storage.sql
@@ -229,7 +264,23 @@ export class LedgerStore {
     const remaining = unlimited
       ? null
       : Math.max(0, row.budget - row.spent - row.reserved);
-    const held = remaining === null ? estimate : Math.min(estimate, remaining);
+    // Requests a device runs at once (its chat and tasks) share the capability:
+    // each is held at its share, or more while that still leaves the others a
+    // usable reply each, so the first doesn't take it all and send the rest to
+    // mint another. A request alone on the capability is held for a usable
+    // reply even past its share: a quarter of a capability near a limit buys
+    // only the floor's 1,024 tokens.
+    const usable = Math.max(floor, Math.min(estimate, clampMicroCents(args.usableMicroCents ?? floor)));
+    const share = Math.max(floor, Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY));
+    const alone = row.reserved === 0;
+    const held =
+      remaining === null
+        ? estimate
+        : Math.min(
+            estimate,
+            remaining,
+            Math.max(share, alone ? usable : 0, remaining - (CONCURRENT_HOLDS_PER_CAPABILITY - 1) * usable),
+          );
     if (remaining !== null && (held < floor || (estimate > 0 && held <= 0))) {
       return { kind: "budget_exhausted", remainingMicroCents: remaining };
     }

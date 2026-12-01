@@ -18,6 +18,7 @@ import {
   PopoverTrigger,
 } from "@/ui/popover";
 import { Switch } from "@/ui/switch";
+import { useT } from "@/shared/i18n";
 import { SlidersHorizontal } from "@/ui/icons";
 import "./global-models-control.css";
 
@@ -32,6 +33,7 @@ export function GlobalModelsControl({ visible = true, placement = "footer" }) {
   const inTopbar = placement === "topbar";
   const open = useEngineOverlayOpen();
   const modelPinned = useComposerModelPinned();
+  const t = useT();
   const focus = useEngineOverlayFocus();
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export function GlobalModelsControl({ visible = true, placement = "footer" }) {
             onFocus={preloadModelsPicker}
           >
             <SlidersHorizontal size={18} strokeWidth={1.5} />
-            Models
+            {t("shell.models.title")}
           </button>
         </PopoverTrigger>
         <PopoverContent
@@ -108,7 +110,7 @@ export function GlobalModelsControl({ visible = true, placement = "footer" }) {
             <div className="models-popover__footer">
               <Switch
                 className="work-models-pin-switch"
-                label="Show in composer"
+                label={t("shell.models.showInComposer")}
                 checked={modelPinned}
                 onCheckedChange={() => composerModelPin.toggle()}
               />

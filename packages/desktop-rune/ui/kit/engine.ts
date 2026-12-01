@@ -28,6 +28,10 @@ export const engine = {
     const rect = found?.[0]?.rect;
     return rect && rect[2] > 0 && rect[3] > 0 ? rect : null;
   },
+  /** A link opened outside Stella: the system browser on desktop, a new tab on the web. */
+  openExternal(url: string) {
+    void api()?.shell.openExternal(url).catch(() => {});
+  },
   popupMenu(items: NativeMenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet; rect?: [number, number, number, number] }): Promise<string | null> {
     return api()?.menu.popup(items, at) ?? Promise.resolve(null);
   },

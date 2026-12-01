@@ -73,6 +73,7 @@ export type ConversationSocketEvent =
   | Extract<ServerFrame, { type: "tool" }>
   | Extract<ServerFrame, { type: "agents" }>
   | Extract<ServerFrame, { type: "brain" }>
+  | Extract<ServerFrame, { type: "hold" }>
   | SocketStatusEvent;
 
 export type ConversationSocketReadinessPhase =
@@ -606,18 +607,26 @@ export class ConversationSocket {
         socket.close(1000, "resync");
       } catch {}
     }
-    this.clearTimers();
+    this.connectionEnded();
     if (!this.stopped) void this.connect();
   }
 
-  private handleClose(code: number): void {
-    this.settleCatchUp();
+  /**
+   * What a connection held ends with it, however it ended: what it buffered goes, and the older
+   * pages it was asked for are asked again once the next one is ready.
+   */
+  private connectionEnded(): void {
     this.clearTimers();
     this.gapPending = false;
     this.noProgressBackfills = 0;
     this.ahead.clear();
     this.interruptedOlder.push(...this.olderRequests.values());
     this.olderRequests.clear();
+  }
+
+  private handleClose(code: number): void {
+    this.settleCatchUp();
+    this.connectionEnded();
     if (steadyNow() - this.liveSinceMs > BACKOFF_RESET_MS && this.liveSinceMs) {
       this.attempt = 0;
     }
@@ -692,6 +701,7 @@ export class ConversationSocket {
       case "tool":
       case "agents":
       case "brain":
+      case "hold":
         this.options.onEvent(frame);
         return;
       case "auth.expiring":
@@ -909,8 +919,7 @@ export class ConversationSocket {
     const socket = this.socket;
     this.socket = null;
     this.stopped = true;
-    this.clearTimers();
-    this.gapPending = false;
+    this.connectionEnded();
     if (socket) {
       socket.onclose = null;
       socket.onmessage = null;

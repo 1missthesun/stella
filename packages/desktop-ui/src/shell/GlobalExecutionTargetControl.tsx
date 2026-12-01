@@ -34,10 +34,7 @@ import {
   conversationBrainAvailable,
   useConversationBrain,
 } from "@/features/execution-placement/conversation-brain";
-import {
-  brainRecordTarget,
-  useCloudConversationBrain,
-} from "@/features/execution-placement/cloud-conversation-brain";
+import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
@@ -76,20 +73,17 @@ export function GlobalExecutionTargetControl() {
     isCloudConversationReady && hasConnectedAccount && backendUrl
       ? backendUrl
       : null;
-  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud,
-  // so what was picked on any device shows and is used here too.
-  const cloudBrainConversationId =
-    !movesBrain && httpOrigin ? uiState.conversationId : null;
-  const cloudBrain = useCloudConversationBrain(cloudBrainConversationId, httpOrigin);
-  const cloudBrainTarget =
-    cloudBrainConversationId && cloudBrain.record !== undefined
-      ? brainRecordTarget(cloudBrain.record)
-      : storedTarget;
+  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud and kept
+  // in the execution target store, which is what this app's sends use, so the picker shows the store.
+  const cloudBrain = useCloudConversationBrain(
+    uiState.conversationId,
+    movesBrain ? null : httpOrigin,
+  );
   const running = !hasConnectedAccount
     ? AUTOMATIC_EXECUTION_TARGET
     : movesBrain
       ? brainTarget
-      : cloudBrainTarget;
+      : storedTarget;
   const [destinations, setDestinations] = useState<
     DeviceDestination[] | undefined
   >(undefined);
@@ -139,7 +133,7 @@ export function GlobalExecutionTargetControl() {
   const choose = (next: DesktopExecutionTarget) => {
     setOpen(false);
     if (!movesBrain) {
-      if (!cloudBrainConversationId) {
+      if (!httpOrigin) {
         executionTargetStore.set(next);
         return;
       }

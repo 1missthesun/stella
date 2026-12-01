@@ -2134,18 +2134,24 @@ const taskMessage = async (ctx: OwnerContext, args: TaskMessageArgs): Promise<Ag
   return { text: [`Delivered to ${toStella ? "Stella" : delivery.threadId}. ${how}`, delivery.note].filter(Boolean).join(" "), starter };
 };
 
-type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: string[] | undefined };
+type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: string[] | undefined; turnId?: string | undefined };
 
 /**
  * What can still wake a task whose turn is ending with no report, found and worded as its computer does
  * (contracts/agent-waiting): a helper of its own at work or itself waiting on something live, a teammate it
  * messaged that hasn't answered and is still at work, and an enabled task or watch schedule aimed at it.
- * Read-only.
+ * `startedWork`: this turn (`turnId`) started one of those helpers or schedules, a follow-up it promised, so a
+ * task whose report was already in waits for it rather than ending finished again. Read-only.
  */
 const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersResult => {
   const thread = readThread(ctx.db, args.threadId);
   if (!thread || (thread.owner_generation !== null && thread.owner_generation !== args.ownerGeneration)) return { wakers: [] };
   const label = (row: ThreadRow) => row.description || row.thread_id;
+  const since = args.turnId
+    ? ctx.db.one<{ created_at: number }>("SELECT created_at FROM agent_turns WHERE turn_id = ? AND thread_id = ?", args.turnId, thread.thread_id)
+        ?.created_at
+    : undefined;
+  let startedWork = false;
   const wakers: string[] = [];
   const working = new Set(liveDescendants(ctx.db, thread.thread_id));
   const children = ctx.db.all<ThreadRow>("SELECT * FROM agent_threads WHERE parent_thread_id = ? LIMIT 32", thread.thread_id);
@@ -2155,24 +2161,29 @@ const taskWakers = (ctx: OwnerContext, args: TaskWakersArgs): AgentTaskWakersRes
   }
   for (const helper of children) {
     const wait = waitOf(helper);
+    const before = wakers.length;
     if (wait) {
       if (helperWait(wait).live) wakers.push(helperWaker(label(helper), wait.waitingFor ?? "something of its own"));
     } else if (working.has(helper.thread_id)) wakers.push(helperWaker(label(helper)));
+    if (wakers.length > before && since !== undefined && helper.parent_thread_id === thread.thread_id && helper.created_at >= since) {
+      startedWork = true;
+    }
   }
   for (const requested of new Set(args.teammates ?? [])) {
     const id = isPlacementThreadId(requested) ? (placementAliasThreadId(ctx.db, requested) ?? requested) : requested;
     if (id === thread.thread_id || id === thread.parent_thread_id) continue;
     const teammate = readThread(ctx.db, id);
-    if (teammate && teammate.status === "running" && !waitOf(teammate)) wakers.push(teammateWaker(label(teammate)));
+    if (teammate && teammate.status === "running" && !waitOf(teammate)) wakers.push(teammateWaker(label(teammate), teammate.thread_id));
   }
-  for (const schedule of ctx.db.all<{ description: string; next_run_at: number }>(
-    `SELECT description, next_run_at FROM schedules
+  for (const schedule of ctx.db.all<{ description: string; next_run_at: number; created_at: number }>(
+    `SELECT description, next_run_at, created_at FROM schedules
       WHERE target_thread_id = ? AND status = 'active' AND kind IN ('task', 'watch') ORDER BY next_run_at LIMIT 8`,
     thread.thread_id,
   )) {
     wakers.push(scheduleWaker(schedule.description, schedule.next_run_at));
+    if (since !== undefined && schedule.created_at >= since) startedWork = true;
   }
-  return { wakers: wakers.slice(0, WAKERS_MAX) };
+  return { wakers: wakers.slice(0, WAKERS_MAX), ...(startedWork ? { startedWork: true } : {}) };
 };
 
 const notSwitchable = (what: string): RpcError =>
@@ -6110,6 +6121,7 @@ export const agentThreadsDomain = {
           ownerGeneration: generation,
           threadId: id(256),
           teammates: optional(array(id(256), { max: 16 })),
+          turnId: optional(id(256)),
         })(raw),
       ),
     "agentThreads.move": async (ctx, raw) => await moveFromOutside(ctx, moveParser(raw)),

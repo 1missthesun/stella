@@ -5,7 +5,7 @@
 // (views, their data and storage) with the account backend's calls and live views.
 
 import { randomUUID } from "node:crypto";
-import { mkdir, open, realpath, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { attachmentContentType } from "@stella/contracts/attachment-content-type";
 import { PAGE_PREVIEW_SHAPES, type PagePreviewShape } from "@stella/contracts/page-preview";
@@ -35,7 +35,10 @@ export type ComputerDeps = {
   /** Fires when the runtime (re)starts. */
   onRuntimeReady(listener: () => void): () => void;
   conversationId(): Promise<string | null>;
-  signedIn(): Promise<boolean>;
+  /** Whether an account is signed in here, from what this computer has stored. */
+  signedIn(): boolean;
+  /** Fires when someone may have signed in or out here. */
+  onAccountChange(listener: () => void): () => void;
   inboxDir: string;
   /** This computer's own store (services/local-owner), served while no one is signed in here. */
   owner?: {
@@ -68,9 +71,12 @@ const ACCOUNT_OWNS: BackendError = {
 
 export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const channels = new Map<string, Channel>();
-  const uploads = new Map<string, { path: string; size: number }>();
+  /** Files arriving, by device and upload id; each is written to `<path>.part` until its last chunk. */
+  const uploads = new Map<string, { device: string; path: string; size: number }>();
+  /** Files that arrived whole and no turn has taken yet, and the device that sent each. */
+  const arrived = new Map<string, string>();
   /** Live views devices watch on this computer's store, by device and the device's id for each. */
-  const lives = new Map<string, { device: string; stop: () => void }>();
+  const lives = new Map<string, { device: string; id: string; stop: () => void }>();
 
   const inboxOf = (device: string) => join(deps.inboxDir, peerTag(device));
   const key = (device: string, ch: string) => `${device}\0${ch}`;
@@ -102,23 +108,58 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }
   };
 
-  const ownerOpen = async (): Promise<boolean> => Boolean(deps.owner) && !(await deps.signedIn().catch(() => false));
+  /** Signed in here or not, failing closed: an error counts as signed in. */
+  const signedIn = (): boolean => {
+    try {
+      return deps.signedIn();
+    } catch {
+      return true;
+    }
+  };
+  const ownerOpen = (): boolean => Boolean(deps.owner) && !signedIn();
 
-  const watchLive = async (device: string, body: Extract<P2pRequest, { m: "live.sub" }>) => {
+  /** Someone signed in here: the store's live views close, and their devices hear why. */
+  const closeOwnerLives = () => {
+    for (const [liveKey, live] of [...lives]) {
+      lives.delete(liveKey);
+      live.stop();
+      emit(live.device, { t: "live", id: live.id, frame: { t: "error", error: ACCOUNT_OWNS } });
+    }
+  };
+
+  const watchLive = (device: string, body: Extract<P2pRequest, { m: "live.sub" }>) => {
     if (typeof body.id !== "string" || !/^[\w-]{1,64}$/.test(body.id) || typeof body.view !== "string") throw new Error("Bad live view.");
     stopLive(device, body.id);
     const send = (frame: P2pLiveFrame) => emit(device, { t: "live", id: body.id, frame });
-    if (!(await ownerOpen())) {
+    if (!ownerOpen()) {
       send({ t: "error", error: ACCOUNT_OWNS });
       return null;
     }
     if ([...lives.values()].filter((live) => live.device === device).length >= MAX_LIVE_PER_DEVICE) throw new Error("Too many live views.");
-    const entry: { device: string; stop: () => void } = { device, stop: () => undefined };
+    const entry = { device, id: body.id, stop: () => undefined as void };
     lives.set(key(device, body.id), entry);
     entry.stop = deps.owner!.watch(body.view, body.args ?? {}, (frame) => {
-      if (lives.get(key(device, body.id)) === entry) send(frame);
+      if (lives.get(key(device, body.id)) !== entry) return;
+      if (ownerOpen()) send(frame);
+      else closeOwnerLives();
     });
     return null;
+  };
+
+  const removeFile = (path: string) => void rm(path, { force: true }).catch(() => undefined);
+
+  /** What a device was sending when it went away, and what it sent that no turn took, goes: it sends again when it's back. */
+  const dropUploads = (device: string) => {
+    for (const [uploadKey, upload] of [...uploads]) {
+      if (upload.device !== device) continue;
+      uploads.delete(uploadKey);
+      removeFile(`${upload.path}.part`);
+    }
+    for (const [path, from] of [...arrived]) {
+      if (from !== device) continue;
+      arrived.delete(path);
+      removeFile(path);
+    }
   };
 
   const readable = async (device: string, path: string): Promise<string | null> => {
@@ -173,6 +214,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const startTurn = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
     const turn = body.turn;
+    // The files this turn takes are the chat's now (it reads them where they are), so they stay.
+    const taken = (turn.attachments ?? []).map((file) => file.path).filter((path) => arrived.get(path) === device);
+    for (const path of taken) arrived.delete(path);
     const inbox = await realpath(inboxOf(device)).catch(() => inboxOf(device));
     const attachments = await Promise.all(
       (turn.attachments ?? []).map(async (file) => {
@@ -190,16 +234,28 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         };
       }),
     );
-    return (await deps.piChat({
-      op: "journal.turn",
-      conversationId: body.conversationId,
-      clientMsgId: turn.clientMsgId,
-      prompt: typeof turn.prompt === "string" ? turn.prompt : "",
-      ...(attachments.length ? { attachments } : {}),
-      ...(turn.context ? { context: turn.context } : {}),
-      ...(turn.locale ? { locale: turn.locale } : {}),
-      ...(turn.timezone ? { timezone: turn.timezone } : {}),
-    })) as P2pTurnStarted;
+    const started = (await deps
+      .piChat({
+        op: "journal.turn",
+        conversationId: body.conversationId,
+        clientMsgId: turn.clientMsgId,
+        prompt: typeof turn.prompt === "string" ? turn.prompt : "",
+        ...(attachments.length ? { attachments } : {}),
+        ...(turn.context ? { context: turn.context } : {}),
+        ...(turn.locale ? { locale: turn.locale } : {}),
+        ...(turn.timezone ? { timezone: turn.timezone } : {}),
+      })
+      .catch(async (error: unknown) => {
+        // Not taken: the files go unless the chat kept the message after all (or can't say, when they stay).
+        const kept = (await deps
+          .piChat({ op: "journaled", conversationId: body.conversationId, requestId: turn.clientMsgId })
+          .catch(() => ({ journaled: true }))) as { journaled?: boolean };
+        if (!kept.journaled) for (const path of taken) removeFile(path);
+        throw error;
+      })) as P2pTurnStarted;
+    // Offered again: the chat already holds this message with the files it came with the first time.
+    if (started.replayed) for (const path of taken) removeFile(path);
+    return started;
   };
 
   const handle = async (device: string, body: P2pRequest): Promise<unknown> => {
@@ -210,7 +266,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           name: deps.name(),
           platform: deps.platform,
           conversationId: await deps.conversationId().catch(() => null),
-          signedIn: await deps.signedIn().catch(() => false),
+          signedIn: signedIn(),
           ...(deps.owner ? { owner: true } : {}),
         };
         return hello;
@@ -234,7 +290,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         let path: string | null = null;
         let mimeType: string | null = null;
         if ("drive" in body) {
-          if (typeof body.drive !== "string" || !(await ownerOpen())) throw new Error("That file isn't in this computer's Drive.");
+          if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
           const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
           if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
           const file = await deps.owner!.driveFile(body.drive, preview);
@@ -270,14 +326,15 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         if (data.length > P2P_FILE_CHUNK * 2) throw new Error("Upload chunk too large.");
         let upload = uploads.get(uploadKey);
         if (!upload || body.offset === 0) {
+          if (upload) removeFile(`${upload.path}.part`);
           const dir = inboxOf(device);
           await mkdir(dir, { recursive: true, mode: 0o700 });
-          upload = { path: join(dir, `${randomUUID().slice(0, 8)}-${safeName(body.name)}`), size: 0 };
+          upload = { device, path: join(dir, `${randomUUID().slice(0, 8)}-${safeName(body.name)}`), size: 0 };
           uploads.set(uploadKey, upload);
-          await (await open(upload.path, "w", 0o600)).close();
+          await (await open(`${upload.path}.part`, "w", 0o600)).close();
         }
         if (body.offset !== upload.size) throw new Error("Upload out of order.");
-        const file = await open(upload.path, "a");
+        const file = await open(`${upload.path}.part`, "a");
         try {
           await file.write(data);
         } finally {
@@ -286,15 +343,17 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         upload.size += data.length;
         if (!body.done) return { received: upload.size };
         uploads.delete(uploadKey);
+        await rename(`${upload.path}.part`, upload.path);
+        arrived.set(upload.path, device);
         return { path: upload.path };
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");
-        if (!(await ownerOpen())) return { ok: false, error: ACCOUNT_OWNS } satisfies RpcResponse;
+        if (!ownerOpen()) return { ok: false, error: ACCOUNT_OWNS } satisfies RpcResponse;
         return await deps.owner!.call(body.name, body.args ?? {});
       }
       case "live.sub":
-        return await watchLive(device, body);
+        return watchLive(device, body);
       case "live.unsub":
         stopLive(device, typeof body.id === "string" ? body.id : "");
         return null;
@@ -314,7 +373,11 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       } else if (event.kind === "device" && (event.state === "disconnected" || event.state === "revoked")) {
         for (const channel of channelsOf(event.id)) closeChannel(channel);
         stopLives(event.id);
+        dropUploads(event.id);
       }
+    }),
+    deps.onAccountChange(() => {
+      if (!ownerOpen()) closeOwnerLives();
     }),
     deps.onPiChatEvents((payload) => {
       for (const journal of payload.events) {
@@ -330,6 +393,17 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       for (const channel of [...channels.values()]) closeChannel(channel, CLOSE_RESTART);
     }),
   ];
+
+  // Uploads cut short before this computer last stopped.
+  void readdir(deps.inboxDir, { recursive: true })
+    .then((names) => {
+      const arriving = new Set([...uploads.values()].map((upload) => `${upload.path}.part`));
+      for (const name of names) {
+        const path = join(deps.inboxDir, name);
+        if (name.endsWith(".part") && !arriving.has(path)) removeFile(path);
+      }
+    })
+    .catch(() => undefined);
 
   return () => {
     for (const off of unsubscribe) off();

@@ -1,4 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
+import type {
+  GatewayCapabilityCloseRequest,
+  GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import { billingControl } from "./billing-control.js";
 import { flushUsageOutbox } from "./usage-outbox.js";
 import {
@@ -24,6 +28,12 @@ export class CapabilityLedger extends DurableObject<Env> {
 
   async reserve(args: LedgerReserveArgs): Promise<LedgerReserveResult> {
     const result = this.store.reserveSync(args);
+    await this.store.armAlarm();
+    return result;
+  }
+
+  async close(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> {
+    const result = this.store.closeSync(args);
     await this.store.armAlarm();
     return result;
   }

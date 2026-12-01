@@ -3,7 +3,8 @@ import { useSelfHost } from "../self-host/self-host.styles";
 import { usePill } from "../shared/pill.styles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { useT } from "@/shared/i18n";
+import { useT, useTPlural } from "@/shared/i18n";
+import { localizeP2pError } from "@stella/contracts/p2p-errors";
 import type { P2pPairing } from "@stella/contracts/p2p";
 import { p2p } from "./use-devices";
 import { useDevicesStyles } from "./devices.styles";
@@ -14,7 +15,7 @@ type State =
   | { kind: "ready"; pairing: P2pPairing; short: string | null; qr: string }
   | { kind: "paired"; name: string }
   | { kind: "expired" }
-  | { kind: "failed"; error: string };
+  | { kind: "failed"; error: unknown };
 
 const remaining = (expiresAt: number, now: number) => {
   const seconds = Math.max(0, Math.round((expiresAt - now) / 1000));
@@ -30,6 +31,7 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
   const d = useDevicesStyles();
   const sPill = usePill();
   const t = useT();
+  const tPlural = useTPlural();
   const [state, setState] = useState<State>({ kind: "starting" });
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
@@ -49,7 +51,7 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
       setState({ kind: "ready", pairing, short: short?.short ?? null, qr });
       if (!short) setOffline(true);
     } catch (error) {
-      setState({ kind: "failed", error: error instanceof Error ? error.message : String(error) });
+      setState({ kind: "failed", error });
     }
   }, []);
 
@@ -146,7 +148,7 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
             </T>
           ) : state.kind === "failed" ? (
             <T w="full" {...s.selfHostDialogError} role="alert">
-              {state.error}
+              {localizeP2pError(state.error, { t, tPlural })}
             </T>
           ) : null}
 

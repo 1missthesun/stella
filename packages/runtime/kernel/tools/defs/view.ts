@@ -54,6 +54,8 @@ export type ViewToolOptions = {
   setData?: ViewDataSetter;
   /** How long to wait for an open view to run the new source. */
   statusWaitMs?: number;
+  /** The chat this host's views belong to, when it isn't the caller's own (a cloud task runs as its own thread). */
+  conversationId?: string;
 };
 
 /** How long a new view may take to start and draw its first screen before the tool says it didn't. */
@@ -306,7 +308,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
     agentTypes: [AGENT_IDS.ORCHESTRATOR, AGENT_IDS.GENERAL],
     description: VIEW_TOOL_DESCRIPTION,
     parameters: VIEW_TOOL_PARAMETERS,
-    execute: async (rawArgs, context) => {
+    execute: async (rawArgs, callerContext) => {
+      const context = options.conversationId ? { ...callerContext, conversationId: options.conversationId } : callerContext;
       const task = context.agentType !== AGENT_IDS.ORCHESTRATOR;
       let args = rawArgs;
       let title = typeof args.title === "string" ? args.title.trim() : "";
@@ -397,7 +400,10 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));
-      if (problems.length > 0) return { error: brokenView(title, problems, edited ? "with these edits it has problems" : "it has problems", edited !== null) };
+      // Props the kit's types don't allow: a view runs without them, so it is saved, but the caller hears of each.
+      const { viewTypeProblems, viewPropsNotice } = await import("@stella/views/typecheck");
+      const misused = (await viewTypeProblems(source)).map((p) => withLine(`line ${p.line}: ${p.message}`, p.line, source));
+      if (problems.length > 0) return { error: brokenView(title, [...problems, ...misused], edited ? "with these edits it has problems" : "it has problems", edited !== null) };
 
       await fs.mkdir(path.dirname(filePath), { recursive: true });
       const dataPath = viewDataPath(filePath);
@@ -414,7 +420,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         // The version that failed comes out again, so the file stays the last good version every device has.
         await putBack(filePath, before.source);
         if (args.data !== undefined) await putBack(dataPath, before.data);
-        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source)], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
+        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source), ...misused], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
       }
       let notRendered: string | null = null;
       if (host && !run) {
@@ -466,7 +472,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
               ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
               : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) +
         moved +
-        (edited ? viewEditsSummary(edited) : "");
+        (edited ? viewEditsSummary(edited) : "") +
+        viewPropsNotice(misused);
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
       return {

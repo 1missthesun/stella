@@ -5,6 +5,7 @@ import {
   type LiveTurnSnapshot,
 } from "./conversation-protocol.js";
 import type { SocketStatus } from "./conversation-socket.js";
+import type { TurnHold } from "./turn-hold.js";
 import { workingToolName } from "./working-status.js";
 
 export type LiveTurn = {
@@ -12,7 +13,16 @@ export type LiveTurn = {
   toolName: string | null;
   toolCallId: string | null;
   toolLabel: string | null;
+  hold: TurnHold | null;
 };
+
+const startedLiveTurn = (turnId: string): LiveTurn => ({
+  turnId,
+  toolName: null,
+  toolCallId: null,
+  toolLabel: null,
+  hold: null,
+});
 
 export type ConversationViewState = {
   conversationId: string;
@@ -82,6 +92,7 @@ export const liveTurnFromReady = (
     toolName: running?.name ?? null,
     toolCallId: running?.toolCallId ?? null,
     toolLabel: running?.label ?? null,
+    hold: live.hold ?? null,
   };
 };
 
@@ -97,9 +108,7 @@ export const liveTurnWithTool = (
   },
 ): LiveTurn => {
   const current =
-    live && live.turnId === tool.turnId
-      ? live
-      : { turnId: tool.turnId, toolName: null, toolCallId: null, toolLabel: null };
+    live && live.turnId === tool.turnId ? live : startedLiveTurn(tool.turnId);
   if (tool.phase === "end" && current.toolCallId && current.toolCallId !== tool.toolCallId) {
     return current;
   }
@@ -111,17 +120,25 @@ export const liveTurnWithTool = (
   };
 };
 
+export const liveTurnWithHold = (
+  live: LiveTurn | null,
+  frame: { turnId: string; hold: TurnHold | null },
+): LiveTurn | null => {
+  if (live?.turnId === frame.turnId) return { ...live, hold: frame.hold };
+  return frame.hold ? { ...startedLiveTurn(frame.turnId), hold: frame.hold } : live;
+};
+
+/** `liveAsOfSeq`: the head seq of the ready frame `live` came from; records up to it are already in it. */
 export const liveTurnAfterRecords = (
   live: LiveTurn | null,
   records: readonly JournalRecord[],
+  liveAsOfSeq = -1,
 ): LiveTurn | null => {
   let next = live;
   for (const record of records) {
-    if (record.kind !== "turn") continue;
+    if (record.kind !== "turn" || record.seq <= liveAsOfSeq) continue;
     if (record.phase === "started") {
-      if (next?.turnId !== record.turnId) {
-        next = { turnId: record.turnId, toolName: null, toolCallId: null, toolLabel: null };
-      }
+      if (next?.turnId !== record.turnId) next = startedLiveTurn(record.turnId);
     } else if (next?.turnId === record.turnId) {
       next = null;
     }
@@ -197,15 +214,45 @@ export const trimRetainedRecords = (
   return { records, hasOlder: true };
 };
 
+/**
+ * Whether an older page was asked for right before the oldest record held. One that wasn't is a
+ * late or repeated answer for a window the chat has since moved past (trimmed, restarted or
+ * already read back): joining it would leave a hole, and its emptiness says nothing about history.
+ */
+export const olderPageJoins = (
+  view: Pick<ConversationViewState, "records">,
+  range?: { toSeq?: number },
+): boolean => {
+  const oldest = view.records[0]?.seq;
+  return oldest === undefined || range?.toSeq === undefined || range.toSeq === oldest - 1;
+};
+
+/**
+ * Joins an older page onto the records held. `stale`: it doesn't end right before the oldest
+ * record held, so it changes nothing. `exhausted`: nothing older, and the oldest record held is
+ * the floor.
+ */
 export const prependOlderRecords = (
   view: Pick<ConversationViewState, "records" | "floorSeq">,
   page: readonly JournalRecord[],
-): { records: readonly JournalRecord[]; hasOlder: boolean } | null => {
-  const oldest = view.records[0]?.seq ?? Number.POSITIVE_INFINITY;
+):
+  | { kind: "prepended"; records: readonly JournalRecord[]; hasOlder: boolean }
+  | { kind: "stale" }
+  | { kind: "exhausted" } => {
+  const oldest = view.records[0]?.seq;
   const older = page
-    .filter((record) => record.seq < oldest)
+    .filter((record) => oldest === undefined || record.seq < oldest)
     .sort((a, b) => a.seq - b.seq);
-  if (!older.length) return null;
+  if (!older.length) {
+    return oldest !== undefined && oldest > view.floorSeq
+      ? { kind: "stale" }
+      : { kind: "exhausted" };
+  }
+  if (oldest !== undefined && older.at(-1)!.seq !== oldest - 1) return { kind: "stale" };
   const records = older.concat(view.records);
-  return { records, hasOlder: (records[0]?.seq ?? 0) > view.floorSeq };
+  return {
+    kind: "prepended",
+    records,
+    hasOlder: (records[0]?.seq ?? 0) > view.floorSeq,
+  };
 };

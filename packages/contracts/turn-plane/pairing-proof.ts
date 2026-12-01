@@ -335,7 +335,12 @@ export const canonicalDispatchPayloadJson = (
     ...(payload.model ? { model: payload.model } : {}),
     ...(payload.handoff === true ? { handoff: true } : {}),
     ...(payload.scheduledAgent?.description
-      ? { scheduledAgent: { description: payload.scheduledAgent.description } }
+      ? {
+          scheduledAgent: {
+            description: payload.scheduledAgent.description,
+            ...(payload.scheduledAgent.ownPlan === true ? { ownPlan: true } : {}),
+          },
+        }
       : {}),
     ...(lineage ? { lineage } : {}),
   });

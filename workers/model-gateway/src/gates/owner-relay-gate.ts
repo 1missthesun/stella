@@ -36,6 +36,10 @@ import {
   type LedgerSettleResult,
 } from "../ledger-store.js";
 import { flushUsageOutbox } from "../usage-outbox.js";
+import type {
+  GatewayCapabilityCloseRequest,
+  GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import {
   managedCancellationKey,
   type ManagedCancellationIdentity,
@@ -562,6 +566,19 @@ export class OwnerRelayGate extends DurableObject<Env> {
     });
     await this.ledger.armAlarm();
     return result;
+  }
+
+  /** Stops a session capability the owner's device has replaced from taking new requests here. */
+  async closeCapability(
+    args: GatewayCapabilityCloseRequest & { generation: string },
+  ): Promise<GatewayCapabilityCloseResult> {
+    const closed = this.ledger.closeSync({
+      jti: ownerLedgerJti(args.generation, args.jti),
+      budgetMicroCents: args.budgetMicroCents,
+      expiresAt: args.expiresAt,
+    });
+    await this.ledger.armAlarm();
+    return closed;
   }
 
   async settleCapability(

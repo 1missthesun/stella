@@ -74,7 +74,7 @@ import {
   cloudAgentMessageTool,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
-import { starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
+import { WAKERS_MAX, isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   finishedBefore,
   IDLE_STOP_NUDGE,
@@ -151,6 +151,11 @@ export type AgentTurnInput = CloudCliTurnRoleInput & {
   world: WorldSyncAccess;
   claudeAccount?: CloudClaudeAccountInput;
   handoffAtTokens?: number;
+  /**
+   * Optional result fields the Worker that wrote this input accepts. An older Worker rejects a result with a field it
+   * doesn't know, so after a Worker-only rollback a newer executor still running in a container must not send one.
+   */
+  resultFields?: string[];
   history?: AgentHistoryRow[];
   execution: CloudExecutionSelection;
   skills?: GeneralAgentPromptSkills;
@@ -162,6 +167,11 @@ export type AgentTurnTerminalResult = {
   finalText: string;
   error?: string;
   waitingFor?: string;
+  /**
+   * What can wake it while it waits (its `waitingFor`, as the list it was written from), so the account can tell a
+   * wait only on teammates' possible replies and wake it once none is at work. Sent only to a Worker that lists it.
+   */
+  wakers?: string[];
   /** A finished task's quiet later turn: it stays finished and no report is filed (`finishedAgainResultJson`). */
   finished?: true;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
@@ -597,7 +607,9 @@ export const runAgentTurn = (
             askUser: userAsks.handlers.askUser,
             requestSecureInput: userAsks.handlers.requestSecureInput,
             useSecureValue: userAsks.handlers.useSecureValue,
-            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker.
+            // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker,
+            // named for that chat rather than this task's own thread.
+            viewConversationId: input.conversationId,
             publishView: async (view) => {
               const request: CloudViewRequest = { turnId: input.turnId, ...view };
               const response = await postJson(CLOUD_VIEW_PATH, request);
@@ -874,18 +886,32 @@ export const runAgentTurn = (
               quietEnd: {
                 done: () => messenger.report() !== undefined,
                 nudge: async (live) => {
-                  if (nudged || messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
+                  if (messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
+                  const teammates = () => unansweredTeammates([...turnLog].reverse().concat(earlierHistory()));
+                  // Reminded once already: what can still wake it now decides between waiting and a silent end.
+                  if (nudged) {
+                    if (!live) wakers = (await messenger.wakers(teammates())).wakers;
+                    return undefined;
+                  }
                   if (live && !starterMessageSender(turnInputs)) return undefined;
+                  const standing = await messenger.wakers(teammates());
+                  wakers = standing.wakers;
                   // Already finished (its report is in) and nothing from its starter or the user this run (a teammate's
-                  // note woke it): a quiet end owes nothing, and it stays finished, as on a computer.
-                  if (!live && finishedBefore([...turnLog].reverse().concat(earlierHistory()))) {
+                  // note woke it): a quiet end owes nothing, and it stays finished, as on a computer. Unless this run
+                  // started a helper or a schedule aimed at itself: that is a promised follow-up it waits for.
+                  if (
+                    !live &&
+                    !standing.startedWork &&
+                    input.resultFields?.includes("finished") === true &&
+                    finishedBefore([...turnLog].reverse().concat(earlierHistory()))
+                  ) {
                     finishedAgain = true;
                     return undefined;
                   }
-                  // A helper of its own or a teammate it messaged that is still at work wakes it with their answer:
-                  // that is waiting, not a silent end, so no reminder.
-                  wakers = await messenger.wakers(unansweredTeammates([...turnLog].reverse().concat(earlierHistory())));
-                  if (wakers.length > 0) return undefined;
+                  // A helper of its own or a schedule aimed at it wakes it with their result: that is waiting, not a
+                  // silent end, so no reminder. A teammate it messaged may answer too, but owes it nothing, so that
+                  // possible reply doesn't stand in for the reminder.
+                  if (wakers.some((waker) => !isTeammateWaker(waker))) return undefined;
                   nudged = true;
                   return IDLE_STOP_NUDGE;
                 },
@@ -1101,7 +1127,7 @@ export const runAgentTurn = (
         );
       });
 
-      const ending = (): { finalText: string; waitingFor?: string; finished?: true } =>
+      const ending = (): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } =>
         execution.errorMessage
           ? { finalText: execution.finalText }
           : explicitEnding({
@@ -1193,6 +1219,7 @@ export const runAgentTurn = (
         finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}`.trim(),
         ...(error ? { error } : {}),
         ...(ended.waitingFor ? { waitingFor: ended.waitingFor } : {}),
+        ...(ended.waitingFor && ended.wakers?.length && ended.wakers.length <= WAKERS_MAX && input.resultFields?.includes("wakers") === true ? { wakers: ended.wakers } : {}),
         ...(!error && ended.finished ? { finished: true as const } : {}),
         usage: { inputTokens, outputTokens, llmCalls },
         checkpointMs,
@@ -1209,14 +1236,13 @@ export const explicitEnding = (turn: {
   sentToStarter: boolean;
   wakers?: readonly string[];
   lastWords: string;
-}): { finalText: string; waitingFor?: string; finished?: true } => {
+}): { finalText: string; waitingFor?: string; wakers?: string[]; finished?: true } => {
   if (turn.report !== undefined) return { finalText: turn.report };
   if (turn.finishedAgain) return { finalText: "", finished: true };
-  if (turn.nudged && !turn.sentToStarter) return { finalText: silentEndReport(turn.lastWords) };
-  return {
-    finalText: turn.lastWords,
-    waitingFor: idleWaitingFor([...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])]),
-  };
+  // Reminded, it still sent nothing, and nothing can wake it (a teammate it is waiting on can): a silent end.
+  if (turn.nudged && !turn.sentToStarter && (turn.wakers?.length ?? 0) === 0) return { finalText: silentEndReport(turn.lastWords) };
+  const wakers = [...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])];
+  return { finalText: turn.lastWords, waitingFor: idleWaitingFor(wakers), wakers };
 };
 
 

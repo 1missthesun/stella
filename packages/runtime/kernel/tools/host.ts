@@ -194,6 +194,7 @@ export const createToolHost = ({
   publishView,
   setViewData,
   lookupView,
+  viewConversationId,
   activityWriter,
 }: ToolHostOptions) => {
   const stateRoot = stellaDataDir ?? stellaAppDir;
@@ -490,6 +491,7 @@ export const createToolHost = ({
     ...(publishView ? { publishView } : {}),
     ...(setViewData ? { setViewData } : {}),
     ...(lookupView ? { lookupView } : {}),
+    ...(viewConversationId ? { viewConversationId } : {}),
     ...(activityWriter ? { activityWriter } : {}),
     shellState,
     nodeReplRegistry,

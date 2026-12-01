@@ -1,3 +1,5 @@
+import { deviceEngineOfModel } from "@stella/contracts/execution-context";
+import { getAgentRuntimeEngine, getModelOverride } from "@stella/node-shared/preferences/local-preferences.js";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
 import { EventEmitter } from "node:events";
@@ -836,6 +838,7 @@ export class StellaRuntimeHost {
             "email-page",
             "chat-failover",
             "agent-model-switch",
+            ...(this.stellaOnOwnPlan({ claudeCode, chatGpt, antigravity: Boolean(antigravity) }) ? (["upkeep"] as const) : []),
             ...(claudeCode ? (["claude-code"] as const) : []),
             ...(chatGpt ? (["chatgpt"] as const) : []),
             ...(antigravity ? (["antigravity"] as const) : []),
@@ -959,15 +962,21 @@ export class StellaRuntimeHost {
           payload.scheduledAgent &&
           typeof payload.scheduledAgent === "object" &&
           typeof (payload.scheduledAgent as { description?: unknown }).description === "string"
-            ? (payload.scheduledAgent as { description: string })
+            ? (payload.scheduledAgent as { description: string; ownPlan?: unknown })
             : null;
         if (scheduledAgent) {
-          await this.createBackgroundAgent({
-            conversationId: dispatch.conversationId,
-            threadId: dispatch.dispatchId,
-            description: scheduledAgent.description.trim() || prompt.slice(0, 160),
-            prompt,
-          });
+          try {
+            await this.createBackgroundAgent({
+              conversationId: dispatch.conversationId,
+              threadId: dispatch.dispatchId,
+              description: scheduledAgent.description.trim() || prompt.slice(0, 160),
+              prompt,
+              ...(scheduledAgent.ownPlan === true ? { ownPlan: true } : {}),
+            });
+          } catch (error) {
+            if (scheduledAgent.ownPlan !== true) throw error;
+            return { status: "error", error: error instanceof Error ? error.message : String(error) };
+          }
           return { status: "ok", finalText: "" };
         }
         const userAuthored = !handoff && !scheduled;
@@ -1365,6 +1374,19 @@ export class StellaRuntimeHost {
       this.placements.submitted(submitting);
     }
   }
+  /** Whether Stella runs here on the user's own Claude, ChatGPT or Gemini plan, which built-in upkeep tasks need. */
+  private stellaOnOwnPlan(signedIn: { claudeCode: boolean; chatGpt: boolean; antigravity: boolean }): boolean {
+    const dataDir = this.options.initializeParams.stellaDataDirPath;
+    const pick =
+      getAgentRuntimeEngine(dataDir) === "claude_code_local" ? "claude-code" : (getModelOverride(dataDir, "orchestrator") ?? "");
+    const engine = deviceEngineOfModel(pick);
+    return engine === "claude-code"
+      ? signedIn.claudeCode
+      : engine === "chatgpt"
+        ? signedIn.chatGpt
+        : engine === "antigravity" && signedIn.antigravity;
+  }
+
   private async chatGptSignedIn(): Promise<boolean> {
     return await this.oauthSignedIn("chatgpt");
   }

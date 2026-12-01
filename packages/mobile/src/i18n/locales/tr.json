@@ -131,6 +131,14 @@
       "sheetTitle": "Sohbete ekle",
       "tooManyBody": "Bir kerede en fazla {count} dosya ekleyebilirsin.",
       "tooManyTitle": "Çok fazla dosya"
+    },
+    "turnHold": {
+      "signIn": "{computer} üzerinde {provider} oturumu açmanız bekleniyor",
+      "signInNoComputer": "{provider} oturumu açmanız bekleniyor",
+      "keychain": "{computer} cihazının {provider} oturumunuzu bulması bekleniyor",
+      "usageLimitUntil": "Claude kullanım sınırı nedeniyle {time} saatine kadar duraklatıldı",
+      "usageLimit": "Claude kullanım sınırı nedeniyle duraklatıldı",
+      "usageLimitMonthly": "Claude aylık harcama sınırı nedeniyle duraklatıldı"
     }
   },
   "cloudBrowser": {
@@ -1026,9 +1034,6 @@
           "openFailed": "Bağlantı açılamadı"
         }
       },
-      "media": {
-        "expand": "Genişlet"
-      },
       "folder": {
         "emptyTitle": "Bu klasör boş",
         "truncated": "Yalnızca ilk {count} öğe gösteriliyor."
@@ -1393,6 +1398,53 @@
       "memoryTitle": "{name} belleği",
       "appsTitle": "{name} uygulamaları",
       "memoryEmpty": "Henüz kaydedilmiş bir şey yok."
+    },
+    "errors": {
+      "notACode": "Bu bir Stella eşleştirme kodu değil.",
+      "codeIncomplete": "Bu eşleştirme kodu eksik. Yeniden kopyalayın.",
+      "codeDamaged": "Bu eşleştirme kodu bozuk. Yeniden kopyalayın.",
+      "codeNewer": "Bu eşleştirme kodu Stella'nın daha yeni bir sürümünden. Bu cihazda Stella'yı güncelleyin.",
+      "codeNoComputer": "Bu eşleştirme kodunda bir bilgisayar belirtilmiyor.",
+      "ownCode": "Bu, bu cihazın kendi eşleştirme kodu. Kodu diğer cihazda açın.",
+      "unreachable": "O bilgisayara ulaşılamadı. Stella'nın orada açık olduğundan emin olup yeniden deneyin.",
+      "noAnswerOpen": "Bilgisayar yanıt vermedi. Stella'nın orada açık olduğundan emin olun.",
+      "noAnswer": "Bilgisayar yanıt vermedi.",
+      "closed": "Bilgisayar bağlantıyı kapattı.",
+      "codeUsed": "Bu eşleştirme kodunun süresi doldu veya kod zaten kullanıldı. Bilgisayarda yeni bir kod gösterin.",
+      "notPaired": "Bu cihaz o bilgisayarla eşleştirilmemiş.",
+      "nearbyUnavailable": "Bu ağdaki bilgisayarları bulma burada kullanılamıyor.",
+      "nearbyOff": "Bu ağdaki bilgisayarları bulma kapalı. Ayarlar'dan açın.",
+      "nearbyBusy": "O bilgisayar şu anda başka bir cihaza yanıt veriyor. Biraz sonra yeniden deneyin.",
+      "nearbyRefused": "O bilgisayar yakındaki cihazları kabul etmiyor.",
+      "nearbyNotLocal": "O bilgisayar yakındaki cihazları yalnızca kendi ağında eşleştiriyor. Bunun yerine QR kodunu veya kısa kodunu kullanın.",
+      "nearbyPaused": {
+        "one": "O bilgisayar çok fazla denemeden sonra yakındaki cihaz eşleştirmesini duraklattı. {count} dakika sonra yeniden deneyin veya QR kodunu kullanın.",
+        "other": "O bilgisayar çok fazla denemeden sonra yakındaki cihaz eşleştirmesini duraklattı. {count} dakika sonra yeniden deneyin veya QR kodunu kullanın."
+      },
+      "nearbyDeclined": "O bilgisayar isteği kabul etmedi.",
+      "nearbyDenied": "O bilgisayar buna izin vermedi.",
+      "digitsNeeded": "Bilgisayarda gösterilen altı rakamı girin.",
+      "requestEnded": "Bu istek sona erdi. Bilgisayardan yeniden isteyin.",
+      "digitsWrong": {
+        "one": "Rakamlar eşleşmiyor. {count} deneme hakkı kaldı.",
+        "other": "Rakamlar eşleşmiyor. {count} deneme hakkı kaldı."
+      },
+      "digitsUsedUp": "Rakamlar eşleşmedi. Bilgisayardan yeniden isteyin.",
+      "requestEndedByComputer": "Bilgisayar isteği sonlandırdı. Yeniden isteyin.",
+      "serviceUnreachable": "Stella'nın eşleştirme hizmetine ulaşılamadı. İnternet bağlantınızı kontrol edin veya çevrimdışı kodu kullanın.",
+      "shortOff": "Kısa kodlar bu cihazda kapalı. Çevrimdışı kodu kullanın.",
+      "shortUsedUp": "Hatalı denemeler bu eşleştirmenin kısa kodlarını tüketti. QR kodunu kullanın veya eşleştirmeyi yeniden başlatın.",
+      "tooManyCodes": "Az önce bu ağdan çok fazla kod geldi. Bir dakika bekleyin veya çevrimdışı kodu kullanın.",
+      "serviceRefused": "Stella'nın eşleştirme hizmeti kodu reddetti ({status}). Çevrimdışı kodu kullanın.",
+      "serviceBusy": "Stella'nın eşleştirme hizmeti meşgul. Yeniden deneyin veya çevrimdışı kodu kullanın.",
+      "shortFormat": "Kod, K7M-Q2X-49P gibi 9 harf ve rakamdan oluşmalı.",
+      "shortGone": "Bu kodun süresi doldu veya kod yok. Kodu kontrol edin ya da bilgisayarda yeni bir kod gösterin.",
+      "tooManyTries": "Az önce bu ağdan çok fazla deneme yapıldı. Bir dakika bekleyip yeniden deneyin.",
+      "shortUsed": "Bu kod zaten kullanıldı. Bilgisayarda yeni bir kod gösterin.",
+      "shortMismatchNew": "Bu kod eşleşmiyor. Kontrol edip bilgisayardan alacağınız yeni bir kodla yeniden deneyin.",
+      "shortMismatch": "Bu kod eşleşmiyor. Kontrol edip yeniden deneyin.",
+      "linkNotRunning": "Cihaz bağlantısı çalışmıyor.",
+      "pairingUnfinished": "Eşleştirme tamamlanmadı."
     }
   }
 }

@@ -1,4 +1,4 @@
-import { I18nManager, NativeModules, Platform } from "react-native";
+import { I18nManager, NativeModules, Platform, Settings } from "react-native";
 
 const fromIntl = (): string[] => {
   try {
@@ -10,33 +10,34 @@ const fromIntl = (): string[] => {
   }
 };
 
+/**
+ * The languages the user put in order in iOS Settings, then the region's locale. `Settings` reads them
+ * through the TurboModule; the old bridge's `NativeModules.SettingsManager` is empty under the New
+ * Architecture, which left only `Intl`, and that follows the region (German with a US region read English).
+ */
 const fromIos = (): string[] => {
   if (Platform.OS !== "ios") return [];
-  try {
-    const settings = (
-      NativeModules as {
-        SettingsManager?: {
-          settings?: {
-            AppleLanguages?: unknown;
-            AppleLocale?: unknown;
-          };
-        };
-      }
-    ).SettingsManager?.settings;
-    if (!settings) return [];
-    const list: string[] = [];
-    if (Array.isArray(settings.AppleLanguages)) {
-      for (const tag of settings.AppleLanguages) {
-        if (typeof tag === "string" && tag) list.push(tag);
-      }
+  const read = (key: string): unknown => {
+    try {
+      const value = Settings.get(key);
+      if (value !== undefined) return value;
+    } catch {
+      // No settings module in this build: try the old bridge below.
     }
-    if (typeof settings.AppleLocale === "string" && settings.AppleLocale) {
-      list.push(settings.AppleLocale);
+    try {
+      return (NativeModules as { SettingsManager?: { settings?: Record<string, unknown> } }).SettingsManager?.settings?.[key];
+    } catch {
+      return undefined;
     }
-    return list;
-  } catch {
-    return [];
+  };
+  const list: string[] = [];
+  const languages = read("AppleLanguages");
+  if (Array.isArray(languages)) {
+    for (const tag of languages) if (typeof tag === "string" && tag) list.push(tag);
   }
+  const locale = read("AppleLocale");
+  if (typeof locale === "string" && locale) list.push(locale.replace(/_/g, "-"));
+  return list;
 };
 
 const fromAndroid = (): string[] => {

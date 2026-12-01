@@ -154,7 +154,8 @@ export type ScheduledTurnStart = {
   title: string;
   targetDeviceId?: string;
   computerOnly?: { ownDevice: boolean };
-  agent?: { description: string };
+  /** `ownPlan`: a built-in upkeep task; a computer runs it only on the user's own plan. */
+  agent?: { description: string; ownPlan?: true };
 };
 
 export type ScheduledTurnStarted = {
@@ -203,6 +204,8 @@ export type AgentCompletionDelivery = {
   status: "completed" | "failed" | "canceled";
   resultJson?: string;
   errorMessage?: string;
+  /** Views the task wrote since its last message to Stella (`withAgentViews`). */
+  views?: string[];
   threadUpdatedAt: number;
   clientMsgId: string;
 };

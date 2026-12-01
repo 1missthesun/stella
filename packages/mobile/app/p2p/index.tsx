@@ -22,6 +22,7 @@ import {
   type BarcodeScanningResult,
 } from "expo-camera";
 import type { P2pComputer } from "@stella/contracts/p2p";
+import { localizeP2pError } from "@stella/contracts/p2p-errors";
 import { Text } from "../../src/components/Text";
 import { Icon } from "../../src/components/Icon";
 import { makeSelfHostStyles } from "../../src/components/self-host/self-host-styles";
@@ -40,7 +41,7 @@ import { computerStatusKey } from "../../src/lib/p2p/status";
 import { fadeHex } from "../../src/theme/oklch";
 import { fonts } from "../../src/theme/fonts";
 import { useColors, useTheme } from "../../src/theme/theme-context";
-import { useT } from "../../src/i18n";
+import { useT, useTPlural } from "../../src/i18n";
 
 type Step =
   | { kind: "input"; error: string | null }
@@ -55,6 +56,7 @@ export default function PairComputerScreen() {
   const colors = useColors();
   const { isDark } = useTheme();
   const t = useT();
+  const tPlural = useTPlural();
   const router = useRouter();
   const styles = useMemo(() => makeSelfHostStyles(colors), [colors]);
   const params = useLocalSearchParams<{ c?: string }>();
@@ -88,11 +90,11 @@ export default function PairComputerScreen() {
       } catch (error) {
         setStep({
           kind: "input",
-          error: error instanceof Error ? error.message : String(error),
+          error: localizeP2pError(error, { t, tPlural }),
         });
       }
     },
-    [router, t],
+    [router, t, tPlural],
   );
 
   useEffect(() => {

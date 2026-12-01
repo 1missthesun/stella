@@ -271,6 +271,8 @@ export const submitPiChat = async (
       desktopSendOutbox.later();
       return undefined;
     }
+    // Already shown as not sent while it hung: the row keeps its Retry instead of vanishing.
+    if (kept && desktopSendOutbox.shownNotSent(requestId)) return undefined;
     desktopSendOutbox.taken(requestId);
     throw error;
   } finally {

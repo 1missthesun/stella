@@ -8,7 +8,7 @@
 //       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--default-size] [--real-desktop] [--name <run>]
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
-//   bun scripts/session.ts stop
+//   bun scripts/session.ts stop [--keep-data]   stop it and delete the run folder (its logs go to the evidence folder first)
 // Looking and driving (logical window points; `--window <id>` from `info` picks another window)
 //   bun scripts/session.ts elements [--key <part>] [--role <role>] [--label <part>] [--text <part>] [--all]
 //   bun scripts/session.ts tap (--key|--role|--label|--text … [--nth <n>] | --x <x> --y <y>) [--double] [--secondary]
@@ -30,7 +30,9 @@
 // launchers start for this source; it is downloaded once into ~/.cache/stella-verify/rune-engine/<version>/.
 // `build` is your cargo build of packages/desktop-rune/engine (needed when the change touches engine/).
 // BIN=<path> still names a binary directly.
-// --keep-data restarts a stopped run on its own data, user-data and home.
+// --keep-data restarts a run stopped with `stop --keep-data` on its own data, user-data and home. A plain `stop`
+// deletes the run folder; `start` also deletes other runs whose processes are gone and that sat untouched for 2 hours
+// (24 hours after `stop --keep-data`), so runs an agent never stopped can't pile up.
 // --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
 // CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
@@ -58,6 +60,7 @@ import os from "node:os";
 import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
+import { runDirFor, sweepDeadRuns } from "./run-dirs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "../..");
@@ -69,8 +72,8 @@ const WIN = process.platform === "win32";
 /** One run per checkout unless named: two agents in two checkouts never share (and wipe) a run folder. */
 const defaultRunName = () => `c${createHash("sha256").update(REPO).digest("hex").slice(0, 7)}`;
 const runName = flag("--name") ?? process.env.STELLA_RUNE_RUN ?? defaultRunName();
-/** Runtime and bridge sockets live under the run folder: macOS caps socket paths at 104 bytes. */
-const RUN_DIR = path.join(WIN ? os.tmpdir() : "/tmp", `sr-${runName}`);
+/** On disk, with short paths (runtime and bridge sockets live under it): see run-dirs.ts. */
+const RUN_DIR = runDirFor(runName);
 if (!/^[a-z0-9-]{1,22}$/i.test(runName)) throw new Error(`Run name "${runName}" must be 1-22 of a-z, 0-9 and -.`);
 const POINTER = path.join(RUN_DIR, "run.json");
 const DEV_BACKEND = "https://stella-v2-cloud-builder-dev.fromyou.workers.dev";
@@ -264,7 +267,7 @@ const resolveEngine = async (): Promise<EngineChoice> => {
   return { path: path.resolve(choice), source: "path" };
 };
 
-/** Where proof goes: outside /tmp/sr-<run> (wiped by the next start) and outside any worktree. */
+/** Where proof goes: outside the run folder (deleted on stop, wiped by the next start) and outside any worktree. */
 const evidenceRoot = () => {
   const configured = process.env.STELLA_VERIFY_EVIDENCE_DIR?.trim();
   if (configured) return configured;
@@ -414,6 +417,7 @@ async function start() {
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
   if (!keepData) rmSync(RUN_DIR, { recursive: true, force: true });
+  const sweptRuns = sweepDeadRuns(RUN_DIR);
   const dataDir = path.join(RUN_DIR, "data");
   const userDataDir = path.join(RUN_DIR, "user-data");
   const homeDir = path.join(RUN_DIR, "home");
@@ -452,8 +456,9 @@ async function start() {
   // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
   // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
   // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
-  // virtual one a proof plays speech into.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
+  // virtual one a proof plays speech into; PULSE_SOURCE does the same for Pulse clients (the media page's
+  // browser microphone, which dictation falls back to), so neither path can reach the real microphone.
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
@@ -609,7 +614,7 @@ async function start() {
     ...(engineChoice?.note ? [engineChoice.note] : []),
     ...(!WIN && !MAC && jail.status !== "on" ? [`Agents in the test copy can still write the real ~/.stella by absolute path: home jail ${jail.status}`] : []),
   ];
-  console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(warnings.length ? { warnings } : {}) }, null, 1));
+  console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(sweptRuns.length ? { sweptRuns } : {}), ...(warnings.length ? { warnings } : {}) }, null, 1));
   if (!ready) {
     console.error(`session: run ${runName} is not ready${spawnError ? ` (${spawnError})` : ""}. Last log lines:\n${logTail()}`);
     process.exitCode = 1;
@@ -826,7 +831,20 @@ const descendants = (root: number) => {
   return out;
 };
 
-async function stop(): Promise<Run | null> {
+/** A run's own logs, kept with its evidence before the run folder goes. */
+const RUN_LOGS = ["host.log", "host.stdout", "desktop.log", "metrics.jsonl", "launch-probe.json", "data/logs"];
+const saveRunLogs = (evidenceDir: string) => {
+  const target = path.join(evidenceDir, "run-logs");
+  const saved: string[] = [];
+  for (const name of RUN_LOGS) {
+    const source = path.join(RUN_DIR, name);
+    if (!existsSync(source)) continue;
+    try { cpSync(source, path.join(target, name), { recursive: true }); saved.push(name); } catch {}
+  }
+  return saved.length ? target : undefined;
+};
+
+async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   if (!existsSync(POINTER)) { console.log("no run"); return null; }
   const run = readRun();
   const app = run.pids.host ?? run.pids.engine;
@@ -858,15 +876,22 @@ async function stop(): Promise<Run | null> {
   if (pids.some(alive)) throw new Error(`Run ${runName} did not stop: ${pids.filter(alive).join(", ")}`);
   const stopped = { ...run };
   rmSync(POINTER, { force: true });
-  // Keep the record beside the data so `restart` (and --keep-data) can reuse its account and evidence folder.
-  writeFileSync(path.join(RUN_DIR, "last-run.json"), JSON.stringify(stopped, null, 1));
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));
-  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
+  let logs: string | undefined;
+  if (keepData) {
+    // Keep the record beside the data so `restart` (and start --keep-data) can reuse its account and evidence folder.
+    writeFileSync(path.join(RUN_DIR, "last-run.json"), JSON.stringify({ ...stopped, keptData: true }, null, 1));
+  } else {
+    // The run folder holds a whole Stella data dir; left behind, stopped runs pile up (see run-dirs.ts).
+    logs = saveRunLogs(run.evidenceDir);
+    rmSync(RUN_DIR, { recursive: true, force: true });
+  }
+  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
   return stopped;
 }
 
 async function restart() {
-  const run = await stop();
+  const run = await stop(true);
   if (!run) fail(`no run named ${runName} to restart.`);
   writeFileSync(POINTER, JSON.stringify({ ...run, pids: {} }, null, 1));
   args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account ? ["--email", run!.account.email] : [])];

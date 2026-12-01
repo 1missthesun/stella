@@ -1028,10 +1028,10 @@ export const registerSystemHandlers = (options) => {
             unavailableMessage: "Stella runtime model catalog is not ready.",
             onRunnerChanged: options.onStellaHostRunnerChanged,
         });
-        const options = Boolean(payload) && typeof payload === "object" ? payload : {};
+        const request = Boolean(payload) && typeof payload === "object" ? payload : {};
         return await runner.listModels({
-            forceRefresh: options.forceRefresh === true,
-            discoverLocalModels: options.discoverLocalModels === true,
+            forceRefresh: request.forceRefresh === true,
+            discoverLocalModels: request.discoverLocalModels === true,
         });
     });
     handleIpc(IPC_PREFERENCES_SET_MODELS, (event, payload) => {

@@ -49,7 +49,14 @@ const startOnDesktop = async (
         prompt: input.prompt,
         conversationId: input.conversationId,
         clientMsgId: input.clientMsgId,
-        ...(input.agent ? { scheduledAgent: { description: input.agent.description } } : {}),
+        ...(input.agent
+          ? {
+              scheduledAgent: {
+                description: input.agent.description,
+                ...(input.agent.ownPlan ? { ownPlan: true as const } : {}),
+              },
+            }
+          : {}),
       },
     },
     expectedGeneration: input.ownerGeneration,

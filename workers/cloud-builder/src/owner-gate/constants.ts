@@ -18,6 +18,13 @@ export const AGENT_SPARE_KEY = "agentSpare";
 export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
 /** Only an owner who ran a cloud agent container this recently gets a spare booted ahead of the next one. */
 export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;
+/** When a real turn last asked for the owner's spare, which lets composer prewarms keep it awake a while longer. */
+export const AGENT_SPARE_TURN_AT_KEY = "agentSpareTurnAt";
+/**
+ * Composer prewarms alone keep a Stella-paid spare awake at most this long after the owner's last real turn (a cloud
+ * container or a turn that asked for the spare), so a client that keeps prewarming cannot hold one open for ever.
+ */
+export const AGENT_SPARE_PREWARM_WINDOW_MS = 15 * 60_000;
 /** An owner gate that finds its code outdated restarts at most this often. */
 export const CODE_RESTART_EVERY_MS = 10 * 60_000;
 export const HOSTING_DAILY_REQUEST_CAP = 1_000_000;

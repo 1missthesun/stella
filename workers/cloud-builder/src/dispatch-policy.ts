@@ -382,7 +382,7 @@ export const parseDispatchPayload = (
     if (!description || kind !== "chat") {
       return fail("payload.scheduledAgent must name the agent on a chat dispatch.");
     }
-    payload.scheduledAgent = { description };
+    payload.scheduledAgent = { description, ...(agent?.ownPlan === true ? { ownPlan: true as const } : {}) };
   }
   return { ok: true, payload };
 };

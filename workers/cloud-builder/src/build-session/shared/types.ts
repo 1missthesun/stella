@@ -144,6 +144,8 @@ export type AgentExecutorResult = {
   finalText?: string;
   error?: string;
   waitingFor?: string;
+  /** What can wake it while it waits: the list its `waitingFor` was written from. */
+  wakers?: string[];
   /** A finished task's quiet later turn: it stays finished and no report is filed. */
   finished?: true;
   usage?: Record<string, unknown>;

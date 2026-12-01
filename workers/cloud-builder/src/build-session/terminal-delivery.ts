@@ -171,7 +171,12 @@ export const deliverTerminal = async (
       const resultJson =
         pending.kind === "completed"
           ? waitingFor
-            ? waitingResultJson(finalText, waitingFor)
+            ? waitingResultJson(
+                finalText,
+                waitingFor,
+                undefined,
+                Array.isArray(pending.payload.wakers) ? pending.payload.wakers.filter((waker): waker is string => typeof waker === "string") : undefined,
+              )
             : pending.payload.finished === true
               ? finishedAgainResultJson()
               : doneResultJson(finalText)

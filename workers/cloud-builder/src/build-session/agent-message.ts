@@ -20,11 +20,17 @@ export const serveAgentMessageRequest = async (
       : [];
     const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
       name: "agentThreads.taskWakers",
-      args: { ownerGeneration: turn.ownerGeneration, threadId: turn.threadId, teammates },
+      args: { ownerGeneration: turn.ownerGeneration, threadId: turn.threadId, teammates, turnId: turn.turnId },
       ownerGeneration: turn.ownerGeneration,
     })) as RpcResponse<AgentTaskWakersResult>;
     if (!response.ok) return reply({ ok: false, error: response.error.message });
-    return reply({ ok: true, text: "", starter: false, wakers: response.value.wakers });
+    return reply({
+      ok: true,
+      text: "",
+      starter: false,
+      wakers: response.value.wakers,
+      ...(response.value.startedWork ? { startedWork: true as const } : {}),
+    });
   }
   const to = typeof body.to === "string" ? body.to.trim() : "";
   const callId = typeof body.callId === "string" ? body.callId : "";

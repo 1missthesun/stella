@@ -121,6 +121,7 @@ import {
   PI_WAKE_RECHECK_EVERY_MS,
   PI_WAKE_RECHECK_FOR_MS,
   PI_WAKE_RECHECK_KEY,
+  PI_BRAIN_CLEARED_EPOCH_KEY,
   PI_BRAIN_KEY,
   LOCAL_TURN_LEASE_KEY,
   JOURNAL_CHECKPOINT_KEY,
@@ -1532,9 +1533,19 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     return throughSeq;
   }
 
-  protected async storePiBrain(record: PiBrainRecord): Promise<void> {
+  /** Stores the chat's place and returns it as stored: a record that starts over after the user cleared the
+   * place counts its epoch on from the cleared one, so a claim fenced on an older epoch never matches it. */
+  protected async storePiBrain(next: PiBrainRecord): Promise<PiBrainRecord> {
     const prior = await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY);
+    const cleared = prior
+      ? undefined
+      : await this.ctx.storage.get<number>(PI_BRAIN_CLEARED_EPOCH_KEY);
+    const record =
+      cleared !== undefined && next.epoch <= cleared
+        ? { ...next, epoch: cleared + next.epoch }
+        : next;
     await this.ctx.storage.put(PI_BRAIN_KEY, record);
+    if (cleared !== undefined) await this.ctx.storage.delete(PI_BRAIN_CLEARED_EPOCH_KEY);
     if (
       !prior ||
       prior.epoch !== record.epoch ||
@@ -1545,12 +1556,28 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     ) {
       this.hub.broadcastBrain(record);
     }
+    return record;
+  }
+
+  /** The user chose Automatic: the chat has no place of its own again, so each device runs what it sends (the
+   * cloud for the phone and the web) until a computer claims it or someone picks a place. */
+  protected async clearPiBrain(): Promise<void> {
+    const prior = await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY);
+    if (!prior) return;
+    await this.ctx.storage.put(PI_BRAIN_CLEARED_EPOCH_KEY, prior.epoch);
+    await this.ctx.storage.delete(PI_BRAIN_KEY);
+    log("info", "pi_brain_lease_cleared", {
+      conversationId: this.conversationId(),
+      epoch: prior.epoch,
+      host: prior.host,
+      ...(prior.host === "device" ? { deviceId: prior.deviceId } : {}),
+    });
+    this.hub.broadcastBrain(null);
   }
 
   protected async setPiBrain(host: PiBrainHost): Promise<PiBrainRecord> {
     const prior = await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY);
-    const record = movePiBrain(prior, host, Date.now());
-    await this.storePiBrain(record);
+    const record = await this.storePiBrain(movePiBrain(prior, host, Date.now()));
     this.notePiBrainLease("moved", record);
     return record;
   }
@@ -1569,8 +1596,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       prior?.host === "device"
         ? await this.piBrainHolderState(ownerId, prior.deviceId)
         : undefined;
-    const record = takeOverPiBrain(prior, claimant, Date.now(), from?.connectionId);
-    await this.storePiBrain(record);
+    const record = await this.storePiBrain(takeOverPiBrain(prior, claimant, Date.now(), from?.connectionId));
     this.notePiBrainLease("taken_over", record, {
       reason: "failover",
       ...(from ? { holderOnline: from.gone !== true } : {}),
@@ -1696,8 +1722,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       args.claimFree &&
       args.claimant.host === "device"
     ) {
-      record = claimFreePiBrain(args.claimant, now);
-      await this.storePiBrain(record);
+      record = await this.storePiBrain(claimFreePiBrain(args.claimant, now));
       this.notePiBrainLease("claimed", record, {
         ...(args.turnId ? { turnId: args.turnId } : {}),
       });
@@ -1795,8 +1820,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         : record?.host === "device" &&
           (await this.piBrainHolderBusy(record.deviceId));
     if (busy) return record;
-    const homed = homePiBrain(record, home, Date.now());
-    await this.storePiBrain(homed);
+    const homed = await this.storePiBrain(homePiBrain(record, home, Date.now()));
     this.notePiBrainLease("moved", homed, {
       reason: "home",
       ...(turnId ? { turnId } : {}),

@@ -42,12 +42,8 @@ import {
   useCloudCanonicalChatThread,
   useCloudConversationAuthority,
 } from "../../../src/lib/use-cloud-canonical-chat-thread";
-import {
-  setComposerModelPinned,
-  useComposerModelPinned,
-} from "../../../src/lib/composer-model-pin";
 import { useCloudModelSettings } from "../../../src/lib/use-cloud-model-settings";
-import { composerModelPicker as composerModelPickerFor } from "../../../src/lib/composer-model-picker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { usesCloudModelSettings } from "../../../src/lib/cloud-model-selection";
 import { resolveRealtimeVoiceRoute } from "../../../src/lib/realtime-voice-routing";
 import { useIsOffline } from "../../../src/lib/use-network-status";
@@ -75,6 +71,10 @@ import { CloudBoundary } from "../../../src/components/CloudBoundary";
 import type { ChatArtifact } from "../../../src/types";
 import { useT } from "../../../src/i18n";
 import { useConnectPlanResend } from "../../../src/lib/connect-plan";
+
+// The model pill here could only be shown by a switch that's gone, so a saved choice left some
+// people with a pill they couldn't hide. The pill is gone from this chat; drop that choice.
+void AsyncStorage.removeItem("stella-mobile.composer-model-picker-pinned").catch(() => undefined);
 
 const STATUS_POLL_MS = 20_000;
 const HANDOFF_SEND_RETRY_MS = 400;
@@ -289,7 +289,6 @@ function ChatSurface(props: {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const offline = useIsOffline();
   const isFocused = useIsFocused();
-  const composerModelPinned = useComposerModelPinned();
   const [composerReserve, setComposerReserve] = useState(0);
   const [selectedArtifact, setSelectedArtifact] = useState<ChatArtifact | null>(
     null,
@@ -466,8 +465,6 @@ function ChatSurface(props: {
       executionTarget,
       onExecutionTargetChange,
       model: computerModel,
-      composerModelPinned,
-      onComposerModelPinnedChange: setComposerModelPinned,
     });
   }, [
     pairingResolved,
@@ -481,7 +478,6 @@ function ChatSurface(props: {
     executionTarget,
     onExecutionTargetChange,
     computerModel,
-    composerModelPinned,
   ]);
 
   const sendReady = thread.composerGate.kind === "ready";
@@ -523,10 +519,6 @@ function ChatSurface(props: {
     [access, executionTarget, pairedDesktops],
   );
 
-  const composerModelPicker = useMemo(
-    () => composerModelPickerFor(cloudModelSettings, composerModelPinned, t),
-    [cloudModelSettings, composerModelPinned, t],
-  );
   const issue = thread.authorityIssue ?? null;
   const chatIssue = useMemo(
     () =>
@@ -580,7 +572,6 @@ function ChatSurface(props: {
         }}
         composer={{
           draftStore: thread.draftStore,
-          modelPicker: composerModelPicker,
           sendReady,
           onSubmit: thread.send,
           onStop: thread.stop,

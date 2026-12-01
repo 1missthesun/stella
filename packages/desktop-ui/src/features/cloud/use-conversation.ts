@@ -50,6 +50,8 @@ import {
   pendingPrompts,
   remotePendingPrompts,
   REMOTE_OUTBOX_AUTHORITY,
+  remoteSendStops,
+  withdrawRemoteSend,
   type CloudConversationOutboxAuthority,
   type PendingCloudTurnSubmission,
   type PendingPrompt,
@@ -123,6 +125,8 @@ const IDLE_STATE: ConversationState = {
 };
 
 const noopSubscribe = (): (() => void) => () => {};
+/** The last send to each paired computer's chat: the next one waits for it, so they arrive in order. */
+const remoteSendChains = new Map<string, Promise<void>>();
 const idleSnapshot = (): ConversationState => IDLE_STATE;
 const noLocalExecution = (): null => null;
 
@@ -441,12 +445,30 @@ export const useConversation = (
     const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
     const clientMsgId = entry.clientMsgId;
     if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
+    const stop = new AbortController();
+    remoteSendStops.set(clientMsgId, stop);
+    const chainKey = entry.submission.requestedConversationId ?? "";
+    const before = remoteSendChains.get(chainKey) ?? Promise.resolve();
+    let done = () => {};
+    const gate = new Promise<void>((resolve) => { done = resolve; });
+    const chained = before.then(() => gate);
+    remoteSendChains.set(chainKey, chained);
+    const stopped = (): boolean => {
+      if (stop.signal.aborted) return true;
+      const send = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+      return send?.kind === "admitting" && send.cancelRequested === true;
+    };
     try {
       const claimed = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
       if (claimed?.kind === "admitting" && claimed.cancelRequested) {
         remotePendingPrompts.drop(sendAuthority, clientMsgId);
         return;
       }
+      // An earlier message to this chat goes first; Stop doesn't wait for it.
+      await Promise.race([
+        before,
+        new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve(), { once: true })),
+      ]);
       const target = entry.submission.requestedConversationId;
       const link = remoteConversations();
       if (!target || !link) {
@@ -463,7 +485,7 @@ export const useConversation = (
         ...(entry.submission.context ? { context: entry.submission.context } : {}),
         ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      });
+      }, stop.signal);
       remotePendingPrompts.transition(
         sendAuthority,
         clientMsgId,
@@ -471,11 +493,19 @@ export const useConversation = (
         { dispatchId: clientMsgId },
       );
     } catch (error) {
+      // Stopped while the computer was away: the message never reached it, so it goes.
+      if (stopped()) {
+        remotePendingPrompts.drop(sendAuthority, clientMsgId);
+        return;
+      }
       remotePendingPrompts.transition(sendAuthority, clientMsgId, {
         type: "failed",
         ...classifySendFailure(error),
       });
     } finally {
+      if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
+      done();
+      if (remoteSendChains.get(chainKey) === chained) remoteSendChains.delete(chainKey);
       remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
     }
   }, []);
@@ -803,9 +833,10 @@ export const useConversation = (
   );
   const dismissSend = useCallback(
     (clientMsgId: string) => {
+      if (remote) remoteSendStops.get(clientMsgId)?.abort();
       if (authority) queue.drop(authority, clientMsgId);
     },
-    [authority, queue],
+    [authority, queue, remote],
   );
   const cancelPending = useCallback(
     async (clientMsgId: string): Promise<boolean> => {
@@ -816,7 +847,8 @@ export const useConversation = (
         queue.drop(authority, clientMsgId);
         return true;
       }
-      if (!entry.dispatchId || remote) {
+      if (remote) return withdrawRemoteSend(clientMsgId);
+      if (!entry.dispatchId) {
         queue.transition(authority, clientMsgId, {
           type: "cancel_requested",
         });

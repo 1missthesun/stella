@@ -132,6 +132,14 @@
       "sheetTitle": "Ajouter au chat",
       "tooManyBody": "Vous pouvez joindre jusqu'à {count} fichiers à la fois.",
       "tooManyTitle": "Trop de fichiers"
+    },
+    "turnHold": {
+      "signIn": "En attente de votre connexion à {provider} sur {computer}",
+      "signInNoComputer": "En attente de votre connexion à {provider}",
+      "keychain": "En attente que {computer} retrouve votre connexion à {provider}",
+      "usageLimitUntil": "En pause à cause de la limite d’utilisation de Claude jusqu’à {time}",
+      "usageLimit": "En pause à cause de la limite d’utilisation de Claude",
+      "usageLimitMonthly": "En pause à cause de la limite de dépenses mensuelle de Claude"
     }
   },
   "cloudBrowser": {
@@ -1028,9 +1036,6 @@
           "openFailed": "Impossible d’ouvrir le lien"
         }
       },
-      "media": {
-        "expand": "Agrandir"
-      },
       "folder": {
         "emptyTitle": "Ce dossier est vide",
         "truncated": "Seuls les {count} premiers sont affichés."
@@ -1414,6 +1419,55 @@
       "memoryTitle": "Mémoire de {name}",
       "appsTitle": "Apps de {name}",
       "memoryEmpty": "Rien d’enregistré pour l’instant."
+    },
+    "errors": {
+      "notACode": "Ce n’est pas un code d’association Stella.",
+      "codeIncomplete": "Ce code d’association est incomplet. Copiez-le à nouveau.",
+      "codeDamaged": "Ce code d’association est endommagé. Copiez-le à nouveau.",
+      "codeNewer": "Ce code d’association vient d’une version plus récente de Stella. Mettez à jour Stella sur cet appareil.",
+      "codeNoComputer": "Ce code d’association n’indique aucun ordinateur.",
+      "ownCode": "C’est le code d’association de cet appareil. Ouvrez-le sur l’autre appareil.",
+      "unreachable": "Impossible de joindre cet ordinateur. Vérifiez que Stella y est ouverte, puis réessayez.",
+      "noAnswerOpen": "L’ordinateur n’a pas répondu. Vérifiez que Stella y est ouverte.",
+      "noAnswer": "L’ordinateur n’a pas répondu.",
+      "closed": "L’ordinateur a fermé la connexion.",
+      "codeUsed": "Ce code d’association a expiré ou a déjà été utilisé. Affichez-en un nouveau sur l’ordinateur.",
+      "notPaired": "Cet appareil n’est pas associé à cet ordinateur.",
+      "nearbyUnavailable": "La recherche d’ordinateurs sur ce réseau n’est pas disponible ici.",
+      "nearbyOff": "La recherche d’ordinateurs sur ce réseau est désactivée. Activez-la dans Paramètres.",
+      "nearbyBusy": "Cet ordinateur répond à un autre appareil. Réessayez dans un instant.",
+      "nearbyRefused": "Cet ordinateur n’accepte pas les appareils à proximité.",
+      "nearbyNotLocal": "Cet ordinateur n’associe les appareils à proximité que sur son propre réseau. Utilisez plutôt son code QR ou son code court.",
+      "nearbyPaused": {
+        "many": "Cet ordinateur a suspendu l’association à proximité après trop de tentatives. Réessayez dans {count} minutes ou utilisez son code QR.",
+        "one": "Cet ordinateur a suspendu l’association à proximité après trop de tentatives. Réessayez dans {count} minute ou utilisez son code QR.",
+        "other": "Cet ordinateur a suspendu l’association à proximité après trop de tentatives. Réessayez dans {count} minutes ou utilisez son code QR."
+      },
+      "nearbyDeclined": "Cet ordinateur n’a pas accepté la demande.",
+      "nearbyDenied": "Cet ordinateur ne l’a pas autorisé.",
+      "digitsNeeded": "Saisissez les six chiffres affichés sur l’ordinateur.",
+      "requestEnded": "Cette demande a pris fin. Refaites-la auprès de l’ordinateur.",
+      "digitsWrong": {
+        "many": "Ces chiffres ne correspondent pas. Il reste {count} tentatives.",
+        "one": "Ces chiffres ne correspondent pas. Il reste {count} tentative.",
+        "other": "Ces chiffres ne correspondent pas. Il reste {count} tentatives."
+      },
+      "digitsUsedUp": "Ces chiffres ne correspondaient pas. Refaites la demande auprès de l’ordinateur.",
+      "requestEndedByComputer": "L’ordinateur a mis fin à la demande. Refaites-la.",
+      "serviceUnreachable": "Impossible de joindre le service d’association de Stella. Vérifiez la connexion Internet ou utilisez le code hors ligne.",
+      "shortOff": "Les codes courts sont désactivés sur cet appareil. Utilisez le code hors ligne.",
+      "shortUsedUp": "Les tentatives erronées ont épuisé les codes courts de cette association. Utilisez le code QR ou recommencez l’association.",
+      "tooManyCodes": "Trop de codes depuis ce réseau à l’instant. Patientez une minute ou utilisez le code hors ligne.",
+      "serviceRefused": "Le service d’association de Stella a refusé le code ({status}). Utilisez le code hors ligne.",
+      "serviceBusy": "Le service d’association de Stella est occupé. Réessayez ou utilisez le code hors ligne.",
+      "shortFormat": "Ce code doit comporter 9 lettres et chiffres, par exemple K7M-Q2X-49P.",
+      "shortGone": "Ce code a expiré ou n’existe pas. Vérifiez-le ou affichez-en un nouveau sur l’ordinateur.",
+      "tooManyTries": "Trop de tentatives depuis ce réseau à l’instant. Patientez une minute, puis réessayez.",
+      "shortUsed": "Ce code a déjà été utilisé. Affichez-en un nouveau sur l’ordinateur.",
+      "shortMismatchNew": "Ce code ne correspond pas. Vérifiez-le et réessayez avec un nouveau code de l’ordinateur.",
+      "shortMismatch": "Ce code ne correspond pas. Vérifiez-le et réessayez.",
+      "linkNotRunning": "La liaison entre appareils n’est pas active.",
+      "pairingUnfinished": "L’association n’a pas abouti."
     }
   }
 }

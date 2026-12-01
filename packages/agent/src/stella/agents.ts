@@ -40,7 +40,7 @@ import {
   type AgentInputSender,
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
-import { helperStoppedText, helperWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
+import { helperStoppedText, helperWaker, isTeammateWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
 import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
@@ -1336,6 +1336,9 @@ export function stellaAgents(host: StellaAgentsHost) {
             agent.reported.push(settled.answer);
             const nudged = reporter.input.nudge === true || isIdleStopNudge(message);
             const live = wakersAtEnd === undefined ? undefined : wakersAtEnd.length > 0;
+            // A teammate it messaged may answer, but owes it nothing: that possible reply wakes it, yet never stands in
+            // for the one reminder a quiet end gets (its result would otherwise reach nobody).
+            const ownLive = wakersAtEnd === undefined ? undefined : wakersAtEnd.some((waker) => !isTeammateWaker(waker));
             const said = turn as Awaited<ReturnType<typeof turnToStarter>> | undefined;
             const owes = said !== undefined && (said.tookStarter || agent.owesStarter === true);
             // Its report was in, but this run started something that wakes it (a command, monitor or schedule): that is a
@@ -1352,7 +1355,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             );
             if (said && !said.sent && owes && coming) agent.owesStarter = true;
             const quiet = said !== undefined && !said.sent && !coming && !reporter.input.fromUser;
-            const remind = quiet && !nudged && !finished && (owes || live === false);
+            const remind = quiet && !nudged && !finished && (owes || ownLive === false);
             const waitingOnYou = coming
               ? []
               : await takeWaitingOnYou(tx, agentConversationId, standingAtEnd?.elsewhereWaitingOnYou ?? [], said?.messaged ?? []);
@@ -3651,7 +3654,9 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
       // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
       const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
-      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || wakers?.length === 0);
+      // A teammate's possible reply wakes it but is owed nothing, so it doesn't stand in for the reminder.
+      const ownLive = wakers === undefined ? undefined : wakers.some((waker) => !isTeammateWaker(waker));
+      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || ownLive === false);
       if (remind || waitingOnYou.length > 0) {
         if (remind) {
           nudged = true;
@@ -3976,8 +3981,15 @@ export function stellaAgents(host: StellaAgentsHost) {
       const directory = host.directory;
       const unanswered = await recentTeammates(store, agentConversationId, role, context).catch(() => [] as string[]);
       const helperIds = working.map(([threadId]) => threadId);
+      // A helper that ran here, or was stopped, is already settled by its record above: the directory's row for it can
+      // lag (its end is still queued for the account) and must not count it as at work again.
+      const settledHere = new Set(
+        Object.entries(helpers?.agents ?? {})
+          .filter(([, agent]) => wasStopped(agent) || (!runsElsewhere(agent) && agent.conversationId >= 0))
+          .map(([threadId]) => threadId),
+      );
       const teammates = unanswered.filter((threadId) => !(threadId in (helpers?.agents ?? {})));
-      const ids = [...new Set([...helperIds, ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
+      const ids = [...new Set([...helperIds.filter((threadId) => !settledHere.has(threadId)), ...teammates])].slice(0, DIRECTORY_THREAD_IDS_MAX);
       const lists = await Promise.all([
         ids.length > 0 ? directory.list(context, { threadIds: ids }).catch(() => undefined) : undefined,
         directory.list(context).catch(() => undefined),
@@ -3985,7 +3997,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       const rows = new Map<string, AgentDirectoryAgentRow>();
       for (const listed of lists) for (const row of listed && !listed.unavailable ? listed.agents : []) rows.set(row.threadId, row);
       for (const row of rows.values()) {
-        if (row.threadId === role.threadId) continue;
+        if (row.threadId === role.threadId || settledHere.has(row.threadId)) continue;
         const atWork = isLiveAgentStatus(row.status) && row.status !== "waiting";
         if (row.parentThreadId === role.threadId || helperIds.includes(row.threadId)) {
           if (atWork) found.push(helperWaker(row.description));
@@ -3994,7 +4006,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             if (wait.live) found.push(helperWaker(row.description, row.waitingFor));
           }
         } else if (teammates.includes(row.threadId) && atWork) {
-          found.push(teammateWaker(row.description));
+          found.push(teammateWaker(row.description, row.threadId));
         }
       }
     }

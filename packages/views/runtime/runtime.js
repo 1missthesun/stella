@@ -189,7 +189,7 @@ const __sv_main = (() => {
           return;
         }
       }
-      out.push(renderHost(type.$$host, node, path));
+      out.push(renderHost(type.$$host, kitElement(node), path));
       return;
     }
     if (type && type.$$provider) {

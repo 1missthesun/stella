@@ -1,13 +1,13 @@
 export function resolveComposerExpanded({
   expanded,
   dictationBelow,
-  modelPickerPinned,
+  modelPickerShown,
   hasAttachments = false,
   hasQuotes = false,
 }: {
   expanded: boolean;
   dictationBelow: boolean;
-  modelPickerPinned: boolean;
+  modelPickerShown: boolean;
   hasAttachments?: boolean;
   hasQuotes?: boolean;
 }): boolean {
@@ -16,6 +16,6 @@ export function resolveComposerExpanded({
     dictationBelow ||
     hasAttachments ||
     hasQuotes ||
-    modelPickerPinned
+    modelPickerShown
   );
 }

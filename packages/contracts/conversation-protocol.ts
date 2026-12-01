@@ -34,6 +34,7 @@ import {
   parsePiBrainRecord,
   type PiBrainRecord,
 } from "./turn-plane/pi-brain.js";
+import { parseTurnHold, type TurnHold } from "./turn-hold.js";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -159,6 +160,8 @@ export type LiveTurnSnapshot = {
     phase: "start" | "end";
     isError?: boolean;
   }>;
+  /** Absent from computers and servers that predate it: the turn shows as working. */
+  hold?: TurnHold;
 };
 
 export type ReadyFrame = {
@@ -211,6 +214,7 @@ export type ServerFrame =
     }
   | { type: "auth.expiring"; atMs: number }
   | { type: "brain"; record: PiBrainRecord | null }
+  | { type: "hold"; turnId: string; hold: TurnHold | null }
   | {
       type: "error";
       code: string;
@@ -486,6 +490,11 @@ export const decodeServerFrame = (data: string): ServerFrame | null => {
     }
     case "auth.expiring":
       return { type: "auth.expiring", atMs: num(raw.atMs) ?? 0 };
+    case "hold": {
+      const turnId = str(raw.turnId);
+      if (!turnId) return null;
+      return { type: "hold", turnId, hold: parseTurnHold(raw.hold) };
+    }
     case "brain":
       if (raw.record !== null && parsePiBrainRecord(raw.record) === null) {
         return null;
@@ -534,7 +543,8 @@ const decodeLive = (value: unknown): LiveTurnSnapshot | null => {
       });
     }
   }
-  return { turnId, tools };
+  const hold = parseTurnHold(raw.hold);
+  return { turnId, tools, ...(hold ? { hold } : {}) };
 };
 
 /**

@@ -317,6 +317,7 @@ export const StellaActivityPill = memo(function StellaActivityPill({
         activeToolName: streaming.activeToolName,
         activeToolCallId: streaming.activeToolCallId,
         runtimeStatusText: streaming.runtimeStatusText,
+        heldStatusText: streaming.heldStatusText,
         isCompacting: Boolean(streaming.isCompacting),
       }),
     [
@@ -328,6 +329,7 @@ export const StellaActivityPill = memo(function StellaActivityPill({
       streaming.isStreaming,
       streaming.isToolActive,
       streaming.runtimeStatusText,
+      streaming.heldStatusText,
     ],
   );
 
@@ -386,7 +388,8 @@ export const StellaActivityPill = memo(function StellaActivityPill({
   const compacting = Boolean(derivedIndicator.compacting);
   const toolName = derivedIndicator.runningTool;
   const toolCallId = derivedIndicator.runningToolId;
-  const thinking = replyActive && !toolName && !compacting;
+  const waiting = replyActive && !toolName && !compacting ? derivedIndicator.waitingOn : undefined;
+  const thinking = replyActive && !toolName && !compacting && !waiting;
   const stretchMs = useStretchElapsedMs(
     !replyActive ? null : toolName ? `tool:${toolCallId ?? toolName}` : thinking ? "thinking" : null,
   );
@@ -403,12 +406,14 @@ export const StellaActivityPill = memo(function StellaActivityPill({
     });
     const reasoning = basePose === "thinking";
     const characterState =
-      reasoning && (thinkingText || compacting)
+      reasoning && (thinkingText || compacting || waiting)
         ? pickWorkingIndicatorToolPose(seed, previousPoseRef.current)
         : basePose;
     const rawStatus = compacting
       ? WORKING_INDICATOR_COMPACTING_TEXT
-      : reasoning
+      : waiting
+        ? waiting
+        : reasoning
         ? thinkingText || "Thinking"
         : longTool && toolName
           ? computeStillStatus(toolName)
@@ -418,7 +423,7 @@ export const StellaActivityPill = memo(function StellaActivityPill({
       status: rawStatus || "Thinking",
       characterState,
     };
-  }, [compacting, derivedIndicator.status, longTool, poseEpoch, reasoningSeed, thinkingText, toolCallId, toolName]);
+  }, [compacting, derivedIndicator.status, longTool, poseEpoch, reasoningSeed, thinkingText, toolCallId, toolName, waiting]);
 
   previousPoseRef.current = liveReplyDisplay.characterState;
   const heldReply = useMinimumVisibleValue(

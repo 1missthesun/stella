@@ -177,6 +177,15 @@ export const BILLING_COST_CREDIT_MIGRATION = {
   ],
 };
 
+/** The device signing key a session grant was minted for, so the device's next mint replaces it. */
+export const BILLING_GRANT_HOLDER_MIGRATION = {
+  id: "billing.5-grant-holder",
+  statements: [
+    "ALTER TABLE billing_grants ADD COLUMN holder TEXT",
+    "CREATE INDEX billing_grants_holder ON billing_grants (holder)",
+  ],
+};
+
 type AccountRow = {
   plan: string;
   usage_mode: string;
@@ -458,7 +467,7 @@ const accessFor = (
   const freeAllowance = current === "free";
   const message = freeAllowance
     ? STELLA_USAGE_LIMIT_MESSAGES.free_allowance
-    : `You've used this period's ${label} budget. Add credit or upgrade to keep going, or wait until it resets.`;
+    : `You've reached your ${label} plan's usage limit for now. Add credit or upgrade to keep going, or wait until it resets.`;
   return {
     ...base,
     allowed: false,
@@ -570,23 +579,58 @@ export const turnAllowance = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now
   };
 };
 
+/** A device's session grants that still reserve allowance they haven't spent. */
+export const openHolderGrants = (
+  ctx: { db: OwnerDbReader; now: number },
+  holder: string,
+): Array<{ jti: string; budget: number; expiresAt: number }> =>
+  ctx.db
+    .all<{ jti: string; budget: number; expires_at: number }>(
+      "SELECT jti, budget, expires_at FROM billing_grants WHERE holder = ? AND budget > settled AND expires_at + ? >= ?",
+      holder,
+      GRANT_SETTLEMENT_GRACE_MS,
+      ctx.now,
+    )
+    .map((row) => ({ jti: row.jti, budget: row.budget, expiresAt: row.expires_at }));
+
+/** A grant whose capability the gateway has closed: it keeps only what it spent and still holds. */
+export type ReplacedGrant = { jti: string; keepMicroCents: number };
+
+/**
+ * Grants a session capability. A device's earlier capabilities that the
+ * gateway has closed (`replaced`) stop reserving allowance they will never
+ * spend. Without that, every re-mint by a device whose parallel requests had
+ * outgrown its capability reserved a quarter of what was left on top of the
+ * old grants, the capabilities shrank below one request, and accounts were
+ * refused (budget_exhausted) with most of their allowance unspent.
+ */
 export const reserveSessionGrant = (
   ctx: OwnerContext,
-  input: { jti: string; expiresAt: number },
+  input: { jti: string; expiresAt: number; holder?: string; replaced?: readonly ReplacedGrant[] },
 ): BillingAccess & { budgetMicroCents: number } => {
   ctx.db.run(
     "DELETE FROM billing_grants WHERE expires_at + ? < ?",
     GRANT_SETTLEMENT_GRACE_MS,
     ctx.now,
   );
+  const holder = input.holder;
+  for (const grant of holder ? (input.replaced ?? []) : []) {
+    ctx.db.run(
+      "UPDATE billing_grants SET budget = MIN(budget, MAX(settled, ?)) WHERE jti = ? AND holder = ?",
+      Math.max(0, Math.ceil(grant.keepMicroCents)),
+      grant.jti,
+      holder ?? null,
+    );
+  }
   const access = modelAccess(ctx);
   const budgetMicroCents = capabilityBudget(access, reservedGrants(ctx.db, ctx.now));
   if (budgetMicroCents !== GATEWAY_BUDGET_UNLIMITED) {
     ctx.db.run(
-      "INSERT INTO billing_grants (jti, budget, settled, expires_at) VALUES (?, ?, 0, ?)",
+      "INSERT INTO billing_grants (jti, budget, settled, expires_at, holder) VALUES (?, ?, 0, ?, ?)",
       input.jti,
       budgetMicroCents,
       input.expiresAt,
+      input.holder ?? null,
     );
   }
   return { ...access, budgetMicroCents };
@@ -1480,6 +1524,7 @@ export const billingDomain = {
     BILLING_COST_LEDGER_MIGRATION,
     BILLING_CREDIT_NOTE_MIGRATION,
     BILLING_COST_CREDIT_MIGRATION,
+    BILLING_GRANT_HOLDER_MIGRATION,
   ],
   calls: {
     "billing.checkout": {

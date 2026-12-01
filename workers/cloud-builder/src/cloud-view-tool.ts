@@ -51,8 +51,11 @@ const encodeBase64 = (bytes: Uint8Array): string => {
 export const cloudViewDrivePath = (conversationId: string, slug: string): string =>
   conversationId.trim() ? conversationViewRelPath(conversationId.trim(), slug) : `${CLOUD_VIEW_DRIVE_DIR}/${slug}.view.tsx`;
 
-/** Compile, lint and icon problems in a view's source, as the model should read them. */
-export const viewSourceProblems = (source: string, fileName: string): string[] => {
+/**
+ * Compile, lint and icon problems in a view's source (`problems`, which stop it being saved) and
+ * props the kit's types don't allow (`misused`, which it runs without), as the model should read them.
+ */
+export const viewSourceProblems = async (source: string, fileName: string): Promise<{ problems: string[]; misused: string[]; notice: string }> => {
   const lines = source.split("\n");
   // Each problem with the line it points at, so the model sees what to change.
   const withLine = (text: string, line: number | undefined) => {
@@ -66,7 +69,10 @@ export const viewSourceProblems = (source: string, fileName: string): string[] =
       withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line),
     );
   }
-  return problems;
+  // TypeScript loads on the first view an isolate checks, not with the worker.
+  const { viewTypeProblems, viewPropsNotice } = await import("@stella/views/typecheck");
+  const misused = (await viewTypeProblems(source)).map((p) => withLine(`line ${p.line}: ${p.message}`, p.line));
+  return { problems, misused, notice: viewPropsNotice(misused) };
 };
 
 /**
@@ -209,8 +215,9 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const dataPath = viewDataPath(filePath);
     // A view that wouldn't compile fails the call (it throws in `code`), so the model fixes it before
     // it moves on; nothing is saved, and the user's devices keep its last good version.
-    const problems = viewSourceProblems(source, `${slug}.view.tsx`);
-    if (problems.length > 0) {
+    const { problems: broken, misused, notice } = await viewSourceProblems(source, `${slug}.view.tsx`);
+    if (broken.length > 0) {
+      const problems = [...broken, ...misused];
       return failure(
         edited
           ? `View "${title}" wasn't saved: with these edits it has problems.\n${problems.join("\n")}\nNone of the edits were applied; the view is as it was. Fix them and call view again (the line numbers are of the source with the edits).`
@@ -275,7 +282,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
       }
     }
     const where = saved ? ` A copy is in their Drive at ${filePath}${hasData ? ` (data in ${slug}.data.json)` : ""}.` : "";
-    const text = `View "${title}" compiled cleanly and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${moved}${edited ? viewEditsSummary(edited) : ""}`;
+    const text = `View "${title}" compiled${misused.length ? "" : " cleanly"} and is sent to the user's devices: it runs live on their phone, in the web chat and in Stella's desktop app, as a card in this reply that opens full size.${where} Nothing renders in the cloud, so there is no on-screen check here; a runtime error shows on the card. To change it, call view again with slug "${slug}" and edits, or the whole new file: open copies swap to it and keep their state.${moved}${edited ? viewEditsSummary(edited) : ""}${notice}`;
     return {
       content: [{ type: "text", text }],
       details: {

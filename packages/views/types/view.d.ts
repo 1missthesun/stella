@@ -4,7 +4,9 @@
 //
 // Colours take theme names ("text", "muted", "accent", "danger", "success", "warning",
 // "surface", "subtle", "border") or any CSS colour ("#1e88e5", "rgb(…)", "oklch(…)").
-// Sizes are points; "full" fills the parent; "50%" is a fraction of it.
+// Sizes are points; "full" fills the parent; "50%" is a fraction of it. Spacing, radius and text
+// and icon sizes also take the web's t-shirt scale (xs, sm, md, lg, xl, 2xl), weights take their
+// names (normal, medium, semibold, bold), and a few props take the name the web gives them too.
 
 declare module "@stella/view" {
   export type Key = string | number;
@@ -22,13 +24,17 @@ declare module "@stella/view" {
 
   export type Color = "text" | "muted" | "accent" | "danger" | "success" | "warning" | "surface" | "subtle" | "border" | (string & {});
   export type Size = number | "full" | "fit" | `${number}%`;
-  export type Padding = number | [vertical: number, horizontal: number] | [top: number, right: number, bottom: number, left: number];
+  /** The t-shirt scale. */
+  export type Scale = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+  /** Points, or a step of the scale: xs 4, sm 8, md 12, lg 16, xl 24, 2xl 32. */
+  export type Space = number | Scale;
+  export type Padding = Space | [vertical: Space, horizontal: Space] | [top: Space, right: Space, bottom: Space, left: Space];
   export type IconName = string;
 
   export type BoxProps = {
     key?: Key;
     children?: Child;
-    gap?: number;
+    gap?: Space;
     padding?: Padding;
     align?: "start" | "center" | "end" | "stretch" | "baseline";
     justify?: "start" | "center" | "end" | "between" | "around" | "evenly";
@@ -44,8 +50,8 @@ declare module "@stella/view" {
     maxHeight?: Size;
     aspect?: number;
     background?: Color;
-    /** "sm" | "md" | "lg" | "xl" | "full" or points. */
-    radius?: "sm" | "md" | "lg" | "xl" | "full" | number;
+    /** A step of the scale, "full", "none" or points. */
+    radius?: Scale | "full" | "none" | number;
     /** true draws a hairline in the theme's border colour. */
     border?: boolean | Color;
     shadow?: "sm" | "md" | "lg";
@@ -72,7 +78,7 @@ declare module "@stella/view" {
   /** A scrolling area; give it a height (or let it grow in a bounded parent). */
   export const Scroll: HostComponent<BoxProps & { horizontal?: boolean; stickToBottom?: boolean }>;
   /** Flexible empty space (or `size` points of it). */
-  export const Spacer: HostComponent<{ key?: Key; size?: number }>;
+  export const Spacer: HostComponent<{ key?: Key; size?: Space }>;
   export const Divider: HostComponent<{ key?: Key; vertical?: boolean }>;
   export type DragEvent = { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number };
   /** A box that takes presses, hovers and drags. */
@@ -94,10 +100,14 @@ declare module "@stella/view" {
   // ---------------------------------------------------------------- content
   export type TextStyle = {
     variant?: "display" | "title" | "heading" | "subheading" | "body" | "label" | "caption" | "mono";
-    size?: number;
-    weight?: 400 | 500 | 600 | 700;
+    /** Points, or a step of the scale for the variant of that size: xs and sm caption, md body, lg subheading, xl heading, 2xl title. */
+    size?: number | Scale;
+    weight?: 400 | 500 | 600 | 700 | "normal" | "medium" | "semibold" | "bold";
     color?: Color;
-    align?: "start" | "center" | "end";
+    /** The same as `color`. */
+    tone?: Color;
+    /** left and right are start and end. */
+    align?: "start" | "center" | "end" | "left" | "right";
     italic?: boolean;
     underline?: boolean;
     strike?: boolean;
@@ -122,7 +132,7 @@ declare module "@stella/view" {
     }
   >;
   /** One of Stella's icons (Lucide names: "search", "check", "chevron-right", "play", "plus", "x", …). */
-  export const Icon: HostComponent<{ key?: Key; name: IconName; size?: number; color?: Color }>;
+  export const Icon: HostComponent<{ key?: Key; name: IconName; /** Points, or a step of the scale: xs 12, sm 14, md 16, lg 20, xl 24, 2xl 32. */ size?: number | Scale; color?: Color }>;
   /** Source code, monospaced and selectable. */
   export const Code: HostComponent<{ key?: Key; children: string; language?: string }>;
   /**
@@ -142,6 +152,8 @@ declare module "@stella/view" {
   export const Button: HostComponent<{
     key?: Key;
     children?: Child;
+    /** Its text, the same as children. */
+    label?: string;
     variant?: "primary" | "secondary" | "ghost" | "danger";
     size?: "small" | "normal" | "large";
     icon?: IconName;
@@ -201,15 +213,16 @@ declare module "@stella/view" {
 
   // ---------------------------------------------------------------- structure
   /** A tab bar; render the selected panel yourself below it. */
-  export const Tabs: HostComponent<{ key?: Key; value: string; tabs: Option[]; onChange?: (value: string) => void }>;
+  export const Tabs: HostComponent<{ key?: Key; value: string; onChange?: (value: string) => void } & ({ tabs: Option[] } | { /** The same as `tabs`. */ items: Option[] })>;
   /** A titled section that folds open and closed. */
-  export const Disclosure: HostComponent<{ key?: Key; title: string; children?: Child; defaultOpen?: boolean; open?: boolean; onToggle?: (open: boolean) => void }>;
+  export const Disclosure: HostComponent<{ key?: Key; children?: Child; defaultOpen?: boolean; open?: boolean; onToggle?: (open: boolean) => void } & ({ title: string } | { /** The same as `title`. */ label: string })>;
   /** A dialog over the view (a bottom sheet on phones). Escape or a press outside calls onClose. */
   export const Modal: HostComponent<{ key?: Key; open: boolean; onClose?: () => void; title?: string; children?: Child; size?: "sm" | "md" | "lg" }>;
   export type TableColumn<Row> = {
     key: keyof Row & string;
     title: string;
-    align?: "start" | "center" | "end";
+    /** left and right are start and end. */
+    align?: "start" | "center" | "end" | "left" | "right";
     /**
      * Points, or a share of the free width ("2fr"). Usually best left out: columns fit their values.
      * A column of short values (numbers, amounts, ranges with units, or `align` end or center) is
@@ -248,7 +261,7 @@ declare module "@stella/view" {
     onReorder?: (from: number, to: number) => void;
     /** Typical row height, for scrolling before rows are measured. */
     estimatedItemHeight?: number;
-    gap?: number;
+    gap?: Space;
     dividers?: boolean;
     height?: Size;
     grow?: number | boolean;
@@ -263,8 +276,6 @@ declare module "@stella/view" {
     key?: Key;
     type: ChartType;
     data: Row[];
-    x: keyof Row & string;
-    y: (keyof Row & string) | (keyof Row & string)[];
     /** Bars run left to right, one row per category (long labels, rankings). Bar charts only. */
     horizontal?: boolean;
     /** Height in points; a horizontal bar chart is as tall as its rows when left out. */
@@ -277,7 +288,17 @@ declare module "@stella/view" {
     /** ISO 4217 code for `format: "currency"` ("EUR", "JPY"); the user's local currency when left out. */
     currency?: string;
     title?: string;
-  }): Element;
+  } & (
+    | { x: keyof Row & string }
+    /** The same as `x`. */
+    | { xKey: keyof Row & string }
+  ) & (
+    | { y: (keyof Row & string) | (keyof Row & string)[] }
+    /** The same as `y`. */
+    | { yKey: (keyof Row & string) | (keyof Row & string)[] }
+    /** The same as `y`. */
+    | { series: (keyof Row & string) | (keyof Row & string)[] }
+  )): Element;
 
   /** A small inline trend line (or bars) with no axes, for stat cards, list rows and table cells. */
   export const Sparkline: HostComponent<{

@@ -1,4 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import type {
+  GatewayCapabilityCloseRequest,
+  GatewayCapabilityCloseResult,
+} from "@stella/contracts/gateway/capability";
 import { authenticateCapability } from "./capability.js";
 import { GatewayError } from "./errors.js";
 import { managedCancellationIdentity } from "./managed-cancellation.js";
@@ -27,6 +31,42 @@ export class ModelGatewayControl extends WorkerEntrypoint<Env> {
     await this.env.OWNER_RELAY_GATE.get(
       this.env.OWNER_RELAY_GATE.idFromName(ownerId),
     ).prepare(ownerId);
+  }
+
+  /** Stops a session capability that its device has replaced from taking new requests. */
+  async closeSessionCapability(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> {
+    if (
+      typeof args?.jti !== "string" ||
+      args.jti.length === 0 ||
+      args.jti.length > 256 ||
+      !Number.isSafeInteger(args.budgetMicroCents) ||
+      !Number.isSafeInteger(args.expiresAt)
+    ) {
+      throw new GatewayError(400, "bad_request", "The capability close request is invalid.");
+    }
+    if (
+      (args.ownerId !== undefined && (typeof args.ownerId !== "string" || !args.ownerId || args.ownerId.length > 512)) ||
+      (args.generation !== undefined && (typeof args.generation !== "string" || !args.generation || args.generation.length > 512))
+    ) {
+      throw new GatewayError(400, "bad_request", "The capability close request is invalid.");
+    }
+    // A session capability is accounted either in its own ledger or, when it
+    // carries the owner relay scope, in the owner's relay gate; close it in both.
+    const closed = await Promise.all([
+      this.env.CAPABILITY_LEDGER.get(this.env.CAPABILITY_LEDGER.idFromName(args.jti)).close(args),
+      ...(args.ownerId && args.generation
+        ? [
+            this.env.OWNER_RELAY_GATE.get(this.env.OWNER_RELAY_GATE.idFromName(args.ownerId)).closeCapability({
+              ...args,
+              generation: args.generation,
+            }),
+          ]
+        : []),
+    ]);
+    return {
+      spentMicroCents: closed.reduce((sum, result) => sum + result.spentMicroCents, 0),
+      reservedMicroCents: closed.reduce((sum, result) => sum + result.reservedMicroCents, 0),
+    };
   }
 
   async applyOwnerEnforcement(input: unknown): Promise<void> {

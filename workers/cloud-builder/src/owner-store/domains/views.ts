@@ -238,5 +238,7 @@ export const viewsDomain = {
   internal: {
     // The ask route (`VIEW_ASK_PATH`) runs the model in the Worker, streaming; the owner's store counts it first.
     "views.askGrant": (ctx: OwnerContext) => askGrant(ctx),
+    // An ask's image URL is a relayed fetch too: counted with views' fetches before the Worker fetches it.
+    "views.reserveAskFetch": (ctx: OwnerContext) => reserveFetch(ctx, {}),
   },
 } satisfies OwnerDomain;

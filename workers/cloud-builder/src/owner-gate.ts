@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
 import { builtinViewsSkill } from "./builtin-views-skill.js";
 import type { OwnerHomeContext } from "./owner-home-context.js";
@@ -32,6 +33,8 @@ import {
   GATEWAY_BUDGET_UNLIMITED,
   GATEWAY_SESSION_CAPABILITY_TTL_MS,
   GATEWAY_TURN_CAPABILITY_TTL_MS,
+  type GatewayCapabilityCloseRequest,
+  type GatewayCapabilityCloseResult,
 } from "@stella/contracts/gateway/capability";
 import { signCapability } from "@stella/contracts/gateway/jwt";
 import type {
@@ -82,7 +85,9 @@ import {
   cloudSandboxAccess,
   recordBillingIdentity,
   releaseSpend,
+  openHolderGrants,
   reserveSessionGrant,
+  type ReplacedGrant,
   reserveSpend,
   reservationHeld,
   setAdminPlan,
@@ -204,6 +209,8 @@ import {
   AGENT_SPARE_KEY,
   AGENT_CONTAINER_USED_KEY,
   AGENT_SPARE_RECENT_USE_MS,
+  AGENT_SPARE_PREWARM_WINDOW_MS,
+  AGENT_SPARE_TURN_AT_KEY,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -262,8 +269,26 @@ const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
 
 type AgentSpare = { sandboxId: string; reservedAt: number };
 
+/** How long a mint waits for the gateway to close the device's previous capability. */
+const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
+
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
+  private readonly holderTurns = new Map<string, Promise<unknown>>();
+
+  /** Runs `work` after any earlier work for the same holder in this object has finished. */
+  private async serialByHolder<T>(holder: string, work: () => Promise<T>): Promise<T> {
+    if (!holder) return await work();
+    const before = this.holderTurns.get(holder) ?? Promise.resolve();
+    const turn = before.catch(() => undefined).then(work);
+    const settled = turn.catch(() => undefined);
+    this.holderTurns.set(holder, settled);
+    try {
+      return await turn;
+    } finally {
+      if (this.holderTurns.get(holder) === settled) this.holderTurns.delete(holder);
+    }
+  }
 
   private async ensureTestClaude(): Promise<void> {
     if (this.testClaudeChecked) return;
@@ -720,9 +745,16 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       (Math.floor(now / 1000) +
         Math.ceil(GATEWAY_SESSION_CAPABILITY_TTL_MS / 1000)) *
       1000;
-    const grant = await this.billingWrite((ctx) => {
-      recordBillingIdentity(ctx, { identityLevel });
-      return reserveSessionGrant(ctx, { jti, expiresAt });
+    const holder = request.deviceKeyHash;
+    // One device's mints take turns, so each closes the capability the one
+    // before it granted; run side by side, both would close only the older one
+    // and leave each other's open.
+    const grant = await this.serialByHolder(holder, async () => {
+      const replaced = await this.closeReplacedCapabilities(holder, ownerGeneration, now);
+      return await this.billingWrite((ctx) => {
+        recordBillingIdentity(ctx, { identityLevel });
+        return reserveSessionGrant(ctx, { jti, expiresAt, holder, replaced });
+      });
     });
     const signed = await signCapability(
       {
@@ -751,6 +783,56 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         identityLevel: grant.identityLevel,
       },
     };
+  }
+
+  /**
+   * Closes the capabilities this device was given before, at the gateway, so
+   * their unspent grants can be released for the one being minted. A grant
+   * the gateway didn't confirm closed keeps its reservation.
+   */
+  private async closeReplacedCapabilities(
+    holder: string,
+    generation: string,
+    now: number,
+  ): Promise<ReplacedGrant[]> {
+    const control = this.env.MODEL_GATEWAY_CONTROL as unknown as
+      | { closeSessionCapability(args: GatewayCapabilityCloseRequest): Promise<GatewayCapabilityCloseResult> }
+      | undefined;
+    if (!control || !holder) return [];
+    const open = openHolderGrants(this.ownerStore().context(null, now), holder);
+    if (open.length === 0) return [];
+    const closed = await Promise.allSettled(
+      open.map(async (grant): Promise<ReplacedGrant> => {
+        const result = await Effect.runPromise(
+          Effect.tryPromise({
+            try: () =>
+              control.closeSessionCapability({
+                jti: grant.jti,
+                budgetMicroCents: grant.budget,
+                expiresAt: grant.expiresAt,
+                ownerId: this.ownerId(),
+                generation,
+              }),
+            catch: (error) => error,
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: CLOSE_CAPABILITY_TIMEOUT_MS,
+              orElse: () => Effect.fail(new Error("timed out")),
+            }),
+          ),
+        );
+        return { jti: grant.jti, keepMicroCents: result.spentMicroCents + result.reservedMicroCents };
+      }),
+    );
+    const failed = closed.filter((result) => result.status === "rejected");
+    if (failed.length > 0) {
+      log("error", "session_capability_close_failed", {
+        ownerId: this.ownerId(),
+        failed: failed.length,
+        message: String((failed[0] as PromiseRejectedResult).reason).slice(0, 200),
+      });
+    }
+    return closed.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   }
 
   async applyGatewayUsage(
@@ -1476,7 +1558,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
    * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
    * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
    */
-  async reserveAgentSpare(input: { candidate: string; now?: number }): Promise<{ sandboxId: string } | null> {
+  /**
+   * Names the owner's spare for a caller about to boot or keep it awake. `turn` says a real turn asked; without it
+   * (a composer prewarm) the spare is kept only within AGENT_SPARE_PREWARM_WINDOW_MS of the owner's last real turn.
+   */
+  async reserveAgentSpare(input: {
+    candidate: string;
+    turn?: boolean;
+    now?: number;
+  }): Promise<{ sandboxId: string } | null> {
     this.ensureSchema();
     const now = input.now ?? Date.now();
     const candidate = input.candidate?.trim() ?? "";
@@ -1485,6 +1575,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
     if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
     if (!PLAN_CATALOG[billingPlan(this.ownerStore().context(null, now)).plan].cloudContainers) return null;
+    if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
+    else if (now - Math.max(usedAt, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
+      return null;
+    }
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     if (current) return { sandboxId: current.sandboxId };
     kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: now } satisfies AgentSpare);
@@ -1499,6 +1593,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (!current) return null;
     kv.delete(AGENT_SPARE_KEY);
     return current.sandboxId;
+  }
+
+  /**
+   * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
+   * meanwhile; then the caller stops it (false).
+   */
+  async returnAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) throw new TypeError("returnAgentSpare needs a sandbox id.");
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (current) return current.sandboxId === sandboxId;
+    kv.put(AGENT_SPARE_KEY, { sandboxId, reservedAt: input.now ?? Date.now() } satisfies AgentSpare);
+    return true;
   }
 
   async status(now = Date.now()): Promise<{

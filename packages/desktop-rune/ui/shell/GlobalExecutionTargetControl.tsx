@@ -14,7 +14,7 @@ import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useUiState } from "@/context/ui-state";
 import { showToast } from "@/ui/toast";
 import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } from "@/features/execution-placement/conversation-brain";
-import { brainRecordTarget, useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
+import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
 import { Icons, type IconData } from "../kit";
 import { fontSize, look, mix, radius, useTokens, derive } from "../theme";
 import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
@@ -77,12 +77,10 @@ export function GlobalExecutionTargetControl({ align = "end", roomy = false }: {
   const { brain, moving, move } = useConversationBrain(brainConversationId);
   const brainTarget: DesktopExecutionTarget = !brain || brain.here ? AUTOMATIC_EXECUTION_TARGET : brain.target;
   const httpOrigin = isCloudConversationReady && hasConnectedAccount && backendUrl ? backendUrl : null;
-  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud,
-  // so what was picked on any device shows and is used here too.
-  const cloudBrainConversationId = !movesBrain && httpOrigin ? uiState.conversationId : null;
-  const cloudBrain = useCloudConversationBrain(cloudBrainConversationId, httpOrigin);
-  const cloudBrainTarget = cloudBrainConversationId && cloudBrain.record !== undefined ? brainRecordTarget(cloudBrain.record) : storedTarget;
-  const running = !hasConnectedAccount ? AUTOMATIC_EXECUTION_TARGET : movesBrain ? brainTarget : cloudBrainTarget;
+  // Without the desktop runtime (phone, web) the chat's place is read and moved in the cloud and kept
+  // in the execution target store, which is what this app's sends use, so the picker shows the store.
+  const cloudBrain = useCloudConversationBrain(uiState.conversationId, movesBrain ? null : httpOrigin);
+  const running = !hasConnectedAccount ? AUTOMATIC_EXECUTION_TARGET : movesBrain ? brainTarget : storedTarget;
   const [destinations, setDestinations] = useState<DeviceDestination[] | undefined>(undefined);
 
   useExecutionDeviceList({
@@ -110,7 +108,7 @@ export function GlobalExecutionTargetControl({ align = "end", roomy = false }: {
   const choose = (next: DesktopExecutionTarget) => {
     setOpen(false);
     if (!movesBrain) {
-      if (!cloudBrainConversationId) {
+      if (!httpOrigin) {
         executionTargetStore.set(next);
         return;
       }

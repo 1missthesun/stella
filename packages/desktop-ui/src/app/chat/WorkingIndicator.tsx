@@ -28,6 +28,8 @@ const INDICATOR_EYE_COLOR = "var(--surface-base)";
 
 interface WorkingIndicatorProps {
   status?: string;
+  /** What the turn waits on, shown in place of the thinking text. */
+  waitingOn?: string;
   toolName?: string;
   toolCallId?: string;
   compacting?: boolean;
@@ -67,6 +69,7 @@ function useStretchElapsedMs(stretch: string | null): number {
 
 export function WorkingIndicator({
   status,
+  waitingOn,
   toolName,
   toolCallId,
   compacting,
@@ -93,7 +96,8 @@ export function WorkingIndicator({
     undefined,
   );
 
-  const thinking = !toolName && Boolean(isReasoning) && !compacting;
+  const waiting = !toolName && !compacting ? waitingOn : undefined;
+  const thinking = !toolName && Boolean(isReasoning) && !compacting && !waiting;
   const stretchMs = useStretchElapsedMs(
     toolName ? `tool:${toolCallId ?? toolName}` : thinking ? "thinking" : null,
   );
@@ -113,13 +117,14 @@ export function WorkingIndicator({
     });
     const reasoning = basePose === "thinking";
     const characterState =
-      reasoning && (thinkingText || compacting)
+      reasoning && (thinkingText || compacting || waiting)
         ? pickWorkingIndicatorToolPose(seed, previousPoseRef.current)
         : basePose;
     return {
       reasoning,
-      status:
-        reasoning
+      status: waiting
+        ? waiting
+        : reasoning
           ? thinkingText
           : longTool && toolName
             ? computeStillStatus(toolName)
@@ -132,6 +137,7 @@ export function WorkingIndicator({
     };
   }, [
     status,
+    waiting,
     toolName,
     toolCallId,
     isReasoning,

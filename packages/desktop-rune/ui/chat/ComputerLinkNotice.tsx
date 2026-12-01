@@ -1,6 +1,7 @@
 import { useNavigate } from "../app/route-store";
 import { useT } from "@/shared/i18n";
 import { useHeldRemoteSend } from "@/features/cloud/use-remote-away";
+import { withdrawHeldRemoteSends } from "@/features/cloud/conversation-outbox";
 import { useChatComputer } from "../global/devices/use-devices";
 import { APP_TRACKING } from "../kit/compat";
 import { Icon, Icons } from "../kit";
@@ -65,6 +66,24 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
           >
             <text size={12} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap>
               {t("settings.memory.title")}
+            </text>
+          </box>
+        ) : null}
+        {away && held && conversationId ? (
+          <box
+            role="button"
+            focusable
+            cursor="pointer"
+            px={10}
+            h={26}
+            center
+            radius={radius.full}
+            hoverFill={tokens.c.surfaceInset}
+            label={t("devices.chat.dontSend")}
+            onPress={() => withdrawHeldRemoteSends(conversationId)}
+          >
+            <text size={12} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap>
+              {t("devices.chat.dontSend")}
             </text>
           </box>
         ) : null}

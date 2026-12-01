@@ -13,6 +13,7 @@ import { qrSvgDataUrl } from "@stella/contracts/qr-code";
 type State =
   | { kind: "starting" }
   | { kind: "ready"; pairing: P2pPairing; short: string | null; qr: string }
+  | { kind: "accepted"; name: string }
   | { kind: "paired"; name: string }
   | { kind: "expired" }
   | { kind: "failed"; error: unknown };
@@ -37,6 +38,8 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const [offline, setOffline] = useState(false);
   const live = useRef(true);
+  /** This dialog's codes: once it closes, its late replies can't replace or withdraw a newer dialog's. */
+  const owner = useRef<number | undefined>(undefined);
 
   const start = useCallback(async () => {
     const api = p2p();
@@ -44,35 +47,43 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
     setState({ kind: "starting" });
     setOffline(false);
     try {
-      const short = await api.createShortCode().catch(() => null);
-      const pairing = short ?? (await api.createPairing());
+      const short = await api.createShortCode(owner.current).catch(() => null);
+      // Closed while the short code was on its way: no new code for a dialog nobody sees.
+      if (!live.current) return;
+      const pairing = short ?? (await api.createPairing(owner.current));
       const qr = qrFor(pairing.url);
       if (!live.current) return;
       setState({ kind: "ready", pairing, short: short?.short ?? null, qr });
       if (!short) setOffline(true);
     } catch (error) {
-      setState({ kind: "failed", error });
+      if (live.current) setState({ kind: "failed", error });
     }
   }, []);
 
   useEffect(() => {
     live.current = true;
-    void start();
     const api = p2p();
+    owner.current = api?.pairingOwner?.();
+    void start();
+    // Redeemed: the device still has to save this computer and connect before it is connected.
+    const offAccepted = api?.onAccepted?.((device) =>
+      setState((current) => (current.kind === "paired" ? current : { kind: "accepted", name: device.name })),
+    );
     const offPaired = api?.onPaired((device) => setState({ kind: "paired", name: device.name }));
     // A wrong guess spends a short code; the same pairing gets a new one.
     const offShort = api?.onShortCodeEnded((reason) => {
-      if (reason !== "failed") return;
+      if (reason !== "failed" || !live.current) return;
       void api
-        .createShortCode()
+        .createShortCode(owner.current)
         .then((short) => setState((current) => (current.kind === "ready" ? { ...current, short: short.short } : current)))
         .catch(() => setState((current) => (current.kind === "ready" ? { ...current, short: null } : current)));
     });
     return () => {
       live.current = false;
+      offAccepted?.();
       offPaired?.();
       offShort?.();
-      void api?.cancelPairing().catch(() => undefined);
+      void api?.cancelPairing(owner.current).catch(() => undefined);
     };
   }, [start]);
 
@@ -101,7 +112,11 @@ export function PairDeviceDialog({ onClose }: { onClose: () => void }) {
         </DialogHeader>
         <col {...s.selfHostDialogBody}>
           <DialogDescription {...s.selfHostDialogDescription}>
-            {state.kind === "paired" ? t("selfHost.device.claimedNamed", { name: state.name }) : t("devices.pair.intro")}
+            {state.kind === "paired"
+              ? t("selfHost.device.claimedNamed", { name: state.name })
+              : state.kind === "accepted"
+                ? t("devices.pair.finishing", { name: state.name })
+                : t("devices.pair.intro")}
           </DialogDescription>
 
           {state.kind === "ready" ? (

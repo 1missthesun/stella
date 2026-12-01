@@ -4161,7 +4161,8 @@
       "copy": "Kopiuj kod",
       "shortLabel": "Krótki kod parowania",
       "useOffline": "Użyj kodu offline",
-      "noShort": "Krótkie kody wymagają internetu. Zamiast tego wklej ten kod na drugim komputerze."
+      "noShort": "Krótkie kody wymagają internetu. Zamiast tego wklej ten kod na drugim komputerze.",
+      "finishing": "Czekam, aż {name} zakończy łączenie…"
     },
     "enter": {
       "title": "Użyj Stelli z innego komputera",
@@ -4265,7 +4266,9 @@
       "shortMismatchNew": "Ten kod się nie zgadza. Sprawdź go i spróbuj ponownie z nowym kodem z komputera.",
       "shortMismatch": "Ten kod się nie zgadza. Sprawdź go i spróbuj ponownie.",
       "linkNotRunning": "Połączenie między urządzeniami nie działa.",
-      "pairingUnfinished": "Parowanie nie zostało ukończone."
+      "pairingUnfinished": "Parowanie nie zostało ukończone.",
+      "saveFailed": "Nie udało się tego zapisać na tym urządzeniu. Spróbuj ponownie.",
+      "readFailed": "Nie udało się odczytać parowań tego urządzenia. Spróbuj ponownie."
     }
   }
 }

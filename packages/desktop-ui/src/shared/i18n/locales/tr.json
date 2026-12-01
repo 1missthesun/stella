@@ -4047,7 +4047,8 @@
       "copy": "Kodu kopyala",
       "shortLabel": "Kısa eşleştirme kodu",
       "useOffline": "Çevrimdışı kod kullan",
-      "noShort": "Kısa kodlar internet gerektirir. Bunun yerine bu kodu diğer bilgisayara yapıştırın."
+      "noShort": "Kısa kodlar internet gerektirir. Bunun yerine bu kodu diğer bilgisayara yapıştırın.",
+      "finishing": "{name} bağlantıyı tamamlaması bekleniyor…"
     },
     "enter": {
       "title": "Başka bir bilgisayarın Stella'sını kullan",
@@ -4147,7 +4148,9 @@
       "shortMismatchNew": "Bu kod eşleşmiyor. Kontrol edip bilgisayardan alacağınız yeni bir kodla yeniden deneyin.",
       "shortMismatch": "Bu kod eşleşmiyor. Kontrol edip yeniden deneyin.",
       "linkNotRunning": "Cihaz bağlantısı çalışmıyor.",
-      "pairingUnfinished": "Eşleştirme tamamlanmadı."
+      "pairingUnfinished": "Eşleştirme tamamlanmadı.",
+      "saveFailed": "Bu cihaza kaydedilemedi. Tekrar deneyin.",
+      "readFailed": "Bu cihazın eşleştirmeleri okunamadı. Tekrar deneyin."
     }
   }
 }

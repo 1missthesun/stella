@@ -4104,7 +4104,8 @@
       "copy": "Copiar código",
       "shortLabel": "Código corto de vinculación",
       "useOffline": "Usar código sin conexión",
-      "noShort": "Los códigos cortos necesitan internet. Pega este código en el otro ordenador en su lugar."
+      "noShort": "Los códigos cortos necesitan internet. Pega este código en el otro ordenador en su lugar.",
+      "finishing": "Esperando a que {name} termine de conectarse…"
     },
     "enter": {
       "title": "Usar la Stella de otro ordenador",
@@ -4206,7 +4207,9 @@
       "shortMismatchNew": "Ese código no coincide. Compruébalo y vuelve a intentarlo con un código nuevo del ordenador.",
       "shortMismatch": "Ese código no coincide. Compruébalo y vuelve a intentarlo.",
       "linkNotRunning": "El enlace entre dispositivos no está en marcha.",
-      "pairingUnfinished": "La vinculación no terminó."
+      "pairingUnfinished": "La vinculación no terminó.",
+      "saveFailed": "No se pudo guardar en este dispositivo. Inténtalo de nuevo.",
+      "readFailed": "No se pudieron leer las vinculaciones de este dispositivo. Inténtalo de nuevo."
     }
   }
 }

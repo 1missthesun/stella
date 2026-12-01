@@ -4104,7 +4104,8 @@
       "copy": "Copiar código",
       "shortLabel": "Código curto de pareamento",
       "useOffline": "Usar código offline",
-      "noShort": "Códigos curtos precisam de internet. Cole este código no outro computador em vez disso."
+      "noShort": "Códigos curtos precisam de internet. Cole este código no outro computador em vez disso.",
+      "finishing": "Aguardando {name} concluir a conexão…"
     },
     "enter": {
       "title": "Usar o Stella de outro computador",
@@ -4206,7 +4207,9 @@
       "shortMismatchNew": "Esse código não corresponde. Verifique-o e tente novamente com um novo código do computador.",
       "shortMismatch": "Esse código não corresponde. Verifique-o e tente novamente.",
       "linkNotRunning": "A conexão entre dispositivos não está em execução.",
-      "pairingUnfinished": "O pareamento não foi concluído."
+      "pairingUnfinished": "O pareamento não foi concluído.",
+      "saveFailed": "Não foi possível salvar isso neste dispositivo. Tente novamente.",
+      "readFailed": "Não foi possível ler os pareamentos deste dispositivo. Tente novamente."
     }
   }
 }

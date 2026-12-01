@@ -731,7 +731,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         executionOf(model, authority);
       },
       start: async (args, authority, parentTurnId) => {
-        const threadId = await scopedId(authority, parentTurnId, "thread", args.key);
+        const threadId = args.threadId ?? (await scopedId(authority, parentTurnId, "thread", args.key));
         const turnId = await scopedId(authority, parentTurnId, "turn", args.key);
         const control = await dispatch(authority, parentTurnId, {
           threadId,

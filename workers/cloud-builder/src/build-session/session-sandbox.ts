@@ -318,8 +318,14 @@ export const claimOrchestratorSpare = async (
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpare()
     .catch(() => null);
+  // Only a real turn (one with a turn id) counts as owner activity; a composer prewarm that woke an asleep
+  // orchestrator must not keep the next spare going on its own.
   host.ctx.waitUntil(
-    prepareAgentSpare(host.env, turn.ownerId, "orchestrator_claim").catch(() => undefined),
+    prepareAgentSpare(
+      host.env,
+      turn.ownerId,
+      turn.turnId ? "orchestrator_claim" : "orchestrator_prewarm",
+    ).catch(() => undefined),
   );
   log("info", claimed ? "orchestrator_spare_claimed" : "orchestrator_spare_missing", {
     ...(turn.turnId ? { turnId: turn.turnId } : {}),

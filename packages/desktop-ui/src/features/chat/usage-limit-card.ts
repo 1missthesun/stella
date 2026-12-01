@@ -4,10 +4,7 @@ import {
   usageLimitNotice,
   type UsageLimitSummary,
 } from "@stella/contracts/claude-usage-limit";
-import {
-  dismissComposerNotice,
-  showComposerNotice,
-} from "@/features/chat/composer-notice-store";
+import { showToast } from "@/ui/toast";
 
 export const usageLimitCardId = (conversationId: string) => `claude-usage-limit:${conversationId}`;
 
@@ -17,18 +14,16 @@ export type UsageLimitCardState = {
   resume?: () => void;
 };
 
-const RESUMED_DISMISS_MS = 3_500;
-const resumedTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
 let cards = new Map<string, UsageLimitCardState>();
 const listeners = new Set<() => void>();
+let mountedSurfaces = 0;
 
-const clearResumedTimer = (conversationId: string) => {
-  const timer = resumedTimers.get(conversationId);
-  if (timer) {
-    clearTimeout(timer);
-    resumedTimers.delete(conversationId);
-  }
+const set = (conversationId: string, state: UsageLimitCardState | null) => {
+  const next = new Map(cards);
+  if (state) next.set(conversationId, state);
+  else if (!next.delete(conversationId)) return;
+  cards = next;
+  for (const listener of listeners) listener();
 };
 
 const subscribe = (listener: () => void) => {
@@ -38,13 +33,17 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** Usage-limit notices live above the composer, not as chat-stream cards. */
-export const useUsageLimitCard = (_conversationId: string | null | undefined): UsageLimitCardState | null => {
-  useSyncExternalStore(subscribe, () => cards, () => cards);
-  return null;
+export const useUsageLimitCard = (conversationId: string | null | undefined): UsageLimitCardState | null => {
+  const snapshot = useSyncExternalStore(subscribe, () => cards, () => cards);
+  return conversationId ? (snapshot.get(conversationId) ?? null) : null;
 };
 
-export const registerUsageLimitCardSurface = (): (() => void) => () => {};
+export const registerUsageLimitCardSurface = (): (() => void) => {
+  mountedSurfaces += 1;
+  return () => {
+    mountedSurfaces = Math.max(0, mountedSurfaces - 1);
+  };
+};
 
 const resetTime = (until: number) => {
   const at = new Date(until);
@@ -59,56 +58,35 @@ export const presentUsageLimitPaused = (
   summary: UsageLimitSummary,
   resume: () => Promise<unknown>,
 ) => {
-  clearResumedTimer(conversationId);
   const notice = usageLimitNotice(summary, resetTime);
-  const id = usageLimitCardId(conversationId);
   const press = () => {
-    showComposerNotice({
-      id,
-      conversationId,
-      kind: "limit",
-      title: "Resuming…",
-    });
+    set(conversationId, { title: "Resuming…" });
     void resume().catch((error: unknown) => {
-      showComposerNotice({
-        id,
-        conversationId,
-        kind: "limit",
+      set(conversationId, {
         title: notice.title,
         description: `Resume didn't go through: ${error instanceof Error ? error.message : String(error)}`,
-        action: { label: "Resume", onClick: press },
+        resume: press,
       });
     });
   };
-  showComposerNotice({
-    id,
-    conversationId,
-    kind: "limit",
+  set(conversationId, {
     title: notice.title,
     ...(notice.description ? { description: notice.description } : {}),
-    action: { label: "Resume", onClick: press },
+    resume: press,
   });
+  if (mountedSurfaces === 0) {
+    showToast({
+      title: notice.title,
+      ...(notice.description ? { description: notice.description } : {}),
+      variant: "default",
+      duration: 10000,
+      action: { label: "Resume", onClick: press },
+    });
+  }
 };
 
 export const presentUsageLimitResumed = (conversationId: string) => {
-  clearResumedTimer(conversationId);
-  const id = usageLimitCardId(conversationId);
-  showComposerNotice({
-    id,
-    conversationId,
-    kind: "limit",
-    title: usageLimitNotice("resumed", resetTime).title,
-  });
-  resumedTimers.set(
-    conversationId,
-    setTimeout(() => {
-      resumedTimers.delete(conversationId);
-      dismissComposerNotice(id);
-    }, RESUMED_DISMISS_MS),
-  );
+  set(conversationId, { title: usageLimitNotice("resumed", resetTime).title });
 };
 
-export const dismissUsageLimitCard = (conversationId: string) => {
-  clearResumedTimer(conversationId);
-  dismissComposerNotice(usageLimitCardId(conversationId));
-};
+export const dismissUsageLimitCard = (conversationId: string) => set(conversationId, null);

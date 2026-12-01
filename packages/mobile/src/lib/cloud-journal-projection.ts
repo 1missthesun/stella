@@ -1,4 +1,3 @@
-import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import { VIEW_TOOL, viewFromToolEvent } from "@stella/views/conversation";
 import { VIEW_FILE_RE, viewFileName, viewTitle } from "@stella/views/paths";
 import { viewResultHasProblems } from "@stella/views/history";
@@ -633,7 +632,7 @@ const projectTurn = (
   }
 
   const notice = journalTerminalNotice(turn);
-  if (notice && !stellaUsageLimitOf(notice.notice)) {
+  if (notice) {
     out.push({
       id: `cloud:${turnId}:notice:${notice.seq}`,
       requestId: userMessageId,

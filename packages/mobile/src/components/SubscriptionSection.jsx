@@ -68,15 +68,20 @@ function formatReset(ms, locale) {
 
 function planIncludes(plan, t) {
   if (plan === "free") {
-    return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
+    return [t("billing.v3.includes.freeReach"), t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
   }
   if (plan === "plus") {
-    return [t("billing.v3.includes.plusReach")];
+    return [t("billing.v3.includes.plusReach"), t("billing.v3.includes.smarterChat"), t("billing.v3.includes.media")];
   }
   if (plan === "pro") {
-    return [t("billing.v3.includes.proReach"), t("billing.v3.includes.manyTasks")];
+    return [
+      t("billing.v3.includes.proReach"),
+      t("billing.v3.includes.smarterEverywhere"),
+      t("billing.v3.includes.manyTasks"),
+      t("billing.v3.includes.media"),
+    ];
   }
-  return [t("billing.v3.includes.maxReach")];
+  return [t("billing.v3.includes.maxReach"), t("billing.v3.includes.smarterEverywhere"), t("billing.v3.includes.media")];
 }
 
 function formatDate(ms) {
@@ -339,6 +344,9 @@ export function SubscriptionSection({ embedded = false } = {}) {
                 {t("billing.v3.usage.credit")}: {formatUsd(metrics.credit)}
               </Text>
             ) : null}
+            {!metrics.oneTime ? (
+              <Text style={styles.usageMuted}>{t("billing.v3.usage.pacingNote")}</Text>
+            ) : null}
           </View>
         ) : null}
 
@@ -465,7 +473,7 @@ export function SubscriptionSection({ embedded = false } = {}) {
     return (
       <View>
         <SectionLabel>{t("billing.v3.plan.heading")}</SectionLabel>
-        <Text style={styles.plansLede}>{`${t("billing.v3.includes.media")} included on all paid plans.`}</Text>
+        <Text style={styles.plansLede}>{t("billing.v3.plan.lede")}</Text>
 
         {checkoutPhase === "error" && checkout.error ? (
           <View style={styles.notice}>

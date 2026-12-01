@@ -1,5 +1,5 @@
 import { serverNow } from "@stella/contracts/server-clock";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import * as Crypto from "expo-crypto";
 import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import {
@@ -11,11 +11,9 @@ import {
   type UsageLimitSummary,
 } from "@stella/contracts/claude-usage-limit";
 import { getBackendClient } from "./backend";
-import { dismissComposerNotice, showComposerNotice } from "./composer-notice";
 import type { JournalView } from "./journal-index";
 
-const RESUMED_VISIBLE_MS = 3_500;
-const noticeId = (conversationId: string) => `claude-usage-limit:${conversationId}`;
+const RESUMED_VISIBLE_MS = 8_000;
 
 const resetTime = (until: number): string => {
   const at = new Date(until);
@@ -36,44 +34,49 @@ export type UsageLimitCardState = {
   resume?: () => void;
 };
 
-export const dismissUsageLimitCard = (conversationId: string) =>
-  dismissComposerNotice(noticeId(conversationId));
+let cards = new Map<string, UsageLimitCardState>();
+const listeners = new Set<() => void>();
 
-/** Usage-limit notices live above the composer, not as chat-stream cards. */
-export const useUsageLimitCard = (
-  _conversationId: string | null | undefined,
-): UsageLimitCardState | null => null;
+const setCard = (conversationId: string, state: UsageLimitCardState | null) => {
+  const next = new Map(cards);
+  if (state) next.set(conversationId, state);
+  else if (!next.delete(conversationId)) return;
+  cards = next;
+  for (const listener of listeners) listener();
+};
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+export const dismissUsageLimitCard = (conversationId: string) => setCard(conversationId, null);
+
+export const useUsageLimitCard = (conversationId: string | null | undefined): UsageLimitCardState | null => {
+  const snapshot = useSyncExternalStore(subscribe, () => cards, () => cards);
+  return conversationId ? (snapshot.get(conversationId) ?? null) : null;
+};
 
 const showPaused = (conversationId: string, summary: UsageLimitSummary) => {
   const notice = usageLimitNotice(summary, resetTime);
-  const id = noticeId(conversationId);
   const press = () => {
-    showComposerNotice({
-      id,
-      conversationId,
-      kind: "limit",
-      title: "Resuming…",
-    });
+    setCard(conversationId, { title: "Resuming…" });
     void getBackendClient()
       .call("usageLimits.resume", { conversationId, requestId: Crypto.randomUUID() })
       .catch((error: unknown) => {
-        showComposerNotice({
-          id,
-          conversationId,
-          kind: "limit",
+        setCard(conversationId, {
           title: notice.title,
           description: `Resume didn't go through: ${error instanceof Error ? error.message : String(error)}`,
-          action: { label: "Resume", onPress: press },
+          resume: press,
         });
       });
   };
-  showComposerNotice({
-    id,
-    conversationId,
-    kind: "limit",
+  setCard(conversationId, {
     title: notice.title,
     ...(notice.description ? { description: notice.description } : {}),
-    action: { label: "Resume", onPress: press },
+    resume: press,
   });
 };
 
@@ -104,12 +107,7 @@ export function useClaudeUsageLimitNotice(
     }
     dismissUsageLimitCard(conversationId);
     if (!state.resumed || serverNow() - state.latestAt > USAGE_LIMIT_PAUSE_STALE_MS) return;
-    showComposerNotice({
-      id: noticeId(conversationId),
-      conversationId,
-      kind: "limit",
-      title: usageLimitNotice("resumed", resetTime).title,
-    });
+    setCard(conversationId, { title: usageLimitNotice("resumed", resetTime).title });
     const timer = setTimeout(() => dismissUsageLimitCard(conversationId), RESUMED_VISIBLE_MS);
     return () => clearTimeout(timer);
   }, [conversationId, state]);

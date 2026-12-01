@@ -73,6 +73,7 @@
         "percentUsed": "{percent} gebruikt"
       },
       "plan": {
+        "lede": "Dezelfde Stella in elk abonnement. Grotere abonnementen geven meer gebruik.",
         "heading": "Kies je abonnement",
         "recommended": "Aanbevolen",
         "currentPlan": "Huidig abonnement",
@@ -994,9 +995,6 @@
       "max": "Max",
       "medium": "Gemiddeld",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "AI-abonnementen"
     },
     "voiceAgent": {
       "description": "Toon spraak- en belknoppen. Dicteren werkt hoe dan ook.",

@@ -72,6 +72,7 @@
         "percentUsed": "{percent} terpakai"
       },
       "plan": {
+        "lede": "Stella yang sama di setiap paket. Paket lebih besar memberi lebih banyak penggunaan.",
         "heading": "Pilih paket Anda",
         "recommended": "Direkomendasikan",
         "currentPlan": "Paket saat ini",
@@ -993,9 +994,6 @@
       "max": "Maks",
       "medium": "Sedang",
       "xhigh": "Ekstra"
-    },
-    "tabs": {
-      "ai": "Paket AI"
     },
     "voiceAgent": {
       "description": "Tampilkan kontrol suara dan panggilan. Dikte tetap berfungsi.",

@@ -73,6 +73,7 @@
         "percentUsed": "{percent} käytetty"
       },
       "plan": {
+        "lede": "Sama Stella jokaisessa tilauksessa. Isommat tilaukset antavat enemmän käyttöä.",
         "heading": "Valitse tilauksesi",
         "recommended": "Suositeltu",
         "currentPlan": "Nykyinen tilaus",
@@ -994,9 +995,6 @@
       "max": "Maksimi",
       "medium": "Keskitaso",
       "xhigh": "Erittäin korkea"
-    },
-    "tabs": {
-      "ai": "AI-tilaukset"
     },
     "voiceAgent": {
       "description": "Näytä puhe- ja puhelusäätimet. Sanelu toimii joka tapauksessa.",

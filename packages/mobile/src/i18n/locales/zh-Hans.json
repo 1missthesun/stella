@@ -72,6 +72,7 @@
         "percentUsed": "已用 {percent}"
       },
       "plan": {
+        "lede": "每个套餐都是同一个 Stella。更高的套餐提供更多用量。",
         "heading": "选择你的套餐",
         "recommended": "推荐",
         "currentPlan": "当前套餐",
@@ -993,9 +994,6 @@
       "max": "最高",
       "medium": "中",
       "xhigh": "超高"
-    },
-    "tabs": {
-      "ai": "AI 套餐"
     },
     "voiceAgent": {
       "description": "显示语音和通话控件。听写不受影响。",

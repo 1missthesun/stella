@@ -75,6 +75,7 @@
         "percentUsed": "Wykorzystano {percent}"
       },
       "plan": {
+        "lede": "Ta sama Stella w każdym planie. Większe plany dają więcej użycia.",
         "heading": "Wybierz plan",
         "recommended": "Polecany",
         "currentPlan": "Obecny plan",
@@ -996,9 +997,6 @@
       "max": "Maks.",
       "medium": "Średni",
       "xhigh": "Ekstra"
-    },
-    "tabs": {
-      "ai": "Plany AI"
     },
     "voiceAgent": {
       "description": "Pokaż sterowanie głosem i połączeniami. Dyktowanie działa zawsze.",

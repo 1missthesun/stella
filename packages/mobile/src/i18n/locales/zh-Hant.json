@@ -72,6 +72,7 @@
         "percentUsed": "已用 {percent}"
       },
       "plan": {
+        "lede": "每個方案都是同一個 Stella。更高的方案提供更多用量。",
         "heading": "選擇你的方案",
         "recommended": "推薦",
         "currentPlan": "目前方案",
@@ -993,9 +994,6 @@
       "max": "最高",
       "medium": "中",
       "xhigh": "超高"
-    },
-    "tabs": {
-      "ai": "AI 方案"
     },
     "voiceAgent": {
       "description": "顯示語音和通話控制項。聽寫不受影響。",

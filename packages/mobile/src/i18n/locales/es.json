@@ -74,6 +74,7 @@
         "percentUsed": "{percent} usado"
       },
       "plan": {
+        "lede": "El mismo Stella en todos los planes. Los planes mayores te dan más uso.",
         "heading": "Elige tu plan",
         "recommended": "Recomendado",
         "currentPlan": "Plan actual",
@@ -995,9 +996,6 @@
       "max": "Máximo",
       "medium": "Medio",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Planes de IA"
     },
     "voiceAgent": {
       "description": "Muestra los controles de voz y llamada. El dictado funciona igual.",

@@ -72,6 +72,7 @@
         "percentUsed": "{percent} 使用済み"
       },
       "plan": {
+        "lede": "どのプランでも同じ Stella。上位プランほど利用量が増えます。",
         "heading": "プランを選択",
         "recommended": "おすすめ",
         "currentPlan": "現在のプラン",
@@ -993,9 +994,6 @@
       "max": "最大",
       "medium": "中",
       "xhigh": "特大"
-    },
-    "tabs": {
-      "ai": "AI プラン"
     },
     "voiceAgent": {
       "description": "音声と通話のコントロールを表示します。音声入力はどちらでも使えます。",

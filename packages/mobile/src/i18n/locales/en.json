@@ -996,9 +996,6 @@
       "medium": "Medium",
       "xhigh": "XHigh"
     },
-    "tabs": {
-      "ai": "AI plans"
-    },
     "voiceAgent": {
       "description": "Show voice and call controls. Dictation works either way.",
       "title": "Voice conversations"

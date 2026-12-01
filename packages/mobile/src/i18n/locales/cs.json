@@ -75,6 +75,7 @@
         "percentUsed": "Využito {percent}"
       },
       "plan": {
+        "lede": "Stejná Stella v každém tarifu. Větší tarify dávají více využití.",
         "heading": "Vyberte si tarif",
         "recommended": "Doporučeno",
         "currentPlan": "Aktuální tarif",
@@ -996,9 +997,6 @@
       "max": "Maximální",
       "medium": "Střední",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Tarify AI"
     },
     "voiceAgent": {
       "description": "Zobrazí ovládání hlasu a hovorů. Diktování funguje tak jako tak.",

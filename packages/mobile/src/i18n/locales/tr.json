@@ -73,6 +73,7 @@
         "percentUsed": "{percent} kullanıldı"
       },
       "plan": {
+        "lede": "Her planda aynı Stella. Büyük planlar daha fazla kullanım sunar.",
         "heading": "Planınızı seçin",
         "recommended": "Önerilen",
         "currentPlan": "Mevcut plan",
@@ -994,9 +995,6 @@
       "max": "En yüksek",
       "medium": "Orta",
       "xhigh": "Ekstra"
-    },
-    "tabs": {
-      "ai": "Yapay zekâ planları"
     },
     "voiceAgent": {
       "description": "Ses ve arama kontrollerini göster. Dikte her durumda çalışır.",

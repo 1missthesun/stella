@@ -97,7 +97,6 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           conversationId: authority.conversationId,
           audience: authority.audience,
           budgetMicroCents: authority.budgetMicroCents,
-          ...(authority.lighterUntil !== undefined ? { lighterUntil: authority.lighterUntil } : {}),
           execution,
         };
       },

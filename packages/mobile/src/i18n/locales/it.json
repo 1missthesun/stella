@@ -74,6 +74,7 @@
         "percentUsed": "{percent} usato"
       },
       "plan": {
+        "lede": "Lo stesso Stella in ogni piano. I piani più grandi danno più utilizzo.",
         "heading": "Scegli il tuo piano",
         "recommended": "Consigliato",
         "currentPlan": "Piano attuale",
@@ -995,9 +996,6 @@
       "max": "Massimo",
       "medium": "Medio",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Piani IA"
     },
     "voiceAgent": {
       "description": "Mostra i controlli di voce e chiamata. La dettatura funziona comunque.",

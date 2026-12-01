@@ -73,6 +73,7 @@
         "percentUsed": "{percent} använt"
       },
       "plan": {
+        "lede": "Samma Stella i alla abonnemang. Större abonnemang ger mer användning.",
         "heading": "Välj abonnemang",
         "recommended": "Rekommenderas",
         "currentPlan": "Nuvarande abonnemang",
@@ -994,9 +995,6 @@
       "max": "Max",
       "medium": "Medel",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "AI-abonnemang"
     },
     "voiceAgent": {
       "description": "Visa röst- och samtalskontroller. Diktering fungerar oavsett.",

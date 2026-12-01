@@ -73,6 +73,7 @@
         "percentUsed": "{percent} felhasználva"
       },
       "plan": {
+        "lede": "Ugyanaz a Stella minden csomagban. A nagyobb csomagok több használatot adnak.",
         "heading": "Válassz csomagot",
         "recommended": "Ajánlott",
         "currentPlan": "Jelenlegi csomag",
@@ -994,9 +995,6 @@
       "max": "Max",
       "medium": "Közepes",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "AI-csomagok"
     },
     "voiceAgent": {
       "description": "Hang- és hívásvezérlők megjelenítése. A diktálás mindenképp működik.",

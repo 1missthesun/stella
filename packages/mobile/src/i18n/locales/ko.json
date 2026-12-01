@@ -72,6 +72,7 @@
         "percentUsed": "{percent} 사용함"
       },
       "plan": {
+        "lede": "모든 요금제에서 같은 Stella. 상위 요금제일수록 사용량이 많습니다.",
         "heading": "요금제 선택",
         "recommended": "추천",
         "currentPlan": "현재 요금제",
@@ -993,9 +994,6 @@
       "max": "최대",
       "medium": "보통",
       "xhigh": "매우 높음"
-    },
-    "tabs": {
-      "ai": "AI 요금제"
     },
     "voiceAgent": {
       "description": "음성 및 통화 컨트롤을 표시합니다. 받아쓰기는 어느 쪽이든 작동합니다.",

@@ -73,6 +73,7 @@
         "percentUsed": "{percent} brugt"
       },
       "plan": {
+        "lede": "Den samme Stella på alle abonnementer. Større abonnementer giver mere forbrug.",
         "heading": "Vælg dit abonnement",
         "recommended": "Anbefalet",
         "currentPlan": "Nuværende abonnement",
@@ -994,9 +995,6 @@
       "max": "Maks.",
       "medium": "Mellem",
       "xhigh": "Ekstra"
-    },
-    "tabs": {
-      "ai": "AI-abonnementer"
     },
     "voiceAgent": {
       "description": "Vis stemme- og opkaldsknapper. Diktering virker uanset hvad.",

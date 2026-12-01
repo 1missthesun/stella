@@ -73,6 +73,7 @@
         "percentUsed": "{percent} verbraucht"
       },
       "plan": {
+        "lede": "Dieselbe Stella in jedem Plan. Größere Pläne geben dir mehr Nutzung.",
         "heading": "Wähle deinen Plan",
         "recommended": "Empfohlen",
         "currentPlan": "Aktueller Plan",
@@ -994,9 +995,6 @@
       "max": "Max",
       "medium": "Mittel",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "KI-Abos"
     },
     "voiceAgent": {
       "description": "Zeigt Sprach- und Anrufsteuerung. Diktieren funktioniert so oder so.",

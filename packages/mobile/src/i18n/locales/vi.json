@@ -72,6 +72,7 @@
         "percentUsed": "Đã dùng {percent}"
       },
       "plan": {
+        "lede": "Cùng một Stella trong mọi gói. Gói lớn hơn cho bạn dùng nhiều hơn.",
         "heading": "Chọn gói của bạn",
         "recommended": "Đề xuất",
         "currentPlan": "Gói hiện tại",
@@ -993,9 +994,6 @@
       "max": "Tối đa",
       "medium": "Trung bình",
       "xhigh": "Rất cao"
-    },
-    "tabs": {
-      "ai": "Gói AI"
     },
     "voiceAgent": {
       "description": "Hiện nút điều khiển giọng nói và cuộc gọi. Đọc chính tả vẫn hoạt động.",

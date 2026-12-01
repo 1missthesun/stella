@@ -74,6 +74,7 @@
         "percentUsed": "{percent} utilisé"
       },
       "plan": {
+        "lede": "Le même Stella dans chaque forfait. Les forfaits supérieurs offrent plus d'utilisation.",
         "heading": "Choisissez votre forfait",
         "recommended": "Recommandé",
         "currentPlan": "Forfait actuel",
@@ -995,9 +996,6 @@
       "max": "Max",
       "medium": "Moyen",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Forfaits IA"
     },
     "voiceAgent": {
       "description": "Affiche les commandes de voix et d'appel. La dictée fonctionne dans tous les cas.",

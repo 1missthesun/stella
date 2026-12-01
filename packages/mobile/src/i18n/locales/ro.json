@@ -74,6 +74,7 @@
         "percentUsed": "{percent} folosit"
       },
       "plan": {
+        "lede": "Aceeași Stella în fiecare plan. Planurile mai mari oferă mai multă utilizare.",
         "heading": "Alege-ți planul",
         "recommended": "Recomandat",
         "currentPlan": "Planul actual",
@@ -995,9 +996,6 @@
       "max": "Maxim",
       "medium": "Mediu",
       "xhigh": "Extra"
-    },
-    "tabs": {
-      "ai": "Abonamente AI"
     },
     "voiceAgent": {
       "description": "Afișează comenzile de voce și apel. Dictarea funcționează oricum.",

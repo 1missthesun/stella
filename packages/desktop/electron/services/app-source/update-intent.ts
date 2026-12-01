@@ -9,6 +9,8 @@ export type Wanted =
       at: number;
       task?: true;
       auto?: true;
+      /** The published tip this computer followed when another computer's request came in. */
+      upstream?: string | null;
     }
   | { kind: "draft"; name: string; at: number };
 

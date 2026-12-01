@@ -40,7 +40,7 @@ import {
 } from "./cloud-composer-store";
 import {
   activeCloudUserMessageIds,
-  journalRecordsToMessageRecords,
+  createJournalMessageProjection,
   mergeCanonicalMessagesWithLocalCache,
 } from "./journal-message-records";
 import { completeJournalWindowRecords } from "@stella/contracts/conversation-journal-projection";
@@ -346,9 +346,10 @@ export function useCloudChatBridge({
       ),
     [conversation.state.hasOlder, conversation.state.records],
   );
+  const [projectMessages] = useState(createJournalMessageProjection);
   const canonicalMessages = useMemo(
-    () => journalRecordsToMessageRecords(completeRecords),
-    [completeRecords],
+    () => projectMessages(completeRecords),
+    [completeRecords, projectMessages],
   );
   const journalConversationId = conversation.state.conversationId;
   useEffect(() => {

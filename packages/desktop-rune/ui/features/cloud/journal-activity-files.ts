@@ -18,13 +18,20 @@ const timestampOf = (
     ? payload.timestamp
     : fallback;
 
-const agentThreadIdFromWakePrompt = (
-  record: Extract<JournalRecord, { kind: "message" }>,
-): string | null => {
+type JournalMessage = Extract<JournalRecord, { kind: "message" }>;
+
+const wakePromptThreadIds = new WeakMap<JournalMessage, string | null>();
+
+const agentThreadIdFromWakePrompt = (record: JournalMessage): string | null => {
   if (record.role !== "user" || record.payload.source !== "agent-thread") {
     return null;
   }
-  return /\(thread ([^)]+)\)/u.exec(messageText(record.payload))?.[1] ?? null;
+  let threadId = wakePromptThreadIds.get(record);
+  if (threadId === undefined) {
+    threadId = /\(thread ([^)]+)\)/u.exec(messageText(record.payload))?.[1] ?? null;
+    wakePromptThreadIds.set(record, threadId);
+  }
+  return threadId;
 };
 
 const agentThreadIdsByTurn = (
@@ -121,32 +128,49 @@ export const journalLifecycleEvent = (
       }
     : null;
 
+const recordEvents = new WeakMap<JournalRecord, { agentId: string | undefined; event: EventRecord | null }>();
+
+/** A record's activity event, the same object for as long as the record and its turn's agent stay the same. */
+const activityEventOf = (
+  record: JournalRecord,
+  threadIds: ReadonlyMap<string, string>,
+): EventRecord | null => {
+  const agentId =
+    record.kind === "card" && record.card.type === "files" ? threadIds.get(record.turnId) : undefined;
+  const cached = recordEvents.get(record);
+  if (cached && cached.agentId === agentId) return cached.event;
+  const event = readActivityEvent(record, agentId);
+  recordEvents.set(record, { agentId, event });
+  return event;
+};
+
+const readActivityEvent = (
+  record: JournalRecord,
+  agentId: string | undefined,
+): EventRecord | null => {
+  const lifecycle = journalLifecycleEvent(record);
+  if (lifecycle) return lifecycle;
+  if (record.kind === "message" && record.role === "toolResult") return toolResultEvent(record);
+  if (record.kind !== "card" || record.card.type !== "files") return null;
+  return {
+    _id: `cloud:${record.turnId}:files:${record.seq}`,
+    timestamp: record.createdAtMs,
+    type: "cloud_files",
+    payload: {
+      cloudDriveFiles: record.card.files,
+      ...(agentId ? { agentId } : {}),
+    },
+  };
+};
+
 export const journalRecordsToCloudActivityEvents = (
   records: readonly JournalRecord[],
 ): EventRecord[] => {
   const threadIds = agentThreadIdsByTurn(records);
   const events: EventRecord[] = [];
   for (const record of records) {
-    const lifecycle = journalLifecycleEvent(record);
-    if (lifecycle) {
-      events.push(lifecycle);
-      continue;
-    }
-    if (record.kind === "message" && record.role === "toolResult") {
-      events.push(toolResultEvent(record));
-      continue;
-    }
-    if (record.kind !== "card" || record.card.type !== "files") continue;
-    const agentId = threadIds.get(record.turnId);
-    events.push({
-      _id: `cloud:${record.turnId}:files:${record.seq}`,
-      timestamp: record.createdAtMs,
-      type: "cloud_files",
-      payload: {
-        cloudDriveFiles: record.card.files,
-        ...(agentId ? { agentId } : {}),
-      },
-    });
+    const event = activityEventOf(record, threadIds);
+    if (event) events.push(event);
   }
   return events;
 };

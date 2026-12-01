@@ -210,7 +210,7 @@ export const resolveJournalReplyRefs = (args: {
   raw: readonly RawReplyRef[];
   recordsBySeq: Pick<ReadonlyMap<number, JournalRecord>, "get">;
   turnUserRecord: JournalMessageRecord | undefined;
-  agentTitles?: ReadonlyMap<string, string>;
+  agentTitles?: Pick<ReadonlyMap<string, string>, "get">;
   messageId: (record: JournalMessageRecord) => string;
 }): ReplyRef[] => {
   const refs: ReplyRef[] = [];

@@ -43,7 +43,12 @@ export type UpdateIntent = {
   autoDone: string[];
   /** This computer's copy of the account's automatic-updates switch (its own while signed out). */
   autoUpdate: boolean;
-  announce: Announce | null;
+  /**
+   * Owed requests, at most one per account (its newest press): each is cleared only by its own account's
+   * acknowledgement. Saved as `announces`; the single `announce` slot desktops before it saved is read once, never
+   * written, so one account's owed request is never replaced by another's.
+   */
+  announces: Announce[];
 };
 
 const FILE = "stella-update-intent.json";
@@ -51,6 +56,7 @@ export const WANTED_MAX_AGE_MS = 24 * 60 * 60_000;
 const HANDLED_KEEP = 50;
 const AUTO_DONE_KEEP = 20;
 const ANNOUNCE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+const ANNOUNCE_OWNERS_KEEP = 8;
 
 const isAnnounce = (value: unknown): value is Announce => {
   const entry = value as Partial<Announce> | null;
@@ -62,6 +68,17 @@ const isAnnounce = (value: unknown): value is Announce => {
       typeof entry.owner === "string" &&
       entry.owner !== "",
   );
+};
+
+const readAnnounces = (value: Partial<UpdateIntent> & { announce?: unknown }, now: number) => {
+  const byOwner = new Map<string, Announce>();
+  const saved = [...(Array.isArray(value.announces) ? value.announces : []), value.announce];
+  for (const entry of saved) {
+    if (!isAnnounce(entry) || now - entry.at >= ANNOUNCE_MAX_AGE_MS) continue;
+    const kept = byOwner.get(entry.owner);
+    if (!kept || kept.at < entry.at) byOwner.set(entry.owner, entry);
+  }
+  return [...byOwner.values()];
 };
 
 const strings = (value: unknown) =>
@@ -89,10 +106,10 @@ export const readIntent = async (commonDir: string): Promise<UpdateIntent> => {
       handled: strings(value.handled),
       autoDone: strings(value.autoDone),
       autoUpdate: value.autoUpdate !== false,
-      announce: isAnnounce(value.announce) && now - value.announce.at < ANNOUNCE_MAX_AGE_MS ? value.announce : null,
+      announces: readAnnounces(value, now),
     };
   } catch {
-    return { wanted: [], arrived: null, handled: [], autoDone: [], autoUpdate: true, announce: null };
+    return { wanted: [], arrived: null, handled: [], autoDone: [], autoUpdate: true, announces: [] };
   }
 };
 
@@ -102,6 +119,7 @@ export const writeIntent = async (commonDir: string, intent: UpdateIntent) => {
     ...intent,
     handled: intent.handled.slice(-HANDLED_KEEP),
     autoDone: intent.autoDone.slice(-AUTO_DONE_KEEP),
+    announces: [...intent.announces].sort((a, b) => a.at - b.at).slice(-ANNOUNCE_OWNERS_KEEP),
   };
   const staging = `${file}.${process.pid}.tmp`;
   await fs.writeFile(staging, JSON.stringify(kept));

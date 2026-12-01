@@ -29,32 +29,41 @@ export function ClaudeLoginPrompt({ login }: { login: ClaudeLogin }) {
           })
         : t(`${K}.whereComputer`);
 
+  const inlineCancel = (starting || approving) && !failed;
+
   return (
     <col {...s.engineConnectPrompt} role="group" label={where}>
-      <T w="full" {...s.engineConnectPromptHint}>
-        {starting ? (
-          t(`${K}.starting`)
-        ) : failed && !flow ? (
-          where
-        ) : approving ? (
-          <>
-            {where} {t(`${K}.approve`)}{" "}
-            <Press text={tx(s.engineConnectPromptHint)} {...s.engineConnectPromptLink} onPress={login.reopen}>
-              {t(`${K}.useCode`)}
-            </Press>
-          </>
-        ) : (
-          <>
-            {where} {t(`${K}.opened`)}{" "}
-            {flow ? (
+      <row w="full" align="center" justify="between" gap={12}>
+        <T grow={1} minW={0} {...s.engineConnectPromptHint}>
+          {starting ? (
+            t(`${K}.starting`)
+          ) : failed && !flow ? (
+            where
+          ) : approving ? (
+            <>
+              {where} {t(`${K}.approve`)}{" "}
               <Press text={tx(s.engineConnectPromptHint)} {...s.engineConnectPromptLink} onPress={login.reopen}>
-                {t(`${K}.reopen`)}
+                {t(`${K}.useCode`)}
               </Press>
-            ) : null}
-          </>
-        )}
-      </T>
-      {approving ? null : (
+            </>
+          ) : (
+            <>
+              {where} {t(`${K}.opened`)}{" "}
+              {flow ? (
+                <Press text={tx(s.engineConnectPromptHint)} {...s.engineConnectPromptLink} onPress={login.reopen}>
+                  {t(`${K}.reopen`)}
+                </Press>
+              ) : null}
+            </>
+          )}
+        </T>
+        {inlineCancel ? (
+          <Button variant="ghost" size="small" onClick={login.cancel}>
+            {t("common.cancel")}
+          </Button>
+        ) : null}
+      </row>
+      {approving || starting ? null : (
         <Input {...s.engineConnectPromptInput} type="text" value={code} onChange={(event) => setCode(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && flow) void login.submit(code);
           }} placeholder={t(`${K}.codeLabel`)} label={t(`${K}.codeLabel`)} autoComplete="off" spellCheck={false} disabled={!flow || submitting} />
@@ -64,20 +73,22 @@ export function ClaudeLoginPrompt({ login }: { login: ClaudeLogin }) {
           {error ?? t(`${K}.failed`)}
         </T>
       ) : null}
-      <row {...s.engineConnectPromptActions}>
-        <Button variant="ghost" onClick={login.cancel}>
-          {t("common.cancel")}
-        </Button>
-        {failed ? (
-          <Button variant="primary" onClick={login.restart}>
-            {t(`${K}.startAgain`)}
+      {inlineCancel ? null : (
+        <row {...s.engineConnectPromptActions}>
+          <Button variant="ghost" onClick={login.cancel}>
+            {t("common.cancel")}
           </Button>
-        ) : approving ? null : (
-          <Button variant="primary" onClick={() => void login.submit(code)} disabled={!flow || submitting || !code.trim()}>
-            {submitting ? t(`${K}.submitting`) : t(`${K}.submit`)}
-          </Button>
-        )}
-      </row>
+          {failed ? (
+            <Button variant="primary" onClick={login.restart}>
+              {t(`${K}.startAgain`)}
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={() => void login.submit(code)} disabled={!flow || submitting || !code.trim()}>
+              {submitting ? t(`${K}.submitting`) : t(`${K}.submit`)}
+            </Button>
+          )}
+        </row>
+      )}
     </col>
   );
 }

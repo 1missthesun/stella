@@ -29,7 +29,7 @@ import { derive, mixOklch, radius, useTokens } from "../theme";
 const KIND_ICON: Record<ComposerNoticeKind, IconData> = {
   "sign-in": Icons.stella.LogIn,
   upgrade: Icons.stella.Sparkles,
-  limit: Icons.stella.AlertCircle,
+  limit: Icons.stella.Clock,
   provider: Icons.stella.KeyRound,
 };
 
@@ -42,6 +42,9 @@ function useNoticeLook() {
     dismissHover: mixOklch(k.c.foreground, 8, "transparent"),
     planFill: mixOklch(k.c.foreground, 3, "transparent"),
     planHover: mixOklch(k.c.foreground, 8, "transparent"),
+    primaryHover: mixOklch(k.c.primary, 88, k.c.foreground),
+    primarySoft: mixOklch(k.c.primary, 10, "transparent"),
+    primarySoftHover: mixOklch(k.c.primary, 16, "transparent"),
     pill: mixOklch(k.c.foreground, 12, "transparent"),
     pillHover: mixOklch(k.c.foreground, 24, "transparent"),
     pillHoverFill: mixOklch(k.c.foreground, 4, "transparent"),
@@ -92,7 +95,7 @@ function NoticeFrame({
           {children}
         </col>
       ) : (
-        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} wrap={compact && !alignStart}>
+        <row w="full" align={alignStart ? "start" : "center"} gap={compact ? 9 : 12} rowGap={10} wrap={(compact || narrow) && !alignStart}>
           {children}
         </row>
       )}
@@ -170,10 +173,9 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
     dismissComposerNotice(notice.id);
     action.onClick();
   };
-  const inline = notice.kind === "limit";
   const actions =
     notice.action || notice.secondaryAction ? (
-      <NoticeActions compact={compact} wide={!inline}>
+      <NoticeActions compact={compact} wide>
         {notice.secondaryAction ? (
           <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} onClick={() => run(notice.secondaryAction!)}>
             {notice.secondaryAction.label}
@@ -190,28 +192,19 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   return (
     <NoticeFrame
       compact={compact}
-      alignStart={inline}
-      pad={inline ? { y: 9, compactY: 7 } : undefined}
       label={notice.title}
-      dismiss={{ label: t("common.close"), onPress: () => dismissComposerNotice(notice.id), inset: inline ? (compact ? 4 : 6) : compact ? 6 : 8 }}
+      dismiss={{ label: t("common.close"), onPress: () => dismissComposerNotice(notice.id), inset: compact ? 6 : 8 }}
     >
-      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} color={inline ? tokens.colors.warning : undefined} />
-      <col grow={1} minW={0}>
-        <NoticeTitle compact={compact} lineHeight={inline ? (compact ? 17 : 18) : undefined}>
+      <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} />
+      <col grow={1} basis={180} minW={0}>
+        <NoticeTitle compact={compact}>
           {notice.title}
         </NoticeTitle>
-        {inline ? (
-          <row align="center" gap={10} mt={compact ? 6 : 8} mr={compact ? -23 : -29}>
-            <NoticeSub compact={compact} mt={0} grow>
-              {notice.description ?? ""}
-            </NoticeSub>
-            {actions}
-          </row>
-        ) : notice.description ? (
+        {notice.description ? (
           <NoticeSub compact={compact}>{notice.description}</NoticeSub>
         ) : null}
       </col>
-      {inline ? null : actions}
+      {actions}
     </NoticeFrame>
   );
 };
@@ -303,6 +296,33 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
           </text>
         </row>
       ))}
+      {plan.stella && !plan.plus ? (
+        <row
+          role="button"
+          focusable
+          label={plan.stella.label}
+          grow={1}
+          basis={0}
+          minW={0}
+          h={compact ? 36 : 40}
+          px={12}
+          align="center"
+          justify="center"
+          gap={8}
+          radius={radius.lg}
+          border={tokens.c.primary}
+          fill={tokens.c.primary}
+          hoverFill={l.primaryHover}
+          focusFill={l.primaryHover}
+          cursor="pointer"
+          onPress={plan.stella.open}
+        >
+          <BrandIcon brand="stella" size={18} />
+          <text size={compact ? 12.5 : 13} weight={600} color={tokens.c.primaryForeground} maxLines={1} truncate>
+            {plan.stella.label}
+          </text>
+        </row>
+      ) : null}
     </row>
   );
 
@@ -333,10 +353,10 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               gap={3}
               align="stretch"
               radius={radius.lg}
-              border={tokens.c.border}
-              fill={l.planFill}
-              hoverFill={tier.disabled ? undefined : l.planHover}
-              focusFill={l.planHover}
+              border={tier.recommended ? tokens.c.primary : tokens.c.border}
+              fill={tier.recommended ? l.primarySoft : l.planFill}
+              hoverFill={tier.disabled ? undefined : tier.recommended ? l.primarySoftHover : l.planHover}
+              focusFill={tier.recommended ? l.primarySoftHover : l.planHover}
               opacity={tier.disabled ? 0.55 : 1}
               cursor={tier.disabled || tier.pending ? undefined : "pointer"}
               onPress={tier.disabled || tier.pending ? undefined : tier.start}
@@ -454,7 +474,7 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               <text size={12.5} color={tokens.c.textWeak}>
                 {plan.plus.lead}
               </text>
-              <Button variant="ghost" className="pill-btn composer-notice__secondary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
+              <Button variant="primary" className="pill-btn pill-btn--primary composer-notice__primary" {...PILL_STYLE} disabled={plan.plus.busy} onClick={plan.plus.start}>
                 {plan.plus.label}
               </Button>
             </row>
@@ -501,11 +521,29 @@ function ConnectPlanPill({ conversationId }: { conversationId: string | null }) 
         <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
           {pill.lead}
         </text>
-        <box role="button" focusable hoverGroup cursor="pointer" focusRing={{ width: 2, offset: 0, color: tokens.c.ring }} onPress={pill.open}>
-          <text size={12.5} lineHeight={17} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong} hoverColor={tokens.c.primary}>
+        <row
+          role="button"
+          focusable
+          hoverGroup
+          cursor="pointer"
+          label={pill.action}
+          focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+          h={26}
+          px={10}
+          align="center"
+          gap={5}
+          radius={radius.full}
+          border={l.pill}
+          fill={l.planFill}
+          hoverBorder={l.pillHover}
+          hoverFill={l.planHover}
+          onPress={pill.open}
+        >
+          <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textStrong} />
+          <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong}>
             {pill.action}
           </text>
-        </box>
+        </row>
         <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
           <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
         </box>

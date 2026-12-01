@@ -41,15 +41,13 @@ export function EngineConnectPrompt({ connect }: { connect: EngineConnect }) {
   }
 
   return (
-    <col {...s.engineConnectPrompt} role="group">
-      <T w="full" {...s.engineConnectPromptHint}>
+    <row w="full" py={4} align="center" justify="between" gap={12} role="group">
+      <T grow={1} minW={0} {...s.engineConnectPromptHint}>
         {t("settings.engineAccounts.chatgptBrowserWaiting")}
       </T>
-      <row {...s.engineConnectPromptActions}>
-        <Button variant="ghost" onClick={connect.cancel}>
-          {t("common.cancel")}
-        </Button>
-      </row>
-    </col>
+      <Button variant="ghost" size="small" onClick={connect.cancel}>
+        {t("common.cancel")}
+      </Button>
+    </row>
   );
 }

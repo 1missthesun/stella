@@ -64,6 +64,8 @@ const createSelectionController = (accountId: string) => {
   })();
   let accountProviders: ReadonlySet<string> = new Set();
   let lastServer: ServerSelection | null = null;
+  /** The account holds a pick this version can't read: only a pick of a model made here replaces it. */
+  let accountUnreadable = false;
   let queue: Promise<void> = Promise.resolve();
   let disposed = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,6 +174,16 @@ const createSelectionController = (accountId: string) => {
       settle(known, local.modelRevision);
       return;
     }
+    const keepAccountPick = () => {
+      settle(derived, local.modelRevision);
+      const latest = readPending();
+      if (latest && sameCloudExecution(latest.execution, derived)) uiState.removeItem(pendingKey);
+    };
+    const effortOnly = known !== null && sameModel(known, derived);
+    if (accountUnreadable && (known === null || effortOnly)) {
+      keepAccountPick();
+      return;
+    }
     if (!pending || !sameCloudExecution(pending.execution, derived)) {
       uiState.setItem(
         pendingKey,
@@ -181,8 +193,18 @@ const createSelectionController = (accountId: string) => {
     publishCloudExecutionSelection(derived);
     let accountHolds = derived;
     try {
-      if (known && sameModel(known, derived)) accountHolds = await setEffort(derived);
-      else await cloudEnginesApi.setExecution(derived);
+      if (effortOnly) {
+        const held = await setEffort(derived);
+        if (!held) {
+          accountUnreadable = true;
+          keepAccountPick();
+          return;
+        }
+        accountHolds = held;
+      } else {
+        await cloudEnginesApi.setExecution(derived);
+        accountUnreadable = false;
+      }
     } catch (error) {
       if (error instanceof BackendRequestError && error.code === "BAD_REQUEST") {
         uiState.removeItem(pendingKey);
@@ -204,13 +226,16 @@ const createSelectionController = (accountId: string) => {
     }
   };
 
-  /** An effort change goes onto the model the account holds when it arrives, which may be newer than this one. */
-  const setEffort = async (derived: CloudExecutionSelection): Promise<CloudExecutionSelection> => {
+  /**
+   * An effort change goes onto the model the account holds when it arrives, which may be newer than this one.
+   * Null when the account refuses it because its pick can't be read here.
+   */
+  const setEffort = async (derived: CloudExecutionSelection): Promise<CloudExecutionSelection | null> => {
     try {
       return (await cloudEnginesApi.setReasoningEffort(derived.reasoningEffort)).selection;
     } catch (error) {
-      const unreadablePick = error instanceof BackendRequestError && error.code === "CONFLICT";
-      if (!unreadablePick && !isUnsupportedEngineCall(error)) throw error;
+      if (error instanceof BackendRequestError && error.code === "CONFLICT") return null;
+      if (!isUnsupportedEngineCall(error)) throw error;
       await cloudEnginesApi.setExecution(derived);
       return derived;
     }
@@ -245,6 +270,7 @@ const createSelectionController = (accountId: string) => {
   };
 
   const applyServer = async ({ execution, selectedAt, unreadable }: ServerSelection) => {
+    accountUnreadable = unreadable;
     const local = await readLocal();
     if (!local || disposed) return;
     const localOnlyAt = Number(uiState.getItem(localOnlyKey));

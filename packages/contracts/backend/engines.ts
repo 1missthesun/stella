@@ -187,7 +187,10 @@ export type EngineCalls = {
     args: { execution: CloudExecutionSelection };
     result: EngineSelectionWrite;
   };
-  /** Changes only the effort of the pick the store holds when it runs. */
+  /**
+   * Changes only the effort of the pick the store holds when it runs. CONFLICT when that pick can't
+   * be read or take an effort: callers keep it, never replace it with a whole pick of their own.
+   */
   "engines.setReasoningEffort": {
     args: { reasoningEffort: AgentModelReasoningEffort };
     result: { selection: CloudExecutionSelection };

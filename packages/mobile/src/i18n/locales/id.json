@@ -1436,7 +1436,9 @@
       "shortMismatchNew": "Kode itu tidak cocok. Periksa lagi dan coba lagi dengan kode baru dari komputer.",
       "shortMismatch": "Kode itu tidak cocok. Periksa lagi dan coba lagi.",
       "linkNotRunning": "Tautan perangkat tidak berjalan.",
-      "pairingUnfinished": "Penyandingan tidak selesai."
+      "pairingUnfinished": "Penyandingan tidak selesai.",
+      "saveFailed": "Tidak dapat menyimpannya di perangkat ini. Coba lagi.",
+      "readFailed": "Tidak dapat membaca pasangan perangkat ini. Coba lagi."
     }
   }
 }

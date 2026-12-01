@@ -1436,7 +1436,9 @@
       "shortMismatchNew": "코드가 일치하지 않습니다. 확인한 후 컴퓨터의 새 코드로 다시 시도하세요.",
       "shortMismatch": "코드가 일치하지 않습니다. 확인한 후 다시 시도하세요.",
       "linkNotRunning": "기기 연결이 실행 중이 아닙니다.",
-      "pairingUnfinished": "페어링이 완료되지 않았습니다."
+      "pairingUnfinished": "페어링이 완료되지 않았습니다.",
+      "saveFailed": "이 기기에 저장하지 못했습니다. 다시 시도하세요.",
+      "readFailed": "이 기기의 페어링을 읽지 못했습니다. 다시 시도하세요."
     }
   }
 }

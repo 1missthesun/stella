@@ -1459,7 +1459,9 @@
       "shortMismatchNew": "Die code klopt niet. Controleer hem en probeer het opnieuw met een nieuwe code van de computer.",
       "shortMismatch": "Die code klopt niet. Controleer hem en probeer het opnieuw.",
       "linkNotRunning": "De apparaatverbinding is niet actief.",
-      "pairingUnfinished": "Het koppelen is niet voltooid."
+      "pairingUnfinished": "Het koppelen is niet voltooid.",
+      "saveFailed": "Kon dat niet opslaan op dit apparaat. Probeer het opnieuw.",
+      "readFailed": "Kon de koppelingen van dit apparaat niet lezen. Probeer het opnieuw."
     }
   }
 }

@@ -1436,7 +1436,9 @@
       "shortMismatchNew": "代码不匹配。请检查后，用电脑上的新代码重试。",
       "shortMismatch": "代码不匹配。请检查后重试。",
       "linkNotRunning": "设备连接未运行。",
-      "pairingUnfinished": "配对未完成。"
+      "pairingUnfinished": "配对未完成。",
+      "saveFailed": "无法在此设备上保存。请重试。",
+      "readFailed": "无法读取此设备的配对。请重试。"
     }
   }
 }

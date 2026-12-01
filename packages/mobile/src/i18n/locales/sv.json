@@ -1459,7 +1459,9 @@
       "shortMismatchNew": "Koden stämmer inte. Kontrollera den och försök igen med en ny kod från datorn.",
       "shortMismatch": "Koden stämmer inte. Kontrollera den och försök igen.",
       "linkNotRunning": "Enhetslänken körs inte.",
-      "pairingUnfinished": "Parkopplingen slutfördes inte."
+      "pairingUnfinished": "Parkopplingen slutfördes inte.",
+      "saveFailed": "Det gick inte att spara på den här enheten. Försök igen.",
+      "readFailed": "Det gick inte att läsa den här enhetens parkopplingar. Försök igen."
     }
   }
 }

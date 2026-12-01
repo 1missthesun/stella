@@ -1459,7 +1459,9 @@
       "shortMismatchNew": "That code doesn't match. Check it and try again, with a new code from the computer.",
       "shortMismatch": "That code doesn't match. Check it and try again.",
       "linkNotRunning": "The device link isn't running.",
-      "pairingUnfinished": "Pairing didn't finish."
+      "pairingUnfinished": "Pairing didn't finish.",
+      "saveFailed": "Couldn't save that on this device. Try again.",
+      "readFailed": "Couldn't read this device's pairings. Try again."
     }
   }
 }

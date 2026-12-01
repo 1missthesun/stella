@@ -1505,7 +1505,9 @@
       "shortMismatchNew": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu s novým kódem z počítače.",
       "shortMismatch": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu.",
       "linkNotRunning": "Propojení zařízení neběží.",
-      "pairingUnfinished": "Párování se nedokončilo."
+      "pairingUnfinished": "Párování se nedokončilo.",
+      "saveFailed": "Na tomto zařízení se to nepodařilo uložit. Zkuste to znovu.",
+      "readFailed": "Párování tohoto zařízení se nepodařilo načíst. Zkuste to znovu."
     }
   }
 }

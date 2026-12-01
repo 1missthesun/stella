@@ -1459,7 +1459,9 @@
       "shortMismatchNew": "Koden stemmer ikke. Sjekk den, og prøv igjen med en ny kode fra datamaskinen.",
       "shortMismatch": "Koden stemmer ikke. Sjekk den, og prøv igjen.",
       "linkNotRunning": "Enhetskoblingen kjører ikke.",
-      "pairingUnfinished": "Paringen ble ikke fullført."
+      "pairingUnfinished": "Paringen ble ikke fullført.",
+      "saveFailed": "Kunne ikke lagre det på denne enheten. Prøv igjen.",
+      "readFailed": "Kunne ikke lese paringene på denne enheten. Prøv igjen."
     }
   }
 }

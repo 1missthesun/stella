@@ -21,6 +21,7 @@ import WebKit
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 ///   jsprof?start | stop=name       JavaScriptCore's sampling profiler (Documents/jsprof-<name>.json)
+///   mic?warm=0|1                 the prepared microphone let go, or prepared again
 ///   pick?file=name               the open Files picker answered with Documents/<name>, as if picked there
 /// JavaScriptCore's account of its heap (heapSize, heapCapacity, extraMemorySize, objectCount,
 /// objectTypeCounts…). Not in its public headers; dev builds only.
@@ -191,6 +192,9 @@ enum DebugDriver {
     case "/a11y":
       // Reduce Transparency (glass solid) as the system setting would, for measurements.
       if let h = app.host { sme_accessibility(h, q["rt"] == "1", false, false); app.wake() }
+    case "/mic":
+      // The prepared microphone let go (warm=0) or prepared again (warm=1), to weigh what holding it costs.
+      if q["warm"] == "0" { Mic.shared.letGo() } else { Mic.shared.prewarm() }
     case "/gc":
       // A full JavaScriptCore collection, then the footprint, for leak checks.
       App.shared.js.perform {

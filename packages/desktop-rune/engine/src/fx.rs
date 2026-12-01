@@ -21,6 +21,9 @@ use serde_json::Value as J;
 use crate::props::{C, Props};
 use crate::windows::Win;
 
+/// A drawn glass slot's look: its layer (time zeroed unless it animates), slot and read reach.
+type Look = (FxLayer, FxSlot, Option<[f32; 4]>);
+
 const LAYER: f32 = 1.0;
 const LIGHT: f32 = 2.0;
 const OCCLUDER: f32 = 3.0;
@@ -704,7 +707,7 @@ pub struct Comp {
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
-    looks: HashMap<(u32, u32), u64>,
+    looks: HashMap<(u32, u32), Look>,
 }
 
 impl Comp {
@@ -1893,7 +1896,7 @@ impl Compositor<Win> for Comp {
         // whole whenever its compositor draws.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            let mut looks: HashMap<(u32, u32), u64> = HashMap::with_capacity(shown.len());
+            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
             let mut changed: Vec<u32> = Vec::new();
             for o in &shown {
                 let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
@@ -1902,10 +1905,7 @@ impl Compositor<Win> for Comp {
                 if !layer.is_animating() {
                     layer.time = 0.0;
                 }
-                let look = format!("{layer:?}{:?}{:?}", slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                std::hash::Hash::hash(&look, &mut h);
-                let look = std::hash::Hasher::finish(&h);
+                let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
                 if self.looks.get(&key) != Some(&look) {
                     changed.push(o.instance);
                 }

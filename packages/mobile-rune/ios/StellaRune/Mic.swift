@@ -98,6 +98,14 @@ final class Mic {
     queue.async { try? self.prepare() }
   }
 
+  #if STELLA_DEV
+  /// The prepared session and engine let go while nothing records (the driver's `mic?warm=0`).
+  func letGo() {
+    guard !running else { return }
+    queue.async { self.release() }
+  }
+  #endif
+
   /// Live voice takes the microphone (`true`): dictation stops and hands the session back, and
   /// warms up again once the call is over (`false`).
   func holdForVoice(_ held: Bool) {

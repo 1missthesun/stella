@@ -195,6 +195,8 @@ type PlacementBridgeOptions = {
     requestedAt: number;
     requesterLabel?: string;
   }) => void;
+  /** Called each time the owner's store has this device's row. */
+  onRegistered?: () => void;
   serveDeviceRequest?: ServeDeviceRequest;
   log?: (level: "warn" | "error", message: string, error?: unknown) => void;
   now?: () => number;
@@ -414,6 +416,10 @@ export class ExecutionPlacementBridge {
 
   get isRunning() {
     return this.started && !this.stopped;
+  }
+
+  get isRegistered() {
+    return this.isRunning && this.sessionReady;
   }
 
   get ownerGateOrigin(): string | null {
@@ -1265,6 +1271,11 @@ export class ExecutionPlacementBridge {
     );
   }
 
+  private markRegistered() {
+    this.sessionReady = true;
+    this.options.onRegistered?.();
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     if (this.stopTask) {
@@ -1291,7 +1302,7 @@ export class ExecutionPlacementBridge {
     if (this.stopped || epoch !== this.lifecycleEpoch) {
       throw new Error("Execution placement stopped while registering.");
     }
-    this.sessionReady = true;
+    this.markRegistered();
     this.openSocket();
     this.leases.startHeartbeat(() => {
       void this.heartbeat();
@@ -1436,7 +1447,7 @@ export class ExecutionPlacementBridge {
       if (!this.sessionReady) {
         this.settleCancellationsInBackground();
         await this.registerDevice();
-        this.sessionReady = true;
+        this.markRegistered();
         this.openSocket();
         await this.reconcileInbox();
       }
@@ -1459,7 +1470,7 @@ export class ExecutionPlacementBridge {
     this.presenceSessionId = nextSession.presenceSessionId;
     this.settleCancellationsInBackground();
     await this.registerDevice();
-    this.sessionReady = true;
+    this.markRegistered();
     this.openSocket();
     await this.reconcileInbox();
   }

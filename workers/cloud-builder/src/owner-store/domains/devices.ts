@@ -399,6 +399,15 @@ const requestRemoteExecution = (
   return { deviceId: row.device_id, remoteExecution: "asking" };
 };
 
+/**
+ * Moves what a regenerated identity's predecessor had (paired phones, remote
+ * work consent, being where Stella works) to its successor, and records the
+ * succession only with that done: the successor must be registered first, so
+ * a claim that arrives before it is answered as retryable rather than taken
+ * with nothing moved. Every step is idempotent, so a repeated claim also
+ * completes a succession an older store recorded before its successor
+ * registered.
+ */
 const adoptSuccession = (
   ctx: OwnerContext,
   args: DeviceCalls["devices.adoptSuccession"]["args"],
@@ -411,15 +420,18 @@ const adoptSuccession = (
     "SELECT device_id FROM device_successors WHERE previous_device_id = ?",
     args.previousDeviceId,
   );
-  if (existing) {
-    if (existing.device_id === args.deviceId) {
-      return {
-        ok: true,
-        migratedPairings: 0,
-        migratedRemoteExecution: false,
-      };
-    }
+  if (existing && existing.device_id !== args.deviceId) {
     throw new RpcError("CONFLICT", "This device id has already been succeeded.");
+  }
+  const successor = ctx.db.one<DeviceRow>(
+    "SELECT * FROM devices WHERE device_id = ? AND public_key IS NOT NULL",
+    args.deviceId,
+  );
+  if (!successor) {
+    throw new RpcError("UNAVAILABLE", "This device hasn't registered yet; claim its predecessor once it has.", {
+      retryable: true,
+      reason: "successor_unregistered",
+    });
   }
   const phones = ctx.db.all<{ mobile_device_id: string }>(
     "SELECT mobile_device_id FROM paired_phones WHERE desktop_device_id = ?",
@@ -452,31 +464,25 @@ const adoptSuccession = (
     "SELECT * FROM devices WHERE device_id = ?",
     args.previousDeviceId,
   );
-  const successor = ctx.db.one<DeviceRow>(
-    "SELECT * FROM devices WHERE device_id = ?",
-    args.deviceId,
-  );
   const inherited = retired ? remoteExecutionOf(retired) : "unconfigured";
-  const migratedRemoteExecution = Boolean(
-    successor &&
-      inherited !== "unconfigured" &&
-      remoteExecutionOf(successor) === "unconfigured",
-  );
+  const migratedRemoteExecution = inherited !== "unconfigured" && remoteExecutionOf(successor) === "unconfigured";
   if (migratedRemoteExecution && inherited === "declined") {
     writeRemoteExecution(ctx, args.deviceId, "declined", null);
   } else if (migratedRemoteExecution) {
     writeRemoteExecution(ctx, args.deviceId, "asking", ctx.now);
     ctx.host.askDeviceConsent({ deviceId: args.deviceId, requestedAt: ctx.now });
   }
-  if (retired?.brain_home === 1 && successor) {
+  if (retired?.brain_home === 1) {
     ctx.db.run("UPDATE devices SET brain_home = CASE WHEN device_id = ? THEN 1 ELSE 0 END", args.deviceId);
   }
-  ctx.db.run(
-    "INSERT INTO device_successors (previous_device_id, device_id, rotated_at) VALUES (?, ?, ?)",
-    args.previousDeviceId,
-    args.deviceId,
-    ctx.now,
-  );
+  if (!existing) {
+    ctx.db.run(
+      "INSERT INTO device_successors (previous_device_id, device_id, rotated_at) VALUES (?, ?, ?)",
+      args.previousDeviceId,
+      args.deviceId,
+      ctx.now,
+    );
+  }
   return {
     ok: true,
     migratedPairings,

@@ -42,7 +42,9 @@ const publishFailureReason = (error: unknown): string | null => {
   return (code === "BAD_REQUEST" || code === "NOT_FOUND") && error instanceof Error ? error.message : null;
 };
 
+/** The account Drive document to share by path; a paired computer's page is shared by its HTML instead. */
 const drivePathOf = (item: CanvasHtmlItem, source: DisplayFileSource | null): string | null => {
+  if (source?.driveOwner) return null;
   const path = item.cloudDrivePath ?? source?.drivePath ?? (item.driveBacked ? item.filePath.replace(/^\/+/u, "") : null);
   return path && /\.html?$/iu.test(path) ? path : null;
 };

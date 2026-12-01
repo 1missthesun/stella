@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { embedRelativeHtmlAssets } from "@stella/contracts/html-relative-assets";
 import { readDeviceFileCopy } from "@/features/cloud/device-file-copy";
 import { backendClient } from "@/platform/backend/backend-client";
+import type { DisplayFileSource } from "@/shared/hooks/display-file-source";
 import {
   fetchWithInactivity,
   REQUEST_BUDGET_MS,
@@ -93,7 +94,27 @@ const embedFromDrive = (
     signal,
   );
 
-export type EmbeddedCanvasAssetSource = "device" | "drive";
+const embedFromReader = (
+  read: DisplayFileSource["read"],
+  html: string,
+  documentPath: string,
+  signal: AbortSignal,
+) =>
+  embedRelativeHtmlAssets(
+    html,
+    documentPath,
+    async ({ path, kind }) => {
+      const copy = await read(path, MAX_ASSET_BYTES).catch(() => null);
+      if (!copy || copy.truncated || signal.aborted) return null;
+      if (kind === "text") return decoder.decode(copy.bytes);
+      const type = assetTypeFor(path, copy.mimeType, kind);
+      return type ? await dataUrlOf(copy.bytes, type) : null;
+    },
+    signal,
+  );
+
+/** Where a page's relative files come from: this device's files, the account's Drive, or the page's own source. */
+export type EmbeddedCanvasAssetSource = "device" | "drive" | Pick<DisplayFileSource, "read">;
 
 export const useEmbeddedCanvasAssets = (
   html: string,
@@ -111,7 +132,12 @@ export const useEmbeddedCanvasAssets = (
     const settle = (result: string) => {
       if (!controller.signal.aborted) setEmbedded({ source: html, html: result });
     };
-    const embed = source === "drive" ? embedFromDrive : embedFromDeviceCopies;
+    const embed =
+      source === "drive"
+        ? embedFromDrive
+        : source === "device"
+          ? embedFromDeviceCopies
+          : (page: string, document: string, signal: AbortSignal) => embedFromReader(source!.read, page, document, signal);
     void embed(html, documentPath, controller.signal).then(
       settle,
       () => settle(html),

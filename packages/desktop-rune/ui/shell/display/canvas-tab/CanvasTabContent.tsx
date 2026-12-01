@@ -1,7 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
-import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
+import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
 import { driveFileVersions, useDriveFileRevision, useDriveFileVersion } from "@/features/cloud/drive-file-versions";
 import { useCloudDriveHtml } from "@/features/cloud/use-cloud-drive-html";
 import { subscribeBackendAccount } from "@/platform/backend/backend-client";
@@ -40,8 +40,34 @@ const localCanvasCache = new Map<string, LocalCanvasCacheEntry>();
 // @reloadable see above
 const driveCanvasCache = new Map<string, DriveCanvasCacheEntry>();
 
+/**
+ * Drive pages this window has shown whose deletion the Drive has since confirmed: their pages are
+ * dropped here, and the next open asks the Drive afresh rather than taking any page kept for them,
+ * until the path holds a file again.
+ */
+// @reloadable see above
+const deletedDrivePages = new Set<string>();
+// @reloadable see above
+const shownDrivePages = new Set<string>();
+
+const forgetDeletedDrivePages = () => {
+  for (const path of shownDrivePages) {
+    const version = driveFileVersions.version(path);
+    if (version === null) {
+      driveCanvasCache.delete(path);
+      deletedDrivePages.add(path);
+    } else if (typeof version === "string") {
+      deletedDrivePages.delete(path);
+    }
+  }
+};
+
+driveFileVersions.subscribe(forgetDeletedDrivePages);
+
 subscribeBackendAccount(() => {
   driveCanvasCache.clear();
+  deletedDrivePages.clear();
+  shownDrivePages.clear();
 });
 
 const trimMap = <K, V>(map: Map<K, V>, max: number) => {
@@ -49,6 +75,14 @@ const trimMap = <K, V>(map: Map<K, V>, max: number) => {
     const oldest = map.keys().next().value;
     if (oldest === undefined) break;
     map.delete(oldest);
+  }
+};
+
+const trimSet = <T,>(set: Set<T>, max: number) => {
+  while (set.size > max) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
   }
 };
 
@@ -109,7 +143,11 @@ const loadDriveCanvasUrl = (drivePath: string, options?: { version?: string | nu
   if (!canvasDriveUrl) return null;
   const normalized = drivePath.replace(/^\/+/u, "");
   const version = options?.version ?? null;
-  const forceRefresh = options?.forceRefresh === true;
+  shownDrivePages.delete(normalized);
+  shownDrivePages.add(normalized);
+  trimSet(shownDrivePages, DRIVE_CANVAS_CACHE_MAX * 4);
+  if (version) deletedDrivePages.delete(normalized);
+  const forceRefresh = options?.forceRefresh === true || (!version && deletedDrivePages.has(normalized));
   if (!forceRefresh) {
     const existing = driveCanvasCache.get(normalized);
     if (existing && (!version || existing.resolved?.version === version || existing.requestedVersion === version)) {
@@ -146,6 +184,7 @@ export const prefetchDriveCanvasUrl = (drivePath: string): void => {
   if (!normalized || !/\.html?$/iu.test(normalized)) return;
   driveFileVersions.track(normalized);
   const known = driveFileVersions.version(normalized);
+  if (known === null) return;
   void loadDriveCanvasUrl(normalized, { ...(typeof known === "string" ? { version: known } : {}) });
 };
 
@@ -242,6 +281,12 @@ const DriveCanvasHeroFrameContent = ({ item, drivePath }: { item: CanvasHtmlItem
     driveFileVersions.track(normalized);
   }, [normalized]);
   useEffect(() => {
+    if (liveVersion === null) {
+      shownDrivePages.add(normalized);
+      forgetDeletedDrivePages();
+      setResolved(null);
+      return;
+    }
     let cancelled = false;
     const existing = driveCanvasCache.get(normalized);
     const versionString = typeof liveVersion === "string" ? liveVersion : null;
@@ -261,13 +306,16 @@ const DriveCanvasHeroFrameContent = ({ item, drivePath }: { item: CanvasHtmlItem
       cancelled = true;
     };
   }, [normalized, liveVersion]);
+  if (liveVersion === null) {
+    return <CanvasHeroFrameDocument item={item} location={canvasDocumentLocation(normalized, true)} frame={null} error={deviceFileMissingMessage("deleted", normalized)} loading={false} />;
+  }
   const settled = resolved?.drivePath === normalized ? resolved.value : (driveCanvasCache.get(normalized)?.resolved ?? null);
   return <CanvasHeroFrameDocument item={item} reloadSeq={reloadSeq} location={canvasDocumentLocation(normalized, true)} frame={settled?.src ? { src: settled.src } : null} error={settled?.error ?? null} loading={!settled} actions={settled?.actions} />;
 };
 
-const HtmlCanvasHeroFrameContent = ({ item, html, error, loading, limited = false, drivePath, actions }: { item: CanvasHtmlItem; html: string; error: string | null; loading: boolean; limited?: boolean; drivePath?: string; actions?: CanvasAction[] }) => {
+const HtmlCanvasHeroFrameContent = ({ item, html, error, loading, limited = false, drivePath, actions, peer = false }: { item: CanvasHtmlItem; html: string; error: string | null; loading: boolean; limited?: boolean; drivePath?: string; actions?: CanvasAction[]; peer?: boolean }) => {
   const hasCanvasOrigin = canvasUrlApi() !== null;
-  const location = drivePath ? canvasDocumentLocation(drivePath, true) : canvasDocumentLocation(item.filePath, Boolean(item.driveBacked));
+  const location = peer ? null : drivePath ? canvasDocumentLocation(drivePath, true) : canvasDocumentLocation(item.filePath, Boolean(item.driveBacked));
   const bridged = useMemo(() => (html && !hasCanvasOrigin ? injectCanvasBridge(injectCanvasActionBridge(html)) : html), [html, hasCanvasOrigin]);
   const [registered, setRegistered] = useState<{ html: string; src: string | null; error: string | null } | null>(null);
   useEffect(() => {
@@ -301,6 +349,19 @@ const BytesCanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
   return <HtmlCanvasHeroFrameContent item={item} html={embedded.html} error={error} loading={loading || embedded.loading} limited={truncated} actions={actions} {...(fileSource?.drivePath ? { drivePath: fileSource.drivePath } : {})} />;
 };
 
+/**
+ * A page in a paired computer's own Drive: its HTML and the files beside it all come through that
+ * computer's file source, never by path from this device's account Drive, which may hold another
+ * file at the same path.
+ */
+const PeerDriveCanvasHeroFrameContent = ({ item, source, drivePath }: { item: CanvasHtmlItem; source: DisplayFileSource; drivePath: string }) => {
+  const { bytes, error, loading, truncated } = useDisplayFileBytes(item.filePath, "Canvas preview requires the Stella desktop app.", undefined, undefined, DRIVE_CANVAS_HTML_MAX_BYTES);
+  const html = useMemo(() => (bytes ? decoder.decode(bytes) : ""), [bytes]);
+  const actions = useMemo(() => readCanvasActionManifest(html), [html]);
+  const embedded = useEmbeddedCanvasAssets(html, `/${drivePath.replace(/^\/+/u, "")}`, source);
+  return <HtmlCanvasHeroFrameContent item={item} html={embedded.html} error={error} loading={loading || embedded.loading} limited={truncated} actions={actions} peer />;
+};
+
 const CloudCanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
   const revision = useDriveFileRevision(item.filePath.replace(/^\/+/u, ""));
   const { html, error, loading } = useCloudDriveHtml(item.filePath, revision);
@@ -312,6 +373,9 @@ const CloudCanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
 
 const CanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
   const fileSource = useContext(DisplayFileSourceContext);
+  if (fileSource?.driveOwner && fileSource.drivePath) {
+    return <PeerDriveCanvasHeroFrameContent item={item} source={fileSource} drivePath={fileSource.drivePath} />;
+  }
   const drivePath = item.cloudDrivePath ?? (item.driveBacked ? item.filePath.replace(/^\/+/u, "") : fileSource?.drivePath);
   if (drivePath && /\.html?$/iu.test(drivePath) && canvasDriveUrlApi()) return <DriveCanvasHeroFrameContent item={item} drivePath={drivePath} />;
   if (item.driveBacked) return <CloudCanvasHeroFrameContent item={item} />;

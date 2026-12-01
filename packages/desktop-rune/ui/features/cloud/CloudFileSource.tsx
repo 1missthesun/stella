@@ -204,8 +204,9 @@ export function CloudFileSource({ path, owner, children }: { path: string; owner
   }, [owner, path]);
   const tag = revision || current.tag;
   const source = useMemo(() => tag === null ? null : ({
-    key: `drive:${path}:${tag}`,
+    key: owner ? `drive:${owner}:${path}:${tag}` : `drive:${path}:${tag}`,
     drivePath: path,
+    ...(owner ? { driveOwner: owner } : {}),
     async mediaUrl() {
       return (await driveFileLink(path, owner)).url;
     },

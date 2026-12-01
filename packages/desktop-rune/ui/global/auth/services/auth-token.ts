@@ -5,6 +5,11 @@ import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 import { getJwtExpMs, parseJwtPayload } from "@/shared/lib/jwt";
 import { authClient } from "@/global/auth/lib/auth-client";
 import {
+  getAuthSessionSnapshot,
+  prefetchAuthSessionBeforeRender,
+  subscribeAuthSession,
+} from "@/global/auth/services/auth-session";
+import {
   REQUEST_BUDGET_MS,
   withDeadline,
 } from "@stella/contracts/request-deadline";
@@ -15,6 +20,33 @@ let inflightTokenPromise: Promise<string | null> | null = null;
 let tokenRequestVersion = 0;
 
 const REFRESH_MARGIN_MS = 60_000;
+
+/**
+ * In a browser the token comes from the account's session cookie, so there is none to ask for
+ * while the session says no one is signed in (each ask would be a 401). Waits for the first answer
+ * about the session, then says whether anyone is signed in.
+ */
+const browserSessionSignedIn = async (): Promise<boolean> => {
+  const settled = () => {
+    const current = getAuthSessionSnapshot();
+    return current.status !== "unknown" || Boolean(current.data);
+  };
+  if (!settled()) {
+    prefetchAuthSessionBeforeRender();
+    await new Promise<void>((resolve) => {
+      const stop = subscribeAuthSession(() => {
+        if (!settled()) return;
+        stop();
+        resolve();
+      });
+      if (settled()) {
+        stop();
+        resolve();
+      }
+    });
+  }
+  return getAuthSessionSnapshot().status !== "signed_out";
+};
 
 type GetAuthTokenOptions = {
   forceRefresh?: boolean;
@@ -64,6 +96,8 @@ export async function getAuthToken(
             token = await systemApi.getAuthToken(
               forceRefresh ? { forceRefresh: true } : undefined,
             );
+          } else if (!(await browserSessionSignedIn())) {
+            token = null;
           } else {
             const result = await authClient.token();
             token = result.data?.token ?? null;

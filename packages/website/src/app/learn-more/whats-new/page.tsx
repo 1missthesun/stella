@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import {
   noteProduct,
+  releaseAnchor,
   noteText,
   releaseDateLabel,
   releaseHeadline,
@@ -57,7 +58,7 @@ export default function WhatsNew() {
             const highlights = entry.highlights ?? [];
             const more = entry.more ?? [];
             return (
-              <li key={releaseKey(entry)} className={w.entry}>
+              <li key={releaseKey(entry)} id={releaseAnchor(entry)} className={w.entry}>
                 <div className={w.meta}>
                   <span className={w.release}>{releaseHeadline(entry)}</span>
                   <span className={w.date}>

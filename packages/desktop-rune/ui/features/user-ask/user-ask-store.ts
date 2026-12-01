@@ -104,12 +104,15 @@ const webAsksRequest = async (
   if (!backendUrl) return null;
   try {
     const method = init?.method ?? "GET";
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+    // Signed out on the web: there are no asks to load, and the backend would only answer 401.
+    if (!headers.Authorization) return null;
     return await fetchWithDeadline(
       fetch,
       `${backendUrl.replace(/\/$/u, "")}/api/user-asks${path}`,
       {
         method,
-        headers: await getAuthHeaders({ "Content-Type": "application/json" }),
+        headers,
         ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       },
       {

@@ -24,6 +24,7 @@
   gap: clamp(24px, 5vw, 100px);
   padding: clamp(36px, 6svh, 64px) 0;
   border-bottom: 1px solid rgba(10, 10, 13, 0.12);
+  scroll-margin-top: 72px;
 }
 
 .meta {

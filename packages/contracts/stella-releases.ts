@@ -16,6 +16,23 @@ export type StellaRelease = {
 export const releaseKey = (release: StellaRelease): string =>
   `${release.from ? `${release.from}..` : ""}${release.date}:${release.title ?? release.era ?? ""}`;
 
+/**
+ * A stable fragment id for a release (`2026-12-01-models-on-your-own-computer`): its date and title,
+ * so a link to one release keeps pointing at it as newer releases are added above it.
+ */
+export const releaseAnchor = (release: StellaRelease): string => {
+  const words = (release.title ?? release.era ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  const date = release.from ? `${release.from}-to-${release.date}` : release.date;
+  return words ? `${date}-${words}` : date;
+};
+
 export const releaseHeadline = (release: StellaRelease): string =>
   release.title ?? release.era ?? release.date;
 

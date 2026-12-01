@@ -3,6 +3,7 @@ import { ANSWER_PAGES } from "@/lib/answers";
 import { FIX_PAGES } from "@/lib/fix-pages";
 import { MOVED_FIX_PAGES } from "@/lib/problems/moved-fix";
 import { nichePath, problemPath, publishedNiches, publishedProblemPages } from "@/lib/problems";
+import { PRODUCT_DOCS } from "@/lib/product-docs";
 import { getSiteUrl } from "@/lib/site-url";
 
 type Route = {
@@ -75,6 +76,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
   ];
 
   const docsEntries: MetadataRoute.Sitemap = [
+    { url: new URL("/docs", base).href, lastModified: now, changeFrequency: "weekly", priority: 0.6 },
+    ...PRODUCT_DOCS.map((doc) => ({
+      url: new URL(`/docs/${doc.slug}`, base).href,
+      lastModified: now,
+      changeFrequency: "weekly" as const,
+      priority: 0.5,
+    })),
     {
       url: new URL("/docs/media", base).href,
       lastModified: now,

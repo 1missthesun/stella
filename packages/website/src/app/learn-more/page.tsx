@@ -26,6 +26,7 @@ import pg from "@/components/landing/page.module.css";
 import {
   noteText,
   releaseDateLabel,
+  releaseAnchor,
   releaseKey,
   stellaReleases,
 } from "@stella/contracts/stella-releases";
@@ -330,7 +331,7 @@ export default function LearnMore() {
         </div>
         <div className={lm.news}>
           {recent.map((entry) => (
-            <Link key={releaseKey(entry)} href="/learn-more/whats-new" className={lm.newsCard}>
+            <Link key={releaseKey(entry)} href={`/learn-more/whats-new#${releaseAnchor(entry)}`} className={lm.newsCard}>
               <span className={lm.newsMeta}>
                 <b>{entry.title}</b>
                 <span>{releaseDateLabel(entry)}</span>

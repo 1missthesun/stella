@@ -677,6 +677,19 @@ html[data-embedded="true"] .site-header {
   display: inline-flex;
 }
 
+/* An open menu hangs over the content after it. Its wrapper is often its own stacking context
+   (an entrance animation), so lift that wrapper over its later siblings while the menu is open. */
+:where(*:has(> .download-menu[open])) {
+  position: relative;
+  z-index: 40;
+}
+
+/* The /how guides the finder hides (components/problems/how-finder.tsx). */
+[data-how-group][hidden],
+[data-find][hidden] {
+  display: none !important;
+}
+
 .download-menu > summary {
   cursor: pointer;
   list-style: none;
@@ -697,7 +710,7 @@ html[data-embedded="true"] .site-header {
   padding: 0.45rem;
   border: 1px solid var(--page-border-strong);
   border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--page-background) 94%, transparent);
+  background: var(--page-background);
   box-shadow: 0 18px 48px -24px rgba(15, 36, 72, 0.45);
   backdrop-filter: blur(18px);
 }

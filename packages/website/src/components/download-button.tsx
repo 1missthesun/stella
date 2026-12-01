@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import { isInstallGuideId } from "@stella/contracts/install-source";
 import { installCommand } from "@/lib/downloads";
@@ -288,6 +288,55 @@ export function LinuxInstallOptions({
   );
 }
 
+/**
+ * The Linux "Install Stella" menu: a `<details>` that also closes on Escape (focus returns to the
+ * button) and on a press anywhere outside it, as a menu should.
+ */
+function LinuxMenu({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const details = ref.current;
+    if (!details) return;
+    const close = (focusSummary: boolean) => {
+      details.open = false;
+      if (focusSummary) details.querySelector("summary")?.focus();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !details.contains(event.target)) close(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close(true);
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !details.contains(event.target)) close(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocusIn);
+    };
+  }, [open]);
+
+  return (
+    <details ref={ref} className="download-menu" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="button button--primary button--download" aria-label={ariaLabels.linux} title={ariaLabels.linux}>
+        Install Stella
+        <LinuxIcon size={18} />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
 /** `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]). */
 export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}) {
   const platform = usePlatform();
@@ -323,23 +372,14 @@ export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}
 
   if (platform === "linux") {
     return (
-      <details className="download-menu">
-        <summary
-          className="button button--primary button--download"
-          aria-label={ariaLabels.linux}
-          title={ariaLabels.linux}
-        >
-          Install Stella
-          <LinuxIcon size={18} />
-        </summary>
-
+      <LinuxMenu>
         <div className="download-menu__options">
           <LinuxInstallOptions
             onSelectAsset={(url) => reportGoogleAdsDownload(url)}
             {...(guide ? { guide } : {})}
           />
         </div>
-      </details>
+      </LinuxMenu>
     );
   }
 

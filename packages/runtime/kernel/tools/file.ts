@@ -2,6 +2,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
+  TOOL_RESULT_MEMORY_READ,
   type ToolContext,
   type ToolResult,
 } from "./types.js";
@@ -26,6 +27,7 @@ import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
 import {
   assertMemoryRewriteFresh,
   assertMemoryWithinLimit,
+  assertMemoryWriter,
   recordMemoryAbsent,
   recordMemoryRead,
   recordMemoryWrite,
@@ -104,6 +106,7 @@ const writeToolFile = async (
   context: ToolContext | undefined,
   expected: string | null,
 ): Promise<void> => {
+  assertMemoryWriter(context, filePath);
   assertMemoryWithinLimit(context, filePath, expected, content);
   const scopedRoot = context?.toolWorkspaceRoot?.trim();
   if (scopedRoot) {
@@ -411,13 +414,15 @@ export const handleRead = async (
       startLine === 1 &&
       safeLimit >= totalLines &&
       !content.split("\n").some((line) => line.length > 2000);
-    recordMemoryRead(
+    const grantWholeRead = recordMemoryRead(
       context,
       textFilePath,
       content,
       servedEveryLine &&
         rawLines.length === displayLines.length &&
-        rawLines.every((line, index) => line === displayLines[index]),
+        rawLines.every((line, index) => line === displayLines[index])
+        ? formatted.body
+        : null,
     );
     if (isSkillInstructionPath(textFilePath) && servedEveryLine) {
       recordFullSkillRead({
@@ -428,6 +433,7 @@ export const handleRead = async (
     }
     return {
       result: `File: ${textFilePath}\n${formatted.header}\n\n${formatted.body}`,
+      ...(grantWholeRead ? { [TOOL_RESULT_MEMORY_READ]: grantWholeRead } : {}),
     };
   } catch (error) {
     if (filePath && (error as NodeJS.ErrnoException).code === "ENOENT") {

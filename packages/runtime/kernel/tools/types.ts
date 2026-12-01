@@ -65,12 +65,19 @@ export type ToolContext = {
   };
 };
 
+/**
+ * On a Read result that showed a whole memory file: called with the text the model was finally given, it grants
+ * whole-file rewrite authority only when that text still holds every line (no clipping or redaction on the way).
+ */
+export const TOOL_RESULT_MEMORY_READ = Symbol("stella.tool-result.memory-read");
+
 export type ToolResult = {
   result?: unknown;
   details?: unknown;
   error?: string;
   modelOutputTokens?: number;
   [TOOL_RESULT_AUTHORIZED_IMAGES]?: readonly AuthorizedToolImage[];
+  [TOOL_RESULT_MEMORY_READ]?: (deliveredText: string) => void;
 };
 
 export type ToolUpdateCallback = (update: ToolResult) => void;

@@ -12,6 +12,8 @@ import {
 
 export const MEMORY_FILE_MAX_CHARS = 32_000;
 export const MEMORY_SYNC_MAX_BYTES = 512 * 1024;
+/** Every agent memory sync starts to merge a conflict has a thread id starting with this. */
+export const MEMORY_MERGE_AGENT_PREFIX = "memory-merge-";
 export const MEMORY_LIST_MAX_FILES = 500;
 
 const MAX_PATH_CHARS = 240;

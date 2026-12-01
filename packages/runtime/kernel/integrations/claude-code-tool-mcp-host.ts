@@ -19,7 +19,7 @@ import type {
   ToolResult,
   ToolUpdateCallback,
 } from "../tools/types.js";
-import { TOOL_RESULT_AUTHORIZED_IMAGES } from "../tools/types.js";
+import { TOOL_RESULT_AUTHORIZED_IMAGES, TOOL_RESULT_MEMORY_READ } from "../tools/types.js";
 import {
   extractAttachImageBlocks,
   neutralizeLegacyAttachImageMarkers,
@@ -281,6 +281,7 @@ const toolResultToMcp = async (
   const text = trimToolResult(
     result.error ? toolErrorText(result.error) : resolvedResult,
   );
+  if (!result.error) result[TOOL_RESULT_MEMORY_READ]?.(text);
   const content: CallToolResult["content"] = [];
   if (text || legacyImages.length + authorizedImages.length === 0) {
     content.push({ type: "text", text });

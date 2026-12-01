@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import { memoryFileLimitError } from "@stella/node-shared/memory/memory-client.js";
+import {
+  MEMORY_MERGE_AGENT_PREFIX,
+  memoryFileLimitError,
+} from "@stella/node-shared/memory/memory-client.js";
 
 import { memoryPathForFile } from "../memory/memory-sync-note.js";
 import { FileChangedError } from "./file-write-lock.js";
@@ -51,15 +54,26 @@ const remember = (key: string, entry: Seen): void => {
   }
 };
 
-/** A Read of a memory file: `whole` only when every character of `content` was shown to the agent unaltered. */
+/**
+ * A Read of a memory file. It records the version as seen in part; `shownBody` (the rows the Read rendered for every
+ * line, unaltered) makes it whole only once the text the model was given is known to hold all of it.
+ */
 export const recordMemoryRead = (
   context: ToolContext | undefined,
   filePath: string,
   content: string,
-  whole: boolean,
-): void => {
+  shownBody: string | null,
+): ((deliveredText: string) => void) | undefined => {
   const entry = keyFor(context, filePath);
-  if (entry) remember(entry.key, { version: sha256(content), whole });
+  if (!entry) return undefined;
+  const version = sha256(content);
+  remember(entry.key, { version, whole: false });
+  if (shownBody === null) return undefined;
+  return (deliveredText) => {
+    const current = seen.get(entry.key);
+    if (current?.version !== version || !deliveredText.includes(shownBody)) return;
+    remember(entry.key, { version, whole: true });
+  };
 };
 
 /** A Read that found the memory file missing: the agent may create it from here on. */
@@ -82,6 +96,15 @@ export class MemoryNotReadError extends Error {
       `${filePath} is a memory file other agents also change. Read it first, then write the whole file from what you read; nothing was written.`,
     );
     this.name = "MemoryNotReadError";
+  }
+}
+
+export class MemoryAbsenceNotSeenError extends Error {
+  constructor(filePath: string) {
+    super(
+      `${filePath} is a memory file path you haven't read. Read it first: if it shows the file doesn't exist, create it then; nothing was written.`,
+    );
+    this.name = "MemoryAbsenceNotSeenError";
   }
 }
 
@@ -117,12 +140,27 @@ export const assertMemoryRewriteFresh = (
   if (!entry) return;
   const read = seen.get(entry.key);
   if (current === null) {
-    if (read !== undefined && read.version !== null) throw new MemoryDeletedError(filePath);
+    // Creating a memory file needs this agent to have seen it missing: a version it read means the file was deleted
+    // since, and no record at all (never read, or read before a restart) proves nothing about why it is missing.
+    if (read === undefined) throw new MemoryAbsenceNotSeenError(filePath);
+    if (read.version !== null) throw new MemoryDeletedError(filePath);
     return;
   }
   if (read === undefined) throw new MemoryNotReadError(filePath);
   if (read.version !== sha256(current)) throw new FileChangedError(filePath);
   if (!read.whole) throw new MemoryPartlyReadError(filePath);
+};
+
+/**
+ * A memory merge agent writes its merged file beside the saved copies, and the app puts it in place under its own
+ * account and erase fence; it never changes a memory file itself, so one that outlives its job changes nothing.
+ */
+export const assertMemoryWriter = (context: ToolContext | undefined, filePath: string): void => {
+  if (!context?.agentId?.startsWith(MEMORY_MERGE_AGENT_PREFIX)) return;
+  if (!memoryPathForFile(filePath, context.stellaDataDir)) return;
+  throw new Error(
+    `${filePath} is a memory file, and a memory merge never changes one itself: write the merged file to the path your brief names; nothing was written.`,
+  );
 };
 
 /** Refuses a tool write that grows a capped memory file past the memory API's limit. */

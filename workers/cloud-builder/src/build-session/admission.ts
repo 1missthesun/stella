@@ -25,7 +25,7 @@ import {
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { agentSandboxId } from "../workspace.js";
-import { claimAgentSpare, orchestratorContainer } from "./session-sandbox.js";
+import { claimAgentSpare, orchestratorContainer, settleAgentSpareClaim } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -440,18 +440,18 @@ export const acceptAgentTurn = async (
     ? await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)
     : undefined;
   // An orchestrator whose container is asleep pins the owner's spare first; a
-  // new agent thread's first turn claims it below.
+  // new agent thread's first turn claims it below. An agent thread is pinned to
+  // its container on its first turn, so an unpinned one has never run here.
   const orchestratorContainerId =
     turn.threadId && turn.agentRole === "orchestrator"
       ? await orchestratorContainer(host, { ...turn, threadId: turn.threadId })
       : undefined;
-  const spareContainerId =
-    turn.threadId &&
+  const claimsSpare =
+    Boolean(turn.threadId) &&
     turn.agentRole !== "orchestrator" &&
     !pinnedContainerId &&
-    !(await host.ctx.storage.get("turn"))
-      ? await claimAgentSpare(host, turn)
-      : null;
+    !(await host.ctx.storage.get("turn"));
+  const spareContainerId = claimsSpare ? await claimAgentSpare(host, turn) : null;
   const agentContainerId = turn.threadId
     ? (orchestratorContainerId ??
       pinnedContainerId ??
@@ -560,8 +560,8 @@ export const acceptAgentTurn = async (
       }
       await host.ctx.storage.put({
         ...(sandboxId ? { sandboxId } : {}),
-        ...(!pinned && spareContainerId && sandboxId === spareContainerId
-          ? { [AGENT_THREAD_SANDBOX_KEY]: spareContainerId }
+        ...(!pinned && turn.threadId && turn.agentRole !== "orchestrator" && sandboxId
+          ? { [AGENT_THREAD_SANDBOX_KEY]: sandboxId }
           : {}),
         turn: durableTurnRecord(turn),
         turnId: turn.turnId,
@@ -582,6 +582,17 @@ export const acceptAgentTurn = async (
       };
     },
   );
+  if (claimsSpare) {
+    settleAgentSpareClaim(
+      host,
+      turn.ownerId,
+      spareContainerId,
+      Boolean(spareContainerId) &&
+        "kind" in admission &&
+        admission.kind === "start" &&
+        admission.sandboxId === spareContainerId,
+    );
+  }
   if ("response" in admission) {
     await host.unregisterTurn(turn);
     if (!admission.response.ok) await host.releaseOwnerGate(turn);

@@ -45,6 +45,7 @@ import {
 } from "./shared/keys.js";
 import type { AgentExecutionMarker, TurnRequest } from "./shared/types.js";
 import { ownerGateStub } from "../rpc-release.js";
+import { conversationWorldName } from "../slack/scope.js";
 
 export type SessionSandboxHost = Pick<
   BuildSessionInternals,
@@ -194,13 +195,44 @@ export type AgentSpareSource = "claim" | "orchestrator_prewarm" | "orchestrator_
 const PI_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["pi_composer", "pi_turn", "pi_claim"];
 
 /**
+ * A spare boots into the owner's personal world, so only a turn of that same world may take it. A Slack crew's
+ * conversation works in its crew's world and must never be handed a container holding the owner's personal files.
+ */
+const turnWorkIsSpareWorld = async (
+  env: Env,
+  turn: { ownerId: string; conversationId?: string; originConversationId?: string },
+): Promise<boolean> => {
+  try {
+    return (
+      (await conversationWorldName(env, turn.ownerId, turn.conversationId ?? turn.originConversationId, worldName)) ===
+      (await worldName(turn.ownerId))
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Sources that come from a real turn (a task or orchestrator turn starting). The rest come from a composer while the
+ * user types, which alone may keep a spare awake only for a while after the owner's last real turn.
+ */
+const TURN_AGENT_SPARE_SOURCES: readonly AgentSpareSource[] = ["claim", "orchestrator_claim", "pi_turn", "pi_claim"];
+
+/**
  * Names the owner's spare: null while spares are off, or for an owner whose plan has no cloud containers or who has
  * not run a cloud agent lately (the owner gate decides).
  */
-const reserveAgentSpare = async (env: Env, ownerId: string): Promise<string | null> => {
+const reserveAgentSpare = async (
+  env: Env,
+  ownerId: string,
+  source: AgentSpareSource,
+): Promise<string | null> => {
   if (env.AGENT_SPARES !== "1") return null;
   const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
-    .reserveAgentSpare({ candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`) })
+    .reserveAgentSpare({
+      candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`),
+      turn: TURN_AGENT_SPARE_SOURCES.includes(source),
+    })
     .catch(() => null);
   return reserved?.sandboxId ?? null;
 };
@@ -250,7 +282,7 @@ export const prepareAgentSpare = async (
   ownerId: string,
   source: AgentSpareSource,
 ): Promise<void> => {
-  const sandboxId = await reserveAgentSpare(env, ownerId);
+  const sandboxId = await reserveAgentSpare(env, ownerId, source);
   if (sandboxId) await bootAgentSpare(env, ownerId, sandboxId, source);
 };
 
@@ -262,10 +294,10 @@ export const prepareAgentSpare = async (
  */
 export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
-  turn: Pick<TurnRequest, "ownerId" | "threadId"> & { turnId?: string },
+  turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
 ): Promise<string | null> => {
-  if (host.env.AGENT_SPARES !== "1") return null;
+  if (host.env.AGENT_SPARES !== "1" || !(await turnWorkIsSpareWorld(host.env, turn))) return null;
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,
@@ -303,7 +335,10 @@ const orchestratorContainerClaims = new Map<string, Promise<string>>();
  */
 export const orchestratorContainer = (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
-  turn: Pick<TurnRequest, "ownerId"> & { threadId: string; turnId?: string },
+  turn: Pick<TurnRequest, "ownerId" | "conversationId" | "originConversationId"> & {
+    threadId: string;
+    turnId?: string;
+  },
 ): Promise<string> => {
   const key = host.ctx.id.toString();
   const pending = orchestratorContainerClaims.get(key);
@@ -313,6 +348,7 @@ export const orchestratorContainer = (
     const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
     const spare = await claimOrchestratorSpare(host, turn, current);
     if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare))) return spare;
+    if (spare) await returnAgentSpare(host.env, turn.ownerId, spare);
     return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
   })().finally(() => orchestratorContainerClaims.delete(key));
   orchestratorContainerClaims.set(key, claim);
@@ -331,22 +367,37 @@ export const pinThreadToSpare = async (
     return true;
   });
 
-/** The owner's spare for a new agent thread's first turn, when one fits it. The next spare starts booting. */
+/**
+ * The owner's spare for a new agent thread's first turn, when one fits it. The caller settles the claim with
+ * `settleAgentSpareClaim` once admission decides where the turn runs.
+ */
 export const claimAgentSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: TurnRequest,
 ): Promise<string | null> => {
   if (
     host.env.AGENT_SPARES !== "1" ||
+    !turn.threadId ||
     turn.agentRole === "orchestrator" ||
     initialInstanceSize({ workspace: turn.workspace }) !== initialInstanceSize({})
   ) {
     return null;
   }
+  // A thread raised to a larger size after running out of memory keeps that size.
+  const size = await agentContainerSize(
+    host.ctx.storage,
+    BUILD_SESSION_CONTAINER_SIZE_KEYS,
+    initialInstanceSize({}),
+  );
+  if (size !== initialInstanceSize({}) || !(await turnWorkIsSpareWorld(host.env, turn))) return null;
+  // A thread that already ran (before threads were pinned on their first turn) keeps its own warm container.
+  const own = await agentSandboxId(turn.ownerId, turn.threadId);
+  if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {
+    return null;
+  }
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpare()
     .catch(() => null);
-  host.ctx.waitUntil(prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined));
   if (claimed) {
     log("info", "agent_spare_claimed", {
       turnId: turn.turnId,
@@ -358,13 +409,46 @@ export const claimAgentSpare = async (
 };
 
 /**
+ * Settles an agent thread's spare claim after admission: a used spare (or none to claim) starts the next one booting;
+ * a claimed spare the turn did not use goes back to the owner.
+ */
+export const settleAgentSpareClaim = (
+  host: Pick<SessionSandboxHost, "ctx" | "env">,
+  ownerId: string,
+  claimed: string | null,
+  used: boolean,
+): void => {
+  host.ctx.waitUntil(
+    (claimed && !used
+      ? returnAgentSpare(host.env, ownerId, claimed)
+      : prepareAgentSpare(host.env, ownerId, "claim")
+    ).catch(() => undefined),
+  );
+};
+
+/** Hands an unused claimed spare back to the owner, or stops it when a newer spare took its place. */
+export const returnAgentSpare = async (env: Env, ownerId: string, sandboxId: string): Promise<void> => {
+  const kept = await ownerGateStub(env.OWNER_GATES, ownerId)
+    .returnAgentSpare({ sandboxId })
+    .catch(() => false);
+  log("info", "agent_spare_returned", { sandbox: sandboxId.slice(0, 16), kept });
+  if (kept) return;
+  await sandboxClient(env.Sandbox, sandboxId, { size: initialInstanceSize({}), workload: "world" })
+    .destroy({ keepSnapshot: true })
+    .catch(() => undefined);
+};
+
+/**
  * The owner a prewarm request for this session may act for: its stored turn's owner (or none yet), with a plan that
  * allows cloud containers. Otherwise the refusal to answer with.
  */
 const prewarmOwner = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   request: Request,
-): Promise<{ ownerId: string; threadId: string; raw: Record<string, unknown> | null } | Response> => {
+): Promise<
+  | { ownerId: string; threadId: string; conversationId?: string; raw: Record<string, unknown> | null }
+  | Response
+> => {
   const raw = (await request.json().catch(() => null)) as Record<
     string,
     unknown
@@ -389,7 +473,9 @@ const prewarmOwner = async (
   if (!snapshot || !snapshotAllowsCloudSandbox(snapshot)) {
     return json({ prewarmed: false, reason: "subscription_required" }, 403);
   }
-  return { ownerId, threadId, raw };
+  const asked = typeof raw?.conversationId === "string" ? raw.conversationId.trim() : "";
+  const conversationId = stored?.conversationId ?? stored?.originConversationId ?? (asked || undefined);
+  return { ownerId, threadId, ...(conversationId ? { conversationId } : {}), raw };
 };
 
 /**
@@ -405,7 +491,7 @@ export const prepareOwnerAgentSpare = async (
   if (owner instanceof Response) return owner;
   const source =
     PI_AGENT_SPARE_SOURCES.find((candidate) => candidate === owner.raw?.source) ?? "pi_turn";
-  const sandboxId = await reserveAgentSpare(host.env, owner.ownerId);
+  const sandboxId = await reserveAgentSpare(host.env, owner.ownerId, source);
   if (!sandboxId) return json({ preparing: false, eligible: false });
   host.ctx.waitUntil(
     bootAgentSpare(host.env, owner.ownerId, sandboxId, source).catch(() => undefined),
@@ -419,11 +505,19 @@ export const prewarmOrchestratorContainer = async (
 ): Promise<Response> => {
   const owner = await prewarmOwner(host, request);
   if (owner instanceof Response) return owner;
-  const { ownerId, threadId } = owner;
-  host.ctx.waitUntil(
-    prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
-  );
-  const sandboxId = await orchestratorContainer(host, { ownerId, threadId });
+  const { ownerId, threadId, conversationId } = owner;
+  const turnWorld = await conversationWorldName(host.env, ownerId, conversationId, worldName).catch(() => null);
+  if (!turnWorld) return json({ prewarmed: false, reason: "world_unavailable" }, 503);
+  if (turnWorld === (await worldName(ownerId))) {
+    host.ctx.waitUntil(
+      prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
+    );
+  }
+  const sandboxId = await orchestratorContainer(host, {
+    ownerId,
+    threadId,
+    ...(conversationId ? { conversationId } : {}),
+  });
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,
@@ -437,7 +531,7 @@ export const prewarmOrchestratorContainer = async (
       workload: "world",
     },
     sandboxPrewarmSleepAfterMs(host.env),
-    await worldName(ownerId),
+    turnWorld,
     ownerId,
   );
   if (await host.sandboxContainerRunning(handle)) {

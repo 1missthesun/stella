@@ -209,6 +209,8 @@ import {
   AGENT_SPARE_KEY,
   AGENT_CONTAINER_USED_KEY,
   AGENT_SPARE_RECENT_USE_MS,
+  AGENT_SPARE_PREWARM_WINDOW_MS,
+  AGENT_SPARE_TURN_AT_KEY,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -1536,7 +1538,15 @@ export class OwnerGate extends OwnerGateCloudDispatch {
    * Names the owner's one spare agent container, booted ahead of its next agent thread: the one already named, else
    * `candidate`. Null for an owner whose plan has no cloud containers or who has not run one lately.
    */
-  async reserveAgentSpare(input: { candidate: string; now?: number }): Promise<{ sandboxId: string } | null> {
+  /**
+   * Names the owner's spare for a caller about to boot or keep it awake. `turn` says a real turn asked; without it
+   * (a composer prewarm) the spare is kept only within AGENT_SPARE_PREWARM_WINDOW_MS of the owner's last real turn.
+   */
+  async reserveAgentSpare(input: {
+    candidate: string;
+    turn?: boolean;
+    now?: number;
+  }): Promise<{ sandboxId: string } | null> {
     this.ensureSchema();
     const now = input.now ?? Date.now();
     const candidate = input.candidate?.trim() ?? "";
@@ -1545,6 +1555,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
     if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
     if (!PLAN_CATALOG[billingPlan(this.ownerStore().context(null, now)).plan].cloudContainers) return null;
+    if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
+    else if (now - Math.max(usedAt, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
+      return null;
+    }
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     if (current) return { sandboxId: current.sandboxId };
     kv.put(AGENT_SPARE_KEY, { sandboxId: candidate, reservedAt: now } satisfies AgentSpare);
@@ -1559,6 +1573,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (!current) return null;
     kv.delete(AGENT_SPARE_KEY);
     return current.sandboxId;
+  }
+
+  /**
+   * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
+   * meanwhile; then the caller stops it (false).
+   */
+  async returnAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) throw new TypeError("returnAgentSpare needs a sandbox id.");
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (current) return current.sandboxId === sandboxId;
+    kv.put(AGENT_SPARE_KEY, { sandboxId, reservedAt: input.now ?? Date.now() } satisfies AgentSpare);
+    return true;
   }
 
   async status(now = Date.now()): Promise<{

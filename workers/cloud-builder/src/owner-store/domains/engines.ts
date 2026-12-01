@@ -525,14 +525,15 @@ const readSelection = (db: OwnerDbReader): Selection => {
     "SELECT execution, legacy_execution, updated_at FROM engine_settings WHERE id = 1",
   );
   if (!row) return { selection: DEFAULT_EXECUTION, execution: DEFAULT_EXECUTION, selectedAt: null };
-  const selection = parseStored(row.execution) ?? DEFAULT_EXECUTION;
+  const stored = parseStored(row.execution);
+  const selection = stored ?? DEFAULT_EXECUTION;
   const legacy = parseStored(row.legacy_execution);
   const execution = isLegacyCloudExecution(selection)
     ? selection
     : legacy && isLegacyCloudExecution(legacy)
       ? legacy
       : DEFAULT_EXECUTION;
-  return { selection, execution, selectedAt: row.updated_at };
+  return { selection, execution, selectedAt: stored ? row.updated_at : null };
 };
 
 const ACCOUNT_COLUMNS =
@@ -698,13 +699,6 @@ const writeSelection = (ctx: OwnerContext, execution: CloudExecutionSelection): 
       JSON.stringify(execution),
       ctx.now,
     );
-  }
-};
-
-export const resetExecutionForProvider = (ctx: OwnerContext, provider: string): void => {
-  const { selection } = readSelection(ctx.db);
-  if (selection.engine === "provider" && selection.provider === provider) {
-    writeSelection(ctx, DEFAULT_EXECUTION);
   }
 };
 
@@ -1591,9 +1585,6 @@ const disconnect = async (
     if (!servable.some((row) => row.account_id === settings?.active_account_id)) {
       writeActiveAccount(ctx, args.provider, servable[0]?.account_id ?? null);
     }
-  }
-  if (servable.length === 0 && readSelection(ctx.db).selection.engine === args.provider) {
-    writeSelection(ctx, DEFAULT_EXECUTION);
   }
   return args.provider === "chatgpt" ? { revoked } : null;
 };

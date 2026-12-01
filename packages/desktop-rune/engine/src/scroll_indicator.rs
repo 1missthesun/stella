@@ -33,7 +33,8 @@ pub struct ScrollIndicatorP {
 }
 
 /// How long after its end grew a list that follows it may still be rising to it: the chat's
-/// follow ease (0.3 s) and a few frames. Those moves are the list's own and don't show the bar.
+/// follow ease (0.3 s) and a few frames, and as long again after each of the list's own moves
+/// while it rises. Those moves don't show the bar.
 const RISE: Duration = Duration::from_millis(400);
 /// A scroll's own movement goes on as it was going for this long; after it, it starts from rest.
 const MOVE_PAUSE: Duration = Duration::from_millis(150);
@@ -116,12 +117,11 @@ pub fn forget(node: u32) {
 /// The scroll box `key` reports where this frame scrolled it. `follow`: it sticks to its end.
 pub fn scrolled(key: &str, pos: &rune::ScrollPos, follow: bool) {
     let Some(ind) = INDICATORS.with_borrow(|m| if m.is_empty() { None } else { m.get(key).cloned() }) else { return };
-    let by_hand = matches!(pos.source, rune::ScrollSource::Direct);
-    ind.scrolled(At { y: pos.offset[1], max_y: pos.max[1], viewport: pos.viewport[1] }, by_hand, follow);
+    ind.scrolled(At { y: pos.offset[1], max_y: pos.max[1], viewport: pos.viewport[1] }, pos.source, follow);
 }
 
 impl Indicator {
-    fn scrolled(&self, next: At, by_hand: bool, follow: bool) {
+    fn scrolled(&self, next: At, source: rune::ScrollSource, follow: bool) {
         let Some(prev) = self.at.replace(Some(next)) else { return self.place() };
         if prev == next {
             return;
@@ -129,9 +129,10 @@ impl Indicator {
         let now = Instant::now();
         let raw = next.y - prev.y;
         let shifted = next.max_y - prev.max_y;
-        if by_hand && raw.abs() > 0.5 {
+        let rising_before = self.rising_until.get().is_some_and(|until| now < until);
+        if matches!(source, rune::ScrollSource::Direct) && raw.abs() > 0.5 {
             self.rising_until.set(None);
-        } else if shifted > 0.5 && follow {
+        } else if (shifted > 0.5 && follow) || (rising_before && matches!(source, rune::ScrollSource::Programmatic)) {
             self.rising_until.set(Some(now + RISE));
         }
         let rising = self.rising_until.get().is_some_and(|until| now < until);

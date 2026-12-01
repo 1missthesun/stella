@@ -240,6 +240,37 @@ export const MEDIA_MODELS: readonly MediaModel[] = [
 export const mediaModel = (id: string): MediaModel | null =>
   MEDIA_MODELS.find((model) => model.id === id) ?? null;
 
+/** A file a model's result names: `url` plus whatever the provider says about it. */
+export type MediaOutputFile = Record<string, unknown> & { url: string };
+
+const outputFile = (value: unknown): MediaOutputFile | null =>
+  isRecord(value) && typeof value.url === "string" && value.url.trim() ? (value as MediaOutputFile) : null;
+
+/**
+ * The files in a result that are what its model makes, by kind: every image of
+ * `images`, the `video`, the `audio` (or `audio_file`), the 3D model
+ * (`model_mesh` and the formats under `model_urls`). Anything else in a result
+ * (a preview, a thumbnail, a rendered still) is extra. Saving, delivering and
+ * charging all go by these.
+ */
+export const primaryOutputFiles = (kind: MediaModelKind, output: unknown): MediaOutputFile[] => {
+  if (!isRecord(output)) return [];
+  const files = (values: unknown[]) => values.map(outputFile).filter((file): file is MediaOutputFile => file !== null);
+  switch (kind) {
+    case "image":
+      return files(list(output.images));
+    case "video":
+      return files([output.video]);
+    case "music":
+    case "speech":
+      return files([output.audio, output.audio_file]);
+    case "3d":
+      return files([output.model_mesh, ...(isRecord(output.model_urls) ? Object.values(output.model_urls) : [])]);
+    case "transcription":
+      return [];
+  }
+};
+
 export const STELLA_MEDIA_MODELS = {
   image: "openai/gpt-image-2.5/flare/text-to-image",
   imageEdit: "openai/gpt-image-2.5/flare/edit",

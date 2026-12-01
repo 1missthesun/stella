@@ -8,7 +8,7 @@ import type {
 } from "@stella/contracts/backend/media";
 import { buildCapabilityDenial, hasCapability, toCapabilityAudience } from "@stella/contracts/capabilities";
 import { TARIFF_VERSION, type CostOutcome } from "@stella/contracts/billing-tariffs";
-import { MEDIA_MODELS, mediaModel, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
+import { MEDIA_MODELS, mediaModel, primaryOutputFiles, type MediaModel, type MediaModelKind } from "@stella/contracts/media-models";
 import { sha256Hex } from "../../hash.js";
 import {
   cancelFal,
@@ -352,14 +352,20 @@ class OutputStoreError extends Error {
 /** A provider result copied into Stella's storage: the output to keep and the files saved for it. */
 type StoredOutputs = { output: unknown; saved: SavedMediaFile[] };
 
-const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unknown): Promise<StoredOutputs> => {
+const storeOutputs = async (
+  ctx: OwnerContext,
+  kind: MediaModelKind,
+  jobPrefix: string,
+  payload: unknown,
+): Promise<StoredOutputs> => {
   let index = 0;
   const now = Date.now();
   const saved: SavedMediaFile[] = [];
   // A model can name one file under several keys (Tripo's `model_mesh` and
   // `model_urls.glb`); each source URL is copied once.
   const copies = new Map<string, Promise<{ url: string; r2Key: string }>>();
-  const copyInline = async (key: string, url: string, declaredType: unknown): Promise<SavedMediaFile> => {
+  const primaryUrls = new Set(primaryOutputFiles(kind, payload).map((file) => file.url));
+  const copyInline = async (key: string, url: string, declaredType: unknown): Promise<Omit<SavedMediaFile, "primary">> => {
     const { mimeType, bytes } = dataUriParts(url);
     if (bytes.byteLength > MAX_OBJECT_BYTES) throw new OutputStoreError("Media output is too large to store.", true);
     await bucketOf(ctx).put(key, bytes, { httpMetadata: { contentType: mimeType } });
@@ -371,7 +377,7 @@ const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unkno
       head: bytes.slice(0, SNIFF_BYTES),
     };
   };
-  const download = async (key: string, url: string, declaredType: unknown): Promise<SavedMediaFile> => {
+  const download = async (key: string, url: string, declaredType: unknown): Promise<Omit<SavedMediaFile, "primary">> => {
     const response = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) });
     if (!response.ok || !response.body) {
       const status = response.status;
@@ -405,9 +411,21 @@ const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unkno
   };
   const copy = async (url: string, declaredType: unknown): Promise<{ url: string; r2Key: string }> => {
     const key = `${jobPrefix}${index++}`;
-    saved.push(isDataUri(url) ? await copyInline(key, url, declaredType) : await download(key, url, declaredType));
+    const file = isDataUri(url) ? await copyInline(key, url, declaredType) : await download(key, url, declaredType);
+    saved.push({ ...file, primary: primaryUrls.has(url) });
     return { url: await signGet(signerOf(ctx), key, OUTPUT_URL_SECONDS, now), r2Key: key };
   };
+  const copyable = (url: unknown): url is string =>
+    typeof url === "string" && (/^https?:\/\//i.test(url) || isDataUri(url));
+  // The model's primary outputs are copied first, so extras can't crowd them out of the file cap.
+  for (const file of primaryOutputFiles(kind, payload)) {
+    if (copyable(file.url) && !copies.has(file.url) && copies.size < MAX_OUTPUT_FILES) {
+      const copied = copy(file.url, file.content_type);
+      // Awaited by the walk below; this only keeps an early failure from going unhandled.
+      copied.catch(() => undefined);
+      copies.set(file.url, copied);
+    }
+  }
   const visit = async (value: unknown, depth: number): Promise<unknown> => {
     if (depth > 8) return value;
     if (Array.isArray(value)) return await Promise.all(value.map((entry) => visit(entry, depth + 1)));
@@ -415,8 +433,7 @@ const storeOutputs = async (ctx: OwnerContext, jobPrefix: string, payload: unkno
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) out[key] = await visit(entry, depth + 1);
     const url = value.url;
-    const copyable = typeof url === "string" && (/^https?:\/\//i.test(url) || isDataUri(url));
-    if (copyable && (copies.has(url) || copies.size < MAX_OUTPUT_FILES)) {
+    if (copyable(url) && (copies.has(url) || copies.size < MAX_OUTPUT_FILES)) {
       if (!copies.has(url)) copies.set(url, copy(url, value.content_type));
       Object.assign(out, await copies.get(url)!);
     }
@@ -584,7 +601,7 @@ const completeJob = async (ctx: OwnerContext, row: JobRow, payload: unknown): Pr
   let stored: StoredOutputs;
   try {
     if (!isRecord(payload)) throw new OutputStoreError("The provider's result could not be read.", false);
-    stored = await storeOutputs(ctx, prefix, payload);
+    stored = await storeOutputs(ctx, kind, prefix, payload);
   } catch (error) {
     await recordStoreFailure(ctx, row.job_id, error, cost ?? estimatedCost(before), resultNamesArtifact(kind, payload));
     return undefined;
@@ -999,7 +1016,13 @@ const runSettle = async (ctx: OwnerContext, raw: unknown): Promise<void> => {
   } else if (polled?.state === "failed") {
     settleJob(ctx, row.job_id, { chargeMicroCents: 0, outcome, reachedProvider: true });
   } else if (check + 1 >= SETTLE_MAX_CHECKS) {
-    settleJob(ctx, row.job_id, { chargeMicroCents: estimatedCost(row), outcome, reachedProvider: true });
+    // Never learned whether it produced anything: the customer owes nothing, Stella keeps the provider's likely cost.
+    settleJob(ctx, row.job_id, {
+      chargeMicroCents: 0,
+      outcome,
+      reachedProvider: true,
+      providerCostMicroCents: estimatedCost(row),
+    });
   } else {
     if (polled && !polled.running) await cancelOnFal(ctx, row);
     later();
@@ -1123,10 +1146,12 @@ const deleteJob = async (
   if (!row) return { deleted: false, kind: "media_job", id: jobId };
   await cancelJob(ctx, { jobId });
   clearJobs(ctx, jobId);
+  // A job deleted before it finished delivers nothing, so the customer owes nothing for it.
   settleJob(ctx, jobId, {
-    chargeMicroCents: row.status === "running" ? estimatedCost(row) : 0,
+    chargeMicroCents: 0,
     outcome: "cancelled",
     reachedProvider: row.provider_request_id !== null,
+    providerCostMicroCents: row.status === "running" ? estimatedCost(row) : 0,
   });
   ctx.db.run("DELETE FROM media_jobs WHERE job_id = ?", jobId);
   await deleteJobObjects(ctx, jobId);

@@ -1,4 +1,4 @@
-import type { MediaModelKind } from "@stella/contracts/media-models";
+import { primaryOutputFiles, type MediaModelKind } from "@stella/contracts/media-models";
 import { sniffMediaInputType } from "./input-sniff.js";
 
 /** A provider output file Stella copied into its own storage. */
@@ -11,6 +11,8 @@ export type SavedMediaFile = {
   declaredType: string | null;
   /** The file's first bytes. */
   head: Uint8Array;
+  /** Whether the result names it as what the model makes (see `primaryOutputFiles`), not an extra like a preview. */
+  primary: boolean;
 };
 
 export const SNIFF_BYTES = 16;
@@ -85,30 +87,27 @@ const isFileOfKind = (kind: FileKind, file: SavedMediaFile): boolean => {
 const transcriptOf = (payload: unknown): string | null =>
   isRecord(payload) && typeof payload.text === "string" && payload.text.trim() ? payload.text : null;
 
-/** Whether a finished job delivered what its model makes: a saved, non-empty file of that kind, or a transcript. */
+/**
+ * Whether a finished job delivered what its model makes: a saved, non-empty
+ * primary output of that kind, or a transcript. A saved preview or thumbnail
+ * of the same kind is not a delivery.
+ */
 export const deliveredArtifact = (kind: MediaModelKind, saved: readonly SavedMediaFile[], payload: unknown): boolean =>
-  kind === "transcription" ? transcriptOf(payload) !== null : saved.some((file) => isFileOfKind(kind, file));
+  kind === "transcription" ? transcriptOf(payload) !== null : saved.some((file) => file.primary && isFileOfKind(kind, file));
 
 /**
- * Whether a result that was never saved (it arrived after the job ended) names an output of the
- * model's kind: a file of that kind, or one whose kind its result doesn't say.
+ * Whether a result that was never saved (it arrived after the job ended) names a primary output
+ * of the model's kind: a file of that kind, or one whose kind its result doesn't say.
  */
 export const resultNamesArtifact = (kind: MediaModelKind, payload: unknown): boolean => {
   if (kind === "transcription") return transcriptOf(payload) !== null;
   const wanted = FAMILY[kind];
-  const visit = (value: unknown, depth: number): boolean => {
-    if (depth > 8) return false;
-    if (Array.isArray(value)) return value.some((entry) => visit(entry, depth + 1));
-    if (!isRecord(value)) return false;
-    const url = value.url;
-    if (typeof url === "string" && /^(https?:|data:)/i.test(url)) {
-      const declared = specificType(value.content_type) ?? (/^data:([^;,]+)/i.exec(url)?.[1]?.toLowerCase() ?? null);
-      const family = declared ? familyOf(declared) : extensionFamily(url);
-      if (family === null || family === wanted || (family === "video" && wanted === "audio")) return true;
-    }
-    return Object.values(value).some((entry) => visit(entry, depth + 1));
-  };
-  return visit(payload, 0);
+  return primaryOutputFiles(kind, payload).some((file) => {
+    if (!/^(https?:|data:)/i.test(file.url)) return false;
+    const declared = specificType(file.content_type) ?? (/^data:([^;,]+)/i.exec(file.url)?.[1]?.toLowerCase() ?? null);
+    const family = declared ? familyOf(declared) : extensionFamily(file.url);
+    return family === null || family === wanted || (family === "video" && wanted === "audio");
+  });
 };
 
 export const servedTypeOf = (header: string | null): string | null => specificType(header);

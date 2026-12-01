@@ -740,11 +740,11 @@ after the app-source publish; stella.sh after the website deploy.
    checks it; the runtime bytecode is only taken by that exact Bun binary):
    ```
    # on each machine (omarchy linux-x64, the Mac darwin-arm64, the Gram win-x64)
-   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs build --namespace stella-app-prod --upload
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs build --namespace stella-app-prod --branch rune --upload
    # the platforms no machine here builds (linux-arm64, darwin-x64, win-arm64)
-   gh workflow run publish-app-bundles.yml --ref master -f namespace=stella-app-prod -f platforms=linux-arm64,darwin-x64,win-arm64 -f publish=true
+   gh workflow run publish-app-bundles.yml --ref master -f namespace=stella-app-prod -f branch=rune -f platforms=linux-arm64,darwin-x64,win-arm64 -f publish=true
    # once every platform is up (the workflow's publish job also assembles)
-   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs assemble --namespace stella-app-prod
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs assemble --namespace stella-app-prod --branch rune
    ```
    Pass the same `--commit <upstream sha>` everywhere if the upstream may
    move while you build; `assemble` refuses a commit that isn't the tip

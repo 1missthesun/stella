@@ -381,15 +381,13 @@ const settleLeftovers = async (
       await rm(directory, { recursive: true, force: true });
       continue;
     }
-    // Read again on every check: a live executor writes its Claude Code's
-    // identity after this scan first read the file.
+    // Whether anyone may still write this renewal: its executor first (its
+    // identity is fixed when the folder is staged), then, once that has
+    // exited and can publish nothing more, the Claude Code it recorded.
     const busy = async () => {
+      if (pending.executor !== null && pending.executor !== self && (await running(pending.executor))) return true;
       const current = await readPending(directory);
-      return (
-        current !== null &&
-        ((await running(current.claude)) ||
-          (current.executor !== null && current.executor !== self && (await running(current.executor))))
-      );
+      return current !== null && (await running(current.claude));
     };
     if (await busy()) {
       if (pending.key !== waitFor) {
@@ -398,18 +396,18 @@ const settleLeftovers = async (
       }
       // This login's renewal is still in another turn's hands (or its Claude
       // Code is still writing). Renewing the stored copy meanwhile would spend
-      // a refresh token Anthropic may already have replaced, so wait for it;
-      // past the wait, a stopped turn's executor can't hand it in anyway.
+      // a refresh token Anthropic may already have replaced, so wait for it,
+      // and past the wait leave it for a later check rather than settle it
+      // under a writer.
       markTurnStep("claudeLoginLeftoverWait");
       const until = Date.now() + WAIT_FOR_LEFTOVER_MS;
-      while (Date.now() < until && (await busy()) && (await readPending(directory))) await sleep(500);
-      const current = await readPending(directory);
-      if (!current) continue;
-      if (await running(current.claude)) {
+      while (Date.now() < until && (await busy())) await sleep(500);
+      if (await busy()) {
         left = true;
         continue;
       }
     }
+    if (!(await readPending(directory))) continue;
     const settled = await settleRenewal(post, directory, pending);
     note("leftover", { key: pending.key.slice(0, 8), outcome: settled.kind });
     if (settled.kind === "kept") {

@@ -129,6 +129,11 @@ declare module "@stella/view" {
       fit?: "cover" | "contain";
       /** Opens full size on press, with pinch and scroll zoom. On by default, except inside a Pressable or below 96 pt; `false` turns it off. */
       zoomable?: boolean;
+      /**
+       * Sources this Image may show next (the other side of a before/after, the next slide, another tab's picture): loaded
+       * and decoded in the background, so moving `src` to one draws it at once. Up to 16.
+       */
+      preload?: string[];
     }
   >;
   /** One of Stella's icons (Lucide names: "search", "check", "chevron-right", "play", "plus", "x", …). */

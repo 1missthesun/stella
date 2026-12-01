@@ -284,6 +284,10 @@ export type ImageProps = BoxProps & {
   fit?: "cover" | "contain" | "stretch";
   tint?: Color;
   /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none";
+  /** Once its source has loaded: the size it draws at (0 × 0 when its header doesn't say). */
+  onLoad?: (e: { src: string; w: number; h: number }) => void;
+  /** Loads and decodes the source without drawing it, so an `<image>` given it later draws it at once. Give it `w={0} h={0}`. */
+  preload?: boolean;
 };
 
 /** One SVG path of a `<vector>`. Transforms and gradients aren't drawn: bake transforms into `d`. */

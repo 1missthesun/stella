@@ -6,6 +6,7 @@ import Reconciler from "react-reconciler";
 import { ConcurrentRoot, ContinuousEventPriority, DefaultEventPriority, DiscreteEventPriority } from "react-reconciler/constants";
 import { createContext, type ReactNode } from "react";
 import { blob, command, commitCtx, currentGeneration, flushFrame, freeBlob, joinTask, ops, opsPending, setElementDispatch, stats, type ElementEvent } from "./bridge";
+import { naturalImageSize } from "./electron/encoded-image-size";
 import { TRACE, instrumentReact, traceCommitted, traceCreated, traceRenders, traceSpan, traceUpdate } from "./services/trace";
 
 type Handlers = Record<string, (...args: any[]) => void>;
@@ -22,6 +23,12 @@ class Instance {
   prefix = "";
   /** The `<image src>` whose blob it holds (`srcBlobs`). */
   src?: string;
+  /** The source an `<image>` keeps showing (and holding) while `src` loads. */
+  shown?: string;
+  /** A `src` whose fetch failed: it shows nothing until given another. */
+  failed?: string;
+  /** The `src` its `onLoad` last heard about. */
+  loaded?: string;
   /** The `<markdown images>` targets whose blobs it holds (`srcBlobs`). */
   images?: Set<string>;
   direct?: Direct;
@@ -81,7 +88,7 @@ const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
   hover: (e) => [e.inside], focus: (e) => [e.focused, e.visible], focusWithin: (e) => [e.within],
   input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths],
   dropHover: (e) => [e.over], atBottom: (e) => [e.atBottom], farFromBottom: (e) => [e.far], title: (e) => [e.title], error: (e) => [e.error],
-  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }],
+  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }], load: (e) => [{ src: e.src, w: e.w, h: e.h }],
 };
 
 function payload(e: ElementEvent): unknown[] {
@@ -102,50 +109,93 @@ async function fetchSrc(src: string): Promise<Response> {
   return response;
 }
 
-type SrcBlob = { id: number | null; holders: Set<Instance>; freeing?: ReturnType<typeof setTimeout> };
+type ImageSize = { width: number; height: number };
+type SrcBlob = { id: number | null; holders: Set<Instance>; bytes: number; size?: ImageSize | null };
 /** `<image src>` and `<markdown images>` bytes the engine holds, one blob per source shared by the elements showing it, so an element remounted
- * with the same source reuses it; it is freed `SRC_BLOB_GRACE_MS` after the last element lets go, which outlasts a hot
- * swap's remount of data-loaded content. */
+ * with the same source reuses it, and the engine its decoded pixels. Once no element shows one it waits in `idle`, the least recently shown
+ * freed first past `IDLE_BYTES` or `IDLE_COUNT`, so going back to an image seen a moment ago (another tab, a flip back) draws on the first frame. */
 const srcBlobs = new Map<string, SrcBlob>();
-const SRC_BLOB_GRACE_MS = 5000;
+const idle = new Map<string, SrcBlob>();
+let idleBytes = 0;
+const IDLE_BYTES = 64 << 20;
+const IDLE_COUNT = 64;
 
-/** `<image src>` that the engine can't read itself (data:, http(s), object URLs and app-scheme URLs like stella-media:) goes over as a blob. */
+/** `<image src>` that the engine can't read itself (data:, http(s), object URLs and app-scheme URLs like stella-media:) goes over as a blob.
+ * Given a new source that is still loading, the element keeps the one it showed (`inst.shown`) until the new one's bytes land. */
 function resolveSrc(inst: Instance, src: string): string {
   if (!BYTES_SRC.test(src) && !APP_SCHEME_SRC.test(src)) {
     dropSrc(inst);
     return src;
   }
   if (inst.src !== src) {
-    dropSrc(inst);
+    const was = inst.src;
+    inst.failed = undefined;
     holdBlob(inst, src);
     inst.src = src;
+    if (was !== undefined) {
+      if (inst.shown === undefined && srcBlobs.get(was)?.id != null) inst.shown = was;
+      else releaseBlob(inst, was);
+    }
   }
-  const id = srcBlobs.get(src)?.id;
-  return id == null ? "" : `blob:${id}`;
+  if (inst.failed === src) return "";
+  const entry = srcBlobs.get(src);
+  if (entry?.id != null) {
+    if (inst.shown !== undefined && inst.shown !== src) releaseBlob(inst, inst.shown);
+    inst.shown = undefined;
+    if (inst.loaded !== src && inst.handlers.load) {
+      inst.loaded = src;
+      tellLoaded(inst, src, entry);
+    }
+    return `blob:${entry.id}`;
+  }
+  const kept = inst.shown !== undefined ? srcBlobs.get(inst.shown)?.id : undefined;
+  return kept != null ? `blob:${kept}` : "";
+}
+
+/** `onLoad({src, w, h})` once the element's source has its bytes: the size they draw at, read from the header (0 when it can't be). */
+function tellLoaded(inst: Instance, src: string, entry: SrcBlob) {
+  queueMicrotask(() => {
+    if (!instances.has(inst.id) || inst.src !== src) return;
+    dispatchElement({ t: "ev", n: inst.id, e: "load", seq: 0, at: performance.timeOrigin + performance.now(), src, w: entry.size?.width ?? 0, h: entry.size?.height ?? 0 });
+  });
+}
+
+function loaded(entry: SrcBlob, bytes: Uint8Array) {
+  entry.id = blob(bytes);
+  entry.bytes = bytes.byteLength;
+  entry.size = naturalImageSize(bytes);
 }
 
 /** Makes `inst` a holder of `src`'s blob, loading it the first time. */
 function holdBlob(inst: Instance, src: string) {
   let entry = srcBlobs.get(src);
   if (!entry) {
-    entry = { id: src.startsWith("data:") ? blob(bytesOf(src)) : null, holders: new Set() };
+    entry = { id: null, holders: new Set(), bytes: 0 };
     srcBlobs.set(src, entry);
-    if (entry.id === null) loadSrc(src, entry);
+    if (src.startsWith("data:")) loaded(entry, bytesOf(src));
+    else loadSrc(src, entry);
   }
-  clearTimeout(entry.freeing);
-  entry.freeing = undefined;
+  if (idle.delete(src)) idleBytes -= entry.bytes;
   entry.holders.add(inst);
 }
 
-/** `inst` lets go of `src`'s blob, which is freed `SRC_BLOB_GRACE_MS` after its last holder lets go. */
+/** `inst` lets go of `src`'s blob, which then waits in `idle` until it is shown again or pushed out. */
 function releaseBlob(inst: Instance, src: string) {
   const entry = srcBlobs.get(src);
   if (!entry || !entry.holders.delete(inst) || entry.holders.size) return;
-  entry.freeing = setTimeout(() => {
-    if (srcBlobs.get(src) !== entry || entry.holders.size) return;
+  idle.set(src, entry);
+  idleBytes += entry.bytes;
+  trimIdle();
+}
+
+function trimIdle() {
+  for (const [src, entry] of idle) {
+    if (idleBytes <= IDLE_BYTES && idle.size <= IDLE_COUNT) break;
+    idle.delete(src);
+    idleBytes -= entry.bytes;
     srcBlobs.delete(src);
     if (entry.id !== null) freeBlob(entry.id);
-  }, SRC_BLOB_GRACE_MS);
+  }
 }
 
 function loadSrc(src: string, entry: SrcBlob) {
@@ -153,23 +203,35 @@ function loadSrc(src: string, entry: SrcBlob) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const bytes = new Uint8Array(await r.arrayBuffer());
     if (srcBlobs.get(src) !== entry) return;
-    entry.id = blob(bytes);
-    for (const inst of entry.holders) {
-      if (!instances.has(inst.id)) continue;
-      inst.json = serialize(inst, inst.react);
-      ops.props(inst.id, inst.json);
+    loaded(entry, bytes);
+    if (idle.has(src)) {
+      idleBytes += entry.bytes;
+      trimIdle();
     }
+    for (const inst of entry.holders) refresh(inst);
     flushFrame(true);
   }).catch((err) => {
     console.error("[ui] image fetch failed", src, err);
-    // A later render of these elements tries again.
     if (srcBlobs.get(src) !== entry) return;
     srcBlobs.delete(src);
+    if (idle.delete(src)) idleBytes -= entry.bytes;
+    // These elements show nothing for it; one given it again later (a new source, a remount) tries again.
     for (const inst of entry.holders) {
-      if (inst.src === src) inst.src = undefined;
       inst.images?.delete(src);
+      if (inst.src !== src) continue;
+      inst.failed = src;
+      if (inst.shown !== undefined) releaseBlob(inst, inst.shown);
+      inst.shown = undefined;
+      refresh(inst);
     }
+    flushFrame(true);
   });
+}
+
+function refresh(inst: Instance) {
+  if (!instances.has(inst.id)) return;
+  inst.json = serialize(inst, inst.react);
+  ops.props(inst.id, inst.json);
 }
 
 /** Lets go of every blob `inst` holds. */
@@ -178,6 +240,12 @@ function dropSrc(inst: Instance) {
     releaseBlob(inst, inst.src);
     inst.src = undefined;
   }
+  if (inst.shown !== undefined) {
+    releaseBlob(inst, inst.shown);
+    inst.shown = undefined;
+  }
+  inst.failed = undefined;
+  inst.loaded = undefined;
   if (inst.images) {
     for (const src of inst.images) releaseBlob(inst, src);
     inst.images = undefined;
@@ -253,7 +321,11 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     const t = textOf(props.children);
     if (t !== undefined) out.content = t;
   }
-  if (inst.type === "image" && typeof out.src === "string") out.src = resolveSrc(inst, out.src);
+  if (inst.type === "image") {
+    if (typeof out.src === "string") out.src = resolveSrc(inst, out.src);
+    // The engine decodes every `<image>` it gets; its `preload` is a webview's script, so an image's flag stays here.
+    delete out.preload;
+  }
   if (inst.type === "markdown") {
     if (out.images && typeof out.images === "object") out.images = resolveImages(inst, out.images as Record<string, unknown>);
     else if (inst.images) dropSrc(inst);

@@ -18,6 +18,7 @@ import { PreviewProblem } from "../shell/display/preview-states";
 import { reportRendererError } from "@/platform/diagnostics/report-error";
 import { driveImagePath } from "@stella/views/picked-files";
 import { viewDriveUrls as driveUrls } from "./view-drive";
+import { imageSize, noteImageSize, type ImageSize } from "./view-image-sizes";
 import { AudioPlayer, VideoPlayer } from "../shell/display/media-tab/MediaControls";
 import { useEngineWindowId } from "../host/engine-window";
 
@@ -463,7 +464,8 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
   }
 });
 
-/** An Image `src` the engine can load: a Drive file's signed URL once it has one ("" until then). */
+/** A media `src` the engine can load: a Drive file's signed URL once it has one. While a new Drive file's URL is on its way it is the
+ *  last one this element had, so an `<image>` keeps its picture rather than going blank (and `""` only before the first). */
 function useImageSrc(src: string): string {
   const path = driveImagePath(src);
   const [resolved, setResolved] = useState<{ path: string; url: string | null } | null>(() => (path ? { path, url: driveUrls.peek(path) } : null));
@@ -478,7 +480,7 @@ function useImageSrc(src: string): string {
     };
   }, [path]);
   if (!path) return src;
-  return resolved?.path === path ? (resolved.url ?? "") : (driveUrls.peek(path) ?? "");
+  return resolved?.path === path ? (resolved.url ?? "") : (driveUrls.peek(path) ?? resolved?.url ?? "");
 }
 
 /** Images open full size on press unless they sit in a Pressable, are icon-sized, or say `zoomable={false}`. */
@@ -488,31 +490,88 @@ function zoomsByDefault(p: Record<string, unknown>, inPressable: boolean) {
   return !["width", "height", "maxWidth", "maxHeight"].some((k) => typeof p[k] === "number" && (p[k] as number) < ZOOM_MIN);
 }
 
+/** The box an image with no size of its own holds before anything about it is known. */
+const PLACEHOLDER_ASPECT = 16 / 10;
+/** How many sources one Image's `preload` warms. */
+const PRELOAD_MAX = 16;
+
+/**
+ * An Image takes its final size on the first frame whenever its size is known (it loaded before, here or as a `preload`): the
+ * box follows the image's own ratio, as wide as its room up to its natural width. A new source keeps the old picture and box
+ * until it has loaded. Only an image never seen holds a quiet 16:10 box until its bytes arrive.
+ */
 function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: Tokens }) {
   const [open, setOpen] = useState(false);
   const inPressable = useContext(InPressable);
+  const inRow = useContext(InRow);
   const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
-  const src = useImageSrc(String(p.src ?? ""));
+  const given = String(p.src ?? "");
+  const src = useImageSrc(given);
+  const known = imageSize(given);
+  const [seen, setSeen] = useState<ImageSize | undefined>(known);
+  const current = useRef({ given, src });
+  current.current = { given, src };
+  const onLoad = useCallback((e: { src: string; w: number; h: number }) => {
+    if (e.src !== current.current.src) return;
+    const size = { w: e.w, h: e.h };
+    noteImageSize(current.current.given, size);
+    setSeen((was) => (was && was.w === size.w && was.h === size.h ? was : size));
+  }, []);
   const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
+  const w = size(p.width);
+  const h = size(p.height);
+  const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : undefined;
+  const natural = known ?? (seen && seen.w > 0 ? seen : undefined);
+  // Seen but of no known size (an unreadable header): the engine sizes it from its pixels.
+  const unknown = !natural && seen !== undefined;
+  const pending = !natural && !unknown;
+  const ratio = aspect ?? (w !== undefined && h !== undefined ? undefined : natural ? natural.w / natural.h : pending ? PLACEHOLDER_ASPECT : undefined);
+  const box: Record<string, unknown> = {};
+  if (w !== undefined) box.w = w;
+  if (h !== undefined) box.h = h;
+  if (ratio !== undefined) box.aspect = ratio;
+  const maxW = size(p.maxWidth);
+  const maxH = size(p.maxHeight);
+  if (w === undefined && h === undefined && !unknown) {
+    Object.assign(box, inRow ? { grow: 1, basis: 0, minW: 0 } : { w: "full" });
+    let cap = typeof maxW === "number" ? maxW : Infinity;
+    if (natural) cap = Math.min(cap, natural.w);
+    if (typeof maxH === "number" && ratio) cap = Math.min(cap, maxH * ratio);
+    box.maxW = Number.isFinite(cap) ? cap : (maxW ?? "full");
+  } else box.maxW = maxW ?? "full";
+  if (maxH !== undefined) box.maxH = maxH;
+  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given))].slice(0, PRELOAD_MAX) : [];
   return (
     <>
       <image
         src={src}
         referrer="none"
         fit={(p.fit as "cover" | "contain") ?? "cover"}
-        {...(size(p.width) !== undefined ? { w: size(p.width) } : {})}
-        {...(size(p.height) !== undefined ? { h: size(p.height) } : {})}
-        {...(size(p.maxWidth) !== undefined ? { maxW: size(p.maxWidth) } : { maxW: "full" })}
-        {...(size(p.maxHeight) !== undefined ? { maxH: size(p.maxHeight) } : {})}
-        {...(typeof p.aspect === "number" ? { aspect: p.aspect } : {})}
+        {...box}
         {...(r !== undefined ? { radius: r, clip: r } : {})}
         {...(p.border ? { border: t.c.border } : {})}
+        {...(pending ? { fill: mix(t.c.foreground, 4, t.c.background) } : {})}
         {...(zoomable ? { onPress: () => setOpen(true), cursor: "zoomIn" } : {})}
         {...(typeof p.alt === "string" ? { label: p.alt } : {})}
+        onLoad={onLoad}
       />
+      {preload.length ? (
+        <box absolute={{ left: 0, top: 0 }} w={0} h={0} opacity={0} inert>
+          {preload.map((s) => (
+            <PreloadImage key={s} given={s} />
+          ))}
+        </box>
+      ) : null}
       {zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} referrer="none" {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
     </>
   );
+}
+
+/** One of an Image's `preload` sources, fetched and decoded out of sight, its size noted for when the Image moves to it. */
+function PreloadImage({ given }: { given: string }) {
+  const src = useImageSrc(given);
+  const onLoad = useCallback((e: { src: string; w: number; h: number }) => noteImageSize(given, { w: e.w, h: e.h }), [given]);
+  return src ? <image src={src} referrer="none" w={0} h={0} preload onLoad={onLoad} /> : null;
 }
 
 /**

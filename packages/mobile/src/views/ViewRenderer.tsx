@@ -52,7 +52,7 @@ import { ZoomableImageView } from "../components/ZoomableImageView";
 import { Icon } from "../components/Icon";
 import { useT } from "../i18n";
 import { openWebLink } from "../lib/open-web-link";
-import { useCloudDriveFileUri } from "../lib/use-cloud-drive-file-uri";
+import { resolveCloudDriveFileUri, useCloudDriveFileUri } from "../lib/use-cloud-drive-file-uri";
 import type { Colors } from "../theme/colors";
 import { fonts } from "../theme/fonts";
 import { ViewCanvas } from "./ViewCanvas";
@@ -505,21 +505,71 @@ function ViewAudio({ p }: { p: Record<string, unknown> }) {
   return src ? <AudioPlayerView key={src} uri={src} inline loop={Boolean(p.loop)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} /> : null;
 }
 
+/** The size each image source drew at, so an Image given it again (another tab, a remount, a flip back) takes its final size on the first frame. */
+const imageSizes = new Map<string, { w: number; h: number }>();
+const IMAGE_SIZES_MAX = 512;
+const imageSizeKey = (src: string) => (src.length > 512 ? `${src.length}\u0000${src.slice(0, 96)}\u0000${src.slice(-160)}` : src);
+const noteImageSize = (src: string, size: { w: number; h: number }) => {
+  const key = imageSizeKey(src);
+  imageSizes.delete(key);
+  imageSizes.set(key, size);
+  for (const k of imageSizes.keys()) {
+    if (imageSizes.size <= IMAGE_SIZES_MAX) break;
+    imageSizes.delete(k);
+  }
+};
+/** The box an image with no size of its own holds before anything about it is known. */
+const PLACEHOLDER_ASPECT = 16 / 10;
+const PRELOAD_MAX = 16;
+
+/** Loads an Image's `preload` sources into the memory and disk caches, Drive files through their signed URLs. */
+function usePreload(sources: readonly string[]) {
+  const key = sources.join("\n");
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    void Promise.all(
+      key.split("\n").map((src) => {
+        const path = driveImagePath(src);
+        return path ? resolveCloudDriveFileUri(path).catch(() => null) : Promise.resolve(src);
+      }),
+    ).then((uris) => {
+      const ready = uris.filter((u): u is string => !!u);
+      if (live && ready.length) void Image.prefetch(ready, "memory-disk").catch(() => false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+}
+
+/**
+ * An Image takes its final size on the first frame once its size is known (it drew before), keeps its picture and box while a
+ * new source loads (expo-image holds the last image until the next one is ready), and only an image never seen holds a quiet
+ * 16:10 box until it loads.
+ */
 function ViewImage({ p }: { p: Record<string, unknown> }) {
   const { colors } = useRender();
   const inPressable = useContext(InPressable);
   const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
   const [open, setOpen] = useState(false);
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const given = String(p.src ?? "");
-  // Photos a view kept in Drive (`stella://drive/…`) load through a signed URL.
+  const known = imageSizes.get(imageSizeKey(given));
+  const [seen, setSeen] = useState<{ w: number; h: number } | null>(known ?? null);
+  // Photos a view kept in Drive (`stella://drive/…`) load through a signed URL; while a new one's is on its way, the last one stays.
   const drivePath = driveImagePath(given);
   const drive = useCloudDriveFileUri(drivePath);
-  const src = drivePath ? (drive.uri ?? "") : given;
+  const last = useRef("");
+  const resolved = drivePath ? (drive.uri ?? "") : given;
+  if (resolved) last.current = resolved;
+  const src = resolved || (given ? last.current : "");
+  const current = useRef({ given });
+  current.current = { given };
+  const natural = known ?? seen;
   const r = radiusOf(p.radius);
   const width = sizeOf(p.width);
   const height = sizeOf(p.height);
-  const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : height === undefined ? (natural ? natural.w / natural.h : 16 / 9) : undefined;
+  const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : width !== undefined && height !== undefined ? undefined : natural ? natural.w / natural.h : PLACEHOLDER_ASPECT;
   const style: ImageStyle = {
     width: width ?? (height === undefined ? "100%" : undefined),
     ...(height !== undefined ? { height } : {}),
@@ -528,14 +578,23 @@ function ViewImage({ p }: { p: Record<string, unknown> }) {
     ...(sizeOf(p.maxHeight) !== undefined ? { maxHeight: sizeOf(p.maxHeight) } : {}),
     ...(r !== undefined ? { borderRadius: r, overflow: "hidden" } : {}),
     ...(p.border ? { borderWidth: 1, borderColor: colors.border } : {}),
+    ...(natural ? {} : { backgroundColor: mix(colors.text, 4, colors.background) }),
   };
+  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given))].slice(0, PRELOAD_MAX) : [];
+  usePreload(preload);
   const image = (
     <Image
-      source={{ uri: src }}
+      source={src ? { uri: src } : null}
       contentFit={p.fit === "contain" ? "contain" : "cover"}
+      cachePolicy="memory-disk"
       style={style}
       accessibilityLabel={typeof p.alt === "string" ? p.alt : undefined}
-      onLoad={(e) => (e.source.width > 0 && e.source.height > 0 ? setNatural({ w: e.source.width, h: e.source.height }) : undefined)}
+      onLoad={(e) => {
+        const size = { w: e.source.width, h: e.source.height };
+        if (!(size.w > 0 && size.h > 0)) return;
+        noteImageSize(current.current.given, size);
+        setSeen((was) => (was && was.w === size.w && was.h === size.h ? was : size));
+      }}
     />
   );
   if (!zoomable) return image;

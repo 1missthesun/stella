@@ -25,6 +25,9 @@ thread_local! {
     /// Nodes laid out from an image still decoding (an unsized `<image>`, a markdown picture):
     /// they build again once one lands.
     static SIZING: RefCell<HashMap<u32, Vec<rune::image::Image>>> = RefCell::new(HashMap::new());
+    /// The decoded image each raster `<image>` last drew, by node: given a new `src`, it keeps
+    /// drawing that one until the new one decodes, as `<img>` keeps its picture while the next loads.
+    static SHOWN: RefCell<HashMap<u32, rune::image::Image>> = RefCell::new(HashMap::new());
     /// The size each SVG `<image>` last drew at, by node: its drawing's longest side in points
     /// and the device pixels to a point.
     static DRAWN: RefCell<HashMap<u32, (f32, f32)>> = RefCell::new(HashMap::new());
@@ -222,13 +225,20 @@ fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: boo
 /// maximums with the ratio kept, as `<img>` does. An SVG draws from a raster of the size it draws
 /// at once it has laid out, the first raster until that one lands.
 pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
-    let Some(src) = p.src.as_deref() else { return el() };
+    let Some(src) = p.src.as_deref().filter(|s| !s.is_empty()) else {
+        SHOWN.with(|m| m.borrow_mut().remove(&n));
+        return el();
+    };
     let size = match &p.w {
         Some(crate::props::Size::Pt(w)) => *w,
         _ => 64.0,
     };
-    let Some(img) = load(eng, src, size) else { return el() };
+    let Some(img) = load(eng, src, size) else {
+        SHOWN.with(|m| m.borrow_mut().remove(&n));
+        return el();
+    };
     let svg = is_svg(eng, src);
+    let img = if svg { img } else { retained(n, img) };
     let shown = match svg.then(|| drawn_svg(eng, n, src)).flatten() {
         Some(sized) if sized.is_ready() => sized,
         Some(sized) => {
@@ -258,6 +268,29 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         }
     }
     e
+}
+
+/// What raster `<image>` `n` draws for `img`: `img` once it has decoded (or failed), until then
+/// the image `n` drew before, building again when `img` lands.
+fn retained(n: u32, img: rune::image::Image) -> rune::image::Image {
+    SHOWN.with(|m| {
+        let mut m = m.borrow_mut();
+        if img.is_ready() {
+            if img.error().is_none() {
+                m.insert(n, img.clone());
+            } else {
+                m.remove(&n);
+            }
+            return img;
+        }
+        match m.get(&n) {
+            Some(was) if was.id() != img.id() => {
+                rebuild_when_decoded(n, &img);
+                was.clone()
+            }
+            _ => img,
+        }
+    })
 }
 
 /// Builds node `n` again once `img` has decoded, when it hasn't yet.
@@ -489,6 +522,7 @@ pub fn forget(n: u32) {
     RASTERS.with(|m| m.borrow_mut().remove(&n));
     SHAPES.with(|m| m.borrow_mut().remove(&n));
     SIZING.with(|m| m.borrow_mut().remove(&n));
+    SHOWN.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
 }
 

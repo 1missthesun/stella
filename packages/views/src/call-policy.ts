@@ -99,7 +99,7 @@ export function containCanvasCommands(commands: unknown): unknown {
 }
 
 /**
- * An inline view's tree as it may be shown: Image, Video and Audio sources other than data: URIs
+ * An inline view's tree as it may be shown: Image, Video and Audio sources (and Image preloads) other than data: URIs
  * are dropped (nothing loads from the network or the Drive), as are Markdown images and canvas
  * images. Changes the tree in place (it is the run's own, fresh from its post) and returns it.
  */
@@ -126,6 +126,7 @@ export function containTree<T extends ViewChild | null>(tree: T): T {
     const p = node.p && typeof node.p === "object" ? node.p : null;
     {
       if (p && MEDIA_NODES.has(node.t) && "src" in p && !contained(p.src)) p.src = "";
+      if (p && node.t === "Image" && "preload" in p) p.preload = Array.isArray(p.preload) ? p.preload.filter(contained) : [];
       if (node.t === "Markdown" && Array.isArray(node.c)) {
         for (let i = 0; i < node.c.length; i++) if (typeof node.c[i] === "string") node.c[i] = markdownContained(node.c[i] as string);
       }

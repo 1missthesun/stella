@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import type { LegendListRef } from "@legendapp/list/react";
-import { AT_BOTTOM_TOLERANCE_PX, shouldFollowSend } from "@/shell/chat-follow-target";
+import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX, shouldFollowSend } from "@/shell/chat-follow-target";
 import {
   ChatHistoryPaginationGate,
   emitChatHistoryPaginationDebug,
@@ -18,14 +18,6 @@ const THUMB_MIN_HEIGHT = 24;
 const THUMB_FADE_MS = 1200;
 const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
-/**
- * Near the end means a reader only a touch short of it, as if nudged up by accident: the latest message's last
- * line or two hidden (the column's 28 pt bottom padding plus about a line and a half). When something lands
- * below, that reader is pulled down to it on a glide. Anyone farther up is reading and nothing moves. A fixed
- * distance, not a share of the window or the message, so a tall reply never widens it. The engine only
- * follows a viewport that sits on its very end, so without this a reader a few points short was left behind.
- */
-const NEAR_END_PULL_PX = 64;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
 const AT_END_PX = 1;
@@ -246,7 +238,7 @@ export function useChatScrollManagement({
       const grew = next.maxY - prev.maxY;
       if (grew <= 0.5 || next.y - prev.y >= grew - 0.5) return;
       const before = prev.maxY - prev.y;
-      if (before > NEAR_END_PULL_PX) return;
+      if (before > NEAR_END_PX) return;
       if (followRef.current && before <= 0.5) return;
       if (isUserScrollingRef.current || hasNewerEventsRef.current) return;
       setFollow(true);

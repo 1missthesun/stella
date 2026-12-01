@@ -79,7 +79,10 @@ const requestCards = (key: string): Promise<Resolved | null> => {
   const owned = key.startsWith(OWNER_MARK) ? key.slice(1).split(OWNER_MARK) : null;
   const owner = owned ? owned[0]! : null;
   const drivePaths = (owned ? owned[1]! : key).split("\n");
-  const drive = (owner ? remoteConversations()?.drive?.(owner) : null) ?? backendClient;
+  // A paired computer's file comes only from that computer: while it can't be reached there are no
+  // cards, never the account Drive's file at the same path.
+  const drive = owner ? (remoteConversations()?.drive?.(owner) ?? null) : backendClient;
+  if (!drive) return Promise.resolve(null);
   const bridge = window.desktop?.chatEvidence;
   const epoch = readBackendAccountEpoch();
   const work = (async (): Promise<Resolved> => {

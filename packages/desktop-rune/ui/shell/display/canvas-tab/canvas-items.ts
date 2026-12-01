@@ -14,6 +14,8 @@ export type CanvasHtmlItem = {
   createdAt: number;
   driveBacked?: boolean;
   cloudDrivePath?: string;
+  /** A page in a paired computer's own Drive: that computer's chat (as this device names it). */
+  driveOwner?: string;
 };
 
 export const canvasDisplayTabId = (filePath: string): string =>

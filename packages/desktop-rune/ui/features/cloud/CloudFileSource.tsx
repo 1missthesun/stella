@@ -2,7 +2,11 @@ import { serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { isDocumentFolderAsset } from "@stella/contracts/html-relative-assets";
 import type { DriveFileUrl } from "@stella/contracts/backend/drive";
-import { remoteConversations } from "@stella/contracts/remote-conversations";
+import {
+  onRemoteConversationsProvided,
+  remoteConversations,
+  subscribeRemoteConversations,
+} from "@stella/contracts/remote-conversations";
 import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
 import {
   backendClient,
@@ -52,8 +56,26 @@ subscribeBackendAccount(() => {
  */
 export type DriveOwner = string | null | undefined;
 
-const driveBackend = (owner: DriveOwner) => (owner ? remoteConversations()?.drive?.(owner) : null) ?? backendClient;
-const linkKey = (path: string, owner: DriveOwner) => (owner ? `${owner}\0${path}` : path);
+export class PeerDriveUnavailableError extends Error {
+  constructor() {
+    super("The computer this file is on isn’t connected right now.");
+    this.name = "PeerDriveUnavailableError";
+  }
+}
+
+/**
+ * The store a Drive file is read from: the account's, or for a paired computer's file only that
+ * computer's own. While that computer can't be reached the read fails, never falling back to the
+ * account Drive, which may hold a different file at the same path.
+ */
+const driveBackend = (owner: DriveOwner) => {
+  if (!owner) return backendClient;
+  const peer = remoteConversations()?.drive?.(owner);
+  if (!peer) throw new PeerDriveUnavailableError();
+  return peer;
+};
+// Every cached link and read is keyed by whose Drive it is and the file's full path.
+const linkKey = (path: string, owner: DriveOwner) => (owner ? `peer\0${owner}\0${path}` : `account\0${path}`);
 
 const isLinkFresh = (path: string, entry: CachedLink, link: DriveFileUrl, owner?: DriveOwner): boolean => {
   // Another computer's Drive versions aren't watched here: its links hold until they expire.
@@ -81,7 +103,7 @@ export const driveFileLink = async (path: string, owner?: DriveOwner): Promise<D
       return link;
     }
   }
-  const value = driveBackend(owner).call("drive.fileUrl", { path });
+  const value = (async () => await driveBackend(owner).call("drive.fileUrl", { path }))();
   const entry: CachedLink = { at: steadyNow(), value, resolved: null };
   links.set(key, entry);
   value.then(
@@ -175,8 +197,29 @@ export const prefetchDriveFile = (
 const initialDriveTag = (path: string, owner: DriveOwner): string | null =>
   (owner ? undefined : driveFileVersions.version(path)) ?? peekDriveFileLink(path, owner)?.version ?? null;
 
+/** Counts paired computers coming and going, so a paired computer's file is asked for again once it's back. */
+const usePeerDriveGeneration = (owner: DriveOwner): number => {
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (!owner) return;
+    const bump = () => setGeneration((value) => value + 1);
+    let unsubscribe = subscribeRemoteConversations(bump);
+    const stopProvided = onRemoteConversationsProvided(() => {
+      unsubscribe();
+      unsubscribe = subscribeRemoteConversations(bump);
+      bump();
+    });
+    return () => {
+      stopProvided();
+      unsubscribe();
+    };
+  }, [owner]);
+  return generation;
+};
+
 export function CloudFileSource({ path, owner, children }: { path: string; owner?: DriveOwner; children: ReactNode }) {
   const id = useId();
+  const peerGeneration = usePeerDriveGeneration(owner);
   const revision = useDriveFileRevision(owner ? null : path);
   const [base, setBase] = useState<{ path: string; tag: string | null }>(() => ({
     path,
@@ -199,6 +242,10 @@ export function CloudFileSource({ path, owner, children }: { path: string; owner
       live = false;
     };
   }, [current.tag, id, owner, path]);
+  // A paired computer's file that couldn't be reached is asked for again when computers change.
+  useEffect(() => {
+    if (owner && peerGeneration > 0) setBase((value) => (value.tag?.startsWith("mount:") ? { path: value.path, tag: null } : value));
+  }, [owner, peerGeneration]);
   useEffect(() => {
     if (!owner) driveFileVersions.track(path);
   }, [owner, path]);

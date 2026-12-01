@@ -268,6 +268,7 @@ const localPayloadToTabSpec = (
           title: title || basenameOf(payload.filePath),
           createdAt: payload.createdAt,
           cloudDrivePath: payload.cloudDrivePath,
+          ...(payload.cloudDriveOwner ? { driveOwner: payload.cloudDriveOwner } : {}),
         };
         return {
           id: canvasDisplayTabId(payload.filePath),

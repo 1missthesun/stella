@@ -4,6 +4,7 @@ import { useDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
 import { driveFileVersions, useDriveFileRevision, useDriveFileVersion } from "@/features/cloud/drive-file-versions";
 import { useCloudDriveHtml } from "@/features/cloud/use-cloud-drive-html";
+import { PeerDriveUnavailableError } from "@/features/cloud/CloudFileSource";
 import { subscribeBackendAccount } from "@/platform/backend/backend-client";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
 import type { CanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
@@ -373,8 +374,14 @@ const CloudCanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
 
 const CanvasHeroFrameContent = ({ item }: { item: CanvasHtmlItem }) => {
   const fileSource = useContext(DisplayFileSourceContext);
-  if (fileSource?.driveOwner && fileSource.drivePath) {
-    return <PeerDriveCanvasHeroFrameContent item={item} source={fileSource} drivePath={fileSource.drivePath} />;
+  const owner = fileSource?.driveOwner ?? item.driveOwner;
+  if (owner) {
+    // A paired computer's page renders only from that computer's own file source, never by path
+    // from this device's account Drive or disk, which may hold a different page at the same path.
+    if (fileSource?.driveOwner === owner && fileSource.drivePath) {
+      return <PeerDriveCanvasHeroFrameContent item={item} source={fileSource} drivePath={fileSource.drivePath} />;
+    }
+    return <CanvasHeroFrameDocument item={item} location={null} frame={null} error={new PeerDriveUnavailableError().message} loading={false} />;
   }
   const drivePath = item.cloudDrivePath ?? (item.driveBacked ? item.filePath.replace(/^\/+/u, "") : fileSource?.drivePath);
   if (drivePath && /\.html?$/iu.test(drivePath) && canvasDriveUrlApi()) return <DriveCanvasHeroFrameContent item={item} drivePath={drivePath} />;

@@ -55,7 +55,6 @@
     },
     "v3": {
       "usage": {
-        "title": "Utilizare",
         "oneTimeNote": "O singură dată, nu se resetează",
         "resets": "Se resetează {date}",
         "credit": "Credit suplimentar",
@@ -67,12 +66,7 @@
         "creditTitle": "Funcționează pe credit suplimentar",
         "creditBody": "Limita planului tău este atinsă până la {date}. Creditul acoperă ce face Stella până atunci.",
         "upgradeTo": "Treci la {plan}",
-        "percentUsed": "{percent} folosit",
-        "leftSummary": "~{replies} replies or ~{voice} min live voice left",
-        "leftRepliesOnly": "~{replies} replies left",
-        "leftNone": "0 replies left",
-        "pacingNote": "5-hour and weekly limits pace your usage across the month so one busy stretch can't use it all up.",
-        "lighterModelNote": "You're near your limit, so new chats use the lighter model until it resets at {time}."
+        "percentUsed": "{percent} folosit"
       },
       "plan": {
         "lede": "Aceeași Stella în fiecare plan. Planurile mai mari oferă mai multă utilizare.",
@@ -87,14 +81,7 @@
       "includes": {
         "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
-        "byok": "Folosește propriile modele și chei",
-        "freeReach": "~55 replies or ~10 min live voice (one-time)",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
-        "smarterChat": "Smarter Stella in chat",
-        "smarterEverywhere": "Smarter model in chat and every task",
-        "manyTasks": "Run many tasks at once"
+        "byok": "Folosește propriile modele și chei"
       },
       "mobile": {
         "usageRow": "Luna aceasta",

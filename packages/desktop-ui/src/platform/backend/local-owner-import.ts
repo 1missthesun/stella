@@ -26,7 +26,7 @@ const HOST_WAIT_TRIES = 30;
 
 type Claims = Map<string, { subject: string; mark: string }>;
 
-type Imports = Required<LocalOwnerImports>;
+type Imports = Required<Omit<LocalOwnerImports, "reserveAsOf">> & Pick<LocalOwnerImports, "reserveAsOf">;
 
 type PendingSignIn = { subject: string; at: number };
 
@@ -81,10 +81,18 @@ const writePending = (pending: PendingSignIn[]): void => {
   }
 };
 
-/** `subject` signed in: kept until it has taken what no account had (one entry while the same account stays). */
+/**
+ * `subject` signed in at `at`: kept until it has taken what no account had by then. While the
+ * latest waiting sign-in is the same account's, that one moves to `at` (nothing could be owed to
+ * another account in between).
+ */
 const notePending = (subject: string, at: number): void => {
   const pending = readPending();
-  if (pending.at(-1)?.subject === subject) return;
+  const last = pending.at(-1);
+  if (last?.subject === subject) {
+    if (last.at < at) writePending([...pending.slice(0, -1), { subject, at }]);
+    return;
+  }
   writePending([...pending, { subject, at }]);
 };
 
@@ -330,14 +338,30 @@ export const startLocalOwnerImport = (options: LocalOwnerImportOptions): (() => 
       try {
         await adoptLegacyMarks(imports);
         // Each sign-in still waiting takes what was there when it happened, in order, before this
-        // account takes anything; while one can't, none after it does.
-        for (const entry of readPending()) {
+        // account takes anything; while one can't, none after it does. Only a store that says it
+        // kept to the sign-in's time takes for one: with any other, the only sign-in it may take
+        // for is this one, when no other waits (everything unclaimed now is this account's).
+        const pending = readPending();
+        for (const [index, entry] of pending.entries()) {
           if (!live()) return;
-          await imports.reserve(entry.subject, entry.at);
+          if (!imports.reserveAsOf) {
+            if (index === pending.length - 1 && entry.subject === options.subject) break;
+            console.warn("[local-owner] An earlier sign-in waits for this computer's store to be updated; nothing is taken until then.");
+            return;
+          }
+          const taken = await imports.reserveAsOf(entry.subject, entry.at);
+          if (taken?.asOf !== entry.at) {
+            console.warn("[local-owner] This computer's store didn't keep to an earlier sign-in's time; nothing is taken until it does.");
+            return;
+          }
           donePending(entry);
         }
         if (!live()) return;
         claims = claimsOf(await imports.reserve(options.subject));
+        if (!imports.reserveAsOf) {
+          const own = pending.at(-1);
+          if (own) donePending(own);
+        }
         if (!live()) return;
       } catch (error) {
         if (!live()) return;

@@ -36,8 +36,10 @@ export type LocalOwnerApi = {
     list(): Promise<LocalImportClaim[]>;
     /** False when another account took the item first. */
     claim(item: string, subject: string, mark: string): Promise<boolean>;
-    /** `subject` takes every item no account has yet (made by `asOf`, when given), at once; every claim. */
-    reserve(subject: string, asOf?: number): Promise<LocalImportClaim[]>;
+    /** `subject` takes every item no account has yet, at once; every claim. */
+    reserve(subject: string): Promise<LocalImportClaim[]>;
+    /** `subject`, signed in at `asOf`, takes every item no account has yet made by then; every claim and the `asOf` kept to. */
+    reserveAsOf(subject: string, asOf: number): Promise<{ asOf: number; claims: LocalImportClaim[] }>;
     /** False unless `subject` took the item. */
     checkpoint(item: string, subject: string, mark: string): Promise<boolean>;
     driveFiles(): Promise<LocalImportFile[]>;
@@ -227,8 +229,9 @@ export const localOwnerApi = (): LocalOwnerApi => ({
   imports: {
     list: async () => (await (await settledStore()).internal("imports.list", {})) as LocalImportClaim[],
     claim: async (item, subject, mark) => (await (await settledStore()).internal("imports.claim", { item, subject, mark })) === true,
-    reserve: async (subject, asOf) =>
-      (await (await settledStore()).internal("imports.reserve", { subject, ...(asOf === undefined ? {} : { asOf }) })) as LocalImportClaim[],
+    reserve: async (subject) => (await (await settledStore()).internal("imports.reserve", { subject })) as LocalImportClaim[],
+    reserveAsOf: async (subject, asOf) =>
+      (await (await settledStore()).internal("imports.reserveAsOf", { subject, asOf })) as { asOf: number; claims: LocalImportClaim[] },
     checkpoint: async (item, subject, mark) =>
       (await (await settledStore()).internal("imports.checkpoint", { item, subject, mark })) === true,
     driveFiles: async () => (await (await settledStore()).internal("imports.driveFiles", {})) as LocalImportFile[],

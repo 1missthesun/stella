@@ -519,10 +519,14 @@ declare module "@stella/view" {
     };
     /** HTTPS straight from the device, without CORS. Public internet only. */
     fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
+    /** Both need the user's press in the view: `readText` within 10 s of it, `writeText` within a minute (a copy may wait on an `ask`). */
     clipboard: { writeText(text: string): Promise<void>; readText(): Promise<string> };
+    /** Opens a web, mail or phone link: one per press, within 10 s of it. */
     openUrl(url: string): Promise<void>;
+    /** Works once the user has pressed something in the view (a timer they started notifies when it ends); 6 a minute. */
     notify(title: string, options?: { body?: string }): Promise<void>;
     haptic(kind?: "light" | "medium" | "heavy" | "success" | "warning" | "error" | "selection"): Promise<void>;
+    /** One per press, within 10 s of it. */
     share(content: { text?: string; url?: string; title?: string }): Promise<void>;
     /** Opens the device's picker; null if cancelled. Images come with `width`, `height` and a `dataUrl` preview. */
     pickFile(options?: PickFileOptions & { multiple?: false }): Promise<PickedFile | null>;
@@ -552,6 +556,7 @@ declare module "@stella/view" {
     ask(prompt: string, options?: AskOptions | string): Promise<string>;
     /** Sends a message to the conversation the view belongs to, marked as from the view. Call it from a press, submit or key handler: one message per press, within 10 s of it (it rejects otherwise, and past 6 a minute). */
     send(message: string): Promise<void>;
+    /** Where the user is, from a press in the view (within 10 s of it): a "Use my location" button, not on open. */
     location(): Promise<{ latitude: number; longitude: number; accuracy: number } | null>;
     readonly platform: "desktop" | "web" | "ios" | "android";
   };

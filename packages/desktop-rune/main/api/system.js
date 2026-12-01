@@ -975,17 +975,18 @@ export const createSystemApi = (options) => {
                     : null;
                 return await callRuntimeAppService("listClaudeCodeModels", apiKey ? { apiKey } : {});
             },
-            /** @type {(payload?: { forceRefresh?: boolean }) => RuntimeModelCatalogSnapshot | Promise<RuntimeModelCatalogSnapshot>} */
+            /** @type {(payload?: { forceRefresh?: boolean; discoverLocalModels?: boolean }) => RuntimeModelCatalogSnapshot | Promise<RuntimeModelCatalogSnapshot>} */
             listLlmModels: async (payload) => {
                 const runner = await waitForConnectedRunner(options.getStellaHostRunner, {
                     timeoutMs: 10_000,
                     unavailableMessage: "Stella runtime model catalog is not ready.",
                     onRunnerChanged: options.onStellaHostRunnerChanged,
                 });
-                const forceRefresh = Boolean(payload) &&
-                    typeof payload === "object" &&
-                    payload.forceRefresh === true;
-                return await runner.listModels({ forceRefresh });
+                const request = Boolean(payload) && typeof payload === "object" ? payload : {};
+                return await runner.listModels({
+                    forceRefresh: request.forceRefresh === true,
+                    discoverLocalModels: request.discoverLocalModels === true,
+                });
             },
             /** @type {(payload: Partial<LocalModelPreferences>) => LocalModelPreferences | null | Promise<LocalModelPreferences | null>} */
             setLocalModelPreferences: (payload) => {

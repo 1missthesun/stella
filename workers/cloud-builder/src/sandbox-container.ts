@@ -710,8 +710,13 @@ export class Sandbox extends DurableObject<Env> {
       await this.#openMeter(world);
       try {
         await admitContainerStart(this.env, sandbox);
+        this.#meterStarting();
         await this.#start(world);
       } catch (error) {
+        if (this.ctx.container?.running) await this.#container.destroy().catch(() => undefined);
+        // A start that failed with its container still up stays on the running meter: the meter tick bills what runs
+        // and stops it when idle, and the cap row stays until that stop settles it.
+        if (this.ctx.container?.running) throw error;
         await settleContainer(this.env, sandbox).catch(() => undefined);
         await this.#closeMeter(Date.now(), undefined, "failed");
         throw error;
@@ -746,6 +751,7 @@ export class Sandbox extends DurableObject<Env> {
         await this.#closeMeter(Date.now(), await this.#readCpu(), "succeeded");
         const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
         await this.#openMeter(owned);
+        this.#meterStarting();
         await this.#meterBaseline().catch(() => undefined);
         console.log(
           JSON.stringify({
@@ -1093,6 +1099,7 @@ export class Sandbox extends DurableObject<Env> {
       settledThrough: now,
       seq: 0,
       lastSeenAt: now,
+      phase: "reserved",
       ...(boot.spare ? { absorbed: true as const } : {}),
     };
     if (meter.absorbed) {
@@ -1115,6 +1122,16 @@ export class Sandbox extends DurableObject<Env> {
     kv.put(METER_KEY, meter);
     kv.put(METER_DUE_KEY, now + METER_TICK_MS);
     await this.#armAlarm();
+  }
+
+  // Written before the container's start begins, so a container that may be running is never on a reserved meter.
+  #meterStarting(): void {
+    const kv = this.ctx.storage.kv;
+    const meter = kv.get<ContainerMeter>(METER_KEY);
+    if (meter?.phase !== "reserved") return;
+    const now = Date.now();
+    const { phase: _reserved, ...running } = meter;
+    kv.put(METER_KEY, { ...running, startedAt: now, settledThrough: now, lastSeenAt: now } satisfies ContainerMeter);
   }
 
   // The VM's CPU counter starts at its boot.
@@ -1148,7 +1165,11 @@ export class Sandbox extends DurableObject<Env> {
     const closing = kv.get<Array<{ meter: ContainerMeter; until: number; cpuUsec?: number; outcome: CostOutcome }>>(
       METER_CLOSING_KEY,
     ) ?? [];
-    closing.push({ meter, until: Math.max(until, meter.settledThrough), ...(cpuUsec === undefined ? {} : { cpuUsec }), outcome });
+    closing.push(
+      meter.phase === "reserved"
+        ? { meter, until: meter.settledThrough, outcome: "aborted" }
+        : { meter, until: Math.max(until, meter.settledThrough), ...(cpuUsec === undefined ? {} : { cpuUsec }), outcome },
+    );
     kv.put(METER_CLOSING_KEY, closing);
     kv.delete(METER_KEY);
     await this.#flushClosing();
@@ -1164,6 +1185,20 @@ export class Sandbox extends DurableObject<Env> {
     for (const entry of closing) {
       const interval = meterInterval(entry.meter, entry.until, entry.cpuUsec, entry.outcome);
       try {
+        if (entry.meter.phase === "reserved") {
+          // No container started: release the hold with no charge and no cost line.
+          if (!entry.meter.absorbed) {
+            await this.#gate(entry.meter.owner).settleSpend({
+              receiptId: interval.receiptId,
+              chargeMicroCents: 0,
+              reservationId: meterReservationId(entry.meter),
+              release: true,
+            });
+          }
+          this.#meterLog("container_meter_released", { run: entry.meter.run, ...(entry.meter.absorbed ? { absorbed: true } : {}) });
+          settled.add(entry.meter.run);
+          continue;
+        }
         await this.#gate(entry.meter.owner).settleSpend(
           entry.meter.absorbed ? interval : { ...interval, reservationId: meterReservationId(entry.meter), release: true },
         );

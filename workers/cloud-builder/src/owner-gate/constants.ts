@@ -15,6 +15,9 @@ export const OWNER_GATE_RUNNING_GRACE_MS = 60_000;
 export const HOSTING_DAY_KEY = "hostingDay";
 export const CODE_RESTART_KEY = "codeRestartedAt";
 export const AGENT_SPARE_KEY = "agentSpare";
+export const AGENT_SPARE_CLAIM_PREFIX = "agentSpareClaim:";
+/** A claimed spare's return can be replayed for this long, which outlasts any claimer's retries. */
+export const AGENT_SPARE_CLAIM_RETENTION_MS = 24 * 60 * 60_000;
 export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
 /** Only an owner who ran a cloud agent container this recently gets a spare booted ahead of the next one. */
 export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;

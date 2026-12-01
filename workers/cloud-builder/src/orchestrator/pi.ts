@@ -214,7 +214,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   ): Promise<string | null> {
     if (this.env.AGENT_SPARES !== "1") return null;
     const claimed = await this.ownerGate(owner.ownerId)
-      .claimAgentSpare()
+      .claimAgentSpareLease()
+      .then((spare) => spare?.sandboxId ?? null)
       .catch(() => null);
     if (claimed) {
       this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim", { force: true });

@@ -198,6 +198,8 @@ import type {
   OwnerGateCancelInput,
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
+  AgentSpareClaim,
+  AgentSpareReturnDisposition,
 } from "./owner-gate/types.js";
 import {
   HEADER_PRESENCE_DEVICE_ID,
@@ -207,6 +209,8 @@ import {
   HOSTING_DAY_KEY,
   CODE_RESTART_KEY,
   AGENT_SPARE_KEY,
+  AGENT_SPARE_CLAIM_PREFIX,
+  AGENT_SPARE_CLAIM_RETENTION_MS,
   AGENT_CONTAINER_USED_KEY,
   AGENT_SPARE_RECENT_USE_MS,
   AGENT_SPARE_PREWARM_WINDOW_MS,
@@ -268,6 +272,7 @@ const turnGrantId = (turnId: string): string => `turn:${turnId}`;
 const CONVERSATION_SOCKET_REVOKE_TIMEOUT_MS = 5_000;
 
 type AgentSpare = { sandboxId: string; reservedAt: number };
+type AgentSpareClaimRecord = { sandboxId: string; claimedAt: number; disposition?: AgentSpareReturnDisposition };
 
 /** How long a mint waits for the gateway to close the device's previous capability. */
 const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
@@ -1585,29 +1590,59 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     return { sandboxId: candidate };
   }
 
-  /** Takes the owner's spare for a new agent thread; the caller boots the next one. */
-  async claimAgentSpare(): Promise<string | null> {
+  /**
+   * Takes the owner's spare for a new agent thread; the caller boots the next one. The claim names this one handout,
+   * so only its claimer can give the spare back, and a replayed return answers as the first did.
+   */
+  async claimAgentSpareLease(input: { now?: number } = {}): Promise<AgentSpareClaim | null> {
     this.ensureSchema();
+    const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
+    this.pruneAgentSpareClaims(now);
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
     if (!current) return null;
+    const claim = crypto.randomUUID();
     kv.delete(AGENT_SPARE_KEY);
-    return current.sandboxId;
+    kv.put(AGENT_SPARE_CLAIM_PREFIX + claim, {
+      sandboxId: current.sandboxId,
+      claimedAt: now,
+    } satisfies AgentSpareClaimRecord);
+    return { sandboxId: current.sandboxId, claim };
   }
 
   /**
    * Gives back a claimed spare its claimer did not use. It is the owner's spare again unless a newer one was reserved
-   * meanwhile; then the caller stops it (false).
+   * meanwhile; then nobody holds it and the claimer stops it ("displaced"). A claim this gate doesn't know is
+   * "unrecognized": its container may be in use, so it is never stopped.
    */
-  async returnAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
+  async returnAgentSpareLease(input: AgentSpareClaim & { now?: number }): Promise<AgentSpareReturnDisposition> {
     this.ensureSchema();
     const sandboxId = input.sandboxId?.trim() ?? "";
-    if (!sandboxId) throw new TypeError("returnAgentSpare needs a sandbox id.");
+    const claim = input.claim?.trim() ?? "";
+    if (!sandboxId || !claim) throw new TypeError("returnAgentSpareLease needs a sandbox id and its claim.");
+    const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
+    const key = AGENT_SPARE_CLAIM_PREFIX + claim;
+    const record = kv.get<AgentSpareClaimRecord>(key);
+    if (!record || record.sandboxId !== sandboxId) return "unrecognized";
+    if (record.disposition) return record.disposition;
     const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
-    if (current) return current.sandboxId === sandboxId;
-    kv.put(AGENT_SPARE_KEY, { sandboxId, reservedAt: input.now ?? Date.now() } satisfies AgentSpare);
-    return true;
+    let disposition: AgentSpareReturnDisposition;
+    if (!current) {
+      kv.put(AGENT_SPARE_KEY, { sandboxId, reservedAt: now } satisfies AgentSpare);
+      disposition = "kept";
+    } else {
+      disposition = current.sandboxId === sandboxId ? "kept" : "displaced";
+    }
+    kv.put(key, { ...record, disposition } satisfies AgentSpareClaimRecord);
+    return disposition;
+  }
+
+  private pruneAgentSpareClaims(now: number): void {
+    const kv = this.ctx.storage.kv;
+    for (const [key, record] of kv.list<AgentSpareClaimRecord>({ prefix: AGENT_SPARE_CLAIM_PREFIX })) {
+      if (now - record.claimedAt > AGENT_SPARE_CLAIM_RETENTION_MS) kv.delete(key);
+    }
   }
 
   async status(now = Date.now()): Promise<{

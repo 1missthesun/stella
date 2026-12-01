@@ -185,3 +185,8 @@ export type OwnerGateDispatchResult =
 export type OwnerGateStatusResult =
   | { ok: true; response: DispatchStatusResponse }
   | { ok: false; error: DispatchError["error"] };
+
+/** One handout of the owner's spare agent container; only its claimer can give it back. */
+export type AgentSpareClaim = { sandboxId: string; claim: string };
+
+export type AgentSpareReturnDisposition = "kept" | "displaced" | "unrecognized";

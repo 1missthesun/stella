@@ -268,16 +268,20 @@ async fn link(inner: Arc<Inner>, host: EndpointId, mut stopped: watch::Receiver<
                 let mut watch = tokio::time::interval(WATCH_EVERY);
                 let mut heard = (conn.stats().udp_rx.datagrams, Instant::now());
                 let mut last_watch = Instant::now();
+                // One reader for the link's whole life, polled across the watchdog's ticks: a frame
+                // read is never dropped part way (`wire::read` isn't cancel-safe: a tick between a
+                // frame's length and its body would lose the length and misread the body as one).
+                let events = async {
+                    while let Ok(Some(frame)) = wire::read(&mut recv).await {
+                        if frame.get("t").and_then(|t| t.as_str()) == Some("event") {
+                            (inner.emit)(json!({ "kind": "event", "from": id, "body": frame.get("body").cloned().unwrap_or(Value::Null) }));
+                        }
+                    }
+                };
+                tokio::pin!(events);
                 let ended = loop {
                     tokio::select! {
-                        frame = wire::read(&mut recv) => match frame {
-                            Ok(Some(frame)) => {
-                                if frame.get("t").and_then(|t| t.as_str()) == Some("event") {
-                                    (inner.emit)(json!({ "kind": "event", "from": id, "body": frame.get("body").cloned().unwrap_or(Value::Null) }));
-                                }
-                            }
-                            _ => break conn.close_reason(),
-                        },
+                        () = &mut events => break conn.close_reason(),
                         _ = watch.tick() => {
                             let received = conn.stats().udp_rx.datagrams;
                             // A watch that itself ran late (this device asleep or suspended) heard

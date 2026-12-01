@@ -39,7 +39,10 @@ export type ComputerDeps = {
   signedIn(): boolean;
   /** Fires when someone may have signed in or out here. */
   onAccountChange(listener: () => void): () => void;
+  /** Where files devices sent end up, one folder per device; only whole files are ever here. */
   inboxDir: string;
+  /** Where files still arriving are written (`<id>.part`), on the same disk as the inbox; nothing else is kept here, so whatever is left at start is an upload cut short. */
+  stagingDir: string;
   /** This computer's own store (services/local-owner), served while no one is signed in here. */
   owner?: {
     call(name: string, args: unknown): Promise<RpcResponse>;
@@ -71,8 +74,8 @@ const ACCOUNT_OWNS: BackendError = {
 
 export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const channels = new Map<string, Channel>();
-  /** Files arriving, by device and upload id; each is written to `<path>.part` until its last chunk. */
-  const uploads = new Map<string, { device: string; path: string; size: number }>();
+  /** Files arriving, by device and upload id; each is written to `staging` until its last chunk, then moved to `path` in the inbox. */
+  const uploads = new Map<string, { device: string; path: string; staging: string; size: number }>();
   /** Files that arrived whole and no turn has taken yet, and the device that sent each. */
   const arrived = new Map<string, string>();
   /** Live views devices watch on this computer's store, by device and the device's id for each. */
@@ -153,7 +156,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     for (const [uploadKey, upload] of [...uploads]) {
       if (upload.device !== device) continue;
       uploads.delete(uploadKey);
-      removeFile(`${upload.path}.part`);
+      removeFile(upload.staging);
     }
     for (const [path, from] of [...arrived]) {
       if (from !== device) continue;
@@ -331,15 +334,15 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         if (data.length > P2P_FILE_CHUNK * 2) throw new Error("Upload chunk too large.");
         let upload = uploads.get(uploadKey);
         if (!upload || body.offset === 0) {
-          if (upload) removeFile(`${upload.path}.part`);
-          const dir = inboxOf(device);
-          await mkdir(dir, { recursive: true, mode: 0o700 });
-          upload = { device, path: join(dir, `${randomUUID().slice(0, 8)}-${safeName(body.name)}`), size: 0 };
+          if (upload) removeFile(upload.staging);
+          const id = randomUUID();
+          await mkdir(deps.stagingDir, { recursive: true, mode: 0o700 });
+          upload = { device, path: join(inboxOf(device), `${id.slice(0, 8)}-${safeName(body.name)}`), staging: join(deps.stagingDir, `${id}.part`), size: 0 };
           uploads.set(uploadKey, upload);
-          await (await open(`${upload.path}.part`, "w", 0o600)).close();
+          await (await open(upload.staging, "w", 0o600)).close();
         }
         if (body.offset !== upload.size) throw new Error("Upload out of order.");
-        const file = await open(`${upload.path}.part`, "a");
+        const file = await open(upload.staging, "a");
         try {
           await file.write(data);
         } finally {
@@ -348,7 +351,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         upload.size += data.length;
         if (!body.done) return { received: upload.size };
         uploads.delete(uploadKey);
-        await rename(`${upload.path}.part`, upload.path);
+        await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
+        await rename(upload.staging, upload.path);
         arrived.set(upload.path, device);
         return { path: upload.path };
       }
@@ -399,13 +403,14 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     }),
   ];
 
-  // Uploads cut short before this computer last stopped.
-  void readdir(deps.inboxDir, { recursive: true })
+  // Uploads cut short before this computer last stopped: the staging folder holds nothing else. The
+  // inbox is never swept: its files are whole, whatever they are named.
+  void readdir(deps.stagingDir)
     .then((names) => {
-      const arriving = new Set([...uploads.values()].map((upload) => `${upload.path}.part`));
+      const arriving = new Set([...uploads.values()].map((upload) => upload.staging));
       for (const name of names) {
-        const path = join(deps.inboxDir, name);
-        if (name.endsWith(".part") && !arriving.has(path)) removeFile(path);
+        const path = join(deps.stagingDir, name);
+        if (!arriving.has(path)) removeFile(path);
       }
     })
     .catch(() => undefined);

@@ -6,15 +6,66 @@ import {
   protectValue,
   unprotectValue,
 } from "../shared/protected-storage.js";
+import { savedAgeMs } from "@stella/contracts/server-clock";
 import { withFileMutex } from "../shared/file-mutex.js";
 import { writePrivateFile } from "../shared/private-fs.js";
+import {
+  processIdentityIsLive,
+  readProcessIdentity,
+} from "../shared/process-identity.js";
+import {
+  CONNECTOR_APIS_FIELD,
+  CONNECTOR_COMMANDS_FIELD,
+  configuredApiConnectorsPath,
+  configuredCommandsPath,
+  readConfiguredEntriesStrict,
+  referencedTokenKeys,
+  writeConfiguredEntries,
+  type ConnectorConfigEntry,
+} from "./connector-config.js";
 
+/**
+ * The connector credential authority: one file, `connectors/.credentials.json`,
+ * edited only under one kernel-released lock that also covers the connector
+ * configuration. It holds the credentials with their revisions, the pending
+ * references of adds that have not reached the configuration yet (`claims`),
+ * and which process is exchanging each key's refresh grant (`refreshing`).
+ * Fields added here are optional so earlier readers keep working.
+ */
 type TokenStore = {
   version: 2;
   tokens: Record<string, StoredConnectorTokenRecord>;
   revision?: number;
   revisions?: Record<string, number>;
+  claims?: Record<string, PendingReference>;
+  refreshing?: Record<string, RefreshLease>;
 };
+
+/** A process that holds a claim or a refresh; it stops counting once that process is gone. */
+export type ConnectorCredentialProcess = { pid: number; identity: string | null };
+
+type PendingReference = ConnectorCredentialProcess & { tokenKey: string };
+
+type RefreshLease = ConnectorCredentialProcess & { lease: string; startedAt: number };
+
+/** Bumped only when a requester must refuse a writer without it; responses carry it as `authority`. */
+export const CONNECTOR_CREDENTIAL_AUTHORITY = 2;
+
+/** Longer than a refresh exchange may take (its request times out at 60s). */
+const REFRESH_LEASE_MS = 120_000;
+
+let ownIdentity: string | null | undefined;
+
+export const thisConnectorCredentialProcess = (): ConnectorCredentialProcess => {
+  if (ownIdentity === undefined) ownIdentity = readProcessIdentity(process.pid);
+  return { pid: process.pid, identity: ownIdentity };
+};
+
+const processIsLive = (owner: ConnectorCredentialProcess) =>
+  processIdentityIsLive(owner.pid, owner.identity);
+
+const newId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 
 type StoredConnectorTokenRecord = {
   valueProtected: string;
@@ -84,8 +135,16 @@ const readTokenStoreRaw = async (stellaAppDir: string): Promise<string | null> =
   }
 };
 
-const withTokenStoreLock = <T>(stellaAppDir: string, run: () => Promise<T>) =>
-  withFileMutex(`${tokenFile(stellaAppDir)}.lock`, run);
+/**
+ * The one lock for connector credentials and the connector configuration,
+ * across every process using this Stella data folder.
+ */
+export const withConnectorCredentialAuthority = <T>(
+  stellaAppDir: string,
+  run: () => Promise<T>,
+) => withFileMutex(`${tokenFile(stellaAppDir)}.lock`, run);
+
+const withTokenStoreLock = withConnectorCredentialAuthority;
 
 /** Only while holding the token store lock: it may move an unreadable file aside. */
 const readTokenStoreLocked = async (stellaAppDir: string): Promise<TokenStore> => {
@@ -132,6 +191,24 @@ const updateTokenStore = <T>(
     }
     return result;
   });
+
+/** Drops claims and refresh leases whose process is gone or whose lease ran out. */
+const pruneDeadHolders = (store: TokenStore): boolean => {
+  let changed = false;
+  for (const [id, claim] of Object.entries(store.claims ?? {})) {
+    if (!processIsLive(claim)) {
+      delete store.claims![id];
+      changed = true;
+    }
+  }
+  for (const [tokenKey, lease] of Object.entries(store.refreshing ?? {})) {
+    if (!processIsLive(lease) || savedAgeMs(lease.startedAt) > REFRESH_LEASE_MS) {
+      delete store.refreshing![tokenKey];
+      changed = true;
+    }
+  }
+  return changed;
+};
 
 const revisionOf = (store: TokenStore, tokenKey: string) =>
   store.revisions?.[tokenKey] ?? 0;
@@ -190,7 +267,7 @@ export const writeStoredConnectorToken = async (
   stellaAppDir: string,
   tokenKey: string,
   payload: ConnectorTokenPayload,
-  options: { expectedRevision?: number } = {},
+  options: { expectedRevision?: number; refreshLease?: string } = {},
 ): Promise<ConnectorTokenSaveResult> => {
   const valueProtected = protectValue(credentialScope(tokenKey), JSON.stringify(payload));
   const outcome = await updateTokenStore<{
@@ -216,6 +293,9 @@ export const writeStoredConnectorToken = async (
       ...(payload.scopes?.length ? { scopes: payload.scopes } : {}),
     };
     const revision = advanceRevision(store, tokenKey);
+    if (options.refreshLease && store.refreshing?.[tokenKey]?.lease === options.refreshLease) {
+      delete store.refreshing[tokenKey];
+    }
     return {
       result: {
         saved: { committed: true, payload, revision },
@@ -243,6 +323,7 @@ export const deleteStoredConnectorTokens = async (
       if (!existing) continue;
       dropped.push([key, existing.valueProtected]);
       delete store.tokens[key];
+      if (store.refreshing) delete store.refreshing[key];
       advanceRevision(store, key);
     }
     return { result: dropped, changed: dropped.length > 0 };
@@ -251,6 +332,140 @@ export const deleteStoredConnectorTokens = async (
     deleteProtectedValue(credentialScope(key), valueProtected);
   }
 };
+
+/**
+ * Registers a pending reference to `tokenKey` for a connector being added
+ * that is not in the configuration yet; a removal keeps the key while the
+ * claim's process lives. Returns the claim id to release.
+ */
+export const claimConnectorTokenReference = (
+  stellaAppDir: string,
+  tokenKey: string,
+  owner: ConnectorCredentialProcess,
+): Promise<string> =>
+  updateTokenStore(stellaAppDir, (store) => {
+    pruneDeadHolders(store);
+    const id = newId();
+    (store.claims ??= {})[id] = { tokenKey, pid: owner.pid, identity: owner.identity };
+    return { result: id, changed: true };
+  });
+
+export const releaseConnectorTokenReference = (
+  stellaAppDir: string,
+  claimId: string,
+): Promise<void> =>
+  updateTokenStore(stellaAppDir, (store) => {
+    const pruned = pruneDeadHolders(store);
+    const held = Boolean(store.claims?.[claimId]);
+    if (held) delete store.claims![claimId];
+    return { result: undefined, changed: held || pruned };
+  });
+
+export type ConnectorRefreshTurn = StoredConnectorToken &
+  ({ admitted: true; lease: string } | { admitted: false });
+
+/**
+ * Admits one process at a time to exchange `tokenKey`'s refresh grant. The
+ * returned entry is read under the same lock, so an admitted caller decides
+ * from the newest row; one not admitted waits for the holder's commit (a new
+ * revision) or for its lease to end. The admitted caller commits with
+ * `expectedRevision` and `refreshLease`, or ends the lease.
+ */
+export const beginConnectorTokenRefresh = (
+  stellaAppDir: string,
+  tokenKey: string,
+  owner: ConnectorCredentialProcess,
+): Promise<ConnectorRefreshTurn> =>
+  updateTokenStore<ConnectorRefreshTurn>(stellaAppDir, (store) => {
+    const pruned = pruneDeadHolders(store);
+    const entry = entryOf(store, tokenKey);
+    if (!store.tokens[tokenKey]) return { result: { ...entry, admitted: false }, changed: pruned };
+    if (store.refreshing?.[tokenKey]) return { result: { ...entry, admitted: false }, changed: pruned };
+    const lease = newId();
+    (store.refreshing ??= {})[tokenKey] = {
+      lease,
+      pid: owner.pid,
+      identity: owner.identity,
+      startedAt: Date.now(),
+    };
+    return { result: { ...entry, admitted: true, lease }, changed: true };
+  });
+
+export const endConnectorTokenRefresh = (
+  stellaAppDir: string,
+  tokenKey: string,
+  lease: string,
+): Promise<void> =>
+  updateTokenStore(stellaAppDir, (store) => {
+    const pruned = pruneDeadHolders(store);
+    const held = store.refreshing?.[tokenKey]?.lease === lease;
+    if (held) delete store.refreshing![tokenKey];
+    return { result: undefined, changed: held || pruned };
+  });
+
+export type ConnectorRemoval = {
+  removedCommands: unknown[];
+  removedApis: unknown[];
+  deletedTokenKeys: string[];
+};
+
+/**
+ * Removes connector `id` from the configuration and deletes the credential
+ * keys it used that nothing else references, as one step under the authority
+ * lock: the remaining configuration and every live pending claim count as
+ * references. A configuration that can't be read refuses the whole removal.
+ * The configuration is published first, so a crash between the two files
+ * leaves an unused credential, never a connector without its credential.
+ */
+export const removeConnectorAndUnreferencedTokens = (
+  stellaAppDir: string,
+  id: string,
+): Promise<ConnectorRemoval> =>
+  withTokenStoreLock(stellaAppDir, async () => {
+    const commandsPath = configuredCommandsPath(stellaAppDir);
+    const apisPath = configuredApiConnectorsPath(stellaAppDir);
+    const commands = readConfiguredEntriesStrict<ConnectorConfigEntry>(commandsPath, CONNECTOR_COMMANDS_FIELD);
+    const apis = readConfiguredEntriesStrict<ConnectorConfigEntry>(apisPath, CONNECTOR_APIS_FIELD);
+    const removedCommands = commands.filter((entry) => entry.id === id);
+    const removedApis = apis.filter((entry) => entry.id === id);
+    if (removedCommands.length === 0 && removedApis.length === 0) {
+      return { removedCommands, removedApis, deletedTokenKeys: [] };
+    }
+    const remainingCommands = commands.filter((entry) => entry.id !== id);
+    const remainingApis = apis.filter((entry) => entry.id !== id);
+    const store = await readTokenStoreLocked(stellaAppDir);
+    if (removedCommands.length > 0) {
+      await writeConfiguredEntries(commandsPath, CONNECTOR_COMMANDS_FIELD, remainingCommands);
+    }
+    if (removedApis.length > 0) {
+      await writeConfiguredEntries(apisPath, CONNECTOR_APIS_FIELD, remainingApis);
+    }
+    let changed = pruneDeadHolders(store);
+    const stillUsed = referencedTokenKeys(remainingCommands, remainingApis);
+    for (const claim of Object.values(store.claims ?? {})) stillUsed.add(claim.tokenKey);
+    const candidates = new Set(
+      [...removedCommands, ...removedApis]
+        .map((entry) => entry.auth?.tokenKey)
+        .filter((key): key is string => Boolean(key) && !stillUsed.has(key!)),
+    );
+    const dropped: Array<[string, string]> = [];
+    for (const key of candidates) {
+      const existing = store.tokens[key];
+      if (!existing) continue;
+      dropped.push([key, existing.valueProtected]);
+      delete store.tokens[key];
+      if (store.refreshing) delete store.refreshing[key];
+      advanceRevision(store, key);
+      changed = true;
+    }
+    if (changed) {
+      await writePrivateFile(tokenFile(stellaAppDir), `${JSON.stringify(store, null, 2)}\n`);
+    }
+    for (const [key, valueProtected] of dropped) {
+      deleteProtectedValue(credentialScope(key), valueProtected);
+    }
+    return { removedCommands, removedApis, deletedTokenKeys: [...candidates] };
+  });
 
 export const saveConnectorAccessToken = (
   stellaAppDir: string,

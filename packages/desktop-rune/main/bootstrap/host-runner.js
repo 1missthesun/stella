@@ -5,7 +5,7 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { resolveNativeHelperPath } from "../native-helper-path.js";
 import { clearSupersededDeviceId as clearStoredSupersededDeviceId, getOrCreateDeviceIdentity, getOrCreateDeviceSigner, } from "@stella/node-shared/home/device";
-import { deleteStoredConnectorTokens, readStoredConnectorTokenEntry, writeStoredConnectorToken, } from "@stella/node-shared/connectors/token-store";
+import { serveConnectorTokenStoreRequest } from "@stella/node-shared/connectors/token-store-service";
 import { createStellaHostRunner, } from "../stella-host-runner.js";
 import { broadcastLocalChatUpdated, broadcastScheduleUpdated, getAllWindows, pendingRemoteExecutionRequest, } from "./context.js";
 import { startOfficePreviewBridge } from "./office-preview-bridge.js";
@@ -221,25 +221,7 @@ export const createHostRunnerHandlers = (context, options) => ({
         if (!stellaDataDir) {
             return { ok: false, reason: "stella_data_dir_unavailable" };
         }
-        if (request.operation === "load") {
-            return {
-                ok: true,
-                ...(await readStoredConnectorTokenEntry(stellaDataDir, request.tokenKey)),
-            };
-        }
-        if (request.operation === "save") {
-            const saved = await writeStoredConnectorToken(stellaDataDir, request.tokenKey, request.payload, typeof request.expectedRevision === "number"
-                ? { expectedRevision: request.expectedRevision }
-                : {});
-            return {
-                ok: true,
-                committed: saved.committed,
-                revision: saved.revision,
-                ...(saved.committed ? {} : { payload: saved.payload }),
-            };
-        }
-        await deleteStoredConnectorTokens(stellaDataDir, request.tokenKeys);
-        return { ok: true };
+        return await serveConnectorTokenStoreRequest(stellaDataDir, request);
     },
     requestConnectorCredential: (payload) => payload.preregisteredOAuth
         ? context.services.connectorCredentialService.requestPreregisteredOAuth({

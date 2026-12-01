@@ -39,12 +39,11 @@ import {
   getConnectorStateRoot,
   listConfiguredApiConnectors,
   listConfiguredConnectorCommands,
-  claimConnectorTokenKey,
-  removeConfiguredConnector,
   updateConfiguredConnectorCommands,
 } from "./state.js";
 import {
-  deleteConnectorAccessTokens,
+  claimConnectorTokenReference,
+  removeConnectorWithCredentials,
   ConnectorRefreshRejectedError,
   hasConnectorAccessToken,
   loadConnectorTokenPayload,
@@ -774,7 +773,7 @@ export const addMcpConnector = async (
 ): Promise<AddMcpResult> => {
   const { stellaAppDir } = options;
   const { command } = parseAddMcpOptions(raw);
-  const releaseTokenKey = claimConnectorTokenKey(stellaAppDir, command.auth?.tokenKey);
+  const releaseTokenKey = await claimConnectorTokenReference(stellaAppDir, command.auth?.tokenKey);
   let probe: ConnectorBridgeProbe = { tools: [] };
   let probeDeferred = false;
   let probeDeferredReason: string | undefined;
@@ -811,7 +810,9 @@ export const addMcpConnector = async (
       );
     });
   } finally {
-    releaseTokenKey();
+    await releaseTokenKey().catch((error) => {
+      console.warn("[connectors] Could not release a pending credential reference; it lapses when this process exits.", error);
+    });
   }
   if (probeDeferred) {
     await updateMcpToolsCache(stellaAppDir, (cache) => {
@@ -1168,9 +1169,12 @@ const removeLocalMcp = async (
   stellaAppDir: string,
   id: string,
 ): Promise<{ removedCommands: ConnectorCommandConfig[]; removedApis: ApiConnectorConfig[]; tokenKeys: string[] }> => {
-  const removed = await removeConfiguredConnector(stellaAppDir, id, (tokenKeys) =>
-    deleteConnectorAccessTokens(stellaAppDir, tokenKeys),
-  );
+  const removal = await removeConnectorWithCredentials(stellaAppDir, id);
+  const removed = {
+    removedCommands: removal.removedCommands as ConnectorCommandConfig[],
+    removedApis: removal.removedApis as ApiConnectorConfig[],
+    tokenKeys: removal.deletedTokenKeys,
+  };
   await closeConnectorBridgeSessions(stellaAppDir, [id]);
   await updateMcpToolsCache(stellaAppDir, (cache) => {
     delete cache.connectors[id];

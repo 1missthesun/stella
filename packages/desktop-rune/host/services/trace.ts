@@ -83,7 +83,8 @@ export function instrumentReact(config: { scheduleMicrotask: (fn: () => void) =>
   if (!(schedule as { traced?: boolean }).traced) {
     const wrapped = (p: number, cb: (...a: any[]) => any, o?: unknown) => schedule(p, timed(cb, "react.task"), o);
     (wrapped as { traced?: boolean }).traced = true;
-    scheduler.unstable_scheduleCallback = wrapped;
+    // Through Reflect: a bundler that compiles `scheduler` in (the AOT host) refuses an assignment to an import.
+    Reflect.set(scheduler, "unstable_scheduleCallback", wrapped);
   }
   const micro = config.scheduleMicrotask;
   config.scheduleMicrotask = (fn) => micro(timed(fn, "react.sync"));

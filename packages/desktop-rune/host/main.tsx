@@ -1,12 +1,19 @@
 // Entry of the TS host, spawned by the compiled Rune engine, which owns the bridge fds
-// (host/ELEMENTS.md); all logging goes to stderr. Runs the host bundle while it matches the
-// sources (services/host-bundle.ts), else host/app.tsx from source. Only the stdio redirect and
-// the Bun version guard load statically: on a wrong Bun the rest may fail to link.
+// (host/ELEMENTS.md); all logging goes to stderr. Becomes Stella's AOT executable while a build of
+// it matches the sources (services/host-aot.ts), and runs from it compiled; else runs the host
+// bundle while it matches the sources (services/host-bundle.ts), else host/app.tsx from source.
+// Only the stdio redirect and the Bun version guard load statically: on a wrong Bun the rest may
+// fail to link.
 
 import "./services/stdio";
 import "./services/bun-guard";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+
+const { runningAotExecutable } = await import("@stella/node-shared/shared/bun-executable");
+const aot = !!runningAotExecutable();
+// Returns only when the host runs on Bun after all.
+if (!aot) await (await import("./services/host-aot")).startHostAot();
 
 const { defineAppRoot } = await import("../../../scripts/lib/module-paths.mjs");
 const { bootMark } = await import("./services/boot-trace");
@@ -39,8 +46,9 @@ const fromBundle = (file: string): Host | null => {
   }
 };
 
-const bundle = await currentHostBundle();
+if (aot) (await import("./services/host-aot")).hostAotStarted();
+const bundle = aot ? null : await currentHostBundle();
 const bundled = bundle ? fromBundle(bundle) : null;
 const host = bundled ?? (await import("./app"));
-bootMark(bundled ? "host-bundle-loaded" : "host-source-loaded");
-await host.runHost({ bundled: !!bundled });
+bootMark(aot ? "host-aot-loaded" : bundled ? "host-bundle-loaded" : "host-source-loaded");
+await host.runHost({ bundled: !!bundled, aot });

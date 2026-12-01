@@ -470,18 +470,18 @@ if (import.meta.main) {
   // whichever is fresh, AOT first (kernel/shared/runtime-paths.ts).
   if (!process.argv.includes("--no-aot")) {
     try {
-      const { buildRuntimeWorkerAot } = await import("./build-worker-aot.mjs");
-      const aot = await buildRuntimeWorkerAot({
+      const { buildStellaAot } = await import("../../../scripts/build-stella-aot.mjs");
+      const aot = await buildStellaAot({
         force: process.argv.includes("--force"),
-        log: (message) => console.log(`[runtime-aot] ${message}`),
+        log: (message) => console.log(`[stella-aot] ${message}`),
       });
       if (aot.built || aot.reason === "fresh" || aot.reason === "busy") {
-        if (!aot.built) console.log(`[runtime-aot] not built: ${aot.reason}`);
+        if (!aot.built) console.log(`[stella-aot] not built: ${aot.reason}`);
         process.exit(0);
       }
-      console.log(`[runtime-aot] not built: ${aot.reason}; building bytecode instead`);
+      console.log(`[stella-aot] not built: ${aot.reason}; building bytecode instead`);
     } catch (error) {
-      console.error("[runtime-aot] build failed; building bytecode instead:", error);
+      console.error("[stella-aot] build failed; building bytecode instead:", error);
     }
   }
   try {

@@ -9,7 +9,7 @@ import {
   computeRuntimeSourceStamp,
   runtimeBytecodeDir,
 } from "../kernel/shared/runtime-bytecode.js";
-import { checkRuntimeAot, launcherPlatformKey, readRuntimeAotPin } from "../kernel/shared/runtime-aot.js";
+import { bunSupportsInPlaceAot, checkRuntimeAot } from "../kernel/shared/runtime-aot.js";
 import { forkDelayed } from "./effect-runtime.js";
 import { BASH, CLOSE_INHERITED_THEN_EXEC, onPath } from "./lifecycle/spawn.js";
 
@@ -17,7 +17,7 @@ import { BASH, CLOSE_INHERITED_THEN_EXEC, onPath } from "./lifecycle/spawn.js";
 const BUILD_DELAY_MS = 45_000;
 const BUILD_TIMEOUT_MS = 25 * 60_000;
 
-let pending: { stellaRoot: string } | null = null;
+let pending: { stellaRoot: string; force: boolean } | null = null;
 let running = false;
 const failedStamps = new Set<string>();
 
@@ -28,23 +28,22 @@ const builderScript = (stellaRoot: string) =>
 const enabled = (): boolean => process.env.STELLA_RUNTIME_BYTECODE?.trim() !== "0";
 
 /**
- * Nothing to build: the AOT build is fresh, or it cannot be had here (turned
- * off, failed for this tree, or no compiler pinned for this computer) and the
- * bytecode build is fresh or turned off.
+ * Nothing to build for the worker: the AOT build is fresh, or it cannot be
+ * had here (turned off, failed for this tree, or a Bun without in-place AOT)
+ * and the bytecode build is fresh or turned off. The host's part of the AOT
+ * build is the builder's to check (it asks with `force`).
  */
 const upToDate = (stellaRoot: string, bunBinaryPath: string): boolean => {
   const aot = checkRuntimeAot(stellaRoot);
   if (aot.usable) return true;
-  const aotPossible =
-    !["disabled", "failed"].includes(aot.reason) &&
-    Boolean(readRuntimeAotPin(stellaRoot)?.assets[launcherPlatformKey()]);
+  const aotPossible = !["disabled", "failed"].includes(aot.reason) && bunSupportsInPlaceAot(bunBinaryPath);
   if (aotPossible) return false;
   const bytecode = checkRuntimeBytecode(stellaRoot, bunBinaryPath);
   return bytecode.usable || bytecode.reason === "disabled";
 };
 
-const runBuild = (stellaRoot: string, bunBinaryPath: string): void => {
-  if (upToDate(stellaRoot, bunBinaryPath)) return;
+const runBuild = (stellaRoot: string, bunBinaryPath: string, force: boolean): void => {
+  if (!force && upToDate(stellaRoot, bunBinaryPath)) return;
   const script = builderScript(stellaRoot);
   if (!existsSync(script)) return;
   const dir = runtimeBytecodeDir(stellaRoot);
@@ -119,12 +118,15 @@ export const requestRuntimeBytecodeBuild = (args: {
   stellaRoot: string;
   bunBinaryPath: string;
   reason: string;
+  /** Run the builder even when the worker's builds are fresh (the host's part of the AOT build is stale). */
+  force?: boolean;
+  delayMs?: number;
 }): void => {
   if (!enabled() || args.reason === "disabled") return;
   if (pending || running) return;
-  pending = { stellaRoot: args.stellaRoot };
+  pending = { stellaRoot: args.stellaRoot, force: !!args.force };
   getFileLogger()?.process("runtime-bytecode.build-requested", { reason: args.reason });
-  forkDelayed(BUILD_DELAY_MS, () => {
+  forkDelayed(args.delayMs ?? BUILD_DELAY_MS, () => {
     const request = pending;
     pending = null;
     if (!request || running) return;
@@ -133,7 +135,7 @@ export const requestRuntimeBytecodeBuild = (args: {
     void waitForAppHydration()
       .then(() => {
         if (running || failedStamps.has(computeRuntimeSourceStamp(request.stellaRoot))) return;
-        runBuild(request.stellaRoot, args.bunBinaryPath);
+        runBuild(request.stellaRoot, args.bunBinaryPath, request.force);
       })
       .catch(() => undefined);
   });

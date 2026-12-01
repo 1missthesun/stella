@@ -1,7 +1,7 @@
 // What a UI generation registers on the host's long-lived objects (window and document listeners,
 // IPC and store subscriptions, timers, animation frames, sockets). A browser drops all of it with
 // the page; a hot swap keeps the realm, so each registration belongs to the generation whose code
-// made it (the calling frame's sourceURL carries `?swap=<n>`, see ui-loader.ts), whenever it was
+// made it (the calling frame's file says which: ui-code-files.ts), whenever it was
 // made, and is undone when the next generation replaces that one. Anything a replaced generation
 // still tries to register (a reconnect timer, a listener from a late promise) is refused. Without
 // this, every replaced UI stays reachable from a native listener or timer.
@@ -23,9 +23,10 @@ type Generation = {
 type ListenerRecord = { target: WeakRef<object>; listener: WeakRef<object>; type: string; capture: boolean; dispose: Disposer };
 
 const generations = new Map<number, Generation>();
-const GENERATION_FRAME = /\?swap=(\d+)/;
-/** A file of many modules (the UI's boot file, ui-registry.ts): which generation a line's code belongs to. */
-const FILE_FRAME = /([^\s(]+\?swapfile):(\d+):\d+/;
+/** A sourceURL's `?swap=<n>`, or a file of one module's code (ui-code-files.ts) named for its generation. */
+const GENERATION_FRAME = /\?swap=(\d+)|[\\/]ui-swap[\\/]\d+[\\/]g(\d+)-/;
+/** A file of many modules (the UI's boot file, a build's code; ui-registry.ts): which generation a line's code belongs to. */
+const FILE_FRAME = /(?:\(|at )([^()]+?):(\d+):\d+\)?$/;
 const fileLines = new Map<string, (line: number) => number | undefined>();
 /** Host files the UI reaches a registration through (DOM stand-ins, its desktop API and UI event listeners, this file); the frame past them decides. */
 const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|desktop-api)\.|platform[/\\]ui-events\.)|[/\\]main[/\\]api[/\\]define\.|\(native|at native|\[native code\]/;
@@ -77,10 +78,11 @@ function callerGeneration(fn: Function): Generation | null {
     const end = stack.indexOf("\n", start + 1);
     const line = stack.slice(start + 1, end < 0 ? undefined : end);
     const owner = GENERATION_FRAME.exec(line);
-    if (owner) return generations.get(Number(owner[1])) ?? null;
+    if (owner) return generations.get(Number(owner[1] ?? owner[2])) ?? null;
     const inFile = fileLines.size > 0 ? FILE_FRAME.exec(line) : null;
-    if (inFile) {
-      const id = fileLines.get(inFile[1]!)?.(Number(inFile[2]));
+    const lines = inFile ? fileLines.get(inFile[1]!) : undefined;
+    if (lines) {
+      const id = lines(Number(inFile![2]));
       return id === undefined ? null : generations.get(id) ?? null;
     }
     if (!isTransparentFrame(line)) return null;
@@ -419,10 +421,17 @@ export function ownByCaller(fn: Function, close: Disposer): "live" | "host" | "r
 
 export type UiScope = { dispose(): void };
 
-/** Code in `url` (a sourceURL ending in `?swapfile`) belongs to the generation `owner` gives for its line; `null` forgets the file. */
+/**
+ * Code in `url` (a file's path, or a sourceURL ending in `?swapfile`) belongs to the generation
+ * `owner` gives for its line; `null` forgets the file. A required file's frames carry its path
+ * (Bun reads no sourceURL there), so a `?swapfile` URL is known by its path too.
+ */
 export function mapFileLines(url: string, owner: ((line: number) => number | undefined) | null) {
-  if (owner) fileLines.set(url, owner);
-  else fileLines.delete(url);
+  const urls = url.endsWith("?swapfile") ? [url, url.slice(0, -"?swapfile".length)] : [url];
+  for (const key of urls) {
+    if (owner) fileLines.set(key, owner);
+    else fileLines.delete(key);
+  }
 }
 
 /** Opens generation `id` (the `?swap=<id>` in its code's sourceURL) and runs `evaluate`; the scope undoes everything it registers. */

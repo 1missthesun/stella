@@ -10,7 +10,7 @@ import { rotateLogIfOversized } from "../../observability/rotate-file.js";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger.js";
 import { killWorkerProcess } from "./kill.js";
 import { readProcessIdentity } from "@stella/node-shared/shared/process-identity.js";
-import { markRuntimeAotFailed, RUNTIME_AOT_STAMP_ENV } from "../../kernel/shared/runtime-aot.js";
+import { markRuntimeAotFailed, RUNTIME_AOT_STAMP_ENV, STELLA_AOT_ROLE_ENV } from "../../kernel/shared/runtime-aot.js";
 
 /** How long after its spawn an AOT worker's exit counts as failing to start. */
 const AOT_START_GRACE_MS = 30_000;
@@ -121,7 +121,8 @@ const spawnDetachedWorkerProcess = (
       env: {
         ...process.env,
         STELLA_BUN_PATH: bunBinaryPath,
-        ...(aot ? { [RUNTIME_AOT_STAMP_ENV]: aot.stamp } : {}),
+        // The executable runs the worker, never plain Bun (`BUN_BE_BUN`).
+        ...(aot ? { [RUNTIME_AOT_STAMP_ENV]: aot.stamp, [STELLA_AOT_ROLE_ENV]: "worker", BUN_BE_BUN: undefined } : {}),
         ...(transpilerCachePath
           ? { BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCachePath }
           : {}),
@@ -144,7 +145,7 @@ const spawnDetachedWorkerProcess = (
     // for this tree: the next spawn runs the bytecode build or the source.
     // Exit 3 is another worker holding this root's lock, not a broken build.
     if (aot && code !== 0 && code !== 3 && signal === null && Date.now() - spawnedAt < AOT_START_GRACE_MS) {
-      markRuntimeAotFailed(options.stellaAppDir, aot.stamp, `exit ${String(code)}`);
+      markRuntimeAotFailed(options.stellaAppDir, aot.id, `exit ${String(code)}`);
     }
   });
   return { child, bunBinaryPath: aot?.path ?? bunBinaryPath };

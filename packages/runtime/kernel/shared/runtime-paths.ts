@@ -8,6 +8,7 @@ import {
   type RuntimeBytecodeVerdict,
 } from "./runtime-bytecode.js";
 import { checkRuntimeAot, type RuntimeAotVerdict } from "./runtime-aot.js";
+import { runningAotExecutable } from "./bun-executable.js";
 
 const moduleDir = import.meta.dirname;
 
@@ -87,7 +88,7 @@ export function resolveRuntimeWorkerEntry(options?: {
   bunBinaryPath?: string;
 }): {
   path: string;
-  executable?: { path: string; stamp: string };
+  executable?: { path: string; stamp: string; id: string };
   aot: RuntimeAotVerdict | null;
   bytecode: RuntimeBytecodeVerdict | null;
 } {
@@ -97,9 +98,10 @@ export function resolveRuntimeWorkerEntry(options?: {
     return { path: resolveBundledRuntimeFile("worker/entry.js"), aot: null, bytecode: null };
   }
   const stamp = computeRuntimeSourceStamp(root);
-  const aot = checkRuntimeAot(root, stamp);
+  // The executable the host runs first: the two processes then share its pages.
+  const aot = checkRuntimeAot(root, stamp, runningAotExecutable());
   if (aot.usable) {
-    return { path: source, executable: { path: aot.exePath, stamp: aot.stamp }, aot, bytecode: null };
+    return { path: source, executable: { path: aot.exePath, stamp: aot.stamp, id: aot.id }, aot, bytecode: null };
   }
   const bytecode = checkRuntimeBytecode(root, options?.bunBinaryPath);
   if (bytecode.usable) return { path: bytecode.loaderPath, aot, bytecode };

@@ -57,7 +57,7 @@ const STAMP_EXTRA_FILES = [
   "bun.lock",
   "package.json",
   "packages/runtime/scripts/build-worker-bytecode.mjs",
-  "packages/runtime/scripts/build-worker-aot.mjs",
+  "scripts/build-stella-aot.mjs",
   "scripts/lib/module-paths.mjs",
 ];
 
@@ -105,7 +105,7 @@ export const runtimeWorkerEntryVariants = (workerEntryPath: string): string[] =>
     workerEntryPath,
     runtimeSourceEntryPath(root),
     runtimeBytecodeLoaderPath(root),
-    path.join(root, "packages", "desktop", "dist", "runtime-aot", "worker-"),
+    path.join(root, "packages", "desktop", "dist", "aot", "stella-"),
   ];
   return variants.filter((entry, index) => variants.indexOf(entry) === index);
 };

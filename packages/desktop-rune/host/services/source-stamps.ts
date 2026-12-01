@@ -60,6 +60,13 @@ export async function stampAll(files: string[], extra: string[] = []): Promise<R
   return out;
 }
 
+/** Whether every stamp still matches the file it was taken of. */
+export async function stampsMatch(stamps: Record<string, string>): Promise<boolean> {
+  const keys = Object.keys(stamps);
+  const now = await Promise.all(keys.map((key) => stampOf(pathOf(key))));
+  return keys.every((key, i) => now[i] === stamps[key]);
+}
+
 /** The recorded build in `dir` when every stamp matches, else null. */
 export async function currentBuild(dir: string): Promise<BuildManifest | null> {
   let manifest: BuildManifest;
@@ -68,9 +75,7 @@ export async function currentBuild(dir: string): Promise<BuildManifest | null> {
   } catch {
     return null;
   }
-  const keys = Object.keys(manifest.stamps);
-  const now = await Promise.all(keys.map((key) => stampOf(pathOf(key))));
-  for (let i = 0; i < keys.length; i++) if (now[i] !== manifest.stamps[keys[i]!]) return null;
+  if (!(await stampsMatch(manifest.stamps))) return null;
   return { ...manifest, file: path.join(dir, manifest.file) };
 }
 

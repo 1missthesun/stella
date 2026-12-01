@@ -2,7 +2,9 @@
 // update in a WebSocket handler, say) must stay a renderer console error, as in Chromium, and
 // never reach main's uncaughtException handler, which treats it as a main crash and opens a
 // dialog. Listeners main adds for uncaught errors are wrapped so they skip errors whose
-// throwing frame is in the UI bundle (its sourceURL carries `?swap=<n>`, see ui-loader.ts).
+// throwing frame is in UI code (a `?swap=<n>` sourceURL, or a UI code file: ui-code-files.ts).
+
+import { UI_CODE_FRAME } from "./ui-code-files";
 
 const EVENTS = new Set(["uncaughtException", "unhandledRejection"]);
 const ADD = ["on", "addListener", "prependListener", "once", "prependOnceListener"] as const;
@@ -13,7 +15,7 @@ type Listener = (...args: any[]) => unknown;
 export function thrownInUi(error: unknown): boolean {
   const stack = typeof (error as { stack?: unknown })?.stack === "string" ? (error as { stack: string }).stack : "";
   const frame = stack.split("\n").find((line) => /^\s+at .*[/\\]/.test(line));
-  return frame !== undefined && /\?swap=\d+/.test(frame);
+  return frame !== undefined && (/\?swap=\d+/.test(frame) || UI_CODE_FRAME.test(frame));
 }
 
 export function installRendererErrorRouting() {

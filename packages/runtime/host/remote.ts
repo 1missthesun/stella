@@ -17,7 +17,6 @@ import {
   getStellaAppDir,
   resolveRuntimeWorkerEntry,
 } from "../kernel/shared/runtime-paths.js";
-import { pruneRuntimeAotExecutables } from "../kernel/shared/runtime-aot.js";
 import { requestRuntimeBytecodeBuild } from "./runtime-bytecode-build.js";
 import { resolveBunBinaryPath } from "./lifecycle/spawn.js";
 import {
@@ -346,7 +345,7 @@ export class RemoteRuntimeHost {
    * build, else source; a spawn that could not use the AOT build asks for
    * one (or for a bytecode build where AOT cannot be built).
    */
-  private resolveWorkerEntry(): { workerEntryPath: string; workerExecutable?: { path: string; stamp: string } } {
+  private resolveWorkerEntry(): { workerEntryPath: string; workerExecutable?: { path: string; stamp: string; id: string } } {
     if (this.options.workerEntryPath) return { workerEntryPath: this.options.workerEntryPath };
     const bunBinaryPath = this.bunBinaryPath() ?? resolveBunBinaryPath();
     const entry = resolveRuntimeWorkerEntry({ bunBinaryPath });
@@ -364,7 +363,6 @@ export class RemoteRuntimeHost {
         reason: notUsable,
       });
     }
-    if (entry.executable) pruneRuntimeAotExecutables(getStellaAppDir(), entry.executable.path);
     return {
       workerEntryPath: entry.path,
       ...(entry.executable ? { workerExecutable: entry.executable } : {}),
@@ -462,3 +460,5 @@ export class RemoteRuntimeHost {
 const isServerMismatch = (error: unknown): boolean =>
   error instanceof Error && error.message.includes(RUNTIME_SERVER_MISMATCH);
 
+/** For the desktop host: ask for Stella's AOT build (or the worker's bytecode build) in the background. */
+export { requestRuntimeBytecodeBuild } from "./runtime-bytecode-build.js";

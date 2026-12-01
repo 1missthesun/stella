@@ -17,6 +17,7 @@
 import type * as ReactNS from "react";
 import path from "node:path";
 import { evaluateInScope, mapFileLines, type UiScope } from "./ui-scope";
+import { loadUiExpression, loadUiFactories } from "./ui-code-files";
 import { declaredExports, DEPS_KEY, type DepsInfo, type ModuleNode } from "./ui-modules-format";
 import { Ready } from "./ui-ready";
 
@@ -320,14 +321,25 @@ export function createUiRegistry(options: UiRegistryOptions) {
     return ids;
   };
 
-  const compile = (source: string, file: string, gen: number): Factory => {
-    const globals = options.globals?.();
-    const url = `//# sourceURL=${file}?swap=${gen}`;
-    if (!globals) return (0, eval)(`${source}\n${url}`) as Factory;
-    const names = Object.keys(globals).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name));
-    // Shadowed on the factory's first line, so its line numbers stay its own.
-    const outer = (0, eval)(`(function (__globals) { var ${names.map((n) => `${n} = __globals.${n}`).join(", ")}; return (${source}\n); })\n${url}`);
-    return outer(globals) as Factory;
+  /** One module's code as a factory of generation `gen`, loaded from a file of its own (ui-code-files.ts). */
+  const compile = (source: string, file: string, gen: number): Factory =>
+    loadUiExpression(source, file, gen, options.globals?.()) as Factory;
+
+  /**
+   * A build's code, loaded from one file before any of it runs (a first build holds every module):
+   * each factory runs from there the first time its module is evaluated, mapped by line as the
+   * boot file is.
+   */
+  const preloaded = new Map<string, { code: string; factory: Factory; url: string }>();
+  const preload = (code: { [file: string]: ModuleCode }) => {
+    const strings: { [file: string]: string } = {};
+    let n = 0;
+    // Only code the registry took: a module whose code is unchanged keeps its instance.
+    for (const [file, value] of Object.entries(code)) if (typeof value === "string" && entries.get(file)?.code === value) { strings[file] = value; n++; }
+    if (n === 0) return;
+    const { factories, url, starts } = loadUiFactories(strings, options.globals?.());
+    mapFile(url, starts);
+    for (const [file, value] of Object.entries(strings)) preloaded.set(file, { code: value, factory: factories[file] as Factory, url });
   };
 
   const requireFor = (entry: Entry, instance: () => Instance): Require =>
@@ -363,10 +375,15 @@ export function createUiRegistry(options: UiRegistryOptions) {
     const code = entry.code;
     let factory: Factory;
     // A file's factory runs as itself once (its lines map to this generation); again, it is evaluated anew.
+    const ready = typeof code === "string" ? preloaded.get(entry.file) : undefined;
     if (typeof code === "function" && !entry.instance && !booted.has(entry.file)) {
       factory = code;
       booted.add(entry.file);
       bootGen(entry.file, gen);
+    } else if (ready && ready.code === code) {
+      factory = ready.factory;
+      preloaded.delete(entry.file);
+      fileOwners.get(ready.url)?.gens.set(entry.file, gen);
     } else {
       factory = compile(sourceOf(code), entry.file, gen);
     }
@@ -567,7 +584,7 @@ export function createUiRegistry(options: UiRegistryOptions) {
         loadDeps(build.deps, build.deps.code);
         if (build.helpers?.code) {
           const code = build.helpers.code;
-          const make = (typeof code === "function" ? code : (0, eval)(`${code}\n//# sourceURL=stella-ui-helpers.js`)) as () => object;
+          const make = (typeof code === "function" ? code : loadUiExpression(code, "stella-ui-helpers.js", null)) as () => object;
           helpers = { hashes: build.helpers.hashes, value: make() };
         }
       } else if (build.deps.hash !== deps!.info.hash) {
@@ -595,6 +612,8 @@ export function createUiRegistry(options: UiRegistryOptions) {
           changed.push(entry);
         }
       }
+      for (const file of preloaded.keys()) if (!entries.get(file) || entries.get(file)!.code !== preloaded.get(file)!.code) preloaded.delete(file);
+      preload(build.code);
       setGraph(build.graph);
       entryFile = build.entry;
       if (booting || !t) {
@@ -668,6 +687,7 @@ export function createUiRegistry(options: UiRegistryOptions) {
       deps?.scope?.dispose();
       for (const url of fileOwners.keys()) mapFileLines(url, null);
       fileOwners.clear();
+      preloaded.clear();
       entries.clear();
       deps = null;
     },

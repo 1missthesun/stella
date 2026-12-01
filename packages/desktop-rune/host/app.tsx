@@ -24,7 +24,7 @@ const SWAP_HOLD_MAX_MS = Number(process.env.STELLA_RUNE_SWAP_HOLD_MS ?? 1000);
 /** The engine transitions only what a swap changed (engine/src/swapfx.rs); `STELLA_RUNE_SWAP_FX=0` lands swaps at once. */
 const SWAP_FX = process.env.STELLA_RUNE_SWAP_FX !== "0";
 
-export async function runHost(options: { bundled?: boolean } = {}): Promise<void> {
+export async function runHost(options: { bundled?: boolean; aot?: boolean } = {}): Promise<void> {
   const t_boot = now();
   bootMark("host-imports-done");
   const ROOT = join(import.meta.dir, "..");
@@ -96,8 +96,15 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
   const t_loaded = now();
   render(root(), { t0: t_boot });
   bootMark("ui-rendered");
+  if (options.aot) void import("./services/host-aot").then((aot) => aot.hostAotReady());
   scheduleHostShrink(8_000, true);
-  if (!options.bundled) setTimeout(() => void import("./services/host-bundle").then((b) => b.buildHostBundle()), 10_000).unref();
+  // Keep what the next start runs from current: Stella's AOT build where this Bun can make one, else the host bundle.
+  setTimeout(() => {
+    void import("./services/host-aot")
+      .then((aot) => aot.requestHostAotBuildIfStale())
+      .then((aotBuilds) => { if (!aotBuilds && !options.bundled && !options.aot) return import("./services/host-bundle").then((b) => b.buildHostBundle()); })
+      .catch((error) => console.error("[host] build request failed:", error));
+  }, 10_000).unref();
   console.error(`[ui] boot ${(t_loaded - t_boot).toFixed(1)} ms load+bundle, first commit ${(now() - t_loaded).toFixed(1)} ms, ${stats.ops} ops / ${stats.bytes} bytes`);
 
   // ---------------------------------------------------------------- hot swap

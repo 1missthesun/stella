@@ -7,7 +7,8 @@
 // moves to modules on its first swap (that swap mounts afresh, as a bundle swap does). A builder that predates modules (an older draft's) sends one bundle, which is
 // evaluated as a CommonJS factory no module registry keeps and mounts afresh. Either way what code
 // registers is scoped (ui-scope.ts), so replaced code is garbage once React lets go of it, and
-// once loads settle the compiled code of replaced UIs is released.
+// once loads settle the compiled code of replaced UIs is released. Code from the builder runs from
+// files (ui-code-files.ts), as the boot file does, never through `eval`.
 
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -15,7 +16,8 @@ import path from "node:path";
 import type { Subprocess } from "bun";
 import type { ReactNode } from "react";
 import type { UiBuildReply, UiBuildRequest } from "./ui-build-child";
-import { evaluateInScope, type UiScope } from "./ui-scope";
+import { evaluateInScope, mapFileLines, type UiScope } from "./ui-scope";
+import { loadUiExpression } from "./ui-code-files";
 import { uiCacheKey, validUiCache } from "./ui-cache";
 import { holdBuild } from "./source-stamps";
 import { bootMark } from "./boot-trace";
@@ -192,14 +194,8 @@ export function createUiLoader(options: UiLoaderOptions) {
   const evaluate = (code: string, generation: number): UiModule => {
     const filename = options.entry;
     const module = { exports: {} as UiModule };
-    const globals = options.globals?.();
-    const names = Object.keys(globals ?? {}).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name));
-    // Shadowed on the bundle's first line, so its line numbers stay its own.
-    const source = globals
-      ? `(function (__globals) { var ${names.map((n) => `${n} = __globals.${n}`).join(", ")}; return (${code}\n); })\n//# sourceURL=${filename}?swap=${generation}`
-      : `${code}\n//# sourceURL=${filename}?swap=${generation}`;
-    const evaluated = (0, eval)(source);
-    const factory = (globals ? evaluated(globals) : evaluated) as (...args: unknown[]) => void;
+    // From a file of its own, named for its generation (ui-code-files.ts), never `eval`.
+    const factory = loadUiExpression(code, filename, generation, options.globals?.()) as (...args: unknown[]) => void;
     factory.call(module.exports, module.exports, hostRequire, module, filename, path.dirname(filename));
     return module.exports;
   };
@@ -329,8 +325,23 @@ export function createUiLoader(options: UiLoaderOptions) {
       if (boot && !bootModules) {
         id = ++generation;
         try {
-          loaded = evaluateInScope(id, () => loadBootBundle(boot));
-          bootMark("ui-boot-bundle");
+          const gen = id;
+          // Stella's AOT executable holds this boot bundle compiled (host-aot-sources.ts): its factory runs as the file's would.
+          const compiled = (globalThis as { __stellaAotUi?: { cache: string; file: string; load: () => unknown } | null }).__stellaAotUi;
+          if (compiled?.cache === boot) {
+            loaded = evaluateInScope(id, () => {
+              const factory = compiled.load() as (...args: unknown[]) => void;
+              const module = { exports: {} as UiModule };
+              factory.call(module.exports, module.exports, hostRequire, module, boot, path.dirname(boot));
+              return module.exports;
+            });
+            mapFileLines(compiled.file, () => gen);
+          } else {
+            loaded = evaluateInScope(id, () => loadBootBundle(boot));
+          }
+          // A required file's frames carry its path, not the `?swap=1` sourceURL: map the path too.
+          mapFileLines(boot, () => gen);
+          bootMark(compiled?.cache === boot ? "ui-boot-bundle-aot" : "ui-boot-bundle");
         } catch (error) {
           console.error("[ui] boot bundle failed, building the UI:", error);
         }

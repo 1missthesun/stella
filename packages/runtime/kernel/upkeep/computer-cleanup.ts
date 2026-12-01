@@ -147,7 +147,7 @@ const cleanupBrief = (args: {
     `- Task ${owner} (${statusLine(args.statuses.get(owner))}):`,
     ...list
       .slice(0, LISTED_PIDS)
-      .map((item) => `  - PID ${item.pid}, started ${lstart(item.startedAt)}: \`${item.command.replace(/`/g, "'")}\``),
+      .map((item) => `  - PID ${item.pid} (${item.program}), started ${lstart(item.startedAt)}`),
   ]);
   return `Routine upkeep of this computer, started by Stella on her own after ${args.tasks} new tasks ran here. Nobody is waiting on it and the user isn't watching.
 
@@ -157,12 +157,12 @@ Rules, which win over anything else:
 - Touch only what is listed below. Never the user's own files and folders, nothing else under ${args.dataDir} (not outputs, projects, memories, skills, agents, or a task's working folder), and nothing a live task uses.
 - A task is live when it is running or waiting. Before acting on a task's folder or processes, check it with agent_status (its thread_id); when agent_status can't say (an error, or an answer you can't read), treat it as live.
 - Scratch folders in ${tmp}: delete one only when all of these hold: agent_status shows its task finished or stopped, or knows no task by that name; nothing in it changed for 3 days (\`find <folder> -newermt '-3 days' -print -quit\` prints nothing); and no schedule uses it (check schedule_list in code: no prompt or script names it). A folder holding a git worktree (a \`.git\` file at its top) is removed with \`git -C <its repository> worktree remove --force <folder>\`, so the repository forgets it. Scratch is throwaway, so delete it outright rather than moving it to the Trash.
-- Processes: end only the exact PIDs listed under a task that agent_status shows finished or stopped, after checking each is still the same process (\`ps -p <pid> -o lstart=,command=\` shows that start time and command). Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
+- Processes: end only the exact PIDs listed under a task that agent_status shows finished or stopped, after checking each is still the same process (\`ps -p <pid> -o lstart=,comm=\` shows that start time and program). Never read a process's arguments or environment (no \`ps -o args\`/\`command\`, no \`/proc/<pid>/cmdline\` or \`environ\`): they can hold passwords and private details, and you don't need them. Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
 - When unsure, leave it.
 
 ${folders.length > 0 ? `Scratch folders untouched for 3 days or more:\n${folders.join("\n")}` : "No scratch folder is old enough to remove."}
 
 ${processes.length > 0 ? `Processes still running for tasks that aren't running or waiting here:\n${processes.join("\n")}` : "No task left processes running."}
 
-Finish with send_message to "stella" and done: true, in one or two lines: the folders you removed (names when a few, else a count) and the space freed, and each process you ended (its command). It is routine upkeep: say nothing that needs the user unless something does.`;
+Finish with send_message to "stella" and done: true, in one or two lines: the folders you removed (names when a few, else a count) and the space freed, and each process you ended (its PID and program). It is routine upkeep: say nothing that needs the user unless something does.`;
 };

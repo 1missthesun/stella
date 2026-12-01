@@ -7,7 +7,8 @@ import { SettingsCardTitle } from "../../settings/settings-card-targets";
 import { useState } from "react";
 import { useNavigate } from "../../app/route-store";
 import type { P2pComputer, P2pDevice } from "@stella/contracts/p2p";
-import { useLocale, useT } from "@/shared/i18n";
+import { useLocale, useT, useTPlural } from "@/shared/i18n";
+import { localizeP2pError } from "@stella/contracts/p2p-errors";
 import { settingsDialog } from "@/shell/settings-dialog-store";
 import { useChatStorageMode } from "@/features/chat/services/chat-storage-preference";
 import { EnterCodeDialog } from "./EnterCodeDialog";
@@ -34,6 +35,7 @@ export function DevicesCard() {
   const s = useSelfHost();
   const sSettings = useSettings();
   const t = useT();
+  const tPlural = useTPlural();
   const locale = useLocale();
   const navigate = useNavigate();
   const storage = useChatStorageMode();
@@ -43,6 +45,8 @@ export function DevicesCard() {
   const [menu, setMenu] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Why the last unpair or forget didn't happen: the row stays, and so does the dialog. */
+  const [failure, setFailure] = useState<string | null>(null);
 
   if (!p2p()) return null;
 
@@ -78,16 +82,25 @@ export function DevicesCard() {
     }
   };
 
+  const ask = (next: Pending | null) => {
+    setFailure(null);
+    setPending(next);
+  };
+
+  // Closes only once it's done for good (saved on this computer); a failure stays on screen.
   const confirm = async () => {
     if (!pending) return;
     const api = p2p()!;
     setBusy(true);
+    setFailure(null);
     try {
       if (pending.kind === "unpair") await api.revokeDevice(pending.device.id);
       else await api.forgetComputer(pending.computer.id);
+      setPending(null);
+    } catch (error) {
+      setFailure(localizeP2pError(error, { t, tPlural }));
     } finally {
       setBusy(false);
-      setPending(null);
     }
   };
 
@@ -127,7 +140,7 @@ export function DevicesCard() {
                   <T {...s.serverListHost}>{deviceStatus(device)}</T>
                 </col>
               </row>
-              {more(device.id, device.name, { label: t("devices.unpair"), onSelect: () => setPending({ kind: "unpair", device }) })}
+              {more(device.id, device.name, { label: t("devices.unpair"), onSelect: () => ask({ kind: "unpair", device }) })}
             </row>
           );
         })}
@@ -145,7 +158,7 @@ export function DevicesCard() {
                   <T {...tx(s.serverListMain)} {...s.serverListHost}>{computerStatus(computer)}</T>
                 </col>
               </Press>
-              {more(computer.id, computer.name, { label: t("devices.forget"), onSelect: () => setPending({ kind: "forget", computer }) })}
+              {more(computer.id, computer.name, { label: t("devices.forget"), onSelect: () => ask({ kind: "forget", computer }) })}
             </row>
           );
         })}
@@ -184,7 +197,7 @@ export function DevicesCard() {
       ) : null}
 
       <Dialog open={pending !== null} onOpenChange={(open) => {
-          if (!open && !busy) setPending(null);
+          if (!open && !busy) ask(null);
         }}>
         <DialogContent fit {...sSettings.settingsConfirmDialog}>
           <DialogHeader {...sSettings.settingsConfirmDialog_dialogHeader}>
@@ -197,8 +210,13 @@ export function DevicesCard() {
             </DialogTitle>
           </DialogHeader>
           <DialogDescription>{pending?.kind === "unpair" ? t("devices.unpairBody") : t("devices.forgetBody")}</DialogDescription>
+          {failure ? (
+            <T w="full" px={24} mt={12} {...s.selfHostDialogError} role="alert">
+              {failure}
+            </T>
+          ) : null}
           <row {...sSettings.settingsConfirmActions}>
-            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => setPending(null)} disabled={busy}>
+            <Button variant="ghost" size="large" className="pill-btn pill-btn--lg" onClick={() => ask(null)} disabled={busy}>
               {t("common.cancel")}
             </Button>
             <Button variant="primary" size="large" data-tone="destructive" className="pill-btn pill-btn--danger pill-btn--lg" onClick={() => void confirm()} disabled={busy}>

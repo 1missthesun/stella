@@ -4126,7 +4126,8 @@
       "copy": "Copier le code",
       "shortLabel": "Code d’association court",
       "useOffline": "Utiliser le code hors ligne",
-      "noShort": "Les codes courts nécessitent Internet. Collez plutôt ce code sur l’autre ordinateur."
+      "noShort": "Les codes courts nécessitent Internet. Collez plutôt ce code sur l’autre ordinateur.",
+      "finishing": "En attente que {name} termine la connexion…"
     },
     "enter": {
       "title": "Utiliser la Stella d’un autre ordinateur",
@@ -4228,7 +4229,9 @@
       "shortMismatchNew": "Ce code ne correspond pas. Vérifiez-le et réessayez avec un nouveau code de l’ordinateur.",
       "shortMismatch": "Ce code ne correspond pas. Vérifiez-le et réessayez.",
       "linkNotRunning": "La liaison entre appareils n’est pas active.",
-      "pairingUnfinished": "L’association n’a pas abouti."
+      "pairingUnfinished": "L’association n’a pas abouti.",
+      "saveFailed": "Impossible d'enregistrer cela sur cet appareil. Réessayez.",
+      "readFailed": "Impossible de lire les associations de cet appareil. Réessayez."
     }
   }
 }

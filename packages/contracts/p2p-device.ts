@@ -36,6 +36,8 @@ import {
 type RawPeers = {
   devices: (Omit<P2pPeers["devices"][number], "connected"> & { connected?: boolean })[];
   computers: (Omit<P2pComputer, "link"> & { link?: P2pComputer["link"] })[];
+  /** The newest peer change the snapshot includes (engines from before it leave it out). */
+  rev?: number;
 };
 
 /** Paired devices and computers, refreshed whenever one of them changes. */
@@ -51,39 +53,78 @@ export const createPeerStore = (transport: P2pTransport) => {
     });
   let refreshing: Promise<void> | null = null;
   let again = false;
+  /** Settles with the first list read from the engine (or once there's none to read): until then, an empty list says nothing. */
+  let markLoaded = () => {};
+  const loaded = new Promise<void>((done) => {
+    markLoaded = done;
+  });
   const emit = () => {
     for (const listener of listeners) listener();
   };
 
+  // The engine numbers each peer change (`rev`) and says which its snapshots include. A snapshot
+  // is built, then answered on another thread than events: an event can arrive before an older
+  // snapshot, which must not roll that computer back (an `online` it already reported would read
+  // `connecting` again, and nothing would send it a second time).
+  /** The newest change of each computer applied here, and computers forgotten, by their change. */
+  const computerRevs = new Map<string, number>();
+  const forgotten = new Map<string, number>();
+  /** The newest change of any kind that arrived as an event. */
+  let seen = 0;
+
+  const apply = (raw: RawPeers) => {
+    const rev = typeof raw.rev === "number" ? raw.rev : null;
+    const newer = (changed: number | undefined) => rev !== null && changed !== undefined && changed > rev;
+    const computers = raw.computers
+      .filter((c) => !newer(forgotten.get(c.id)))
+      .map((c): P2pComputer => {
+        const fresh = { ...c, link: c.link ?? { state: "idle" as const } };
+        const cached = newer(computerRevs.get(c.id)) ? peers.computers.find((k) => k.id === c.id) : undefined;
+        return cached ? { ...fresh, name: cached.name, link: cached.link } : fresh;
+      });
+    peers = { devices: raw.devices.map((d) => ({ ...d, connected: Boolean(d.connected) })), computers: withUpdates(computers) };
+    markLoaded();
+    if (rev !== null && rev < seen) {
+      // Older than an event already here: what only a fresh snapshot can say (a device's state,
+      // a computer paired since) comes with the next one.
+      again = true;
+    } else if (rev !== null) {
+      for (const [id, changed] of computerRevs) if (changed <= rev) computerRevs.delete(id);
+      for (const [id, changed] of forgotten) if (changed <= rev) forgotten.delete(id);
+    }
+    emit();
+  };
+
+  /** Reads the engine's peers; settles once a snapshot as new as every event since has been applied. */
   const refresh = (): Promise<void> => {
     if (refreshing) {
       again = true;
       return refreshing;
     }
-    refreshing = transport
-      .command<RawPeers>("peers")
-      .then((raw) => {
-        peers = {
-          devices: raw.devices.map((d) => ({ ...d, connected: Boolean(d.connected) })),
-          computers: withUpdates(raw.computers.map((c) => ({ ...c, link: c.link ?? { state: "idle" } }))),
-        };
-        emit();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        refreshing = null;
-        if (again) {
-          again = false;
-          void refresh();
-        }
-      });
+    refreshing = (async () => {
+      do {
+        again = false;
+        try {
+          apply(await transport.command<RawPeers>("peers"));
+        } catch {}
+      } while (again);
+      refreshing = null;
+    })();
     return refreshing;
   };
 
   transport.on((event) => {
     if (event.kind !== "computer" && event.kind !== "device") return;
+    const rev = typeof event.rev === "number" ? event.rev : null;
+    if (rev !== null) seen = Math.max(seen, rev);
     if (event.kind === "computer") {
-      const { kind: _kind, id, name, ...link } = event;
+      const { kind: _kind, id, name, rev: _rev, ...link } = event;
+      if (rev !== null) {
+        // Events can be handed over out of order between threads too: an older one is already superseded.
+        if (rev <= (computerRevs.get(id) ?? -1)) return;
+        computerRevs.set(id, rev);
+        if (link.state === "forgotten") forgotten.set(id, rev);
+      }
       const known = peers.computers.find((c) => c.id === id);
       if (known && link.state !== "paired" && link.state !== "forgotten") {
         peers = {
@@ -100,6 +141,9 @@ export const createPeerStore = (transport: P2pTransport) => {
   return {
     refresh,
     get: () => peers,
+    loaded: () => loaded,
+    /** Nothing is paired and the link isn't running: the empty list is the real one. */
+    noneToLoad: () => markLoaded(),
     /** Marks (or clears) a computer as being on another version of the device link. */
     setUpdate(id: string, update: P2pComputer["update"] | null) {
       if ((updates.get(id) ?? null) === (update ?? null)) return;
@@ -336,6 +380,15 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
    * waits, and the computer takes each message once however often it is offered.
    */
   const startTurn = async (conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted> => {
+    // At launch a saved message can go before the paired computers were read: it waits for them,
+    // rather than finding none and being turned away as if its computer had been forgotten.
+    await Promise.race([
+      store.loaded(),
+      new Promise<void>((_done, fail) => {
+        if (signal?.aborted) fail(new Error("The send was stopped."));
+        signal?.addEventListener("abort", () => fail(new Error("The send was stopped.")), { once: true });
+      }),
+    ]);
     for (;;) {
       const target = resolve(conversationId);
       if (!target) throw new Error("That computer isn't paired with this device anymore.");

@@ -4126,7 +4126,8 @@
       "copy": "Copiază codul",
       "shortLabel": "Cod scurt de asociere",
       "useOffline": "Folosește codul offline",
-      "noShort": "Codurile scurte au nevoie de internet. Lipește în schimb acest cod pe celălalt computer."
+      "noShort": "Codurile scurte au nevoie de internet. Lipește în schimb acest cod pe celălalt computer.",
+      "finishing": "Se așteaptă ca {name} să termine conectarea…"
     },
     "enter": {
       "title": "Folosește Stella de pe alt computer",
@@ -4228,7 +4229,9 @@
       "shortMismatchNew": "Codul nu se potrivește. Verifică-l și încearcă din nou cu un cod nou de pe computer.",
       "shortMismatch": "Codul nu se potrivește. Verifică-l și încearcă din nou.",
       "linkNotRunning": "Legătura dintre dispozitive nu rulează.",
-      "pairingUnfinished": "Asocierea nu s-a finalizat."
+      "pairingUnfinished": "Asocierea nu s-a finalizat.",
+      "saveFailed": "Nu s-a putut salva pe acest dispozitiv. Încearcă din nou.",
+      "readFailed": "Asocierile acestui dispozitiv nu au putut fi citite. Încearcă din nou."
     }
   }
 }

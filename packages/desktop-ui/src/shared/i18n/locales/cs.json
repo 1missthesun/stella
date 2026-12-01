@@ -4183,7 +4183,8 @@
       "copy": "Kopírovat kód",
       "shortLabel": "Krátký párovací kód",
       "useOffline": "Použít offline kód",
-      "noShort": "Krátké kódy potřebují internet. Místo toho vložte tento kód na druhém počítači."
+      "noShort": "Krátké kódy potřebují internet. Místo toho vložte tento kód na druhém počítači.",
+      "finishing": "Čeká se, až {name} dokončí připojení…"
     },
     "enter": {
       "title": "Použít Stellu jiného počítače",
@@ -4287,7 +4288,9 @@
       "shortMismatchNew": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu s novým kódem z počítače.",
       "shortMismatch": "Kód nesouhlasí. Zkontrolujte ho a zkuste to znovu.",
       "linkNotRunning": "Propojení zařízení neběží.",
-      "pairingUnfinished": "Párování se nedokončilo."
+      "pairingUnfinished": "Párování se nedokončilo.",
+      "saveFailed": "Na tomto zařízení se to nepodařilo uložit. Zkuste to znovu.",
+      "readFailed": "Párování tohoto zařízení se nepodařilo načíst. Zkuste to znovu."
     }
   }
 }

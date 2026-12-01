@@ -4010,7 +4010,8 @@
       "copy": "复制代码",
       "shortLabel": "短配对码",
       "useOffline": "使用离线代码",
-      "noShort": "短码需要联网。请改为在另一台电脑上粘贴此代码。"
+      "noShort": "短码需要联网。请改为在另一台电脑上粘贴此代码。",
+      "finishing": "正在等待 {name} 完成连接…"
     },
     "enter": {
       "title": "使用另一台电脑上的 Stella",
@@ -4108,7 +4109,9 @@
       "shortMismatchNew": "代码不匹配。请检查后，用电脑上的新代码重试。",
       "shortMismatch": "代码不匹配。请检查后重试。",
       "linkNotRunning": "设备连接未运行。",
-      "pairingUnfinished": "配对未完成。"
+      "pairingUnfinished": "配对未完成。",
+      "saveFailed": "无法在此设备上保存。请重试。",
+      "readFailed": "无法读取此设备的配对。请重试。"
     }
   }
 }

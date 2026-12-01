@@ -13,9 +13,15 @@
 //! `pair.nearby.cancel {id}`, `peers`, `device.revoke {id}`, `computer.forget {id}`,
 //! `computer.connect {id}`, `computer.disconnect {id}`, `computer.retry {id?}`,
 //! `request {id, body, timeoutMs?}`, `respond {req, ok, body?, error?}`, `emit {id?, body}`, `stop`.
+//! `pairing.create`, `pairing.short` and `pairing.cancel` take an optional `owner`: an increasing
+//! number per pairing dialog, so a dialog that closed can neither replace nor withdraw the code a
+//! newer one shows. `peers` answers with a `rev`, and `device`/`computer` events carry theirs: a
+//! snapshot older than an event already seen is older than that event's peer state.
 //! Events: `{kind:"request", req, from, body}`, `{kind:"event", from, body}`,
-//! `{kind:"device", id, state: paired|connected|disconnected|revoked|rejected, ...}`,
-//! `{kind:"computer", id, state: paired|connecting|online|offline|revoked|not_paired|forgotten, ...}`,
+//! `{kind:"device", id, state: accepted|paired|connected|disconnected|revoked|rejected, rev?, ...}`
+//! (`accepted`: a device redeemed a pairing code; `paired` once it then connected as a paired
+//! device, which it only does after saving this computer),
+//! `{kind:"computer", id, state: paired|connecting|online|offline|revoked|not_paired|forgotten, rev, ...}`,
 //! `{kind:"pairing", state: used|expired|withdrawn|short_ended|confirm|confirm_done, ...}` (`confirm`
 //! comes with `code: null` while the person has yet to allow the request, then again with the digits),
 //! `{kind:"nearby", id, state: found|lost|ended, ...}`.
@@ -124,6 +130,8 @@ struct DeviceLink {
 
 /// This device's link to one paired computer: wanted until `computer.disconnect`.
 struct ComputerLink {
+    /// Which link task this is: only the one installed now writes its state, connection and events.
+    generation: u64,
     stop: watch::Sender<bool>,
     retry: Arc<tokio::sync::Notify>,
     conn: Option<iroh::endpoint::Connection>,
@@ -149,6 +157,48 @@ pub(crate) struct Inner {
     asking: Mutex<HashMap<String, nearby::Asking>>,
     short: Mutex<Option<short::Slot>>,
     stopped: AtomicBool,
+    /// Orders peer changes against `peers` snapshots (see `next_rev`).
+    rev: AtomicU64,
+    next_link: AtomicU64,
+    /// Devices that redeemed a pairing code and haven't connected as paired yet, with when.
+    enrolling: Mutex<HashMap<String, std::time::Instant>>,
+    /// The pairing dialog the live offer belongs to (`pairing.* {owner}`).
+    offer_owner: Mutex<OfferOwner>,
+}
+
+/// The newest pairing dialog to claim the offer, and the newest one that closed.
+#[derive(Default)]
+pub(crate) struct OfferOwner {
+    current: u64,
+    closed: u64,
+}
+
+impl OfferOwner {
+    /// Whether `owner` (none: a caller that doesn't say) may still show or change the offer.
+    pub(crate) fn holds(&self, owner: Option<u64>) -> bool {
+        owner.is_none_or(|o| o > self.closed && o >= self.current)
+    }
+}
+
+/// Makes `owner` the dialog the offer belongs to, unless a newer one took it or it closed.
+pub(crate) fn claim_offer(inner: &Inner, owner: Option<u64>) -> Result<(), String> {
+    let mut owners = lock(&inner.offer_owner);
+    if !owners.holds(owner) {
+        return Err(OFFER_CLOSED.into());
+    }
+    if let Some(o) = owner {
+        owners.current = o;
+    }
+    Ok(())
+}
+
+pub(crate) const OFFER_CLOSED: &str = "This pairing was closed.";
+
+/// The next peer revision. Taken in the same critical section (under the store, devices or
+/// computers lock) as the change it numbers, and `peers` reads the latest under all three: every
+/// change numbered at or below a snapshot's `rev` is in it, every one above came after it.
+pub(crate) fn next_rev(inner: &Inner) -> u64 {
+    inner.rev.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 pub struct Node {
@@ -235,6 +285,10 @@ impl Node {
             asking: Mutex::new(HashMap::new()),
             short: Mutex::new(None),
             stopped: AtomicBool::new(false),
+            rev: AtomicU64::new(0),
+            next_link: AtomicU64::new(1),
+            enrolling: Mutex::new(HashMap::new()),
+            offer_owner: Mutex::new(OfferOwner::default()),
         });
         let bound = inner.endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4()).map(|a| a.port());
         {
@@ -294,6 +348,10 @@ impl Node {
     }
 }
 
+fn owner_arg(v: &Value) -> Option<u64> {
+    v.get("owner").and_then(|o| o.as_u64())
+}
+
 fn str_arg<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).ok_or_else(|| format!("{k} is required"))
 }
@@ -320,8 +378,12 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
             *lock(&inner.name) = str_arg(&args, "name")?.to_owned();
             Ok(Value::Null)
         }
-        "pairing.create" => host::create_offer(&inner, args.get("ttlMs").and_then(|t| t.as_u64())).await,
-        "pairing.short" => short::create(&inner).await,
+        "pairing.create" => {
+            let owner = owner_arg(&args);
+            claim_offer(&inner, owner)?;
+            host::create_offer(&inner, args.get("ttlMs").and_then(|t| t.as_u64()), owner).await
+        }
+        "pairing.short" => short::create(&inner, owner_arg(&args)).await,
         "pairing.allow" => Ok(json!(nearby::decide(&inner, args.get("request").and_then(|r| r.as_u64()).ok_or("request is required")?, true))),
         "pairing.deny" => Ok(json!(nearby::decide(&inner, args.get("request").and_then(|r| r.as_u64()).ok_or("request is required")?, false))),
         "pair.short" => short::pair(&inner, str_arg(&args, "code")?).await,
@@ -343,8 +405,17 @@ async fn run(inner: Arc<Inner>, cmd: &str, args: Value) -> Result<Value, String>
             Ok(Value::Null)
         }
         "pairing.cancel" => {
+            let mut owners = lock(&inner.offer_owner);
+            if let Some(o) = owner_arg(&args) {
+                // A dialog that closed after a newer one opened leaves the newer one's code alone.
+                if o < owners.current {
+                    return Ok(Value::Null);
+                }
+                owners.closed = owners.closed.max(o);
+            }
             short::withdraw(&inner);
             lock(&inner.offers).clear();
+            drop(owners);
             (inner.emit)(json!({ "kind": "pairing", "state": "withdrawn" }));
             Ok(Value::Null)
         }
@@ -413,6 +484,7 @@ fn peers(inner: &Inner) -> Value {
     let store = lock(&inner.store);
     let live = lock(&inner.devices);
     let links = lock(&inner.computers);
+    let rev = inner.rev.load(Ordering::SeqCst);
     let devices: Vec<Value> = store
         .peers
         .devices
@@ -433,5 +505,5 @@ fn peers(inner: &Inner) -> Value {
             v
         })
         .collect();
-    json!({ "devices": devices, "computers": computers })
+    json!({ "devices": devices, "computers": computers, "rev": rev })
 }

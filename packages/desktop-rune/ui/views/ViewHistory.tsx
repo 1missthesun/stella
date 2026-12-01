@@ -126,7 +126,8 @@ export function ViewUndoMenuItem({ filePath, scope }: { filePath: string; scope:
  * current one, and Restore. A version that can't run with the view's data as it is now (it fails
  * in the preview) isn't restored as it is: Stella is asked to bring it back adapted to that data.
  */
-export function ViewPreviewBar({ filePath, title, version, snapshot, scope }: { filePath: string; title: string; version: ViewVersion; snapshot: ViewSnapshot | null; scope: string }) {
+/** `edge` is where the bar sits on its surface: over the view (desktop), or under it, beside the phone viewer's bottom controls. */
+export function ViewPreviewBar({ filePath, title, version, snapshot, scope, edge = "top" }: { filePath: string; title: string; version: ViewVersion; snapshot: ViewSnapshot | null; scope: string; edge?: "top" | "bottom" }) {
   const t = useT();
   const tk = useTokens();
   const views = globalThis.stella.views;
@@ -138,7 +139,7 @@ export function ViewPreviewBar({ filePath, title, version, snapshot, scope }: { 
     back();
   };
   return (
-    <row id={`${scope}-preview-bar`} shrink={false} w="full" align="center" gap={8} pl={14} pr={8} py={6} fill={tk.c.surfaceBase} borderSides={[0, 0, 1, 0]} border={tk.c.borderWeak} role="status">
+    <row id={`${scope}-preview-bar`} shrink={false} w="full" align="center" gap={8} pl={14} pr={8} py={6} fill={tk.c.surfaceBase} borderSides={edge === "top" ? [0, 0, 1, 0] : [1, 0, 0, 0]} border={tk.c.borderWeak} role="status">
       <Icon icon={Icons.stella.History} size={14} color={tk.c.textWeak} />
       <row grow={1} minW={0} gap={6} align="center">
         <text {...BAR} color={tk.c.textStrong} shrink truncate>

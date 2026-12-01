@@ -116,11 +116,14 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   const snapshot = preview ? (previewed?.id === preview.id ? previewed.snapshot : null) : live;
   const problem = snapshot?.problem ?? null;
   const title = preview?.title ?? versions.at(-1)?.title ?? "";
-  const bar = preview ? <ViewPreviewBar filePath={filePath} title={title} version={preview} snapshot={snapshot} scope={scope} /> : null;
+  // On the phone, a previewed version's Back and Restore sit at the bottom, just over the viewer's
+  // controls where History was chosen, so the top stays clear like every other screen.
+  const bar = preview ? <ViewPreviewBar filePath={filePath} title={title} version={preview} snapshot={snapshot} scope={scope} edge={phone ? "bottom" : "top"} /> : null;
   const frame = (body: ReactNode) => (
     <col grow={1} minH={0} w="full" fill={tk.c.background} onHover={onHover} pt={insets.top} pb={insets.bottom}>
-      {bar ?? (!phone && shareable && !inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null)}
+      {phone ? null : (bar ?? (shareable && !inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null))}
       {body}
+      {phone ? bar : null}
     </col>
   );
   if (!snapshot?.tree) {

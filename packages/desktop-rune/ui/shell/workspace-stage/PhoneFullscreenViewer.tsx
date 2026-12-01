@@ -682,7 +682,7 @@ function FloatingThumbBar({
             canOpenBrowser={canOpenBrowser}
             opening={opening}
             onOpenBrowser={openInBrowser}
-            copyPathLabel={path ? (item.payload?.kind === "url" ? "Copy link" : "Copy path") : null}
+            copyPathLabel={path && !viewFile ? (item.payload?.kind === "url" ? "Copy link" : "Copy path") : null}
             onCopyPath={() => void copyPath()}
             canDelete={Boolean(remove)}
             armed={armed}

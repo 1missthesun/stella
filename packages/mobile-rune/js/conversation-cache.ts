@@ -46,7 +46,8 @@ type IndexRow = CloudConversationCacheAuthority & { cachedAtMs: number; file: st
 const dir = () => `${__native.env.documents}/conversation-cache`;
 const INDEX = () => `${dir()}/index.json`;
 // Files are named within the folder: the app's container path changes with each install.
-const pathOf = (file: string) => `${dir()}/${file.slice(file.lastIndexOf("/") + 1)}`;
+const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+const pathOf = (file: string) => `${dir()}/${nameOf(file)}`;
 
 let active: CloudConversationCacheLifecycleAuthority | { accountScope: string; ownerGeneration: null } | null = null;
 let index: IndexRow[] | null = null;
@@ -182,19 +183,33 @@ function pruneLeastRecent() {
   for (const r of byRecency.slice(MAX_CLOUD_CONVERSATION_CACHE_CONVERSATIONS)) drop(keyOf(r));
 }
 
+const removed = (path: string) => __native.removeFile(path) || (__native.fileSize ? __native.fileSize(path) < 0 : __native.readFile(path) === null);
+
 /**
  * Leaving the account (sign-out, a server switch): every cached chat goes from memory and disk,
- * and nothing waiting is written back. The folder's removal runs on the same native queue as
- * `writeFileLater`, so no write queued before lands after it.
+ * and nothing waiting is written back. Each file goes by name (Android removes only an empty
+ * folder): what the index on disk and in memory names, and on iOS anything else in the folder,
+ * then the index and the folder. A file that stays is kept in the index under no account, so the
+ * next account's purge removes it. The removals run on the same native queue as
+ * `writeFileLater`, so no write queued before lands after them.
  */
 export function forgetConversationCache() {
   if (writeTimer) clearTimeout(writeTimer);
   writeTimer = null;
   dirty.clear();
+  const files = new Set<string>();
+  const stored = readJson<IndexRow[]>(INDEX());
+  for (const r of [...(Array.isArray(stored) ? stored : []), ...(index ?? [])]) if (r && typeof r.file === "string") files.add(nameOf(r.file));
+  for (const e of loaded.values()) if (e) files.add(nameOf(e.file));
+  for (const name of __native.listFiles?.(dir()) ?? []) if (name !== nameOf(INDEX())) files.add(name);
   loaded.clear();
-  index = [];
   active = null;
-  __native.removeFile(dir());
+  index = [...files].filter((file) => !removed(pathOf(file))).map((file) => ({ accountScope: "", ownerGeneration: "", conversationId: file, cachedAtMs: 0, file }));
+  if (index.length) {
+    saveIndex();
+    return;
+  }
+  if (removed(INDEX())) __native.removeFile(dir());
 }
 
 export function phoneConversationCache() {

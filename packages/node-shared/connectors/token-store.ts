@@ -47,8 +47,9 @@ type PendingReference = ConnectorCredentialProcess & { tokenKey: string };
 
 type RefreshLease = ConnectorCredentialProcess & { lease: string; startedAt: number };
 
-/** Bumped only when a requester must refuse a writer without it; responses carry it as `authority`. */
-export const CONNECTOR_CREDENTIAL_AUTHORITY = 3;
+import { CONNECTOR_CREDENTIAL_AUTHORITY } from "./token-store-authority.js";
+
+export { CONNECTOR_CREDENTIAL_AUTHORITY };
 
 let ownIdentity: string | null | undefined;
 

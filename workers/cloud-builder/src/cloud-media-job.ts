@@ -1,7 +1,7 @@
 import { sleepWithAbort } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import type { MediaGenerateAccepted, MediaJob } from "@stella/contracts/backend/media";
 import { readBoundedResponseBytes } from "./bounded-body.js";
-import { sha256Hex } from "./hash.js";
+import { sha256BytesHex, sha256Hex, stableValueMarker } from "./hash.js";
 import { RpcError } from "./owner-store/errors.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
@@ -54,6 +54,27 @@ const ARTIFACT_GRACE_MS = 60_000;
 const INITIAL_POLL_MS = 750;
 const MAX_POLL_MS = 5_000;
 const SUBMIT_ATTEMPTS = 3;
+const CARD_PUBLISH_ATTEMPTS = 3;
+
+/** The files are committed in the drive; only their chat card is still owed. */
+export class CardPendingError extends Error {
+  constructor(
+    readonly saved: { artifacts: CloudMediaArtifact[]; links: Array<{ path: string; url: string }> },
+    cause: unknown,
+  ) {
+    super(`The files were saved, but their card could not be shown: ${(cause as Error)?.message ?? String(cause)}`);
+  }
+}
+
+/** The drive commit's answer was lost: the files may or may not be saved. */
+export class DriveCommitUnknownError extends Error {
+  constructor(
+    readonly paths: string[],
+    cause: unknown,
+  ) {
+    super((cause as Error)?.message ?? String(cause));
+  }
+}
 
 export const asNonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -124,6 +145,10 @@ export const saveGeneratedFiles = async (args: {
   const fetchImpl = context.fetchImpl ?? fetch;
   const staged = args.files.filter((file) => file.bytes.byteLength > args.inlineLimitBytes);
   const uploads = new Map<string, string>();
+  // A staged file's receipt is keyed by its content, so a retry that stages the
+  // same bytes again replays the first commit instead of conflicting with it.
+  const digests = new Map<string, string>();
+  for (const file of staged) digests.set(file.path, await sha256BytesHex(file.bytes));
   if (staged.length > 0) {
     const stage = (await context.ownerInternal("drive.turnStage", {
       turnId: context.turnId,
@@ -155,17 +180,26 @@ export const saveGeneratedFiles = async (args: {
       sizeBytes: file.bytes.byteLength,
       contentType: file.contentType,
       ...(uploads.has(file.path)
-        ? { uploadId: uploads.get(file.path) }
+        ? { uploadId: uploads.get(file.path), sha256: digests.get(file.path) }
         : { contentBase64: encodeBase64(file.bytes) }),
     }));
   throwIfAborted(args.signal, args.noun);
-  const payload = (await context.ownerInternal("drive.turnFiles", {
-    turnId: context.turnId,
-    hydratesDrive: false,
-    source: args.source,
-    batchKey: args.toolCallId,
-    files: report,
-  })) as DriveTurnFilesResult;
+  let payload: DriveTurnFilesResult;
+  try {
+    payload = (await context.ownerInternal("drive.turnFiles", {
+      turnId: context.turnId,
+      hydratesDrive: false,
+      source: args.source,
+      batchKey: args.toolCallId,
+      files: report,
+    })) as DriveTurnFilesResult;
+  } catch (error) {
+    if (error instanceof RpcError && !error.retryable) throw error;
+    throw new DriveCommitUnknownError(
+      report.map((file) => file.path),
+      error,
+    );
+  }
   const stored = new Set(payload.files.filter((file) => file.stored).map((file) => file.path));
   const artifacts: CloudMediaArtifact[] = [];
   const cardFiles: CloudMediaDriveFile[] = [];
@@ -178,7 +212,6 @@ export const saveGeneratedFiles = async (args: {
     const reason = asNonEmptyString(payload?.skipped?.[0]?.reason);
     throw new Error(reason ?? `The drive did not accept the generated ${args.noun.toLowerCase()}.`);
   }
-  await context.publishFiles(`${args.source}:${args.toolCallId}`, cardFiles);
   const links: Array<{ path: string; url: string }> = [];
   if (context.downloadLinks) {
     for (const artifact of artifacts) {
@@ -188,6 +221,20 @@ export const saveGeneratedFiles = async (args: {
       if (signed?.url) links.push({ path: artifact.path, url: signed.url });
     }
   }
+  // The card append is idempotent per writer key; retry it, and if it still
+  // fails say "saved, card pending" rather than "not saved".
+  let publishError: unknown = null;
+  for (let attempt = 0; attempt < CARD_PUBLISH_ATTEMPTS; attempt += 1) {
+    try {
+      await context.publishFiles(`${args.source}:${args.toolCallId}`, cardFiles);
+      publishError = null;
+      break;
+    } catch (error) {
+      publishError = error;
+      throwIfAborted(args.signal, args.noun);
+    }
+  }
+  if (publishError !== null) throw new CardPendingError({ artifacts, links }, publishError);
   return { artifacts, links };
 };
 
@@ -225,6 +272,12 @@ export const runCloudMediaJob = async (args: {
   statusText: (status: MediaJob["status"]) => string;
   hasOutputs: (output: unknown) => boolean;
   materialize: (job: MediaJob, reattached: boolean) => Promise<CloudMediaToolResult>;
+  /**
+   * The request's logical identity (drive references by path, not by their
+   * hourly signed URL), so a replay of this same call after a signing boundary
+   * reattaches to its job instead of conflicting with it.
+   */
+  requestIdentity?: unknown;
   existingJobId?: string | null;
   stillRunning?: (jobId: string) => string;
 }): Promise<CloudMediaToolResult> => {
@@ -236,6 +289,8 @@ export const runCloudMediaJob = async (args: {
   const clientRequestKey = `${args.keyPrefix}${await sha256Hex(
     [args.keyNamespace, context.ownerGeneration, context.conversationId, context.turnId, args.toolCallId].join("\0"),
   )}`;
+  const requestHash =
+    args.requestIdentity !== undefined ? await stableValueMarker(args.requestIdentity) : undefined;
   const deadline = now() + timeoutMs;
   let reattached = false;
   let lastSubmitError = "";
@@ -256,6 +311,45 @@ export const runCloudMediaJob = async (args: {
     return { content: [{ type: "text", text: message }], details, isError: true };
   };
 
+  /** The honest end of a materialization that kept failing: saved, maybe saved, or not saved. */
+  const materializeOutcome = (error: unknown, jobId: string, job: MediaJob): CloudMediaToolResult => {
+    if (error instanceof CardPendingError) {
+      const paths = error.saved.artifacts.map((artifact) => artifact.path);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `${noun} generated and saved to the user's drive (${paths.map((path) => `drive/${path}`).join(", ")}), but its card could not be shown in the chat. Tell the user where it is.`,
+          },
+        ],
+        details: {
+          status: "succeeded",
+          jobId,
+          model: job.model,
+          prompt,
+          drivePaths: paths,
+          artifacts: error.saved.artifacts,
+          cardPending: true,
+          reattached,
+        },
+      };
+    }
+    if (error instanceof DriveCommitUnknownError) {
+      return failure(
+        "unknown",
+        "artifact_save_unknown",
+        `${noun} completed, but Stella could not confirm whether it was saved. It may already be in the user's drive at ${error.paths.map((path) => `drive/${path}`).join(", ")}.`,
+        { jobId, reason: { cause: error.message } },
+      );
+    }
+    return failure(
+      "failed",
+      "artifact_materialization_failed",
+      `${noun} completed but its artifact could not be saved: ${(error as Error).message}`,
+      { jobId },
+    );
+  };
+
   const lookup = async (lookupArgs: { jobId?: string; clientRequestKey?: string }) =>
     (await context.ownerInternal("media.lookup", lookupArgs)) as MediaJob | null;
 
@@ -271,7 +365,7 @@ export const runCloudMediaJob = async (args: {
       throwIfAborted(signal, noun);
       try {
         const accepted = (await context.ownerInternal("media.generateForTurn", {
-          request: { ...args.request, clientRequestKey },
+          request: { ...args.request, clientRequestKey, ...(requestHash ? { requestHash } : {}) },
           conversationId: context.conversationId,
           turnId: context.turnId,
         })) as MediaGenerateAccepted;
@@ -308,6 +402,7 @@ export const runCloudMediaJob = async (args: {
     let pollMs = INITIAL_POLL_MS;
     let artifactDeadline: number | null = null;
     let lastJob: MediaJob | null = null;
+    let lastMaterializeError: unknown = null;
     while (now() < deadline) {
       throwIfAborted(signal, noun);
       try {
@@ -335,14 +430,8 @@ export const runCloudMediaJob = async (args: {
               return await args.materialize(value, reattached);
             } catch (error) {
               throwIfAborted(signal, noun);
-              if (now() >= artifactDeadline) {
-                return failure(
-                  "failed",
-                  "artifact_materialization_failed",
-                  `${noun} completed but its artifact could not be saved: ${(error as Error).message}`,
-                  { jobId },
-                );
-              }
+              lastMaterializeError = error;
+              if (now() >= artifactDeadline) return materializeOutcome(error, jobId, value);
             }
           } else if (now() >= artifactDeadline) {
             return failure(
@@ -358,6 +447,9 @@ export const runCloudMediaJob = async (args: {
       }
       await sleep(Math.min(pollMs, Math.max(1, deadline - now())), signal);
       pollMs = Math.min(MAX_POLL_MS, Math.max(INITIAL_POLL_MS, pollMs * 1.5));
+    }
+    if (lastJob?.status === "succeeded" && lastMaterializeError !== null) {
+      return materializeOutcome(lastMaterializeError, jobId, lastJob);
     }
     if (args.stillRunning && lastJob && (lastJob.status === "queued" || lastJob.status === "running")) {
       return {

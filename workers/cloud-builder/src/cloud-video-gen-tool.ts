@@ -208,6 +208,15 @@ export const createCloudVideoGenTool = (context: CloudMediaToolContext): Replaya
       imageUrl,
       endImageUrl,
     });
+    // Drive references by path: their signed URLs change every signing bucket.
+    const requestIdentity = stellaVideoRequest({
+      prompt,
+      durationSeconds,
+      resolution,
+      aspectRatio,
+      imageUrl: startUrl ?? (startPath ? `drive:${startPath}` : null),
+      endImageUrl: endPath ? `drive:${endPath}` : null,
+    });
     const fetchImpl = context.fetchImpl ?? fetch;
 
     const agent = Boolean(context.downloadLinks);
@@ -227,6 +236,7 @@ export const createCloudVideoGenTool = (context: CloudMediaToolContext): Replaya
       toolCallId,
       prompt,
       request,
+      requestIdentity,
       ...(signal ? { signal } : {}),
       ...(onUpdate ? { onUpdate } : {}),
       statusText,
@@ -250,7 +260,7 @@ export const createCloudVideoGenTool = (context: CloudMediaToolContext): Replaya
           kind: "video",
           files: [
             {
-              path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, 0, sniffed.extension, now()),
+              path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, 0, sniffed.extension, job.createdAt ?? now()),
               name: generatedImageFileName({ prompt, index: 0, count: 1, extension: sniffed.extension }),
               contentType: sniffed.mimeType,
               bytes,

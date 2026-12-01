@@ -682,6 +682,20 @@ const queueCleanup = (
   return id;
 };
 
+/**
+ * A copied object is ours to install only while its cleanup debt still exists
+ * and no cleanup run has leased it: a missing row means cleanup already took
+ * (and may be deleting) the object, so committing it would publish a file
+ * whose bytes are gone.
+ */
+const ownsWriteDebt = (db: OwnerDbReader, debtId: string): boolean => {
+  const debt = db.one<{ status: string; lease_id: string | null }>(
+    "SELECT status, lease_id FROM drive_uploads WHERE upload_id = ?",
+    debtId,
+  );
+  return debt !== null && debt.status === "cleanup" && debt.lease_id === null;
+};
+
 const retirePendingUpload = (ctx: OwnerContext, row: UploadRow, now: number): void => {
   // A presigned PUT cannot be revoked.
   const expiresAt = Math.max(row.expires_at, now);
@@ -1118,6 +1132,10 @@ const finalizeUpload = async (
       releaseCopy();
       return { result: replayOrMissing(), installed: false };
     }
+    if (!ownsWriteDebt(ctx.db, debtId)) {
+      // Cleanup outran the copy; the caller retries with a fresh copy.
+      return { refused: new RpcError("UNAVAILABLE", "Storage changed while the upload was being finalized. Retry it.") };
+    }
     const kept = keepExisting(current, finishedAt);
     if (kept) {
       releaseCopy();
@@ -1457,7 +1475,11 @@ type NormalizedReport = {
   bytes: Uint8Array | null;
   uploadId: string | null;
   knownUpdatedAt: number | null;
-  /** The bytes' identity: their digest inline, their upload id staged. */
+  /**
+   * The bytes' identity: their digest inline; staged, the digest the writer
+   * declared (so a retry that re-stages the same bytes replays its receipt),
+   * else the upload id.
+   */
   payload: string;
 };
 
@@ -1510,17 +1532,23 @@ const normalizeReport = async (files: unknown): Promise<NormalizedReport[]> => {
       throw invalid(`${path} carried neither its bytes nor a staged upload.`);
     }
     const name = normalizeFileName(optionalString(file.name, 10_000), path);
+    const declaredSha256 = typeof file.sha256 === "string" ? file.sha256.trim().toLowerCase() : "";
+    if (declaredSha256 && !/^[0-9a-f]{64}$/.test(declaredSha256)) {
+      throw invalid(`${path} carried a malformed sha256.`);
+    }
+    const sizeBytes = bytes ? bytes.byteLength : normalizeSize(file.sizeBytes ?? 0);
     return {
       reportedPath: path,
       path,
       reportedName: name,
       name,
       contentType: normalizeContentType(optionalString(file.contentType, 10_000)),
-      sizeBytes: bytes ? bytes.byteLength : normalizeSize(file.sizeBytes ?? 0),
+      sizeBytes,
       bytes,
       uploadId,
       knownUpdatedAt: finiteNumber(file.knownUpdatedAt) ?? null,
-      payload: uploadId ? `upload:${uploadId}` : "",
+      // A wrong declared digest only hurts its own writer (its retries).
+      payload: uploadId ? (declaredSha256 ? `sha256:${declaredSha256}:${sizeBytes}` : `upload:${uploadId}`) : "",
     };
   });
   for (const file of normalized) {
@@ -1789,6 +1817,9 @@ const commitTurnWritesIn = (
 } => {
   const space = spaceOf(ctx);
   const { writeKey, source } = options;
+  // Every copy must still own its cleanup debt; otherwise cleanup may be
+  // deleting its bytes. Refuse the whole batch so the caller copies afresh.
+  if (entries.some((entry) => !ownsWriteDebt(ctx.db, entry.debtId))) throw unavailable();
   const finishedAt = Date.now();
   const replayed: Array<DriveFileRecord & { stored: boolean }> = [];
   const renamed: DriveRename[] = [];
@@ -1939,11 +1970,13 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
   const receiptRenames: DriveRename[] = [];
   const skipped: DriveSkip[] = [];
   const fresh: NormalizedReport[] = [];
+  const unusedUploads: string[] = [];
   for (const file of report) {
     const receipt = receiptVerdict(ctx.db, space, writeKey, file);
     if (receipt.kind === "replay") {
       receiptReplays.push(receipt.file);
       if (receipt.renamed) receiptRenames.push(receipt.renamed);
+      if (file.uploadId) unusedUploads.push(file.uploadId);
     } else if (receipt.kind === "conflict") {
       skipped.push(receipt.skipped);
     } else {
@@ -2005,9 +2038,11 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
   const commit = commitTurnWrites(ctx, entries, { writeKey, source, hydratesDrive, batchPaths });
   skipped.push(...commit.skipped);
   const retiredAt = Date.now();
-  for (const pending of staged.values()) {
-    const current = ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", pending.upload_id);
-    if (current?.status === "pending") retirePendingUpload(ctx, current, retiredAt);
+  // A retry whose receipt replayed staged its bytes again for nothing: retire
+  // that upload now rather than at its TTL.
+  for (const uploadId of [...staged.keys(), ...unusedUploads]) {
+    const current = ctx.db.one<UploadRow>("SELECT * FROM drive_uploads WHERE upload_id = ?", uploadId);
+    if (current?.status === "pending" && current.space === space) retirePendingUpload(ctx, current, retiredAt);
   }
   return {
     inlineLimitBytes: DRIVE_INLINE_FILE_LIMIT_BYTES,

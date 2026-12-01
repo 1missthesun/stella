@@ -239,6 +239,14 @@ export const createCloudImageGenTool = (
         : [];
     const imageUrls = [...referenceUrls, ...driveReferenceUrls];
     const request = stellaImageRequest({ prompt, aspectRatio, size: requestedSize, quality, imageUrls });
+    // Drive references by path: their signed URLs change every signing bucket.
+    const requestIdentity = stellaImageRequest({
+      prompt,
+      aspectRatio,
+      size: requestedSize,
+      quality,
+      imageUrls: [...referenceUrls, ...referenceDrivePaths.map((path) => `drive:${path}`)],
+    });
     const fetchImpl = context.fetchImpl ?? fetch;
 
     return await runCloudMediaJob({
@@ -248,6 +256,7 @@ export const createCloudImageGenTool = (
       keyNamespace: "stella-cloud-image-gen-v1",
       toolCallId,
       prompt,
+      requestIdentity,
       request,
       ...(signal ? { signal } : {}),
       ...(onUpdate ? { onUpdate } : {}),
@@ -270,7 +279,7 @@ export const createCloudImageGenTool = (
           if (!mimeType) throw new Error("Image artifact was partial or had an unsupported MIME type.");
           const extension = extensionForMime(mimeType);
           files.push({
-            path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, index, extension, now()),
+            path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, index, extension, job.createdAt ?? now()),
             name: generatedImageFileName({ prompt, index, count: images.length, extension }),
             contentType: mimeType,
             bytes,

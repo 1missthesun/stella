@@ -794,6 +794,8 @@ const completeAgentTurn = async (
   }: AgentTurnCompletion,
 ): Promise<void> => {
   const { coldContainerStartMs, restoreMs } = attempt;
+  // Settled before the attempt is reported ended, so the owner doesn't offer a message this attempt took in again.
+  await settleAdmittedMessages(host.env, turn, attempt.result.admitted);
   if (attempt.result.timings) {
     log("info", "agent_turn_timing", {
       turnId: turn.turnId,
@@ -2066,7 +2068,7 @@ export const runAgentAttempt = async (
         },
         ...(claudeAccount ? { claudeAccount } : {}),
         ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
-        resultFields: ["finished", "wakers"],
+        resultFields: ["finished", "wakers", "admitted"],
         history: args.history,
         ...(cloudSkills ? { skills: cloudSkills } : {}),
         ...(turn.execution ? { execution: turn.execution } : {}),
@@ -2431,6 +2433,41 @@ const agentAttemptOutcome = (
     coldContainerStartMs,
     restoreMs,
   };
+};
+
+/**
+ * The durable copy of the attempt's admission receipts, from its result: settles each steered message its model took
+ * in whose live receipt didn't get through. One that still fails here is offered again, which can repeat it but never
+ * loses it.
+ */
+const settleAdmittedMessages = async (
+  env: Env,
+  turn: TurnRequest,
+  admitted: readonly string[] | undefined,
+): Promise<void> => {
+  if (!admitted?.length || !turn.threadId || !Number.isSafeInteger(turn.attemptGeneration)) return;
+  for (let tries = 0; tries < 3; tries += 1) {
+    try {
+      const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
+        name: "agentThreads.admitted",
+        args: { threadId: turn.threadId, attemptGeneration: turn.attemptGeneration, messageIds: [...admitted] },
+        ownerGeneration: turn.ownerGeneration,
+      })) as unknown as RpcResponse;
+      if (response.ok) return;
+      log("error", "agent_message_admission_unsettled", {
+        turnId: turn.turnId,
+        threadId: turn.threadId,
+        message: response.error.message,
+      });
+      if (response.error.reason === "owner_generation_stale") return;
+    } catch (error) {
+      log("error", "agent_message_admission_unsettled", {
+        turnId: turn.turnId,
+        threadId: turn.threadId,
+        message: errorMessage(error),
+      });
+    }
+  }
 };
 
 const claudeCloudAccountFor = async (

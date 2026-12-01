@@ -166,6 +166,7 @@ export const createGateHost = (deps: GateHostDependencies): OwnerHost => ({
       threadId: input.threadId,
       messageId: input.messageId.slice(0, 256),
       text: input.text,
+      ...(input.expected ? { expected: input.expected } : {}),
     });
     if (!steered.accepted && steered.reason === "busy") {
       throw new RpcError(

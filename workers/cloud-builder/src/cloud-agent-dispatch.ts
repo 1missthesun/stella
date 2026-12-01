@@ -667,8 +667,11 @@ export type CloudAgentSteerResult =
     }>
   | Readonly<{ accepted: false; reason: "not_running" | "busy" }>;
 
+/** Only into this attempt: a container whose turn is any other refuses the message (not_running). */
+export type CloudAgentSteerExpectation = Readonly<{ turnId: string; attemptGeneration: number }>;
+
 export const steerContainerAgent = async (
-  args: PiThreadSteer & { env: Pick<Cloudflare.Env, "BUILD_SESSIONS"> },
+  args: PiThreadSteer & { env: Pick<Cloudflare.Env, "BUILD_SESSIONS">; expected?: CloudAgentSteerExpectation },
 ): Promise<CloudAgentSteerResult> => {
   const response = await args.env.BUILD_SESSIONS.getByName(args.threadId).fetch(
     "https://build-session/steer",
@@ -680,6 +683,9 @@ export const steerContainerAgent = async (
         ownerGeneration: args.ownerGeneration,
         messageId: args.messageId,
         text: args.text,
+        ...(args.expected
+          ? { turnId: args.expected.turnId, attemptGeneration: args.expected.attemptGeneration }
+          : {}),
       }),
     },
   );
@@ -700,6 +706,7 @@ export const steerCloudAgent = async (
   args: PiThreadSteer & {
     env: Pick<Cloudflare.Env, "BUILD_SESSIONS" | "ORCHESTRATOR_SESSIONS">;
     conversationId: string;
+    expected?: CloudAgentSteerExpectation;
   },
 ): Promise<CloudAgentSteerResult> => {
   const steered = await args.env.ORCHESTRATOR_SESSIONS.getByName(

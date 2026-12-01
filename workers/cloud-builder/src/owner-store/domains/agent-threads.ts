@@ -2500,7 +2500,14 @@ type ControlInput = {
 type CommandHold = "unreachable" | "timeout" | "between_runs" | "stopped";
 
 type Routed =
-  | { outcome: AgentControlOutcome; note?: string; waitingForDevice?: true; offeredAttempt?: number }
+  | {
+      outcome: AgentControlOutcome;
+      note?: string;
+      waitingForDevice?: true;
+      offeredAttempt?: number;
+      /** The attempt the offer was recorded for before the steer left (offerBeforeSteer). */
+      offeredBefore?: number;
+    }
   | { hold: CommandHold };
 
 const controlAgent = async (
@@ -2556,20 +2563,30 @@ const controlAgent = async (
   if ("hold" in routed) {
     holdCommand(ctx, input, deviceId, routed.hold);
   }
-  const state = "hold" in routed ? "pending" : routed.offeredAttempt !== undefined ? "offered" : "delivered";
   ctx.db.run(
-    `UPDATE agent_commands SET state = CASE WHEN state = 'superseded' THEN state ELSE ? END, outcome = ?, result_json = ?,
-       offered_attempt = ?, updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
-     WHERE command_id = ?`,
-    state,
-    "hold" in routed && routed.hold === "stopped" ? STOP_HELD : result.outcome,
+    "UPDATE agent_commands SET result_json = ?, updated_at = ? WHERE command_id = ?",
     JSON.stringify(result),
-    "hold" in routed ? null : (routed.offeredAttempt ?? null),
-    ctx.now,
-    state,
     ctx.now,
     input.commandId,
   );
+  if ("hold" in routed) {
+    ctx.db.run(
+      `UPDATE agent_commands SET state = 'pending', outcome = ?, offered_attempt = NULL
+        WHERE command_id = ? AND state = 'pending'`,
+      routed.hold === "stopped" ? STOP_HELD : result.outcome,
+      input.commandId,
+    );
+  } else if (routed.offeredAttempt !== undefined) {
+    settleOffer(ctx, input.commandId, result.outcome, routed.offeredAttempt, routed.offeredBefore);
+  } else {
+    ctx.db.run(
+      `UPDATE agent_commands SET state = 'delivered', outcome = ?, offered_attempt = NULL, delivered_at = ?
+        WHERE command_id = ? AND state IN ('pending', 'offered')`,
+      result.outcome,
+      ctx.now,
+      input.commandId,
+    );
+  }
   commandSettled(ctx, input.commandId);
   logCommand(ctx, input.thread.thread_id, "command_routed", `command_routed:${input.commandId}:${prior ? prior.attempts + 1 : 0}`, input.source, {
     commandId: input.commandId,
@@ -2626,16 +2643,67 @@ const commandSettled = (ctx: OwnerContext, commandId: string): void => {
   if (command) reportCommandSettled(ctx, commandId, command);
 };
 
-const offerCommand = (ctx: OwnerContext, commandId: string, outcome: AgentControlOutcome, attemptGeneration: number): void => {
+/**
+ * Records, before a steer leaves, that the message is offered to this attempt. The write lands before the steer does
+ * (a Durable Object holds outgoing requests until its writes are stored), so the attempt's end always finds the offer
+ * (reofferUnadmitted) even when the steer's reply comes back after it.
+ */
+const offerBeforeSteer = (ctx: OwnerContext, commandId: string, attemptGeneration: number): void => {
   ctx.db.run(
-    `UPDATE agent_commands SET state = 'offered', outcome = ?, offered_attempt = ?, updated_at = ?
+    `UPDATE agent_commands SET state = 'offered', offered_attempt = ?, updated_at = ?
       WHERE command_id = ? AND state = 'pending'`,
-    outcome,
     attemptGeneration,
     ctx.now,
     commandId,
   );
-  commandSettled(ctx, commandId);
+};
+
+/** The steer didn't reach the attempt: the message is pending again, unless that attempt's end already put it back. */
+const withdrawOffer = (ctx: OwnerContext, commandId: string, attemptGeneration: number): void => {
+  ctx.db.run(
+    `UPDATE agent_commands SET state = 'pending', offered_attempt = NULL, updated_at = ?
+      WHERE command_id = ? AND state = 'offered' AND offered_attempt = ?`,
+    ctx.now,
+    commandId,
+    attemptGeneration,
+  );
+};
+
+/**
+ * The steer's reply: the message is in that attempt's inbox. It settles only the offer recorded before the steer left,
+ * and only while it stands. One the attempt already admitted stays delivered, and one its end already put back in the
+ * outbox stays there (with its retry), so a late reply never leaves a message offered to an attempt that is gone.
+ */
+const settleOffer = (
+  ctx: OwnerContext,
+  commandId: string,
+  outcome: AgentControlOutcome,
+  attemptGeneration: number,
+  offeredBefore: number | undefined,
+): void => {
+  ctx.db.run(
+    `UPDATE agent_commands SET outcome = ?, offered_attempt = ?, updated_at = ?
+      WHERE command_id = ? AND state = 'offered' AND offered_attempt IS ?`,
+    outcome,
+    attemptGeneration,
+    ctx.now,
+    commandId,
+    offeredBefore ?? attemptGeneration,
+  );
+  const row = readCommand(ctx.db, commandId);
+  if (row?.state === "offered" && row.offered_attempt !== null && row.offered_attempt !== (offeredBefore ?? attemptGeneration)) {
+    // The container's attempt was newer than the one recorded: if that attempt has already ended, offer it again now.
+    const thread = readThread(ctx.db, row.thread_id);
+    if (!thread || !ACTIVE_STATUSES.has(thread.status) || thread.attempt_generation > row.offered_attempt) {
+      ctx.db.run(
+        `UPDATE agent_commands SET state = 'pending', outcome = NULL, offered_attempt = NULL, updated_at = ?
+          WHERE command_id = ? AND state = 'offered'`,
+        ctx.now,
+        commandId,
+      );
+      ctx.jobs.schedule(COMMAND_JOB, ctx.now, { messageId: commandId }, { id: commandJobId(commandId) });
+    }
+  }
 };
 
 /**
@@ -3073,13 +3141,27 @@ const routeInput = async (
     }
     case "cloud": {
       if (ACTIVE_STATUSES.has(thread.status)) {
-        const steered = await ctx.host.steerAgentTurn({
-          threadId: thread.thread_id,
-          conversationId: thread.conversation_id,
-          ownerGeneration: input.ownerGeneration,
-          messageId: input.commandId,
-          text: input.text,
-        });
+        // The offer to this attempt is recorded before the message can reach its inbox (the write lands before the
+        // steer leaves), so an attempt that ends while the steer is on its way finds it and offers it again.
+        const turn = runningTurn(ctx.db, thread);
+        const offeredAttempt = thread.attempt_generation;
+        offerBeforeSteer(ctx, input.commandId, offeredAttempt);
+        let steered: Awaited<ReturnType<OwnerContext["host"]["steerAgentTurn"]>>;
+        try {
+          steered = await ctx.host.steerAgentTurn({
+            threadId: thread.thread_id,
+            conversationId: thread.conversation_id,
+            ownerGeneration: input.ownerGeneration,
+            messageId: input.commandId,
+            text: input.text,
+            // Only into the attempt it was offered to: a container that moved on refuses it.
+            ...(turn ? { expected: { turnId: turn.turn_id, attemptGeneration: offeredAttempt } } : {}),
+          });
+        } catch (error) {
+          withdrawOffer(ctx, input.commandId, offeredAttempt);
+          throw error;
+        }
+        if (!steered) withdrawOffer(ctx, input.commandId, offeredAttempt);
         if (steered) {
           recordSteered(ctx, thread.thread_id, runningTurn(ctx.db, thread)?.turn_id ?? null, input.commandId, input.source, {
             executor: "cloud",
@@ -3088,7 +3170,7 @@ const routeInput = async (
           // A container agent took it into its attempt's inbox, not yet into its model's input: it stays owed until
           // that attempt's receipt, and is offered again if the attempt ends without one.
           return steered.awaitsAdmission
-            ? { outcome: "steered", offeredAttempt: steered.attemptGeneration }
+            ? { outcome: "steered", offeredAttempt: steered.attemptGeneration, offeredBefore: offeredAttempt }
             : { outcome: "steered" };
         }
         const queued = ctx.db.one<{ turn_id: string }>(
@@ -3456,9 +3538,11 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
     return;
   }
   if (routed.offeredAttempt !== undefined) {
-    offerCommand(ctx, row.command_id, routed.outcome, routed.offeredAttempt);
+    settleOffer(ctx, row.command_id, routed.outcome, routed.offeredAttempt, routed.offeredBefore);
+    commandSettled(ctx, row.command_id);
     return;
   }
+  if (readCommand(ctx.db, row.command_id)?.state === "delivered") return;
   settleCommand(ctx, row.command_id, "delivered", routed.outcome);
   logCommand(ctx, row.thread_id, "command_delivered", `command_delivered:${row.command_id}`, "owner:command-outbox", {
     commandId: row.command_id,

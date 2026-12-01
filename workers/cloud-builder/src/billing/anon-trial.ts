@@ -119,17 +119,26 @@ const startTrial = async (
   const networkClass = await classifyNetwork(args.request, env.ASN_POLICY);
   if (networkClass === "hosting") return "unavailable";
   const ipHash = await hashIp(env, clientIp(args.request));
-  const recent = await db
-    .prepare("SELECT COUNT(*) AS n FROM anon_trials WHERE ip_hash = ? AND started_at > ?")
-    .bind(ipHash, args.now - DAY_MS)
-    .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= ANON_TRIAL_NEW_PER_IP_PER_DAY) return "unavailable";
+  // The per-network count and the insert are one statement, so parallel starts
+  // from one address (device keys cost nothing to make) can't all pass the
+  // count before any of them is inserted.
   const inserted = await db
     .prepare(
       `INSERT INTO anon_trials (device_key_hash, started_at, expires_at, ip_hash, network_class)
-       VALUES (?, ?, ?, ?, ?) ON CONFLICT(device_key_hash) DO NOTHING`,
+       SELECT ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM anon_trials WHERE ip_hash = ? AND started_at > ?) < ?
+       ON CONFLICT(device_key_hash) DO NOTHING`,
     )
-    .bind(args.deviceKeyHash, args.now, args.now + ANON_TRIAL_LIFETIME_MS, ipHash, networkClass)
+    .bind(
+      args.deviceKeyHash,
+      args.now,
+      args.now + ANON_TRIAL_LIFETIME_MS,
+      ipHash,
+      networkClass,
+      ipHash,
+      args.now - DAY_MS,
+      ANON_TRIAL_NEW_PER_IP_PER_DAY,
+    )
     .run();
   if (inserted.meta.changes > 0) {
     await db.prepare("UPDATE anon_trial_totals SET trials = trials + 1 WHERE id = 1").run();

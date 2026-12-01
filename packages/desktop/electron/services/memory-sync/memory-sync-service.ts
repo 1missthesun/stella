@@ -560,6 +560,15 @@ export class MemorySyncService {
 
     const cloud = new Map(listing.files.map((file) => [file.path, file.sha]));
     const files: Record<string, SyncedPair> = { ...state.files };
+    if (!this.local.memoriesDirFound) {
+      // A memories/ folder that is gone as a whole was lost or moved, not emptied by the user:
+      // the account's memories come back here instead of being deleted from every device.
+      const forgotten = Object.keys(files).filter((file) => file.startsWith(`${MEMORIES_DIR}/`));
+      for (const file of forgotten) delete files[file];
+      if (forgotten.length > 0) {
+        this.log("memory_sync.memories_dir_missing", { files: forgotten.length });
+      }
+    }
     const refused: Record<string, string> = {};
     const refusals: Record<string, Omit<Refusal, "sha">> = {};
     const now = Date.now();
@@ -569,7 +578,7 @@ export class MemorySyncService {
       refusals[file] = state.refusals?.[file] ?? { at: 0, reason: "" };
     }
     const merges = [...state.merges];
-    const actions = planMemorySync(state.files, local, cloud).filter(
+    const actions = planMemorySync(files, local, cloud).filter(
       (action) =>
         action.kind !== "push" ||
         refused[action.path] !== action.localSha ||

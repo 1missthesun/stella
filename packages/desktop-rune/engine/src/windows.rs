@@ -634,6 +634,8 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
 thread_local! {
     /// Bridge batches held back until a swap's before is kept (`swapfx::hold_commit`).
     static HELD: std::cell::Cell<Vec<Msg>> = const { std::cell::Cell::new(Vec::new()) };
+    /// The host's end of the bridge has closed (`drain`).
+    static BRIDGE_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How long after a hot swap lands its follow-up commits (layout-driven reveals) skip motion.
@@ -647,8 +649,16 @@ const SWAP_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 pub const RESIZE_ECHO: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Drains the bridge: applies ops, runs global commands, queues window commands, and wakes the
-/// windows it dirtied.
+/// windows it dirtied. A host that went away without asking to quit ends the engine with its exit
+/// status, once whatever it sent before going is applied (its last frame may be a quit).
 fn drain(polling: u32) {
+    if drain_bridge(polling) {
+        crate::commands::host_gone();
+    }
+}
+
+/// `drain`'s work; true when this call is the one that found the host's end of the bridge closed.
+fn drain_bridge(polling: u32) -> bool {
     let mut batches = Vec::new();
     let disconnected = engine::with(|e| {
         let Some(rx) = e.rx.as_ref() else { return false };
@@ -660,13 +670,15 @@ fn drain(polling: u32) {
             }
         }
     });
-    if disconnected && !engine::read(|e| e.ts_dead) {
+    // Once: a failed write to the host (`engine::send`) may have set ts_dead first.
+    let host_left = disconnected && !BRIDGE_CLOSED.replace(true);
+    if host_left {
         engine::with(|e| e.ts_dead = true);
-        eprintln!("stella-engine: TS host disconnected; keeping the last tree on screen");
+        eprintln!("stella-engine: TS host disconnected");
     }
     let mut held = HELD.take();
     if held.is_empty() && batches.is_empty() {
-        return;
+        return host_left;
     }
     held.extend(batches);
     let mut cmds: Vec<serde_json::Value> = Vec::new();
@@ -764,6 +776,7 @@ fn drain(polling: u32) {
         crate::commands::route(v);
     }
     wake_dirty(polling);
+    host_left
 }
 
 /// Marks the windows holding changed nodes dirty and wakes them, except `polling`, which reads

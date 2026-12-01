@@ -157,6 +157,52 @@ pub fn route(v: Value) {
     }
 }
 
+/// The host's process ended (or closed the bridge) without asking to quit: a crash, or an exit
+/// before its "quit" reached the engine. Nothing can draw or answer any more, so the engine ends
+/// with the host's own exit status, which is how a launcher tells a Stella that failed to start
+/// from a person quitting. Keeping the last frame on screen instead left a window that never
+/// answered, and a launcher that saw exit 0 or waited out its ready timeout.
+pub fn host_gone() {
+    let Some(mut c) = engine::with(|e| e.child.take()) else { return };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let status = loop {
+        match c.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => break None,
+        }
+    };
+    let code = match status {
+        Some(status) => exit_code(status),
+        None => {
+            // Its end of the bridge is closed but it still runs: it can't be reached any more.
+            eprintln!("stella-engine: the TS host closed the bridge but is still running; ending it");
+            crate::end_host(c);
+            1
+        }
+    };
+    eprintln!("stella-engine: the TS host ended without quitting ({code}); exiting with its status");
+    crate::p2p::close();
+    #[cfg(unix)]
+    crate::end_host_group();
+    std::process::exit(code);
+}
+
+/// A process's exit status as a shell reports it: its code, or 128 + the signal that ended it.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    1
+}
+
 pub fn quit(code: i32) {
     crate::p2p::close();
     if let Some(mut c) = engine::with(|e| e.child.take()) {

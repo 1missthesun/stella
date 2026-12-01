@@ -42,6 +42,11 @@ void sme_accessibility(SmeHost *h, bool reduce_transparency, bool increase_contr
 /// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
 /// engine gives back the GPU textures and caches its next frames can make again.
 void sme_rest(SmeHost *h, bool all);
+/// While something keeps the screen moving by itself: gives back only what the last frame
+/// didn't use, so the next frame costs what it did.
+void sme_trim(SmeHost *h);
+/// The system is short of memory: a rest, and every decoded image nothing draws goes too.
+void sme_memory_low(SmeHost *h);
 void sme_touch(SmeHost *h, uint64_t id, uint32_t phase, float x, float y, double time);
 void sme_field_event(uint32_t node, const uint8_t *json, size_t len);
 /// Whether a touch at window point (x, y) is for web view `node`'s page rather than for
@@ -67,6 +72,8 @@ void sme_last_tick(SmeTick *out);
 /** GPU time of all completed command buffers, microseconds (0 where not counted). */
 uint64_t sme_gpu_busy_us(void);
 
+/** What the engine holds, as JSON, for dev measurements. */
+void sme_account(SmeHost *h, sme_event_cb out, void *ctx);
 /** Frame trace for measurements: start, then stop hands its JSON to `out` before returning. */
 void sme_pass_log(bool on, sme_event_cb out, void *ctx);
 void sme_trace_start(void);

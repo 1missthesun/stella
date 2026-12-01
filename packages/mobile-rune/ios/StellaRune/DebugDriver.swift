@@ -199,14 +199,28 @@ enum DebugDriver {
       // A full JavaScriptCore collection, then the footprint, for leak checks.
       App.shared.js.perform {
         guard let ctx = App.shared.js.context else { return }
-        JSGarbageCollect(ctx.jsGlobalContextRef)
+        // `collect=0` only reads the account, leaving the collector to its own schedule.
+        if q["collect"] != "0" { JSGarbageCollect(ctx.jsGlobalContextRef) }
         AppLog.shared.write("info", String(format: "gc: footprint %.1f MB, on the GPU %.1f MB", Memory.residentMB(), Memory.gpuMB()))
         // Where the memory is, to Documents/mem-<name>.json (`gc?name=`): the footprint, the
         // GPU's part of it, and JavaScriptCore's own account of its heap by kind of object.
         var out: [String: Any] = ["footprintMB": Memory.residentMB(), "gpuMB": Memory.gpuMB()]
         if let stats = JSValue(jsValueRef: JSGetMemoryUsageStatistics(ctx.jsGlobalContextRef), in: ctx)?.toDictionary() { out["js"] = stats }
-        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
-          try? data.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mem-\(q["name"] ?? "0").json"))
+        // The engine's own account (images kept, tree, textures) is read on the main thread.
+        let name = q["name"] ?? "0"
+        DispatchQueue.main.async {
+          final class Text { var json = "" }
+          let box = Text()
+          if let host = App.shared.rune?.host {
+            sme_account(host, { ctx, ptr, len in
+              guard let ctx, let ptr else { return }
+              Unmanaged<Text>.fromOpaque(ctx).takeUnretainedValue().json = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+            }, Unmanaged.passUnretained(box).toOpaque())
+          }
+          if let data = box.json.data(using: .utf8), let engine = try? JSONSerialization.jsonObject(with: data) { out["engine"] = engine }
+          if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
+            try? data.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mem-\(name).json"))
+          }
         }
       }
     case "/jsprof":

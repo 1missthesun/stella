@@ -11,8 +11,8 @@ final class RuneView: UIView {
   private(set) var host: OpaquePointer?
   private var link: CADisplayLink?
   private var wakeTimer: Timer?
-  /// When a finger, a coast or the keyboard last moved the screen, and whether the engine has
-  /// given its spare memory back since (`restSoon`).
+  /// When a finger or the keyboard last moved the screen, and whether the engine has given its
+  /// spare memory back since (`restSoon`).
   private var busyAt = CACurrentMediaTime()
   private var rested = false
   private var restTimer: Timer?
@@ -166,19 +166,27 @@ final class RuneView: UIView {
     link?.isPaused = false
   }
 
-  /// Gives the engine's spare memory back once the app has been left alone for `restAfter`
-  /// and the screen is still.
-  private func restSoon() {
+  /// Gives the engine's spare memory back once the app has been left alone for `restAfter`:
+  /// all of it when the screen is still, and while something keeps moving by itself (the mascot
+  /// turning over running tasks, a reply streaming in) only what its frames don't use, every
+  /// `restAfter`. The screen is rarely still while tasks run, and what a menu, a sheet or the
+  /// keyboard had drawn through stayed for as long as they did (48 MB on a 13 Pro Max).
+  private func restSoon(after wait: TimeInterval = restAfter) {
     guard restTimer == nil, !rested, !backgrounded else { return }
-    restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
+    restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
       guard let self else { return }
       self.restTimer = nil
       guard !self.rested, !self.backgrounded, let host = self.host else { return }
-      // Not in the middle of something moving (a reply streaming in): its frames would pay for it.
-      if CACurrentMediaTime() - self.busyAt >= Self.restAfter, self.link?.isPaused != false {
+      let left = Self.restAfter - (CACurrentMediaTime() - self.busyAt)
+      if left > 0 {
+        // Touched since the timer was set: look again when that touch is `restAfter` old.
+        self.restSoon(after: left)
+      } else if self.link?.isPaused != false {
         sme_rest(host, false)
         self.rested = true
       } else {
+        // In the middle of something moving: a full rest would make its next frame paint every cache again.
+        sme_trim(host)
         self.restSoon()
       }
     }
@@ -187,7 +195,7 @@ final class RuneView: UIView {
   /// The system says memory is low: the same, at once.
   private func memoryLow() {
     guard !backgrounded, let host else { return }
-    sme_rest(host, false)
+    sme_memory_low(host)
     rested = true
   }
 
@@ -280,10 +288,10 @@ final class RuneView: UIView {
       }
     }
     pace(l, fast: !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving)
-    if !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving {
-      busyAt = began
-      rested = false
-    }
+    // A list following a reply as it streams scrolls for minutes with nobody touching it, so
+    // only a finger or the keyboard puts the trim off; a coast ends long before `restAfter`.
+    if !fingers.isEmpty || KeyboardWatch.shared.moving { busyAt = began }
+    if !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving { rested = false }
     if !rested { restSoon() }
     let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
     LagRecorder.shared.hold(.keyboard, KeyboardWatch.shared.moving)

@@ -39,6 +39,12 @@ const EVICT_IMAGES: usize = 16;
 const MAX_IMAGE_BYTES: u64 = 192 << 20;
 /// How long a removed node's player waits for its remounted element.
 const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// Decoded pixels a phone keeps for images nothing draws any more (scrolled out of the mounted
+/// rows): the last few pictures passed, so a scroll straight back shows them without a decode.
+/// The rest decode again when they come back, as a picture seen for the first time does. Under
+/// `MAX_IMAGE_BYTES` alone a long chat of screenshots held 192 MB of pictures no row showed.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+const MAX_IDLE_IMAGE_BYTES: u64 = 16 << 20;
 
 #[derive(Default)]
 struct ImageStore {
@@ -66,6 +72,27 @@ impl ImageStore {
         self.tick = self.tick.wrapping_add(1);
         self.map.insert(key.clone(), (self.tick, img));
         self.bound_bytes(&key);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.bound_idle(&key, MAX_IDLE_IMAGE_BYTES);
+    }
+
+    /// Drops the least recently used images nothing draws, other than `keep` (just decoded, its
+    /// element not built yet), while their decoded pixels add up to more than `budget`.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn bound_idle(&mut self, keep: &str, budget: u64) {
+        let mut idle: Vec<(u64, String, u64)> = self.map.iter().filter(|(k, (_, img))| k.as_str() != keep && !img.held_elsewhere()).map(|(k, (t, img))| (*t, k.clone(), decoded_bytes(img))).collect();
+        let mut total: u64 = idle.iter().map(|e| e.2).sum();
+        if total <= budget {
+            return;
+        }
+        idle.sort_unstable_by_key(|e| e.0);
+        for (_, k, bytes) in idle {
+            if total <= budget {
+                break;
+            }
+            self.map.remove(&k);
+            total -= bytes;
+        }
     }
 
     /// Drops the least recently used decoded images, other than `keep`, while the decoded pixels
@@ -93,6 +120,33 @@ impl ImageStore {
         self.map.retain(|k, _| k != &exact && !k.starts_with(&svg_prefix));
         self.map.len() != before
     }
+}
+
+/// Brings the decoded images nothing draws back under the phone's budget (rows that left the
+/// screen made no call here), or drops all of them when memory is short or the app is out of sight.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn trim_idle_images(all: bool) {
+    IMAGES.with(|m| m.borrow_mut().bound_idle("", if all { 0 } else { MAX_IDLE_IMAGE_BYTES }));
+}
+
+/// What the image store and the per-node rasters hold, as JSON fields, for the phone's memory
+/// account (dev builds): decoded images kept, and of them the ones nothing draws.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn account() -> String {
+    let (n, bytes, idle_n, idle_bytes) = IMAGES.with(|m| {
+        let m = m.borrow();
+        m.map.values().fold((0u32, 0u64, 0u32, 0u64), |a, (_, img)| {
+            let b = img.decoded_bytes() as u64;
+            let idle = !img.held_elsewhere();
+            (a.0 + 1, a.1 + b, a.2 + u32::from(idle), a.3 + if idle { b } else { 0 })
+        })
+    });
+    let (rasters, raster_bytes) = RASTERS.with(|m| {
+        let m = m.borrow();
+        (m.len(), m.values().map(|(_, px)| { let (w, h) = px.size(); u64::from(w) * u64::from(h) * 16 / 3 }).sum::<u64>())
+    });
+    let shapes = SHAPES.with(|m| m.borrow().len());
+    format!("\"images\":{n},\"imageBytes\":{bytes},\"imagesIdle\":{idle_n},\"imageIdleBytes\":{idle_bytes},\"rasters\":{rasters},\"rasterBytes\":{raster_bytes},\"shapes\":{shapes}")
 }
 
 /// About how many bytes `img`'s decoded pixels take: RGBA8 and its mip chain (a third more).

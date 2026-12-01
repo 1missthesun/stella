@@ -484,6 +484,55 @@ pub extern "C" fn sme_rest(h: *mut Host, all: bool) {
     if let Some(h) = host(h) {
         h.host.rest(all);
     }
+    crate::media::trim_idle_images(all);
+}
+
+/// The system is short of memory: a rest, and every decoded image nothing draws goes too. Main
+/// thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_memory_low(h: *mut Host) {
+    if let Some(h) = host(h) {
+        h.host.rest(false);
+    }
+    crate::media::trim_idle_images(true);
+}
+
+/// Gives back what the last frame didn't use while the screen keeps moving (a mascot turning, a
+/// reply streaming in): the next frame costs what it did. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_trim(h: *mut Host) {
+    if let Some(h) = host(h) {
+        h.host.trim();
+    }
+    crate::media::trim_idle_images(false);
+}
+
+/// Hands `out` a JSON account of what the engine holds (dev measurements): decoded images kept
+/// and the ones nothing draws, per-node rasters, the tree's nodes, the bytes of the host's blobs,
+/// the image atlas, and the GPU textures by label. Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_account(h: *mut Host, out: EventCb, ctx: *mut c_void) {
+    let (nodes, blobs, blob_bytes) = crate::engine::read(|e| (e.tree.nodes.len(), e.blobs.len(), e.blobs.values().map(|b| b.len() as u64).sum::<u64>()));
+    let mut s = format!("{{{},\"nodes\":{nodes},\"blobs\":{blobs},\"blobBytes\":{blob_bytes}", crate::media::account());
+    if let Some(h) = host(h) {
+        let rt = h.host.runtime();
+        s.push_str(&format!(",\"instances\":{},\"atlasPages\":{},\"atlasCpuBytes\":{}", rt.instances.len(), rt.images.pages.len(), rt.images.cpu_bytes()));
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        let textures = wgpu_hal::metal::work::textures();
+        let mut by: std::collections::BTreeMap<String, (u32, u64)> = std::collections::BTreeMap::new();
+        for (what, bytes) in &textures {
+            let e = by.entry(what.split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim().to_owned()).or_default();
+            e.0 += 1;
+            e.1 += bytes;
+        }
+        s.push_str(&format!(",\"textureBytes\":{},\"textures\":{{", textures.iter().map(|t| t.1).sum::<u64>()));
+        s.push_str(&by.iter().map(|(k, (n, b))| format!("{:?}:[{n},{b}]", k)).collect::<Vec<_>>().join(","));
+        s.push_str("}");
+    }
+    s.push('}');
+    out(ctx, s.as_ptr(), s.len());
 }
 
 /// Keeps one line per GPU pass and copy from now (`on`), or stops and hands the lines kept to

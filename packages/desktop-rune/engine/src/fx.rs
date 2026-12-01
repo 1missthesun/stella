@@ -1314,6 +1314,14 @@ impl Compositor<Win> for Comp {
         self.swap.release_gpu();
     }
 
+    // The phone's Rune has `Compositor::trim`; desktop's pin doesn't yet.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn trim(&mut self, device: &wgpu::Device) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.fx.trim(device);
+        }
+    }
+
     fn render(&mut self, f: &mut Frame<'_, Win>) {
         let (device, queue, size) = (f.device, f.queue, f.size);
         let t = f.rt.t as f32;

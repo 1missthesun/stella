@@ -42,17 +42,44 @@ const turnSpans = (records: readonly JournalRecord[]): Map<string, TurnSpan> => 
 };
 
 /**
- * The turns a window starting at `start` would cut through, or null when one of them can't be cut:
- * it has messages, or what it keeps comes within `SETTLED_RECORDS` of the end.
+ * For every start, whether a window starting there would cut through a turn that can't be cut: one
+ * with messages, or one whose kept part comes within `SETTLED_RECORDS` of the end. Found in one pass
+ * over the turns, so a long turn at the end of a long chat costs its length once, not once per start
+ * it rules out.
  */
-const turnsCutAt = (spans: ReadonlyMap<string, TurnSpan>, start: number, length: number): Set<string> | null => {
+const barredStarts = (spans: ReadonlyMap<string, TurnSpan>, length: number): Uint8Array => {
+  const settled = length - SETTLED_RECORDS;
+  // A turn bars the starts in (from, last]; `edges` counts those ranges opening and closing.
+  const edges = new Int32Array(length + 2);
+  for (const { indexes, cardOnly } of spans.values()) {
+    const last = indexes.at(-1)!;
+    let from = indexes[0]!;
+    if (cardOnly) {
+      // A start at or below its last settled record keeps a settled part of it, so only later ones are barred.
+      for (let at = indexes.length - 1; at >= 0; at -= 1) {
+        if (indexes[at]! > settled) continue;
+        from = indexes[at]!;
+        break;
+      }
+    }
+    if (from >= last) continue;
+    edges[from + 1]! += 1;
+    edges[last + 1]! -= 1;
+  }
+  const barred = new Uint8Array(length + 1);
+  let open = 0;
+  for (let start = 0; start <= length; start += 1) {
+    open += edges[start]!;
+    if (open > 0) barred[start] = 1;
+  }
+  return barred;
+};
+
+/** The card-only turns a window starting at `start`, which `barredStarts` allows, cuts through. */
+const turnsCutAt = (spans: ReadonlyMap<string, TurnSpan>, start: number): Set<string> => {
   const cut = new Set<string>();
-  for (const [turnId, { indexes, cardOnly }] of spans) {
-    if (indexes[0]! >= start || indexes.at(-1)! < start) continue;
-    if (!cardOnly) return null;
-    const firstKept = indexes.find((index) => index >= start)!;
-    if (length - firstKept < SETTLED_RECORDS) return null;
-    cut.add(turnId);
+  for (const [turnId, { indexes }] of spans) {
+    if (indexes[0]! < start && indexes.at(-1)! >= start) cut.add(turnId);
   }
   return cut;
 };
@@ -77,11 +104,12 @@ export const boundedHistoryRelease = (
 ): HistoryRelease | null => {
   if (records.length <= bound.above) return null;
   const spans = turnSpans(records);
+  const barred = barredStarts(spans, records.length);
   let known: ReleasedJournalFacts | undefined;
   let tried = 0;
   for (let start = records.length - bound.keep; start >= MIN_RELEASED_RECORDS && tried < MAX_STARTS_TRIED; start -= 1) {
-    const cut = turnsCutAt(spans, start, records.length);
-    if (!cut) continue;
+    if (barred[start]) continue;
+    const cut = turnsCutAt(spans, start);
     tried += 1;
     const window = completeJournalWindowRecords(records.slice(start), true);
     const dropsLeadingTurn = window.length < records.length - start && !cut.has(records[start]!.turnId);

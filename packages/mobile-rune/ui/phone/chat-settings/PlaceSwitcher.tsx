@@ -54,6 +54,9 @@ export function PlaceSwitcher() {
   const nameOf = (label: string | undefined, id: string) => label?.trim().replace(/\.local$/i, "") || unnamed(id);
   const pairedStatus = (computer: P2pComputer) => {
     if (busy === computer.id) return t("mobile.settings.computer.connecting");
+    if (computer.update && computer.link.state === "online") {
+      return t(computer.update === "computer" ? "devices.status.updateComputer" : "devices.status.updateDevice");
+    }
     switch (computer.link.state) {
       case "online":
         return t("mobile.settings.computer.statusOnline");
@@ -149,7 +152,7 @@ export function PlaceSwitcher() {
         id: `paired:${computer.id}`,
         icon: "laptopcomputer.and.iphone",
         separatorBefore: index === 0 && choices.length > 0,
-        label: computer.link.state === "online" ? name : `${name} · ${pairedStatus(computer)}`,
+        label: computer.link.state === "online" && !computer.update ? name : `${name} · ${pairedStatus(computer)}`,
         selected: destination.kind === "paired" && destination.computerId === computer.id,
         run: () => pickPaired(computer),
       };
@@ -175,7 +178,7 @@ export function PlaceSwitcher() {
     const computer = paired.find((entry) => entry.id === destination.computerId);
     title = computer ? nameOf(computer.name, computer.id) : unnamed(destination.computerId);
     detail = computer ? pairedStatus(computer) : t("mobile.settings.computer.connecting");
-    tone = computer?.link.state === "online" ? "ok" : "warning";
+    tone = computer?.link.state === "online" && !computer.update ? "ok" : "warning";
     mark = "laptop";
   } else if (accountTarget?.mode === "automatic") {
     title = automaticLabel;

@@ -51,12 +51,33 @@ export type P2pTurnStart = {
 
 export type P2pTurnStarted = { accepted: true; replayed: boolean };
 
+/**
+ * A stop for one turn of a computer's chat: the turn by its id, or by the message that started it
+ * (`clientMsgId`) when the device never learned the turn (the link dropped while it was offered).
+ * Stopping a message the computer hasn't taken yet also withdraws it: it never runs.
+ */
+export type P2pTurnStop = { turnId?: string; clientMsgId?: string };
+
+/** The computer took the stop (a turn already over, or never started, counts as stopped). */
+export type P2pTurnCanceled = { stopped: true };
+
+/** Whether a journal record is the message `clientMsgId` sent (its turn is that message's turn). */
+export const isMessageRecordOf = (
+  record: { kind: string; role?: string; clientMsgId?: string; turnId: string },
+  clientMsgId: string,
+): boolean =>
+  record.kind === "message" &&
+  record.role === "user" &&
+  (record.clientMsgId === clientMsgId || record.turnId.endsWith(`:${clientMsgId}`));
+
 export type P2pRequest =
   | { m: "hello"; v?: number }
   | { m: "conv.open"; ch: string; conversationId: string; since: number | null; epoch: number | null }
   | { m: "conv.send"; ch: string; data: string }
   | { m: "conv.close"; ch: string }
   | { m: "turn.start"; conversationId: string; turn: P2pTurnStart }
+  // Only to computers whose hello says `stops`; it is answered once the stop is in effect there.
+  | ({ m: "turn.cancel"; conversationId: string } & P2pTurnStop)
   | { m: "file.read"; path: string; offset: number; length: number }
   // A file in the computer's own Drive (while no one is signed in there), by its Drive path; with
   // `preview`, the picture of that web page in that shape instead (what `drive.pagePreview` names).
@@ -77,6 +98,8 @@ export type P2pHello = {
   signedIn: boolean;
   /** It serves its own store (`rpc`, `live.*`); absent from computers from before it did. */
   owner?: boolean;
+  /** It takes `turn.cancel`; absent from computers from before it did. */
+  stops?: boolean;
 };
 
 export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string };
@@ -202,8 +225,16 @@ export type P2pApi = {
 export type P2pConversations = {
   owns(conversationId: string | null | undefined): boolean;
   channel(conversationId: string): ConversationChannelOpener;
-  /** Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet. */
-  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal): Promise<P2pTurnStarted>;
+  /**
+   * Waits while the computer is away; `signal` withdraws a send that hasn't reached it yet.
+   * `offered` fires each time the message goes out to the computer (from then on it may hold it).
+   */
+  startTurn(conversationId: string, turn: ComputerTurn, signal?: AbortSignal, offered?: () => void): Promise<P2pTurnStarted>;
+  /**
+   * Stops a turn there, waiting while the computer is away; settles once the computer took the
+   * stop, or with `gone` once the computer isn't paired anymore (nothing there can be stopped).
+   */
+  cancelTurn(conversationId: string, stop: P2pTurnStop, signal?: AbortSignal): Promise<P2pTurnCanceled | { gone: true }>;
   /** A copy on this device of a file the computer's chat links to (an image it made), or null. */
   localCopy(conversationId: string, path: string): Promise<string | null>;
   /** The store of the computer a chat is on (its views' data and saved values), and the chat's id there. */

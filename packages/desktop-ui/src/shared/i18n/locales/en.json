@@ -4145,6 +4145,8 @@
       "updateDevice": "{name} has a newer Stella. Update Stella here to keep using its chat.",
       "held": "{name} is asleep or offline. Your message sends when it's back.",
       "dontSend": "Don't send",
+      "stopRequested": "Stop requested. {name} hasn't confirmed it yet.",
+      "stopped": "Stopped on {name}.",
       "connecting": "Connecting to {name}…",
       "unpaired": "{name} unpaired this device.",
       "back": "Back to this computer",

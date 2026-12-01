@@ -4119,6 +4119,8 @@
       "updateDevice": "Laitteessa {name} on uudempi Stella. Päivitä Stella täällä, jotta voit käyttää sen keskustelua edelleen.",
       "held": "{name} on lepotilassa tai offline-tilassa. Viestisi lähtee, kun se palaa.",
       "dontSend": "Älä lähetä",
+      "stopRequested": "Pysäytystä pyydetty. {name} ei ole vielä vahvistanut sitä.",
+      "stopped": "Pysäytetty laitteella {name}.",
       "connecting": "Yhdistetään: {name}…",
       "unpaired": "{name} poisti pariliitoksen tähän laitteeseen.",
       "back": "Takaisin tähän tietokoneeseen",

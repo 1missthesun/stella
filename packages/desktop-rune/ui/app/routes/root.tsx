@@ -61,7 +61,8 @@ const providePairedComputers = () => {
   provideRemoteConversations({
     owns: (conversationId) => pairedComputers().owns(conversationId),
     channel: (conversationId) => pairedComputers().channel(conversationId),
-    startTurn: (conversationId, turn, signal) => pairedComputers().startTurn(conversationId, turn, signal),
+    startTurn: (conversationId, turn, signal, offered) => pairedComputers().startTurn(conversationId, turn, signal, offered),
+    cancelTurn: (conversationId, stop, signal) => pairedComputers().cancelTurn(conversationId, stop, signal),
     localCopy: async (conversationId, path) => (await pairedComputers().localCopy(conversationId, path)) ?? null,
     away: (conversationId) => pairedComputers().away(conversationId),
     subscribe: (listener) => globalThis.stella!.host!.p2p.subscribe(listener),

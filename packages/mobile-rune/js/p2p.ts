@@ -172,7 +172,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 
 let store: PeerStore | null = null;
 let chats: ComputerLink | null = null;
-let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe">) | null = null;
+let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe" | "drive">) | null = null;
 let markLoaded: () => void = () => {};
 /** Settles once the paired computers have loaded (or the link failed to start). */
 const loaded = new Promise<void>((done) => (markLoaded = done));
@@ -216,12 +216,18 @@ function live() {
   conversations = {
     owns: (conversationId) => parseRemoteConversationId(conversationId) !== null,
     channel: (conversationId) => link.channel(conversationId),
-    async startTurn(conversationId, turn, signal?: AbortSignal) {
+    async startTurn(conversationId, turn, signal?: AbortSignal, offered?: () => void) {
       await loaded;
-      return await link.startTurn(conversationId, turn, signal);
+      return await link.startTurn(conversationId, turn, signal, offered);
+    },
+    async cancelTurn(conversationId, stop, signal?: AbortSignal) {
+      await loaded;
+      return await link.cancelTurn(conversationId, stop, signal);
     },
     localCopy: (conversationId, path) => localCopy(link, conversationId, path),
     owner: (conversationId) => link.ownerFor(conversationId),
+    // A computer's Drive files are read only from that computer; one no longer paired has none here.
+    drive: (conversationId) => link.ownerFor(conversationId)?.client ?? null,
     // Until the paired computers have loaded, the chat's computer hasn't been reached either.
     away: (conversationId) => link.resolve(conversationId) === null || link.away(conversationId),
     subscribe: (listener) => s.subscribe(listener),

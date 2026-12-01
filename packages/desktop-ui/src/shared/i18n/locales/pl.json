@@ -4233,6 +4233,8 @@
       "updateDevice": "{name} ma nowszą Stellę. Zaktualizuj tu Stellę, aby dalej korzystać z jego czatu.",
       "held": "{name} jest uśpiony lub offline. Wiadomość zostanie wysłana, gdy wróci.",
       "dontSend": "Nie wysyłaj",
+      "stopRequested": "Poproszono o zatrzymanie. {name} jeszcze tego nie potwierdził.",
+      "stopped": "Zatrzymano na {name}.",
       "connecting": "Łączenie z {name}…",
       "unpaired": "{name} rozłączył parowanie z tym urządzeniem.",
       "back": "Wróć do tego komputera",

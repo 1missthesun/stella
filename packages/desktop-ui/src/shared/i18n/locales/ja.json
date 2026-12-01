@@ -4060,6 +4060,8 @@
       "updateDevice": "{name} の Stella のほうが新しいバージョンです。チャットを引き続き使うには、ここで Stella をアップデートしてください。",
       "held": "{name} はスリープ中かオフラインです。復帰したらメッセージを送信します。",
       "dontSend": "送信しない",
+      "stopRequested": "停止をリクエストしました。{name} はまだ確認していません。",
+      "stopped": "{name} で停止しました。",
       "connecting": "{name} に接続中…",
       "unpaired": "{name} がこのデバイスのペアリングを解除しました。",
       "back": "このコンピュータに戻る",

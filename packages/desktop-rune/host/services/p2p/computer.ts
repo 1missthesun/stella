@@ -16,6 +16,7 @@ import { NEEDS_ACCOUNT, type BackendError, type RpcResponse } from "@stella/cont
 import {
   P2P_FILE_CHUNK,
   P2P_PROTOCOL_VERSION,
+  isMessageRecordOf,
   isRemoteConversationId,
   peerTag,
   type P2pEvent,
@@ -23,6 +24,7 @@ import {
   type P2pLiveFrame,
   type P2pRequest,
   type P2pTransport,
+  type P2pTurnCanceled,
   type P2pTurnStarted,
 } from "@stella/contracts/p2p";
 
@@ -61,6 +63,10 @@ export type ComputerDeps = {
 const CLOSE_RESTART = 1012;
 const MAX_CHANNELS_PER_DEVICE = 16;
 const MAX_LIVE_PER_DEVICE = 256;
+/** Messages devices withdrew, remembered so a copy of one still on its way never runs. */
+const MAX_WITHDRAWN = 1_024;
+/** How far back a stop by message looks for the turn that message started. */
+const STOP_LOOKBACK_RECORDS = 500;
 
 const reachable = (id: unknown): id is string =>
   typeof id === "string" && id.startsWith("local_") && !isRemoteConversationId(id);
@@ -100,6 +106,9 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const owed = new Map<string, Owed>();
   /** Live views devices watch on this computer's store, by device and the device's id for each. */
   const lives = new Map<string, { device: string; id: string; stop: () => void }>();
+  /** Messages a device withdrew, by chat and message id, oldest first. */
+  const withdrawn = new Set<string>();
+  const withdrawnKey = (conversationId: string, clientMsgId: string) => `${conversationId}\0${clientMsgId}`;
 
   const inboxOf = (device: string) => join(deps.inboxDir, peerTag(device));
   const key = (device: string, ch: string) => `${device}\0${ch}`;
@@ -349,6 +358,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
   const admit = async (device: string, body: Extract<P2pRequest, { m: "turn.start" }>): Promise<P2pTurnStarted> => {
     const turn = body.turn;
     const conversationId = body.conversationId;
+    if (withdrawn.has(withdrawnKey(conversationId, turn.clientMsgId))) throw new Error("That message was withdrawn.");
     // The files this turn takes are the chat's once it holds the message (it reads them where
     // they are). Until it says, they're claimed by this message, on disk: a restart in between
     // asks the chat rather than guessing.
@@ -405,7 +415,51 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     // time, so these copies go. Otherwise the chat holds them now.
     // A copy another admission of the same message names too stays claimed for recovery to settle.
     await release(taken.filter((path) => (admitting.get(path) ?? 0) <= 1), Boolean(started.replayed));
+    // Withdrawn while the chat was taking it: the turn it started stops.
+    if (withdrawn.has(withdrawnKey(conversationId, turn.clientMsgId))) await stopMessage(conversationId, turn.clientMsgId);
     return started;
+  };
+
+  /** The turn a message started, among the chat's newest records; null when it started none (yet). */
+  const turnOfMessage = async (conversationId: string, clientMsgId: string): Promise<string | null> => {
+    const head = (await deps.piChat({ op: "journal.head", conversationId })) as JournalHubHead;
+    if (head.headSeq < head.floorSeq) return null;
+    const records = (await deps.piChat({
+      op: "journal.range",
+      conversationId,
+      fromSeq: Math.max(head.floorSeq, head.headSeq - STOP_LOOKBACK_RECORDS + 1),
+      toSeq: head.headSeq,
+      limit: STOP_LOOKBACK_RECORDS,
+    })) as JournalRecord[];
+    return records.findLast((record) => isMessageRecordOf(record, clientMsgId))?.turnId ?? null;
+  };
+
+  const stopTurn = async (conversationId: string, turnId: string) =>
+    void (await deps.piChat({ op: "journal.cancel", conversationId, turnId: turnId.slice(0, 128) }));
+
+  const stopMessage = async (conversationId: string, clientMsgId: string) => {
+    const turnId = await turnOfMessage(conversationId, clientMsgId);
+    if (turnId) await stopTurn(conversationId, turnId);
+  };
+
+  /**
+   * A device's stop, answered once it is in effect: the turn stops (one already over stays over).
+   * A stop by message also withdraws it, so a copy of it still arriving never starts.
+   */
+  const cancelTurn = async (body: Extract<P2pRequest, { m: "turn.cancel" }>): Promise<P2pTurnCanceled> => {
+    if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
+    const clientMsgId = typeof body.clientMsgId === "string" && /^[\w.:-]{1,128}$/.test(body.clientMsgId) ? body.clientMsgId : null;
+    const turnId = typeof body.turnId === "string" && body.turnId ? body.turnId : null;
+    if (!clientMsgId && !turnId) throw new Error("Bad stop.");
+    if (clientMsgId) {
+      const entry = withdrawnKey(body.conversationId, clientMsgId);
+      withdrawn.delete(entry);
+      withdrawn.add(entry);
+      while (withdrawn.size > MAX_WITHDRAWN) withdrawn.delete(withdrawn.values().next().value!);
+    }
+    if (turnId) await stopTurn(body.conversationId, turnId);
+    else await stopMessage(body.conversationId, clientMsgId!);
+    return { stopped: true };
   };
 
   const handle = async (device: string, body: P2pRequest): Promise<unknown> => {
@@ -423,6 +477,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           conversationId: await deps.conversationId().catch(() => null),
           signedIn: signedIn(),
           ...(deps.owner ? { owner: true } : {}),
+          stops: true,
         };
         return hello;
       }
@@ -441,6 +496,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       }
       case "turn.start":
         return await startTurn(device, body);
+      case "turn.cancel":
+        return await cancelTurn(body);
       case "file.read": {
         let path: string | null = null;
         let mimeType: string | null = null;

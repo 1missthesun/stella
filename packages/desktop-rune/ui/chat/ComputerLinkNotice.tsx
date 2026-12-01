@@ -1,6 +1,7 @@
 import { useNavigate } from "../app/route-store";
 import { useT } from "@/shared/i18n";
-import { useHeldRemoteSend } from "@/features/cloud/use-remote-away";
+import { useHeldRemoteSend, useRemoteAway } from "@/features/cloud/use-remote-away";
+import { useRemoteStop } from "@/features/cloud/remote-turn-stops";
 import { withdrawHeldRemoteSends } from "@/features/cloud/conversation-outbox";
 import { useChatComputer } from "../global/devices/use-devices";
 import { APP_TRACKING } from "../kit/compat";
@@ -16,24 +17,32 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
   const navigate = useNavigate();
   const computer = useChatComputer(conversationId);
   const held = useHeldRemoteSend(conversationId);
+  // Online on the link but not yet answering on this link's version: nothing goes to it yet.
+  const unreachable = useRemoteAway(conversationId);
+  const stop = useRemoteStop(conversationId);
   const [memoryOpen, setMemoryOpen] = useState(false);
   if (!computer) return null;
 
   const state = computer.link.state;
   const update = state === "online" ? computer.update : undefined;
-  const away = state !== "online" || Boolean(update);
+  const away = state !== "online" || Boolean(update) || unreachable;
   const gone = state === "revoked" || state === "not_paired";
   const text = gone
     ? t("devices.chat.unpaired", { name: computer.name })
     : update
       ? t(update === "computer" ? "devices.chat.updateComputer" : "devices.chat.updateDevice", { name: computer.name })
-      : away
-      ? held
-        ? t("devices.chat.held", { name: computer.name })
-        : state === "offline"
-          ? t("devices.chat.offline", { name: computer.name })
-          : t("devices.chat.connecting", { name: computer.name })
-      : t("devices.computerChat", { name: computer.name });
+      : stop === "requested"
+        ? t("devices.chat.stopRequested", { name: computer.name })
+        : stop === "stopped"
+          ? t("devices.chat.stopped", { name: computer.name })
+          : away
+            ? held && state !== "online"
+              ? t("devices.chat.held", { name: computer.name })
+              : state === "offline"
+                ? t("devices.chat.offline", { name: computer.name })
+                : t("devices.chat.connecting", { name: computer.name })
+            : t("devices.computerChat", { name: computer.name });
+  const emphasized = away || stop !== null;
 
   return (
     <row w="full" justify="center" px={48} mb={10}>
@@ -43,15 +52,15 @@ export function ComputerLinkNotice({ conversationId }: { conversationId: string 
         maxW={800}
         align="center"
         gap={10}
-        py={away ? 10 : 7}
+        py={emphasized ? 10 : 7}
         pl={14}
         pr={8}
         radius={radius["2xl"]}
         border={tokens.c.border}
-        fill={away ? tokens.c.surfaceInset : undefined}
+        fill={emphasized ? tokens.c.surfaceInset : undefined}
       >
         <Icon icon={Icons.stella.Monitor} size={15} color={tokens.c.textWeak} />
-        <text grow={1} shrink minW={0} size={12.5} lineHeight={18} tracking={APP_TRACKING} color={away ? tokens.c.textStrong : tokens.c.textWeak} maxLines={2} truncate>
+        <text grow={1} shrink minW={0} size={12.5} lineHeight={18} tracking={APP_TRACKING} color={emphasized ? tokens.c.textStrong : tokens.c.textWeak} maxLines={2} truncate>
           {text}
         </text>
         {!away && conversationId ? (

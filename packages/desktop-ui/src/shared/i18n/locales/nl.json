@@ -4119,6 +4119,8 @@
       "updateDevice": "{name} heeft een nieuwere Stella. Werk Stella hier bij om de chat ervan te blijven gebruiken.",
       "held": "{name} is in slaapstand of offline. Je bericht wordt verstuurd zodra hij terug is.",
       "dontSend": "Niet versturen",
+      "stopRequested": "Stoppen aangevraagd. {name} heeft het nog niet bevestigd.",
+      "stopped": "Gestopt op {name}.",
       "connecting": "Verbinden met {name}…",
       "unpaired": "{name} heeft dit apparaat ontkoppeld.",
       "back": "Terug naar deze computer",

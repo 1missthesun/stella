@@ -4176,6 +4176,8 @@
       "updateDevice": "{name} are o versiune mai nouă de Stella. Actualizează Stella aici ca să folosești în continuare chatul lui.",
       "held": "{name} este în repaus sau offline. Mesajul tău se trimite când revine.",
       "dontSend": "Nu trimite",
+      "stopRequested": "Oprire solicitată. {name} nu a confirmat-o încă.",
+      "stopped": "Oprit pe {name}.",
       "connecting": "Se conectează la {name}…",
       "unpaired": "{name} a anulat asocierea cu acest dispozitiv.",
       "back": "Înapoi la acest computer",

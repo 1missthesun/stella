@@ -77,7 +77,9 @@ function ComputerRow({ computer, onOpen }: { computer: P2pComputer; onOpen: (c: 
   const s = useLook();
   const state = computer.link.state;
   const status =
-    state === "online"
+    state === "online" && computer.update
+      ? t(computer.update === "computer" ? "devices.status.updateComputer" : "devices.status.updateDevice")
+      : state === "online"
       ? t("devices.status.online")
       : state === "offline"
         ? t("devices.status.offline")

@@ -52,7 +52,13 @@ subscribeBackendAccount(() => {
  */
 export type DriveOwner = string | null | undefined;
 
-const driveBackend = (owner: DriveOwner) => (owner ? remoteConversations()?.drive?.(owner) : null) ?? backendClient;
+/** A computer's file is read only from that computer: never from this device's own Drive under the same path. */
+const driveBackend = (owner: DriveOwner) => {
+  if (!owner) return backendClient;
+  const drive = remoteConversations()?.drive?.(owner);
+  if (!drive) throw new Error("That computer can’t be reached from here, so its file can’t open.");
+  return drive;
+};
 const linkKey = (path: string, owner: DriveOwner) => (owner ? `${owner}\0${path}` : path);
 
 const isLinkFresh = (path: string, entry: CachedLink, link: DriveFileUrl, owner?: DriveOwner): boolean => {

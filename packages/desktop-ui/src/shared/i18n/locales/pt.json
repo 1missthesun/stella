@@ -4176,6 +4176,8 @@
       "updateDevice": "{name} tem uma Stella mais recente. Atualize a Stella aqui para continuar usando o chat dele.",
       "held": "{name} está em repouso ou offline. Sua mensagem será enviada quando ele voltar.",
       "dontSend": "Não enviar",
+      "stopRequested": "Parada solicitada. {name} ainda não confirmou.",
+      "stopped": "Parado em {name}.",
       "connecting": "Conectando a {name}…",
       "unpaired": "{name} desemparelhou este dispositivo.",
       "back": "Voltar a este computador",

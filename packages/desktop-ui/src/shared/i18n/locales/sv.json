@@ -4119,6 +4119,8 @@
       "updateDevice": "{name} har en nyare Stella. Uppdatera Stella här för att fortsätta använda dess chatt.",
       "held": "{name} är i viloläge eller offline. Ditt meddelande skickas när den är tillbaka.",
       "dontSend": "Skicka inte",
+      "stopRequested": "Stopp begärt. {name} har inte bekräftat det än.",
+      "stopped": "Stoppat på {name}.",
       "connecting": "Ansluter till {name}…",
       "unpaired": "{name} kopplade från den här enheten.",
       "back": "Tillbaka till den här datorn",

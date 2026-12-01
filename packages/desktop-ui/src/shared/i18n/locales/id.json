@@ -4060,6 +4060,8 @@
       "updateDevice": "{name} memakai Stella yang lebih baru. Perbarui Stella di sini untuk terus memakai obrolannya.",
       "held": "{name} sedang tidur atau offline. Pesan Anda terkirim saat ia kembali.",
       "dontSend": "Jangan kirim",
+      "stopRequested": "Penghentian diminta. {name} belum mengonfirmasinya.",
+      "stopped": "Dihentikan di {name}.",
       "connecting": "Menghubungkan ke {name}…",
       "unpaired": "{name} memutuskan pasangan perangkat ini.",
       "back": "Kembali ke komputer ini",

@@ -4233,6 +4233,8 @@
       "updateDevice": "{name} má novější Stellu. Aktualizujte Stellu zde, abyste mohli dál používat jeho chat.",
       "held": "{name} je v režimu spánku nebo offline. Vaše zpráva se odešle, až bude zpět.",
       "dontSend": "Neodesílat",
+      "stopRequested": "Zastavení vyžádáno. {name} ho zatím nepotvrdil.",
+      "stopped": "Zastaveno na {name}.",
       "connecting": "Připojování k {name}…",
       "unpaired": "{name} zrušil spárování s tímto zařízením.",
       "back": "Zpět na tento počítač",

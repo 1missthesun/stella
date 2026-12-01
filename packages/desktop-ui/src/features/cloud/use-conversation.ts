@@ -51,6 +51,7 @@ import {
   remotePendingPrompts,
   REMOTE_OUTBOX_AUTHORITY,
   remoteSendStops,
+  remoteSendsOffered,
   withdrawRemoteSend,
   type CloudConversationOutboxAuthority,
   type PendingCloudTurnSubmission,
@@ -64,6 +65,7 @@ import {
   subscribeRemoteConversations,
   type RemoteTurnFile,
 } from "@stella/contracts/remote-conversations";
+import { requestRemoteStop } from "./remote-turn-stops";
 import { reportCloudReadiness } from "./cloud-readiness-timing";
 import { presentCloudUsageLimit } from "./usage-limit-notice";
 import { getExecutionTargetSnapshot } from "../execution-placement/execution-target-store";
@@ -809,7 +811,8 @@ export const useConversation = (
   );
   const cancelTurn = useCallback(
     async (turnId: string): Promise<boolean> => {
-      if (remote) return store?.cancelTurn(turnId) ?? false;
+      // Saved until the computer takes it: a link that drops before then sends it again when it's back.
+      if (remote) return conversationId ? requestRemoteStop(conversationId, { turnId }) : false;
       const journalDispatchId = state.records.find(
         (record) =>
           record.kind === "message" &&
@@ -837,7 +840,7 @@ export const useConversation = (
       }
       return store?.cancelTurn(turnId) ?? false;
     },
-    [config.httpOrigin, remote, state.records, store],
+    [config.httpOrigin, conversationId, remote, state.records, store],
   );
   const loadOlder = useCallback(() => store?.loadOlder() ?? false, [store]);
   const holdReadBack = useCallback(() => store?.holdReadBack() ?? noRelease, [store]);
@@ -950,7 +953,7 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...(entry.submission.context ? { context: entry.submission.context } : {}),
       ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, stop.signal);
+    }, stop.signal, () => remoteSendsOffered.add(clientMsgId));
     remotePendingPrompts.transition(
       sendAuthority,
       clientMsgId,
@@ -968,7 +971,10 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...classifySendFailure(error),
     });
   } finally {
-    if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
+    if (remoteSendStops.get(clientMsgId) === stop) {
+      remoteSendStops.delete(clientMsgId);
+      remoteSendsOffered.delete(clientMsgId);
+    }
     done();
     // The chain's tail goes only once everything before it settled too: a stopped send finishing
     // ahead of the one it waited on mustn't let a newer message start before that one.

@@ -4176,6 +4176,8 @@
       "updateDevice": "{name} a une version plus récente de Stella. Mettez Stella à jour ici pour continuer à utiliser sa conversation.",
       "held": "{name} est en veille ou hors ligne. Votre message partira dès son retour.",
       "dontSend": "Ne pas envoyer",
+      "stopRequested": "Arrêt demandé. {name} ne l'a pas encore confirmé.",
+      "stopped": "Arrêté sur {name}.",
       "connecting": "Connexion à {name}…",
       "unpaired": "{name} a dissocié cet appareil.",
       "back": "Revenir à cet ordinateur",

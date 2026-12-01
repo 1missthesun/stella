@@ -4060,6 +4060,8 @@
       "updateDevice": "{name} 上的 Stella 版本更新。请在此更新 Stella，以继续使用它的对话。",
       "held": "{name} 处于睡眠或离线状态，恢复后会发送你的消息。",
       "dontSend": "不发送",
+      "stopRequested": "已请求停止。{name} 尚未确认。",
+      "stopped": "已在 {name} 上停止。",
       "connecting": "正在连接到 {name}…",
       "unpaired": "{name} 已取消与此设备的配对。",
       "back": "返回这台电脑",

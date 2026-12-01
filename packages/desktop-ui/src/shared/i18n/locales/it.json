@@ -4176,6 +4176,8 @@
       "updateDevice": "{name} ha una versione più recente di Stella. Aggiorna Stella qui per continuare a usare la sua chat.",
       "held": "{name} è in stop o offline. Il tuo messaggio partirà appena torna.",
       "dontSend": "Non inviare",
+      "stopRequested": "Interruzione richiesta. {name} non l'ha ancora confermata.",
+      "stopped": "Interrotto su {name}.",
       "connecting": "Collegamento a {name}…",
       "unpaired": "{name} ha scollegato questo dispositivo.",
       "back": "Torna a questo computer",

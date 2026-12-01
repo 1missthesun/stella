@@ -4119,6 +4119,8 @@
       "updateDevice": "{name} daha yeni bir Stella kullanıyor. Sohbetini kullanmaya devam etmek için Stella'yı burada güncelleyin.",
       "held": "{name} uykuda veya çevrimdışı. Mesajın, geri geldiğinde gönderilir.",
       "dontSend": "Gönderme",
+      "stopRequested": "Durdurma istendi. {name} henüz onaylamadı.",
+      "stopped": "{name} üzerinde durduruldu.",
       "connecting": "{name} cihazına bağlanıyor…",
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",
       "back": "Bu bilgisayara dön",

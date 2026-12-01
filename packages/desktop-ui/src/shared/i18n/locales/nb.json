@@ -4119,6 +4119,8 @@
       "updateDevice": "{name} har en nyere Stella. Oppdater Stella her for å fortsette å bruke chatten der.",
       "held": "{name} er i dvale eller frakoblet. Meldingen din sendes når den er tilbake.",
       "dontSend": "Ikke send",
+      "stopRequested": "Stopp forespurt. {name} har ikke bekreftet det ennå.",
+      "stopped": "Stoppet på {name}.",
       "connecting": "Kobler til {name} …",
       "unpaired": "{name} fjernet paringen med denne enheten.",
       "back": "Tilbake til denne datamaskinen",

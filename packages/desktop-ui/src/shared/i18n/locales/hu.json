@@ -4119,6 +4119,8 @@
       "updateDevice": "Ezen: {name} újabb Stella fut. Frissítse itt a Stellát, hogy tovább használhassa a csevegését.",
       "held": "{name} alvó módban vagy offline. Az üzeneted elmegy, amint újra elérhető.",
       "dontSend": "Ne küldje el",
+      "stopRequested": "Leállítás kérve. {name} még nem erősítette meg.",
+      "stopped": "Leállítva itt: {name}.",
       "connecting": "Csatlakozás ehhez: {name}…",
       "unpaired": "{name} megszüntette a párosítást ezzel az eszközzel.",
       "back": "Vissza ehhez a számítógéphez",

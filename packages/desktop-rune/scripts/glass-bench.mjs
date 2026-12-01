@@ -242,7 +242,10 @@ async function scenario(name, during, { gpuLog = false } = {}) {
   let extra;
   try { extra = await during(); } catch (e) { extra = { error: String(e) }; }
   const t1 = Date.now();
-  const rec = await req("recStop");
+  // Each frame's update and encode time, so a run on an engine without the summary's sums still has them.
+  const rec = await req("recStop", { frames: true });
+  const list = Array.isArray(rec.frame_list) ? rec.frame_list : []; delete rec.frame_list;
+  const phase = (i) => r2(list.reduce((t, f) => t + (f[i] ?? 0), 0));
   const after = snapshot();
   const stats1 = await get("/stats").catch(() => ({}));
   const secs = (t1 - t0) / 1000;
@@ -267,7 +270,7 @@ async function scenario(name, during, { gpuLog = false } = {}) {
   const frames = Math.max(1, rec.frames ?? 0);
   results.scenarios[name] = {
     secs: r2(secs), frames: rec.frames, fps: r2(rec.fps), interval_p50: r2(rec.interval_p50_ms), interval_p95: r2(rec.interval_p95_ms), interval_p99: r2(rec.interval_p99_ms), interval_max: r2(rec.interval_max_ms), over_1_5_frames: rec.over_8_3ms,
-    update_p50: r2(rec.update_p50_ms), encode_p50: r2(rec.encode_p50_ms), frame_cpu_p50: r2(rec.frame_cpu_p50_ms), frame_cpu_p95: r2(rec.frame_cpu_p95_ms), frame_cpu_sum: r2(rec.frame_cpu_sum_ms),
+    update_sum: phase(1), encode_sum: phase(2), update_p50: r2(rec.update_p50_ms), encode_p50: r2(rec.encode_p50_ms), frame_cpu_p50: r2(rec.frame_cpu_p50_ms), frame_cpu_p95: r2(rec.frame_cpu_p95_ms), frame_cpu_sum: r2(rec.frame_cpu_sum_ms),
     gpu: rec.gpu, real_gpu: gpuOver(t0, t1), procs: procsOut,
     engine_cpu_ms_per_frame: r2((procsOut.engine?.cpu_ms ?? 0) / frames),
     react_commits: (stats1.renders ?? 0) - (stats0.renders ?? 0),

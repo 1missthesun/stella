@@ -1981,10 +1981,13 @@ impl Compositor<Win> for Comp {
                     }
                     EffectPhase::Draw(pass) => {
                         // Held: no backdrop phase this frame, so it binds the backdrop its last one copied.
-                        if s.held
-                            && let Some(bd) = s.backdrop
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
                         {
-                            fx.set_layer_backdrop(device, bd, on.layer);
+                            if s.held
+                                && let Some(bd) = s.backdrop
+                            {
+                                fx.set_layer_backdrop(device, bd, on.layer);
+                            }
                         }
                         fx.draw_layer_in(pass, s.format, s.origin, on.layer)
                     }
@@ -2025,6 +2028,7 @@ impl Compositor<Win> for Comp {
                 EffectPhase::BackdropsDone(_) => {}
             }
         });
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         gpu.fx.end_frame();
         gpu.lights.retain(|_, l| l.seen);
         crate::metrics::Metrics::runtime_compiles(device);

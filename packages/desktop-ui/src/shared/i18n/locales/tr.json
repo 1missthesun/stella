@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Tam ekrandan çık",
+      "fullScreen": "Tam ekran",
+      "mute": "Sesi kapat",
       "pause": "Duraklat",
       "play": "Oynat",
-      "seek": "İleri/geri sar"
+      "seek": "İleri/geri sar",
+      "unmute": "Sesi aç",
+      "video": "Video",
+      "volume": "Ses düzeyi"
     },
     "browser": {
       "connected": "Tarayıcı bağlandı",

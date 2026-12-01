@@ -4,6 +4,7 @@
 // frames where main placed them, and every window draws the message boxes main raises for it.
 
 import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { EngineWindowContext } from "./engine-window";
 import type { WindowSnapshot } from "../../host/electron/browser-window";
 import { MessageBoxes } from "./MessageBoxes";
 import { PopupMenus } from "./PopupMenus";
@@ -91,7 +92,7 @@ export function HostWindow({ window: w, chrome, children }: { window: WindowSnap
       zoom={w.zoom === 1 ? undefined : w.zoom}
       {...chrome}
     >
-      {children}
+      <EngineWindowContext.Provider value={w.engineId}>{children}</EngineWindowContext.Provider>
       {w.views.filter((v) => v.browser && v.visible && v.bounds.width > 0 && v.bounds.height > 0).map((v) => (
         <HostBrowserView
           key={v.contentsId}

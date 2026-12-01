@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Kilépés a teljes képernyőből",
+      "fullScreen": "Teljes képernyő",
+      "mute": "Némítás",
       "pause": "Szünet",
       "play": "Lejátszás",
-      "seek": "Tekerés"
+      "seek": "Tekerés",
+      "unmute": "Némítás feloldása",
+      "video": "Videó",
+      "volume": "Hangerő"
     },
     "browser": {
       "connected": "Böngésző csatlakoztatva",

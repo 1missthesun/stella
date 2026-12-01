@@ -244,6 +244,14 @@ export function Media(kind: "video" | "audio") {
     const p = useDirect(raw);
     const h = useHost(p, "rimg");
     h.props.style.objectFit = p.fit ?? "contain";
+    // React writes `muted` only when the element is made, so later changes (the mute button) and the volume go on the element itself.
+    const volume = Math.min(1, Math.max(0, typeof p.volume === "number" && Number.isFinite(p.volume) ? p.volume : 1));
+    useLayoutEffect(() => {
+      const media = h.el.current as HTMLMediaElement | null;
+      if (!media) return;
+      if (media.muted !== !!p.muted) media.muted = !!p.muted;
+      if (media.volume !== volume) media.volume = volume;
+    });
     return h.wrap(createElement(kind, { ...h.props, src: webSrc(p.src) || undefined, autoPlay: p.autoplay, muted: p.muted, loop: p.loopMedia, playsInline: true, preload: "metadata" }));
   };
   Component.displayName = kind;

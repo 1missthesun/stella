@@ -2864,9 +2864,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "יציאה ממסך מלא",
+      "fullScreen": "מסך מלא",
+      "mute": "השתקה",
       "pause": "השהה",
       "play": "נגן",
-      "seek": "דילוג"
+      "seek": "דילוג",
+      "unmute": "ביטול השתקה",
+      "video": "סרטון",
+      "volume": "עוצמת קול"
     },
     "browser": {
       "connected": "הדפדפן מחובר",

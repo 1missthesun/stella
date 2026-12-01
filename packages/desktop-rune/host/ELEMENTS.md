@@ -362,7 +362,7 @@ Text inside is lit with the surface it sits on.
   Or pass `svg`, a whole `<svg>` document with gradients, `clipPath` and transforms. It is
   rasterized at 2x into the element's own pixels on each change and replaced in place. A
   72 pt rig at 60 Hz costs about 2 ms of frame CPU at p95.
-- `video` / `audio`: `src`, `fit`, `autoplay`, `muted`, `loopMedia`. Commands:
+- `video` / `audio`: `src`, `fit`, `autoplay`, `muted`, `loopMedia`, `volume` (0–1). Commands:
   `engine.media.play / pause / seek / state`.
 
 ### surface

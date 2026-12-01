@@ -2864,9 +2864,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Ieși din ecran complet",
+      "fullScreen": "Ecran complet",
+      "mute": "Dezactivează sunetul",
       "pause": "Pauză",
       "play": "Redă",
-      "seek": "Derulează"
+      "seek": "Derulează",
+      "unmute": "Activează sunetul",
+      "video": "Videoclip",
+      "volume": "Volum"
     },
     "browser": {
       "connected": "Browser conectat",

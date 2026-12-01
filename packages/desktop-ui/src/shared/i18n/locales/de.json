@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Vollbild beenden",
+      "fullScreen": "Vollbild",
+      "mute": "Stummschalten",
       "pause": "Pause",
       "play": "Abspielen",
-      "seek": "Spulen"
+      "seek": "Spulen",
+      "unmute": "Ton einschalten",
+      "video": "Video",
+      "volume": "Lautstärke"
     },
     "browser": {
       "connected": "Browser verbunden",

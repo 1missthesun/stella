@@ -2,12 +2,12 @@
 // kit, so views look like the rest of Stella and follow its theme. Handlers in the tree are ids;
 // every event goes back to the view's program through `dispatch`. The same file renders on the
 // web through the DOM host.
-import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
+import { Component, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
-import { font, fontSize, hex, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
+import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
 import { ViewChart, ViewSparkline } from "./ViewChart";
@@ -18,6 +18,8 @@ import { PreviewProblem } from "../shell/display/preview-states";
 import { reportRendererError } from "@/platform/diagnostics/report-error";
 import { driveImagePath } from "@stella/views/picked-files";
 import { viewDriveUrls as driveUrls } from "./view-drive";
+import { AudioPlayer, VideoPlayer } from "../shell/display/media-tab/MediaControls";
+import { useEngineWindowId } from "../host/engine-window";
 
 type Dispatch = (handler: number, value?: unknown) => void;
 type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas };
@@ -26,6 +28,8 @@ const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view" });
 const ListFront = createContext(true);
 /** True for the direct children of a Row: there a field, slider or bar with no width shares the row instead of filling it. */
 const InRow = createContext(false);
+/** True inside a Pressable: there its press wins, so an Image doesn't open full size by default. */
+const InPressable = createContext(false);
 const fillMain = (width: unknown, inRow: boolean) => {
   const w = size(width);
   if (w !== undefined) return { w };
@@ -357,7 +361,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
           {...(paint(p.pressBackground) ? { pressFill: paint(p.pressBackground) } : press ? { pressFill: mix(t.c.foreground, 9, "transparent") } : {})}
           {...(p.disabled ? { opacity: 0.5 } : {})}
         >
-          {kids}
+          <InPressable.Provider value={true}>{kids}</InPressable.Provider>
         </col>
       );
     }
@@ -380,9 +384,9 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
         </col>
       );
     case "Video":
-      return <video src={String(p.src ?? "")} {...boxProps({ width: "full", ...p }, t, paint)} fit={(p.fit as "cover" | "contain") ?? "contain"} {...(p.autoplay ? { autoplay: true } : {})} {...(p.muted ? { muted: true } : {})} {...(p.loop ? { loopMedia: true } : {})} />;
+      return <ViewVideo id={id} p={p} />;
     case "Audio":
-      return <audio src={String(p.src ?? "")} {...(p.autoplay ? { autoplay: true } : {})} {...(p.loop ? { loopMedia: true } : {})} />;
+      return <ViewAudio id={id} p={p} />;
     case "Progress":
       return <ViewProgress p={p} t={t} paint={paint} />;
     case "Button": {
@@ -477,8 +481,17 @@ function useImageSrc(src: string): string {
   return resolved?.path === path ? (resolved.url ?? "") : (driveUrls.peek(path) ?? "");
 }
 
+/** Images open full size on press unless they sit in a Pressable, are icon-sized, or say `zoomable={false}`. */
+const ZOOM_MIN = 96;
+function zoomsByDefault(p: Record<string, unknown>, inPressable: boolean) {
+  if (inPressable) return false;
+  return !["width", "height", "maxWidth", "maxHeight"].some((k) => typeof p[k] === "number" && (p[k] as number) < ZOOM_MIN);
+}
+
 function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: Tokens }) {
   const [open, setOpen] = useState(false);
+  const inPressable = useContext(InPressable);
+  const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
   const src = useImageSrc(String(p.src ?? ""));
   const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
   return (
@@ -493,12 +506,106 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
         {...(typeof p.aspect === "number" ? { aspect: p.aspect } : {})}
         {...(r !== undefined ? { radius: r, clip: r } : {})}
         {...(p.border ? { border: t.c.border } : {})}
-        {...(p.zoomable ? { onPress: () => setOpen(true), cursor: "zoomIn" } : {})}
+        {...(zoomable ? { onPress: () => setOpen(true), cursor: "zoomIn" } : {})}
         {...(typeof p.alt === "string" ? { label: p.alt } : {})}
       />
-      {p.zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
+      {zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
     </>
   );
+}
+
+/**
+ * `<Video>`: the player every browser has, by default. Play and pause, a timeline to scrub, time,
+ * volume, full screen, keys, and a press on the picture to play or pause. `autoplay` always starts
+ * muted (the volume button unmutes); `controls={false}` is a bare picture for a decorative clip.
+ */
+function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
+  const src = useImageSrc(String(p.src ?? ""));
+  const windowId = useEngineWindowId();
+  const [full, setFull] = useState(false);
+  // Whether this player put the window into full screen, so leaving only undoes its own.
+  const owned = useRef(false);
+  const controls = p.controls !== false;
+  const autoplay = Boolean(p.autoplay);
+  const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
+  const leave = useCallback(() => {
+    setFull(false);
+    // Keys keep working on the player after it leaves full screen.
+    setTimeout(() => void stella.engine.focus(`${id}-video-player`).catch(() => undefined), 60);
+    if (!owned.current) return;
+    owned.current = false;
+    void stella.engine.window.setFullScreen(windowId, false).catch(() => undefined);
+  }, [id, windowId]);
+  const toggleFull = useCallback(() => {
+    if (full) return leave();
+    setFull(true);
+    void stella.engine.window
+      .getBounds(windowId)
+      .then((b) => {
+        if (b.fullScreen) return;
+        owned.current = true;
+        return stella.engine.window.setFullScreen(windowId, true);
+      })
+      .catch(() => undefined);
+  }, [full, leave, windowId]);
+  // Leaving the window's full screen another way (Escape in a browser, the window's own button) closes the player's too.
+  useEffect(() => {
+    if (!full) return;
+    let live = true;
+    let seen = false;
+    const timer = setInterval(() => {
+      void stella.engine.window
+        .getBounds(windowId)
+        .then((b) => {
+          if (!live) return;
+          if (b.fullScreen) seen = true;
+          else if (seen && owned.current) {
+            owned.current = false;
+            setFull(false);
+          }
+        })
+        .catch(() => undefined);
+    }, 400);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [full, windowId]);
+  useEffect(
+    () => () => {
+      if (owned.current) void stella.engine.window.setFullScreen(windowId, false).catch(() => undefined);
+    },
+    [windowId],
+  );
+  const w = size(p.width);
+  const h = size(p.height);
+  const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : h === undefined ? 16 / 9 : undefined;
+  return (
+    <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false}>
+      <VideoPlayer
+        key={src}
+        id={`${id}-video`}
+        src={src}
+        fit={p.fit === "cover" ? "cover" : "contain"}
+        autoplay={autoplay}
+        loop={Boolean(p.loop)}
+        muted={autoplay || Boolean(p.muted)}
+        controls={controls}
+        {...(controls ? { onFullSize: toggleFull, fullSized: full } : {})}
+        frame={
+          full
+            ? { fixed: true, inset: 0, raise: layer.lightbox, fill: "#000000", modal: { clickOutside: false }, onDismiss: leave }
+            : { w: "full", h: "full", ...(r !== undefined ? { radius: r, clip: r } : {}) }
+        }
+      />
+    </box>
+  );
+}
+
+/** `<Audio>`: play and pause, a timeline to scrub, time, volume and keys. It never starts by itself: sound waits for a press. */
+function ViewAudio({ id, p }: { id: string; p: Record<string, unknown> }) {
+  const src = useImageSrc(String(p.src ?? ""));
+  return <AudioPlayer key={src} id={`${id}-audio`} src={src} loop={Boolean(p.loop)} muted={Boolean(p.muted)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} />;
 }
 
 function ViewProgress({ p, t, paint }: { p: Record<string, unknown>; t: Tokens; paint: Paint }) {

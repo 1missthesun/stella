@@ -2842,9 +2842,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "全画面表示を終了",
+      "fullScreen": "全画面表示",
+      "mute": "ミュート",
       "pause": "一時停止",
       "play": "再生",
-      "seek": "シーク"
+      "seek": "シーク",
+      "unmute": "ミュート解除",
+      "video": "動画",
+      "volume": "音量"
     },
     "browser": {
       "connected": "ブラウザに接続済み",

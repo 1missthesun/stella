@@ -2875,9 +2875,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Zamknij pełny ekran",
+      "fullScreen": "Pełny ekran",
+      "mute": "Wycisz",
       "pause": "Wstrzymaj",
       "play": "Odtwórz",
-      "seek": "Przewiń"
+      "seek": "Przewiń",
+      "unmute": "Wyłącz wyciszenie",
+      "video": "Wideo",
+      "volume": "Głośność"
     },
     "browser": {
       "connected": "Przeglądarka połączona",

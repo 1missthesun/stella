@@ -20,6 +20,12 @@ import {
 
 type AudioPlayerViewProps = {
   uri: string;
+  /** Starts over at the end. */
+  loop?: boolean;
+  /** Shown above the timeline. */
+  title?: string;
+  /** In a View's flow: no artwork, no page padding. */
+  inline?: boolean;
 };
 
 const SKIP_SECONDS = 15;
@@ -39,7 +45,7 @@ const formatTime = (seconds: number): string => {
     : `${minutes}:${paddedSecs}`;
 };
 
-export function AudioPlayerView({ uri }: AudioPlayerViewProps) {
+export function AudioPlayerView({ uri, loop = false, title, inline = false }: AudioPlayerViewProps) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const player = useAudioPlayer(
@@ -47,6 +53,10 @@ export function AudioPlayerView({ uri }: AudioPlayerViewProps) {
     { updateInterval: 200, keepAudioSessionActive: true },
   );
   const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    player.loop = loop;
+  }, [player, loop]);
   const session = useMemo(() => createPlaybackSessionHold(), []);
 
   useEffect(() => () => session.release(), [session]);
@@ -140,16 +150,23 @@ export function AudioPlayerView({ uri }: AudioPlayerViewProps) {
   const remaining = duration > 0 ? duration - position : 0;
 
   return (
-    <View style={styles.root}>
-      <View style={styles.card}>
-        <LinearGradient
-          colors={[colors.backgroundStrong, colors.muted]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.artwork}
-        >
-          <Icon name="waveform" size={72} color={colors.textMuted} />
-        </LinearGradient>
+    <View style={inline ? styles.inlineRoot : styles.root}>
+      <View style={[styles.card, inline && styles.inlineCard]}>
+        {inline ? null : (
+          <LinearGradient
+            colors={[colors.backgroundStrong, colors.muted]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.artwork}
+          >
+            <Icon name="waveform" size={72} color={colors.textMuted} />
+          </LinearGradient>
+        )}
+        {title ? (
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+        ) : null}
 
         <View style={styles.scrubber}>
           <View
@@ -254,6 +271,22 @@ const makeStyles = (colors: ReturnType<typeof useColors>) =>
       flex: 1,
       justifyContent: "center",
       padding: 24,
+    },
+    inlineRoot: {
+      alignSelf: "stretch",
+    },
+    inlineCard: {
+      gap: 14,
+      maxWidth: undefined,
+      paddingHorizontal: 18,
+      paddingVertical: 18,
+      borderRadius: 18,
+    },
+    title: {
+      alignSelf: "stretch",
+      color: colors.text,
+      fontFamily: fonts.sans.semiBold,
+      fontSize: 15,
     },
     card: {
       alignItems: "center",

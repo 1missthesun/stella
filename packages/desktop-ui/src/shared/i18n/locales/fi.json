@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Poistu koko näytöstä",
+      "fullScreen": "Koko näyttö",
+      "mute": "Mykistä",
       "pause": "Keskeytä",
       "play": "Toista",
-      "seek": "Siirry"
+      "seek": "Siirry",
+      "unmute": "Poista mykistys",
+      "video": "Video",
+      "volume": "Äänenvoimakkuus"
     },
     "browser": {
       "connected": "Selain yhdistetty",

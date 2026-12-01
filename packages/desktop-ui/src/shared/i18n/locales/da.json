@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Afslut fuld skærm",
+      "fullScreen": "Fuld skærm",
+      "mute": "Slå lyd fra",
       "pause": "Pause",
       "play": "Afspil",
-      "seek": "Søg"
+      "seek": "Søg",
+      "unmute": "Slå lyd til",
+      "video": "Video",
+      "volume": "Lydstyrke"
     },
     "browser": {
       "connected": "Browser forbundet",

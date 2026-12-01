@@ -2842,9 +2842,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "結束全螢幕",
+      "fullScreen": "全螢幕",
+      "mute": "靜音",
       "pause": "暫停",
       "play": "播放",
-      "seek": "尋找位置"
+      "seek": "尋找位置",
+      "unmute": "取消靜音",
+      "video": "影片",
+      "volume": "音量"
     },
     "browser": {
       "connected": "瀏覽器已連接",

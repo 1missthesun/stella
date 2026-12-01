@@ -2842,9 +2842,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Thoát toàn màn hình",
+      "fullScreen": "Toàn màn hình",
+      "mute": "Tắt tiếng",
       "pause": "Tạm dừng",
       "play": "Phát",
-      "seek": "Tua"
+      "seek": "Tua",
+      "unmute": "Bật tiếng",
+      "video": "Video",
+      "volume": "Âm lượng"
     },
     "browser": {
       "connected": "Trình duyệt đã kết nối",

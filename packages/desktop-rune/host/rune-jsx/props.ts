@@ -346,7 +346,7 @@ export type MarkdownProps = BoxProps & {
   onImage?: (e: { src: string; alt: string }) => void;
 };
 
-export type MediaProps = BoxProps & { src: string; fit?: "cover" | "contain"; autoplay?: boolean; muted?: boolean; loopMedia?: boolean };
+export type MediaProps = BoxProps & { src: string; fit?: "cover" | "contain"; autoplay?: boolean; muted?: boolean; loopMedia?: boolean; /** 0–1, default 1. */ volume?: number };
 
 export type LinkPaint = { color?: string; bg?: string; underline?: string; ring?: [string, number] };
 export type LinkStyle = { prefix: string; color?: string; weight?: number; bg?: string; pad?: number; underline?: string; ring?: [string, number]; hover?: LinkPaint; help?: string };

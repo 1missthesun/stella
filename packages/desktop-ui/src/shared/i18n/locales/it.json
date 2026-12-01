@@ -2864,9 +2864,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Esci da schermo intero",
+      "fullScreen": "Schermo intero",
+      "mute": "Disattiva audio",
       "pause": "Pausa",
       "play": "Riproduci",
-      "seek": "Scorri"
+      "seek": "Scorri",
+      "unmute": "Attiva audio",
+      "video": "Video",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Browser connesso",

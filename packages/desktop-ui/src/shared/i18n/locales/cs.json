@@ -2875,9 +2875,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Ukončit režim celé obrazovky",
+      "fullScreen": "Celá obrazovka",
+      "mute": "Ztlumit",
       "pause": "Pozastavit",
       "play": "Přehrát",
-      "seek": "Přetočit"
+      "seek": "Přetočit",
+      "unmute": "Zrušit ztlumení",
+      "video": "Video",
+      "volume": "Hlasitost"
     },
     "browser": {
       "connected": "Prohlížeč připojen",

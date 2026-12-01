@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Exit full screen",
+      "fullScreen": "Full screen",
+      "mute": "Mute",
       "pause": "Pause",
       "play": "Play",
-      "seek": "Seek"
+      "seek": "Seek",
+      "unmute": "Unmute",
+      "video": "Video",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Browser connected",

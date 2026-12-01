@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Insets, KeyEvent, SurfacePointer } from "../../../../host/rune-jsx/props";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../kit";
 import { alpha, look, radius, useTokens } from "../../../theme";
@@ -15,13 +16,15 @@ const CHROME_PAUSE = `<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" fill="currentCol
 const CHROME_VOLUME = `<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" fill="currentColor"/>`;
 const CHROME_MUTED = `<path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z" fill="currentColor"/>`;
 const CHROME_FULLSCREEN = `<path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" fill="currentColor"/>`;
+const CHROME_FULLSCREEN_EXIT = `<path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" fill="currentColor"/>`;
 const CHROME_MORE = `<path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" fill="currentColor"/>`;
 
-const formatTime = (seconds: number): string => {
+export const formatTime = (seconds: number): string => {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60).toString().padStart(2, "0");
+  return hours > 0 ? `${hours}:${mins.toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
 };
 
 type Clock = { playing: boolean; current: number; duration: number; buffered: [number, number][]; error: string | null };
@@ -32,6 +35,7 @@ const sameRanges = (a: [number, number][], b: [number, number][]) => a.length ==
 function useMediaClock(id: string): [Clock, (next: Partial<Clock>) => void] {
   const [clock, setClock] = useState<Clock>({ playing: false, current: 0, duration: 0, buffered: [], error: null });
   const playingRef = useRef(false);
+  const zeroReads = useRef(0);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -41,10 +45,14 @@ function useMediaClock(id: string): [Clock, (next: Partial<Clock>) => void] {
         .then((state) => {
           if (!live) return;
           playingRef.current = state.playing;
+          // A player that has just paused can answer 0 for a moment while it settles (GStreamer
+          // loses its position for a read): hold the last time unless 0 is still there next read.
+          zeroReads.current = state.time === 0 ? zeroReads.current + 1 : 0;
           setClock((prev) => {
             const duration = state.duration ?? prev.duration;
             const buffered = sameRanges(prev.buffered, state.buffered ?? []) ? prev.buffered : (state.buffered ?? []);
-            const next = { playing: state.playing, current: state.time, duration, buffered, error: state.error ?? null };
+            const time = state.time === 0 && !state.playing && prev.current > 0.5 && zeroReads.current < 3 ? prev.current : state.time;
+            const next = { playing: state.playing, current: time, duration, buffered, error: state.error ?? null };
             return prev.playing === next.playing && prev.current === next.current && prev.duration === next.duration && prev.buffered === next.buffered && prev.error === next.error
               ? prev
               : next;
@@ -89,23 +97,144 @@ function useTransport(id: string, onError?: (message: string) => void) {
         .catch(() => patch({ playing: false }));
     }
   }, [clock, id, patch]);
-  const seekRatio = useCallback(
-    (ratio: number) => {
+  const seekTo = useCallback(
+    (seconds: number) => {
       if (clock.duration <= 0) return;
-      const time = Math.min(1, Math.max(0, ratio)) * clock.duration;
+      const time = Math.min(clock.duration, Math.max(0, seconds));
       patch({ current: time });
       void stella.engine.media.seek(id, time).catch(() => undefined);
     },
     [clock.duration, id, patch],
   );
-  return { clock, toggle, seekRatio };
+  const seekRatio = useCallback((ratio: number) => seekTo(Math.min(1, Math.max(0, ratio)) * clock.duration), [clock.duration, seekTo]);
+  return { clock, toggle, seekTo, seekRatio };
 }
 
-/** desktop-ui's `AudioPlayer`: round play button, scrubber with a knob on hover, elapsed and remaining time. */
-export function AudioPlayer({ id, src, onError }: { id: string; src: string; onError?: (message: string) => void }) {
+/** Mute and volume, as the player's own state: the engine takes them as props. */
+function useVolume(startMuted: boolean) {
+  const [muted, setMuted] = useState(startMuted);
+  const [volume, setVolumeState] = useState(1);
+  const setVolume = useCallback((v: number) => {
+    const next = Math.min(1, Math.max(0, v));
+    setVolumeState(next);
+    setMuted(next === 0);
+  }, []);
+  const toggleMute = useCallback(() => {
+    if (!muted) return setMuted(true);
+    if (volume === 0) setVolumeState(0.5);
+    setMuted(false);
+  }, [muted, volume]);
+  const nudge = useCallback((delta: number) => setVolume((muted ? 0 : volume) + delta), [muted, volume, setVolume]);
+  return { muted, volume, setVolume, toggleMute, nudge, level: muted ? 0 : volume };
+}
+type Volume = ReturnType<typeof useVolume>;
+
+/** The keys every media player takes, as in a browser's and YouTube's players. */
+const PLAYER_KEYS = ["Space", "k", "ArrowLeft", "ArrowRight", "j", "l", "ArrowUp", "ArrowDown", "m", "f", "Home", "End", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+function playerKey(
+  key: string,
+  { clock, toggle, seekTo, volume, onFullSize }: { clock: Clock; toggle: () => void; seekTo: (seconds: number) => void; volume: Volume; onFullSize?: () => void },
+) {
+  key = key === " " || key === "Spacebar" ? "Space" : key.length === 1 ? key.toLowerCase() : key;
+  if (key === "Space" || key === "k") toggle();
+  else if (key === "ArrowLeft") seekTo(clock.current - 5);
+  else if (key === "ArrowRight") seekTo(clock.current + 5);
+  else if (key === "j") seekTo(clock.current - 10);
+  else if (key === "l") seekTo(clock.current + 10);
+  else if (key === "ArrowUp") volume.nudge(0.1);
+  else if (key === "ArrowDown") volume.nudge(-0.1);
+  else if (key === "m") volume.toggleMute();
+  else if (key === "f") onFullSize?.();
+  else if (key === "Home") seekTo(0);
+  else if (key === "End") seekTo(clock.duration);
+  else if (/^[0-9]$/u.test(key)) seekTo((Number(key) / 10) * clock.duration);
+}
+
+/**
+ * The hit area of a timeline or volume bar: a press lands the playhead where it is and a drag
+ * follows the pointer, also past the bar's ends (the surface keeps the pointer while held).
+ */
+function ScrubArea({ inset, onScrub }: { inset: Insets; onScrub: (x: number, phase: "start" | "move" | "end") => void }) {
+  const held = useRef(false);
+  return (
+    <surface
+      absolute={inset}
+      touch="pan-y"
+      cursor="pointer"
+      onPointer={(e: SurfacePointer) => {
+        if (e.kind === "down" && e.button === "left") {
+          held.current = true;
+          onScrub(e.x, "start");
+        } else if (e.kind === "move" && held.current) {
+          if (e.buttons & 1) onScrub(e.x, "move");
+          else {
+            held.current = false;
+            onScrub(e.x, "end");
+          }
+        } else if (e.kind === "up" && held.current) {
+          held.current = false;
+          onScrub(e.x, "end");
+        }
+      }}
+    />
+  );
+}
+
+/** A mute button that grows a volume slider while the pointer is over it, as Chromium's does. */
+function VolumeControl({ id, volume, color, track, size = 40, iconSize = 21 }: { id: string; volume: Volume; color: string; track: string; size?: number; iconSize?: number }) {
+  const t = useT();
+  const [hover, setHover] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const open = hover || dragging;
+  const SLIDER_W = 56;
+  return (
+    <row align="center" onHover={setHover} shrink={false}>
+      <box role="button" id={`${id}-mute`} label={volume.muted ? t("shell.audioPlayer.unmute") : t("shell.audioPlayer.mute")} focusable shrink={false} w={size} h={size} center radius={radius.full} onPress={volume.toggleMute}>
+        <icon svg={volume.level === 0 ? CHROME_MUTED : CHROME_VOLUME} view={24} size={iconSize} color={color} />
+      </box>
+      <col w={open ? SLIDER_W + 14 : 0} h={size} clip={0} motion={EASE} inert={!open} justify="center">
+        <box
+          role="slider"
+          label={t("shell.audioPlayer.volume")}
+          ml={7}
+          w={SLIDER_W}
+          h={3}
+          radius={radius.full}
+          fill={track}
+        >
+          <box absolute={{ left: 0, top: 0, bottom: 0 }} w={volume.level * SLIDER_W} radius={radius.full} fill={color} instant inert />
+          <box absolute={{ left: 0, top: -4.5 }} x={volume.level * SLIDER_W - 6} w={12} h={12} radius={radius.full} fill={color} instant inert />
+          <ScrubArea
+            inset={{ left: -6, right: -6, top: -12, bottom: -12 }}
+            onScrub={(x, phase) => {
+              setDragging(phase !== "end");
+              volume.setVolume((x - 6) / SLIDER_W);
+            }}
+          />
+        </box>
+      </col>
+    </row>
+  );
+}
+
+export type AudioPlayerProps = {
+  id: string;
+  src: string;
+  onError?: (message: string) => void;
+  /** Shown above the timeline. */
+  title?: string;
+  autoplay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+};
+
+/** desktop-ui's `AudioPlayer`: round play button, scrubber with a knob on hover, elapsed and remaining time, and mute with a volume slider. Keys: Space/K play and pause, arrows and J/L seek, ↑/↓ volume, M mute. */
+export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: startMuted = false }: AudioPlayerProps) {
   const t = useT();
   const tk = useTokens();
-  const { clock, toggle, seekRatio } = useTransport(id, onError);
+  const { clock, toggle, seekTo, seekRatio } = useTransport(id, onError);
+  const volume = useVolume(startMuted);
   const [hover, setHover] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const trackW = useRef(0);
@@ -113,8 +242,19 @@ export function AudioPlayer({ id, src, onError }: { id: string; src: string; onE
   const remaining = Math.max(0, clock.duration - clock.current);
   const lifted = hover || scrubbing;
   return (
-    <row w="full" align="center" gap={16} px={18} py={16} radius={16} fill={alpha(tk.c.foreground, 0.04)}>
-      <audio id={id} src={src} absolute={{ left: 0, top: 0 }} w={1} h={1} inert />
+    <row
+      w="full"
+      align="center"
+      gap={16}
+      pl={18}
+      pr={10}
+      py={16}
+      radius={16}
+      fill={alpha(tk.c.foreground, 0.04)}
+      keys={PLAYER_KEYS}
+      onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, volume })}
+    >
+      <audio id={id} src={src} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
       <box
         role="button"
         focusable
@@ -133,6 +273,11 @@ export function AudioPlayer({ id, src, onError }: { id: string; src: string; onE
         {clock.playing ? <Icon icon={Icons.stella.Pause} size={17} color={tk.c.textStrong} /> : <icon svg={PLAY_FILLED} view={24} size={17} color={tk.c.textStrong} />}
       </box>
       <col grow={1} minW={0} gap={9}>
+        {title ? (
+          <text {...look(13, 500)} color={tk.c.textStrong} truncate>
+            {title}
+          </text>
+        ) : null}
         <box
           role="slider"
           label={t("shell.audioPlayer.seek")}
@@ -142,19 +287,7 @@ export function AudioPlayer({ id, src, onError }: { id: string; src: string; onE
           center
           onHover={setHover}
           onSize={(r) => (trackW.current = r.w)}
-          keys={["ArrowRight", "ArrowLeft", " ", "Enter"]}
-          onKey={({ key }) => {
-            if (clock.duration <= 0) return;
-            if (key === "ArrowRight") seekRatio((clock.current + 5) / clock.duration);
-            else if (key === "ArrowLeft") seekRatio((clock.current - 5) / clock.duration);
-            else toggle();
-          }}
-          onDrag={(d) => {
-            setScrubbing(d.phase !== "end");
-            seekRatio(d.x / (trackW.current || 1));
-          }}
         >
-          <box absolute={{ left: 0, right: 0, top: -7, bottom: -7 }} />
           <box w="full" h={lifted ? 6 : 4} radius={radius.full} fill={alpha(tk.c.foreground, 0.14)} motion={EASE}>
             <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${progress * 100}%`} radius={radius.full} fill={tk.c.textStrong} instant />
             <box
@@ -170,6 +303,13 @@ export function AudioPlayer({ id, src, onError }: { id: string; src: string; onE
               motion={EASE}
             />
           </box>
+          <ScrubArea
+            inset={{ left: 0, right: 0, top: -8, bottom: -8 }}
+            onScrub={(x, phase) => {
+              setScrubbing(phase !== "end");
+              seekRatio(x / (trackW.current || 1));
+            }}
+          />
         </box>
         <row justify="between">
           <text {...look(11, 400, { em: 0.01 })} features="'tnum' 1" color={tk.c.textWeak}>
@@ -180,12 +320,14 @@ export function AudioPlayer({ id, src, onError }: { id: string; src: string; onE
           </text>
         </row>
       </col>
+      <VolumeControl id={id} volume={volume} color={tk.c.textStrong} track={alpha(tk.c.foreground, 0.14)} size={34} iconSize={19} />
     </row>
   );
 }
 
 const CHROME_LABEL = look(13.2, 400, { family: systemFontFamily() });
 const CHROME_THUMB_RADIUS = 6;
+const CENTER_PLAY = 56;
 
 /** Chromium's timeline segments (`MediaControlTimelineElement::RenderBarSegments`): what has played, and after it the loaded range that holds the playhead. */
 function timelineSegments({ current, duration, playing, buffered }: Clock, width: number) {
@@ -205,20 +347,50 @@ function timelineSegments({ current, duration, playing, buffered }: Clock, width
   return { played, loadedLeft, loadedWidth };
 }
 
-function ChromeButton({ svg, size, label, onPress }: { svg: string; size: number; label: string; onPress: () => void }) {
+function ChromeButton({ id, svg, size, label, onPress }: { id?: string; svg: string; size: number; label: string; onPress: () => void }) {
   return (
-    <box role="button" label={label} focusable shrink={false} w={40} h={40} center radius={radius.full} onPress={onPress}>
+    <box id={id} role="button" label={label} focusable shrink={false} w={40} h={40} center radius={radius.full} onPress={onPress}>
       <icon svg={svg} view={24} size={size} color="#ffffff" />
     </box>
   );
 }
 
-/** A `<video controls>` element: the engine player under Chromium's bottom bar (play, time, seek, mute, full size, more), shown while paused or the pointer is over it. */
-export function VideoPlayer({ id, src, onFullSize, onMore, onError }: { id: string; src: string; onFullSize: () => void; onMore?: () => void; onError?: (message: string) => void }) {
+export type VideoPlayerProps = {
+  id: string;
+  src: string;
+  /** The full-screen button, double-press and F; left out, there is no full-screen button. */
+  onFullSize?: () => void;
+  /** Whether it is full screen now: the button then reads "Exit full screen". */
+  fullSized?: boolean;
+  onMore?: () => void;
+  onError?: (message: string) => void;
+  autoplay?: boolean;
+  /** Default true. */
+  loop?: boolean;
+  /** Starts muted (the volume button unmutes). */
+  muted?: boolean;
+  fit?: "cover" | "contain";
+  /** false: no controls, no keys, presses pass through (a decorative clip). Default true. */
+  controls?: boolean;
+  /** The player box's own props (size, corners, a full-screen layer); by default it fills its parent with 8 pt corners. */
+  frame?: Record<string, unknown>;
+};
+
+/**
+ * A `<video controls>` element: the engine player under Chromium's bottom bar (play, time, seek,
+ * volume, full size, more), shown while paused, hovered or just touched, with a centred play
+ * button while paused. Press the picture to play or pause, double-press for full size. Keys:
+ * Space/K play and pause, ←/→ 5 s, J/L 10 s, ↑/↓ volume, M mute, F full size, 0–9 jump.
+ */
+export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame }: VideoPlayerProps) {
   const t = useT();
-  const { clock, toggle, seekRatio } = useTransport(id, onError);
-  const [muted, setMuted] = useState(false);
+  const { clock, toggle, seekTo, seekRatio } = useTransport(id, onError);
+  const volume = useVolume(startMuted);
+  const [hover, setHover] = useState(false);
   const [awake, setAwake] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wake = useCallback(() => {
     setAwake(true);
@@ -226,70 +398,156 @@ export function VideoPlayer({ id, src, onFullSize, onMore, onError }: { id: stri
     idleTimer.current = setTimeout(() => setAwake(false), VIDEO_CONTROLS_IDLE_MS);
   }, []);
   useEffect(() => () => void (idleTimer.current && clearTimeout(idleTimer.current)), []);
-  const shown = !clock.playing || awake;
+  useEffect(() => {
+    if (clock.playing) setTouched(true);
+  }, [clock.playing]);
+  const press = useCallback(() => {
+    setTouched(true);
+    wake();
+    toggle();
+  }, [toggle, wake]);
+  // Moving the player into or out of a full-screen layer can make a new picture element (the web
+  // portals a top layer): carry the position and play state over, so it goes on where it was.
+  const layered = Boolean(frame?.fixed);
+  const lastClock = useRef(clock);
+  lastClock.current = clock;
+  const firstLayer = useRef(true);
+  useEffect(() => {
+    if (firstLayer.current) {
+      firstLayer.current = false;
+      return;
+    }
+    const saved = lastClock.current;
+    const timer = setTimeout(() => {
+      void stella.engine.media
+        .state(id)
+        .then((now) => {
+          if (Math.abs(now.time - saved.current) > 0.75) void stella.engine.media.seek(id, saved.current).catch(() => undefined);
+          if (saved.playing && !now.playing) void stella.engine.media.play(id).catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [layered, id]);
+  const shown = controls && (!clock.playing || hover || awake || scrubbing);
+  // An autoplaying clip shows no big play button while it starts; once it has played or been touched, it does whenever it rests.
+  const centrePlay = controls && !clock.playing && !scrubbing && !clock.error && (!autoplay || touched) && box.w >= 120 && box.h >= 90;
   const [barWidth, setBarWidth] = useState(0);
   const { played, loadedLeft, loadedWidth } = timelineSegments(clock, barWidth);
+  const roomy = box.w === 0 || box.w >= 240;
+  const compact = box.h > 0 && box.h < 200;
   return (
     <box
-      grow={1}
-      minH={0}
-      w="full"
-      radius={8}
-      clip={8}
-      onHover={(inside) => (inside ? wake() : setAwake(false))}
+      id={`${id}-player`}
+      role="group"
+      label={t("shell.audioPlayer.video")}
+      {...(frame ?? { grow: 1, minH: 0, w: "full", radius: 8, clip: 8 })}
+      onSize={(r: { w: number; h: number }) => setBox((b) => (b.w === r.w && b.h === r.h ? b : { w: r.w, h: r.h }))}
+      {...(controls
+        ? {
+            focusable: true,
+            keys: PLAYER_KEYS,
+            onKey: ({ key }: KeyEvent) => {
+              wake();
+              setTouched(true);
+              playerKey(key, { clock, toggle, seekTo, volume, ...(onFullSize ? { onFullSize } : {}) });
+            },
+            onHover: (inside: boolean) => {
+              setHover(inside);
+              if (inside) wake();
+            },
+          }
+        : { inert: true })}
     >
       <video
         id={id}
         src={src}
-        fit="contain"
-        loopMedia
-        muted={muted}
+        fit={fit}
+        loopMedia={loop}
+        muted={volume.muted}
+        volume={volume.volume}
+        {...(autoplay ? { autoplay: true } : {})}
         w="full"
         h="full"
-        onPress={() => {
-          wake();
-          toggle();
-        }}
+        {...(controls ? { onPress: press, ...(onFullSize ? { onDoublePress: onFullSize } : {}) } : {})}
       />
-      <col absolute={{ left: 0, right: 0, bottom: 0 }} h={105} opacity={shown ? 1 : 0} motion={EASE} inert={!shown}>
+      {centrePlay ? (
         <box
-          absolute={{ left: 0, right: 0, top: 0, bottom: 0 }}
-          inert
-          gradient={{ angle: 180, stops: [[0, "rgba(0,0,0,0)"], [0.43, "rgba(0,0,0,0.45)"], [0.62, "rgba(0,0,0,0.74)"], [0.81, "rgba(0,0,0,0.94)"], [1, "rgba(0,0,0,0.99)"]] }}
-        />
-        <box grow={1} />
-        <row h={40} align="center" pl={5} pr={4}>
-          <ChromeButton svg={clock.playing ? CHROME_PAUSE : CHROME_PLAY} size={22} label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")} onPress={toggle} />
-          <text {...CHROME_LABEL} color="#ffffff" features="'tnum' 1" ml={3}>
-            {`${formatTime(clock.current)} / ${formatTime(clock.duration)}`}
-          </text>
-          <box grow={1} />
-          <ChromeButton svg={muted ? CHROME_MUTED : CHROME_VOLUME} size={21} label={muted ? "Unmute" : "Mute"} onPress={() => setMuted((m) => !m)} />
-          <box w={8} />
-          <ChromeButton svg={CHROME_FULLSCREEN} size={19} label={t("shell.display.media.expand")} onPress={onFullSize} />
-          <box w={8} />
-          {onMore ? <ChromeButton svg={CHROME_MORE} size={21} label="More options" onPress={onMore} /> : null}
-        </row>
-        <box
-          role="slider"
-          label={t("shell.audioPlayer.seek")}
-          mx={16}
-          mt={4}
-          mb={20}
-          h={4}
+          role="button"
+          label={t("shell.audioPlayer.play")}
+          absolute={{ left: box.w / 2 - CENTER_PLAY / 2, top: (box.h - (shown ? 40 : 0)) / 2 - CENTER_PLAY / 2 }}
+          w={CENTER_PLAY}
+          h={CENTER_PLAY}
+          center
           radius={radius.full}
-          fill="rgba(255,255,255,0.3)"
-          onSize={(r) => setBarWidth(r.w)}
-          onDrag={(d) => {
-            wake();
-            seekRatio(d.x / (barWidth || 1));
-          }}
+          fill="rgba(0,0,0,0.55)"
+          hoverFill="rgba(0,0,0,0.7)"
+          pressScale={0.94}
+          motion={EASE}
+          enter="fade"
+          exit="fade"
+          onPress={press}
         >
-          <box absolute={{ left: 0, right: 0, top: -8, bottom: -8 }} />
-          <box absolute={{ left: Math.max(0, loadedLeft * barWidth - 2), top: 0, bottom: 0 }} w={loadedWidth * barWidth + Math.min(2, loadedLeft * barWidth)} corners={loadedLeft * barWidth > 2 ? [0, 2, 2, 0] : [2, 2, 2, 2]} fill="rgba(255,255,255,0.54)" instant />
-          <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${played * 100}%`} radius={radius.full} fill="#ffffff" instant />
+          <icon svg={PLAY_FILLED} view={24} size={26} color="#ffffff" x={1.5} />
         </box>
-      </col>
+      ) : null}
+      {controls ? (
+        <col absolute={{ left: 0, right: 0, bottom: 0 }} h={compact ? 76 : 105} opacity={shown ? 1 : 0} motion={EASE} inert={!shown}>
+          <box
+            absolute={{ left: 0, right: 0, top: 0, bottom: 0 }}
+            inert
+            gradient={{ angle: 180, stops: [[0, "rgba(0,0,0,0)"], [0.43, "rgba(0,0,0,0.45)"], [0.62, "rgba(0,0,0,0.74)"], [0.81, "rgba(0,0,0,0.94)"], [1, "rgba(0,0,0,0.99)"]] }}
+          />
+          <box grow={1} />
+          <row h={40} align="center" pl={5} pr={4}>
+            <ChromeButton id={`${id}-play`} svg={clock.playing ? CHROME_PAUSE : CHROME_PLAY} size={22} label={clock.playing ? t("shell.audioPlayer.pause") : t("shell.audioPlayer.play")} onPress={press} />
+            {roomy ? (
+              <text {...CHROME_LABEL} color="#ffffff" features="'tnum' 1" ml={3} nowrap>
+                {`${formatTime(clock.current)} / ${formatTime(clock.duration)}`}
+              </text>
+            ) : null}
+            <box grow={1} />
+            <VolumeControl id={id} volume={volume} color="#ffffff" track="rgba(255,255,255,0.3)" />
+            {onFullSize ? (
+              <>
+                <box w={4} />
+                <ChromeButton id={`${id}-fullscreen`} svg={fullSized ? CHROME_FULLSCREEN_EXIT : CHROME_FULLSCREEN} size={fullSized ? 21 : 19} label={fullSized ? t("shell.audioPlayer.exitFullScreen") : t("shell.audioPlayer.fullScreen")} onPress={onFullSize} />
+              </>
+            ) : null}
+            {onMore ? (
+              <>
+                <box w={4} />
+                <ChromeButton svg={CHROME_MORE} size={21} label="More options" onPress={onMore} />
+              </>
+            ) : null}
+          </row>
+          <box
+            role="slider"
+            id={`${id}-timeline`}
+            label={t("shell.audioPlayer.seek")}
+            mx={16}
+            mt={4}
+            mb={compact ? 14 : 20}
+            h={4}
+            radius={radius.full}
+            fill="rgba(255,255,255,0.3)"
+            onSize={(r) => setBarWidth(r.w)}
+          >
+            <box absolute={{ left: Math.max(0, loadedLeft * barWidth - 2), top: 0, bottom: 0 }} w={loadedWidth * barWidth + Math.min(2, loadedLeft * barWidth)} corners={loadedLeft * barWidth > 2 ? [0, 2, 2, 0] : [2, 2, 2, 2]} fill="rgba(255,255,255,0.54)" instant />
+            <box absolute={{ left: 0, top: 0, bottom: 0 }} w={`${played * 100}%`} radius={radius.full} fill="#ffffff" instant />
+            <box absolute={{ left: 0, top: -4 }} x={played * barWidth - CHROME_THUMB_RADIUS} w={CHROME_THUMB_RADIUS * 2} h={CHROME_THUMB_RADIUS * 2} radius={radius.full} fill="#ffffff" instant />
+            <ScrubArea
+              inset={{ left: 0, right: 0, top: -12, bottom: -12 }}
+              onScrub={(x, phase) => {
+                wake();
+                setTouched(true);
+                setScrubbing(phase !== "end");
+                seekRatio(x / (barWidth || 1));
+              }}
+            />
+          </box>
+        </col>
+      ) : null}
     </box>
   );
 }

@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Avsluta helskärm",
+      "fullScreen": "Helskärm",
+      "mute": "Stäng av ljud",
       "pause": "Pausa",
       "play": "Spela upp",
-      "seek": "Spola"
+      "seek": "Spola",
+      "unmute": "Slå på ljud",
+      "video": "Video",
+      "volume": "Volym"
     },
     "browser": {
       "connected": "Webbläsaren är ansluten",

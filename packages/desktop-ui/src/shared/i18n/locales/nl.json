@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Volledig scherm sluiten",
+      "fullScreen": "Volledig scherm",
+      "mute": "Dempen",
       "pause": "Pauzeren",
       "play": "Afspelen",
-      "seek": "Zoeken"
+      "seek": "Zoeken",
+      "unmute": "Dempen opheffen",
+      "video": "Video",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Browser verbonden",

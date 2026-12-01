@@ -2853,9 +2853,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Avslutt fullskjerm",
+      "fullScreen": "Fullskjerm",
+      "mute": "Demp",
       "pause": "Pause",
       "play": "Spill av",
-      "seek": "Spol"
+      "seek": "Spol",
+      "unmute": "Slå på lyd",
+      "video": "Video",
+      "volume": "Volum"
     },
     "browser": {
       "connected": "Nettleser tilkoblet",

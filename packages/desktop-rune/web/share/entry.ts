@@ -14,6 +14,8 @@ import { createRoot } from "react-dom/client";
 import { parseSharedViewPayload, VIEW_SHARE_PAYLOAD_ELEMENT_ID } from "@stella/contracts/view-share";
 import { installSheet } from "../dom/sheet";
 import { pressedByKeys } from "../dom/host";
+import { modalOpen } from "../dom/overlay";
+import { onEngineEvent, webEngine } from "../engine";
 import { createWebViewsHost } from "../views/views-host";
 import { preloadViews } from "../views/wasm-vm";
 import { LocalI18nProvider } from "@/shared/i18n/I18nProvider";
@@ -38,8 +40,13 @@ const views = createWebViewsHost({
 (globalThis as Record<string, unknown>).stella = {
   now: () => performance.timeOrigin + performance.now(),
   command: () => {},
+  // The page's own engine: views' media players read, play and seek their elements through it, and
+  // full screen is the browser's.
+  engine: webEngine,
+  on: onEngineEvent,
   windowPortal: () => null,
   pressedByKeys,
+  modalOpen,
   views,
 };
 

@@ -2842,9 +2842,15 @@
       }
     },
     "audioPlayer": {
+      "exitFullScreen": "Keluar dari layar penuh",
+      "fullScreen": "Layar penuh",
+      "mute": "Bisukan",
       "pause": "Jeda",
       "play": "Putar",
-      "seek": "Cari posisi"
+      "seek": "Cari posisi",
+      "unmute": "Bunyikan",
+      "video": "Video",
+      "volume": "Volume"
     },
     "browser": {
       "connected": "Browser terhubung",

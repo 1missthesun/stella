@@ -265,6 +265,7 @@ type SourceAccess = {
  * only catches what a watcher can miss (a filesystem without change events, a watcher that died).
  */
 const STATE_SAFETY_POLL_MS = 5 * 60_000;
+const staleAfterMs = () => UPSTREAM_STALE_MS + Math.floor(Math.random() * UPSTREAM_STALE_JITTER_MS);
 const AUTO_APPLY_QUIET_MS = 1_500;
 const AUTO_APPLY_RETRY_MS = 500;
 const AUTO_UPDATE_POLL_MS = 5_000;
@@ -275,6 +276,13 @@ const LAUNCH_SYNC_DELAY_MS = 5_000;
 const TIDY_PACKAGES_DELAY_MS = 90_000;
 const SYNC_RETRY_MS = 30_000;
 const SYNC_RETRY_MAX_MS = 10 * 60_000;
+/**
+ * The release channel's push is the fast path to a new version; this is the backstop for pushes that never
+ * arrive on a socket that stays up (all of a publish's notices lost). A sync that hasn't checked published
+ * Stella for this long is asked for at the next safety poll, spread by up to UPSTREAM_STALE_JITTER_MS.
+ */
+const UPSTREAM_STALE_MS = 60 * 60_000;
+const UPSTREAM_STALE_JITTER_MS = 15 * 60_000;
 const RECENT_COUNT = 20;
 type RecentRow = { commit: AppSourceCommit; base: string };
 type HeadMove = { from: string; at: number };
@@ -487,6 +495,9 @@ export class AppSourceService {
   private syncing = false;
   private syncWanted = false;
   private syncNotBefore = 0;
+  /** Wall-clock time of the last sync that finished (published Stella checked), and when that check goes stale. */
+  private upstreamCheckedAt = Date.now();
+  private upstreamStaleAfterMs = staleAfterMs();
   private syncFailures = 0;
   /** Syncs in a row whose fetch from (or push to) the account's existing fork failed; spaces out the next try. */
   private forkFailures = 0;
@@ -643,6 +654,16 @@ export class AppSourceService {
       this.followAccount();
       // A push still owed to the fork whose retry was dropped (a sync that held it while an apply was in flight, say).
       if (this.pushOwed && !this.syncWanted && !this.disposed) this.wantSync("push-retry");
+      // Published Stella not checked for a while (every push of a release lost, the socket still up): one check,
+      // coalesced with any sync already wanted, which keeps its backoff and waits out a draft like any other.
+      if (
+        this.options.installed &&
+        !this.syncWanted &&
+        !this.disposed &&
+        Date.now() - this.upstreamCheckedAt >= this.upstreamStaleAfterMs
+      ) {
+        this.wantSync("stale");
+      }
       // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
       if (this.options.installed && this.applyJournal?.phase === "kept") {
         this.queue = this.queue.then(() =>
@@ -4396,6 +4417,8 @@ export class AppSourceService {
       if (outcome === "done") {
         this.syncFailures = 0;
         this.syncedFor = target;
+        this.upstreamCheckedAt = Date.now();
+        this.upstreamStaleAfterMs = staleAfterMs();
         if (forkWait !== null && !this.syncWanted) {
           this.syncWanted = true;
           this.syncReason = "fork-preparing";

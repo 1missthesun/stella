@@ -20,7 +20,7 @@ import {
 } from "@/features/chat/composer-context";
 import { copyImage, fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "./context-menu";
-import { Icon, Icons, ImageLightbox, type IconData } from "../kit";
+import { Icon, Icons, ImageLightbox, withStroke, type IconData } from "../kit";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../theme";
 import { PastedTextTile, TILE_SIZE, tileLook } from "./AttachmentTiles";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
@@ -30,7 +30,7 @@ type SetChatContext = Dispatch<SetStateAction<ChatContext | null>>;
 
 const PILL_TEXT = { size: fontSize.sm, weight: 500, lineHeight: Math.round(fontSize.sm * 1.3 * 100) / 100 };
 
-/** `.composer-chip-shell` + `.composer-chip-remove`: a chip with the round × that shows on hover. */
+/** An attachment tile with its round × remove badge always shown in the top-right corner, as the phone app draws it. */
 export function ChipShell({ removeLabel, onRemove, children, ...rest }: { removeLabel?: string; onRemove?: () => void; children: ReactNode } & Record<string, unknown>) {
   return (
     <box hoverGroup shrink={false} maxW="full" minW={0} {...rest}>
@@ -40,29 +40,31 @@ export function ChipShell({ removeLabel, onRemove, children, ...rest }: { remove
   );
 }
 
+/** Size of the remove badge set inside an attachment tile's top-right corner (the phone app's badge). */
+const REMOVE_BADGE = 20;
+const REMOVE_ICON = withStroke(Icons.stella.X, 2.5);
+
 function ChipRemoveButton({ label, onRemove }: { label: string; onRemove: () => void }) {
-  const t = useTokens();
-  const hover = derive(t, "chip-remove-hover", (k) => mixOklch(k.c.foreground, 8, k.c.background));
   return (
     <box
-      absolute={{ top: -4, right: -4 }}
+      absolute={{ top: 3, right: 3 }}
       raise
-      w={16}
-      h={16}
+      w={REMOVE_BADGE}
+      h={REMOVE_BADGE}
       center
-      radius={radius.full}
-      border={t.c.borderStrong}
-      fill={t.c.background}
-      hoverFill={hover}
-      hoverOpacity={[0, 1]}
+      radius={REMOVE_BADGE / 2}
+      fill="rgba(0,0,0,0.55)"
+      hoverFill="rgba(0,0,0,0.72)"
+      pressScale={0.9}
       role="button"
       label={label}
       title={label}
       focusable
+      focusRing={{ color: "#ffffff", width: 1.5, offset: 1, radius: REMOVE_BADGE / 2 }}
       motion={{ dur: 0.12, bounce: 0 }}
       onPress={onRemove}
     >
-      <Icon icon={Icons.stella.X} size={10} strokeWidth={2.25} color={t.c.textWeak} />
+      <Icon icon={REMOVE_ICON} size={12} color="#ffffff" />
     </box>
   );
 }
@@ -275,13 +277,23 @@ export function PendingCaptureTile() {
   );
 }
 
-type ImageAttachmentChipProps = { thumbnailUrl: string; fullImageUrl: string; alt: string; title: string; removeLabel?: string; onRemove?: () => void };
+type ImageAttachmentChipProps = { thumbnailUrl: string; fullImageUrl: string; alt: string; title?: string; removeLabel?: string; onRemove?: () => void; children?: ReactNode };
 
-export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, removeLabel, onRemove }: ImageAttachmentChipProps) {
+const IMAGE_TILE_MAX_W = 180;
+const IMAGE_TILE_RADIUS = 12;
+
+/**
+ * An attached image as just its rounded thumbnail (64pt tall, as wide as the picture up to 180pt),
+ * with a hairline edge drawn over it so a white picture still reads on a white composer. No name or
+ * size: that's for files without a picture. `children` are marks laid over the picture (upload
+ * failed, play).
+ */
+export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, removeLabel, onRemove, children }: ImageAttachmentChipProps) {
   const t = useTokens();
   const id = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
   const look = tileLook(t);
+  const edge = derive(t, "image-attachment-edge", (k) => mixOklch(k.c.foreground, k.dark ? 14 : 10, "transparent"));
   return (
     <ChipShell
       removeLabel={removeLabel}
@@ -295,8 +307,10 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, re
         { claims: ["image"] },
       )}
     >
-      <box role="button" focusable label={alt} title={title} h={TILE_SIZE} minW={40} maxW={180} pad={1} radius={12} clip={12} border={look.border} fill={look.fill} hoverBorder={look.hoverBorder} hoverFill={look.hoverFill} center onPress={() => setPreviewOpen(true)}>
-        <image src={thumbnailUrl} h={TILE_SIZE - 2} maxW={180 - 2} fit="contain" radius={11} />
+      <box role="button" focusable label={alt} title={title} h={TILE_SIZE} minW={40} maxW={IMAGE_TILE_MAX_W} radius={IMAGE_TILE_RADIUS} clip={IMAGE_TILE_RADIUS} fill={look.fill} center pressScale={0.97} onPress={() => setPreviewOpen(true)}>
+        <image src={thumbnailUrl} h={TILE_SIZE} maxW={IMAGE_TILE_MAX_W} fit="contain" />
+        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} radius={IMAGE_TILE_RADIUS} border={edge} inert />
+        {children}
       </box>
       <ImageLightbox id={`image-chip:${id}`} open={previewOpen} onOpenChange={setPreviewOpen} src={fullImageUrl} alt={alt} />
     </ChipShell>
@@ -459,7 +473,7 @@ export function ShowCaptureChip({ capture, setChatContext }: { capture: ShowCapt
   const saving = capture.saveVideoToDrive === true;
   return (
     <ChipShell removeLabel={t("app.chat.contextChips.showCapture.remove")} onRemove={remove}>
-      <row w={268} h={TILE_SIZE} gap={10} pt={5 + 1} pb={5 + 1} pl={5 + 1} pr={10 + 1} radius={12} clip={12} border={look.border} fill={look.fill} title={capture.status === "failed" ? capture.error : undefined}>
+      <row w={268} h={TILE_SIZE} gap={10} pt={5 + 1} pb={5 + 1} pl={5 + 1} pr={26 + 1} radius={12} clip={12} border={look.border} fill={look.fill} title={capture.status === "failed" ? capture.error : undefined}>
         {sheet ? (
           <box w={84} h="full" radius={8} clip={8} fill={sheetFill} role="button" focusable title={t("app.chat.contextChips.screenshotEnlargeTitle")} onPress={() => openShowCapture.set(capture.id)}>
             <image src={sheet.previewUrl} w="full" h="full" fit="cover" />

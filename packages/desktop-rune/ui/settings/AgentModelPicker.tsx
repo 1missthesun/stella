@@ -258,12 +258,10 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
         ? chatGptAccountModels.map((model) => ({
             id: model.id,
             label: model.name || model.id,
-            description: model.id,
         }))
         : chatGptCatalogModels.map((model) => ({
             id: model.modelId,
             label: model.name || model.modelId,
-            description: model.modelId,
         })), [chatGptAccountModels, chatGptCatalogModels]);
     const chatGptRegistryIds = useMemo(() => listChatGptCatalogModels(allModels).map((model) => model.modelId), [allModels]);
     const savedChatGptOverride = preferences
@@ -275,7 +273,6 @@ function DesktopAgentModelPicker({ active = true, onSelected, className, surface
     const chatGptRegistryOptions = useMemo(() => listChatGptCatalogModels(allModels).map((model) => ({
         id: model.modelId,
         label: model.name || model.modelId,
-        description: model.modelId,
     })), [allModels]);
     const chatGptDisplayModels = chatGptModels.length > 0
         ? chatGptModels

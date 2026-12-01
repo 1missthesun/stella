@@ -46,18 +46,23 @@ const roleOf = (c) => {
 };
 const under = (all, root) => { const out = []; const walk = (pid) => { const p = all.get(pid); if (!p || out.includes(p)) return; out.push(p); for (const q of all.values()) if (q.ppid === pid) walk(q.pid); }; walk(root); return out; };
 
+const CLK_TCK = process.platform === "linux" ? Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout) || 100 : 100;
 const linux = {
   list(withMemory) {
     const children = (pid) => { const out = []; try { for (const t of readdirSync(`/proc/${pid}/task`)) out.push(...readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").trim().split(/\s+/).filter(Boolean).map(Number)); } catch {} return out; };
     const tree = (pid) => [pid, ...children(pid).flatMap(tree)];
     return tree(run.pids.engine).map((pid) => {
       let cmd = ""; try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " "); } catch {}
-      // CPU ns and voluntary context switches (wakeups) summed over the process's threads.
-      let ns = 0, wakes = 0;
-      try { for (const t of readdirSync(`/proc/${pid}/task`)) { ns += Number(readFileSync(`/proc/${pid}/task/${t}/schedstat`, "utf8").split(" ")[0]); wakes += Number(/voluntary_ctxt_switches:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/task/${t}/status`, "utf8"))?.[1] ?? 0); } } catch {}
+      // CPU time of the whole process from its own stat line (user + system ticks): that keeps the time of
+      // threads that have exited, where a sum over the live threads loses it (a pool that retires during a
+      // scenario made the process look cheaper by all the pool had ever used). Voluntary context switches
+      // (wakeups) are summed over the live threads.
+      let ms = 0, wakes = 0;
+      try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); const f = stat.slice(stat.lastIndexOf(")") + 2).split(" "); ms = (Number(f[11]) + Number(f[12])) * 1000 / CLK_TCK; } catch {}
+      try { for (const t of readdirSync(`/proc/${pid}/task`)) { wakes += Number(/voluntary_ctxt_switches:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/task/${t}/status`, "utf8"))?.[1] ?? 0); } } catch {}
       let pss = null, anon = null;
       if (withMemory) { try { const s = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"); pss = Number(/^Pss:\s+(\d+)/m.exec(s)?.[1] ?? 0) / 1024; anon = Number(/^Pss_Anon:\s+(\d+)/m.exec(s)?.[1] ?? 0) / 1024; } catch {} }
-      return { pid, cmd, cpuMs: ns / 1e6, wakes, pss, anon };
+      return { pid, cmd, cpuMs: ms, wakes, pss, anon };
     });
   },
 };

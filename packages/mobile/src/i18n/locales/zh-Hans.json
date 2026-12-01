@@ -99,6 +99,7 @@
         "media": "图片、视频、音乐和 3D",
         "voice": "听写和朗读",
         "byok": "使用你自己的模型和密钥",
+        "freeReach": "~55 replies or ~10 min live voice (one-time)",
         "plusReach": "~500 replies or ~300 min live voice a month",
         "proReach": "~450 smarter replies or ~800 min live voice a month",
         "maxReach": "~950 smarter replies or ~1,700 min live voice a month",

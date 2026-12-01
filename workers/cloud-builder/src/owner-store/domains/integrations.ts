@@ -30,6 +30,9 @@ import {
   composioDefinitelyRejected,
   composioExecute,
   composioToolkitConnected,
+  createComposioSession,
+  deleteComposioSession,
+  listComposioAccounts,
   purgeComposioConnection,
   type ComposioConfig,
 } from "../../integrations/composio.js";
@@ -140,6 +143,27 @@ export const INTEGRATION_RECEIPT_TOMBSTONES_MIGRATION = {
     "CREATE INDEX integration_call_receipts_by_updated ON integration_call_receipts (updated_at)",
     `CREATE INDEX integration_call_receipts_with_payload ON integration_call_receipts (updated_at)
        WHERE result_json IS NOT NULL OR steps_json IS NOT NULL`,
+  ],
+};
+
+/**
+ * Single-account integrations run through a session locked to the connected account a receipt is pinned to.
+ * Receipts written before targets were pinned, or pinned without an account, can't prove where a retry would
+ * go, so they are marked unproven and refused instead of sent to whichever account is linked now.
+ */
+export const INTEGRATION_ACCOUNT_PINS_MIGRATION = {
+  id: "integrations.10-account-pins",
+  writerFloor: 1,
+  statements: [
+    `CREATE TABLE integration_pinned_sessions (
+       integration_id TEXT NOT NULL,
+       account_id TEXT NOT NULL,
+       session_id TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       PRIMARY KEY (integration_id, account_id)
+     )`,
+    `UPDATE integration_call_receipts SET target = '{"p":"unproven"}'
+      WHERE state <> 'succeeded' AND (target IS NULL OR target = '{"p":"composio"}')`,
   ],
 };
 
@@ -573,7 +597,8 @@ type ReceiptRow = {
 type Target =
   | { p: "stella"; email: string }
   | { p: "composio-google"; account: string; ref: string }
-  | { p: "composio"; account?: string; ref?: string };
+  | { p: "composio"; account?: string; ref?: string }
+  | { p: "unproven" };
 
 const decodeTarget = (raw: string | null): Target | null => {
   if (!raw) return null;
@@ -583,6 +608,7 @@ const decodeTarget = (raw: string | null): Target | null => {
     if (value.p === "composio-google" && typeof value.account === "string" && typeof value.ref === "string") {
       return { p: "composio-google", account: value.account, ref: value.ref };
     }
+    if (value.p === "unproven" || (value.p === "composio" && typeof value.account !== "string")) return { p: "unproven" };
     if (value.p === "composio") {
       return {
         p: "composio",
@@ -747,8 +773,7 @@ const claimReceipt = (
   }
   const pinned = decodeTarget(row.target);
   const reconcilable =
-    pinned !== null &&
-    pinned.p !== "composio" &&
+    (pinned?.p === "stella" || pinned?.p === "composio-google") &&
     decodeSteps(row.steps_json).length === 0 &&
     googleActionReconcilable(args.id, args.action);
   if (!reconcilable) {
@@ -777,6 +802,13 @@ const pinTarget = (ctx: OwnerContext, run: Run, target: Target): Target => {
   run.pinned = target;
   return target;
 };
+
+const targetUnproven = (): RpcError =>
+  new RpcError(
+    "CONFLICT",
+    "An earlier version of Stella started this request without recording which account it went to, so it wasn't sent again. Send it as a new request.",
+    { reason: "target_unavailable" },
+  );
 
 const targetGone = (label: string): RpcError =>
   new RpcError(
@@ -858,6 +890,89 @@ const withComposioGoogleFetcher = async <T>(
   }
 };
 
+const pinnedSessionOf = (db: OwnerDbReader, integrationId: string, accountId: string): string | null =>
+  db.one<{ session_id: string }>(
+    "SELECT session_id FROM integration_pinned_sessions WHERE integration_id = ? AND account_id = ?",
+    integrationId,
+    accountId,
+  )?.session_id ?? null;
+
+const accountSession = async (
+  ctx: OwnerContext,
+  config: ComposioConfig,
+  integration: IntegrationRef,
+  accountId: string,
+): Promise<string> => {
+  const known = pinnedSessionOf(ctx.db, integration.id, accountId);
+  if (known) return known;
+  const sessionId = await createComposioSession(config, await principalOf(ctx), integration.toolkit, {
+    connectedAccountId: accountId,
+  });
+  if (connectionOf(ctx.db, integration.id)) {
+    ctx.db.run(
+      `INSERT OR IGNORE INTO integration_pinned_sessions (integration_id, account_id, session_id, created_at)
+       VALUES (?, ?, ?, ?)`,
+      integration.id,
+      accountId,
+      sessionId,
+      Date.now(),
+    );
+  }
+  const stored = pinnedSessionOf(ctx.db, integration.id, accountId);
+  if (stored !== sessionId) await deleteComposioSession(config, sessionId).catch(() => undefined);
+  if (!stored) throw new RpcError("CONFLICT", "This integration is no longer connected.", { reason: "not_connected" });
+  return stored;
+};
+
+/**
+ * A single-account integration's link session acts as whichever account was connected last, so a retry after a
+ * relink would act as someone else. Each request is pinned to the connected account it first resolves to and
+ * runs through a session locked to that account; once that account is gone, the retry is refused.
+ */
+const singleAccountSession = async (
+  ctx: OwnerContext,
+  config: ComposioConfig,
+  integration: IntegrationRef,
+  run: Run,
+  pinned: Extract<Target, { p: "composio" }> | null,
+): Promise<string> => {
+  const accounts = await listComposioAccounts(config, integration.toolkit, await principalOf(ctx));
+  const listed = new Set(accounts.map((account) => account.id));
+  for (const stale of ctx.db.all<{ account_id: string; session_id: string }>(
+    "SELECT account_id, session_id FROM integration_pinned_sessions WHERE integration_id = ?",
+    integration.id,
+  )) {
+    if (listed.has(stale.account_id)) continue;
+    ctx.db.run(
+      "DELETE FROM integration_pinned_sessions WHERE integration_id = ? AND account_id = ?",
+      integration.id,
+      stale.account_id,
+    );
+    await deleteComposioSession(config, stale.session_id).catch(() => undefined);
+  }
+  const active = accounts.filter((account) => account.status === "ACTIVE");
+  if (pinned) {
+    if (pinned.account === undefined || !active.some((account) => account.id === pinned.account)) {
+      throw targetGone(pinned.ref ?? `the ${integration.id} account it was meant for`);
+    }
+    return await accountSession(ctx, config, integration, pinned.account);
+  }
+  const latest = active.at(-1);
+  if (!latest) throw new RpcError("CONFLICT", "This integration is no longer connected.", { reason: "not_connected" });
+  pinTarget(ctx, run, { p: "composio", account: latest.id, ...(latest.identity ? { ref: latest.identity } : {}) });
+  return await accountSession(ctx, config, integration, latest.id);
+};
+
+const purgePinnedSessions = async (ctx: OwnerContext, config: ComposioConfig, integrationId: string): Promise<void> => {
+  for (const row of ctx.db.all<{ session_id: string }>(
+    "SELECT session_id FROM integration_pinned_sessions WHERE integration_id = ?",
+    integrationId,
+  )) {
+    await deleteComposioSession(config, row.session_id).catch(() => undefined);
+  }
+  ctx.db.run("DELETE FROM integration_pinned_sessions WHERE integration_id = ?", integrationId);
+};
+
 const resolveGoogleTarget = async (
   ctx: OwnerContext,
   args: IntegrationCalls["integrations.run"]["args"],
@@ -883,7 +998,7 @@ const reconcilePinned = async (
   sinceMs: number,
 ): Promise<Reconciled> => {
   const target = run.pinned;
-  if (!target || target.p === "composio") return null;
+  if (target?.p !== "stella" && target?.p !== "composio-google") return null;
   const reconcile = (get: Fetcher) => reconcileGoogleAction(get, args.id, args.action, run.marker, sinceMs);
   return target.p === "stella"
     ? await withStellaGoogleFetcher(ctx, args.id, target.email, reconcile)
@@ -968,6 +1083,7 @@ const dispatchAction = async (
   run: Run,
 ): Promise<unknown> => {
   const pinned = run.pinned;
+  if (pinned?.p === "unproven") throw targetUnproven();
   if (pinned?.p === "stella" || pinned?.p === "composio-google" || (!pinned && (await usesStellaGoogle(ctx, args.id)))) {
     if (!googleAction(args.id, args.action)) throw new RpcError("BAD_REQUEST", "Integration action is not allowed.");
     const target = pinned ?? pinTarget(ctx, run, await resolveGoogleTarget(ctx, args));
@@ -1003,8 +1119,8 @@ const dispatchAction = async (
     sessionId = account.sessionId;
   } else if (args.account) {
     throw new RpcError("BAD_REQUEST", "This integration connects a single account; omit `account`.");
-  } else if (!pinned) {
-    pinTarget(ctx, run, { p: "composio" });
+  } else {
+    sessionId = await singleAccountSession(ctx, config, { id: integration.id, toolkit: connection.toolkit }, run, pinned);
   }
   const googleAds =
     integration.toolkit.toLowerCase() === "googleads"
@@ -1535,6 +1651,7 @@ const purgeIntegrations = async (
     for (const row of rows) {
       try {
         await purgeIntegrationAccountSessions(ctx, config, row.integration_id);
+        await purgePinnedSessions(ctx, config, row.integration_id);
         await purgeComposioConnection(config, {
           sessionId: row.session_id,
           toolkit: row.toolkit,
@@ -1553,6 +1670,7 @@ const purgeIntegrations = async (
   }
   await purgeStellaGoogleAccounts(ctx);
   ctx.db.run("DELETE FROM integration_accounts");
+  ctx.db.run("DELETE FROM integration_pinned_sessions");
   ctx.db.run("DELETE FROM integration_settings");
   ctx.db.run("DELETE FROM integration_principal");
   ctx.db.run("DELETE FROM x_tokens");
@@ -1623,6 +1741,7 @@ export const integrationsDomain = {
     GOOGLE_GRANT_ID_MIGRATION,
     INTEGRATION_RECEIPT_TOMBSTONES_MIGRATION,
     GOOGLE_GRANT_GUARD_MIGRATION,
+    INTEGRATION_ACCOUNT_PINS_MIGRATION,
   ],
   calls: {
     "integrations.connections": {

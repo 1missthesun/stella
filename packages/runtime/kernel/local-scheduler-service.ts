@@ -21,7 +21,6 @@ import {
 import {
   runScheduleScript,
   scheduleScriptsDir,
-  SCRIPT_RUN_TIMEOUT_MS,
 } from './shared/schedule-scripts.js'
 import type { StellaHostRunnerTarget } from '@stella/node-shared/lifecycle-targets.js'
 import type { RuntimeAutomationTurnResult } from '@stella/contracts/protocol'
@@ -43,6 +42,7 @@ import type {
   LocalHeartbeatConfigRecord,
   LocalHeartbeatUpsertInput,
   LocalSchedulerSnapshot,
+  LocalWatchCheck,
   ScheduledConversationEvent,
 } from '@stella/contracts/scheduling'
 
@@ -74,16 +74,11 @@ const retryDelayMs = (attempts: number) =>
 // calls, the chat's submissions, a host-started agent, a note to Stella) recognises the retry.
 const occurrenceRequestId = (jobId: string, key: number) => `schedule:${jobId}:${key}`
 
-const WATCH_CHECKPOINTS_DIRNAME = 'local-scheduler-checkpoints'
-const MAX_CHECKPOINT_BYTES = 8 * 1024 * 1024
-
-type WatchCheckpoint = {
-  v: 1
-  jobId: string
-  key: number
-  existed: boolean
-  content: string
-}
+// Each check of a watch runs on its own copy of the watch's baseline, in a folder of its own under here.
+const WATCH_CHECKS_DIRNAME = 'local-scheduler-checks'
+// Where an earlier version kept a copy of a baseline before each check.
+const LEGACY_WATCH_CHECKPOINTS_DIRNAME = 'local-scheduler-checkpoints'
+const WATCH_CHECK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const watchBaselinePath = (scriptPath: string) => `${scriptPath}.state.json`
 
@@ -169,6 +164,7 @@ const cloneCronJob = (job: LocalCronJobRecord): LocalCronJobRecord => ({
     ? { pendingEscalation: { ...job.pendingEscalation } }
     : {}),
   ...(job.occurrence ? { occurrence: { ...job.occurrence } } : {}),
+  ...(job.watchCheck ? { watchCheck: { ...job.watchCheck } } : {}),
 })
 
 const finiteNumber = (value: unknown): number | undefined =>
@@ -182,13 +178,11 @@ const normalizeOccurrence = (job: LocalCronJobRecord): LocalCronJobRecord => {
   const dueAtMs = finiteNumber(raw?.dueAtMs)
   if (raw && typeof raw === 'object' && key !== undefined && dueAtMs !== undefined) {
     const retryAtMs = finiteNumber(raw.retryAtMs)
-    const checkingSinceMs = finiteNumber(raw.checkingSinceMs)
     job.occurrence = {
       key: Math.floor(key),
       dueAtMs,
       attempts: Math.max(0, Math.floor(finiteNumber(raw.attempts) ?? 0)),
       ...(retryAtMs !== undefined ? { retryAtMs } : {}),
-      ...(checkingSinceMs !== undefined ? { checkingSinceMs } : {}),
     }
   }
   const lastKey = finiteNumber(job.lastOccurrenceKey)
@@ -200,6 +194,34 @@ const normalizeOccurrence = (job: LocalCronJobRecord): LocalCronJobRecord => {
   }
   if (job.occurrence) {
     job.lastOccurrenceKey = Math.max(job.lastOccurrenceKey ?? 0, job.occurrence.key)
+  }
+  return job
+}
+
+/**
+ * Keeps a saved check attempt only when it is whole and belongs to the job's script; any other is dropped, and
+ * its folder is removed with the ones no job refers to.
+ */
+const normalizeWatchCheck = (job: LocalCronJobRecord): LocalCronJobRecord => {
+  const raw = job.watchCheck as Record<string, unknown> | undefined
+  delete job.watchCheck
+  if (!raw || typeof raw !== 'object') return job
+  const scriptPath = payloadScriptPath(job.payload)
+  const startedAtMs = finiteNumber(raw.startedAtMs)
+  if (
+    job.payload.kind === 'watch' &&
+    typeof raw.id === 'string' &&
+    WATCH_CHECK_ID_PATTERN.test(raw.id) &&
+    scriptPath &&
+    raw.scriptPath === scriptPath &&
+    startedAtMs !== undefined
+  ) {
+    job.watchCheck = {
+      id: raw.id,
+      scriptPath,
+      startedAtMs,
+      ...(raw.committed === true ? { committed: true } : {}),
+    }
   }
   return job
 }
@@ -677,7 +699,7 @@ const sanitizeState = (
   const isCronJobRecord = buildCronJobRecordValidator(scriptsDir)
   const record = value as Record<string, unknown>
   const cronJobs = Array.isArray(record.cronJobs)
-    ? record.cronJobs.filter(isCronJobRecord).map(cloneCronJob).map(normalizeOccurrence)
+    ? record.cronJobs.filter(isCronJobRecord).map(cloneCronJob).map(normalizeOccurrence).map(normalizeWatchCheck)
     : []
   const heartbeats = Array.isArray(record.heartbeats)
     ? record.heartbeats.filter(isHeartbeatRecord).map(cloneHeartbeat)
@@ -761,10 +783,10 @@ export class LocalSchedulerService {
     if (!fs.existsSync(this.statePath) || this.damage) {
       this.persistState()
     }
-    const deferred = this.deferInterruptedChecks()
-    if (this.clearRecoveredRunningFlags() || deferred) {
+    if (this.clearRecoveredRunningFlags()) {
       this.persistState()
     }
+    this.recoverWatchChecks()
     this.reportDamage()
     this.collectOrphanScripts()
     this.scheduleNextTick(250)
@@ -873,6 +895,8 @@ export class LocalSchedulerService {
     const now = Date.now()
     const priorScriptPath = payloadScriptPath(job.payload)
     const inFlight = job.runningAtMs !== undefined
+    // A check attempt left from before is settled while it still matches the job's script.
+    if (!inFlight) this.settleWatchCheckQuietly(job)
     job.name = patch.name !== undefined ? ensureName(patch.name) : job.name
     job.conversationId =
       patch.conversationId !== undefined
@@ -904,7 +928,6 @@ export class LocalSchedulerService {
       !job.pendingEscalation &&
       (patch.schedule !== undefined || patch.payload !== undefined)
     ) {
-      this.rollBackUnrecordedCheck(job)
       job.occurrence = undefined
     }
     job.runningAtMs = undefined
@@ -930,7 +953,8 @@ export class LocalSchedulerService {
     }
     const removed = this.state.cronJobs[index]
     this.state.cronJobs.splice(index, 1)
-    this.dropWatchCheckpoint(removed.id)
+    // A check still running for it writes only its own folder, which nothing keeps now.
+    this.removeDirQuietly(this.watchChecksDir(removed.id))
     const removedScript = payloadScriptPath(removed.payload)
     if (
       removedScript &&
@@ -950,7 +974,7 @@ export class LocalSchedulerService {
     const now = Date.now()
     if (job.occurrence) {
       // It still owes a firing (waiting to be tried again): run that one now rather than a second.
-      if (job.runningAtMs === undefined && job.occurrence.checkingSinceMs === undefined) {
+      if (job.runningAtMs === undefined) {
         job.occurrence.retryAtMs = now
       }
     } else {
@@ -1231,118 +1255,162 @@ export class LocalSchedulerService {
     }
   }
 
-  private watchCheckpointPath(jobId: string) {
-    const name = crypto.createHash('sha256').update(jobId).digest('hex').slice(0, 40)
-    return path.join(this.options.stellaDataDir, WATCH_CHECKPOINTS_DIRNAME, `${name}.json`)
+  /** The folder holding a watch's check attempts, or the root of all of them. */
+  private watchChecksDir(jobId?: string) {
+    const root = path.join(this.options.stellaDataDir, WATCH_CHECKS_DIRNAME)
+    if (jobId === undefined) return root
+    return path.join(root, crypto.createHash('sha256').update(jobId).digest('hex').slice(0, 40))
   }
 
-  private dropWatchCheckpoint(jobId: string) {
+  private watchCheckDir(jobId: string, check: LocalWatchCheck) {
+    return path.join(this.watchChecksDir(jobId), check.id)
+  }
+
+  /** What the attempt's script is told its path is: its baseline is then `<that>.state.json`, in the attempt's folder. */
+  private watchCheckScriptPath(jobId: string, check: LocalWatchCheck) {
+    return path.join(this.watchCheckDir(jobId, check), path.basename(check.scriptPath))
+  }
+
+  private removeDirQuietly(dir: string) {
     try {
-      fs.rmSync(this.watchCheckpointPath(jobId), { force: true })
-    } catch {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch (error) {
+      console.warn('[local-scheduler] could not remove', dir, error)
     }
   }
 
   /**
-   * Saves a watch's baseline before its check runs and marks the check as running, in that order, so a check
-   * that ends without its finding recorded (the host stopped, the call failed) can be undone and run again:
-   * the script then sees the same change and reports it again. Returns false when it couldn't be saved, and
-   * the check runs as before, without that guarantee.
+   * Starts a check: copies the watch's baseline into a folder of the attempt's own and saves the attempt on the
+   * job, before the script runs. The script works on that copy only, so a script that outlives its host can never
+   * write the baseline. Throws when the copy can't be made or the attempt can't be saved, and the check doesn't run.
    */
-  private checkpointWatchBaseline(
-    active: LocalCronJobRecord,
-    scriptPath: string,
-    occurrence: LocalCronOccurrence,
-  ): boolean {
-    let existed = false
-    let content = ''
+  private stageWatchCheck(active: LocalCronJobRecord, scriptPath: string): LocalWatchCheck {
+    const check: LocalWatchCheck = { id: crypto.randomUUID(), scriptPath, startedAtMs: Date.now() }
+    const dir = this.watchCheckDir(active.id, check)
     try {
-      const body = fs.readFileSync(watchBaselinePath(scriptPath))
-      if (body.length > MAX_CHECKPOINT_BYTES) {
-        console.warn('[local-scheduler] a watch baseline is too large to keep a copy of', active.id)
-        return false
+      ensurePrivateDirSync(dir)
+      let baseline: Buffer | null = null
+      try {
+        baseline = fs.readFileSync(watchBaselinePath(scriptPath))
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
       }
-      existed = true
-      content = body.toString('base64')
+      if (baseline) {
+        writePrivateFileSync(watchBaselinePath(this.watchCheckScriptPath(active.id, check)), baseline)
+      }
+      active.watchCheck = check
+      this.persistState()
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.warn('[local-scheduler] could not read a watch baseline', active.id, error)
-        return false
-      }
+      if (active.watchCheck === check) active.watchCheck = undefined
+      this.removeDirQuietly(dir)
+      throw new Error(`Could not prepare this check's copy of the watch's baseline: ${errorText(error)}`)
     }
+    return check
+  }
+
+  /**
+   * The commit point of a check: the attempt is marked committed in the same state write as the check's outcome
+   * (its finding, or the job moving on), and its copy becomes the baseline only after that write. When the write
+   * fails, `revert` undoes the outcome in memory and the error retries the firing: the attempt is dropped and the
+   * check runs again on the baseline it started from, so a change is reported again rather than lost.
+   */
+  private commitWatchCheck(check: LocalWatchCheck, revert?: () => void) {
+    check.committed = true
     try {
-      const checkpoint: WatchCheckpoint = { v: 1, jobId: active.id, key: occurrence.key, existed, content }
-      writePrivateFileSync(this.watchCheckpointPath(active.id), JSON.stringify(checkpoint))
+      this.persistState()
     } catch (error) {
-      console.warn('[local-scheduler] could not keep a copy of a watch baseline', active.id, error)
+      check.committed = undefined
+      revert?.()
+      throw error
+    }
+  }
+
+  /**
+   * Settles the job's check attempt: a committed one's copy becomes the watch's baseline, any other is dropped.
+   * The attempt is cleared from the job only after that, so a copy that couldn't be put in place is tried again
+   * before the next check (this throws, and the check doesn't run).
+   */
+  private settleWatchCheck(job: LocalCronJobRecord) {
+    const check = job.watchCheck
+    if (!check) return
+    if (
+      check.committed &&
+      this.state.cronJobs.includes(job) &&
+      payloadScriptPath(job.payload) === check.scriptPath
+    ) {
+      this.promoteWatchCheck(job.id, check)
+    }
+    job.watchCheck = undefined
+    this.persistState()
+    this.removeDirQuietly(this.watchCheckDir(job.id, check))
+  }
+
+  private settleWatchCheckQuietly(job: LocalCronJobRecord): boolean {
+    try {
+      this.settleWatchCheck(job)
+      return true
+    } catch (error) {
+      console.warn('[local-scheduler] could not settle a watch check', job.id, error)
       return false
     }
-    occurrence.checkingSinceMs = Date.now()
-    this.persistState()
-    return true
   }
 
-  /** Puts back the baseline a watch had before a check whose finding was never recorded. */
-  private restoreWatchBaseline(job: LocalCronJobRecord, occurrence: LocalCronOccurrence) {
-    const scriptPath = payloadScriptPath(job.payload)
-    const file = this.watchCheckpointPath(job.id)
+  /** Puts a committed attempt's copy in place as the watch's baseline. Doing it again gives the same baseline. */
+  private promoteWatchCheck(jobId: string, check: LocalWatchCheck) {
+    if (!fs.existsSync(this.watchCheckDir(jobId, check))) {
+      // Its folder goes only after the attempt is cleared, so it was put in place already.
+      console.warn('[local-scheduler] a committed watch check has no folder left', jobId)
+      return
+    }
+    let copy: Buffer | null = null
     try {
-      if (!scriptPath) return
-      const saved = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<WatchCheckpoint>
-      if (saved.v !== 1 || saved.jobId !== job.id || saved.key !== occurrence.key) {
-        console.warn('[local-scheduler] a watch baseline copy did not match its check', job.id)
-        return
-      }
-      const baseline = watchBaselinePath(scriptPath)
-      if (!saved.existed) {
-        fs.rmSync(baseline, { force: true })
-        return
-      }
-      const temp = `${baseline}.${process.pid}.restore.tmp`
-      const fd = fs.openSync(temp, 'w', 0o600)
-      try {
-        fs.writeFileSync(fd, Buffer.from(String(saved.content ?? ''), 'base64'))
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-      fs.renameSync(temp, baseline)
+      copy = fs.readFileSync(watchBaselinePath(this.watchCheckScriptPath(jobId, check)))
     } catch (error) {
-      console.warn('[local-scheduler] could not put a watch baseline back', job.id, error)
-    } finally {
-      this.dropWatchCheckpoint(job.id)
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
     }
-  }
-
-  private rollBackUnrecordedCheck(job: LocalCronJobRecord): boolean {
-    const occurrence = job.occurrence
-    if (occurrence?.checkingSinceMs === undefined) return false
-    occurrence.checkingSinceMs = undefined
-    if (job.pendingEscalation) {
-      this.dropWatchCheckpoint(job.id)
+    const baseline = watchBaselinePath(check.scriptPath)
+    if (copy) {
+      writePrivateFileSync(baseline, copy)
     } else {
-      this.restoreWatchBaseline(job, occurrence)
+      // The script removed its baseline.
+      fs.rmSync(baseline, { force: true })
     }
-    return true
   }
 
   /**
-   * A check the host stopped in the middle of is undone just before it runs again, not at once: its script may
-   * outlive the host and still write its baseline, so the rerun waits until the script's time is up.
+   * Settles the check attempts a stopped host left behind (a committed one is put in place, any other dropped)
+   * and removes every attempt folder no job refers to. A script such an attempt started may still be running:
+   * it can only ever write its own attempt's folder, which nothing keeps, so there is nothing to wait for.
    */
-  private deferInterruptedChecks(): boolean {
-    let changed = false
-    const now = Date.now()
+  private recoverWatchChecks() {
     for (const job of this.state.cronJobs) {
-      const occurrence = job.occurrence
-      if (occurrence?.checkingSinceMs === undefined) continue
-      const settledAt = Math.min(occurrence.checkingSinceMs, now) + SCRIPT_RUN_TIMEOUT_MS + 5_000
-      if (settledAt > now) {
-        occurrence.retryAtMs = Math.max(occurrence.retryAtMs ?? 0, settledAt)
-        changed = true
+      if (job.watchCheck) this.settleWatchCheckQuietly(job)
+    }
+    const kept = new Map<string, string>()
+    for (const job of this.state.cronJobs) {
+      if (job.watchCheck) kept.set(path.basename(this.watchChecksDir(job.id)), job.watchCheck.id)
+    }
+    const root = this.watchChecksDir()
+    let jobDirs: string[] = []
+    try {
+      jobDirs = fs.readdirSync(root)
+    } catch {
+    }
+    for (const name of jobDirs) {
+      const jobDir = path.join(root, name)
+      const keep = kept.get(name)
+      if (keep === undefined) {
+        this.removeDirQuietly(jobDir)
+        continue
+      }
+      try {
+        for (const attempt of fs.readdirSync(jobDir)) {
+          if (attempt !== keep) this.removeDirQuietly(path.join(jobDir, attempt))
+        }
+      } catch {
       }
     }
-    return changed
+    this.removeDirQuietly(path.join(this.options.stellaDataDir, LEGACY_WATCH_CHECKPOINTS_DIRNAME))
   }
 
   private persistState() {
@@ -1729,6 +1797,8 @@ export class LocalSchedulerService {
     error: unknown,
   ): 'done' {
     console.warn('[local-scheduler] a scheduled run got no answer', active.id, error)
+    // A check attempt this run left is settled: committed, it is put in place; otherwise it is dropped.
+    this.settleWatchCheckQuietly(active)
     if (!this.state.cronJobs.includes(active)) return 'done'
     const now = Date.now()
     if (active.runningAtMs === claimedAt) active.runningAtMs = undefined
@@ -1739,7 +1809,6 @@ export class LocalSchedulerService {
       this.emitChange()
       return 'done'
     }
-    this.rollBackUnrecordedCheck(active)
     occurrence.attempts += 1
     const reason = errorText(error).trim() || 'The worker did not answer.'
     active.updatedAt = now
@@ -2124,21 +2193,27 @@ export class LocalSchedulerService {
       return 'done'
     }
 
-    // A check that was cut off before its finding was recorded is undone, so this one sees the change again.
-    if (this.rollBackUnrecordedCheck(active)) this.persistState()
     let escalation = active.pendingEscalation
       ? { ...active.pendingEscalation }
       : null
 
-    if (!escalation) {
-      const checkpointed = this.checkpointWatchBaseline(active, scriptPath, occurrence)
+    if (escalation) {
+      // Its check already ended with this finding. A copy it committed that couldn't be put in place yet is tried
+      // again; delivering the finding doesn't wait on it.
+      this.settleWatchCheckQuietly(active)
+    } else {
+      // An attempt left from before (the host stopped, a call failed) is settled first. When that can't be done,
+      // or this check's copy can't be made, this throws and the firing is tried again later: a check never runs
+      // on a baseline that isn't settled, and never without its own copy.
+      this.settleWatchCheck(active)
+      const check = this.stageWatchCheck(active, scriptPath)
       const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
       let runResult
       try {
-        runResult = await runScheduleScript(
-          scriptPath,
-          authEnv ? { env: authEnv } : undefined,
-        )
+        runResult = await runScheduleScript(scriptPath, {
+          ...(authEnv ? { env: authEnv } : {}),
+          statePathBase: this.watchCheckScriptPath(active.id, check),
+        })
       } catch (error) {
         runResult = {
           exitCode: -1,
@@ -2161,16 +2236,16 @@ export class LocalSchedulerService {
           active.lastError = undefined
           active.lastOutputPreview = undefined
           this.advanceCronAfterRun(active, checkedAt, false)
-          this.persistState()
-          if (checkpointed) this.dropWatchCheckpoint(active.id)
+          // The commit: the job moves on in the same write that keeps this check's baseline.
+          this.commitWatchCheck(check)
+          this.settleWatchCheckQuietly(active)
           this.emitChange()
           return 'done'
         }
         escalation = { reason: 'change', summary: text, atMs: checkedAt }
       } else {
-        // The check didn't finish, so whatever it changed in its baseline is undone and the next check starts
-        // from what it last finished with.
-        if (checkpointed) this.restoreWatchBaseline(active, occurrence)
+        // The check didn't finish, so its copy is dropped and the next check starts from the baseline the last
+        // finished one left.
         const errParts = [
           runResult.timedOut
             ? `script timed out after ${runResult.durationMs}ms`
@@ -2184,13 +2259,20 @@ export class LocalSchedulerService {
           atMs: checkedAt,
         }
       }
-      // The commit: the finding is saved with its occurrence in the same write that ends the check, so from
-      // here the new baseline and the finding stand or fall together, and delivery is retried from this record.
       active.pendingEscalation = escalation
-      occurrence.checkingSinceMs = undefined
       active.updatedAt = Date.now()
-      this.persistState()
-      if (checkpointed) this.dropWatchCheckpoint(active.id)
+      if (escalation.reason === 'change') {
+        // The commit: the finding is saved with its occurrence in the same write that keeps the check's new
+        // baseline, so the two stand or fall together; delivery is retried from this record.
+        this.commitWatchCheck(check, () => {
+          active.pendingEscalation = undefined
+        })
+      } else {
+        active.watchCheck = undefined
+        this.persistState()
+      }
+      this.settleWatchCheckQuietly(active)
+      if (!active.watchCheck) this.removeDirQuietly(this.watchCheckDir(active.id, check))
       this.emitChange()
     }
 

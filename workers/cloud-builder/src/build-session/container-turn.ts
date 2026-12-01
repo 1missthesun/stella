@@ -91,6 +91,7 @@ import {
 import {
   AGENT_CONTAINER_SIZE_KEY,
   AGENT_RECOVERY_PENDING_KEY,
+  AGENT_STALLED_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
   agentLivenessWindowMs,
@@ -1155,6 +1156,21 @@ const failAgentTurn = async (
     return;
   }
   if (await host.ctx.storage.get<boolean>("terminal")) return;
+  if (
+    (await host.ctx.storage.get<string>(AGENT_STALLED_KEY)) ===
+      agentRecoveryIdentity(turn) &&
+    (await host.ownsExactTurn(turn))
+  ) {
+    log("error", "agent_turn_stalled_before_executor", {
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      message,
+    });
+    await host.mutateExactTurn(turn, async (txn) => {
+      await txn.setAlarm(Date.now() + 1_000);
+    });
+    return;
+  }
   try {
     await host.terminateCurrentAgentSession(turn);
   } catch (releaseError) {

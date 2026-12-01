@@ -12,6 +12,31 @@ import {
 } from "@stella/node-shared/memory/memory-layout.js";
 
 const MAX_WALK_ENTRIES = 5_000;
+const ROOT_MARKER = ".stella-sync-root";
+
+/**
+ * Which memories/ folder a scan saw: the folder's own file identity plus a random generation
+ * kept inside it, so a folder that was moved, replaced or recreated is never mistaken for the
+ * one the sync base describes.
+ */
+export type MemoriesRoot = { dev: string; ino: string; generation: string | null };
+
+export const sameMemoriesRoot = (
+  a: MemoriesRoot | null,
+  b: MemoriesRoot | null,
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.generation === b.generation);
+
+export class MemoriesRootChanged extends Error {
+  constructor() {
+    super("memories/ was moved or replaced while it was being read.");
+  }
+}
 
 export const sha256Hex = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
@@ -33,10 +58,10 @@ export type PreserveDisplaced = (
   bytes: Uint8Array,
 ) => Promise<void>;
 
+export type LocalScan = { files: Map<string, string>; root: MemoriesRoot | null };
+
 export class LocalMemoryFiles {
   private readonly hashes = new Map<string, CachedHash>();
-  /** Whether the last scan found a memories/ folder at all. */
-  memoriesDirFound = true;
 
   constructor(
     private readonly stellaDataDir: string,
@@ -47,10 +72,62 @@ export class LocalMemoryFiles {
     return path.join(this.stellaDataDir, ...relative.split("/"));
   }
 
-  async scan(): Promise<Map<string, string>> {
+  async root(): Promise<MemoriesRoot | null> {
+    const dir = this.absolute(MEMORIES_DIR);
+    let stat;
+    try {
+      stat = await fs.stat(dir, { bigint: true });
+    } catch (error) {
+      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
+      throw error;
+    }
+    if (!stat.isDirectory()) return null;
+    let generation: string | null = null;
+    try {
+      const raw = (await fs.readFile(path.join(dir, ROOT_MARKER), "utf8")).trim();
+      generation = /^[0-9a-f-]{36}$/.test(raw) ? raw : null;
+    } catch (error) {
+      const code = errorCode(error);
+      if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EISDIR") throw error;
+    }
+    return { dev: stat.dev.toString(), ino: stat.ino.toString(), generation };
+  }
+
+  /** Gives an existing memories/ folder a generation, keeping the one it already has. */
+  async ensureGeneration(seen: MemoriesRoot): Promise<MemoriesRoot> {
+    if (seen.generation !== null) return seen;
+    const marker = path.join(this.absolute(MEMORIES_DIR), ROOT_MARKER);
+    const temporary = path.join(
+      this.absolute(MEMORIES_DIR),
+      `${ROOT_MARKER}.${randomUUID()}.tmp`,
+    );
+    try {
+      const handle = await fs.open(temporary, "wx", 0o644);
+      try {
+        await handle.writeFile(`${randomUUID()}\n`);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await fs.rename(temporary, marker);
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+    }
+    const now = await this.root();
+    if (!now || now.dev !== seen.dev || now.ino !== seen.ino || now.generation === null) {
+      throw new MemoriesRootChanged();
+    }
+    return now;
+  }
+
+  /**
+   * Reads every synced file, and the identity of the memories/ folder they came from. A folder
+   * that moves or is replaced during the read throws instead of reporting its files as gone.
+   */
+  async scan(): Promise<LocalScan> {
+    const before = await this.root();
     const relatives = [PERSONALITY_FILE];
     let visited = 0;
-    let memoriesDirFound = true;
     const walk = async (relativeDir: string): Promise<void> => {
       let entries;
       try {
@@ -59,7 +136,6 @@ export class LocalMemoryFiles {
         });
       } catch (error) {
         if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") {
-          if (relativeDir === MEMORIES_DIR) memoriesDirFound = false;
           return;
         }
         throw error;
@@ -77,7 +153,7 @@ export class LocalMemoryFiles {
         }
       }
     };
-    await walk(MEMORIES_DIR);
+    if (before) await walk(MEMORIES_DIR);
     if (relatives.length > MEMORY_LIST_MAX_FILES + 1) {
       throw new Error("memories/ holds more files than sync handles.");
     }
@@ -86,11 +162,25 @@ export class LocalMemoryFiles {
       const sha = await this.sha(relative);
       if (sha !== null) files.set(relative, sha);
     }
+    if (!sameMemoriesRoot(before, await this.root())) throw new MemoriesRootChanged();
     for (const relative of this.hashes.keys()) {
       if (!files.has(relative)) this.hashes.delete(relative);
     }
-    this.memoriesDirFound = memoriesDirFound;
-    return files;
+    return { files, root: before };
+  }
+
+  /**
+   * Whether a file the scan found missing is still missing from the same folder, the condition
+   * for deleting its account copy.
+   */
+  async stillAbsent(relative: string, scanned: MemoriesRoot | null): Promise<boolean> {
+    if (relative.startsWith(`${MEMORIES_DIR}/`)) {
+      if (scanned === null || !sameMemoriesRoot(scanned, await this.root())) return false;
+    }
+    if ((await this.read(relative)) !== null) return false;
+    return relative.startsWith(`${MEMORIES_DIR}/`)
+      ? sameMemoriesRoot(scanned, await this.root())
+      : true;
   }
 
   private async sha(relative: string): Promise<string | null> {

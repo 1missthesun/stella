@@ -38,7 +38,29 @@ const __sv_main = (() => {
     return { $$v: 1, type, props: all, key };
   }
 
+  /**
+   * `h` for the view's own JSX (`__h`): Sucrase hands every element a props object literal of its own, so an
+   * element without a key takes it as its props rather than a copy. `createElement` (`h`) still copies what it's given.
+   */
+  function jsx(type, props) {
+    if (props && "key" in props) return h.apply(null, arguments);
+    const count = arguments.length - 2;
+    const all = props || {};
+    if (count === 1) all.children = arguments[2];
+    else if (count > 1) {
+      const children = new Array(count);
+      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
+      all.children = children;
+    }
+    return { $$v: 1, type, props: all, key: null };
+  }
+
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
+  /** Whether an array holds an element (`some(isElement)` without a callback per value). */
+  const hasElement = (values) => {
+    for (let i = 0; i < values.length; i++) if (isElement(values[i])) return true;
+    return false;
+  };
 
   let nextContextId = 1;
   function createContext(defaultValue) {
@@ -386,9 +408,10 @@ const __sv_main = (() => {
       activeCollector = savedCollector;
       // Release wire refs for any host-cache entries of this component that were not reused.
       if (activeHostPrev) {
-        for (const [k, oldEntry] of activeHostPrev) {
-          if (!activeHostNext || activeHostNext.get(k) !== oldEntry) releaseRefs(oldEntry);
-        }
+        const kept = activeHostNext;
+        activeHostPrev.forEach((oldEntry, k) => {
+          if (!kept || kept.get(k) !== oldEntry) releaseRefs(oldEntry);
+        });
       }
       inst.hosts = activeHostNext;
       activeHostPrev = savedHostPrev;
@@ -490,7 +513,7 @@ const __sv_main = (() => {
           (hs || (hs = {}))[name] = handlerFor(path, name, wrapHandler(type, name, value, props));
           continue;
         }
-        if (isElement(value) || (Array.isArray(value) && value.some(isElement))) {
+        if (typeof value === "object" && value !== null && (value.$$v === 1 || (Array.isArray(value) && hasElement(value)))) {
           const slot = [];
           renderInto(value, path + "@" + name, slot);
           (p || (p = {}))[name] = { $slot: slot };
@@ -1798,7 +1821,7 @@ const __sv_main = (() => {
     lucideNames = meta && meta.lucide && typeof meta.lucide === "object" ? meta.lucide : {};
     const module = { exports: {} };
     try {
-      factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, h, FRAGMENT, hookKey);
+      factory(requireModule, module.exports, module, consoleShim, stella, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, jsx, FRAGMENT, hookKey);
       const exported = module.exports;
       root = rootOf(exported);
       if (typeof root !== "function") throw new Error("A view must `export default` its root component.");

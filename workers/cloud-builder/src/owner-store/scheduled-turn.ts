@@ -12,19 +12,33 @@ import { HEADER_TURN_AUTH_KIND } from "../turn-start-request.js";
 import type { GateHostDependencies } from "./gate-host.js";
 import type { ScheduledTurnStart, ScheduledTurnStarted } from "./registry.js";
 
+/**
+ * What a failed start proves about its idempotency key: `never` — that key's run was not placed and never will be;
+ * `ended` — that key's run is over (it may have run first); `refused` — this request was answered with a refusal, which
+ * says nothing about an earlier try under the same key; `unknown` — no authoritative answer (5xx, lost response).
+ */
+export type ScheduledTurnAdmission = "never" | "ended" | "refused" | "unknown";
+
 export class ScheduledTurnError extends Error {
   readonly retryable: boolean;
   readonly conversationGone: boolean;
   readonly computerAway: boolean;
+  readonly admission: ScheduledTurnAdmission;
   constructor(
     message: string,
-    options: { retryable: boolean; conversationGone?: boolean; computerAway?: boolean },
+    options: {
+      retryable: boolean;
+      conversationGone?: boolean;
+      computerAway?: boolean;
+      admission?: ScheduledTurnAdmission;
+    },
   ) {
     super(message);
     this.name = "ScheduledTurnError";
     this.retryable = options.retryable;
     this.conversationGone = options.conversationGone ?? false;
     this.computerAway = options.computerAway ?? false;
+    this.admission = options.admission ?? "refused";
   }
 }
 
@@ -62,13 +76,15 @@ const startOnDesktop = async (
     expectedGeneration: input.ownerGeneration,
   });
   if (!result.ok) {
-    throw new ScheduledTurnError(result.error.message, { retryable: result.error.retryable });
+    throw new ScheduledTurnError(result.error.message, { retryable: result.error.retryable, admission: "refused" });
   }
   const dispatch = result.response.dispatch;
   if (dispatch.state === "blocked" || dispatch.state === "failed") {
     throw new ScheduledTurnError(dispatch.errorMessage ?? "The scheduled run could not be placed.", {
       retryable: true,
       computerAway: Boolean(input.computerOnly) && dispatch.state === "blocked",
+      // A blocked dispatch was never placed; a failed one is terminal but may have run first.
+      admission: dispatch.state === "blocked" ? "never" : "ended",
     });
   }
   return { dispatchId: dispatch.dispatchId };
@@ -129,6 +145,8 @@ const startInCloud = async (
       : `The scheduled run was refused (${response.status}).`,
     {
       retryable: body?.error?.retryable === true || response.status >= 500,
+      // A 5xx is not an answer: the admission receipt for this clientMsgId may exist, so only a replay can tell.
+      admission: response.status >= 500 ? "unknown" : "refused",
       conversationGone:
         code === "owner_mismatch" ||
         code === "forbidden" ||
@@ -148,7 +166,11 @@ export const startScheduledTurn = async (
   const targetDeviceId = input.targetDeviceId?.trim();
   if (targetDeviceId) return await startOnDesktop(deps, { ...input, targetDeviceId });
   if (input.computerOnly) {
-    throw new ScheduledTurnError("There is no computer to run this on.", { retryable: false, computerAway: true });
+    throw new ScheduledTurnError("There is no computer to run this on.", {
+      retryable: false,
+      computerAway: true,
+      admission: "never",
+    });
   }
   return await startInCloud(deps, input);
 };

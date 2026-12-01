@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The PsychoScript VM Stella Views run on (anomalyco/psychoscript, crate psychoscript-mobile, pinned to
+# The PsychoScript VM Stella Views run on (PsychoScript, crate psychoscript-mobile, pinned to
 # the rev the Rune desktop engine uses), built for this module into ios/vendor/ and android/vendor/ (gitignored):
 #
 #   scripts/psychoscript.sh ios        ios/vendor/PsychoScriptFFI.xcframework + ios/vendor/PsychoScript.swift
@@ -11,7 +11,10 @@
 # Views need neither the widget encoder nor GPU canvases: built with --no-default-features.
 set -euo pipefail
 
-REV=9952eede6a9b199629099d064aed600dc7123ad8
+# 1missthesun/psychoscript stella-views-perf: anomalyco's 9952eede plus six perf commits from upstream's
+# opencode-carrier branch (the rev desktop-rune/engine/Cargo.toml pins).
+REPO=https://github.com/1missthesun/psychoscript
+REV=69e40da9f68bc412ceceb6349bd1c786dc967312
 platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -27,8 +30,9 @@ if [ -f "$vendor/REVISION" ] && [ "$(cat "$vendor/REVISION")" = "$KEY" ]; then e
 
 checkout() {
   if [ ! -d "$src/.git" ]; then
-    git clone --filter=blob:none -q https://github.com/anomalyco/psychoscript "$src"
+    git clone --filter=blob:none -q "$REPO" "$src"
   fi
+  git -C "$src" remote set-url origin "$REPO"
   if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$REV" ]; then
     git -C "$src" fetch -q origin "$REV" 2>/dev/null || git -C "$src" fetch -q origin
     git -C "$src" checkout -q --detach "$REV"

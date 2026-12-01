@@ -16,12 +16,14 @@ platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
 cache_root="${STELLA_PSYCHOSCRIPT_CACHE:-$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "${XDG_CACHE_HOME:-$HOME/.cache}")/stella-psychoscript}"
-cache="$cache_root/$REV"
+# A build is the pinned rev plus this script: a change to how it's built is a new build too.
+KEY="$REV-$(shasum -a 256 < "$module/scripts/psychoscript.sh" | cut -c1-12)"
+cache="$cache_root/$KEY"
 src="$cache_root/src"
 out="$cache/$platform"
 vendor="$module/$platform/vendor"
 
-if [ -f "$vendor/REVISION" ] && [ "$(cat "$vendor/REVISION")" = "$REV" ]; then exit 0; fi
+if [ -f "$vendor/REVISION" ] && [ "$(cat "$vendor/REVISION")" = "$KEY" ]; then exit 0; fi
 
 checkout() {
   if [ ! -d "$src/.git" ]; then
@@ -34,11 +36,14 @@ checkout() {
 }
 
 build_ios() {
-  local root="$src/rust" targets=(aarch64-apple-ios aarch64-apple-ios-sim)
+  # A simulator on an Intel Mac runs x86_64, so the simulator slice there carries both
+  # architectures (one fat staticlib); Apple-silicon Macs build only the arm64 one.
+  local root="$src/rust" device=aarch64-apple-ios sims=(aarch64-apple-ios-sim)
+  [ "$(uname -m)" = x86_64 ] && sims+=(x86_64-apple-ios)
   cd "$root"
-  rustup target add "${targets[@]}" >/dev/null
+  rustup target add "$device" "${sims[@]}" >/dev/null
   export IPHONEOS_DEPLOYMENT_TARGET=15.1
-  for triple in "${targets[@]}"; do
+  for triple in "$device" "${sims[@]}"; do
     cargo rustc -q -p psychoscript-mobile --lib --release --target "$triple" --crate-type staticlib --no-default-features
   done
   local gen="$cache/ios-gen"
@@ -49,11 +54,18 @@ build_ios() {
   cargo run -q -p psychoscript-mobile --features cli --bin uniffi-bindgen-swift -- "$lib" "$gen/include" --headers --modulemap \
     --module-name PsychoScriptFFI --modulemap-filename module.modulemap
   cp "$gen"/*.swift "$out/PsychoScript.swift"
-  local args=()
-  for triple in "${targets[@]}"; do
-    args+=(-library "target/$triple/release/libpsychoscript_mobile.a" -headers "$gen/include")
-  done
-  xcodebuild -create-xcframework "${args[@]}" -output "$out/PsychoScriptFFI.xcframework" >/dev/null
+  local sim_lib="target/aarch64-apple-ios-sim/release/libpsychoscript_mobile.a"
+  if [ "${#sims[@]}" -gt 1 ]; then
+    sim_lib="$cache/ios-simulator/libpsychoscript_mobile.a"
+    mkdir -p "$(dirname "$sim_lib")"
+    local slices=()
+    for triple in "${sims[@]}"; do slices+=("target/$triple/release/libpsychoscript_mobile.a"); done
+    lipo -create "${slices[@]}" -output "$sim_lib"
+  fi
+  xcodebuild -create-xcframework \
+    -library "$lib" -headers "$gen/include" \
+    -library "$sim_lib" -headers "$gen/include" \
+    -output "$out/PsychoScriptFFI.xcframework" >/dev/null
 }
 
 build_android() {
@@ -96,7 +108,7 @@ if [ ! -f "$out/REVISION" ]; then
     android) build_android ;;
     *) echo "psychoscript.sh: unknown platform $platform" >&2; exit 1 ;;
   esac
-  echo "$REV" > "$out/REVISION"
+  echo "$KEY" > "$out/REVISION"
 fi
 rm -rf "$vendor"
 mkdir -p "$(dirname "$vendor")"

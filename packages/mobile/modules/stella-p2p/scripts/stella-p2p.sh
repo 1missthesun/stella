@@ -15,7 +15,8 @@ module="$(cd "$(dirname "$0")/.." && pwd)"
 crate="$(cd "$module/../../../desktop-rune/p2p" && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
 cache_root="${STELLA_P2P_CACHE:-$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "${XDG_CACHE_HOME:-$HOME/.cache}")/stella-p2p}"
-rev="$(cd "$crate" && find Cargo.toml Cargo.lock rust-toolchain.toml src include -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-16)"
+# The crate's sources and this script: a change to how it's built is a new build too.
+rev="$({ (cd "$crate" && find Cargo.toml Cargo.lock rust-toolchain.toml src include -type f | LC_ALL=C sort | xargs shasum -a 256); shasum -a 256 < "$module/scripts/stella-p2p.sh"; } | shasum -a 256 | cut -c1-16)"
 out="$cache_root/$rev/$platform"
 vendor="$module/$platform/vendor"
 export CARGO_TARGET_DIR="${STELLA_P2P_TARGET_DIR:-$cache_root/target}"
@@ -23,11 +24,14 @@ export CARGO_TARGET_DIR="${STELLA_P2P_TARGET_DIR:-$cache_root/target}"
 if [ -f "$vendor/REVISION" ] && [ "$(cat "$vendor/REVISION")" = "$rev" ]; then exit 0; fi
 
 build_ios() {
-  local targets=(aarch64-apple-ios aarch64-apple-ios-sim)
+  # A simulator on an Intel Mac runs x86_64, so the simulator slice there carries both
+  # architectures (one fat staticlib); Apple-silicon Macs build only the arm64 one.
+  local device=aarch64-apple-ios sims=(aarch64-apple-ios-sim)
+  [ "$(uname -m)" = x86_64 ] && sims+=(x86_64-apple-ios)
   cd "$crate"
-  rustup target add "${targets[@]}" >/dev/null
+  rustup target add "$device" "${sims[@]}" >/dev/null
   export IPHONEOS_DEPLOYMENT_TARGET=15.1
-  for triple in "${targets[@]}"; do
+  for triple in "$device" "${sims[@]}"; do
     cargo rustc -q --lib --release --features ffi --target "$triple" --crate-type staticlib
   done
   rm -rf "$out"
@@ -43,11 +47,18 @@ module StellaP2pFFI {
   export *
 }
 MAP
-  local args=()
-  for triple in "${targets[@]}"; do
-    args+=(-library "$CARGO_TARGET_DIR/$triple/release/libstella_p2p.a" -headers "$headers")
-  done
-  xcodebuild -create-xcframework "${args[@]}" -output "$out/StellaP2pFFI.xcframework" >/dev/null
+  local sim_lib="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libstella_p2p.a"
+  if [ "${#sims[@]}" -gt 1 ]; then
+    sim_lib="$cache_root/$rev/ios-simulator/libstella_p2p.a"
+    mkdir -p "$(dirname "$sim_lib")"
+    local slices=()
+    for triple in "${sims[@]}"; do slices+=("$CARGO_TARGET_DIR/$triple/release/libstella_p2p.a"); done
+    lipo -create "${slices[@]}" -output "$sim_lib"
+  fi
+  xcodebuild -create-xcframework \
+    -library "$CARGO_TARGET_DIR/$device/release/libstella_p2p.a" -headers "$headers" \
+    -library "$sim_lib" -headers "$headers" \
+    -output "$out/StellaP2pFFI.xcframework" >/dev/null
 }
 
 build_android() {

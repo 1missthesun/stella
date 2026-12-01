@@ -12,6 +12,7 @@ import type { JournalRecord } from "@stella/contracts/conversation-protocol";
 import type { CloudAttachment } from "./cloud-composer-store";
 import type { DesktopExecutionTarget } from "../execution-placement/execution-target-store";
 import {
+  stopPendingIn,
   transitionSend,
   type NotSentReason,
   type SendEvent,
@@ -19,6 +20,7 @@ import {
 } from "@stella/contracts/send-state";
 import { isWebShell } from "./cloud-composer-store";
 import { rememberSentMessageId } from "./sent-message-ids";
+import { pendingStops } from "./pending-stops";
 
 export type CloudConversationOutboxAuthority = {
   accountScope: string;
@@ -534,6 +536,8 @@ export const cloudConversationOutbox =
 const createPendingPrompts = (
   outbox: ReturnType<typeof createCloudConversationOutbox>,
   durableHere: () => boolean,
+  /** Called before a send with a Stop the server hasn't confirmed is retired, to keep that Stop. */
+  keepUnconfirmedStop?: (entry: PendingPrompt) => void,
 ) => {
   const pendingListeners = new Set<() => void>();
   let pending: readonly PendingPrompt[] = [];
@@ -672,6 +676,7 @@ const createPendingPrompts = (
       if (!send) return null;
       const settled = send.kind === "settled";
       let next: PendingPrompt = { ...found, ...bindings, send };
+      if (settled && stopPendingIn(found.send)) keepUnconfirmedStop?.(next);
       if (found.durable) {
         try {
           if (settled) {
@@ -778,6 +783,7 @@ const createPendingPrompts = (
       if (!acknowledged.length) return;
       const removed = new Set<string>();
       for (const entry of acknowledged) {
+        if (stopPendingIn(entry.send)) keepUnconfirmedStop?.(entry);
         if (record.kind === "message" && record.role === "user") {
           rememberSentMessageId(record, entry.clientMsgId);
         }
@@ -937,7 +943,15 @@ const createPendingPrompts = (
 
 export type PendingPrompts = ReturnType<typeof createPendingPrompts>;
 
-export const pendingPrompts = createPendingPrompts(cloudConversationOutbox, isWebShell);
+export const pendingPrompts = createPendingPrompts(cloudConversationOutbox, isWebShell, (entry) =>
+  pendingStops.add({
+    accountScope: entry.accountScope,
+    ownerGeneration: entry.ownerGeneration,
+    clientMsgId: entry.clientMsgId,
+    conversationId: entry.conversationId ?? entry.submission.requestedConversationId,
+    dispatchId: entry.dispatchId,
+  }),
+);
 
 const REMOTE_STORAGE_PREFIX = "stella:p2p:";
 

@@ -78,6 +78,7 @@ import {
   untilOnline,
   waitForAttachmentUploads,
 } from "./browser-chat-attachments";
+import { pendingStops } from "./pending-stops";
 
 export type CloudRealtimeConfig = {
   socketBaseUrl: string | null;
@@ -325,6 +326,57 @@ const admissionOrder = (authorityKey: string) => {
 
 const WITHDRAW_RETRY_MS = 5_000;
 
+const stopsUnderWay = new Set<string>();
+
+/**
+ * Carries out each Stop the server hasn't confirmed for this account, until the server reports its
+ * dispatch canceled or ended; a failed attempt is tried again after a pause by the same loop.
+ */
+const settlePendingStops = (
+  authority: CloudConversationOutboxAuthority,
+  httpOrigin: string,
+  isCurrent: () => boolean,
+): void => {
+  const getToken = (options?: { forceRefresh?: boolean }) => getAuthToken(options ?? {});
+  for (const stop of pendingStops.list(authority)) {
+    const key = `${stop.accountScope}\u0000${stop.ownerGeneration}\u0000${stop.clientMsgId}`;
+    if (stopsUnderWay.has(key)) continue;
+    stopsUnderWay.add(key);
+    void (async () => {
+      let dispatchId = stop.dispatchId;
+      try {
+        while (isCurrent()) {
+          try {
+            if (!dispatchId) {
+              const withdrawn = await withdrawDispatchKey({
+                httpOrigin,
+                idempotencyKey: stop.clientMsgId,
+                conversationId: stop.conversationId!,
+                getToken,
+              });
+              if (TERMINAL_DISPATCH_STATES.includes(withdrawn.state)) break;
+              dispatchId = withdrawn.dispatchId;
+            } else {
+              const status = await getDispatchStatus({ httpOrigin, dispatchId, getToken });
+              if (!status || TERMINAL_DISPATCH_STATES.includes(status.state)) break;
+            }
+            const canceled = await cancelDispatch({
+              httpOrigin,
+              getToken,
+              ...browserExecutionCancelArgs(dispatchId),
+            });
+            if (TERMINAL_DISPATCH_STATES.includes(canceled.state)) break;
+          } catch {}
+          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+        }
+        if (isCurrent()) pendingStops.remove(authority, stop.clientMsgId);
+      } finally {
+        stopsUnderWay.delete(key);
+      }
+    })();
+  }
+};
+
 export const useConversation = (
   conversationId: string | null,
   decoratePrompt: (
@@ -517,18 +569,13 @@ export const useConversation = (
         if (stopping) {
           // Its submit may have reached Stella before the page lost the answer: settle that send there instead of
           // forgetting the stop, and keep the stop until Stella answers.
-          try {
-            result = await withdrawDispatchKey({
-              httpOrigin: placementOrigin,
-              idempotencyKey: clientMsgId,
-              conversationId: requestedConversationId,
-              getToken: (options) => getAuthToken(options ?? {}),
-            });
-          } catch {
-            turnOrder.release();
-            await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
-            return;
-          }
+          // A failure goes through the catch below, which puts it back to withdrawing after a pause.
+          result = await withdrawDispatchKey({
+            httpOrigin: placementOrigin,
+            idempotencyKey: clientMsgId,
+            conversationId: requestedConversationId,
+            getToken: (options) => getAuthToken(options ?? {}),
+          });
           if (!isCurrentAuthority()) return;
           if (TERMINAL_DISPATCH_STATES.includes(result.state)) {
             pendingPrompts.drop(sendAuthority, clientMsgId);
@@ -700,6 +747,16 @@ export const useConversation = (
     },
     [config.httpOrigin, decoratePrompt, onSent],
   );
+
+  useEffect(() => {
+    const httpOrigin = config.httpOrigin;
+    if (remote || !authority || !httpOrigin) return;
+    const authorityKey = `${authority.accountScope}\u0000${authority.ownerGeneration}`;
+    const run = () =>
+      settlePendingStops(authority, httpOrigin, () => activeAuthorityKeyRef.current === authorityKey);
+    run();
+    return pendingStops.subscribe(run);
+  }, [authority, config.httpOrigin, remote]);
 
   useEffect(() => {
     if (paused) return;

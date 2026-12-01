@@ -125,11 +125,15 @@ export const LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION = {
  * keeps the column as it was) drops the receipt, by trigger, so no later finalize can take bytes
  * it didn't install as its own. Receipts written before this one can't be told apart from such
  * stale ones and go too: a late retry of one of those uploads is asked to upload again.
+ *
+ * Uploads also record whether they create (`create_only`), as the account's Drive does: one asked
+ * to at prepare, or prepared while its path was empty, keeps a file that appeared there since.
  */
 export const LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION = {
   id: "localDrive.4-receipt-blob",
   statements: [
     "ALTER TABLE local_drive_files ADD COLUMN upload_blob TEXT",
+    "ALTER TABLE local_drive_uploads ADD COLUMN create_only INTEGER NOT NULL DEFAULT 0",
     "UPDATE local_drive_files SET upload_id = NULL WHERE upload_id IS NOT NULL",
     `CREATE TRIGGER local_drive_files_receipt_insert AFTER INSERT ON local_drive_files
      WHEN NEW.upload_id IS NOT NULL AND NEW.upload_blob IS NOT NEW.blob
@@ -157,7 +161,14 @@ type FileRow = {
   updated_at: number;
 };
 
-type UploadRow = { upload_id: string; path: string; content_type: string; claimed_bytes: number; expires_at: number };
+type UploadRow = {
+  upload_id: string;
+  path: string;
+  content_type: string;
+  claimed_bytes: number;
+  expires_at: number;
+  create_only: number;
+};
 
 const invalid = (message: string) => new RpcError("BAD_REQUEST", message);
 
@@ -282,6 +293,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         sizeBytes: number({ min: 0 }),
         contentType: optional(string({ max: 1_000 })),
         sendWithoutSavingIfFull: optional(boolean()),
+        ifAbsent: optional(boolean()),
       }),
       handler: (ctx, args) => {
         enforceOwnerRateLimit(ctx.db, ctx.now, "drive.upload", { count: 120, windowMs: 60_000 }, "Too many drive uploads. Wait a moment and try again.");
@@ -292,13 +304,15 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
         const contentType = normalizeContentType(args.contentType);
         const uploadId = crypto.randomUUID();
         const expiresAt = ctx.now + UPLOAD_TTL_MS;
+        const createOnly = args.ifAbsent === true || !ctx.db.one("SELECT 1 AS found FROM local_drive_files WHERE path = ?", path);
         ctx.db.run(
-          "INSERT INTO local_drive_uploads (upload_id, path, content_type, claimed_bytes, expires_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO local_drive_uploads (upload_id, path, content_type, claimed_bytes, expires_at, create_only) VALUES (?, ?, ?, ?, ?, ?)",
           uploadId,
           path,
           contentType,
           sizeBytes,
           expiresAt,
+          createOnly ? 1 : 0,
         );
         return { path, uploadId, uploadUrl: blobs.uploadUrl(uploadId, expiresAt), contentType };
       },
@@ -335,7 +349,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
               throw new RpcError("NOT_FOUND", "That upload is no longer pending. Start the upload again.", { reason: "upload_not_found" });
             }
             if (pending.path !== path) throw invalid("Upload id does not belong to that drive path.");
-            if (args.ifAbsent && installed) {
+            if ((args.ifAbsent || pending.create_only === 1) && installed) {
               ctx.db.run("DELETE FROM local_drive_uploads WHERE upload_id = ?", pending.upload_id);
               return { kind: "kept", record: { ...recordOf(installed), keptExisting: true }, uploadId: pending.upload_id };
             }

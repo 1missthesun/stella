@@ -69,7 +69,7 @@ export const createScriptDraftTool = (
       code: {
         type: "string",
         description:
-          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, reading that env var on every run (never hard-code the path or derive it from the script's own location): each check runs on its own copy there, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. 30 s per run.",
+          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. 30 s per run.",
       },
     },
     required: ["code"],

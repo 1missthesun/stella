@@ -74,11 +74,52 @@ const retryDelayMs = (attempts: number) =>
 // calls, the chat's submissions, a host-started agent, a note to Stella) recognises the retry.
 const occurrenceRequestId = (jobId: string, key: number) => `schedule:${jobId}:${key}`
 
-// Each check of a watch runs on its own copy of the watch's baseline, in a folder of its own under here.
-const WATCH_CHECKS_DIRNAME = 'local-scheduler-checks'
-// Where an earlier version kept a copy of a baseline before each check.
-const LEGACY_WATCH_CHECKPOINTS_DIRNAME = 'local-scheduler-checkpoints'
+// Each check of a watch runs from a folder of its own, `<script's folder>/.watch-checks/<job>/<attempt>/`: a copy
+// of the script and of its baseline, with the other files beside the script linked in. Being under the script's
+// folder, the copy resolves packages (node_modules, package.json, tsconfig) through the same folders.
+const WATCH_CHECKS_DIRNAME = '.watch-checks'
+// Where earlier versions kept baseline copies, in the data folder.
+const LEGACY_WATCH_CHECK_DIRNAMES = ['local-scheduler-checks', 'local-scheduler-checkpoints']
 const WATCH_CHECK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SHA256_PATTERN = /^[0-9a-f]{64}$/
+
+const sha256 = (body: Buffer) => crypto.createHash('sha256').update(body).digest('hex')
+
+const readFileIfPresent = (filePath: string): Buffer | null => {
+  try {
+    return fs.readFileSync(filePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * Links the other files beside a script into its attempt's folder (best effort: a symlink, else a hard link), so
+ * the copy finds what the original would by a path relative to itself: a module it imports, a file it reads.
+ */
+const linkScriptNeighbours = (scriptPath: string, attemptDir: string) => {
+  const own = path.basename(scriptPath)
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(path.dirname(scriptPath), { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name === own || entry.name === `${own}.state.json`) continue
+    const target = path.join(path.dirname(scriptPath), entry.name)
+    const link = path.join(attemptDir, entry.name)
+    try {
+      fs.symlinkSync(target, link, 'file')
+    } catch {
+      try {
+        fs.linkSync(target, link)
+      } catch {
+      }
+    }
+  }
+}
 
 const watchBaselinePath = (scriptPath: string) => `${scriptPath}.state.json`
 
@@ -208,18 +249,21 @@ const normalizeWatchCheck = (job: LocalCronJobRecord): LocalCronJobRecord => {
   if (!raw || typeof raw !== 'object') return job
   const scriptPath = payloadScriptPath(job.payload)
   const startedAtMs = finiteNumber(raw.startedAtMs)
+  const baseline = raw.baseline
   if (
     job.payload.kind === 'watch' &&
     typeof raw.id === 'string' &&
     WATCH_CHECK_ID_PATTERN.test(raw.id) &&
     scriptPath &&
     raw.scriptPath === scriptPath &&
-    startedAtMs !== undefined
+    startedAtMs !== undefined &&
+    (baseline === null || (typeof baseline === 'string' && SHA256_PATTERN.test(baseline)))
   ) {
     job.watchCheck = {
       id: raw.id,
       scriptPath,
       startedAtMs,
+      baseline,
       ...(raw.committed === true ? { committed: true } : {}),
     }
   }
@@ -953,9 +997,9 @@ export class LocalSchedulerService {
     }
     const removed = this.state.cronJobs[index]
     this.state.cronJobs.splice(index, 1)
-    // A check still running for it writes only its own folder, which nothing keeps now.
-    this.removeDirQuietly(this.watchChecksDir(removed.id))
     const removedScript = payloadScriptPath(removed.payload)
+    // A check still running for it writes only its own folder, which nothing keeps now.
+    if (removedScript) this.removeDirQuietly(this.watchChecksDir(removed.id, removedScript))
     if (
       removedScript &&
       !this.isScriptPathReferenced(removedScript, removed.id)
@@ -1255,18 +1299,17 @@ export class LocalSchedulerService {
     }
   }
 
-  /** The folder holding a watch's check attempts, or the root of all of them. */
-  private watchChecksDir(jobId?: string) {
-    const root = path.join(this.options.stellaDataDir, WATCH_CHECKS_DIRNAME)
-    if (jobId === undefined) return root
-    return path.join(root, crypto.createHash('sha256').update(jobId).digest('hex').slice(0, 40))
+  /** The folder holding a watch's check attempts, beside its script. */
+  private watchChecksDir(jobId: string, scriptPath: string) {
+    const name = crypto.createHash('sha256').update(jobId).digest('hex').slice(0, 16)
+    return path.join(path.dirname(scriptPath), WATCH_CHECKS_DIRNAME, name)
   }
 
   private watchCheckDir(jobId: string, check: LocalWatchCheck) {
-    return path.join(this.watchChecksDir(jobId), check.id)
+    return path.join(this.watchChecksDir(jobId, check.scriptPath), check.id)
   }
 
-  /** What the attempt's script is told its path is: its baseline is then `<that>.state.json`, in the attempt's folder. */
+  /** The attempt's copy of the script, which is what runs; its baseline copy is `<that>.state.json`. */
   private watchCheckScriptPath(jobId: string, check: LocalWatchCheck) {
     return path.join(this.watchCheckDir(jobId, check), path.basename(check.scriptPath))
   }
@@ -1280,30 +1323,36 @@ export class LocalSchedulerService {
   }
 
   /**
-   * Starts a check: copies the watch's baseline into a folder of the attempt's own and saves the attempt on the
-   * job, before the script runs. The script works on that copy only, so a script that outlives its host can never
-   * write the baseline. Throws when the copy can't be made or the attempt can't be saved, and the check doesn't run.
+   * Starts a check: copies the watch's script and its baseline into a folder of the attempt's own and saves the
+   * attempt on the job, before the script runs. The copy is what runs, so its baseline is the attempt's copy
+   * whether it finds it by STELLA_SCHEDULE_SCRIPT_PATH or by its own path, and a script that outlives its host
+   * can never write the watch's baseline. Throws when the copies can't be made or the attempt can't be saved,
+   * and the check doesn't run.
    */
   private stageWatchCheck(active: LocalCronJobRecord, scriptPath: string): LocalWatchCheck {
-    const check: LocalWatchCheck = { id: crypto.randomUUID(), scriptPath, startedAtMs: Date.now() }
+    const check: LocalWatchCheck = {
+      id: crypto.randomUUID(),
+      scriptPath,
+      startedAtMs: Date.now(),
+      baseline: null,
+    }
     const dir = this.watchCheckDir(active.id, check)
     try {
       ensurePrivateDirSync(dir)
-      let baseline: Buffer | null = null
-      try {
-        baseline = fs.readFileSync(watchBaselinePath(scriptPath))
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-      }
+      const staged = this.watchCheckScriptPath(active.id, check)
+      writePrivateFileSync(staged, fs.readFileSync(scriptPath))
+      linkScriptNeighbours(scriptPath, dir)
+      const baseline = readFileIfPresent(watchBaselinePath(scriptPath))
       if (baseline) {
-        writePrivateFileSync(watchBaselinePath(this.watchCheckScriptPath(active.id, check)), baseline)
+        check.baseline = sha256(baseline)
+        writePrivateFileSync(watchBaselinePath(staged), baseline)
       }
       active.watchCheck = check
       this.persistState()
     } catch (error) {
       if (active.watchCheck === check) active.watchCheck = undefined
       this.removeDirQuietly(dir)
-      throw new Error(`Could not prepare this check's copy of the watch's baseline: ${errorText(error)}`)
+      throw new Error(`Could not prepare this check's copy of the watch: ${errorText(error)}`)
     }
     return check
   }
@@ -1355,25 +1404,29 @@ export class LocalSchedulerService {
     }
   }
 
-  /** Puts a committed attempt's copy in place as the watch's baseline. Doing it again gives the same baseline. */
+  /**
+   * Puts a committed attempt's copy in place as the watch's baseline, but only over the baseline the attempt
+   * started from: one that changed meanwhile (a script that writes it by a path of its own, an edit) is newer and
+   * stays. Doing it again leaves the same baseline.
+   */
   private promoteWatchCheck(jobId: string, check: LocalWatchCheck) {
     if (!fs.existsSync(this.watchCheckDir(jobId, check))) {
       // Its folder goes only after the attempt is cleared, so it was put in place already.
       console.warn('[local-scheduler] a committed watch check has no folder left', jobId)
       return
     }
-    let copy: Buffer | null = null
-    try {
-      copy = fs.readFileSync(watchBaselinePath(this.watchCheckScriptPath(jobId, check)))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+    const baselinePath = watchBaselinePath(check.scriptPath)
+    const current = readFileIfPresent(baselinePath)
+    if ((current ? sha256(current) : null) !== check.baseline) {
+      console.warn('[local-scheduler] a watch baseline changed during its check; keeping it', jobId)
+      return
     }
-    const baseline = watchBaselinePath(check.scriptPath)
+    const copy = readFileIfPresent(watchBaselinePath(this.watchCheckScriptPath(jobId, check)))
     if (copy) {
-      writePrivateFileSync(baseline, copy)
+      writePrivateFileSync(baselinePath, copy)
     } else {
       // The script removed its baseline.
-      fs.rmSync(baseline, { force: true })
+      fs.rmSync(baselinePath, { force: true })
     }
   }
 
@@ -1387,30 +1440,38 @@ export class LocalSchedulerService {
       if (job.watchCheck) this.settleWatchCheckQuietly(job)
     }
     const kept = new Map<string, string>()
+    const roots = new Set<string>([path.join(this.scriptsDir, WATCH_CHECKS_DIRNAME)])
     for (const job of this.state.cronJobs) {
-      if (job.watchCheck) kept.set(path.basename(this.watchChecksDir(job.id)), job.watchCheck.id)
+      const scriptPath = payloadScriptPath(job.payload)
+      if (!scriptPath) continue
+      const jobDir = this.watchChecksDir(job.id, scriptPath)
+      roots.add(path.dirname(jobDir))
+      if (job.watchCheck) kept.set(jobDir, job.watchCheck.id)
     }
-    const root = this.watchChecksDir()
-    let jobDirs: string[] = []
-    try {
-      jobDirs = fs.readdirSync(root)
-    } catch {
-    }
-    for (const name of jobDirs) {
-      const jobDir = path.join(root, name)
-      const keep = kept.get(name)
-      if (keep === undefined) {
-        this.removeDirQuietly(jobDir)
-        continue
-      }
+    for (const root of roots) {
+      let jobDirs: string[] = []
       try {
-        for (const attempt of fs.readdirSync(jobDir)) {
-          if (attempt !== keep) this.removeDirQuietly(path.join(jobDir, attempt))
-        }
+        jobDirs = fs.readdirSync(root)
       } catch {
       }
+      for (const name of jobDirs) {
+        const jobDir = path.join(root, name)
+        const keep = kept.get(jobDir)
+        if (keep === undefined) {
+          this.removeDirQuietly(jobDir)
+          continue
+        }
+        try {
+          for (const attempt of fs.readdirSync(jobDir)) {
+            if (attempt !== keep) this.removeDirQuietly(path.join(jobDir, attempt))
+          }
+        } catch {
+        }
+      }
     }
-    this.removeDirQuietly(path.join(this.options.stellaDataDir, LEGACY_WATCH_CHECKPOINTS_DIRNAME))
+    for (const name of LEGACY_WATCH_CHECK_DIRNAMES) {
+      this.removeDirQuietly(path.join(this.options.stellaDataDir, name))
+    }
   }
 
   private persistState() {
@@ -2210,9 +2271,10 @@ export class LocalSchedulerService {
       const authEnv = await resolveScriptAuthEnv(this.options.getScriptAuthEnv)
       let runResult
       try {
-        runResult = await runScheduleScript(scriptPath, {
+        // The attempt's copy runs, in the original's folder, so all it writes beside itself is the attempt's.
+        runResult = await runScheduleScript(this.watchCheckScriptPath(active.id, check), {
           ...(authEnv ? { env: authEnv } : {}),
-          statePathBase: this.watchCheckScriptPath(active.id, check),
+          cwd: path.dirname(scriptPath),
         })
       } catch (error) {
         runResult = {

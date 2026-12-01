@@ -122,6 +122,7 @@ import {
   JournalSyncDoc,
   noteCheckpointPublished,
   recordEngineCompaction,
+  stoppedTurnJournalMessage,
   type JournalMessage,
   type JournalStart,
 } from "@stella/agent/stella/journal-sync";
@@ -582,6 +583,7 @@ export type JournalRecordLike = {
   hidden?: boolean;
   payload?: unknown;
   card?: unknown;
+  phase?: string;
 };
 
 export class PiConversationRuntime {
@@ -2324,6 +2326,11 @@ export class PiConversationRuntime {
             hidden: false,
             message: viewRestoreAssistantMessage(viewCard, record.createdAtMs ?? Date.now()) as JournalMessage["message"],
           });
+          continue;
+        }
+        // A turn the user stopped, here or on another brain: what it was answering is withdrawn.
+        if (record.kind === "turn" && record.phase === "canceled" && record.turnId !== currentTurnId) {
+          messages.push(stoppedTurnJournalMessage(record.seq, record.turnId, record.createdAtMs ?? Date.now()));
           continue;
         }
         if (record.kind !== "message" || !record.role || record.turnId === currentTurnId) continue;

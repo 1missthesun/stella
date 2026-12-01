@@ -49,6 +49,7 @@ import {
   journalImportAfter,
   noteCheckpointPublished,
   journalSeqOf,
+  stoppedTurnJournalMessage,
   JournalSyncDoc,
   applyMirrorEvents,
   mirrorTurnsOf,
@@ -582,6 +583,10 @@ export async function journalMirror(args: {
         if (record.kind === "turn") {
           if (record.phase === "started") remote.set(record.turnId, record.createdAtMs ?? serverNow());
           else remote.delete(record.turnId);
+          // Stopped on its brain: what it was answering is withdrawn here too.
+          if (record.phase === "canceled" && atPrompt) {
+            messages.push(stoppedTurnJournalMessage(record.seq, record.turnId, record.createdAtMs ?? serverNow()));
+          }
           continue;
         }
         if (record.role === "user" && record.clientMsgId) {
@@ -605,7 +610,7 @@ export async function journalMirror(args: {
       if (page.complete || through <= after) break;
       after = through;
     }
-    if (stoppedElsewhere) await stopStella(harness, root, context);
+    if (stoppedElsewhere) await stopStella(harness, root, context, { byUser: true });
     const turns = remoteTurns();
     const seen = JSON.stringify(turns);
     if (seen !== remoteSeen) {

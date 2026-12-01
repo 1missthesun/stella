@@ -3431,7 +3431,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           const chat = await open(request.conversationId);
           await modelsSettled(chat);
           for (const engine of cliEngines) engine.abort(request.conversationId);
-          await stopStella(chat.harness, chat.root, context);
+          await stopStella(chat.harness, chat.root, context, { byUser: true });
           if ((await brainHost(request.conversationId)) === null) await answerKept(chat);
           return { ok: true };
         }

@@ -14,6 +14,7 @@ import {
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
 import type { JournalCheckpoint, JournalCheckpointFirstKept } from "@stella/contracts/journal-checkpoint";
 import { boundedReplay } from "./doc-checkpoint.ts";
+import { stoppedTurnEntry } from "./stopped-turn.ts";
 
 export type JournalMessage = {
   seq: number;
@@ -22,7 +23,19 @@ export type JournalMessage = {
   hidden: boolean;
   message: Message;
   clientMsgId?: string;
+  /** The journal's `canceled` record of a turn the user stopped: imported as `stopped-turn.ts`'s note, not a message. */
+  stopped?: true;
 };
+
+/** A turn the user stopped on another brain, for `importJournal` (where its messages already are, in seq order). */
+export const stoppedTurnJournalMessage = (seq: number, turnId: string, at: number): JournalMessage => ({
+  seq,
+  turnId,
+  role: "user",
+  hidden: true,
+  message: { role: "user", content: [], timestamp: at },
+  stopped: true,
+});
 
 type JournalOpenTurn = {
   localTurnId: string;
@@ -436,8 +449,9 @@ export async function importJournal(
       {
         type: "write",
         requestId: requestId(record.seq),
-        entry:
-          record.role === "user" && isContextHandoffText(messageText(record.message))
+        entry: record.stopped
+          ? stoppedTurnEntry(record.message.timestamp, record.seq)
+          : record.role === "user" && isContextHandoffText(messageText(record.message))
             ? { kind: ResetEntry.kind, head: "self", model: [asWritten(record)], data: { journalSeq: record.seq } }
             : { kind: ENTRY_KIND[record.role], model: [asWritten(record)], data: { journalSeq: record.seq } },
       },

@@ -1828,7 +1828,7 @@
         "accessibilityTitle": "Accessibility",
         "enable": "Enable",
         "enabled": "Enabled",
-        "extensionDesc": "Optional. Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
+        "extensionDesc": "Lets me use your logins by working in a tab group of my own in your browser. Without it, just sign in once in Stella's browser. Works in Chrome, Arc, Brave, and Edge.",
         "extensionOpened": "Opened",
         "extensionTitle": "Stella for Chrome",
         "getExtension": "Get extension",
@@ -1838,7 +1838,7 @@
         "screenDesc": "So I can see the screen when you ask me to.",
         "screenTitle": "Screen Recording",
         "settledTitle": "Extras",
-        "heading": "可选功能",
+        "heading": "附加功能",
         "lead": "这些都不是必需的，但每一项都能让我更有用。",
         "start": "开始聊天"
       },
@@ -1882,7 +1882,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "内置 AI，免费开始",
+            "body": "内置 AI",
             "title": "Stella"
           }
         },

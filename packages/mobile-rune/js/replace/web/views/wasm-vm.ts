@@ -29,7 +29,10 @@ export function createWasmVm(): ViewVm {
         throw error;
       }
       const run: ViewRun = {
-        deliver: (messages: ViewMessage[]) => engine.views.deliver(id, messages),
+        deliver: (messages: ViewMessage[]) => {
+          if (__native.viewsDeliver) __native.viewsDeliver(JSON.stringify({ id, messages }));
+          else engine.views.deliver(id, messages);
+        },
         stop: () => {
           off();
           engine.views.stop(id);

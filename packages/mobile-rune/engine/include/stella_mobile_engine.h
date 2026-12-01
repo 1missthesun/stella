@@ -22,6 +22,8 @@ typedef struct {
 
 void sme_init(sme_event_cb events, sme_event_cb native, void *ctx);
 void sme_push(const uint8_t *bytes, size_t len);
+/** `views.deliver` ({id, messages} as JSON) to the view's run at once, from any thread. */
+void sme_views_deliver(const uint8_t *json, size_t len);
 /** A reload's new JS starts on an empty tree: what the old run mounted is removed, after its last ops. */
 void sme_reset_tree(void);
 /** The shared texts the engine keeps for the JS, and their UTF-8 bytes. */

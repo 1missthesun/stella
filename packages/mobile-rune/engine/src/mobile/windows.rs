@@ -30,19 +30,17 @@ pub struct Win {
 
 /// Every window's waker, for work that lands off the UI thread (images, decoded media).
 pub static WAKERS: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
-/// Events produced off the UI thread, written by the next poll.
-pub static OUTBOX: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
-
 pub fn wake_all() {
     for w in WAKERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         w();
     }
 }
 
-/// Queues an event from any thread and wakes the window to write it.
+/// Sends an event from any thread. The host's line queue (`to_host`) takes lines from every
+/// thread, so a view's posts and a reply made off the UI thread reach the JS at once instead of
+/// waiting for the next display frame's poll.
 pub fn send_any_thread(v: serde_json::Value) {
-    OUTBOX.lock().unwrap_or_else(|e| e.into_inner()).push(v);
-    wake_all();
+    engine::send(v);
 }
 
 fn bg(eng: &Engine, node: u32) -> rune::Color {
@@ -405,12 +403,6 @@ pub(crate) fn mark_dirty() {
     });
 }
 
-fn flush_outbox() {
-    let out = std::mem::take(&mut *OUTBOX.lock().unwrap_or_else(|e| e.into_inner()));
-    for v in out {
-        engine::send(v);
-    }
-}
 
 fn apply_window_props(node: u32, tx: &mut Tx) {
     let Some((p, applied)) = engine::read(|e| {
@@ -515,7 +507,6 @@ pub fn poll(s: &mut Win, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn poll_inner(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
-    flush_outbox();
     drain();
     let jobs = std::mem::take(&mut *JOBS.lock().unwrap_or_else(|e| e.into_inner()));
     let mut changed = !jobs.is_empty();

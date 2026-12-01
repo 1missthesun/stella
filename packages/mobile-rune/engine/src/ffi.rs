@@ -91,6 +91,22 @@ pub unsafe extern "C" fn sme_push(bytes: *const u8, len: usize) {
     crate::protocol::read_loop(data, tx, b.waker.clone());
 }
 
+/// `views.deliver` (`{id, messages}`, JSON) from the JS thread straight to the view's run, which
+/// queues the messages for its own thread. Through the bridge they would wait for the next display
+/// frame's poll, so a `useFrame` view would lose a frame on every step. Any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sme_views_deliver(json: *const u8, len: usize) {
+    if json.is_null() || len == 0 {
+        return;
+    }
+    // SAFETY: the caller passes `len` readable bytes.
+    let data = unsafe { std::slice::from_raw_parts(json, len) };
+    match serde_json::from_slice::<serde_json::Value>(data) {
+        Ok(v) => crate::views::command("views.deliver", None, &v),
+        Err(e) => eprintln!("stella-mobile-engine: views.deliver: {e}"),
+    }
+}
+
 /// The JS was stopped for a new run (`App.reload`): what the old run mounted leaves the tree, as
 /// its own `render(null)` would, after anything it sent last. The new run's window then becomes
 /// the main one even when the old run couldn't unmount (it failed, or showed its error screen).

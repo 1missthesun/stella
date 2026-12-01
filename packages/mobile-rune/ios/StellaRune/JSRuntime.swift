@@ -251,6 +251,10 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let data = self?.bytes(of: v) else { return }
       data.withUnsafeBytes { buf in sme_push(buf.bindMemory(to: UInt8.self).baseAddress, buf.count) }
     } as @convention(block) (JSValue) -> Void)
+    set("viewsDeliver", { (json: String) in
+      var json = json
+      json.withUTF8 { buf in sme_views_deliver(buf.baseAddress, buf.count) }
+    } as @convention(block) (String) -> Void)
     set("log", { [weak self] (level: String, msg: String) in self?.log.write(level, msg) } as @convention(block) (String, String) -> Void)
     set("now", { CACurrentMediaTime() * 1000 } as @convention(block) () -> Double)
     set("epochNow", { Date().timeIntervalSince1970 * 1000 } as @convention(block) () -> Double)

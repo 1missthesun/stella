@@ -188,6 +188,12 @@ export const TERMINAL_DISPATCH_STATES: readonly DispatchState[] = [
 
 export const DISPATCH_OFFER_WINDOW_MS = 4_000;
 export const DISPATCH_RECONNECT_GRACE_MS = 20_000;
+/**
+ * A selected computer that is online (connected, ready, pinging) but slow to claim keeps its offer this
+ * long after the send, re-offered every offer window: a busy desktop can take tens of seconds to answer,
+ * and refusing it after one window dropped messages sent to a computer that was there all along.
+ */
+export const DISPATCH_BUSY_COMPUTER_GRACE_MS = 120_000;
 export const DISPATCH_CLAIM_LEASE_MS = 30_000;
 export const DISPATCH_ACCEPTED_LEASE_MS = 120_000;
 export const DISPATCH_PAYLOAD_TTL_MS = 900_000;

@@ -531,16 +531,88 @@ const concat = (parts: Uint8Array[]) => {
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
 };
+/**
+ * A Blob's bytes: in memory, or a range of a file on the phone, read only when asked for. A
+ * picked video is hundreds of megabytes; a File of it holds its path, and an upload sends it
+ * from disk.
+ */
+type BlobPart = Uint8Array | { readonly path: string; readonly start: number; readonly end: number };
+const partSize = (p: BlobPart) => (p instanceof Uint8Array ? p.length : p.end - p.start);
+const readPart = (p: BlobPart, from = 0, to = partSize(p)): Uint8Array => {
+  if (p instanceof Uint8Array) return p.subarray(from, to);
+  const bytes = N.readFileRange(p.path, p.start + from, to - from);
+  if (!bytes || bytes.length !== to - from) throw new DOMExceptionPoly(`${p.path} could not be read`, "NotReadableError");
+  return bytes;
+};
+/** How much of a file-backed Blob a stream or reader reads at a time. */
+const READ_CHUNK = 1 << 20;
 class BlobPoly {
-  /** @internal */ readonly _bytes: Uint8Array;
+  /** @internal */ _parts: BlobPart[];
   readonly type: string;
-  constructor(parts: unknown[] = [], opts: { type?: string } = {}) { this._bytes = concat(parts.map(toBytes)); this.type = (opts.type ?? "").toLowerCase(); }
-  get size() { return this._bytes.length; }
-  async arrayBuffer() { return this._bytes.slice().buffer; }
-  async bytes() { return this._bytes.slice(); }
+  constructor(parts: unknown[] = [], opts: { type?: string } = {}) {
+    const own: BlobPart[] = [];
+    let bytes: Uint8Array[] = [];
+    const flush = () => { if (bytes.length) own.push(concat(bytes)); bytes = []; };
+    for (const part of parts) {
+      if (part instanceof BlobPoly) { flush(); own.push(...part._parts); } else bytes.push(toBytes(part));
+    }
+    flush();
+    this._parts = own;
+    this.type = (opts.type ?? "").toLowerCase();
+  }
+  /** @internal A Blob of `bytes` of the file at `path`, read only when asked for. */
+  static _ofFile(path: string, start: number, end: number, type = ""): BlobPoly {
+    const b = new BlobPoly([], { type });
+    if (end > start) b._parts = [{ path, start, end }];
+    return b;
+  }
+  get size() { return this._parts.reduce((a, p) => a + partSize(p), 0); }
+  /** @internal Every byte, in one array that may be shared with this Blob. */
+  get _bytes(): Uint8Array { return this._read(false); }
+  /** @internal The file this Blob is all of, so a request can send it from disk. */
+  get _file(): string | null {
+    const p = this._parts.length === 1 ? this._parts[0]! : null;
+    return p && !(p instanceof Uint8Array) && p.start === 0 && p.end === N.fileSize(p.path) ? p.path : null;
+  }
+  /** @internal */ _read(fresh: boolean): Uint8Array {
+    if (this._parts.length === 0) return new Uint8Array();
+    if (this._parts.length > 1) return concat(this._parts.map((p) => readPart(p)));
+    const p = this._parts[0]!;
+    return p instanceof Uint8Array ? (fresh ? p.slice() : p) : readPart(p);
+  }
+  async arrayBuffer() { return this._read(true).buffer; }
+  async bytes() { return this._read(true); }
   async text() { return new TextDecoderPoly().decode(this._bytes); }
-  slice(start = 0, end = this._bytes.length, type = "") { return new BlobPoly([this._bytes.slice(start, end)], { type }); }
-  stream() { const b = this._bytes; return new ReadableStreamPoly({ start(c: any) { c.enqueue(b); c.close(); } }); }
+  slice(start = 0, end?: number, type = "") {
+    const size = this.size;
+    const at = (n: number) => (n < 0 ? Math.max(size + n, 0) : Math.min(n, size));
+    const from = at(start);
+    const to = Math.max(from, at(end ?? size));
+    const out = new BlobPoly([], { type });
+    let offset = 0;
+    for (const p of this._parts) {
+      if (offset >= to) break;
+      const n = partSize(p);
+      const a = Math.max(from - offset, 0), z = Math.min(to - offset, n);
+      if (z > a) out._parts.push(p instanceof Uint8Array ? p.subarray(a, z) : { path: p.path, start: p.start + a, end: p.start + z });
+      offset += n;
+    }
+    return out;
+  }
+  stream() {
+    const parts = this._parts;
+    let i = 0, at = 0;
+    return new ReadableStreamPoly({
+      pull(c: any) {
+        while (i < parts.length && at >= partSize(parts[i]!)) { i++; at = 0; }
+        if (i >= parts.length) { c.close(); return; }
+        const p = parts[i]!;
+        const end = Math.min(partSize(p), at + READ_CHUNK);
+        c.enqueue(readPart(p, at, end));
+        at = end;
+      },
+    });
+  }
 }
 class FilePoly extends BlobPoly {
   readonly name: string; readonly lastModified: number;
@@ -584,11 +656,18 @@ class FileReaderPoly extends EventTargetPoly {
   readAsArrayBuffer(b: BlobPoly) { void b.arrayBuffer().then((v) => this.done(v)); }
   readAsText(b: BlobPoly) { void b.text().then((v) => this.done(v)); }
   readAsDataURL(b: BlobPoly) {
-    void b.bytes().then((bytes) => {
-      let s = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      this.done(`data:${b.type || "application/octet-stream"};base64,${btoa(s)}`);
-    });
+    void Promise.resolve().then(() => {
+      // A piece at a time, each a multiple of 3 bytes so their base64 joins without padding.
+      const out: string[] = [];
+      const step = 3 * (1 << 18);
+      for (let at = 0, size = b.size; at < size; at += step) {
+        const bytes = b.slice(at, at + step)._bytes;
+        let s = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        out.push(btoa(s));
+      }
+      this.done(`data:${b.type || "application/octet-stream"};base64,${out.join("")}`);
+    }).catch((e: unknown) => { this.error = e; this.readyState = 2; this.dispatchEvent(new EventPoly("error")); this.dispatchEvent(new EventPoly("loadend")); });
   }
   abort() {}
 }
@@ -794,7 +873,7 @@ class RequestPoly {
   async arrayBuffer() { const b = await bodyBytes(this._body, this.headers); return (typeof b === "string" ? new TextEncoderPoly().encode(b) : b ?? new Uint8Array()).slice().buffer; }
 }
 
-type Pending = { resolve: (r: ResponsePoly) => void; reject: (e: unknown) => void; controller?: any; response?: ResponsePoly };
+type Pending = { resolve: (r: ResponsePoly) => void; reject: (e: unknown) => void; controller?: any; response?: ResponsePoly; sent?: (loaded: number, total: number) => void };
 const fetches = new Map<number, Pending>();
 let nextFetch = 1;
 g.__fetchEvent = (id: number, kind: string, a?: any, b?: any, c?: any) => {
@@ -808,6 +887,8 @@ g.__fetchEvent = (id: number, kind: string, a?: any, b?: any, c?: any) => {
     p.controller = controller;
     p.response = r;
     p.resolve(r);
+  } else if (kind === "sent") {
+    p.sent?.(a, b);
   } else if (kind === "data") {
     p.controller?.enqueue(a);
   } else if (kind === "end") {
@@ -843,10 +924,12 @@ g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise
     return new ResponsePoly(bytes);
   }
   if (req.signal?.aborted) throw req.signal.reason;
-  const body = await bodyBytes(req._body, req.headers);
+  const bodyFile = req._body instanceof BlobPoly ? req._body._file : null;
+  if (bodyFile && (req._body as BlobPoly).type && !req.headers.has("content-type")) req.headers.set("content-type", (req._body as BlobPoly).type);
+  const body = bodyFile ? undefined : await bodyBytes(req._body, req.headers);
   const id = nextFetch++;
   return new Promise<ResponsePoly>((resolve, reject) => {
-    fetches.set(id, { resolve, reject });
+    fetches.set(id, { resolve, reject, sent: init.__onUploadProgress });
     req.signal?.addEventListener("abort", () => {
       const p = fetches.get(id);
       fetches.delete(id);
@@ -855,16 +938,15 @@ g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise
       if (p?.response) p.controller?.error(reason);
       else reject(reason);
     }, { once: true });
-    N.fetch(id, { url, method: req.method, headers: req.headers.toObject(), redirect: req.redirect, credentials: req.credentials }, body);
+    N.fetch(id, { url, method: req.method, headers: req.headers.toObject(), redirect: req.redirect, credentials: req.credentials, ...(bodyFile ? { bodyFile } : {}) }, body);
   });
 };
 
 /**
- * A request whose body is a file on the phone, streamed natively (iOS), so the JS thread never
- * reads or holds it (`globalThis.__fetchFile`, js/diagnostics.ts). Null where the natives can't.
+ * A request whose body is a file on the phone, streamed natively, so the JS thread never reads or
+ * holds it (`globalThis.__fetchFile`, js/diagnostics.ts).
  */
-g.__fetchFile = (url: string, init: { method: string; headers?: Record<string, string> }, path: string): Promise<ResponsePoly> | null => {
-  if (!N.fileSize) return null;
+g.__fetchFile = (url: string, init: { method: string; headers?: Record<string, string> }, path: string): Promise<ResponsePoly> => {
   const id = nextFetch++;
   return new Promise<ResponsePoly>((resolve, reject) => {
     fetches.set(id, { resolve, reject });
@@ -890,7 +972,8 @@ class XhrTargetPoly extends EventTargetPoly {
 
 /**
  * XMLHttpRequest over the app's fetch (the web app's attachment uploads use it for progress).
- * The body goes to the app whole, so upload progress arrives as one event once it's sent.
+ * A File body streams from disk with progress as it goes; any other body goes to the app whole,
+ * so its progress arrives as one event once it's sent.
  */
 class XMLHttpRequestPoly extends XhrTargetPoly {
   static readonly UNSENT = 0; static readonly OPENED = 1; static readonly HEADERS_RECEIVED = 2; static readonly LOADING = 3; static readonly DONE = 4;
@@ -934,7 +1017,8 @@ class XMLHttpRequestPoly extends XhrTargetPoly {
       this._fire(kind, { loaded: 0, total: 0 });
       this._fire("loadend", { loaded: 0, total: 0 });
     };
-    void g.fetch(this._url, { method: this._method, headers: this._headers, body: body ?? undefined, signal: ctrl.signal, credentials: this.withCredentials ? "include" : "same-origin" })
+    const onUploadProgress = (loaded: number, total: number) => { if (loaded < total) this.upload._fire("progress", { loaded, total }); };
+    void g.fetch(this._url, { method: this._method, headers: this._headers, body: body ?? undefined, signal: ctrl.signal, credentials: this.withCredentials ? "include" : "same-origin", __onUploadProgress: onUploadProgress })
       .then(async (res: ResponsePoly) => {
         if (size > 0) {
           this.upload._fire("progress", { loaded: size, total: size });

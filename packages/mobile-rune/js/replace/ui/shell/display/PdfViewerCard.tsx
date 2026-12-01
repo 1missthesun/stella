@@ -176,7 +176,7 @@ function PdfViewerCardContent({ filePath, onPageChange, onRetry }: PdfViewerCard
       if (rendering.current.size >= RENDERING_AT_ONCE) return;
       if (drawn.current.has(page) || rendering.current.has(page) || failed.current.has(page)) continue;
       const out = `${folder()}/${hashOf(doc.path)}-${page}-${pixelWidth}.jpg`;
-      if (__native.readFile(out)) {
+      if (__native.fileSize(out) > 0) {
         show(page, out);
         continue;
       }

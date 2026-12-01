@@ -98,18 +98,13 @@ const base64 = (bytes: Uint8Array): string => {
   return btoa(binary);
 };
 
-/** The file a send is moving, held while its chunks go out (the native side reads whole files). */
-let reading: { path: string; bytes: Uint8Array } | null = null;
+/** A chunk of a file the link sends, read from disk on its own: the rest of the file is never held. */
 const readFile: LocalFileReader = async (path, offset, length) => {
-  if (reading?.path !== path) {
-    const bytes = __native.readFile(path.replace(/^file:\/\//, ""));
-    if (!bytes) throw new Error("That file isn't on this phone anymore.");
-    reading = { path, bytes };
-  }
-  const { bytes } = reading;
-  const end = Math.min(bytes.length, offset + length);
-  if (end >= bytes.length) reading = null;
-  return { data: base64(bytes.subarray(offset, end)), size: bytes.length };
+  const file = path.replace(/^file:\/\//, "");
+  const size = __native.fileSize(file);
+  const bytes = size < 0 ? null : __native.readFileRange(file, offset, Math.max(0, Math.min(length, size - offset)));
+  if (!bytes) throw new Error("That file isn't on this phone anymore.");
+  return { data: base64(bytes), size };
 };
 
 /** Which chat is each computer's own, by computer id. */
@@ -150,17 +145,23 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
   const name = `${Date.now().toString(36)}-${(path.split("/").pop() ?? "file").replace(/[^\w.-]+/g, "_").slice(-80)}`;
   const copy = `${dataDir}/cache/${peerTag(target.computer.id)}/${name}`;
   const work = (async () => {
-    const parts: Uint8Array[] = [];
-    await link.download(conversationId, path, async (_offset, data) => {
-      parts.push(fromBase64(data));
-    });
-    const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of parts) {
-      bytes.set(part, at);
-      at += part.length;
+    // Each chunk goes to disk as it arrives, into a file that takes the copy's name once all of
+    // it is there: a large video is never whole in memory, and a cut-off copy is never used.
+    const part = `${copy}.part`;
+    __native.removeFile(part);
+    let written = 0;
+    try {
+      await link.download(conversationId, path, async (offset, data) => {
+        if (offset !== written) throw new Error("The copy arrived out of order.");
+        const bytes = fromBase64(data);
+        if (!__native.appendFile(part, bytes)) throw new Error("The copy didn't save.");
+        written += bytes.length;
+      });
+      if (written === 0 ? !__native.writeFile(copy, new Uint8Array()) : !__native.moveFile(part, copy)) throw new Error("The copy didn't save.");
+    } catch (error) {
+      __native.removeFile(part);
+      throw error;
     }
-    if (!__native.writeFile(copy, bytes)) throw new Error("The copy didn't save.");
     return copy;
   })().catch(() => {
     copies.delete(key);

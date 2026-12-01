@@ -68,7 +68,7 @@ const restored = (card: Kept): EvidenceCard | null => {
   if (!card.file) return card.peaks ? card : null;
   const path = `${folder()}/${card.file}`;
   const { file: _file, ...rest } = card;
-  return __native.readFile(path) ? { ...rest, thumbnail: path } : null;
+  return __native.fileSize(path) > 0 ? { ...rest, thumbnail: path } : null;
 };
 
 const fileName = (key: string, extension: string) => {

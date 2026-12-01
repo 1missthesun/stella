@@ -57,14 +57,14 @@ export function browserFileCapabilities(drive: () => ViewDriveClient | null): Vi
   const held = new HeldFiles<Held>();
 
   const describe = async (path: string, viewId: string, imageSize: number): Promise<PickedFileReply | null> => {
-    const bytes = __native.readFile(path);
-    if (!bytes) return null;
+    // Its size from disk, and only as much of it as the view's text gets: a picked video is never read.
+    const size = __native.fileSize(path);
+    if (size < 0) return null;
     const name = nameOf(path);
     const type = fileTypeOf(name);
-    const size = bytes.byteLength;
     const reply: PickedFileReply = { id: held.hold(viewId, { path, name, type, size }), name, type, size, lastModified: Date.now() };
     if (isTextType(type) || (!type && size <= 1024 * 1024)) {
-      const text = new TextDecoder().decode(bytes.subarray(0, VIEW_FILE_LIMITS.textBytes));
+      const text = new TextDecoder().decode(__native.readFileRange(path, 0, VIEW_FILE_LIMITS.textBytes) ?? new Uint8Array());
       // An unknown type reads as text only when it looks like text.
       if (type || !text.includes("\u0000")) reply.text = text;
     }

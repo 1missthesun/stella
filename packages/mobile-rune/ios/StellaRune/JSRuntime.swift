@@ -19,6 +19,17 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     return (try? data.write(to: url, options: .atomic)) != nil
   }
 
+  private static func append(_ data: Data, to path: String) -> Bool {
+    let url = URL(fileURLWithPath: path)
+    if !FileManager.default.fileExists(atPath: path) {
+      try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      return FileManager.default.createFile(atPath: path, contents: data)
+    }
+    guard let h = try? FileHandle(forWritingTo: url) else { return false }
+    defer { try? h.close() }
+    return (try? h.seekToEnd()) != nil && (try? h.write(contentsOf: data)) != nil
+  }
+
   private var thread: Thread!
   private var runLoop: CFRunLoop?
   private let ready = DispatchSemaphore(value: 0)
@@ -335,11 +346,18 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let d = FileManager.default.contents(atPath: path) else { return NSNull() }
       return self!.u8(d)
     } as @convention(block) (String) -> Any)
+    set("readFileRange", { [weak self] (path: String, offset: Double, length: Double) -> Any in
+      guard let h = FileHandle(forReadingAtPath: path) else { return NSNull() }
+      defer { try? h.close() }
+      guard (try? h.seek(toOffset: UInt64(max(0, offset)))) != nil, let d = try? h.read(upToCount: Int(max(0, length))) else { return NSNull() }
+      return self!.u8(d ?? Data())
+    } as @convention(block) (String, Double, Double) -> Any)
     set("listFiles", { (path: String) -> [String] in
       ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted()
     } as @convention(block) (String) -> [String])
     set("fileSize", { (path: String) -> Double in
-      ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.doubleValue ?? -1
+      guard let a = try? FileManager.default.attributesOfItem(atPath: path), a[.type] as? FileAttributeType == .typeRegular else { return -1 }
+      return (a[.size] as? NSNumber)?.doubleValue ?? -1
     } as @convention(block) (String) -> Double)
     set("readText", { (path: String) -> Any in
       (try? String(contentsOfFile: path, encoding: .utf8)) ?? NSNull()
@@ -355,6 +373,16 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let d = self?.bytes(of: v) else { return }
       JSRuntime.fileWrites.async { _ = JSRuntime.write(d, to: path) }
     } as @convention(block) (String, JSValue) -> Void)
+    set("appendFile", { [weak self] (path: String, v: JSValue) -> Bool in
+      guard let d = self?.bytes(of: v) else { return false }
+      return JSRuntime.fileWrites.sync { JSRuntime.append(d, to: path) }
+    } as @convention(block) (String, JSValue) -> Bool)
+    set("moveFile", { (from: String, to: String) -> Bool in
+      JSRuntime.fileWrites.sync {
+        try? FileManager.default.removeItem(atPath: to)
+        return (try? FileManager.default.moveItem(atPath: from, toPath: to)) != nil
+      }
+    } as @convention(block) (String, String) -> Bool)
     set("removeFile", { (path: String) -> Bool in
       JSRuntime.fileWrites.sync { (try? FileManager.default.removeItem(atPath: path)) != nil }
     } as @convention(block) (String) -> Bool)
@@ -433,6 +461,14 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let self else { return }
       self.call("__fetchEvent", [id, "data", self.u8(data)])
     }
+  }
+
+  /// Upload progress, at most once per percent sent.
+  func urlSession(_ s: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+    guard totalBytesExpectedToSend > 0, let id = fetchIds[task: task.taskIdentifier] else { return }
+    let percent = { (n: Int64) in n * 100 / totalBytesExpectedToSend }
+    guard percent(totalBytesSent - bytesSent) != percent(totalBytesSent) else { return }
+    perform { [weak self] in self?.call("__fetchEvent", [id, "sent", Double(totalBytesSent), Double(totalBytesExpectedToSend)]) }
   }
 
   func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

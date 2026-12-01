@@ -11,7 +11,7 @@ export function writeSync(fd: number, buf: Uint8Array | string, off = 0, len?: n
   __native.push(off === 0 && n === b.length ? b : b.subarray(off, off + n));
   return n;
 }
-export const existsSync = (p: string) => __native.readFile(String(p)) !== null;
+export const existsSync = (p: string) => __native.fileSize(String(p)) >= 0;
 export const mkdirSync = () => undefined;
 export const rmSync = () => undefined;
 export const unlinkSync = () => undefined;
@@ -23,9 +23,9 @@ export function readFileSync(p: string, opts?: string | { encoding?: string }) {
 }
 export const writeFileSync = (p: string, d: unknown) => { __native.writeFile(String(p), bytesOf(d)); };
 export const statSync = (p: string) => {
-  const b = __native.readFile(String(p));
-  if (!b) { const e: any = new Error(`ENOENT: ${p}`); e.code = "ENOENT"; throw e; }
-  return { size: b.length, mtimeMs: 0, isFile: () => true, isDirectory: () => false };
+  const size = __native.fileSize(String(p));
+  if (size < 0) { const e: any = new Error(`ENOENT: ${p}`); e.code = "ENOENT"; throw e; }
+  return { size, mtimeMs: 0, isFile: () => true, isDirectory: () => false };
 };
 export const readdirSync = () => [];
 export const watch = () => ({ close() {} });
@@ -38,12 +38,13 @@ export const promises = {
   rm: async () => undefined,
   unlink: async () => undefined,
   stat: async (p: string) => statSync(p),
-  /** A read-only handle over the whole file (an attachment the device link sends in chunks). */
+  /** A read-only handle that reads the file a range at a time (an attachment the device link sends in chunks). */
   open: async (p: string) => {
-    const b = readFileSync(p) as Uint8Array;
+    const path = String(p);
+    statSync(path);
     return {
       read: async (buf: Uint8Array, off: number, len: number, pos: number) => {
-        const part = b.subarray(pos, Math.min(b.length, pos + len));
+        const part = __native.readFileRange(path, pos, len) ?? new Uint8Array();
         buf.set(part, off);
         return { bytesRead: part.length, buffer: buf };
       },

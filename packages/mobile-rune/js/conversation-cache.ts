@@ -103,7 +103,7 @@ function load(a: CloudConversationCacheAuthority): Entry | null {
   return entry;
 }
 
-const removed = (path: string) => __native.removeFile(path) || (__native.fileSize ? __native.fileSize(path) < 0 : __native.readFile(path) === null);
+const removed = (path: string) => __native.removeFile(path) || __native.fileSize(path) < 0;
 
 /** A cached file left on disk under no account, so the next purge tries it again. */
 const orphan = (file: string): IndexRow => ({ accountScope: "", ownerGeneration: "", conversationId: nameOf(file), cachedAtMs: 0, file: nameOf(file) });

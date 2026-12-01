@@ -30,6 +30,12 @@ thread_local! {
     static DRAWN: RefCell<HashMap<u32, (f32, f32)>> = RefCell::new(HashMap::new());
     /// SVG `<image>` nodes whose drawn size changed since they were built.
     static RESIZED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// `<image>` nodes that decode at the size they draw at, by node: their image's natural size
+    /// and whether it fills its box.
+    static TRACKED: RefCell<HashMap<u32, ([f32; 2], bool)>> = RefCell::new(HashMap::new());
+    /// The natural size of each image that decodes scaled, read from its header, so a downsampled
+    /// decode still lays out at the image's own size.
+    static NATURAL: RefCell<HashMap<String, Option<[f32; 2]>>> = RefCell::new(HashMap::new());
 }
 
 const MAX_IMAGES: usize = 64;
@@ -45,6 +51,14 @@ const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 /// `MAX_IMAGE_BYTES` alone a long chat of screenshots held 192 MB of pictures no row showed.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 const MAX_IDLE_IMAGE_BYTES: u64 = 16 << 20;
+/// Longest side, in device pixels, of an image that decodes scaled, before it has drawn or at a
+/// fixed size: a 6000×4000 photo decoded whole holds about 128 MB.
+const MAX_DECODE_PX: f32 = 2048.0;
+/// Longest side an image that decodes scaled decodes at for the size it draws at, zoom included.
+const MAX_DRAWN_DECODE_PX: f32 = if cfg!(any(target_os = "ios", target_os = "android")) { 4096.0 } else { 8192.0 };
+/// Decoded frames an animation keeps in memory before it plays from its encoded bytes, two
+/// decoded frames at a time: a 60-frame 960×720 GIF holds about 220 MB decoded.
+const STREAM_ANIMATIONS_OVER: u64 = if cfg!(any(target_os = "ios", target_os = "android")) { 8 << 20 } else { 64 << 20 };
 
 #[derive(Default)]
 struct ImageStore {
@@ -115,11 +129,22 @@ impl ImageStore {
 
     fn forget_blob(&mut self, id: u32) -> bool {
         let exact = format!("blob:{id}");
-        let svg_prefix = format!("blob:{id}\0");
         let before = self.map.len();
-        self.map.retain(|k, _| k != &exact && !k.starts_with(&svg_prefix));
+        self.map.retain(|k, _| !is_variant_of(k, &exact));
+        NATURAL.with(|m| m.borrow_mut().remove(&exact));
         self.map.len() != before
     }
+
+    /// The largest decoded variant of `src` that has landed, to show while another decodes.
+    fn largest_ready(&mut self, src: &str) -> Option<rune::image::Image> {
+        let key = self.map.iter().filter(|(k, (_, img))| is_variant_of(k, src) && img.is_ready()).max_by_key(|(_, (_, img))| decoded_bytes(img)).map(|(k, _)| k.clone())?;
+        self.get(&key)
+    }
+}
+
+/// Whether `key` is `src` or one of its sized variants (`\0` SVG rasters, `\u{1}` decode sizes).
+fn is_variant_of(key: &str, src: &str) -> bool {
+    key.strip_prefix(src).is_some_and(|rest| rest.is_empty() || rest.starts_with('\0') || rest.starts_with('\u{1}'))
 }
 
 /// Brings the decoded images nothing draws back under the phone's budget (rows that left the
@@ -190,29 +215,110 @@ fn fit(p: &Props) -> SurfaceFit {
 /// Device pixels per point an `<image>` decodes for: phones draw at 3×, the desktop's screens at 2×.
 const DECODE_SCALE: f32 = if cfg!(any(target_os = "ios", target_os = "android")) { 3.0 } else { 2.0 };
 
+/// Whether a phone reads an image file's bytes itself to decode it for the size it draws at:
+/// Rune decodes a raster file whole, and a 6000×4000 photo holds about 128 MB decoded.
+const READ_FILES: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
 /// The decoded image for `src` with its longest side about `size` points; one decode per size
 /// bucket, so a photo first drawn as a small peek isn't reused at that size on a larger tile.
 pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
     let size = size.max(16.0);
     // Buckets of 32 pt keep a resized element from decoding again for every few points.
     let bucket = (size / 32.0).ceil() * 32.0;
-    let key = if src.starts_with("blob:") { src.to_owned() } else { format!("{src}\u{1}{bucket}") };
+    if decodes_scaled(eng, src) {
+        return load_scaled(eng, src, (bucket * DECODE_SCALE).min(MAX_DECODE_PX));
+    }
+    load_file(src, bucket)
+}
+
+fn load_file(src: &str, bucket: f32) -> Option<rune::image::Image> {
+    let key = format!("{src}\u{1}{bucket}");
     if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
         return Some(img);
     }
     let img = CACHE.with(|c| {
         let c = c.borrow();
         let cache = c.as_ref()?;
-        if let Some(id) = src.strip_prefix("blob:") {
-            let bytes: Arc<[u8]> = eng.blobs.get(&id.parse().ok()?)?.clone();
-            return Some(cache.load(bytes));
-        }
         let path = src.strip_prefix("file://").unwrap_or(src);
-        // At most 2048 px on its longest side, as before, however large it draws.
         Some(cache.file(path, bucket, DECODE_SCALE.min((2048.0 / bucket).max(1.0))))
     })?;
     IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
+}
+
+/// Whether `src` decodes at the size it draws at here rather than whole: a blob raster, or on a
+/// phone any raster file.
+fn decodes_scaled(eng: &Engine, src: &str) -> bool {
+    (src.starts_with("blob:") || READ_FILES) && !is_svg(eng, src)
+}
+
+/// Raster `src` decoded with its longest side at most `px` device pixels (never above its own),
+/// an animation playing from its encoded bytes once its frames outgrow `STREAM_ANIMATIONS_OVER`.
+/// The source stays whole for sending and saving.
+fn load_scaled(eng: &Engine, src: &str, px: f32) -> Option<rune::image::Image> {
+    let fit = |natural: Option<[f32; 2]>| natural.map_or(px, |[w, h]| px.min(w.max(h))).max(1.0).ceil();
+    let key = |px: f32| format!("{src}\u{1}px{px}");
+    let known = NATURAL.with(|m| m.borrow().get(src).copied());
+    if let Some(natural) = known
+        && let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key(fit(natural))))
+    {
+        return Some(img);
+    }
+    let bytes: Arc<[u8]> = match src.strip_prefix("blob:") {
+        Some(id) => eng.blobs.get(&id.parse().ok()?)?.clone(),
+        None => match std::fs::read(src.strip_prefix("file://").unwrap_or(src)) {
+            Ok(b) => Arc::from(b),
+            // Rune reports a file it can't read as missing or failed.
+            Err(_) => return load_file(src, px / DECODE_SCALE),
+        },
+    };
+    let natural = known.unwrap_or_else(|| {
+        let size = header_size(&bytes);
+        NATURAL.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() >= MAX_IMAGES * 8 {
+                m.clear();
+            }
+            m.insert(src.to_owned(), size);
+        });
+        size
+    });
+    let key = key(fit(natural));
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
+        return Some(img);
+    }
+    let limits = rune::ImageLimits::new().with_stream_animations_over(STREAM_ANIMATIONS_OVER);
+    let img = CACHE.with(|c| Some(c.borrow().as_ref()?.load_scaled_with_limits(bytes, fit(natural), 1.0, limits)))?;
+    IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
+    Some(img)
+}
+
+/// `src`'s width and height as it shows upright, read from its header when it loaded (`None` for
+/// a format the header reader doesn't know).
+fn natural(src: &str) -> Option<[f32; 2]> {
+    NATURAL.with(|m| m.borrow().get(src).copied()).flatten()
+}
+
+fn header_size(bytes: &[u8]) -> Option<[f32; 2]> {
+    use image::ImageDecoder;
+    use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some([f32::from(u16::from_le_bytes([bytes[6], bytes[7]])), f32::from(u16::from_le_bytes([bytes[8], bytes[9]]))]);
+    }
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    let turned = matches!(decoder.orientation(), Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH));
+    let (w, h) = if turned { (h, w) } else { (w, h) };
+    Some([w as f32, h as f32])
+}
+
+/// Raster `src` decoded for the size node `n` last drew it at, times its own `zoom`; `None`
+/// until it has drawn once.
+fn drawn_scaled(eng: &Engine, n: u32, src: &str, zoom: f32) -> Option<rune::image::Image> {
+    let (side, scale) = DRAWN.with(|d| d.borrow().get(&n).copied())?;
+    // Steps of 256 px keep a pinch from decoding again for every few points of zoom.
+    let px = ((side * scale * zoom).min(MAX_DRAWN_DECODE_PX) / 256.0).ceil() * 256.0;
+    load_scaled(eng, src, px)
 }
 
 /// Evicts any decoded image cached for `blob:<id>` (and sized SVG variants of it) when the host
@@ -282,6 +388,24 @@ fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: boo
     }
 }
 
+/// Notes where `<image>` `n` drew when it decodes at its drawn size. `view.rs` calls this too
+/// from an element's own `layout`/`size` handler, which takes the place of the one set here.
+pub fn laid_out(n: u32, window: u32, rect: [f32; 4], tx: &mut rune::Tx) {
+    if let Some((natural, cover)) = TRACKED.with(|t| t.borrow().get(&n).copied()) {
+        note_drawn(n, window, rect, natural, cover, tx.scale());
+    }
+}
+
+fn track(n: u32, natural: [f32; 2], cover: bool) {
+    TRACKED.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() >= MAX_IMAGES * 8 && !t.contains_key(&n) {
+            t.clear();
+        }
+        t.insert(n, (natural, cover));
+    });
+}
+
 /// An `<image>` with neither `w` nor `h` takes its image's natural size, fitted to its room and
 /// maximums with the ratio kept, as `<img>` does. An SVG draws from a raster of the size it draws
 /// at once it has laid out, the first raster until that one lands.
@@ -300,8 +424,31 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         (None, Some(h)) => h,
         (None, None) => 64.0,
     };
-    let Some(img) = load(eng, src, size) else { return el() };
     let svg = is_svg(eng, src);
+    // A photo that decodes scaled decodes for the pixels it draws at: a fixed size for that
+    // size, any other once it has laid out, and again larger as it zooms in.
+    let scaled = decodes_scaled(eng, src);
+    let fixed = side(&p.w).is_some() || side(&p.h).is_some();
+    let zoom = p.scale.unwrap_or(1.0).max(1.0);
+    let drawn = (scaled && (!fixed || zoom > 1.0)).then(|| drawn_scaled(eng, n, src, zoom)).flatten();
+    let base = if scaled && !fixed { MAX_DECODE_PX / DECODE_SCALE } else { size };
+    let img = match drawn {
+        Some(d) if d.is_ready() => d,
+        Some(d) => {
+            rebuild_when_decoded(n, &d);
+            match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
+                Some(shown) => shown,
+                None => {
+                    let Some(img) = load(eng, src, base) else { return el() };
+                    img
+                }
+            }
+        }
+        None => {
+            let Some(img) = load(eng, src, base) else { return el() };
+            img
+        }
+    };
     let shown = match svg.then(|| drawn_svg(eng, n, src)).flatten() {
         Some(sized) if sized.is_ready() => sized,
         Some(sized) => {
@@ -314,18 +461,20 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         Some("stretch") => el().pixels(shown.pixels()),
         _ => el().pixels_fit(shown.pixels(), fit(p)),
     };
-    if svg && let Some(natural) = img.intrinsic_size() {
+    let natural = if scaled { natural(src).or_else(|| img.intrinsic_size()) } else { img.intrinsic_size() };
+    if (svg || (scaled && (!fixed || zoom > 1.0))) && let Some(natural) = natural {
         let cover = !matches!(p.fit.as_deref(), Some("contain")) && (p.w.is_some() || p.h.is_some());
+        track(n, natural, cover);
         e = e.on_layout_tx(move |s: &mut crate::windows::Win, rect: [f32; 4], tx: &mut rune::Tx| {
             tx.live_only();
-            note_drawn(n, s.node, rect, natural, cover, tx.scale());
+            laid_out(n, s.node, rect, tx);
         });
     }
     if let Some(t) = p.tint {
         e = e.pixels_tint(t.0);
     }
     if p.w.is_none() && p.h.is_none() {
-        match img.intrinsic_size() {
+        match natural {
             Some([w, h]) => e = e.pixels_natural(w, h),
             None => rebuild_when_decoded(n, &img),
         }

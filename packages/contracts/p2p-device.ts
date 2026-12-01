@@ -470,13 +470,16 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       await untilOnline(target.computer.id, signal);
       try {
         stoppedSend(signal);
-        const attachments = await Promise.all(
-          (turn.files ?? []).map(async (file) => ({
+        // One file at a time: each streams from disk a chunk at a time, and several large videos
+        // sent together would hold that many chunks and reads in flight at once.
+        const attachments: { path: string; name: string; mimeType?: string }[] = [];
+        for (const file of turn.files ?? []) {
+          attachments.push({
             path: await upload(target.computer.id, file, signal),
             name: file.name,
             ...(file.mimeType ? { mimeType: file.mimeType } : {}),
-          })),
-        );
+          });
+        }
         const { files: _files, ...fields } = turn;
         stoppedSend(signal);
         offered?.();

@@ -48,15 +48,21 @@ declare const __native: {
   digest(alg: string, data: Uint8Array): Uint8Array;
   hmac(alg: string, key: Uint8Array, data: Uint8Array): Uint8Array;
   readFile(path: string): Uint8Array | null;
+  /** Up to `length` bytes of a file from `offset`, without reading the rest of it. */
+  readFileRange(path: string, offset: number, length: number): Uint8Array | null;
   readText(path: string): string | null;
   writeFile(path: string, data: Uint8Array | string): boolean;
   /** `writeFile` whose bytes reach the disk on a background queue, in call order (and before any later `writeFile`). iOS. */
   writeFileLater?(path: string, data: Uint8Array | string): void;
+  /** Adds bytes to the end of a file, creating it (and its folder) when it isn't there. */
+  appendFile(path: string, data: Uint8Array): boolean;
+  /** Renames a file, replacing any file already at `to`. */
+  moveFile(from: string, to: string): boolean;
   removeFile(path: string): boolean;
   /** The names in a folder, sorted. */
   listFiles?(path: string): string[];
   /** A file's size in bytes, -1 when it isn't there. */
-  fileSize?(path: string): number;
+  fileSize(path: string): number;
   /**
    * The lag recorder (LagRecorder.swift), iOS. `lagBusy` is this thread's work since it was last
    * asked, timed around every call the app makes into JS: milliseconds busy, the longest call,
@@ -70,7 +76,7 @@ declare const __native: {
   lagRev?(): number;
   /** Something the user did, for the lag recorder to measure apart for `seconds` from now. */
   lagMark?(kind: "send" | "viewer" | "sheet", seconds: number): void;
-  /** `req.bodyFile` (iOS): the body streams from that file instead of `body`. */
+  /** `req.bodyFile`: the body streams from that file instead of `body`, its progress coming as `sent` events. */
   fetch(id: number, req: { url: string; method: string; headers: Record<string, string>; redirect?: string; credentials?: string; bodyFile?: string }, body: Uint8Array | string | undefined): void;
   fetchAbort(id: number): void;
   wsOpen(id: number, url: string, protocols: string[]): void;

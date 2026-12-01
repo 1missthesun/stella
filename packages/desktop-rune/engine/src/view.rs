@@ -494,8 +494,7 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                     tx.live_only();
                     #[cfg(feature = "webview")]
                     crate::webview::laid_out(n, s.node, r);
-                    #[cfg(not(feature = "webview"))]
-                    let _ = s;
+                    crate::media::laid_out(n, s.node, r, tx);
                     element_event(n, "layout", json!({ "x": r[0], "y": r[1], "w": r[2], "h": r[3] }), None);
                     if sized {
                         size_event(n, r);
@@ -507,8 +506,7 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 tx.live_only();
                 #[cfg(feature = "webview")]
                 crate::webview::laid_out(n, s.node, r);
-                #[cfg(not(feature = "webview"))]
-                let _ = s;
+                crate::media::laid_out(n, s.node, r, tx);
                 size_event(n, r);
             }),
             "farFromBottom" => {

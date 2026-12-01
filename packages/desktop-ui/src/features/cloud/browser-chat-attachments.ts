@@ -378,7 +378,34 @@ export const fitBrowserChatImage = async (file: File): Promise<File> => {
   }
 };
 
-const uploadOne = async (
+/**
+ * Uploads that send at once. A phone streams each file from disk, and picking several large
+ * videos would otherwise read and send all of them together.
+ */
+const UPLOADS_AT_ONCE = 2;
+let uploadsSending = 0;
+const waitingToSend: (() => void)[] = [];
+
+const withUploadSlot = async (run: () => Promise<void>): Promise<void> => {
+  if (uploadsSending < UPLOADS_AT_ONCE) uploadsSending++;
+  else await new Promise<void>((resolve) => waitingToSend.push(resolve));
+  try {
+    await run();
+  } finally {
+    const next = waitingToSend.shift();
+    if (next) next();
+    else uploadsSending--;
+  }
+};
+
+const uploadOne = (upload: BrowserAttachmentUpload): Promise<void> =>
+  withUploadSlot(() =>
+    uploads.some((entry) => entry.id === upload.id)
+      ? uploadAttempt(upload)
+      : Promise.resolve(),
+  );
+
+const uploadAttempt = async (
   upload: BrowserAttachmentUpload,
   attempt = 0,
 ): Promise<void> => {
@@ -434,7 +461,7 @@ const uploadOne = async (
         setTimeout(resolve, 1_000 * 2 ** attempt),
       );
       if (!uploads.some((entry) => entry.id === upload.id)) return;
-      return uploadOne(upload, attempt + 1);
+      return uploadAttempt(upload, attempt + 1);
     }
     replace(upload.id, {
       status: "error",

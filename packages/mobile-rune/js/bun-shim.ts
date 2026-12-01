@@ -54,12 +54,18 @@ class BunFile extends (g.Blob as { new (parts?: unknown[], opts?: { type?: strin
     const ext = path.includes(".") ? path.split(".").pop()!.toLowerCase() : "";
     super([], { type: MIME[ext] ?? "" });
     this.name = path;
-    // BlobPoly keeps its bytes in `_bytes`; here they're the file's, read on each use.
-    Object.defineProperty(this, "_bytes", { get: () => this.read() ?? new Uint8Array(), configurable: true });
+    // The file as it is now, read a range at a time when asked for (BlobPoly's file parts): its
+    // size is a stat, and a File made from it holds the path rather than the bytes.
+    Object.defineProperty(this, "_parts", {
+      get: () => {
+        const size = __native.fileSize(this.name);
+        return size > 0 ? [{ path: this.name, start: 0, end: size }] : [];
+      },
+      configurable: true,
+    });
   }
-  private read(): Uint8Array | null { return __native.readFile(this.name); }
   get lastModified() { return Date.now(); }
-  async exists() { return this.read() !== null; }
+  async exists() { return __native.fileSize(this.name) >= 0; }
   async json() { return JSON.parse(await this.text()); }
 }
 
@@ -74,6 +80,19 @@ g.Bun = {
   stdin: { stream: () => eventStream },
   file,
   async write(p: string, data: any) {
+    if (data instanceof g.Blob && data.size > 0) {
+      // A piece at a time into a file beside it, which then takes the name: a large Blob is never
+      // whole in memory, and a write cut short leaves no half file.
+      const part = `${p}.part`;
+      __native.removeFile(part);
+      let written = 0;
+      for await (const chunk of data.stream() as AsyncIterable<Uint8Array>) {
+        if (!__native.appendFile(part, chunk)) throw new Error(`could not write ${p}`);
+        written += chunk.length;
+      }
+      if (!__native.moveFile(part, String(p))) throw new Error(`could not write ${p}`);
+      return written;
+    }
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer());
     __native.writeFile(String(p), bytes);
     return bytes.length;

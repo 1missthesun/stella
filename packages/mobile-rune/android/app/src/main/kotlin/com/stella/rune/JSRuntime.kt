@@ -14,6 +14,9 @@ import com.caoccao.javet.interop.V8Host
 import com.caoccao.javet.interop.V8Runtime
 import com.caoccao.javet.interop.options.V8RuntimeOptions
 import com.caoccao.javet.values.V8Value
+import com.caoccao.javet.values.primitive.V8ValueDouble
+import com.caoccao.javet.values.primitive.V8ValueInteger
+import com.caoccao.javet.values.primitive.V8ValueLong
 import com.caoccao.javet.values.primitive.V8ValueString
 import com.caoccao.javet.values.reference.V8ValueArrayBuffer
 import com.caoccao.javet.values.reference.V8ValueObject
@@ -25,18 +28,24 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Headers
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import okio.source
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -222,6 +231,39 @@ class JSRuntime(private val context: Context) {
     return arr
   }
 
+  private fun longOf(v: V8Value?): Long = when (v) {
+    is V8ValueInteger -> v.value.toLong()
+    is V8ValueLong -> v.value
+    is V8ValueDouble -> v.value.toLong()
+    else -> 0L
+  }
+
+  /** A request body streamed from a file, reporting upload progress at most once per percent. */
+  private inner class FileBody(private val file: File, private val type: MediaType?, private val id: Int) : RequestBody() {
+    override fun contentType() = type
+    override fun contentLength() = file.length()
+    override fun writeTo(sink: BufferedSink) {
+      val total = file.length()
+      var sent = 0L
+      var percent = -1L
+      file.source().use { src ->
+        val buf = okio.Buffer()
+        while (true) {
+          val n = src.read(buf, 256 * 1024)
+          if (n < 0) break
+          sink.write(buf, n)
+          sent += n
+          val now = if (total > 0) sent * 100 / total else 100
+          if (now != percent) {
+            percent = now
+            val at = sent.toDouble()
+            perform { call("__fetchEvent", id, "sent", at, total.toDouble()) }
+          }
+        }
+      }
+    }
+  }
+
   private fun bytesOf(v: V8Value?): ByteArray? = when (v) {
     is V8ValueString -> v.value.toByteArray(Charsets.UTF_8)
     is V8ValueTypedArray -> withView(v) { bb, off, len -> ByteArray(len).also { bb.get(off, it, 0, len) } }
@@ -379,6 +421,39 @@ class JSRuntime(private val context: Context) {
       return try { u8(f.readBytes()) } catch (_: IOException) { v8.createV8ValueNull() }
     }
 
+    @V8Function(name = "readFileRange")
+    fun readFileRange(path: String, offset: V8Value?, length: V8Value?): V8Value? = try {
+      RandomAccessFile(path, "r").use { f ->
+        val at = longOf(offset).coerceIn(0L, f.length())
+        val buf = ByteArray(longOf(length).coerceIn(0L, f.length() - at).toInt())
+        f.seek(at)
+        f.readFully(buf)
+        u8(buf)
+      }
+    } catch (_: IOException) {
+      v8.createV8ValueNull()
+    }
+
+    @V8Function(name = "appendFile")
+    fun appendFile(path: String, v: V8Value?): Boolean {
+      val d = bytesOf(v) ?: return false
+      return try {
+        val f = File(path)
+        f.parentFile?.mkdirs()
+        FileOutputStream(f, true).use { it.write(d) }
+        true
+      } catch (_: IOException) {
+        false
+      }
+    }
+
+    @V8Function(name = "moveFile")
+    fun moveFile(from: String, to: String): Boolean {
+      val dest = File(to)
+      dest.delete()
+      return File(from).renameTo(dest)
+    }
+
     @V8Function(name = "readText")
     fun readText(path: String): String? = try { File(path).takeIf { it.isFile }?.readText() } catch (_: IOException) { null }
 
@@ -417,8 +492,10 @@ class JSRuntime(private val context: Context) {
         }
       } catch (_: Throwable) {}
       val built = headers.build()
-      val data = bytesOf(body)
+      val bodyFile = req.getString("bodyFile")?.let(::File)
+      val data = if (bodyFile == null) bytesOf(body) else null
       val rb = when {
+        bodyFile != null -> FileBody(bodyFile, built["content-type"]?.toMediaTypeOrNull(), id)
         data != null -> data.toRequestBody(built["content-type"]?.toMediaTypeOrNull())
         method == "POST" || method == "PUT" || method == "PATCH" -> ByteArray(0).toRequestBody(null)
         else -> null

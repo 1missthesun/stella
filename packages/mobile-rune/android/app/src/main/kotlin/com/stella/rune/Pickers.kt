@@ -50,6 +50,7 @@ import kotlin.math.roundToInt
  */
 object Pickers {
   private const val MAX_PHOTOS = 10
+  private const val MAX_EDGE = 2576
   /** How long a pick waits in `files/picked/` for its message to be sent or the pick removed. */
   private const val STAGED_DAYS = 14L
   private val main = Handler(Looper.getMainLooper())
@@ -295,8 +296,13 @@ object Pickers {
     // Photos as JPEG (HEIC, AVIF and the like aren't something every model reads); GIFs keep
     // their frames, videos and other files are copied as they are.
     if (type.startsWith("image/") && type != "image/jpeg" && type != "image/gif") {
-      val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { d, _, _ ->
+      // Decoded straight at the size chat images send at (CHAT_IMAGE_MAX_EDGE in
+      // packages/contracts/chat-image-limits.ts): a 50 MP photo decoded whole is 200 MB.
+      val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { d, info, _ ->
         d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val (w, h) = info.size.width to info.size.height
+        val k = MAX_EDGE.toDouble() / max(max(w, h), 1)
+        if (k < 1) d.setTargetSize(max(1, (w * k).roundToInt()), max(1, (h * k).roundToInt()))
       }
       val dest = File(dir, name.substringBeforeLast('.') + ".jpg")
       dest.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }

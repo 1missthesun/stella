@@ -31,7 +31,8 @@ const subscribe = () => {
   onPhoneEvent<MicEvent>("mic", (e) => captures.get(e.gen)?.handle(e));
 };
 
-export const nativeMicrophoneSupported = (): boolean => true;
+/** iOS only for now: Android's app has no microphone capture (`mic.*`) yet. */
+export const nativeMicrophoneSupported = (): boolean => __native.env.platform === "ios";
 
 /** The app's microphone is always the one dictation uses, so nothing warms a browser pipeline. */
 export const nativeMicrophoneReady = (): boolean => true;
@@ -43,7 +44,7 @@ export const reportDictationReady = async (_ready: boolean): Promise<void> => {}
  * prewarmed recorder); a finger landing on the mic makes sure it is, so the tap only starts it.
  */
 export const armNativeMicrophone = (_captureId: string): void => {
-  phonePost({ cmd: "mic.prewarm" });
+  if (nativeMicrophoneSupported()) phonePost({ cmd: "mic.prewarm" });
 };
 
 export const discardNativeCapture = (_captureId: string): void => {};

@@ -53,12 +53,17 @@ impl Write for LineOut {
 }
 
 /// Sets up the engine on the main thread: `events` gets engine → TS JSON lines, `native` the
-/// engine's messages for the app. Call once, before `sme_create`.
+/// engine's messages for the app. Once per process, before `sme_create`: a later call changes
+/// nothing, so the bridge JS pushes into stays the one the engine reads (an Android activity
+/// the system recreates comes back to the same engine).
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_init(events: EventCb, native: EventCb, ctx: *mut c_void) {
     let (tx, rx) = mpsc::channel();
     let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
-    let _ = BRIDGE.set(Bridge { tx: Mutex::new(tx), waker: waker.clone() });
+    if BRIDGE.set(Bridge { tx: Mutex::new(tx), waker: waker.clone() }).is_err() {
+        eprintln!("stella-mobile-engine: sme_init called again; keeping the engine as it is");
+        return;
+    }
     engine::set_out(Box::new(LineOut { cb: events, ctx: ctx as usize, buf: Vec::new() }));
     crate::native::set_callback(native, ctx);
     engine::with(|e| {

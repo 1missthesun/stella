@@ -75,7 +75,7 @@ class JSRuntime(private val context: Context) {
   // same): every backend is another origin, so only `credentials: "include"` sends or keeps them.
   // A stray cookie (a social sign-in's state cookie) otherwise trips the backend's origin check
   // on requests the web build makes cookie-free.
-  private val cookieJar = StoredCookies(context)
+  private val cookieJar = StoredCookies.shared(context)
   private val httpCookies = http.newBuilder().cookieJar(cookieJar).build()
   private val httpCookiesManual = httpManual.newBuilder().cookieJar(cookieJar).build()
   private val calls = ConcurrentHashMap<Int, Call>()
@@ -85,6 +85,8 @@ class JSRuntime(private val context: Context) {
   /** How long the bundle took to evaluate, in ms. */
   var evalMs = 0.0
     private set
+  /** Set once `stop()` has ended this runtime: nothing more reaches its JS. */
+  @Volatile private var stopped = false
 
   fun start(bundle: File, env: Map<String, Any?>) {
     thread.start()
@@ -92,8 +94,10 @@ class JSRuntime(private val context: Context) {
     val ready = CountDownLatch(1)
     handler.post {
       val t0 = SystemClock.elapsedRealtimeNanos()
-      // V8's Intl data (ICU), which it reads when its library loads.
-      V8RuntimeOptions.V8_FLAGS.setIcuDataFile(File(bundle.parentFile, "icudtl.dat").path)
+      // V8's Intl data (ICU), which it reads when its library loads (once per process: a reload's
+      // runtime finds the library loaded).
+      if (!v8Loaded) V8RuntimeOptions.V8_FLAGS.setIcuDataFile(File(bundle.parentFile, "icudtl.dat").path)
+      v8Loaded = true
       v8 = V8Host.getV8I18nInstance().createV8Runtime()
       // V8 reports a rejection before an `await` or `.catch` later in the same turn handles it:
       // only those still unhandled once the turn is over are logged.
@@ -127,6 +131,34 @@ class JSRuntime(private val context: Context) {
     ready.await()
   }
 
+  /**
+   * Ends this runtime for a reload (`app.reload`, a switch to another server), as iOS's
+   * `JSRuntime.stop()`: nothing more is delivered to its JS, its timers, requests and sockets
+   * stop, V8 closes and its thread ends. Waits (briefly) for the JS thread to get there, so
+   * whatever the old run sends the engine comes before the engine clears its tree.
+   */
+  fun stop() {
+    if (stopped) return
+    stopped = true
+    val done = CountDownLatch(1)
+    val posted = handler.post {
+      for (r in timers.values) handler.removeCallbacks(r)
+      timers.clear()
+      oneShotDue.clear()
+      for (c in calls.values) c.cancel()
+      calls.clear()
+      for (s in sockets.values) s.cancel()
+      sockets.clear()
+      http.dispatcher.executorService.shutdown()
+      http.connectionPool.evictAll()
+      try { global.close() } catch (_: Throwable) {}
+      try { v8.close() } catch (e: Throwable) { AppLog.write("warn", "closing V8: ${e.message}") }
+      done.countDown()
+      thread.quitSafely()
+    }
+    if (posted && !done.await(STOP_WAIT_MS, TimeUnit.MILLISECONDS)) AppLog.write("warn", "the old JS didn't stop within $STOP_WAIT_MS ms")
+  }
+
   /** Dev builds' driver: runs `code` in the runtime; its errors go to the log. */
   fun evalDev(code: String) {
     if (!BuildConfig.STELLA_DEV) return
@@ -140,7 +172,9 @@ class JSRuntime(private val context: Context) {
    * next until React gives up ("Maximum update depth exceeded").
    */
   fun perform(block: () -> Unit) {
+    if (stopped) return
     handler.post {
+      if (stopped) return@post
       try {
         fireDueTimers()
         block()
@@ -171,6 +205,7 @@ class JSRuntime(private val context: Context) {
 
   /** Calls the global JS function `name` (JS thread). */
   private fun call(name: String, vararg args: Any?) {
+    if (stopped) return
     try {
       global.invokeVoid(name, *args)
     } catch (e: Throwable) {
@@ -225,10 +260,17 @@ class JSRuntime(private val context: Context) {
     global.set("__native", n)
   }
 
+  private companion object {
+    /** Whether V8's library (and the ICU data it reads as it loads) is in, which happens once per process. */
+    @Volatile var v8Loaded = false
+    const val STOP_WAIT_MS = 1000L
+  }
+
   /** `__native`'s functions (JS thread). */
   inner class Natives {
     @V8Function(name = "push")
     fun push(v: V8Value?) {
+      if (stopped) return
       if (v is V8ValueTypedArray) {
         withView(v) { bb, off, len ->
           if (bb.isDirect) Engine.nativePushDirect(bb, off, len) else bytesOf(v)?.let { Engine.nativePush(it, it.size) }
@@ -255,7 +297,7 @@ class JSRuntime(private val context: Context) {
       val delay = maxOf(0L, ms.toLong())
       val r = object : Runnable {
         override fun run() {
-          if (timers[id] !== this) return
+          if (stopped || timers[id] !== this) return
           if (repeats) handler.postDelayed(this, maxOf(1L, delay)) else { timers.remove(id); oneShotDue.remove(id) }
           call("__timerFire", id)
         }
@@ -274,7 +316,7 @@ class JSRuntime(private val context: Context) {
     @V8Function(name = "post")
     fun post(json: String) {
       val m = try { JSONObject(json) } catch (_: Throwable) { return }
-      Handler(Looper.getMainLooper()).post { onAppCommand?.invoke(m) }
+      Handler(Looper.getMainLooper()).post { if (!stopped) onAppCommand?.invoke(m) }
     }
 
     // Storage (localStorage and the UI state): synchronous, like the web's.
@@ -475,7 +517,7 @@ class JSRuntime(private val context: Context) {
  * The cookies `credentials: "include"` requests send and keep, as HTTPCookieStorage.shared does on
  * iOS: in memory, with the persistent ones kept across launches in the app's preferences.
  */
-class StoredCookies(context: Context) : CookieJar {
+class StoredCookies private constructor(context: Context) : CookieJar {
   private val prefs = context.getSharedPreferences("stella-rune-cookies", Context.MODE_PRIVATE)
   private val cookies = ArrayList<Cookie>()
 
@@ -510,8 +552,14 @@ class StoredCookies(context: Context) : CookieJar {
     prefs.edit().putStringSet(KEY, kept).apply()
   }
 
-  private companion object {
-    const val KEY = "cookies"
+  companion object {
+    private const val KEY = "cookies"
+    @Volatile private var instance: StoredCookies? = null
+
+    /** One jar for the process, so a reload's runtime keeps the session cookies the old one had. */
+    fun shared(context: Context): StoredCookies = instance ?: synchronized(this) {
+      instance ?: StoredCookies(context.applicationContext).also { instance = it }
+    }
   }
 }
 

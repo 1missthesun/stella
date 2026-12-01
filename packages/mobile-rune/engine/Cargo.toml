@@ -37,8 +37,8 @@ libc = "0.2"
 [target.'cfg(target_vendor = "apple")'.dependencies]
 wgpu-hal = { version = "30.0.1", default-features = false, features = ["metal"] }
 
-# The Android app's JNI bridge (src/android.rs). winit is Rune's own (patched below); the engine
-# names it only for the NativeActivity entry winit's Android backend links.
+# The Android app's JNI bridge (src/android.rs). winit is Rune's own (patched below); named here
+# only to pick its NativeActivity backend, whose `android_main` entry Rune defines.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 # The app's JVM and Context for crates that reach Android's Java APIs themselves (Iroh's DNS

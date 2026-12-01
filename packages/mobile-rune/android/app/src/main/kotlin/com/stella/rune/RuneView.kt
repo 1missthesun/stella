@@ -14,14 +14,20 @@ import kotlin.math.hypot
 
 /**
  * The surface Rune draws the whole app into (Vulkan), one frame per `Choreographer` vsync while
- * the engine animates, at the display's rate. Touches go to Rune's own touch handling (scroll
+ * the engine animates, at the display's rate. The engine's host is the process's (`App.host`):
+ * the first view creates it, and a view in a recreated activity attaches its surface to it. Touches go to Rune's own touch handling (scroll
  * physics, presses, drags); text fields are real `EditText`s placed over Rune's boxes
  * (`NativeFields`). The counterpart of ios/StellaRune/RuneView.swift.
  */
 @SuppressLint("ViewConstructor")
 class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
-  var host: Long = 0
-    private set
+  var host: Long
+    get() = App.host
+    private set(v) {
+      App.host = v
+    }
+  /** Whether the host draws into this view's surface now. */
+  private val drawing get() = hasSurface && App.surfaceView === this
   private var hasSurface = false
   private var lastW = 0
   private var lastH = 0
@@ -60,9 +66,17 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
         return
       }
       hasSurface = true
+      App.surfaceView = this
       App.onHostReady(this)
-    } else if (!hasSurface) {
+    } else if (!drawing) {
+      // This view's surface again (back from the background), or a recreated activity's view
+      // taking over the host: what may have changed meanwhile goes with it.
       hasSurface = Engine.nativeSurfaceCreated(host, holder.surface, w, h, d)
+      if (hasSurface) {
+        App.surfaceView = this
+        Engine.nativeSetDark(host, dark())
+        App.onHostReady(this)
+      }
     } else if (width != lastW || height != lastH) {
       Engine.nativeResize(host, w, h, d)
     }
@@ -76,7 +90,11 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   }
 
   override fun surfaceDestroyed(holder: SurfaceHolder) {
-    if (host != 0L && hasSurface) Engine.nativeSurfaceDestroyed(host)
+    // Only while the host still draws here: a newer view may have taken it over already.
+    if (host != 0L && drawing) {
+      Engine.nativeSurfaceDestroyed(host)
+      App.surfaceView = null
+    }
     hasSurface = false
     if (scheduled) {
       Choreographer.getInstance().removeFrameCallback(this)
@@ -93,7 +111,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
       return
     }
     main.removeCallbacks(wakeLater)
-    if (!scheduled && host != 0L && hasSurface) {
+    if (!scheduled && host != 0L && drawing) {
       scheduled = true
       Choreographer.getInstance().postFrameCallback(this)
     }
@@ -101,7 +119,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
 
   override fun doFrame(frameTimeNanos: Long) {
     scheduled = false
-    if (host == 0L || !hasSurface) return
+    if (host == 0L || !drawing) return
     Engine.nativeFrame(host, out)
     val drew = out[0] != 0.0
     val animating = out[1] != 0.0
@@ -181,12 +199,5 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     }
     wake()
     return true
-  }
-
-  fun destroy() {
-    if (host != 0L) {
-      Engine.nativeDestroy(host)
-      host = 0
-    }
   }
 }

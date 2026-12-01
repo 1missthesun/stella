@@ -8,14 +8,20 @@
 //   identity token handed to `signIn.social({ provider: "apple", idToken })`.
 // Either way the account session lands in the web build's storage, and the auth state refresh
 // takes the app past the sign-in screen.
+// - Android (no web-auth session or Apple sheet in its app yet): Google through the desktop's
+//   browser handoff (AuthDialog): the backend opens a sign-in request, Google runs in a Custom
+//   Tab, and the app polls until the request completes and claims its session.
 
 import { authClient } from "@/global/auth/lib/auth-client";
+import { claimSessionToken, generateClaimSecret, hashClaimSecret } from "@/global/auth/lib/claim-secret";
+import { applyAndVerifyAccountSessionToken } from "@/global/auth/services/account-connection";
+import { fetchWithDeadline, isTransientRequestError, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import { readBrowserSessionToken } from "@/global/auth/services/auth-storage";
 import { refreshAuthSession, getAuthSessionSnapshot } from "@/global/auth/services/auth-session";
 import { backendUrl } from "@/platform/backend/backend-url";
 import { translateNow } from "@/shared/i18n";
 import type { NativeSignIn, NativeSignInResult } from "../../../../../../desktop-rune/ui/global/auth/native-sign-in";
-import { phoneRequest, PhoneRequestError } from "../../../../../ui/native/app";
+import { phonePost, phoneRequest, PhoneRequestError } from "../../../../../ui/native/app";
 
 /** The scheme the backend trusts for native callbacks (`STELLA_MOBILE_SCHEME`, the RN app's). */
 const SCHEME = "stella-mobile";
@@ -100,6 +106,52 @@ async function appleSignIn(): Promise<NativeSignInResult> {
   return await adoptSession();
 }
 
+const LINK_POLL_INTERVAL_MS = 2_500;
+const LINK_TIMEOUT_MS = 2 * 60_000;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Android: Google in a Custom Tab, through the backend's sign-in request (`desktop-social`) that the app polls and claims. */
+async function linkSignIn(loginHint: string | null | undefined): Promise<NativeSignInResult> {
+  const startFailed = t("global.auth.googleStartFailed");
+  const base = backendUrl!.replace(/\/+$/, "");
+  const claimSecret = generateClaimSecret();
+  const start = await fetchWithDeadline(
+    fetch,
+    `${base}/api/auth/desktop-social/start`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "google", claimHash: await hashClaimSecret(claimSecret) }) },
+    { label: "sign-in", timeoutMs: REQUEST_BUDGET_MS.call },
+  );
+  const request = (await start.json().catch(() => null)) as { requestId?: string; callbackURL?: string; error?: string } | null;
+  if (!start.ok || !request?.requestId || !request.callbackURL) return { error: request?.error || startFailed };
+  const result = (await authClient.signIn.social({
+    provider: "google",
+    callbackURL: request.callbackURL,
+    disableRedirect: true,
+    ...(loginHint ? { loginHint } : {}),
+  })) as SocialResult;
+  const url = result?.data?.url;
+  if (result?.error || !url) return { error: errorOf(result, startFailed) };
+  phonePost({ cmd: "openURL", url, inApp: true });
+  const deadline = Date.now() + LINK_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await wait(LINK_POLL_INTERVAL_MS);
+    const response = await fetchWithDeadline(fetch, `${base}/api/auth/link/status?requestId=${encodeURIComponent(request.requestId)}`, {}, { label: "sign-in status", timeoutMs: REQUEST_BUDGET_MS.lookup }).catch((error: unknown) => {
+      if (isTransientRequestError(error)) return null;
+      throw error;
+    });
+    if (!response?.ok) continue;
+    const status = ((await response.json().catch(() => null)) as { status?: string } | null)?.status;
+    if (status === "completed") {
+      const token = await claimSessionToken(base, request.requestId, claimSecret);
+      if (!token) return { error: t("global.auth.googleNoSession") };
+      await applyAndVerifyAccountSessionToken(token);
+      return signedIn() ? { ok: true } : { error: t("global.auth.googleNoSession") };
+    }
+    if (status === "expired") return { error: t("global.auth.googleExpired") };
+  }
+  return { error: t("global.auth.googleTimedOut") };
+}
+
 const guard = (run: () => Promise<NativeSignInResult>) => async (): Promise<NativeSignInResult> => {
   try {
     return await run();
@@ -110,7 +162,17 @@ const guard = (run: () => Promise<NativeSignInResult>) => async (): Promise<Nati
 
 export type { NativeSignIn, NativeSignInResult };
 
-export const nativeSignIn: NativeSignIn | null = {
-  google: (loginHint) => guard(() => webSignIn("google", loginHint, t("mobile.login.googleStartFailed")))(),
-  apple: guard(appleSignIn),
-};
+/**
+ * iOS runs the web-auth sheet and Apple's own. Android's app has neither (`auth.webSession`,
+ * `auth.apple`) yet: Google goes through the browser handoff, and Apple isn't offered.
+ */
+export const nativeSignIn: NativeSignIn | null =
+  __native.env.platform === "ios"
+    ? {
+        google: (loginHint) => guard(() => webSignIn("google", loginHint, t("mobile.login.googleStartFailed")))(),
+        apple: guard(appleSignIn),
+      }
+    : {
+        google: (loginHint) => guard(() => linkSignIn(loginHint))(),
+        apple: null,
+      };

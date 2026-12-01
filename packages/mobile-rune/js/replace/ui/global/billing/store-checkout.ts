@@ -11,6 +11,8 @@ export type { StoreCheckoutFields };
 const STOREFRONT_TIMEOUT_MS = 5_000;
 
 export async function storefrontCountry(): Promise<string | null> {
+  // StoreKit is iOS's; Android's app has no store lookup.
+  if (__native.env.platform !== "ios") return null;
   const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), STOREFRONT_TIMEOUT_MS));
   const lookup = phoneRequest<{ countryCode: string | null }>("storefront.country").then((r) => r.countryCode?.trim().toUpperCase() || null, () => null);
   return await Promise.race([lookup, timeout]);

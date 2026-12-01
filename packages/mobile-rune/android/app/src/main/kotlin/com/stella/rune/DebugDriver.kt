@@ -30,7 +30,9 @@ object DebugDriver {
   private val main = Handler(Looper.getMainLooper())
   private var file: File? = null
 
+  /** Once per process (a recreated activity calls it again). */
   fun start(a: Activity) {
+    if (file != null) return
     val f = File(a.filesDir, "driver.txt")
     file = f
     f.delete()

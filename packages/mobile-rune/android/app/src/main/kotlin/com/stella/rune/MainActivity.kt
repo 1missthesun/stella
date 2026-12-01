@@ -1,8 +1,8 @@
 package com.stella.rune
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.app.UiModeManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -26,12 +26,31 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-/** The whole app: one Rune view (Vulkan), the JS runtime driving it, and Android's text fields. */
+/**
+ * The whole app: one Rune view (Vulkan), the JS runtime driving it, and Android's text fields.
+ * The engine, its host and the JS live as long as the process, not the activity: when the system
+ * destroys and recreates the activity (a configuration change, "Don't keep activities", the
+ * activity reclaimed in the background), the new one shows the same engine and JS again. The
+ * engine calls back into this object, never into an activity.
+ */
 @SuppressLint("StaticFieldLeak")
-object App {
-  var activity: MainActivity? = null
-  var rune: RuneView? = null
-  var js: JSRuntime? = null
+object App : Engine.Callbacks {
+  @Volatile var activity: MainActivity? = null
+  /** The current activity's view; the engine's `wake` reaches it from any thread. */
+  @Volatile var rune: RuneView? = null
+  @Volatile var js: JSRuntime? = null
+  /** The engine's host (`nativeCreate`), one per process; 0 until the first surface. */
+  var host: Long = 0
+  /** The view whose surface the host draws into now, if any. */
+  var surfaceView: RuneView? = null
+  private var booted = false
+  private lateinit var appContext: Context
+  private lateinit var bundle: File
+  /** What the bundle was started with, for a reload; and how many reloads this process has had. */
+  private var bootEnv: Map<String, Any?> = emptyMap()
+  private var reloads = 0
+  /** Whether the app is on screen, as TS last heard (`app.visible`). */
+  private var visible = true
   var dark = false
   /** The app's own theme (`webview.colorScheme`), which needn't follow the system's; null until it says. */
   var themeDark: Boolean? = null
@@ -49,6 +68,99 @@ object App {
   var traceNative = false
   /** What the app calls itself on its HTTP requests and in `navigator.userAgent`: an Android phone, as Chrome on one does. */
   val userAgent: String = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; ${Build.MODEL}) AppleWebKit/537.36 (KHTML, like Gecko) StellaRune/0.1 Mobile Safari/537.36"
+
+  // Engine.Callbacks, through JNI (engine/src/android.rs).
+  override fun event(line: ByteArray) {
+    js?.deliver(line)
+  }
+
+  override fun nativeMessage(json: ByteArray) {
+    val m = try { JSONObject(String(json, Charsets.UTF_8)) } catch (_: Throwable) { return }
+    native(m)
+  }
+
+  override fun wake() {
+    rune?.wake()
+  }
+
+  /**
+   * Once per process, from the first activity's `onCreate`: the log, the bundled files, the engine
+   * and the JS. False when they are already running (a recreated or relaunched activity).
+   */
+  fun boot(a: MainActivity): Boolean {
+    if (booted) return false
+    booted = true
+    appContext = a.applicationContext
+    AppLog.open(appContext)
+    val res = Resources.extract(appContext)
+    AppFonts.register(File(res, "fonts"))
+    Engine.nativeInit(this, appContext)
+    val dm = a.resources.displayMetrics
+    val stellaEnv = HashMap<String, Any?>()
+    // Settings from the launching intent (adb's `-e STELLA_…`): development builds only, since any
+    // app or web link can start this exported activity with extras.
+    if (BuildConfig.STELLA_DEV) a.intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
+    traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
+    val docs = File(appContext.filesDir, "Documents").also { it.mkdirs() }
+    bootEnv = hashMapOf(
+      "resources" to res.path,
+      "documents" to docs.path,
+      "caches" to appContext.cacheDir.path,
+      "tmp" to File(appContext.cacheDir, "tmp").also { it.mkdirs() }.path,
+      "platform" to "android",
+      "osVersion" to Build.VERSION.RELEASE,
+      "model" to Build.MODEL,
+      "scale" to dm.density.toDouble(),
+      "width" to (dm.widthPixels / dm.density).toDouble(),
+      "height" to (dm.heightPixels / dm.density).toDouble(),
+      "dark" to dark,
+      "processStartMs" to processStartMs,
+      "locale" to Locale.getDefault().toLanguageTag(),
+      "userAgent" to userAgent,
+      "args" to ArrayList<String>(),
+      "env" to stellaEnv,
+    )
+    bundle = File(res, "app.js")
+    val runtime = JSRuntime(appContext)
+    runtime.onAppCommand = { command(it) }
+    js = runtime
+    runtime.start(bundle, bootEnv)
+    return true
+  }
+
+  /**
+   * Starts the app's JS again in a fresh runtime, as iOS's `App.reload()` does: after a switch to
+   * another server, whose address the bundle reads as it starts, or the error screen's Reload.
+   * The engine and the window stay. The old runtime is stopped first, then the engine clears what
+   * it left in the tree; the new one numbers its elements from `reloads` × 10⁸ (`env.reloads`).
+   */
+  private fun reload() {
+    val old = js ?: return
+    old.onAppCommand = null
+    old.stop()
+    Engine.nativeResetTree()
+    reloads += 1
+    NativeFields.removeAll()
+    val next = JSRuntime(appContext)
+    next.onAppCommand = { command(it) }
+    js = next
+    val env = HashMap(bootEnv)
+    env["reloads"] = reloads
+    env["dark"] = dark
+    // A dev sign-in's one-time token was spent by the first run.
+    @Suppress("UNCHECKED_CAST")
+    (env["env"] as? Map<String, Any?>)?.let { env["env"] = HashMap(it).apply { remove("STELLA_OTT") } }
+    AppLog.write("info", "reloading the JS ($reloads)")
+    next.start(bundle, env)
+    rune?.wake()
+  }
+
+  /** The app came on screen or left it (the activity's onStart / onStop), as iOS's RuneView reports it. */
+  fun setVisible(on: Boolean) {
+    if (on == visible) return
+    visible = on
+    js?.deliver(JSONObject().put("t", "app.visible").put("visible", on).toString())
+  }
 
   fun onHostReady(view: RuneView) {
     val h = view.host
@@ -102,21 +214,26 @@ object App {
     if (traceNative) AppLog.write("debug", "haptic '$kind' → feedback $c (${if (done) "played" else "off"})")
   }
 
-  /** Commands from TS (through the engine's `native` commands or `__native.post`). */
+  /**
+   * Commands from TS (through the engine's `native` commands or `__native.post`). A request this
+   * app doesn't handle (`{cmd, id}` from ui/native/app.ts's `phoneRequest`) is answered as
+   * unsupported, so its caller moves on instead of waiting.
+   */
   fun command(m: JSONObject) {
-    val a = activity ?: return
     if (Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {
       "clipboard.writeText" -> Pickers.write(m.optString("text"), null)
       "clipboard.writeHTML" -> Pickers.write(m.optString("text"), m.optString("html").ifEmpty { null })
-      "shell.openExternal", "openURL" -> openURL(a, m.optString("url").ifEmpty { return }, m.optBoolean("inApp", false))
-      "share" -> share(a, m)
+      "shell.openExternal", "openURL" -> openURL(a ?: return, m.optString("url").ifEmpty { return }, m.optBoolean("inApp", false))
+      "share" -> share(a ?: return, m)
       "haptic" -> haptic(m.optString("kind").ifEmpty { m.optString("style") })
       "app.setBadge" -> {}
+      "app.reload" -> reload()
       "webview.colorScheme" -> themeDark = m.optBoolean("dark")
       // Back with nothing left to close: leave the app as Android's own back does, keeping it alive (as React Native's).
-      "app.background" -> a.moveTaskToBack(true)
+      "app.background" -> a?.moveTaskToBack(true)
       "firstContent" -> if (firstContentMs == 0.0) {
         firstContentMs = SystemClock.uptimeMillis() - processStartMs
         AppLog.write("info", String.format("first content %.1f ms after process start", firstContentMs))
@@ -130,8 +247,18 @@ object App {
         rune?.recording = false
         writePerf(m.optString("label").ifEmpty { "run" })
       }
-      else -> AppLog.write("warn", "unknown app command $cmd")
+      else -> {
+        AppLog.write("warn", "unknown app command $cmd")
+        unsupported(m)
+      }
     }
+  }
+
+  /** `{t:"phone.reply", id, ok:false, code:"unsupported"}` for a request (one with an id) nothing here answers. */
+  private fun unsupported(m: JSONObject) {
+    if (!m.has("id") || m.isNull("id")) return
+    val reply = JSONObject().put("t", "phone.reply").put("id", m.get("id")).put("ok", false).put("error", "unsupported").put("code", "unsupported")
+    js?.deliver(reply.toString())
   }
 
   /** A web page in a Custom Tab over the app when `inApp`, else whichever app handles the URL. */
@@ -175,7 +302,6 @@ object App {
 
   private fun writePerf(label: String) {
     val r = rune ?: return
-    val a = activity ?: return
     val times = r.frameTimes
     val gaps = JSONArray()
     for (i in 1 until times.size) gaps.put((times[i] - times[i - 1]) * 1000)
@@ -183,7 +309,7 @@ object App {
     for (c in r.frameCpuUs) cpu.put(c / 1000)
     val mem = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
     val obj = JSONObject().put("label", label).put("frames", times.size).put("gapsMs", gaps).put("cpuMs", cpu).put("pssMB", mem.totalPss / 1024.0)
-    val f = File(a.filesDir, "perf-$label.json")
+    val f = File(appContext.filesDir, "perf-$label.json")
     f.writeText(obj.toString())
     AppLog.write("info", "perf $label: ${times.size} frames → ${f.name}")
   }
@@ -192,19 +318,17 @@ object App {
 class MainActivity : ComponentActivity() {
   private lateinit var root: FrameLayout
   private lateinit var rune: RuneView
-  private val js by lazy { JSRuntime(applicationContext) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     App.activity = this
-    AppLog.open(this)
     Pickers.register(this)
     window.setDecorFitsSystemWindows(false)
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT
     App.dark = isDark(resources.configuration)
-    val res = Resources.extract(this)
-    AppFonts.register(File(res, "fonts"))
+    // The engine and the JS start with the process; a recreated activity finds them running.
+    val firstBoot = App.boot(this)
 
     root = FrameLayout(this)
     root.isFocusableInTouchMode = true
@@ -213,9 +337,8 @@ class MainActivity : ComponentActivity() {
     root.addView(rune, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     setContentView(root)
     App.rune = rune
-    App.js = js
-    NativeFields.container = root
-    NativeFields.focusSink = root
+    // The text fields a previous activity showed move into this one.
+    NativeFields.attach(root)
 
     root.setOnApplyWindowInsetsListener { _, insets ->
       val d = resources.displayMetrics.density
@@ -223,7 +346,7 @@ class MainActivity : ComponentActivity() {
       App.safeArea = floatArrayOf(bars.top / d, bars.right / d, bars.bottom / d, bars.left / d)
       App.keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom / d
       val h = rune.host
-      if (h != 0L) {
+      if (h != 0L && App.surfaceView === rune) {
         Engine.nativeSafeArea(h, App.safeArea[0], App.safeArea[1], App.safeArea[2], App.safeArea[3])
         Engine.nativeKeyboard(h, App.keyboard)
         rune.wake()
@@ -231,53 +354,24 @@ class MainActivity : ComponentActivity() {
       insets
     }
 
-    Engine.nativeInit(object : Engine.Callbacks {
-      override fun event(line: ByteArray) = js.deliver(line)
-      override fun nativeMessage(json: ByteArray) {
-        val m = try { JSONObject(String(json, Charsets.UTF_8)) } catch (_: Throwable) { return }
-        App.native(m)
-      }
-      override fun wake() = rune.wake()
-    }, applicationContext)
     rune.onFirstFrame = {
-      App.firstFrameMs = SystemClock.uptimeMillis() - App.processStartMs
-      AppLog.write("info", String.format("first frame %.1f ms after process start", App.firstFrameMs))
+      if (App.firstFrameMs == 0.0) {
+        App.firstFrameMs = SystemClock.uptimeMillis() - App.processStartMs
+        AppLog.write("info", String.format("first frame %.1f ms after process start", App.firstFrameMs))
+      }
     }
-    js.onAppCommand = { App.command(it) }
+    if (!firstBoot) AppLog.write("info", "activity recreated; showing the running engine and JS again")
 
-    val dm = resources.displayMetrics
-    val stellaEnv = HashMap<String, Any?>()
-    // Settings from the launching intent (adb's `-e STELLA_…`): development builds only, since any
-    // app or web link can start this exported activity with extras.
-    if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
-    App.traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
-    val docs = File(filesDir, "Documents").also { it.mkdirs() }
-    val env = hashMapOf<String, Any?>(
-      "resources" to res.path,
-      "documents" to docs.path,
-      "caches" to cacheDir.path,
-      "tmp" to File(cacheDir, "tmp").also { it.mkdirs() }.path,
-      "platform" to "android",
-      "osVersion" to Build.VERSION.RELEASE,
-      "model" to Build.MODEL,
-      "scale" to dm.density.toDouble(),
-      "width" to (dm.widthPixels / dm.density).toDouble(),
-      "height" to (dm.heightPixels / dm.density).toDouble(),
-      "dark" to App.dark,
-      "processStartMs" to App.processStartMs,
-      "locale" to Locale.getDefault().toLanguageTag(),
-      "userAgent" to App.userAgent,
-      "args" to ArrayList<String>(),
-      "env" to stellaEnv,
-    )
-    js.start(File(res, "app.js"), env)
-    // Opened by a link (a computer's pairing QR code): TS hears it once the bundle has run.
-    intent?.data?.let { u -> if (!(BuildConfig.STELLA_DEV && u.host == "debug")) js.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString()) }
+    // Opened by a link (a computer's pairing QR code): TS hears it once the bundle has run. A
+    // recreated activity carries the intent its first one already delivered.
+    if (savedInstanceState == null) {
+      intent?.data?.let { u -> if (!(BuildConfig.STELLA_DEV && u.host == "debug")) App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString()) }
+    }
     // Back goes to TS, which closes what is on top (a menu or dialog, a drawer, a full-screen view),
     // returns to the Chat tab, or asks to leave (`app.background`).
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
-        js.deliver(JSONObject().put("t", "phone.back").toString())
+        App.js?.deliver(JSONObject().put("t", "phone.back").toString())
       }
     })
     if (BuildConfig.STELLA_DEV) DebugDriver.start(this)
@@ -294,6 +388,17 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    App.setVisible(true)
+  }
+
+  override fun onStop() {
+    // An activity being recreated comes straight back: the app never left the screen.
+    if (!isChangingConfigurations) App.setVisible(false)
+    super.onStop()
+  }
+
   override fun onResume() {
     super.onResume()
     App.pushAccessibility()
@@ -303,13 +408,14 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     val u = intent.data ?: return
     if (BuildConfig.STELLA_DEV && DebugDriver.handle(u)) return
-    js.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString())
+    App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString())
   }
 
   override fun onDestroy() {
-    if (isFinishing) {
-      rune.destroy()
-    }
+    // The engine, its host and the JS belong to the process and stay; the view's surface has
+    // already left the host (surfaceDestroyed). The next activity draws them again.
+    if (App.activity === this) App.activity = null
+    if (App.rune === rune) App.rune = null
     super.onDestroy()
   }
 
@@ -318,7 +424,7 @@ class MainActivity : ComponentActivity() {
 
 /** The APK's assets (app.js, fonts, images) as files, which the JS side and the engine read by path. */
 object Resources {
-  fun extract(a: Activity): File {
+  fun extract(a: Context): File {
     val stamp = a.packageManager.getPackageInfo(a.packageName, 0).lastUpdateTime
     val dir = File(a.filesDir, "res")
     val mark = File(dir, ".stamp")
@@ -329,7 +435,7 @@ object Resources {
     return dir
   }
 
-  private fun copy(a: Activity, path: String, to: File) {
+  private fun copy(a: Context, path: String, to: File) {
     val list = a.assets.list(path) ?: return
     if (list.isEmpty()) {
       to.parentFile?.mkdirs()

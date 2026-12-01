@@ -117,6 +117,40 @@ object NativeFields {
     }
   }
 
+  /**
+   * The activity's root the fields sit in. A recreated activity brings a new one: each field the
+   * engine still has is made again in it (same look, text, place and visibility), since an
+   * EditText belongs to the activity it was made in.
+   */
+  fun attach(root: FrameLayout) {
+    val old = container
+    container = root
+    focusSink = root
+    if (old == null || old === root) return
+    for (f in fields.values.toList()) {
+      val shown = f.view.visibility == View.VISIBLE
+      val selStart = f.view.selectionStart
+      val selEnd = f.view.selectionEnd
+      val look = JSONObject(f.look.toString()).put("value", f.text)
+      look.remove("autoFocus")
+      fields.remove(f.n)
+      old.removeView(f.view)
+      configure(f.n, look)
+      val g = fields[f.n] ?: continue
+      g.look = f.look
+      if (f.placed[2] >= 0) place(g, f.placed)
+      if (!shown) g.view.visibility = View.INVISIBLE
+      if (selStart >= 0) select(g, selStart, if (selEnd >= 0) selEnd else selStart)
+    }
+  }
+
+  /** Every field leaves (the JS starts again: `app.reload`). */
+  fun removeAll() {
+    blur()
+    for (f in fields.values) container?.removeView(f.view)
+    fields.clear()
+  }
+
   fun tapOutside() {
     blur()
   }

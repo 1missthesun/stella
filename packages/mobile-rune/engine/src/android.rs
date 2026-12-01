@@ -129,8 +129,14 @@ fn host(h: jlong) -> *mut Host {
     h as usize as *mut Host
 }
 
+/// Once per process: `callbacks` must live as long as it (the app's process-level `App`, not an
+/// activity, which the system may destroy and recreate while the engine and the JS carry on). A
+/// later call (a recreated activity) changes nothing.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeInit(env: JNIEnv, _class: JClass, callbacks: JObject, context: JObject) {
+    if CALLBACKS.get().is_some() {
+        return;
+    }
     stderr_to_logcat();
     if let Ok(vm) = env.get_java_vm() {
         init_android_context(&env, &vm, &context);
@@ -140,6 +146,12 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeInit(env: JNIEnv, _clas
         let _ = CALLBACKS.set(g);
     }
     ffi::sme_init(on_event, on_native, std::ptr::null_mut());
+}
+
+/// The JS was stopped for a new run (`app.reload`): clears what the old run left in the tree.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeResetTree(_env: JNIEnv, _class: JClass) {
+    ffi::sme_reset_tree();
 }
 
 #[unsafe(no_mangle)]
@@ -287,7 +299,5 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeFieldEvent(env: JNIEnv,
     unsafe { ffi::sme_field_event(node as u32, bytes.as_ptr(), bytes.len()) };
 }
 
-/// winit's NativeActivity glue (linked in through Rune) names this entry; the app has its own
-/// Activity, so it never runs.
-#[unsafe(no_mangle)]
-pub extern "Rust" fn android_main(_app: winit::platform::android::activity::AndroidApp) {}
+// winit's NativeActivity glue (linked in through Rune) names an `android_main` entry, which Rune
+// itself defines (rune/src/platform/android.rs); the app has its own Activity, so it never runs.

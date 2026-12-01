@@ -74,7 +74,7 @@ import {
   cloudAgentMessageTool,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
-import { starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
+import { isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   finishedBefore,
   IDLE_STOP_NUDGE,
@@ -876,18 +876,27 @@ export const runAgentTurn = (
               quietEnd: {
                 done: () => messenger.report() !== undefined,
                 nudge: async (live) => {
-                  if (nudged || messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
+                  if (messenger.report() !== undefined || messenger.sentToStarter()) return undefined;
+                  const teammates = () => unansweredTeammates([...turnLog].reverse().concat(earlierHistory()));
+                  // Reminded once already: what can still wake it now decides between waiting and a silent end.
+                  if (nudged) {
+                    if (!live) wakers = (await messenger.wakers(teammates())).wakers;
+                    return undefined;
+                  }
                   if (live && !starterMessageSender(turnInputs)) return undefined;
+                  const standing = await messenger.wakers(teammates());
+                  wakers = standing.wakers;
                   // Already finished (its report is in) and nothing from its starter or the user this run (a teammate's
-                  // note woke it): a quiet end owes nothing, and it stays finished, as on a computer.
-                  if (!live && finishedBefore([...turnLog].reverse().concat(earlierHistory()))) {
+                  // note woke it): a quiet end owes nothing, and it stays finished, as on a computer. Unless this run
+                  // started a helper or a schedule aimed at itself: that is a promised follow-up it waits for.
+                  if (!live && !standing.startedWork && finishedBefore([...turnLog].reverse().concat(earlierHistory()))) {
                     finishedAgain = true;
                     return undefined;
                   }
-                  // A helper of its own or a teammate it messaged that is still at work wakes it with their answer:
-                  // that is waiting, not a silent end, so no reminder.
-                  wakers = await messenger.wakers(unansweredTeammates([...turnLog].reverse().concat(earlierHistory())));
-                  if (wakers.length > 0) return undefined;
+                  // A helper of its own or a schedule aimed at it wakes it with their result: that is waiting, not a
+                  // silent end, so no reminder. A teammate it messaged may answer too, but owes it nothing, so that
+                  // possible reply doesn't stand in for the reminder.
+                  if (wakers.some((waker) => !isTeammateWaker(waker))) return undefined;
                   nudged = true;
                   return IDLE_STOP_NUDGE;
                 },
@@ -1214,7 +1223,8 @@ export const explicitEnding = (turn: {
 }): { finalText: string; waitingFor?: string; finished?: true } => {
   if (turn.report !== undefined) return { finalText: turn.report };
   if (turn.finishedAgain) return { finalText: "", finished: true };
-  if (turn.nudged && !turn.sentToStarter) return { finalText: silentEndReport(turn.lastWords) };
+  // Reminded, it still sent nothing, and nothing can wake it (a teammate it is waiting on can): a silent end.
+  if (turn.nudged && !turn.sentToStarter && (turn.wakers?.length ?? 0) === 0) return { finalText: silentEndReport(turn.lastWords) };
   return {
     finalText: turn.lastWords,
     waitingFor: idleWaitingFor([...(turn.sentToStarter ? [STARTER_REPLY_WAKER] : []), ...(turn.wakers ?? [])]),

@@ -40,7 +40,7 @@ import {
   type AgentInputSender,
   type AgentStanding,
 } from "@stella/contracts/agent-rules";
-import { helperStoppedText, helperWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
+import { helperStoppedText, helperWaker, isTeammateWaker, isUnlistedWaker, starterMessageSender, teammateWaker, unansweredTeammates, UNLISTED_WORK_WAKER } from "@stella/contracts/agent-waiting";
 import { AGENT_REPORT_MAX_CHARS, parseAgentReportId } from "@stella/contracts/backend/agent-reports";
 import {
   DONE_ACCEPTED_TEXT,
@@ -1336,6 +1336,9 @@ export function stellaAgents(host: StellaAgentsHost) {
             agent.reported.push(settled.answer);
             const nudged = reporter.input.nudge === true || isIdleStopNudge(message);
             const live = wakersAtEnd === undefined ? undefined : wakersAtEnd.length > 0;
+            // A teammate it messaged may answer, but owes it nothing: that possible reply wakes it, yet never stands in
+            // for the one reminder a quiet end gets (its result would otherwise reach nobody).
+            const ownLive = wakersAtEnd === undefined ? undefined : wakersAtEnd.some((waker) => !isTeammateWaker(waker));
             const said = turn as Awaited<ReturnType<typeof turnToStarter>> | undefined;
             const owes = said !== undefined && (said.tookStarter || agent.owesStarter === true);
             // Its report was in, but this run started something that wakes it (a command, monitor or schedule): that is a
@@ -1352,7 +1355,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             );
             if (said && !said.sent && owes && coming) agent.owesStarter = true;
             const quiet = said !== undefined && !said.sent && !coming && !reporter.input.fromUser;
-            const remind = quiet && !nudged && !finished && (owes || live === false);
+            const remind = quiet && !nudged && !finished && (owes || ownLive === false);
             const waitingOnYou = coming
               ? []
               : await takeWaitingOnYou(tx, agentConversationId, standingAtEnd?.elsewhereWaitingOnYou ?? [], said?.messaged ?? []);
@@ -3651,7 +3654,9 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
       // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
       const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
-      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || wakers?.length === 0);
+      // A teammate's possible reply wakes it but is owed nothing, so it doesn't stand in for the reminder.
+      const ownLive = wakers === undefined ? undefined : wakers.some((waker) => !isTeammateWaker(waker));
+      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || ownLive === false);
       if (remind || waitingOnYou.length > 0) {
         if (remind) {
           nudged = true;
@@ -4001,7 +4006,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             if (wait.live) found.push(helperWaker(row.description, row.waitingFor));
           }
         } else if (teammates.includes(row.threadId) && atWork) {
-          found.push(teammateWaker(row.description));
+          found.push(teammateWaker(row.description, row.threadId));
         }
       }
     }

@@ -114,6 +114,39 @@ export const helperWaker = (description: string, waitingFor?: string): string =>
   return waitingFor === undefined ? `your helper ${name} at work` : `your helper ${name}, itself waiting for ${waitingFor}`;
 };
 
-/** A teammate the task messaged that hasn't answered and is still at work, as one of its wakers. */
-export const teammateWaker = (description: string): string =>
-  `a reply from "${description.replace(/\s+/g, " ").trim().slice(0, 80)}", which you messaged and is still at work`;
+const TEAMMATE_WAKER_PREFIX = "a reply from \"";
+const TEAMMATE_WAKER_SUFFIX = ", which you messaged and is still at work";
+const TEAMMATE_WAKER_RE = /^a reply from ".*" \(thread_id: ([^\s()]+)\), which you messaged and is still at work$/su;
+
+/**
+ * A teammate the task messaged that hasn't answered and is still at work, as one of its wakers. It names the
+ * teammate's thread, so Stella's account can wake the task when that teammate stops being at work without replying.
+ */
+export const teammateWaker = (description: string, threadId: string): string =>
+  `${TEAMMATE_WAKER_PREFIX}${description.replace(/\s+/g, " ").trim().slice(0, 80)}" (thread_id: ${threadId})${TEAMMATE_WAKER_SUFFIX}`;
+
+/**
+ * A teammate's possible reply: it can wake the task, but nothing is owed (a message without done is a note the
+ * teammate may or may not answer), so it never stands in for the reminder a quiet end gets.
+ */
+export const isTeammateWaker = (waker: string): boolean => {
+  const text = waker.trim();
+  return text.startsWith(TEAMMATE_WAKER_PREFIX) && text.endsWith(TEAMMATE_WAKER_SUFFIX);
+};
+
+/** The teammate's thread named by a teammate waker. */
+export const teammateWakerThreadId = (waker: string): string | undefined => TEAMMATE_WAKER_RE.exec(waker.trim())?.[1];
+
+export const TEAMMATE_GONE_MARK = "[wake: no reply is coming]";
+
+/** To a task whose wait was only for these teammates' replies, once none of them is at work any more. */
+export const teammatesGoneText = (teammates: ReadonlyArray<{ threadId: string; description: string }>): string => {
+  const one = teammates.length === 1;
+  const names = teammates
+    .map((teammate) => `"${teammate.description.replace(/\s+/g, " ").trim().slice(0, 80)}" (thread_id: ${teammate.threadId})`)
+    .join(", ");
+  return [
+    `${TEAMMATE_GONE_MARK} You ended your turn waiting for a reply from ${names}. ${one ? "It is" : "They are"} no longer at work and sent you nothing, so nothing is going to wake you.`,
+    `If you still need ${one ? "its" : "their"} answer, message ${one ? "it" : "them"} again (that starts ${one ? "its" : "their"} next run). Otherwise carry on without it, or send what you have with send_message (done: true for a finished report).`,
+  ].join(" ");
+};

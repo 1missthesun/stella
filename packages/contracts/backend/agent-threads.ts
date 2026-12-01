@@ -128,8 +128,11 @@ export const agentMessageDelivery = (result: AgentControlResult): AgentMessageDe
 
 export type AgentTaskMessageResult = { text: string; starter: boolean };
 
-/** What can still wake a task whose turn ends with no report: its helpers and the teammates it messaged that are still at work. */
-export type AgentTaskWakersResult = { wakers: string[] };
+/**
+ * What can still wake a task whose turn ends with no report: its helpers and the teammates it messaged that are still
+ * at work, and schedules aimed at it. `startedWork`: the asking turn started one of its helpers or schedules.
+ */
+export type AgentTaskWakersResult = { wakers: string[]; startedWork?: true };
 
 export type AgentThreadPlacement = "cloud" | "computer";
 

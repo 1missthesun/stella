@@ -18,5 +18,7 @@ export type CloudAgentMessageResponse =
       text: string;
       starter: boolean;
       wakers?: string[];
+      /** With wakers: the asking turn started one of the helpers or schedules among them. */
+      startedWork?: true;
     }
   | { ok: false; error: string };

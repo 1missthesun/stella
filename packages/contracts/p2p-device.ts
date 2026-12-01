@@ -71,6 +71,13 @@ export const createPeerStore = (transport: P2pTransport) => {
   const forgotten = new Map<string, number>();
   /** The newest change of any kind that arrived as an event. */
   let seen = 0;
+  /**
+   * The newest change a snapshot applied here includes. An event it covers is already in what's
+   * shown, even once the per-computer marks are pruned: applied late (the engine emits after
+   * letting go of its lock), it would put back a state the computer has left, and an unchanged
+   * state is never sent again.
+   */
+  let snapshotRev = -1;
 
   const apply = (raw: RawPeers) => {
     const rev = typeof raw.rev === "number" ? raw.rev : null;
@@ -84,6 +91,8 @@ export const createPeerStore = (transport: P2pTransport) => {
       });
     peers = { devices: raw.devices.map((d) => ({ ...d, connected: Boolean(d.connected) })), computers: withUpdates(computers) };
     markLoaded();
+    // Everything up to its change is in it, even when events have since gone past it.
+    if (rev !== null) snapshotRev = Math.max(snapshotRev, rev);
     if (rev !== null && rev < seen) {
       // Older than an event already here: what only a fresh snapshot can say (a device's state,
       // a computer paired since) comes with the next one.
@@ -116,6 +125,8 @@ export const createPeerStore = (transport: P2pTransport) => {
   transport.on((event) => {
     if (event.kind !== "computer" && event.kind !== "device") return;
     const rev = typeof event.rev === "number" ? event.rev : null;
+    // Already part of the last snapshot read: nothing to apply, nothing to read again.
+    if (rev !== null && rev <= snapshotRev) return;
     if (rev !== null) seen = Math.max(seen, rev);
     if (event.kind === "computer") {
       const { kind: _kind, id, name, rev: _rev, ...link } = event;

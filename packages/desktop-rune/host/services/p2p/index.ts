@@ -102,7 +102,9 @@ export function startP2p(api: DesktopApi): void {
   const transport = engineTransport;
   store = createPeerStore(transport);
   const chatsFile = join(p2pDataDir(), "chats.json");
-  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length, preview) => chats!.readDrive(computerId, path, offset, length, preview));
+  const drives = linkDrive(localOwnerBaseUrl, (computerId, path, offset, length, preview, version) =>
+    chats!.readDrive(computerId, path, offset, length, preview, version),
+  );
   addLocalOwnerRoute(drives.handle);
   chats = createComputerLink(transport, store, {
     remembered: {

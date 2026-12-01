@@ -130,7 +130,9 @@ const fetching = new Map<string, Promise<DriveFileUrl>>();
 
 /**
  * A file of a computer's own Drive, kept in this phone's cache: the computer's `drive.fileUrl` names
- * its own loopback, so the file comes over the link once per version and opens from here.
+ * its own loopback, so the file comes over the link once per version and opens from here. Every
+ * chunk is read at the version `drive.fileUrl` named, and only a copy of exactly its size takes that
+ * version's place in the cache.
  */
 export const computerDriveFile = (conversationId: string, path: string): Promise<DriveFileUrl> => {
   const owner = computerLink.ownerFor(conversationId);
@@ -148,17 +150,23 @@ export const computerDriveFile = (conversationId: string, path: string): Promise
       const part = new File(folder, `${name}.part`);
       part.create({ overwrite: true });
       const handle = part.open();
+      let received = 0;
       try {
-        for (let offset = 0; offset < file.sizeBytes; ) {
-          const chunk = await computerLink.readDrive(owner.computerId, path, offset);
+        while (received < file.sizeBytes) {
+          const chunk = await computerLink.readDrive(owner.computerId, path, received, undefined, undefined, file.version);
+          if (chunk.size !== file.sizeBytes) throw new Error("The file changed on the computer while it was being read.");
           const bytes = fromBase64(chunk.data);
           handle.writeBytes(bytes);
-          offset += bytes.length;
+          received += bytes.length;
           if (chunk.done) break;
           if (bytes.length === 0) throw new Error("The file stopped coming.");
         }
       } finally {
         handle.close();
+      }
+      if (received !== file.sizeBytes || part.size !== file.sizeBytes) {
+        part.delete();
+        throw new Error("The file didn't arrive whole.");
       }
       if (target.exists) target.delete();
       part.moveSync(target);

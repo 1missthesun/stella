@@ -1,7 +1,9 @@
 // Files of a paired computer's own Drive, read on this device: the computer's `drive.fileUrl` names
 // its own loopback, so the device link hands this device a URL on its own loopback instead, and
 // answers it (ranges included) with the computer's file read chunk by chunk over the link. A web
-// page's preview (`drive.pagePreview`) comes the same way, whole.
+// page's preview (`drive.pagePreview`) comes the same way, whole. Every chunk of one URL is read at
+// the version `drive.fileUrl` (or `drive.pagePreview`) named, so a file replaced mid-read fails the
+// response instead of joining two versions.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DriveFileUrl, DrivePagePreview } from "@stella/contracts/backend/drive";
@@ -10,7 +12,14 @@ import { PAGE_PREVIEW_CONTENT_TYPE, PAGE_PREVIEW_MAX_BYTES, PAGE_PREVIEW_SHAPES,
 
 const PATH = "/link/drive";
 
-type ReadDrive = (computerId: string, path: string, offset: number, length: number, preview?: PagePreviewShape) => Promise<P2pFileChunk>;
+type ReadDrive = (
+  computerId: string,
+  path: string,
+  offset: number,
+  length: number,
+  preview?: PagePreviewShape,
+  version?: string,
+) => Promise<P2pFileChunk>;
 
 /** A preview can be a PNG where the computer couldn't make a JPEG: four times a JPEG's room. */
 const PREVIEW_MAX_BYTES = PAGE_PREVIEW_MAX_BYTES * 4;
@@ -26,7 +35,7 @@ const safeHeaderName = (name: string) => name.replace(/[^\w .()-]/g, "_").slice(
 export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
   const key = randomBytes(32);
   const sign = (parts: string[]) => createHmac("sha256", key).update(parts.join("\n")).digest("base64url");
-  const fields = ["c", "p", "n", "t", "z", "e", "v"] as const;
+  const fields = ["c", "p", "n", "t", "z", "e", "v", "b"] as const;
 
   const signedUrl = (values: string[]): string => {
     const query = new URLSearchParams(fields.map((field, index) => [field, values[index]!]));
@@ -35,17 +44,31 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
   };
 
   const url = (computerId: string, file: DriveFileUrl): string =>
-    signedUrl([computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt), ""]);
+    signedUrl([computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt), "", file.version]);
 
   const previewUrl = (computerId: string, preview: DrivePagePreview, shape: PagePreviewShape): string =>
-    signedUrl([computerId, preview.path, `${preview.path.split("/").pop() || "page"}.jpg`, PAGE_PREVIEW_CONTENT_TYPE, "", String(preview.expiresAt), shape]);
+    signedUrl([
+      computerId,
+      preview.path,
+      `${preview.path.split("/").pop() || "page"}.jpg`,
+      PAGE_PREVIEW_CONTENT_TYPE,
+      "",
+      String(preview.expiresAt),
+      shape,
+      preview.version,
+    ]);
 
   /** A page's preview, read whole (its size is known only once the computer has drawn it). */
-  const previewBytes = async (computerId: string, path: string, shape: PagePreviewShape): Promise<{ bytes: Buffer; mimeType?: string }> => {
+  const previewBytes = async (
+    computerId: string,
+    path: string,
+    shape: PagePreviewShape,
+    version: string | undefined,
+  ): Promise<{ bytes: Buffer; mimeType?: string }> => {
     const parts: Buffer[] = [];
     let mimeType: string | undefined;
     for (let offset = 0; ; ) {
-      const chunk = await readDrive(computerId, path, offset, PREVIEW_MAX_BYTES - offset, shape);
+      const chunk = await readDrive(computerId, path, offset, PREVIEW_MAX_BYTES - offset, shape, version);
       const bytes = Buffer.from(chunk.data, "base64");
       parts.push(bytes);
       offset += bytes.length;
@@ -55,15 +78,16 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     }
   };
 
-  const stream = (computerId: string, path: string, start: number, end: number) => {
+  const stream = (computerId: string, path: string, version: string | undefined, size: number, start: number, end: number) => {
     let offset = start;
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         if (offset > end) return controller.close();
         try {
-          const chunk = await readDrive(computerId, path, offset, end + 1 - offset);
+          const chunk = await readDrive(computerId, path, offset, end + 1 - offset, undefined, version);
+          if (chunk.size !== size) throw new Error("That file changed on the computer while it was being read.");
           const bytes = Buffer.from(chunk.data, "base64");
-          if (bytes.length === 0) return controller.close();
+          if (bytes.length === 0) throw new Error("That file stopped coming before its end.");
           const wanted = bytes.subarray(0, end + 1 - offset);
           offset += wanted.length;
           controller.enqueue(new Uint8Array(wanted));
@@ -85,10 +109,20 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     if (expected.length !== given.length || !timingSafeEqual(expected, given) || !(Number(values[5]) > Date.now())) {
       return Promise.resolve(new Response("Forbidden", { status: 403, headers: CORS }));
     }
-    const [computerId, path, name, contentType, sizeText, , previewText] = values as [string, string, string, string, string, string, string];
+    const [computerId, path, name, contentType, sizeText, , previewText, versionText] = values as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    const version = versionText || undefined;
     const shape = PAGE_PREVIEW_SHAPES.find((entry) => entry === previewText);
     if (shape) {
-      return previewBytes(computerId, path, shape).then(
+      return previewBytes(computerId, path, shape, version).then(
         ({ bytes, mimeType }) =>
           new Response(request.method === "HEAD" ? null : new Uint8Array(bytes), {
             headers: {
@@ -123,7 +157,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     }
     const extra: Record<string, string> = { "content-length": String(Math.max(0, end - start + 1)) };
     if (status === 206) extra["content-range"] = `bytes ${start}-${end}/${size}`;
-    const body = request.method === "HEAD" || size === 0 ? null : stream(computerId, path, start, end);
+    const body = request.method === "HEAD" || size === 0 ? null : stream(computerId, path, version, size, start, end);
     return Promise.resolve(new Response(body, { status, headers: { ...headers, ...extra } }));
   };
 

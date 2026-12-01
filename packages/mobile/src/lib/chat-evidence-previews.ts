@@ -308,7 +308,7 @@ const computerPagePreviewFor = async (
   const parts: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const chunk = await computerLink.readDrive(owner.computerId, preview.path, size, undefined, shape);
+    const chunk = await computerLink.readDrive(owner.computerId, preview.path, size, undefined, shape, preview.version);
     const bytes = bytesOf(chunk.data);
     parts.push(bytes);
     size += bytes.length;

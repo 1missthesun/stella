@@ -52,8 +52,15 @@ export type ComputerDeps = {
   owner?: {
     call(name: string, args: unknown): Promise<RpcResponse>;
     watch(view: string, args: unknown, send: (frame: P2pLiveFrame) => void): () => void;
-    /** Where a file of this computer's own Drive is on disk, by its Drive path (or that page's preview). */
-    driveFile(path: string, preview?: PagePreviewShape): Promise<{ path: string; contentType: string } | null>;
+    /**
+     * Where a file of this computer's own Drive is on disk, by its Drive path (or that page's preview),
+     * and which version that is; with `version`, null unless the path still holds that one.
+     */
+    driveFile(
+      path: string,
+      preview?: PagePreviewShape,
+      version?: string,
+    ): Promise<{ path: string; contentType: string; version: string } | null>;
   };
 };
 
@@ -444,14 +451,23 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
       case "file.read": {
         let path: string | null = null;
         let mimeType: string | null = null;
+        let version: string | null = null;
         if ("drive" in body) {
           if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
           const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
           if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
-          const file = await deps.owner!.driveFile(body.drive, preview);
-          if (!file) throw new Error("That file isn't in this computer's Drive.");
+          if (body.version !== undefined && (typeof body.version !== "string" || !body.version)) throw new Error("Bad version.");
+          const file = await deps.owner!.driveFile(body.drive, preview, body.version);
+          if (!file) {
+            throw new Error(
+              body.version
+                ? "That version of the file isn't in this computer's Drive any more."
+                : "That file isn't in this computer's Drive.",
+            );
+          }
           path = file.path;
           mimeType = file.contentType;
+          version = file.version;
         } else if (typeof body.path === "string") {
           path = await readable(device, body.path);
         }
@@ -469,6 +485,7 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
             offset,
             done: offset + bytesRead >= size,
             mimeType: mimeType ?? attachmentContentType({ name: path }),
+            ...(version ? { version } : {}),
           };
         } finally {
           await file.close();

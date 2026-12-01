@@ -444,22 +444,32 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   };
 
-  /** One chunk of a file of a computer's own Drive, by its Drive path (or of that page's `preview`). */
+  /**
+   * One chunk of a file of a computer's own Drive, by its Drive path (or of that page's `preview`).
+   * With `version`, a chunk of that version only: one from any other is refused, so a transfer that
+   * passes the version it started from fails rather than mixing two versions of the file.
+   */
   const readDrive = async (
     computerId: string,
     path: string,
     offset: number,
     length = P2P_FILE_CHUNK,
     preview?: PagePreviewShape,
+    version?: string,
   ): Promise<P2pFileChunk> => {
     if (!online(computerId)) throw new Error("That computer is away.");
-    return await request<P2pFileChunk>(computerId, {
+    const chunk = await request<P2pFileChunk>(computerId, {
       m: "file.read",
       drive: path,
       ...(preview ? { preview } : {}),
+      ...(version ? { version } : {}),
       offset,
       length: Math.min(length, P2P_FILE_CHUNK),
     });
+    if (version && chunk.version !== undefined && chunk.version !== version) {
+      throw new Error("That file changed on the computer while it was being read.");
+    }
+    return chunk;
   };
 
   const subscribeLive = (live: { computerId: string; id: string; view: string; args: unknown }) =>

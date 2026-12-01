@@ -265,13 +265,14 @@ export const localDriveFile = async (
   path: string,
   preview?: PagePreviewShape,
   version?: string,
-): Promise<{ path: string; contentType: string } | null> => {
+): Promise<{ path: string; contentType: string; version: string } | null> => {
   const owned = await settledStore();
   const answer = preview ? await owned.call("drive.pagePreview", { path, shape: preview }) : await owned.call("drive.fileUrl", { path });
   if (!answer.ok) return null;
   const value = answer.value as { url: string; version: string };
   if (version !== undefined && value.version !== version) return null;
-  return driveOf().fileOf(value.url);
+  const file = driveOf().fileOf(value.url);
+  return file ? { ...file, version: value.version } : null;
 };
 
 const sameToken = (given: string | null | undefined, token: string) => {

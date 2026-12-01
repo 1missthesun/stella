@@ -60,7 +60,9 @@ export type P2pRequest =
   | { m: "file.read"; path: string; offset: number; length: number }
   // A file in the computer's own Drive (while no one is signed in there), by its Drive path; with
   // `preview`, the picture of that web page in that shape instead (what `drive.pagePreview` names).
-  | { m: "file.read"; drive: string; preview?: PagePreviewShape; offset: number; length: number }
+  // With `version` (what `drive.fileUrl` / `drive.pagePreview` returned), only that version is read:
+  // a path that holds another one by now is refused, so one transfer never mixes two versions.
+  | { m: "file.read"; drive: string; preview?: PagePreviewShape; version?: string; offset: number; length: number }
   | { m: "file.put"; upload: string; name: string; mimeType?: string; offset: number; data: string; done: boolean }
   // The computer's own store, while no one is signed in there: the account backend's calls and live
   // views (`@stella/contracts/backend`), answered as its `/api/rpc` and live socket would.
@@ -79,7 +81,8 @@ export type P2pHello = {
   owner?: boolean;
 };
 
-export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string };
+/** `version`: the Drive version a `drive` read came from (absent from computers from before it was sent). */
+export type P2pFileChunk = { data: string; size: number; offset: number; done: boolean; mimeType?: string; version?: string };
 export type P2pFilePut = { path: string } | { received: number };
 
 /** What a computer pushes to a device: a frame of a conversation it opened, or that conversation's end. */

@@ -6099,7 +6099,15 @@ static int run() {
     if (next == Choice::Quit || next == Choice::None) return 0;
     bool checkUpdate = !O.start, quietCheck = !O.start && !O.recovery && !O.selfTest, handedOver = O.start;
     LOG("launcher: %s", O.recovery ? "recovery window" : "starting Stella");
-    vector<ULONGLONG> crashTimes;
+    // Early crashes (before the run was stable) in a row of one version on one engine. Counted
+    // however long each start took: a version that is slow to become ready and crashes before it is
+    // stable must still reach recovery. A stable run, another version or engine, or a recovery step
+    // starts the count again.
+    struct EarlyCrashes {
+        string key;
+        int count = 0;
+        void clear() { key.clear(), count = 0; }
+    } crashes;
     string lastReason;
     vector<string> lastOutput;
     for (;;) {
@@ -6161,7 +6169,7 @@ static int run() {
                     LOG("launcher: %s", outcome.reason.c_str());
                     if (setupActive(SetupInstall)) setupEnd(SetupInstall, "failed", outcome.reason);
                     if (recoverStartFailure(ranEngine) || pullForwardAfterFailure()) {
-                        crashTimes.clear();
+                        crashes.clear();
                         continue;
                     }
                     // Nobody asked it to quit and nothing else can be tried: a Stella that can't
@@ -6187,18 +6195,19 @@ static int run() {
                 LOG("launcher: relaunch requested");
                 continue;
             case OutcomeKind::Crashed: {
-                ULONGLONG now = GetTickCount64();
                 if (outcome.sinceReady < O.stableSeconds) {
-                    vector<ULONGLONG> kept;
-                    for (ULONGLONG t : crashTimes)
-                        if (now - t < (ULONGLONG)(O.stableSeconds * 2000)) kept.push_back(t);
-                    kept.push_back(now);
-                    crashTimes = kept;
+                    string tree;
+                    try { tree = gGit->run({"rev-parse", "HEAD^{tree}"}, P.app()); } catch (const LauncherError &) {}
+                    string key = tree + "|" + (isEngine(electron) ? "rune:" + ranEngine : string("electron"));
+                    if (crashes.key != key) crashes.clear(), crashes.key = key;
+                    crashes.count++;
+                } else {
+                    crashes.clear();
                 }
-                LOG("launcher: Stella crashed %ds after ready (%s); recent early crashes %zu", (int)outcome.sinceReady,
-                    outcome.detail.c_str(), crashTimes.size());
-                if (crashTimes.size() >= 2) {
-                    crashTimes.clear();
+                LOG("launcher: Stella crashed %ds after ready (%s); early crashes in a row %d", (int)outcome.sinceReady,
+                    outcome.detail.c_str(), crashes.count);
+                if (crashes.count >= 2) {
+                    crashes.clear();
                     if (recoverStartFailure(ranEngine)) continue;
                     failed = true;
                     reason = "Stella crashed twice shortly after starting (" + outcome.detail + ").";
@@ -6235,7 +6244,7 @@ static int run() {
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
         if (!triedPullForward && pullForwardAfterFailure()) {
-            crashTimes.clear();
+            crashes.clear();
             next = Choice::Retry;
             checkUpdate = false;
             continue;

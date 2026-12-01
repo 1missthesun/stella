@@ -97,7 +97,11 @@ final class Launcher {
     /// Set when a repair saved a fix: a failure after it reads "still".
     private var repaired = false
     private var identityRetry: String?
-    private var crashTimes: [Date] = []
+    /// Early crashes (before the run was stable) in a row of one version on one engine. Counted
+    /// however long each start took: a version that is slow to become ready and crashes before it
+    /// is stable must still reach recovery. A stable run, another version or engine, or a recovery
+    /// step starts the count again.
+    private var earlyCrashes: (key: String, count: Int) = ("", 0)
     private var outsideChanges: OutsideChanges?
     private(set) var current: ElectronProcess?
     /// How a new install's setup ends, for Stella's anonymous counts.
@@ -196,7 +200,7 @@ final class Launcher {
             // tried before anything is asked.
             var quit = false
             while failure.kind == .start, pullForwardAfterFailure() {
-                crashTimes = []
+                earlyCrashes = ("", 0)
                 guard let next = launch() else {
                     quit = true
                     break
@@ -417,18 +421,21 @@ final class Launcher {
                         // failure: the window says what happened, with Stella's last output.
                         return ("Stella quit before it finished starting.", output, .start)
                     }
-                    crashTimes = []
+                    earlyCrashes = ("", 0)
                 case .relaunch:
                     log("launcher: relaunch requested")
                     restartHold = lastHold
                 case let .crashed(sinceReady, detail, output):
-                    let now = Date()
                     if sinceReady < options.stableSeconds {
-                        crashTimes = crashTimes.filter { now.timeIntervalSince($0) < options.stableSeconds * 2 } + [now]
+                        let tree = (try? git?.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app)) ?? nil
+                        let key = "\(tree ?? "")|\(engine.map { "rune:\($0.version)" } ?? "electron")"
+                        earlyCrashes = (key, earlyCrashes.key == key ? earlyCrashes.count + 1 : 1)
+                    } else {
+                        earlyCrashes = ("", 0)
                     }
-                    log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); recent early crashes \(crashTimes.count)")
-                    if crashTimes.count >= 2 {
-                        crashTimes = []
+                    log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); early crashes in a row \(earlyCrashes.count)")
+                    if earlyCrashes.count >= 2 {
+                        earlyCrashes = ("", 0)
                         if recoverStartFailure() { continue }
                         return ("Stella crashed twice shortly after starting (\(detail)).", output, .start)
                     }

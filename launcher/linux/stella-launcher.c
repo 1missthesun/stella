@@ -6032,7 +6032,11 @@ out:
 }
 
 static int launcher_run(void) {
-    double crash_times[8];
+    /* Early crashes (before the run was stable) in a row of one version on one engine. Counted
+     * however long each start took: a version that is slow to become ready and crashes before it
+     * is stable must still reach recovery. A stable run, another version or engine, or a recovery
+     * step starts the count again. */
+    char *crash_key = NULL;
     int crash_count = 0;
     char *ran_engine = NULL;
     /* Opening Stella starts it; the window shows only for real work (an install
@@ -6074,6 +6078,7 @@ static int launcher_run(void) {
             if (setup_active(SETUP_INSTALL)) setup_end(SETUP_INSTALL, "abandoned", NULL);
             setup_counts_flush();
             free(ran_engine);
+            free(crash_key);
             free(title);
             free(reason);
             sl_free(&output);
@@ -6174,6 +6179,7 @@ static int launcher_run(void) {
                 sl_free(&outcome.output);
                 free(outcome.detail);
                 free(ran_engine);
+                free(crash_key);
                 free(title);
                 free(reason);
                 return 0;
@@ -6185,15 +6191,23 @@ static int launcher_run(void) {
                 command = CMD_START;
                 continue;
             case OUT_CRASHED: {
-                double now = now_seconds();
-                int i, kept = 0;
                 if (outcome.since_ready < O.stable_seconds) {
-                    for (i = 0; i < crash_count; i++)
-                        if (now - crash_times[i] < O.stable_seconds * 2) crash_times[kept++] = crash_times[i];
-                    crash_count = kept;
-                    if (crash_count < 8) crash_times[crash_count++] = now;
+                    char *tree = g_git ? GIT("rev-parse", "HEAD^{tree}") : NULL;
+                    char *key = xasprintf("%s|%s%s", tree ? tree : "", ran_engine ? "rune:" : "electron",
+                                          ran_engine ? ran_engine : "");
+                    free(tree);
+                    if (!crash_key || strcmp(crash_key, key)) {
+                        free(crash_key);
+                        crash_key = key;
+                        crash_count = 0;
+                    } else {
+                        free(key);
+                    }
+                    crash_count++;
+                } else {
+                    crash_count = 0;
                 }
-                LOG("launcher: Stella crashed %ds after ready (%s); recent early crashes %d", (int)outcome.since_ready,
+                LOG("launcher: Stella crashed %ds after ready (%s); early crashes in a row %d", (int)outcome.since_ready,
                     outcome.detail, crash_count);
                 if (crash_count >= 2) {
                     crash_count = 0;

@@ -927,8 +927,8 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   // Marks an attempt at a release step durably before it runs and moves its due time to the next
-  // retry, so an attempt the platform cuts short (a reset or a deploy) is retried after a growing
-  // delay instead of being forgotten or rerun at once. Returns the retry time it set, or null once
+  // retry, so an attempt that fails or that the platform cuts short (a reset or a deploy) is retried
+  // after a growing delay instead of being forgotten or rerun at once. Returns the retry time it set, or null once
   // the step's retries are used up.
   async #beginReleaseStep(step: "snapshot" | "stop"): Promise<number | null> {
     const kv = this.ctx.storage.kv;
@@ -942,7 +942,7 @@ export class Sandbox extends DurableObject<Env> {
           event: attempt >= RELEASE_STEP_RETRY_MS.length ? "sandbox_release_step_abandoned" : "sandbox_release_step_retried",
           sandbox: this.ctx.id.toString().slice(0, 12),
           step,
-          interrupted: attempt,
+          attempts: attempt,
         }),
       );
     }
@@ -983,18 +983,24 @@ export class Sandbox extends DurableObject<Env> {
         ? await this.#beginReleaseStep("snapshot")
         : null;
     if (snapshotStep !== null) {
-      await this.#snapshotReleased().catch((error: unknown) => {
-        console.log(
-          JSON.stringify({
-            level: "error",
-            event: "sandbox_snapshot_failed",
-            sandbox: this.ctx.id.toString().slice(0, 12),
-            message: errorText(error),
-          }),
-        );
-      });
+      const saved = await this.#snapshotReleased().then(
+        () => true,
+        (error: unknown) => {
+          console.log(
+            JSON.stringify({
+              level: "error",
+              event: "sandbox_snapshot_failed",
+              sandbox: this.ctx.id.toString().slice(0, 12),
+              message: errorText(error),
+            }),
+          );
+          return false;
+        },
+      );
+      // A failed snapshot keeps its due marker (already moved to its retry time), so the stop waits for the retry.
+      // Once the retries are used up the release proceeds without a new snapshot and the world keeps its last one.
       // A release that landed meanwhile set its own due time and keeps it.
-      if (kv.get<number>(RELEASE_DUE_KEY) === snapshotStep) this.#clearPendingRelease();
+      if (saved && kv.get<number>(RELEASE_DUE_KEY) === snapshotStep) this.#clearPendingRelease();
     }
     const stopDue = kv.get<number>(STOP_DUE_KEY);
     // A stop waits for a snapshot still owed a retry, so it never discards what that would save.

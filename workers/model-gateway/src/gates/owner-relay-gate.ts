@@ -36,6 +36,16 @@ import {
   type LedgerSettleResult,
 } from "../ledger-store.js";
 import { flushUsageOutbox } from "../usage-outbox.js";
+import {
+  ledgerFollowupId,
+  RelayFollowups,
+  storableLedgerFollowup,
+  TIER_RESERVE_LEASE_MS,
+  tierFollowupId,
+  type LedgerFollowup,
+  type RelayFollowup,
+} from "./relay-followups.js";
+import type { TierBudgetReserveResult } from "./tier-budget.js";
 import type {
   GatewayCapabilityCloseRequest,
   GatewayCapabilityCloseResult,
@@ -193,6 +203,7 @@ const scaledLimit = (limit: number, throttled: boolean): number =>
 
 export class OwnerRelayGate extends DurableObject<Env> {
   private readonly ledger: LedgerStore;
+  private readonly followups: RelayFollowups;
   private readonly instanceId = crypto.randomUUID();
   private readonly managedControllers = new Map<
     string,
@@ -203,6 +214,7 @@ export class OwnerRelayGate extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ledger = new LedgerStore(ctx.storage);
+    this.followups = new RelayFollowups(ctx.storage);
     void ctx.blockConcurrencyWhile(async () => {
       for (const statement of SCHEMA) this.ctx.storage.sql.exec(statement);
       const inFlightColumns = this.ctx.storage.sql
@@ -600,6 +612,160 @@ export class OwnerRelayGate extends DurableObject<Env> {
     return settled;
   }
 
+  private tierBudget(audience: string): ReturnType<Env["TIER_BUDGET"]["get"]> {
+    return this.env.TIER_BUDGET.get(this.env.TIER_BUDGET.idFromName(audience));
+  }
+
+  /**
+   * Reserves a request's tier hold under `holdId`. The cancel this owes if
+   * the reserve's answer is lost is recorded before the reserve is sent, and
+   * runs on the gate's alarm if the relay never resolves it.
+   */
+  async reserveTierHold(args: {
+    audience: string;
+    holdId: string;
+    estimateMicroCents: number;
+    hourlyCeiling: number;
+    dailyCeiling: number;
+    now: number;
+  }): Promise<TierBudgetReserveResult> {
+    const id = tierFollowupId(args.holdId);
+    const now = Date.now();
+    this.followups.put(
+      id,
+      { kind: "tier_cancel", audience: args.audience, holdId: args.holdId },
+      now + TIER_RESERVE_LEASE_MS,
+      now,
+    );
+    await this.armFollowupAlarm();
+    let result: TierBudgetReserveResult;
+    try {
+      result = await this.tierBudget(args.audience).reserve({
+        holdId: args.holdId,
+        estimateMicroCents: args.estimateMicroCents,
+        hourlyCeiling: args.hourlyCeiling,
+        dailyCeiling: args.dailyCeiling,
+        now: args.now,
+      });
+    } catch (error) {
+      await this.finishTierHold({ audience: args.audience, holdId: args.holdId, actualMicroCents: null });
+      throw error;
+    }
+    if (result.ok) {
+      this.followups.put(id, { kind: "tier_held", audience: args.audience, holdId: args.holdId }, null, now);
+    } else if (this.followups.get(id)?.kind === "tier_cancel") {
+      this.followups.done(id);
+    }
+    return result;
+  }
+
+  /**
+   * Settles a tier hold at what its request cost, or cancels it (`null`) when
+   * the request never reached a provider. Kept and retried until the tier
+   * gate acknowledges it.
+   */
+  async finishTierHold(args: {
+    audience: string;
+    holdId: string;
+    actualMicroCents: number | null;
+  }): Promise<void> {
+    const id = tierFollowupId(args.holdId);
+    const now = Date.now();
+    this.followups.put(
+      id,
+      args.actualMicroCents === null
+        ? { kind: "tier_cancel", audience: args.audience, holdId: args.holdId }
+        : {
+            kind: "tier_settle",
+            audience: args.audience,
+            holdId: args.holdId,
+            actualMicroCents: args.actualMicroCents,
+          },
+      now,
+      now,
+    );
+    const work = this.followups.get(id);
+    if (work && (await this.runFollowup(work))) this.followups.done(id);
+    await this.armFollowupAlarm();
+  }
+
+  /** Keeps a request's computed settlement until its ledger records it. */
+  async queueLedgerSettlement(work: LedgerFollowup): Promise<void> {
+    const storable = storableLedgerFollowup(work);
+    const now = Date.now();
+    this.followups.put(ledgerFollowupId(storable), storable, now + 5_000, now);
+    if (storable.resultDropped) {
+      console.error(
+        `[model-gateway] ledger repair stored without its replay copy request=${work.requestId} attempt=${work.attempt}`,
+      );
+    }
+    await this.armFollowupAlarm();
+  }
+
+  private async runFollowup(work: RelayFollowup): Promise<boolean> {
+    const now = Date.now();
+    try {
+      switch (work.kind) {
+        case "tier_held":
+          return false;
+        case "tier_cancel":
+          await this.tierBudget(work.audience).cancel({ holdId: work.holdId, now });
+          return true;
+        case "tier_settle":
+          await this.tierBudget(work.audience).settle({
+            holdId: work.holdId,
+            actualMicroCents: work.actualMicroCents,
+            now,
+          });
+          return true;
+        case "ledger_settle": {
+          const settled =
+            work.scope === "owner"
+              ? await this.settleCapability({
+                  ...work.settlement,
+                  requestId: work.requestId,
+                  attempt: work.attempt,
+                  jti: work.jti,
+                  generation: work.generation,
+                })
+              : await this.env.CAPABILITY_LEDGER.get(
+                  this.env.CAPABILITY_LEDGER.idFromName(work.jti),
+                ).settle({ ...work.settlement, requestId: work.requestId, attempt: work.attempt });
+          console.warn(
+            `[model-gateway] ledger repair request=${work.requestId} attempt=${work.attempt} ok=${settled.ok ? 1 : 0} duplicate=${settled.duplicate ? 1 : 0} cached=${settled.cached ? 1 : 0}${work.resultDropped ? " result_dropped=1" : ""}`,
+          );
+          return true;
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `[model-gateway] relay followup ${work.kind} failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      return false;
+    }
+  }
+
+  private async runDueFollowups(): Promise<void> {
+    const now = Date.now();
+    this.followups.expireParked(now);
+    for (const entry of this.followups.due(now, 50)) {
+      if (await this.runFollowup(entry.work)) {
+        this.followups.done(entry.id);
+      } else if (this.followups.defer(entry, now)) {
+        console.error(
+          JSON.stringify({ event: "gateway_relay_followup_dropped", kind: entry.work.kind, id: entry.id, tries: entry.tries + 1 }),
+        );
+      }
+    }
+  }
+
+  private async armFollowupAlarm(): Promise<void> {
+    const next = this.followups.nextAt(Date.now());
+    if (next === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+  }
+
   private async armCancellationAlarm(): Promise<void> {
     const next = this.ctx.storage.sql
       .exec<{
@@ -615,9 +781,11 @@ export class OwnerRelayGate extends DurableObject<Env> {
   async alarm(): Promise<void> {
     this.ledger.expireSync();
     try {
+      await this.runDueFollowups();
       await flushUsageOutbox(this.ledger, billingControl(this.env));
     } finally {
       await this.ledger.rearmAfterAlarm();
+      await this.armFollowupAlarm();
     }
     this.ctx.storage.sql.exec(
       "DELETE FROM managed_cancellations WHERE expires_at <= ?",

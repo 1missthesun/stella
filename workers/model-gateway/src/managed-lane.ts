@@ -83,6 +83,7 @@ import { gatewayConfigPricing, getGatewayConfig, type GatewayConfigStorage } fro
 import { billingGatewayConfig } from "./billing-control.js";
 import {
   GatewayError,
+  isGatewayError,
   jsonResponse,
   quotaErrorOptions,
   upstreamErrorBody,
@@ -639,49 +640,51 @@ const outputTextLengthInFrame = (
   return length;
 };
 
-type TierReservation = { estimateMicroCents: number; minute: number };
+type TierHold = { audience: ManagedModelAudienceForLimits; holdId: string; reserved: boolean };
 
+/**
+ * Holds a request's estimate against its tier's shared hourly and daily
+ * ceilings under an identity of its own, through the owner's gate, which
+ * keeps the cancel or settlement owed for it until the tier gate has it.
+ */
 const reserveTierBudget = async (args: {
-  env: Env;
+  ownerGate: Pick<OwnerRelayAccounting, "reserveTierHold">;
+  hold: TierHold;
   timing: RelayTiming;
   now: () => number;
-  limitsAudience: ManagedModelAudienceForLimits;
   ceiling: { hourlyMicroCents: number; dailyMicroCents: number };
   estimateMicroCents: number;
-}): Promise<{
-  gate: ReturnType<Env["TIER_BUDGET"]["get"]>;
-  reservation: TierReservation;
-}> => {
-  const { env, limitsAudience } = args;
-  const gate = env.TIER_BUDGET.get(env.TIER_BUDGET.idFromName(limitsAudience));
+}): Promise<void> => {
   const reservation = await args.timing.measure("tierReservationMs", () =>
-    gate.reserve({
+    args.ownerGate.reserveTierHold({
+      audience: args.hold.audience,
+      holdId: args.hold.holdId,
       estimateMicroCents: args.estimateMicroCents,
       hourlyCeiling: args.ceiling.hourlyMicroCents,
       dailyCeiling: args.ceiling.dailyMicroCents,
       now: args.now(),
     }),
   );
-  if (!reservation.ok) {
-    throw new GatewayError(
-      429,
-      "tier_paused",
-      "Managed model access is paused for this plan.",
-      quotaErrorOptions({
-        scope: "tier",
-        now: args.now(),
-        resetAt: reservation.resetAt,
-        retryable: true,
-      }),
-    );
+  if (reservation.ok) {
+    args.hold.reserved = true;
+    return;
   }
-  return {
-    gate,
-    reservation: {
-      estimateMicroCents: args.estimateMicroCents,
-      minute: reservation.minute,
-    },
-  };
+  if (reservation.refused === "canceled") {
+    throw new GatewayError(503, "internal", "The tier reservation was withdrawn.", {
+      retryable: true,
+    });
+  }
+  throw new GatewayError(
+    429,
+    "tier_paused",
+    "Managed model access is paused for this plan.",
+    quotaErrorOptions({
+      scope: "tier",
+      now: args.now(),
+      resetAt: reservation.resetAt,
+      retryable: true,
+    }),
+  );
 };
 
 /**
@@ -883,11 +886,13 @@ export const handleManagedRelay = async (args: {
     ownerAdmissionHeld = !ownerAdmission.duplicate;
   }
 
-  let tierGate: ReturnType<Env["TIER_BUDGET"]["get"]> | null = null;
-  let tierReservation: TierReservation | null = null;
-  let tierActualMicroCents = 0;
+  let tierHold: TierHold | null = null;
+  let tierActualMicroCents: number | null = null;
+  let providerDispatched = false;
   let held: HeldReservation | null = null;
   let heldSettled = false;
+  // The settlement computed for this attempt's outcome; cleanup retries exactly this, never a zero release.
+  let terminalSettlement: RelaySettlement | null = null;
   let firstUpstreamByte = false;
 
   try {
@@ -1189,16 +1194,21 @@ export const handleManagedRelay = async (args: {
       tierCeiling &&
       (tierCeiling.hourlyMicroCents >= 0 || tierCeiling.dailyMicroCents >= 0)
     ) {
-      const tier = await reserveTierBudget({
-        env,
-        timing,
-        now: deps.now,
-        limitsAudience,
-        ceiling: tierCeiling,
-        estimateMicroCents: heldMicroCents,
-      });
-      tierGate = tier.gate;
-      tierReservation = tier.reservation;
+      tierHold = { audience: limitsAudience, holdId: crypto.randomUUID(), reserved: false };
+      try {
+        await reserveTierBudget({
+          ownerGate,
+          hold: tierHold,
+          timing,
+          now: deps.now,
+          ceiling: tierCeiling,
+          estimateMicroCents: heldMicroCents,
+        });
+      } catch (error) {
+        // A refusal added nothing; a lost answer is canceled by cleanup.
+        if (isGatewayError(error)) tierHold = null;
+        throw error;
+      }
     }
 
     const tariffVersion = `models@${new Date(config.snapshot.updatedAt).toISOString()}`;
@@ -1250,14 +1260,16 @@ export const handleManagedRelay = async (args: {
       let recorded = false;
       if (held) {
         const reservation = held;
+        const computed: RelaySettlement = {
+          chargedMicroCents,
+          refundRequest,
+          result,
+          ...(event ? { usage: event } : {}),
+        };
+        terminalSettlement = computed;
         try {
           settlement = await timing.measure("ledgerSettlementMs", () =>
-            reservation.settle({
-              chargedMicroCents,
-              refundRequest,
-              result,
-              ...(event ? { usage: event } : {}),
-            }),
+            reservation.settle(computed),
           );
           heldSettled = true;
           recorded = true;
@@ -1401,6 +1413,7 @@ export const handleManagedRelay = async (args: {
       }
       controller.signal.throwIfAborted();
       timing.mark("providerDispatchReady");
+      providerDispatched = true;
       const sendUpstream = (): Promise<Response> => {
         const injected = testControls?.fail.get(served.provider);
         if (injected !== undefined) {
@@ -1441,6 +1454,10 @@ export const handleManagedRelay = async (args: {
         }
         return response;
       };
+      // Only a broken connection moves to the next provider; a client cancel, idle
+      // timeout, duration cap or budget stop ends the call.
+      const connectionFailedBeforeHeaders = (): boolean =>
+        controller.cause() === null && !controller.signal.aborted;
       let answered: Response | undefined;
       for (const [index, candidate] of upstreams.entries()) {
         const last = index === upstreams.length - 1;
@@ -1455,8 +1472,7 @@ export const handleManagedRelay = async (args: {
         try {
           response = await sendWithRetries();
         } catch (error) {
-          // A canceled or timed-out call ends here; only a failed connection moves on.
-          if (last || controller.cause() !== undefined) throw error;
+          if (last || !connectionFailedBeforeHeaders()) throw error;
           console.warn(
             `[model-gateway] trace=${traceId} provider=${candidate.provider} model=${route.resolvedModel} upstream fetch failed cause=${error instanceof Error ? error.message : "unknown"} fallback=${upstreams[index + 1]!.provider}`,
           );
@@ -1698,33 +1714,46 @@ export const handleManagedRelay = async (args: {
   } finally {
     if (held && !heldSettled) {
       const reservation = held;
+      // With an outcome known, only that settlement may close the attempt;
+      // without one the request never produced anything to bill.
+      const settlement: RelaySettlement = terminalSettlement ?? {
+        chargedMicroCents: 0,
+        refundRequest: !firstUpstreamByte,
+      };
       try {
         await timing.measure("ledgerSettlementMs", () =>
-          reservation.settle({
-            chargedMicroCents: 0,
-            refundRequest: !firstUpstreamByte,
-          }),
+          reservation.settle(settlement),
         );
       } catch (error) {
         console.error(
-          `[model-gateway] trace=${traceId} ledger release failed: ${error instanceof Error ? error.message : "unknown"}`,
+          `[model-gateway] trace=${traceId} ledger ${terminalSettlement ? "settlement retry" : "release"} failed: ${error instanceof Error ? error.message : "unknown"}`,
         );
+        if (terminalSettlement) {
+          try {
+            await reservation.queueRepair(terminalSettlement);
+          } catch (repairError) {
+            console.error(
+              `[model-gateway] trace=${traceId} ledger repair not queued request=${requestId}: ${repairError instanceof Error ? repairError.message : "unknown"}`,
+            );
+          }
+        }
       }
     }
-    if (tierGate && tierReservation) {
-      const reservation = tierReservation;
-      const gate = tierGate;
+    // A hold whose request reached a provider with no outcome recorded keeps
+    // its estimate: the provider may have done the work.
+    if (tierHold && (!tierHold.reserved || tierActualMicroCents !== null || !providerDispatched)) {
+      const hold = tierHold;
       try {
         await timing.measure("tierSettlementMs", () =>
-          gate.settle({
-            estimateMicroCents: reservation.estimateMicroCents,
-            actualMicroCents: tierActualMicroCents,
-            minute: reservation.minute,
+          ownerGate.finishTierHold({
+            audience: hold.audience,
+            holdId: hold.holdId,
+            actualMicroCents: hold.reserved ? tierActualMicroCents : null,
           }),
         );
       } catch (error) {
         console.error(
-          `[model-gateway] trace=${traceId} tier settlement failed: ${error instanceof Error ? error.message : "unknown"}`,
+          `[model-gateway] trace=${traceId} tier settlement failed hold=${hold.holdId}: ${error instanceof Error ? error.message : "unknown"}`,
         );
       }
     }

@@ -49,6 +49,8 @@ export type LedgerSettleArgs = {
 
 export type LedgerSettleResult = {
   ok: boolean;
+  /** This attempt had already settled; nothing changed. */
+  duplicate?: boolean;
   spentMicroCents: number;
   reservedMicroCents: number;
   cached: boolean;
@@ -345,6 +347,25 @@ export class LedgerStore {
       )
       .toArray()[0];
     if (!row || !pending) {
+      const settled = row
+        ? this.storage.sql
+            .exec<ResultRow>(
+              "SELECT * FROM results WHERE jti = ? AND request_id = ? AND attempt IS ? AND status <> 0",
+              args.jti,
+              args.requestId,
+              args.attempt ?? null,
+            )
+            .toArray()[0]
+        : undefined;
+      if (row && settled) {
+        return {
+          ok: true,
+          duplicate: true,
+          spentMicroCents: row.spent,
+          reservedMicroCents: row.reserved,
+          cached: settled.status > 0 && settled.body !== null,
+        };
+      }
       return {
         ok: false,
         spentMicroCents: row?.spent ?? 0,

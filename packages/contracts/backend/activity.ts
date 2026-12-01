@@ -60,9 +60,14 @@ export type BoardItem = {
 export type BoardOp =
   | { add: string; state: BoardState; note?: string; tasks?: string[]; seq?: number }
   | { id: string; title?: string; state?: BoardState; note?: string; tasks?: string[]; seq?: number }
-  | { id: string; drop: true };
+  /**
+   * Takes the item off the board. A person's Dismiss or Clear done names the item they saw: its
+   * `createdAt` (ids are reused once the newest item leaves) and its stored `state` then. If the item
+   * under that id is another one now, or moved on, the drop is refused (`stale`) and nothing changes.
+   */
+  | { id: string; drop: true; ifCreatedAt?: number; ifState?: BoardState };
 
-export type BoardOpResult = { id: string; ok: true; added?: boolean; dropped?: boolean } | { id?: string; ok: false; error: string };
+export type BoardOpResult = { id: string; ok: true; added?: boolean; dropped?: boolean } | { id?: string; ok: false; error: string; /** A conditional drop whose item changed since it was shown. */ stale?: true; /** No item has that id (any more). */ missing?: true };
 
 export type StepStatus = "pending" | "in_progress" | "done" | "skipped";
 
@@ -248,10 +253,19 @@ export const applyBoardOps = (
     }
     const index = items.findIndex((item) => item.id === op.id);
     if (index < 0) {
-      results.push({ id: op.id, ok: false, error: `No item ${op.id} on the board.` });
+      results.push({ id: op.id, ok: false, missing: true, error: `No item ${op.id} on the board.` });
       continue;
     }
     if (op.drop === true) {
+      const current = items[index]!;
+      if (typeof op.ifCreatedAt === "number" && current.createdAt !== op.ifCreatedAt) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} is a different item now; nothing was dropped.` });
+        continue;
+      }
+      if (op.ifState !== undefined && current.state !== op.ifState) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} is ${current.state} now; nothing was dropped.` });
+        continue;
+      }
       items = items.filter((_, i) => i !== index);
       results.push({ id: op.id, ok: true, dropped: true });
       continue;

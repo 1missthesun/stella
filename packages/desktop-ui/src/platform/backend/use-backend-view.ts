@@ -16,10 +16,11 @@ import {
 } from "./backend-client";
 import { useViewFixture, VIEW_FIXTURE_LOADING } from "./view-fixtures";
 
+/** `valueFor`: the args (`stableStringify`) `value` was read with; with `keepPreviousValue` it can be the previous args' while the new ones load. */
 export type BackendViewState<T> =
-  | { status: "loading"; value: T | undefined; error: undefined }
-  | { status: "ready"; value: T; error: undefined }
-  | { status: "error"; value: T | undefined; error: BackendRequestError };
+  | { status: "loading"; value: T | undefined; error: undefined; valueFor?: string }
+  | { status: "ready"; value: T; error: undefined; valueFor?: string }
+  | { status: "error"; value: T | undefined; error: BackendRequestError; valueFor?: string };
 
 const LOADING = { status: "loading", value: undefined, error: undefined } as const;
 
@@ -51,19 +52,21 @@ export function useBackendView<K extends ViewName>(
     subscribedEpoch.current = epoch;
     setState((previous) =>
       keepPreviousValue && sameAccount && stableArgs !== "skip"
-        ? { status: "loading", value: previous.value, error: undefined }
+        ? { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) }
         : LOADING,
     );
     if (stableArgs === "skip") return;
+    const valueFor = stableStringify(stableArgs);
     return backendClient.watch(
       view,
       stableArgs,
-      (value) => setState({ status: "ready", value, error: undefined }),
+      (value) => setState({ status: "ready", value, error: undefined, valueFor }),
       (error) =>
         setState((previous) => ({
           status: "error",
           value: previous.value,
           error,
+          ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}),
         })),
     );
   }, [view, stableArgs, epoch, keepPreviousValue]);

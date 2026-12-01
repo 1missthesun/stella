@@ -677,17 +677,20 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     },
     [conversationId],
   );
+  // Board items act on the conversation the shown board belongs to, never one still loading in its place.
+  const boardConversationId = board.conversationId;
   const dismissBoardItem = useCallback(
     (item: (typeof boardWorking)[number]) => {
-      if (conversationId) dismissFromBoard(conversationId, { items: [item] });
+      if (boardConversationId) dismissFromBoard(boardConversationId, { items: [item] });
     },
-    [conversationId],
+    [boardConversationId],
   );
   const rowTaskId = (row: ActivityRow) => (row.kind === "task" ? row.task.id : row.hierarchy.owner.id);
   // Clears everything finished: done topics (shown and earlier) leave the board, done task rows hide.
   const clearDone = () => {
     if (!conversationId) return;
-    dismissFromBoard(conversationId, { items: [...boardDone, ...boardEarlierDone], taskIds: visibleActivity.done.map(rowTaskId) });
+    if (boardConversationId === conversationId) dismissFromBoard(conversationId, { items: [...boardDone, ...boardEarlierDone], taskIds: visibleActivity.done.map(rowTaskId) });
+    else dismissFromBoard(conversationId, { taskIds: visibleActivity.done.map(rowTaskId) });
   };
   const clearDoneAction = { label: "Clear done", onPress: clearDone };
 
@@ -718,7 +721,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         tasks={allTasks}
         expanded={openBoardItems.has(item.id)}
         onToggle={toggleBoardItem}
-        onDismiss={dismissBoardItem}
+        {...(boardConversationId === conversationId ? { onDismiss: dismissBoardItem } : {})}
         dot={dot}
         onNavigate={onNavigate}
       />

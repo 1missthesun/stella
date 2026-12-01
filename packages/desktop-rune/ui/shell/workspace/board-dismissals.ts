@@ -2,7 +2,9 @@
 //
 // A board item leaves the board itself (`activity.board` drop), so every device and the orchestrator
 // see it gone; until the board view says so it stays hidden here, matched by id and creation time
-// (ids are reused once the newest item leaves). A task row has no board entry, so this computer keeps
+// (ids are reused once the newest item leaves). The drop names the item as it was shown (its creation
+// time and stored state), so a stale press never takes a newer item under the same id, or one that
+// moved on since; the board refuses those and the item shows again. A task row has no board entry, so this computer keeps
 // the task ids it hid, per conversation, in uiState.
 import { useSyncExternalStore } from "react";
 import { BOARD_LIMITS, type BoardItem } from "@stella/contracts/backend/activity";
@@ -74,7 +76,7 @@ const hideTasks = (conversationId: string, ids: readonly string[]) => {
  */
 export const dismissFromBoard = (
   conversationId: string,
-  what: { items?: readonly Pick<BoardItem, "id" | "createdAt" | "tasks">[]; taskIds?: readonly string[] },
+  what: { items?: readonly Pick<BoardItem, "id" | "createdAt" | "state" | "tasks">[]; taskIds?: readonly string[] },
 ): void => {
   const items = what.items ?? [];
   hideTasks(conversationId, [...(what.taskIds ?? []), ...items.flatMap((item) => item.tasks ?? [])]);
@@ -83,7 +85,22 @@ export const dismissFromBoard = (
   for (let i = 0; i < items.length; i += BOARD_LIMITS.maxOpsPerCall) {
     const chunk = items.slice(i, i + BOARD_LIMITS.maxOpsPerCall);
     void backendClient
-      .call("activity.board", { conversationId, ops: chunk.map((item) => ({ id: item.id, drop: true as const })) })
+      .call("activity.board", { conversationId, ops: chunk.map((item) => ({ id: item.id, drop: true as const, ifCreatedAt: item.createdAt, ifState: item.state })) })
+      .then(({ results }) => {
+        // Ops report one by one, in order: an item the board kept shows again.
+        let refused = false;
+        let failed = false;
+        chunk.forEach((item, i) => {
+          const result = results[i];
+          // Gone already (another device cleared it): what the user wanted.
+          if (result?.ok || (result && result.missing)) return;
+          leaving.delete(leavingKey(conversationId, item));
+          refused = true;
+          if (!result || !result.stale) failed = true;
+        });
+        if (refused) changed();
+        if (failed) showToast("Couldn't clear that from the board. Try again in a moment.");
+      })
       .catch(() => {
         for (const item of chunk) leaving.delete(leavingKey(conversationId, item));
         changed();

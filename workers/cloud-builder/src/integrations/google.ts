@@ -577,13 +577,14 @@ type ActionSpec = {
   /** `marker` is unique to the request that runs this action; actions that can carry it mark what they create with it. */
   run: (ctx: { get: Fetcher; input: JsonObject; marker?: string }) => Promise<unknown>;
   /**
-   * Looks for what an earlier try of this request (identified by its marker) left behind, so an outcome that
-   * was lost in transit is settled before anything is sent again. `null` when it can't tell.
+   * Looks for what an earlier try of this request (identified by its marker) left behind, so an outcome that was
+   * lost in transit can be settled. `null` when nothing is found: a missing or deleted copy proves nothing about
+   * what the provider accepted, so it never licenses sending again.
    */
   reconcile?: (ctx: { get: Fetcher; marker: string; sinceMs: number }) => Promise<Reconciled>;
 };
 
-export type Reconciled = { found: true; result: unknown } | { found: false } | null;
+export type Reconciled = { found: true; result: unknown } | null;
 
 /** Gmail keeps custom headers on what it sends and stores (it may replace Message-ID), so the marker rides in its own header. */
 const MARKER_HEADER = "X-Stella-Request";
@@ -775,7 +776,7 @@ const ACTIONS: Record<string, ActionSpec[]> = {
         const sent = await markedMessages(get, "in:sent", marker, sinceMs);
         if (sent === null) return null;
         const message = sent[0];
-        return message ? { found: true, result: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } } : { found: false };
+        return message ? { found: true, result: { id: message.id, threadId: message.threadId, labelIds: message.labelIds } } : null;
       },
     },
     {
@@ -817,7 +818,7 @@ const ACTIONS: Record<string, ActionSpec[]> = {
           if (sent === null) return null;
           return sent[0]
             ? { found: true, result: { message: { id: sent[0].id, threadId: sent[0].threadId, labelIds: sent[0].labelIds } } }
-            : { found: false };
+            : null;
         }
         const list = (await get(`${GMAIL}/drafts${qs({ maxResults: 100 })}`)) as JsonObject;
         const draft = (Array.isArray(list.drafts) ? list.drafts : []).find(

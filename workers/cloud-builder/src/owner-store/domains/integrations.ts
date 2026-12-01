@@ -167,6 +167,16 @@ export const INTEGRATION_ACCOUNT_PINS_MIGRATION = {
   ],
 };
 
+/**
+ * A receipt says when its next change-making request has provably not left yet; a retry of a try that stopped there
+ * runs again, while one that may have reached the provider is settled only by finding its effect. Receipts written
+ * before this (or by older writers) leave it unset, which counts as possibly sent.
+ */
+export const INTEGRATION_RECEIPT_UNDISPATCHED_MIGRATION = {
+  id: "integrations.11-receipt-undispatched",
+  statements: ["ALTER TABLE integration_call_receipts ADD COLUMN undispatched INTEGER"],
+};
+
 export const INTEGRATIONS_MIGRATION = {
   id: "integrations.1-init",
   statements: [
@@ -588,6 +598,7 @@ type ReceiptRow = {
   updated_at: number;
   target: string | null;
   steps_json: string | null;
+  undispatched: number | null;
 };
 
 /**
@@ -642,6 +653,8 @@ type Run = {
   mutationInFlight: boolean;
   /** An earlier try's checkpoints don't match what this one does: what happened can't be told apart. */
   unresumable: boolean;
+  /** Another try took this request over while this one waited: it neither sends nor settles anything. */
+  superseded: boolean;
 };
 
 const alreadyCompleted = (): IntegrationRunAlreadyCompleted => ({
@@ -717,9 +730,9 @@ type Claim =
 
 /**
  * One effect per request id, whichever provider serves it: a repeat gets the recorded result (or "already
- * completed" once that is no longer kept), a request still running is refused, an unknown outcome is
- * reconciled with the provider before anything is sent again (or refused when it can't be), and a definite
- * rejection resumes from its checkpoints.
+ * completed" once that is no longer kept), a request still running is refused, and a try that may have reached
+ * the provider is settled only by finding its effect there: it is never sent again, because a missing copy proves
+ * nothing. A definite rejection, or a try that stopped before its request left, resumes from its checkpoints.
  */
 const claimReceipt = (
   ctx: OwnerContext,
@@ -730,7 +743,7 @@ const claimReceipt = (
   pruneReceipts(ctx.db, ctx.now);
   const requestId = args.requestId;
   const row = ctx.db.one<ReceiptRow>(
-    `SELECT fingerprint, state, result_json, created_at, updated_at, target, steps_json
+    `SELECT fingerprint, state, result_json, created_at, updated_at, target, steps_json, undispatched
      FROM integration_call_receipts WHERE request_id = ?`,
     requestId,
   );
@@ -741,12 +754,13 @@ const claimReceipt = (
     steps: decodeSteps(from?.steps_json ?? null),
     mutationInFlight: false,
     unresumable: false,
+    superseded: false,
   });
   if (!row) {
     guardPreReceiptReplay(ctx, args);
     ctx.db.run(
-      `INSERT INTO integration_call_receipts (request_id, fingerprint, state, created_at, updated_at)
-       VALUES (?, ?, 'dispatching', ?, ?)`,
+      `INSERT INTO integration_call_receipts (request_id, fingerprint, state, created_at, updated_at, undispatched)
+       VALUES (?, ?, 'dispatching', ?, ?, 1)`,
       requestId,
       fingerprint,
       ctx.now,
@@ -762,7 +776,7 @@ const claimReceipt = (
   }
   if (row.state === "failed") {
     ctx.db.run(
-      "UPDATE integration_call_receipts SET state = 'dispatching', result_json = NULL, updated_at = ? WHERE request_id = ? AND state = 'failed'",
+      "UPDATE integration_call_receipts SET state = 'dispatching', result_json = NULL, updated_at = ?, undispatched = 1 WHERE request_id = ? AND state = 'failed'",
       ctx.now,
       requestId,
     );
@@ -770,6 +784,14 @@ const claimReceipt = (
   }
   if (row.state === "dispatching" && ctx.now - row.updated_at < RECEIPT_DISPATCH_LEASE_MS) {
     throw new RpcError("CONFLICT", "This integration request is still running.", { reason: "request_in_flight" });
+  }
+  if (row.state === "dispatching" && row.undispatched === 1) {
+    ctx.db.run(
+      "UPDATE integration_call_receipts SET updated_at = ? WHERE request_id = ? AND state = 'dispatching' AND undispatched = 1",
+      ctx.now,
+      requestId,
+    );
+    return { kind: "claimed", run: runOf(row), reconcileSince: null };
   }
   const pinned = decodeTarget(row.target);
   const reconcilable =
@@ -818,6 +840,27 @@ const targetGone = (label: string): RpcError =>
   );
 
 /**
+ * Marks the next change-making request as possibly sent, in the same step as it leaves. Only the try whose
+ * checkpoints match the receipt and whose request has provably not left yet may send it.
+ */
+const leaveUndispatched = (ctx: OwnerContext, run: Run): void => {
+  const row = ctx.db.one<{ state: string; steps_json: string | null; undispatched: number | null }>(
+    "SELECT state, steps_json, undispatched FROM integration_call_receipts WHERE request_id = ?",
+    run.requestId,
+  );
+  if (row?.state !== "dispatching" || row.undispatched !== 1 || decodeSteps(row.steps_json).length !== run.steps.length) {
+    run.superseded = true;
+    throw new RpcError("CONFLICT", "This integration request is still running.", { reason: "request_in_flight" });
+  }
+  ctx.db.run(
+    "UPDATE integration_call_receipts SET undispatched = 0, updated_at = ? WHERE request_id = ? AND state = 'dispatching'",
+    Date.now(),
+    run.requestId,
+  );
+  run.mutationInFlight = true;
+};
+
+/**
  * Records each change-making provider request as it completes and replays recorded ones in order, so a
  * retry of a multi-step action (create a document, then fill it) continues instead of repeating step one.
  */
@@ -836,13 +879,13 @@ const checkpointed = (ctx: OwnerContext, run: Run, get: Fetcher): Fetcher => {
       }
       return done.r;
     }
-    run.mutationInFlight = true;
+    leaveUndispatched(ctx, run);
     const result = await get(url, init);
     run.mutationInFlight = false;
     const encoded = JSON.stringify(result ?? null);
     run.steps.push(encoded.length <= RECEIPT_RESULT_MAX_CHARS ? { k: key, r: JSON.parse(encoded) as unknown } : { k: key, big: true });
     ctx.db.run(
-      "UPDATE integration_call_receipts SET steps_json = ?, updated_at = ? WHERE request_id = ? AND state = 'dispatching'",
+      "UPDATE integration_call_receipts SET steps_json = ?, updated_at = ?, undispatched = 1 WHERE request_id = ? AND state = 'dispatching'",
       JSON.stringify(run.steps),
       Date.now(),
       run.requestId,
@@ -1046,15 +1089,14 @@ const runAction = async (
       settleReceipt(ctx.db, args.requestId, "unknown", Date.now());
       throw outcomeUnknown();
     }
-    if (settled.found) {
-      settleReceipt(ctx.db, args.requestId, "succeeded", Date.now(), settled.result);
-      return settled.result;
-    }
+    settleReceipt(ctx.db, args.requestId, "succeeded", Date.now(), settled.result);
+    return settled.result;
   }
   let result: unknown;
   try {
     result = await dispatchAction(ctx, args, run);
   } catch (error) {
+    if (run.superseded) throw new RpcError("CONFLICT", "This integration request is still running.", { reason: "request_in_flight" });
     const state = definitelyNotRun(error, run) ? "failed" : "unknown";
     settleReceipt(ctx.db, args.requestId, state, Date.now());
     if (state === "failed" && run.steps.length > 0) {
@@ -1137,7 +1179,7 @@ const dispatchAction = async (
   if (!(await composioToolkitConnected(config, sessionId, connection.toolkit))) {
     throw new RpcError("CONFLICT", "This integration is no longer connected.", { reason: "not_connected" });
   }
-  run.mutationInFlight = true;
+  leaveUndispatched(ctx, run);
   const payload = await composioExecute(
     config,
     sessionId,
@@ -1742,6 +1784,7 @@ export const integrationsDomain = {
     INTEGRATION_RECEIPT_TOMBSTONES_MIGRATION,
     GOOGLE_GRANT_GUARD_MIGRATION,
     INTEGRATION_ACCOUNT_PINS_MIGRATION,
+    INTEGRATION_RECEIPT_UNDISPATCHED_MIGRATION,
   ],
   calls: {
     "integrations.connections": {

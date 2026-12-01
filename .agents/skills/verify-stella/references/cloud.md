@@ -91,9 +91,17 @@ teardown) is faster to drive headless:
   (`count`, `as` `outdated` or `error`: the next login requests fail the way
   a store still on pre-deploy code or restarting does; the turn must retry and
   answer, with `claudeLoginUseRetry` and `claudeLoginUseRecovered` in its
-  steps) and `resetToArchive` (`key`, `expiresInMs`: move every stored login
-  into an old-style R2 archive and clear the store, so the next turn imports
-  it the way the first turn after the deploy did).
+  steps; `only` `commit` fails just the hand-ins, so a turn keeps Claude
+  Code's renewal on disk and can be stopped before it lands),
+  `resetToArchive` (`key`, `expiresInMs`: move every stored login into an
+  old-style R2 archive and clear the store, so the next turn imports it the
+  way the first turn after the deploy did) and `takeLease` (`key`: take the
+  lease over the way another container does once a vanished holder's lease
+  runs out). A renewal stays in the container's
+  `/home/stella-host-state/claude-renew/<lease>/` until the store answers for
+  it; the next turn there hands in what a stopped or killed turn left
+  (`claudeLoginLeftoverCommitted`, `cloud_claude_login_leftover` on stderr,
+  the store's `renewed` with `rescued` when someone else had taken the lease).
 - A test account's API JWT lasts 15 minutes. `cloud-turn.mjs` renews it from
   the session before then and on a 401, and `backend-call.mjs` mints one per
   call. A hand-rolled `curl` loop that starts failing with 401 "Your sign-in

@@ -531,12 +531,15 @@ export const purgeClaudeCloudLogins = async (ctx: OwnerContext): Promise<void> =
 
 const FAIL_NEXT_KEY = "claude-cloud-login-fail-next";
 
-type FailNext = { count: number; as: "outdated" | "error" };
+type FailNext = { count: number; as: "outdated" | "error"; only?: string };
 
-/** Dev fixture (set through `claudeCloudLoginsDebug`): the next requests fail the way a store mid-deploy does. */
-const failIfAsked = async (ctx: OwnerContext): Promise<void> => {
+/**
+ * Dev fixture (set through `claudeCloudLoginsDebug`): the next requests (or
+ * only the next requests of one action) fail the way a store mid-deploy does.
+ */
+const failIfAsked = async (ctx: OwnerContext, action: unknown): Promise<void> => {
   const pending = await ctx.storage.get<FailNext>(FAIL_NEXT_KEY);
-  if (!pending) return;
+  if (!pending || (pending.only !== undefined && pending.only !== action)) return;
   if (pending.count <= 1) await ctx.storage.delete(FAIL_NEXT_KEY);
   else await ctx.storage.put(FAIL_NEXT_KEY, { ...pending, count: pending.count - 1 });
   log("fixture_failed", { as: pending.as, left: pending.count - 1 });
@@ -550,7 +553,7 @@ export const serveClaudeCloudLogin = async (ctx: OwnerContext, raw: unknown): Pr
   const key = args.key;
   const holder = typeof args.holder === "string" ? args.holder.slice(0, 128) : "unknown";
   if (!isCloudClaudeAccountKey(key)) throw new RpcError("BAD_REQUEST", "No Claude account named.");
-  await failIfAsked(ctx);
+  await failIfAsked(ctx, args.action);
   if (args.action === "use") return await claudeCloudLoginUse(ctx, key);
   if (args.action === "lease" && typeof args.seen === "number" && Number.isSafeInteger(args.seen)) {
     return await claudeCloudLoginLease(ctx, key, args.seen, holder);
@@ -639,15 +642,24 @@ const resetToArchive = async (ctx: OwnerContext, key: string, expiresInMs: numbe
  * no token (only short fingerprints, to tell renewals apart), and fixtures to
  * prove renewal: `age` moves the stored access token's end, `snapshot` keeps
  * the current copy aside and `offerSnapshot` offers it back as a rival copy;
- * `failNext` and `resetToArchive` recreate what a deploy puts a turn through.
+ * `failNext` (optionally `only` one action) and `resetToArchive` recreate what
+ * a deploy puts a turn through; `takeLease` takes the lease over the way a
+ * turn in another container does once a vanished holder's lease runs out.
  */
 export const claudeCloudLoginsDebug = async (ctx: OwnerContext, raw: unknown): Promise<unknown> => {
   const args = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   if (args.action === "failNext") {
     const count = typeof args.count === "number" && Number.isSafeInteger(args.count) ? args.count : 0;
+    const only = ["use", "lease", "commit", "release"].find((action) => action === args.only);
     if (count <= 0) await ctx.storage.delete(FAIL_NEXT_KEY);
-    else await ctx.storage.put(FAIL_NEXT_KEY, { count, as: args.as === "outdated" ? "outdated" : "error" });
-    return { ok: true, count };
+    else {
+      await ctx.storage.put(FAIL_NEXT_KEY, {
+        count,
+        as: args.as === "outdated" ? "outdated" : "error",
+        ...(only ? { only } : {}),
+      } satisfies FailNext);
+    }
+    return { ok: true, count, ...(only ? { only } : {}) };
   }
   if (args.action === "resetToArchive") {
     const expiresInMs = typeof args.expiresInMs === "number" ? args.expiresInMs : NaN;
@@ -694,6 +706,20 @@ export const claudeCloudLoginsDebug = async (ctx: OwnerContext, raw: unknown): P
     const sealed = await ctx.storage.get<string>(`${SNAPSHOT_PREFIX}${key}`);
     if (!sealed) throw new RpcError("NOT_FOUND", "No snapshot.");
     return { adopted: await adoptIfRenewedLater(ctx, key, await unseal(ctx, key, sealed), "snapshot") };
+  }
+  if (args.action === "takeLease") {
+    // What a turn in another container does once a vanished holder's lease
+    // runs out: it takes the lease over (and would renew from the stored copy).
+    const lease = crypto.randomUUID().replaceAll("-", "");
+    ctx.db.run(
+      `UPDATE engine_claude_cloud_files SET lease_id = ?, lease_until = ?, lease_holder = ? WHERE key = ?`,
+      lease,
+      Date.now() + CLOUD_CLAUDE_LOGIN_LEASE_MS,
+      "fixture-takeover",
+      key,
+    );
+    log("lease_granted", { key: key.slice(0, 8), version: row.version, holder: "fixture-takeover", tookOverFrom: row.lease_holder });
+    return { ok: true, version: row.version, tookOverFrom: row.lease_holder };
   }
   if (args.action === "age") {
     const expiresInMs = typeof args.expiresInMs === "number" ? args.expiresInMs : NaN;

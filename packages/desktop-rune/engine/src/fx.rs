@@ -706,7 +706,6 @@ pub struct Comp {
     was_down: bool,
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
-    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
     looks: HashMap<(u32, u32), Look>,
 }
 
@@ -1877,7 +1876,6 @@ impl Compositor<Win> for Comp {
         if self.window.is_none() && crate::swapfx::warm_wanted() {
             self.swap.warm(f);
         }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
@@ -1891,8 +1889,7 @@ impl Compositor<Win> for Comp {
         crate::windows::backdrop_reads(f.ui, reads);
         // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
         // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
+                {
             let mut rim: Vec<[f32; 4]> = Vec::new();
             let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
             for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
@@ -1906,9 +1903,7 @@ impl Compositor<Win> for Comp {
         // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
         // the glass it reaches with what that glass reads: say which slots look different from
         // the last frame for reasons their instances don't show. Moving, morphing, pressed or
-        // swapping glass and lit surfaces draw whole frames. Phones only: a desktop window draws
-        // whole whenever its compositor draws.
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        // swapping glass and lit surfaces draw whole frames.
         {
             let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
             let mut changed: Vec<u32> = Vec::new();
@@ -1952,11 +1947,10 @@ impl Compositor<Win> for Comp {
         }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
-            // On the phone each frosted layer only stages its lane at `Backdrop`; the layers that
+            // Each frosted layer only stages its lane at `Backdrop`; the layers that
             // share one backdrop copy are blurred together here, one pass per pyramid level
             // rather than one per level per layer (most of a frame's passes with several glasses).
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            let phase = match phase {
+                        let phase = match phase {
                 EffectPhase::BackdropsDone(enc) => {
                     fx.blur_staged(enc);
                     return;
@@ -1973,21 +1967,15 @@ impl Compositor<Win> for Comp {
                 match phase {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
-                            #[cfg(any(target_os = "ios", target_os = "android"))]
                             fx.stage_blur(device, queue, enc, bd, s.frame, on.layer);
-                            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                            fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }
                     }
                     EffectPhase::Draw(pass) => {
                         // Held: no backdrop phase this frame, so it binds the backdrop its last one copied.
-                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        if s.held
+                            && let Some(bd) = s.backdrop
                         {
-                            if s.held
-                                && let Some(bd) = s.backdrop
-                            {
-                                fx.set_layer_backdrop(device, bd, on.layer);
-                            }
+                            fx.set_layer_backdrop(device, bd, on.layer);
                         }
                         fx.draw_layer_in(pass, s.format, s.origin, on.layer)
                     }
@@ -2026,7 +2014,6 @@ impl Compositor<Win> for Comp {
                 EffectPhase::BackdropsDone(_) => {}
             }
         });
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         gpu.fx.end_frame();
         gpu.lights.retain(|_, l| l.seen);
         crate::metrics::Metrics::runtime_compiles(device);

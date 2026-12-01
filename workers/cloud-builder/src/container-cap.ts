@@ -14,6 +14,30 @@ type CapEnv = { DB?: D1Database; SANDBOX_IDLE_TIMEOUT_MS?: string };
 
 const monthOf = (ms: number): string => new Date(ms).toISOString().slice(0, 7);
 
+const monthStart = (ms: number): number => {
+  const date = new Date(ms);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+};
+
+const nextMonthStart = (ms: number): number => {
+  const date = new Date(ms);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+};
+
+// Splits [startedAt, endedAt) at UTC month starts. Each piece's seconds are differences of the rounded running total,
+// so the pieces add up to exactly the run's rounded seconds.
+const secondsByMonth = (startedAt: number, endedAt: number): Array<{ month: string; seconds: number }> => {
+  const elapsed = (at: number): number => Math.round((at - startedAt) / 1000);
+  const pieces: Array<{ month: string; seconds: number }> = [];
+  for (let from = startedAt; from < endedAt; ) {
+    const to = Math.min(endedAt, nextMonthStart(from));
+    const seconds = elapsed(to) - elapsed(from);
+    if (seconds > 0) pieces.push({ month: monthOf(from), seconds });
+    from = to;
+  }
+  return pieces;
+};
+
 const idleMs = (env: CapEnv): number => {
   const value = Number(env.SANDBOX_IDLE_TIMEOUT_MS);
   return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_IDLE_MS;
@@ -31,20 +55,34 @@ const settleStale = async (db: D1Database, env: CapEnv, now: number): Promise<vo
     .bind(cutoff)
     .all<{ sandbox: string; started_at: number; last_seen: number }>();
   for (const row of results) {
-    await settleRow(db, row.sandbox, row.started_at, row.last_seen + idleMs(env));
+    await settleRow(db, row, row.last_seen + idleMs(env), row.last_seen);
   }
 };
 
-const settleRow = async (db: D1Database, sandbox: string, startedAt: number, endedAt: number): Promise<void> => {
-  const seconds = Math.max(0, Math.round((endedAt - startedAt) / 1000));
+// One batch (one transaction) both books the run and removes its row, and every write is conditioned on the same
+// still-present row, so of two settlers that read the same run only the first books anything. A stale settle also
+// requires the heartbeat it read, so a run that was touched since is left alone.
+const settleRow = async (
+  db: D1Database,
+  run: { sandbox: string; started_at: number },
+  endedAt: number,
+  staleLastSeen?: number,
+): Promise<void> => {
+  const match =
+    staleLastSeen === undefined
+      ? { sql: "sandbox = ? AND started_at = ?", args: [run.sandbox, run.started_at] }
+      : { sql: "sandbox = ? AND started_at = ? AND last_seen = ?", args: [run.sandbox, run.started_at, staleLastSeen] };
   await db.batch([
-    db
-      .prepare(
-        `INSERT INTO cloud_container_months (month, seconds) VALUES (?, ?)
-         ON CONFLICT(month) DO UPDATE SET seconds = seconds + excluded.seconds`,
-      )
-      .bind(monthOf(endedAt), seconds),
-    db.prepare("DELETE FROM cloud_container_runs WHERE sandbox = ? AND started_at = ?").bind(sandbox, startedAt),
+    ...secondsByMonth(run.started_at, endedAt).map(({ month, seconds }) =>
+      db
+        .prepare(
+          `INSERT INTO cloud_container_months (month, seconds)
+           SELECT ?, ? FROM cloud_container_runs WHERE ${match.sql}
+           ON CONFLICT(month) DO UPDATE SET seconds = seconds + excluded.seconds`,
+        )
+        .bind(month, seconds, ...match.args),
+    ),
+    db.prepare(`DELETE FROM cloud_container_runs WHERE ${match.sql}`).bind(...match.args),
   ]);
 };
 
@@ -78,8 +116,10 @@ export const checkContainerCaps = async (env: CapEnv, sandbox = "", now = Date.n
       .prepare("SELECT seconds FROM cloud_container_months WHERE month = ?")
       .bind(monthOf(now))
       .first<{ seconds: number }>();
+    const since = monthStart(now);
     const usedSeconds =
-      (month?.seconds ?? 0) + running.reduce((sum, row) => sum + Math.max(0, (now - row.started_at) / 1000), 0);
+      (month?.seconds ?? 0) +
+      running.reduce((sum, row) => sum + Math.max(0, (now - Math.max(row.started_at, since)) / 1000), 0);
     if (usedSeconds >= caps.monthlyHours * 3600) {
       throw new CloudAgentCapError(
         `This Stella server's cloud agents have used their ${caps.monthlyHours} container-hours for this month, so cloud agents are paused until the 1st. Run agents on one of your computers meanwhile. (The owner can raise STELLA_CLOUD_AGENT_MONTHLY_HOURS.)`,
@@ -104,5 +144,5 @@ export const settleContainer = async (env: CapEnv, sandbox: string, now = Date.n
   const row = await env.DB.prepare("SELECT started_at FROM cloud_container_runs WHERE sandbox = ?")
     .bind(sandbox)
     .first<{ started_at: number }>();
-  if (row) await settleRow(env.DB, sandbox, row.started_at, now);
+  if (row) await settleRow(env.DB, { sandbox, started_at: row.started_at }, now);
 };

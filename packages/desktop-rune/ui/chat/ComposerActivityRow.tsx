@@ -36,6 +36,7 @@ import { derive, look, mixOklch, useTokens, type Tokens } from "../theme";
 import { COMPOSER_CAPPED_PAD_X, COMPOSER_MAX_W, COMPOSER_NARROW_W } from "./Composer";
 import { SwapText } from "./SwapText";
 import { CHAT_ACTIVITY_SHIMMER_GROUP } from "./TextShimmer";
+import { INDICATOR_STOP_ICON } from "./stop-icon";
 
 const ActivityOverview = mounted<{ onNavigate: () => void }>(
   import.meta.glob("../shell/sidebar-sections/HomeSection.tsx", { eager: true }),
@@ -229,9 +230,60 @@ function ActivityTriggerSurface({
 }
 
 /**
+ * The late Stop beside the activity pill (`useOverdueStop`: only once a reply has run past
+ * OVERDUE_TURN_MS): a round control the pill's height, on the same glass, holding the stop square.
+ */
+function ActivityStopOrb({ surface, size, label, onPress }: { surface: StellaActivitySurface; size: number; label: string; onPress: () => void }) {
+  const tk = useTokens();
+  const l = activityRowLook(tk);
+  const glass = surface === "glass";
+  const m = glass ? chromeGlass(tk).controls : null;
+  return (
+    <box
+      id="composer-activity-stop"
+      role="button"
+      label={label}
+      title={label}
+      focusable
+      noWindowDrag
+      cursor="pointer"
+      w={size}
+      h={size}
+      center
+      shrink={false}
+      radius={size / 2}
+      fx={m?.fx}
+      fill={m?.fill}
+      border={m?.border}
+      shadows={m?.shadows}
+      hover={glass ? undefined : l.hover}
+      press={glass ? undefined : l.open}
+      pressScale={0.92}
+      hoverGroup
+      focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: size / 2 }}
+      motion={{ dur: 0.14, bounce: 0 }}
+      enter={{ opacity: 0, scale: 0.9, dur: 0.3, bounce: 0 }}
+      exit={{ opacity: 0, scale: 0.9, dur: 0.18, bounce: 0 }}
+      onPress={onPress}
+    >
+      {glass ? <GlassSheen radius={size / 2} /> : null}
+      <icon
+        svg={INDICATOR_STOP_ICON.body}
+        name={INDICATOR_STOP_ICON.name}
+        view={INDICATOR_STOP_ICON.view}
+        size={Math.round(size * 0.3)}
+        color={tk.c.textWeak}
+        hoverColor={tk.c.textStrong}
+      />
+    </box>
+  );
+}
+
+/**
  * Reusable persistent Stella mark & single-state activity control (bare or Liquid Glass bubble/pill).
  * Shows strictly one state at a time: reply state ("Thinking", tool label) OR background tasks
- * ("N tasks in progress") OR calm idle mark (with optional idle text like "Activity"). Never double, no Stop.
+ * ("N tasks in progress") OR calm idle mark (with optional idle text like "Activity"). Never double. A reply that runs past
+ * OVERDUE_TURN_MS gets the stop square beside the pill (the indicator's `onStop`).
  */
 export const StellaActivityPill = memo(function StellaActivityPill({
   id = "composer-activity-row",
@@ -421,9 +473,14 @@ export const StellaActivityPill = memo(function StellaActivityPill({
     onPress,
   };
 
+  const stop = isReply ? derivedIndicator.onStop : undefined;
+
   return (
     <>
-      <ActivityTriggerSurface {...triggerProps} />
+      <row align="center" gap={6} shrink minW={0}>
+        <ActivityTriggerSurface {...triggerProps} />
+        {stop ? <ActivityStopOrb surface={surface} size={pillHeight} label={t("app.chat.composer.stop")} onPress={stop} /> : null}
+      </row>
 
       <Panel
         id={`${id}-menu`}

@@ -33,7 +33,11 @@ export type OwnerHost = {
     ownerGeneration: string;
     messageId: string;
     text: string;
-  }): Promise<boolean>;
+  }): Promise<null | {
+    attemptGeneration: number;
+    /** It reached a container's attempt inbox, not the model: delivered only on that attempt's receipt. */
+    awaitsAdmission: boolean;
+  }>;
   steerDeviceAgentTurn(input: {
     dispatchId: string;
     messageId: string;

@@ -97,7 +97,7 @@ import {
   sealNativeState,
   type NativeStateAttestation,
 } from "./native-state-integrity.js";
-import type { AgentInbox } from "./agent-inbox.js";
+import type { AgentInbox, InboxMessage } from "./agent-inbox.js";
 import type { CloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
 import { claudeKeeperSocketPath, type ClaudeKeeperClient } from "./claude-keeper-client.js";
@@ -955,7 +955,7 @@ export const runCloudClaude = async (options: {
   try {
     const args = argsFor(resume);
     let inputEnded = false;
-    const injected = new Map<string, string>();
+    const injected = new Map<string, InboxMessage>();
     const steered: string[] = [];
     let inputWork: Promise<void> = Promise.resolve();
     const serialInput = (work: () => Promise<void>): Promise<void> => {
@@ -966,11 +966,11 @@ export const runCloudClaude = async (options: {
       });
       return inputWork;
     };
-    const writeMessages = (texts: string[]): void => {
-      for (const text of texts) {
+    const writeMessages = (messages: InboxMessage[]): void => {
+      for (const message of messages) {
         const uuid = crypto.randomUUID();
-        injected.set(uuid, text);
-        stdin?.write(`${streamJsonUserMessage(sessionId, text, uuid)}\n`);
+        injected.set(uuid, message);
+        stdin?.write(`${streamJsonUserMessage(sessionId, message.text, uuid)}\n`);
       }
     };
     const endInput = (): void => {
@@ -992,7 +992,7 @@ export const runCloudClaude = async (options: {
         }
         markTurnStep("claudeQuietNudged");
         await inbox.reopen();
-        writeMessages([nudge]);
+        writeMessages([{ text: nudge }]);
         return;
       }
       await inbox.reopen();
@@ -1011,7 +1011,7 @@ export const runCloudClaude = async (options: {
           const nudge = await options.quietEnd?.nudge(true);
           if (nudge) {
             markTurnStep("claudeQuietNudged");
-            writeMessages([nudge]);
+            writeMessages([{ text: nudge }]);
             return;
           }
           if (holdForBackground()) return;
@@ -1200,13 +1200,15 @@ export const runCloudClaude = async (options: {
             judgeInit();
             return;
           }
-          const text =
+          const message =
             event.isReplay === true && typeof event.uuid === "string"
               ? injected.get(event.uuid)
               : undefined;
-          if (text !== undefined) {
+          if (message !== undefined) {
             injected.delete(event.uuid as string);
-            if (!options.handoff?.isNudge(text)) steered.push(text);
+            // Replayed: the CLI took it into this session, so the owner can stop holding it for this attempt.
+            if (message.messageId) inbox?.admit?.(message);
+            if (!options.handoff?.isNudge(message.text)) steered.push(message.text);
           }
           if (options.handoff?.pending() && !handoffInterrupted && event.isReplay !== true) {
             handoffInterrupted = true;
@@ -1253,7 +1255,7 @@ export const runCloudClaude = async (options: {
             if (nudge) {
               markTurnStep("claudeHandoffNudged");
               void serialInput(async () => {
-                if (!inputEnded && promptSent) writeMessages([nudge]);
+                if (!inputEnded && promptSent) writeMessages([{ text: nudge }]);
               });
             }
           }

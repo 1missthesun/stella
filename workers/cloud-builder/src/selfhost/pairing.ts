@@ -354,8 +354,18 @@ const redeliver = async (
   return await claimBody(env, sessionToken, receipt.user_id);
 };
 
-const deleteSession = async (env: Cloudflare.Env, sessionId: string, ownerUserId: string) => {
-  await db(env).prepare(`DELETE FROM "session" WHERE "id" = ? AND "userId" = ?`).bind(sessionId, ownerUserId).run();
+/** Deletes a session this claim made, unless a committed code or receipt already hands it to a device. */
+const deleteUnclaimedSession = async (env: Cloudflare.Env, sessionId: string, ownerUserId: string) => {
+  const deleted = await db(env)
+    .prepare(
+      `DELETE FROM "session" WHERE "id" = ? AND "userId" = ?
+         AND NOT EXISTS (SELECT 1 FROM device_pairings WHERE session_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM device_pairing_sessions WHERE session_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM device_pairing_receipts WHERE session_id = ? AND state = 'complete')`,
+    )
+    .bind(sessionId, ownerUserId, sessionId, sessionId, sessionId)
+    .run();
+  if ((deleted.meta.changes ?? 0) === 0) return;
   await revokeOwnerSessions(env, ownerUserId, { sessionId }).catch(() => undefined);
 };
 
@@ -629,7 +639,7 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
   // Undo what this claim holds, so the code and the device's proof can be used again. Every
   // statement names this claim's generation, so it never touches a newer claim's hold.
   const compensate = async () => {
-    if (session) await deleteSession(env, session.id, ownerUserId).catch(() => undefined);
+    if (session) await deleteUnclaimedSession(env, session.id, ownerUserId).catch(() => undefined);
     const undo = [
       ...(proofHash
         ? [
@@ -652,6 +662,10 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
     if (undo.length > 0) await db(env).batch(undo).catch(() => undefined);
   };
   let sessionToken: string;
+  // Set when the finish may have committed but neither its reply nor a read-back says so. Nothing
+  // is undone then: a committed receipt redelivers this session, and an uncommitted hold lapses
+  // with its lease (the session, never handed out, expires on its own).
+  let outcomeUnknown = false;
   try {
     const context = await createAuth(env).$context;
     session = (await context.internalAdapter.createSession(ownerUserId, false, {
@@ -669,7 +683,9 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
       const [anchor] = await db(env).batch(statements);
       committed = (anchor?.meta.changes ?? 0) > 0;
     } catch (error) {
-      if (!(await finished(env, input.pairingId, held, session.id))) throw error;
+      const readBack = await finished(env, input.pairingId, held, session.id).catch(() => null);
+      outcomeUnknown = readBack === null;
+      if (!readBack) throw error;
       committed = true;
     }
     if (!committed) {
@@ -678,10 +694,11 @@ const claim = async (request: Request, env: Cloudflare.Env): Promise<Response> =
       return refuse(410, "pairing_claimed", "This pairing code was already used.");
     }
   } catch (error) {
-    await compensate();
+    if (!outcomeUnknown) await compensate();
     console.error(
       JSON.stringify({
         event: "device_pairing_claim_failed",
+        outcomeUnknown,
         message: error instanceof Error ? error.message : String(error),
       }),
     );

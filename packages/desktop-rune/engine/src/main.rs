@@ -33,6 +33,7 @@ mod mic;
 mod props;
 mod protocol;
 mod pump;
+mod scroll_indicator;
 mod services;
 mod sleep_block;
 mod style;

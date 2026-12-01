@@ -35,10 +35,15 @@ export type Cursor =
 export type KeyEvent = { key: string; chord: string; mods: Mods };
 export type InputKeyEvent = KeyEvent & { value: string; start: number; end: number; length: number };
 export type Layout = { x: number; y: number; w: number; h: number };
-export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number] };
+export type PressCurve = { dur?: number; bounce?: number; ease?: [number, number, number, number]; delay?: number; stiffness?: number; damping?: number; mass?: number };
+/** `byHand`: a finger or the wheel moved it, not momentum or the app. */
+export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number]; byHand?: boolean };
 /** `onBackdrop`: perceptual (sRGB) luminance behind a glass element and its standard deviation, 0..1. */
 export type Backdrop = { lum: number; contrast: number };
 export type Drag = { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number };
+export type EdgeDrag = Drag & { edge: "left" | "right"; cancelled: boolean };
+/** A two-finger pinch (or a trackpad pinch, or Ctrl + wheel when `wheel`): scale by `1 + delta` about `x`, `y`, the fingers' midpoint in the element's own points. */
+export type Magnify = { phase: "start" | "move" | "end"; delta: number; x: number; y: number; wheel: boolean };
 
 /** A Liquid Glass lens: refracts and lenses what is painted behind the element, with a bevelled rim catching the light. */
 export type Glass = {
@@ -145,6 +150,10 @@ export type BoxProps = {
   /** This element's colour while its nearest hover group is hovered. */
   hoverColor?: Color; hoverOpacity?: [number, number]; hoverGroup?: boolean;
   pressScale?: number;
+  /** The curves `pressScale` sinks on (`down`) and comes back on (`up`): a tween when `ease` is given, a stiffness/damping spring when `stiffness` is, else a `dur`/`bounce` spring; `delay` in seconds. */
+  pressMotion?: { down: PressCurve; up: PressCurve };
+  /** Seconds a finger held still on this element (or a descendant) takes to become a long press (`onContextMenu`); the platform's 0.5 s otherwise. Phone only. */
+  holdAfter?: number;
   focusRing?: { width?: number; offset?: number; color: Color; radius?: number };
   focusFill?: Color; focusBorder?: Color;
   disabled?: boolean;
@@ -158,10 +167,34 @@ export type BoxProps = {
   motion?: { dur?: number; bounce?: number };
   /** Animate layout changes on a spring of this duration (s). */
   layout?: number;
+  /**
+   * Rides the phone's keyboard, applied by the engine on every display frame (no TS round trip).
+   * With `kb` the keyboard's overlap with the window: `lift` moves it up by `max(0, kb - lift)`,
+   * `pad` = `[min, add]` sets its bottom padding to `max(kb, min) + add`, `fade` fades it out over
+   * the keyboard's first `fade` points. No effect on desktops.
+   */
+  keyboard?: { lift?: number; slack?: number; pad?: [number, number]; fade?: number };
+  /**
+   * Zones (points in from the window's left and right edges) where a finger that first moves
+   * away from that edge drives `onEdgeDrag`, ahead of the scroll view under it (a phone's swipe
+   * to open a drawer). A row that scrolls sideways keeps its own pan.
+   */
+  edgeDrag?: { left?: number; right?: number };
+  /**
+   * Rides the phone's drawer stage, applied by the engine on every display frame as the drawer's
+   * progress `v` (0 shut, 1 open) follows a finger or a spring: each track is `[v, value]` points,
+   * linear between them and carried on past the ends, and replaces the prop. `signed` mirrors `x`
+   * and `rotate` for the end drawer; `hideAbove` hides it from that progress on. No effect on desktops.
+   */
+  stage?: { x?: [number, number][]; y?: [number, number][]; scale?: [number, number][]; opacity?: [number, number][]; rotate?: [number, number][]; radius?: [number, number][]; /** `backdropBlur`'s sigma (points). */ blur?: [number, number][]; /** Scales the fill's alpha. */ tint?: [number, number][]; signed?: boolean; hideAbove?: number };
+  /** `"open"` with `edgeDrag`, `"close"` with `onDrag`: the finger drives the phone's drawer stage in the engine instead of the handler, which hears nothing. */
+  stageDrag?: "open" | "close";
   enter?: Presence; exit?: Presence;
   loop?: Loop;
   /** Changes inside land at once (search results). */
   instant?: boolean;
+  /** Its opacity fades each paint beneath it rather than the subtree as one layer, so Liquid Glass inside fades with its glyphs (a layer has no scene behind it for the glass to read). */
+  fadeThrough?: boolean;
   /** Shared-element motion: mounting in the commit that removes another element with this id, it starts where that one was drawn and springs (on `motion`) to its own place. A selection pill rendered only in the selected segment slides between them. */
   matched?: string;
   /** The `matched` element moves in its destination's paint order and clips (under the labels drawn after it) rather than above the window. */
@@ -192,11 +225,21 @@ export type BoxProps = {
   scrollFade?: { top?: FadeEdge; bottom?: FadeEdge };
   /** Opts a viewport, list or row out of scroll anchoring (CSS `overflow-anchor: none`). */
   noScrollAnchor?: boolean;
+  /** Inside a `stickBottom` viewport: following its end stops once this box's top would rise above this many points below the viewport's top. */
+  followStop?: number;
   /** Distance from the bottom past which `onFarFromBottom(true)` fires (default 180). */
   farFromBottom?: number;
   /** A list row whose content arrives complete (a sent message): its height glides on the growth spring alone. */
   arrivesWhole?: boolean;
   sticky?: "top" | "bottom"; stickyInset?: number;
+  /**
+   * A scroll indicator for the scroll box whose `id` is `of`, as UIScrollView's: a bar of `width`
+   * at this box's left edge, in a track `top` below its top and `bottom` above its bottom, at
+   * least `min` long and squeezed down to `squeezed` by a pull past an end. It shows while that
+   * box scrolls (not while content grows it) and fades on `fade` `hold` seconds after it rests.
+   * The engine moves it from the scroll itself, frame by frame, with no scroll events or commits.
+   */
+  scrollIndicator?: { of: string; top: number; bottom: number; width: number; min: number; squeezed: number; hold: number; fade: { dur?: number; bounce?: number }; fill: string };
   /** Selectable texts inside select as one (drag across paragraphs, Cmd+A). */
   selectionGroup?: boolean;
   // Accessibility
@@ -207,7 +250,8 @@ export type BoxProps = {
   modal?: { clickOutside?: boolean; wheelOutside?: boolean; /** `false`: closing leaves nothing focused (a Radix `onCloseAutoFocus` that prevents the return). */ returnFocus?: boolean; /** Native pages under it stay live and take their own presses, as under a non-modal Radix popover. */ livePages?: boolean };
   // Events
   onPress?: () => void;
-  onDoublePress?: () => void;
+  /** Where the second press landed, in the element's own points (NaN when a press has no point). */
+  onDoublePress?: (at: { x: number; y: number }) => void;
   onContextMenu?: (at: { x: number; y: number }) => void;
   onHover?: (inside: boolean) => void;
   onFocus?: (focused: boolean, keyboard: boolean) => void;
@@ -225,6 +269,10 @@ export type BoxProps = {
   onDropFiles?: (paths: string[]) => void;
   onDropHover?: (over: boolean) => void;
   onDrag?: (d: Drag) => void;
+  /** A swipe from an `edgeDrag` zone: `edge` is the edge it moves away from. */
+  onEdgeDrag?: (d: EdgeDrag) => void;
+  /** A pinch over this element; while one runs it stays with this element. */
+  onMagnify?: (m: Magnify) => void;
   /** A ref gives the host instance (`HostElement`): `nodeId(ref)` is its engine node, and `ref.current.set({...})` changes props without a React render. */
   ref?: React.Ref<unknown>;
 };
@@ -292,6 +340,8 @@ export type VectorPath = { d: string; fill?: string; stroke?: string; strokeWidt
 /** SVG paths drawn as shapes, for drawing that changes every frame (nothing is cached per body). */
 export type VectorProps = BoxProps & {
   viewBox?: [number, number]; paths?: VectorPath[];
+  /** Draw `paths` once into a texture and show that until they change: for a drawing that holds still. One that changes every frame is cheaper without it. */
+  cache?: boolean;
   /** A whole `<svg>` document (gradients, clipPath, transforms), rasterized at 2x into this element on each change, replaced in place. Takes precedence over `paths`. */
   svg?: string;
 };

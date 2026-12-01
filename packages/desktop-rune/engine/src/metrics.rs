@@ -120,6 +120,30 @@ impl Metrics {
         self.pending.push(Pending { generation, ack, t0, kind, received, applied });
     }
 
+    /// Hosts that never report frames (the phone's embedded layer has no `on_frame_encoded`):
+    /// drops what waits for one, which otherwise grows with every commit and element event.
+    pub fn forget_pending(&mut self) {
+        self.pending.clear();
+        self.pending_events.clear();
+    }
+
+    /// For a host's own frame trace (the phone's `trace`): the commits applied since the last
+    /// drawn frame as `(generation, ack, t0, kind, received, applied, acked event)`, the acked
+    /// event being `(kind, input time, sent time)`. Events no commit answers within `keep_ms`
+    /// are dropped.
+    #[allow(dead_code)]
+    pub fn take_commits(&mut self, now: f64, keep_ms: f64) -> Vec<(u32, u32, f64, u8, f64, f64, Option<(String, f64, f64)>)> {
+        let out = std::mem::take(&mut self.pending)
+            .into_iter()
+            .map(|p| {
+                let ev = (p.ack != 0).then(|| self.pending_events.remove(&p.ack)).flatten().map(|(input, sent, kind)| (kind, input, sent));
+                (p.generation, p.ack, p.t0, p.kind, p.received, p.applied, ev)
+            })
+            .collect();
+        self.pending_events.retain(|_, (_, sent, _)| now - *sent < keep_ms);
+        out
+    }
+
     pub fn on_frame(&mut self, f: &FrameEncoded) {
         match f.outcome() {
             FrameOutcome::Drawn => {}

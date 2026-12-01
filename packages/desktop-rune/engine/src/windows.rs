@@ -1267,3 +1267,40 @@ pub fn first_window() -> Option<u32> {
     engine::read(|e| e.main_node.or_else(|| e.windows.keys().min().copied()))
 }
 
+
+/// The phone keyboard's live overlap (props `keyboard`): desktops have none.
+pub fn keyboard_live() -> f32 {
+    0.0
+}
+
+/// Limits an effect slot's backdrop copy to its neighbourhood on the phone (whose Rune has
+/// `El::effect_backdrop_reach`); desktops copy the whole target.
+pub fn backdrop_reach(e: rune::El, _pt: f32) -> rune::El {
+    e
+}
+
+/// What the compositor's effect slots read below them this frame, on the phone; desktops copy
+/// the whole target for each.
+pub fn backdrop_reads(_ui: &mut rune::render::Renderer, _reads: impl IntoIterator<Item = (u32, Option<[f32; 4]>)>) {}
+
+/// A finger's long-press time on this element: touch holds keep Rune's own on desktops.
+pub fn touch_hold_after(e: rune::El, _secs: f32) -> rune::El {
+    e
+}
+
+/// An element riding the phone's keyboard: nothing to follow on desktops.
+pub fn note_keyboard_rider(_id: u32) {}
+
+/// The phone's drawer stage (props `stage`): desktops have none, so it stays shut.
+pub fn stage_live() -> (f32, f32) {
+    (0.0, 1.0)
+}
+
+/// An element riding the phone's drawer stage: nothing to follow on desktops.
+pub fn note_stage_rider(_id: u32) {}
+
+/// A swipe driving the phone's drawer stage open: desktops have no stage.
+pub fn stage_open_drag(_phase: rune::Phase, _dx: f32, _sign: f32, _cancelled: bool) {}
+
+/// A drag driving the phone's drawer stage shut: desktops have no stage.
+pub fn stage_close_drag(_phase: rune::Phase, _dx: f32, _dy: f32, _cancelled: bool) {}

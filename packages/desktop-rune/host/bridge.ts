@@ -8,7 +8,7 @@ import type { P2pNodeEvent } from "@stella/contracts/p2p";
 
 export const now = () => performance.timeOrigin + performance.now();
 
-const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12 } as const;
+const OP = { CREATE: 1, PROPS: 2, APPEND: 4, INSERT: 5, REMOVE: 6, COMMIT: 9, CMD: 10, BLOB: 11, FREE_BLOB: 12, TEXT: 13, FREE_TEXT: 14 } as const;
 
 const enc = new TextEncoder();
 let buf = new Uint8Array(1 << 16);
@@ -56,6 +56,8 @@ export const ops = {
   cmd(v: unknown) { u8(OP.CMD); utf8U32(JSON.stringify(v)); stats.ops++; },
   blob(id: number, data: Uint8Array) { u8(OP.BLOB); u32(id); u32(data.length); bytes(data); stats.ops++; },
   freeBlob(id: number) { u8(OP.FREE_BLOB); u32(id); stats.ops++; },
+  text(id: number, s: string) { u8(OP.TEXT); u32(id); utf8U32(s); stats.ops++; },
+  freeText(id: number) { u8(OP.FREE_TEXT); u32(id); stats.ops++; },
 };
 
 /** What the next commit answers: which engine event (ack), when the work started (t0), and kind (1 = hot swap). */
@@ -155,7 +157,15 @@ export function command(v: Record<string, unknown>) {
   flushFrame(false);
 }
 
-let nextRid = 1;
+/**
+ * Where this run's element, request and blob numbers start. 1, except when a phone starts its JS
+ * again in the same engine (a switch to another server): then far past the last run's, so the
+ * engine never takes the new run's for something the old one left (an element fading out, a
+ * reply in flight). The phone sets it before anything here evaluates (mobile-rune js/id-base.ts).
+ */
+export const ID_BASE = (globalThis as { __runeIdBase?: number }).__runeIdBase ?? 1;
+
+let nextRid = ID_BASE;
 const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
 
 /** Sends a command and resolves with the engine's reply. */
@@ -167,7 +177,7 @@ export function request<T = void>(cmd: string, args: Record<string, unknown> = {
   });
 }
 
-let nextBlob = 1;
+let nextBlob = ID_BASE;
 /** Hands bytes (an image, a PNG, a response body) to the engine; refer to them as `blob:<id>`. */
 export function blob(data: Uint8Array): number {
   const id = nextBlob++;
@@ -207,6 +217,11 @@ export type EngineEvent =
   | { t: "open-url"; url: string }
   /** The app was reopened while it runs (macOS: Dock icon, Finder, `open`); `visible`: a reopenable window already shows. Main restores its primary window. */
   | { t: "reopen"; visible: boolean }
+  /** The phone app went to the background (`visible: false`) or came back. */
+  | { t: "app.visible"; visible: boolean }
+  | { t: "stage"; kind: "swipe"; side: "start" | "end" }
+  | { t: "stage"; kind: "release"; open: boolean }
+  | { t: "stage"; kind: "rest"; v: number }
   | { t: "rec"; result: unknown }
   | { t: "swapfx"; stage: "run" | "none" }
   /** A window's selection settled (a drag, double/triple-click, shift-extend or select-all released) with its line boxes' union in window points as scrolled, or cleared. */
@@ -357,9 +372,14 @@ export async function listen(extra?: (e: EngineEvent) => void) {
 
 // ---------------------------------------------------------------- typed engine API
 
+/** The phone's way to show a pop-up menu: iOS's action sheet or alert, with a title and message (a desktop shows the plain menu). */
+export type MenuSheet = { title?: string; message?: string; destructive?: string; cancel?: string; alert?: boolean };
+
 export type MenuItem = {
   id?: string; label?: string; type?: "normal" | "separator" | "checkbox" | "radio" | "submenu";
   enabled?: boolean; checked?: boolean; visible?: boolean; accelerator?: string; role?: string; submenu?: MenuItem[];
+  /** The phone's button menus (`rect`): a checkmark image on the chosen item, an SF Symbol, a destructive item. */
+  selected?: boolean; icon?: string; destructive?: boolean;
 };
 export type FileFilter = { name: string; extensions: string[] };
 export type DialogOptions = { title?: string; defaultPath?: string; filters?: FileFilter[]; window?: string };
@@ -424,7 +444,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       writeImage: (png: Uint8Array) => { const id = blob(png); return request("clipboard.writeImage", { blob: id }).finally(() => freeBlob(id)); },
     },
     dialog: {
-      openFile: (o: DialogOptions & { multi?: boolean; directory?: boolean } = {}) => request<string[] | null>("dialog.openFile", o),
+      openFile: (o: DialogOptions & { multi?: boolean; directory?: boolean; /** The phone: open this picker at once rather than asking which. */ source?: "camera" | "photos" | "files" } = {}) => request<string[] | null>("dialog.openFile", o),
       openFolder: (o: DialogOptions = {}) => request<string[] | null>("dialog.openFolder", o),
       saveFile: (o: DialogOptions = {}) => request<string | null>("dialog.saveFile", o),
     },
@@ -441,9 +461,10 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       unblock: (id: number) => request<boolean>("power.unblock", { id }),
     },
     menu: {
-      /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id. */
-      popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string }) =>
-        drawsMenus ? drawnPopup(items, at) : request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor }),
+      /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id.
+       * On the phone, `rect` (window points) opens it from the button drawn there, as iOS's button menus open. */
+      popup: (items: MenuItem[], at: { window?: string; x?: number; y?: number; anchor?: string; sheet?: MenuSheet; rect?: [number, number, number, number] }) =>
+        drawsMenus ? drawnPopup(items, at) : request<string | null>("menu.popup", { items, window: at.window, x: at.x, y: at.y, target: at.anchor, ...(at.sheet ? { sheet: at.sheet } : {}), ...(at.rect ? { rect: at.rect } : {}) }),
       /** The macOS menu bar from an Electron-style template (top-level submenus; `role: "appMenu"` is the app menu). Picks arrive as `menu` events. A no-op off macOS. */
       setApplicationMenu: (items: MenuItem[] | null) => request("menu.setApplicationMenu", { items: items ?? [] }),
     },
@@ -519,7 +540,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       stop: () => request<{ stopped: boolean }>("inputhook.stop"),
     },
     shell: {
-      openExternal: (url: string) => request("shell.openExternal", { url }),
+      /** `inApp`: on a phone, a web page opens in a Safari sheet over the app rather than in Safari. */
+      openExternal: (url: string, options?: { inApp?: boolean }) => request("shell.openExternal", { url, ...options }),
       /** Resolves "" on success, else the error (Electron's contract). */
       openPath: (path: string) => request("shell.openPath", { path }).then(() => "", (e: Error) => e.message),
       showItemInFolder: (path: string) => request("shell.showItemInFolder", { path }),
@@ -530,10 +552,12 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     /** Makes the next commits' colour changes spring over `dur` seconds (theme switches); 0 turns it off. */
     colorMotion: (dur: number) => request("colorMotion", { dur }),
     scroll: {
-      to: (target: string, y: number | "end", o: { x?: number; animate?: boolean; spring?: number } = {}) => request("scrollTo", { target, y, ...o }),
+      to: (target: string, y: number | "end", o: { x?: number; animate?: boolean; spring?: number; ease?: number } = {}) => request("scrollTo", { target, y, ...o }),
       intoView: (target: string) => request("scrollIntoView", { target }),
       page: (target: string, pages: number) => request("scrollPage", { target, pages }),
       stop: (target: string) => request("stopScroll", { target }),
+      /** Phone only. From now on `target` follows an end growing under it over `ease` seconds on ease-in-out instead of at once; 0 ends that. */
+      follow: (target: string, o: { ease: number }) => request("scrollFollow", { target, ...o }),
       /** Lands the element keyed `key` (`"row/mark"` for a mark inside a row, mounted or not) `at` points below the top of `target`'s viewport. Instant. */
       toKey: (target: string, key: string, at = 0) => request("scrollKeyTo", { target, key, at }),
       /** Holds `key` where it shows on screen across the next commit (a header that collapses its section). */

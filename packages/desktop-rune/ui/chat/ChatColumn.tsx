@@ -302,15 +302,15 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
       if (flags.get().isAtBottom) releaseOlder();
     });
   }, [flags, releaseOlder]);
+  const liveMessages = useChatMessages();
   usePhoneHistoryBound({
     bound: conversation.history.bound,
     flags,
     list,
     streaming: Boolean(conversation.streaming.isStreaming),
     loadingOlder: conversation.history.isLoadingOlder,
+    shown: liveMessages,
   });
-
-  const liveMessages = useChatMessages();
   // The conversation names its views (their storage syncs as `<conversationId>/<slug>`), and where a
   // view's file isn't on this device (the web, a view made in the cloud or elsewhere) it carries its source.
   useEffect(() => {

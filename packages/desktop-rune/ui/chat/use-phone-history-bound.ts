@@ -12,9 +12,9 @@ const QUIET_MS = 1_500;
 
 /**
  * On a phone, the history read back or grown past `PHONE_HISTORY_BOUND` goes again while the reader
- * is at the chat's end: when a reply finishes, the list comes back to its end, or the app goes to
- * the background. Never during a touch, a fling or a rise, while older history loads or a reply
- * streams, or while a viewer is open.
+ * is at the chat's end: when a reply finishes, the list comes back to its end, more arrives while
+ * it rests there, or the app goes to the background. Never during a touch, a fling or a rise,
+ * while older history loads or a reply streams, or while a viewer is open.
  */
 export function usePhoneHistoryBound({
   bound,
@@ -22,12 +22,15 @@ export function usePhoneHistoryBound({
   list,
   streaming,
   loadingOlder,
+  shown,
 }: {
   bound: ((bound: HistoryBound) => void) | undefined;
   flags: ChatScrollFlagStore;
   list: ChatColumnScroll["list"];
   streaming: boolean;
   loadingOlder: boolean;
+  /** What the chat shows now: it changes whenever history arrives, which is when the bound may have been passed. */
+  shown: unknown;
 }) {
   const live = useRef({ bound, streaming, loadingOlder });
   live.current = { bound, streaming, loadingOlder };
@@ -85,4 +88,10 @@ export function usePhoneHistoryBound({
   useEffect(() => {
     if (!streaming) scheduleRef.current?.();
   }, [streaming]);
+
+  // Records that arrive while the chat already rests at its end (a task's report, a message from
+  // another device) change no scroll flag and end no reply, so nothing else would look again.
+  useEffect(() => {
+    scheduleRef.current?.();
+  }, [shown]);
 }

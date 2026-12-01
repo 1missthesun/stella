@@ -478,6 +478,13 @@ final class Launcher {
         guard options.backend == nil else { return }
         let next = ServerConfig.load(paths.serverFile)
         guard next != paths.server else { return }
+        // A first-install hydration works in this install's folder, state and signing: it finishes
+        // here before anything names the other install, and its finished job goes with this install.
+        if hydrationRunning {
+            log("server: first-install setup of \(paths.app.path) is still running; switching once it has finished")
+            while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        retireHydration()
         log("server: \(paths.server?.origin ?? "default") -> \(next?.origin ?? "default")")
         paths.server = next
         state.replace(LauncherState.load(paths))
@@ -502,14 +509,16 @@ final class Launcher {
 
     private func prepareForLaunch() throws -> ElectronIdentity.Resolved {
         let fm = FileManager.default
-        followServerFile()
         // A relaunch while hydration still installs the packages waits for it, rather than
         // installing them beside it. First: until hydration places .git the app folder still
         // reads as the bundle, and Stella started from it then finds the half-installed packages.
+        // Before the server file is read: a switch to another install (a self-hosted server) must
+        // not start while this install's hydration still signs, saves and installs in it.
         if hydrationRunning {
             log("launcher: first-install setup is still running; waiting for it before starting Stella")
             while hydrationRunning { Thread.sleep(forTimeInterval: 0.25) }
         }
+        followServerFile()
         let gitDir = paths.app.appendingPathComponent(".git")
         // Hydration moves its checkout into place, then signs it and only then forgets the
         // bundle's commit: a launcher stopped in between (killed, logged out, shut down) leaves a
@@ -715,8 +724,24 @@ final class Launcher {
         log("hydrate: \(step)")
     }
 
+    /// Forgets a finished hydration job, so the next app bundle (another install's, or this one's after
+    /// a reinstall) hydrates instead of reading as already done.
+    private func retireHydration() {
+        hydrationLock.lock()
+        defer { hydrationLock.unlock() }
+        guard hydrating, hydrationFinished else { return }
+        hydrating = false
+        hydrationFinished = false
+        hydrationStepName = "pending"
+    }
+
     private func startHydration() {
         hydrationLock.lock()
+        if hydrating && hydrationFinished {
+            hydrating = false
+            hydrationFinished = false
+            hydrationStepName = "pending"
+        }
         guard !hydrating else {
             hydrationLock.unlock()
             return

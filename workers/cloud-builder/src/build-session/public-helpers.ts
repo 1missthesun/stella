@@ -65,6 +65,7 @@ export const parseAgentExecutorResult = (
     "waitingFor",
     "wakers",
     "finished",
+    "admitted",
     "waitingReply",
     "usage",
     "checkpointPolicy",
@@ -99,6 +100,17 @@ export const parseAgentExecutorResult = (
   }
   if (typeof result.waitingFor === "string" && result.waitingFor.length > WAITING_FOR_MAX_CHARS) {
     result.waitingFor = result.waitingFor.slice(0, WAITING_FOR_MAX_CHARS);
+  }
+  // Receipts this Worker can't read are left out: the owner then offers those messages again rather than lose them.
+  if (
+    result.admitted !== undefined &&
+    !(
+      Array.isArray(result.admitted) &&
+      result.admitted.length <= 200 &&
+      result.admitted.every((id) => typeof id === "string" && id.length > 0 && id.length <= 256)
+    )
+  ) {
+    delete result.admitted;
   }
   // Wakers only describe a wait; a list this Worker can't read leaves the wait recorded without them.
   if (result.wakers !== undefined && !validWakers(result.wakers)) delete result.wakers;

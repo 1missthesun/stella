@@ -166,6 +166,9 @@ export type AgentTurnInput = CloudCliTurnRoleInput & {
   skills?: GeneralAgentPromptSkills;
 };
 
+/** As many admitted message ids as the owner settles from one receipt. */
+const ADMITTED_RESULT_MAX = 200;
+
 export type AgentTurnTerminalResult = {
   outcome?: "completed";
   ok: boolean;
@@ -179,6 +182,11 @@ export type AgentTurnTerminalResult = {
   wakers?: string[];
   /** A finished task's quiet later turn: it stays finished and no report is filed (`finishedAgainResultJson`). */
   finished?: true;
+  /**
+   * Ids of steered messages this attempt's model took in: the durable copy of the receipts sent as each one landed, so
+   * one whose receipt didn't get through is still settled once, not offered again. Sent only to a Worker that lists it.
+   */
+  admitted?: string[];
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
   usage: { inputTokens: number; outputTokens: number; llmCalls: number };
   checkpointMs?: number;
@@ -822,6 +830,10 @@ export const runAgentTurn = (
       // again if this attempt ends without one. Each is sent as it lands and all are confirmed before the result.
       const admitted = new Set<string>();
       const unconfirmed = new Set<string>();
+      const receipted = <T extends AgentTurnResult>(result: T): T =>
+        admitted.size > 0 && input.resultFields?.includes("admitted") === true
+          ? { ...result, admitted: [...admitted].slice(-ADMITTED_RESULT_MAX) }
+          : result;
       let receipt: Promise<void> = Promise.resolve();
       const sendReceipts = (): Promise<void> => {
         receipt = receipt.then(async () => {
@@ -1182,7 +1194,7 @@ export const runAgentTurn = (
           execution.errorMessage ||
           shutdownReason ||
           "The executor could not prove that every workspace writer stopped.";
-        return createBuilderFallbackAgentTurnResult({
+        return receipted(createBuilderFallbackAgentTurnResult({
           finalText: execution.finalText,
           notice: outputs.notice,
           error,
@@ -1192,7 +1204,7 @@ export const runAgentTurn = (
           ...(nativeStateCheckpoint
             ? { nativeCheckpoint: nativeStateCheckpoint }
             : {}),
-        });
+        }));
       }
 
       {
@@ -1233,7 +1245,7 @@ export const runAgentTurn = (
         });
         checkpointMs = Math.round(performance.now() - checkpointStarted);
         if ("error" in checkpointAttempt) {
-          return createBuilderFallbackAgentTurnResult({
+          return receipted(createBuilderFallbackAgentTurnResult({
             ...ending(),
             notice: outputs.notice,
             ...(execution.errorMessage
@@ -1245,14 +1257,14 @@ export const runAgentTurn = (
             ...(nativeStateCheckpoint
               ? { nativeCheckpoint: nativeStateCheckpoint }
               : {}),
-          });
+          }));
         }
         turnStateCheckpoint = checkpointAttempt.receipt;
       }
 
       const error = execution.errorMessage;
       const ended = ending();
-      return {
+      return receipted({
         ok: !error,
         finalText: `${ended.finalText}${ended.waitingFor || ended.finished ? "" : outputs.notice}`.trim(),
         ...(error ? { error } : {}),
@@ -1262,7 +1274,7 @@ export const runAgentTurn = (
         usage: { inputTokens, outputTokens, llmCalls },
         checkpointMs,
         ...(turnStateCheckpoint ? { turnStateCheckpoint } : {}),
-      } satisfies AgentTurnResult;
+      } satisfies AgentTurnResult);
     }),
   );
 

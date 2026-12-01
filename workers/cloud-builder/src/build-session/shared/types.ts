@@ -148,6 +148,8 @@ export type AgentExecutorResult = {
   wakers?: string[];
   /** A finished task's quiet later turn: it stays finished and no report is filed. */
   finished?: true;
+  /** Steered messages the attempt's model took in (its receipts, kept in the durable result). */
+  admitted?: string[];
   usage?: Record<string, unknown>;
   checkpointPolicy?: "preserve_prior" | "builder_fallback";
   checkpointMs?: number;

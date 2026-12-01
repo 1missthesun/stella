@@ -33,6 +33,8 @@ export type OwnerHost = {
     ownerGeneration: string;
     messageId: string;
     text: string;
+    /** The attempt the message is offered to: a container running any other refuses it. */
+    expected?: { turnId: string; attemptGeneration: number };
   }): Promise<null | {
     attemptGeneration: number;
     /** It reached a container's attempt inbox, not the model: delivered only on that attempt's receipt. */

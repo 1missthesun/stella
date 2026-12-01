@@ -26,8 +26,6 @@ export type ComputerControl = {
     label: string;
     settings: ModelSettings;
   } | null;
-  composerModelPinned: boolean;
-  onComposerModelPinnedChange: (next: boolean) => void;
 };
 
 export type BackOverride = {

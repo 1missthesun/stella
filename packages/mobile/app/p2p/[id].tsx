@@ -342,7 +342,7 @@ function ComputerChatPane(props: {
   );
   const { modelSettings } = props;
   const modelPicker = useMemo(
-    () => (modelSettings ? composerModelPicker(modelSettings, true, t) : undefined),
+    () => (modelSettings ? composerModelPicker(modelSettings, t) : undefined),
     [modelSettings, t],
   );
   const { conversationTasks, conversationArtifacts } = thread;

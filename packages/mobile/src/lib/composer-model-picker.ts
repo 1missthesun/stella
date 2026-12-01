@@ -6,10 +6,8 @@ import type { ModelSettings } from "./use-cloud-model-settings";
 /** The composer's model pill and its quick menu, over a model picker's settings. */
 export const composerModelPicker = (
   settings: ModelSettings,
-  pinned: boolean,
   t: ReturnType<typeof useT>,
 ): ComposerModelPickerConfig => ({
-  pinned,
   label: settings.label,
   loading: settings.loading && !settings.execution,
   effortLabel: t(`settings.reasoningEffort.${settings.effort}`),

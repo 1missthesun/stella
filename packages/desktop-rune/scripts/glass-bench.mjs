@@ -3,7 +3,10 @@
 // reply) and records per scenario: frame pacing, the engine's own CPU time, the work asked of the
 // GPU and how each frame drew (the engine's recStart/recStop), CPU and wakeups per process role,
 // and memory. The work asked of the GPU reads the same on every machine; the real GPU's load and
-// power come from a sampler per system (below).
+// power come from a sampler per system (below). On macOS Rune draws with its own Metal backend,
+// which wgpu-hal's work counters don't see: the work asked of the GPU and the texture memory read
+// 0 there (RUNE_GPU_BACKEND=wgpu counts them), and the engine's own GPU time (the driver's
+// accounting, per process) stands in.
 // Usage: RUN=<session name> OUT=<file.json> [ONLY=a,b] [GPU=1] [NO_STREAM=1] bun glass-bench.mjs
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
@@ -56,8 +59,40 @@ const linux = {
     });
   },
 };
+// macOS: the tree from `ps`, then each process's own counters from proc_pid_rusage (libproc; no
+// sudo for our own processes): CPU time (mach ticks), interrupt + package-idle wakeups (Activity
+// Monitor's "Idle Wake Ups" is the latter) and phys_footprint (Activity Monitor's "Memory"). `ps`
+// time (10 ms steps) and RSS stand in if libproc fails.
+const darwinUsage = await (async () => {
+  if (process.platform !== "darwin" || typeof Bun === "undefined") return null;
+  try {
+    const { dlopen, FFIType, ptr } = await import("bun:ffi");
+    const lib = dlopen("/usr/lib/libSystem.B.dylib", { proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 }, mach_timebase_info: { args: [FFIType.ptr], returns: FFIType.i32 } });
+    const tb = new Uint32Array(2); lib.symbols.mach_timebase_info(ptr(tb));
+    const tick = tb[0] / tb[1] / 1e6; // ms per mach tick
+    const buf = new BigUint64Array(48); // rusage_info_v4 is 37 u64s after the 16-byte uuid
+    return (pid) => {
+      if (lib.symbols.proc_pid_rusage(pid, 4 /* RUSAGE_INFO_V4 */, ptr(buf)) !== 0) return null;
+      const g = (i) => Number(buf[i]);
+      return { cpuMs: (g(2) + g(3)) * tick, idleWakes: g(4), wakes: g(4) + g(5), footprint: g(9) / 1048576, resident: g(8) / 1048576 };
+    };
+  } catch { return null; }
+})();
+// GPU time each process used, as the GPU driver accounts it (Activity Monitor's "GPU Time"): the
+// AGX user clients' accumulatedGPUTime (ns), summed per pid. `ioreg` reads it without sudo in ~20 ms.
+const darwinGpuMs = () => {
+  if (process.platform !== "darwin") return null;
+  const out = spawnSync("ioreg", ["-r", "-w0", "-c", "AGXDeviceUserClient", "-k", "AppUsage", "-k", "IOUserClientCreator"], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout ?? "";
+  const by = new Map();
+  for (const block of out.split("+-o ")) {
+    const pid = Number(/"IOUserClientCreator" = "pid (\d+),/.exec(block)?.[1]); if (!pid) continue;
+    let ns = 0; for (const m of block.matchAll(/"accumulatedGPUTime"=(\d+)/g)) ns += Number(m[1]);
+    by.set(pid, (by.get(pid) ?? 0) + ns / 1e6);
+  }
+  return by;
+};
+const windowServerGpuMs = () => { const pid = Number(spawnSync("pgrep", ["-x", "WindowServer"], { encoding: "utf8" }).stdout.trim().split("\n")[0]); const g = darwinGpuMs(); return pid && g ? (g.get(pid) ?? 0) : null; };
 const mac = {
-  // `ps` time is [[dd-]hh:]mm:ss.cc (10 ms steps); rss in KB. Wakeups aren't in `ps`.
   list() {
     const all = new Map();
     for (const line of spawnSync("ps", ["-axo", "pid=,ppid=,time=,rss=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout.split("\n")) {
@@ -67,7 +102,19 @@ const mac = {
       const secs = clock.split(":").map(Number).reduce((a, x) => a * 60 + x, 0) + Number(days) * 86400;
       all.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), cmd: m[5], cpuMs: secs * 1000, wakes: null, pss: Number(m[4]) / 1024, anon: null });
     }
-    return under(all, run.pids.engine);
+    // `command` doesn't quote an executable path with spaces (".../Application Support/.../bun"):
+    // quote it from `comm` so roleOf reads the executable.
+    for (const line of spawnSync("ps", ["-axo", "pid=,comm="], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout.split("\n")) {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(line); const p = m && all.get(Number(m[1]));
+      if (p && m[2].includes(" ") && p.cmd.startsWith(m[2])) p.cmd = `"${m[2]}"${p.cmd.slice(m[2].length)}`;
+    }
+    const gpu = darwinGpuMs();
+    return under(all, run.pids.engine).map((p) => {
+      const u = darwinUsage?.(p.pid);
+      if (gpu) p.gpuMs = gpu.get(p.pid) ?? 0;
+      // pss carries phys_footprint here (what the system charges the process), anon stays null.
+      return u ? { ...p, cpuMs: u.cpuMs, wakes: u.wakes, idleWakes: u.idleWakes, pss: u.footprint, rss: u.resident } : p;
+    });
   },
 };
 const win = {
@@ -82,19 +129,39 @@ const win = {
 };
 const system = process.platform === "linux" ? linux : process.platform === "darwin" ? mac : win;
 const procs = (withMemory = false) => system.list(withMemory).map((p) => ({ ...p, role: roleOf(p.cmd) }));
-const snapshot = () => { const out = {}; for (const p of procs()) { const o = (out[p.role] ??= { cpu: 0, wakes: null }); o.cpu += p.cpuMs; if (p.wakes != null) o.wakes = (o.wakes ?? 0) + p.wakes; } return out; };
-const memory = () => { const out = {}; for (const p of procs(true)) { const o = (out[p.role] ??= { pss: 0, anon: null }); o.pss += p.pss ?? 0; if (p.anon != null) o.anon = (o.anon ?? 0) + p.anon; } for (const k in out) { out[k].pss = r2(out[k].pss); out[k].anon = r2(out[k].anon); } return out; };
+// Counters per process, so a process that comes or goes during a scenario doesn't move its
+// role's total (a child that exits takes its time with it; one that starts counts from zero).
+const snapshot = () => { const out = new Map(); for (const p of procs()) out.set(p.pid, { role: p.role, cpu: p.cpuMs, wakes: p.wakes, idleWakes: p.idleWakes ?? null, gpuMs: p.gpuMs ?? null }); if (process.platform === "darwin") out.set("windowserver", { role: "windowserver", cpu: 0, wakes: null, idleWakes: null, gpuMs: windowServerGpuMs() }); return out; };
+const memory = () => { const out = {}; for (const p of procs(true)) { const o = (out[p.role] ??= { pss: 0, anon: null, rss: null }); o.pss += p.pss ?? 0; if (p.anon != null) o.anon = (o.anon ?? 0) + p.anon; if (p.rss != null) o.rss = (o.rss ?? 0) + p.rss; } for (const k in out) { out[k].pss = r2(out[k].pss); out[k].anon = r2(out[k].anon); out[k].rss = r2(out[k].rss); } return out; };
 
 // ---------------------------------------------------------------- the real GPU, sampled 5 times a second (GPU=1)
-// Each system's sampler pushes [time, load %, watts or null, memory MB or null]. Linux reads the
-// NVIDIA card; macOS and Windows samplers go here (macmon; the GPU Engine counters and the battery).
+// Each system's sampler pushes [time, load %, watts or null, memory MB or null, CPU watts, SoC
+// watts, system watts] (the last three null where a system doesn't say). Linux reads the NVIDIA
+// card. macOS reads macmon (`brew install macmon`; no sudo): GPU active residency, GPU / CPU / whole
+// SoC power (all_power: CPU + GPU + ANE + RAM) and the system's power (sys_power, from the SMC).
+// Windows goes here (the GPU Engine counters and the battery).
 let gpuSamples = [];
 let sampler = null;
 if (process.env.GPU === "1" && process.platform === "linux") {
   sampler = spawn("nvidia-smi", ["--query-gpu=utilization.gpu,power.draw,memory.used", "--format=csv,noheader,nounits", "-lms", "200"], { stdio: ["ignore", "pipe", "ignore"] });
   sampler.stdout.on("data", (d) => { for (const l of String(d).split("\n")) { const f = l.split(",").map((x) => Number(x)); if (f.length === 3 && Number.isFinite(f[0])) gpuSamples.push([Date.now(), ...f]); } });
 }
-const gpuOver = (t0, t1) => { const s = gpuSamples.filter((x) => x[0] >= t0 && x[0] <= t1); if (!s.length) return undefined; const avg = (i) => { const v = s.map((x) => x[i]).filter((x) => x != null); return v.length ? r2(v.reduce((a, x) => a + x, 0) / v.length) : null; }; return { util_pct: avg(1), watts: avg(2), n: s.length }; };
+if (process.env.GPU === "1" && process.platform === "darwin") {
+  const bin = ["/opt/homebrew/bin/macmon", "/usr/local/bin/macmon"].find((p) => existsSync(p)) ?? "macmon";
+  sampler = spawn(bin, ["pipe", "-i", "200"], { stdio: ["ignore", "pipe", "ignore"] });
+  sampler.on("error", (e) => console.error(`macmon: ${e.message} (brew install macmon)`));
+  let rest = "";
+  sampler.stdout.on("data", (d) => {
+    const lines = (rest + d).split("\n"); rest = lines.pop() ?? "";
+    for (const l of lines) { try { const j = JSON.parse(l); gpuSamples.push([Date.now(), j.gpu_active_ratio * 100, j.gpu_power, null, j.cpu_power, j.all_power, j.sys_power ?? null]); } catch {} }
+  });
+}
+const gpuOver = (t0, t1) => {
+  // A sample covers the 200 ms before it lands, so take those that end inside the scenario.
+  const s = gpuSamples.filter((x) => x[0] > t0 + 150 && x[0] <= t1 + 50); if (!s.length) return undefined;
+  const avg = (i) => { const v = s.map((x) => x[i]).filter((x) => x != null); return v.length ? r2(v.reduce((a, x) => a + x, 0) / v.length) : null; };
+  return { util_pct: avg(1), watts: avg(2), ...(s[0].length > 4 ? { cpu_watts: avg(4), soc_watts: avg(5), sys_watts: avg(6) } : {}), n: s.length };
+};
 const vramOfEngine = () => {
   if (process.env.GPU !== "1" || process.platform !== "linux") return undefined;
   try { const out = spawnSync("nvidia-smi", ["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], { encoding: "utf8" }).stdout; const pids = new Set(procs().map((p) => p.pid)); let mb = 0; for (const l of out.split("\n")) { const [pid, m] = l.split(",").map((x) => Number(x)); if (pids.has(pid)) mb += m; } return mb; } catch { return undefined; }
@@ -116,10 +183,18 @@ async function scenario(name, during, { gpuLog = false } = {}) {
   const stats1 = await get("/stats").catch(() => ({}));
   const secs = (t1 - t0) / 1000;
   const procsOut = {};
-  for (const k of Object.keys(after)) {
-    const b = before[k] ?? { cpu: 0, wakes: after[k].wakes == null ? null : 0 };
-    procsOut[k] = { cpu_ms: r2(after[k].cpu - b.cpu), cpu_pct: r2((after[k].cpu - b.cpu) / 10 / secs), wakes_per_s: after[k].wakes == null || b.wakes == null ? null : r2((after[k].wakes - b.wakes) / secs) };
+  const sum = {};
+  for (const [pid, a] of after) {
+    const b = before.get(pid);
+    const o = (sum[a.role] ??= { cpu: 0, wakes: a.wakes == null ? null : 0, idleWakes: a.idleWakes == null ? null : 0, gpuMs: a.gpuMs == null ? null : 0 });
+    const d = (k) => (a[k] ?? 0) - (b && b.role === a.role ? (b[k] ?? 0) : 0);
+    o.cpu += d("cpu"); if (o.wakes != null && a.wakes != null) o.wakes += d("wakes"); if (o.idleWakes != null) o.idleWakes += d("idleWakes"); if (o.gpuMs != null && a.gpuMs != null) o.gpuMs += d("gpuMs");
   }
+  for (const [k, o] of Object.entries(sum)) {
+    procsOut[k] = { cpu_ms: r2(o.cpu), cpu_pct: r2(o.cpu / 10 / secs), wakes_per_s: o.wakes == null ? null : r2(o.wakes / secs),
+      ...(o.idleWakes != null ? { idle_wakes_per_s: r2(o.idleWakes / secs) } : {}), ...(o.gpuMs != null ? { gpu_ms: r2(o.gpuMs), gpu_pct: r2(o.gpuMs / 10 / secs) } : {}) };
+  }
+  if (procsOut.windowserver) { delete procsOut.windowserver.cpu_ms; delete procsOut.windowserver.cpu_pct; delete procsOut.windowserver.wakes_per_s; }
   // The engine's own reading of its CPU time over the recording is exact on every system.
   if (rec.process_cpu_ms != null) { const ms = rec.process_cpu_ms; const span = Math.max(secs, 0.001); procsOut.engine = { ...(procsOut.engine ?? {}), cpu_ms: r2(ms), cpu_pct: r2(ms / 10 / span) }; }
   const log = rec.gpu_log; delete rec.gpu_log;
@@ -133,7 +208,7 @@ async function scenario(name, during, { gpuLog = false } = {}) {
     ...(log ? { gpu_log: log } : {}), ...(extra && typeof extra === "object" ? { extra } : {}),
   };
   const s = results.scenarios[name];
-  console.error(`[${name}] ${s.frames} frames ${s.fps} fps, engine ${procsOut.engine?.cpu_pct}% (${s.engine_cpu_ms_per_frame} ms/frame), host ${procsOut.host?.cpu_pct}%, passes/frame ${r2(rec.gpu?.per_frame?.passes)}, copy ${r2(rec.gpu?.per_frame?.copy_mpx)} Mpx/frame, load+clear ${r2((rec.gpu?.per_frame?.load_mpx ?? 0) + (rec.gpu?.per_frame?.clear_mpx ?? 0))} Mpx/frame, submits/frame ${r2(rec.gpu?.per_frame?.submits)}${s.real_gpu ? `, GPU ${s.real_gpu.util_pct}% ${s.real_gpu.watts} W` : ""}, drew ${JSON.stringify(rec.gpu?.drew ?? {})}`);
+  console.error(`[${name}] ${s.frames} frames ${s.fps} fps, engine ${procsOut.engine?.cpu_pct}% (${s.engine_cpu_ms_per_frame} ms/frame), host ${procsOut.host?.cpu_pct}%, passes/frame ${r2(rec.gpu?.per_frame?.passes)}, copy ${r2(rec.gpu?.per_frame?.copy_mpx)} Mpx/frame, load+clear ${r2((rec.gpu?.per_frame?.load_mpx ?? 0) + (rec.gpu?.per_frame?.clear_mpx ?? 0))} Mpx/frame, submits/frame ${r2(rec.gpu?.per_frame?.submits)}${s.real_gpu ? `, GPU ${s.real_gpu.util_pct}% ${s.real_gpu.watts} W${s.real_gpu.soc_watts != null ? `, CPU ${s.real_gpu.cpu_watts} W, SoC ${s.real_gpu.soc_watts} W, system ${s.real_gpu.sys_watts} W` : ""}` : ""}, drew ${JSON.stringify(rec.gpu?.drew ?? {})}`);
 }
 
 const chatScroll = async () => (await find((e) => /^chat-scroll/.test(e.key ?? "")))?.key;

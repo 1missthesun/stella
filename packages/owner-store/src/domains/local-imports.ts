@@ -53,6 +53,27 @@ const itemOf = (db: OwnerDbReader, item: string, mark: string): string | null =>
   return `file:${file.file_id}`;
 };
 
+const reserve = (ctx: OwnerCoreContext, subject: string, asOf: number): LocalImportClaim[] =>
+  inTransaction(ctx, () => {
+    ctx.db.run(
+      `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
+       SELECT 'view:' || id, ?, '', ? FROM view_index WHERE created_at <= ?`,
+      subject,
+      ctx.now,
+      asOf,
+    );
+    if (hasDrive(ctx.db)) {
+      ctx.db.run(
+        `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
+         SELECT 'file:' || file_id, ?, '', ? FROM local_drive_files WHERE created_at <= ?`,
+        subject,
+        ctx.now,
+        asOf,
+      );
+    }
+    return claimsOf(ctx.db);
+  });
+
 export const localImportsDomain: CoreDomain = {
   name: "localImports",
   migrations: [
@@ -80,36 +101,19 @@ export const localImportsDomain: CoreDomain = {
   ],
   internal: {
     "imports.list": (ctx): LocalImportClaim[] => claimsOf(ctx.db),
+    /** `subject` signed in: it takes every item no account has taken yet, all at once, before anything is copied. Returns every claim. */
+    "imports.reserve": (ctx, args): LocalImportClaim[] =>
+      reserve(ctx, field((args as Record<string, unknown>).subject, "subject"), Number.MAX_SAFE_INTEGER),
     /**
-     * `subject` signed in (at `asOf`, when its taking comes later): it takes every item no account
-     * has taken yet and that was made by then, all at once, before anything is copied. Returns every claim.
+     * `subject` signed in at `asOf` and takes only now: it takes every item no account has taken
+     * yet that was made by then. Returns every claim and the `asOf` it kept to.
      */
-    "imports.reserve": (ctx, args): LocalImportClaim[] => {
+    "imports.reserveAsOf": (ctx, args): { asOf: number; claims: LocalImportClaim[] } => {
       const input = args as Record<string, unknown>;
       const subject = field(input.subject, "subject");
-      if (input.asOf !== undefined && !(typeof input.asOf === "number" && Number.isFinite(input.asOf))) {
-        throw new RpcError("BAD_REQUEST", "asOf must be a time.");
-      }
-      const asOf = typeof input.asOf === "number" ? input.asOf : Number.MAX_SAFE_INTEGER;
-      return inTransaction(ctx, () => {
-        ctx.db.run(
-          `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
-           SELECT 'view:' || id, ?, '', ? FROM view_index WHERE created_at <= ?`,
-          subject,
-          ctx.now,
-          asOf,
-        );
-        if (hasDrive(ctx.db)) {
-          ctx.db.run(
-            `INSERT OR IGNORE INTO local_owner_imports (item, subject, mark, updated_at)
-             SELECT 'file:' || file_id, ?, '', ? FROM local_drive_files WHERE created_at <= ?`,
-            subject,
-            ctx.now,
-            asOf,
-          );
-        }
-        return claimsOf(ctx.db);
-      });
+      const { asOf } = input;
+      if (typeof asOf !== "number" || !Number.isFinite(asOf)) throw new RpcError("BAD_REQUEST", "asOf must be a time.");
+      return { asOf, claims: reserve(ctx, subject, asOf) };
     },
     /** Records that `subject` holds a copy of `item` at `mark`. False, changing nothing, unless `subject` took it. */
     "imports.checkpoint": (ctx, args): boolean => {

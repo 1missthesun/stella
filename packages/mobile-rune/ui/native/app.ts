@@ -19,7 +19,7 @@ type Waiter = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer
 const TIMEOUT_MS = 60_000;
 /** Requests that wait on the person (a sign-in page, a permission prompt, the camera): longer. */
 const INTERACTIVE_TIMEOUT_MS = 15 * 60_000;
-const INTERACTIVE = new Set(["auth.webSession", "auth.apple", "scanner.scan", "push.register", "mic.start", "voice.open"]);
+const INTERACTIVE = new Set(["auth.webSession", "auth.apple", "scanner.scan", "push.register", "mic.start", "voice.open", "file.saveAs"]);
 type Reply = { id: number; ok: boolean; value?: unknown; error?: string; code?: string };
 
 let nextId = ID_BASE;

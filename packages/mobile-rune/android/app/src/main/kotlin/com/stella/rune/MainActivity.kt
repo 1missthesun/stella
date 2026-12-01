@@ -92,6 +92,10 @@ object App : Engine.Callbacks {
     booted = true
     appContext = a.applicationContext
     AppLog.open(appContext)
+    SecureValues.init(appContext)
+    Pickers.init(appContext)
+    // Before any JS reads the storage: what the app this one replaced left (once).
+    LegacyMigration.run(appContext)
     val res = Resources.extract(appContext)
     AppFonts.register(File(res, "fonts"))
     Engine.nativeInit(this, appContext)
@@ -416,6 +420,9 @@ class MainActivity : ComponentActivity() {
     // already left the host (surfaceDestroyed). The next activity draws them again.
     if (App.activity === this) App.activity = null
     if (App.rune === rune) App.rune = null
+    // Nothing that outlives the activity keeps it: its pickers' contracts and its text fields go.
+    Pickers.detach(this)
+    NativeFields.detach(root)
     super.onDestroy()
   }
 

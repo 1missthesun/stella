@@ -1,2 +1,10 @@
 [net]
 git-fetch-with-cli = true
+
+# Google Play requires every native library to load on 16 KB-page Android devices: align the
+# engine's LOAD segments to 16 KB (the NDK's default is 4 KB for some targets).
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

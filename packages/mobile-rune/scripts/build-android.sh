@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
 # Builds Stella Rune for Android: the engine shared library (Rust, per ABI), the JS bundle (Bun)
-# and the Kotlin app (Gradle), assembled into an APK.
+# and the Kotlin app (Gradle).
 #   scripts/build-android.sh [--abi x86_64|arm64-v8a|all] [--dist] [--skip-engine] [--skip-js]
 #                            [--install] [--launch] [--probe]
-# --install/--launch go to the one device adb sees (ANDROID_SERIAL picks one of several);
-# --probe launches the first-light probe screen (STELLA_PHONE_UI=probe).
+#   scripts/build-android.sh --release [--version-code N] [--version-name X.Y.Z]
+# Without --release: a development APK (`com.stella.rune.dev`, debug, dev backend; --dist for the
+# prod backend and the optimised engine). --install/--launch go to the one device adb sees (ANDROID_SERIAL picks one of
+# several); --probe launches the first-light probe screen (STELLA_PHONE_UI=probe).
+#
+# --release is the Play build: an Android App Bundle (AAB) as `com.fromyou.stella`, the listing the
+# React Native app has, with both ABIs, the `dist` engine and a fresh prod JS bundle (no skips, no
+# backend override), signed with the upload key, written to build/android/out/. It needs:
+#   STELLA_UPLOAD_STORE_FILE      the upload keystore (outside the repo)
+#   STELLA_UPLOAD_STORE_PASSWORD  its password
+#   STELLA_UPLOAD_KEY_ALIAS       the key's alias in it
+#   STELLA_UPLOAD_KEY_PASSWORD    the key's password, when it isn't the store's
+# The version code defaults to the UTC time as yyDDDHHmm (year, day of the year, hour, minute):
+# always above the listing's last code (30, the React Native app's) and above every earlier
+# build, within Play's 2100000000 limit until 2099. Play keeps every code it has seen: once a
+# Rune build is uploaded, any later build of the old app needs a higher code too.
+# It then checks the bundle: package, version code, signer, and 16 KB page alignment of every
+# native library in the APKs Play would make from it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 source "$here/scripts/android-env.sh"
 unset RUSTUP_TOOLCHAIN
 abis=(x86_64 arm64-v8a); profile=release; skip_engine=0; skip_js=0; install=0; launch=0; ui=""
+release=0; version_code=""; version_name="1.1.0"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) [[ "$2" == all ]] && abis=(x86_64 arm64-v8a) || abis=("$2"); shift ;;
@@ -20,12 +37,35 @@ while [[ $# -gt 0 ]]; do
     --install) install=1 ;;
     --launch) install=1; launch=1 ;;
     --probe) ui=probe ;;
+    --release) release=1 ;;
+    --version-code) version_code="$2"; shift ;;
+    --version-name) version_name="$2"; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
 done
+if [[ $release == 1 ]]; then
+  if [[ $skip_engine == 1 || $skip_js == 1 || $install == 1 || ${#abis[@]} != 2 ]]; then
+    echo "--release builds everything for every ABI: drop --skip-engine, --skip-js, --abi and --install" >&2; exit 2
+  fi
+  if [[ -n "${STELLA_MOBILE_BACKEND:-}" ]]; then
+    echo "--release always uses the prod backend: unset STELLA_MOBILE_BACKEND" >&2; exit 2
+  fi
+  for v in STELLA_UPLOAD_STORE_FILE STELLA_UPLOAD_STORE_PASSWORD STELLA_UPLOAD_KEY_ALIAS; do
+    [[ -n "${!v:-}" ]] || { echo "--release needs $v (the upload key, kept outside the repo)" >&2; exit 2; }
+  done
+  [[ -f "$STELLA_UPLOAD_STORE_FILE" ]] || { echo "no upload keystore at $STELLA_UPLOAD_STORE_FILE" >&2; exit 2; }
+  version_code="${version_code:-$(date -u +%y%j%H%M | sed 's/^0*//')}"
+  if ! [[ "$version_code" =~ ^[0-9]+$ ]] || (( version_code <= 30 || version_code > 2100000000 )); then
+    echo "version code $version_code must be above 30 (the listing's last) and at most 2100000000" >&2; exit 2
+  fi
+  export STELLA_VERSION_CODE="$version_code" STELLA_VERSION_NAME="$version_name"
+  profile=dist
+fi
 target_dir="${STELLA_MOBILE_TARGET_DIR:-$HOME/Projects/.rune-target-android}"
 out="$here/build/android"
+# Only this build's ABIs and profile go in: a release build's libraries never ride along in a dev one.
+rm -rf "$out/jniLibs"
 mkdir -p "$out/jniLibs" "$out/assets"
 strip="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 
@@ -42,7 +82,15 @@ for abi in "${abis[@]}"; do
   "$strip" --strip-debug -o "$out/jniLibs/$abi/libstella_mobile_engine.so" "$target_dir/$t/$profile/libstella_mobile_engine.so"
 done
 
-if [[ $skip_js == 0 ]]; then
+if [[ $release == 1 ]]; then
+  # Only the prod backend and the checked-in renderer env: no VITE_/NEXT_PUBLIC_ setting from this
+  # shell (a dev backend, another Apps host) reaches a store bundle.
+  rm -rf "$out/js"
+  env $(env | sed -n 's/^\(\(VITE\|NEXT_PUBLIC\|STELLA_JS\)_[A-Za-z0-9_]*\)=.*/-u \1/p') \
+    bun "$here/js/build.ts" --out "$out/js" --backend prod
+  grep -q "stella-v2-cloud-builder-prod.fromyou.workers.dev" "$out/js/app.js" || { echo "the bundle doesn't name the prod backend" >&2; exit 1; }
+  if grep -q "stella-v2-cloud-builder-dev.fromyou.workers.dev" "$out/js/app.js"; then echo "the bundle names the dev backend" >&2; exit 1; fi
+elif [[ $skip_js == 0 ]]; then
   backend="${STELLA_MOBILE_BACKEND:-$([[ $profile == dist ]] && echo prod || echo dev)}"
   bun "$here/js/build.ts" --out "$out/js" --backend "$backend"
 fi
@@ -62,10 +110,20 @@ if [[ ! -s "$icu" ]]; then
 fi
 cp "$icu" "$out/assets/icudtl.dat"
 
-task=assembleDebug; [[ $profile == dist ]] && task=assembleRelease
-(cd "$here/android" && ./gradlew -q "$task")
-variant=debug; [[ $profile == dist ]] && variant=release
-apk="$here/android/app/build/outputs/apk/$variant/app-$variant.apk"
+if [[ $release == 1 ]]; then
+  (cd "$here/android" && ./gradlew -q bundleRelease)
+  aab_built="$here/android/app/build/outputs/bundle/release/app-release.aab"
+  mkdir -p "$out/out"
+  aab="$out/out/stella-$version_name-$version_code.aab"
+  cp "$aab_built" "$aab"
+  "$here/scripts/check-android-bundle.sh" "$aab" com.fromyou.stella "$version_code"
+  echo "built $aab ($(du -h "$aab" | cut -f1); version $version_name ($version_code))"
+  exit 0
+fi
+
+# Development APKs are always the debug variant (the release one needs the upload key).
+(cd "$here/android" && ./gradlew -q assembleDebug)
+apk="$here/android/app/build/outputs/apk/debug/app-debug.apk"
 echo "built $apk ($(du -h "$apk" | cut -f1); js $(du -h "$out/assets/app.js" | cut -f1))"
 
 if [[ $install == 1 ]]; then

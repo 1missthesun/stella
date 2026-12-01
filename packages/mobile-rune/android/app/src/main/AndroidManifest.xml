@@ -33,6 +33,16 @@
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="stella" android:host="p2p" />
       </intent-filter>
+      <!-- A self-hosted server's pairing link: stella://pair?server=…&code=… (contracts/self-host.ts
+           parsePairingLink), and the stella-mobile:// form the React Native app's links used. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="stella" />
+        <data android:scheme="stella-mobile" />
+        <data android:host="pair" />
+      </intent-filter>
     </activity>
     <!-- Files the share sheet hands to other apps (picks, downloads, the app's documents). -->
     <provider

@@ -103,10 +103,17 @@ function load(a: CloudConversationCacheAuthority): Entry | null {
   return entry;
 }
 
+const removed = (path: string) => __native.removeFile(path) || (__native.fileSize ? __native.fileSize(path) < 0 : __native.readFile(path) === null);
+
+/** A cached file left on disk under no account, so the next purge tries it again. */
+const orphan = (file: string): IndexRow => ({ accountScope: "", ownerGeneration: "", conversationId: nameOf(file), cachedAtMs: 0, file: nameOf(file) });
+const isOrphan = (r: IndexRow) => r.accountScope === "" && r.ownerGeneration === "";
+
+/** Forgets a conversation; its row stays (as an orphan) until its file is really gone from disk. */
 function drop(key: string) {
   const row = rows().find((r) => keyOf(r) === key);
-  if (row) __native.removeFile(pathOf(row.file));
   index = rows().filter((r) => keyOf(r) !== key);
+  if (row && !removed(pathOf(row.file))) index.push(orphan(row.file));
   loaded.set(key, null);
   dirty.delete(key);
 }
@@ -116,7 +123,7 @@ function dropWhere(keep: (r: IndexRow) => boolean): number {
   for (const r of gone) drop(keyOf(r));
   for (const [key, entry] of loaded) if (entry && !keep(entry)) drop(key);
   if (gone.length) saveIndex();
-  return gone.length;
+  return gone.filter((r) => !isOrphan(r)).length;
 }
 
 /**
@@ -183,14 +190,12 @@ function pruneLeastRecent() {
   for (const r of byRecency.slice(MAX_CLOUD_CONVERSATION_CACHE_CONVERSATIONS)) drop(keyOf(r));
 }
 
-const removed = (path: string) => __native.removeFile(path) || (__native.fileSize ? __native.fileSize(path) < 0 : __native.readFile(path) === null);
-
 /**
  * Leaving the account (sign-out, a server switch): every cached chat goes from memory and disk,
  * and nothing waiting is written back. Each file goes by name (Android removes only an empty
- * folder): what the index on disk and in memory names, and on iOS anything else in the folder,
- * then the index and the folder. A file that stays is kept in the index under no account, so the
- * next account's purge removes it. The removals run on the same native queue as
+ * folder): what the index on disk and in memory names and anything else in the cache's own
+ * folder, then the index and the folder. A file that stays is kept in the index under no account,
+ * so the next launch or account's purge removes it. The removals run on the same native queue as
  * `writeFileLater`, so no write queued before lands after them.
  */
 export function forgetConversationCache() {
@@ -204,7 +209,7 @@ export function forgetConversationCache() {
   for (const name of __native.listFiles?.(dir()) ?? []) if (name !== nameOf(INDEX())) files.add(name);
   loaded.clear();
   active = null;
-  index = [...files].filter((file) => !removed(pathOf(file))).map((file) => ({ accountScope: "", ownerGeneration: "", conversationId: file, cachedAtMs: 0, file }));
+  index = [...files].filter((file) => !removed(pathOf(file))).map(orphan);
   if (index.length) {
     saveIndex();
     return;
@@ -213,6 +218,8 @@ export function forgetConversationCache() {
 }
 
 export function phoneConversationCache() {
+  // Files an earlier sign-out or purge couldn't remove: tried again at each launch.
+  if (rows().some(isOrphan)) dropWhere((r) => !isOrphan(r));
   return {
     async retainAccount(accountScope: string): Promise<CloudConversationCachePurgeResult> {
       const purgedConversations = dropWhere((r) => r.accountScope === accountScope);

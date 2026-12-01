@@ -1,8 +1,10 @@
 // Files for Stella Views on the phone, in place of the browser's (web/views/view-files.ts): the
-// phone's own picker for `stella.pickFile` / `pickFiles` (a sheet of the camera, the photo library
-// and Files, ios/StellaRune/Pickers.swift, whose photos arrive already made small enough to send by
-// PickedImages.swift), image previews drawn natively (`media.imagePreview`), `file.read`, `saveFile`
-// through the share sheet, and `keepFile` / `removeFile` in the user's Drive.
+// phone's own picker for `stella.pickFile` / `pickFiles` (iOS: a sheet of the camera, the photo
+// library and Files, ios/StellaRune/Pickers.swift, whose photos arrive already made small enough to
+// send by PickedImages.swift; Android: the photo picker or the system file picker, Pickers.kt),
+// image previews drawn natively (`media.imagePreview`), `file.read`, `saveFile` (iOS: the share
+// sheet; Android: the system's Create Document screen, which writes the file where the person
+// chose), and `keepFile` / `removeFile` in the user's Drive.
 import type { ViewCapabilities } from "@stella/views/session";
 import {
   HeldFiles,
@@ -93,7 +95,6 @@ export function browserFileCapabilities(drive: () => ViewDriveClient | null): Vi
 
   return {
     pickFile: async ([options, many], context) => {
-      if (platform() !== "ios") throw new Error("Picking a file isn't on Android yet");
       const pick = pickOptionsOf(options, many === true);
       const extensions = acceptExtensions(pick.accept);
       // The phone offers the camera and the photo library only when `accept` lets pictures through.
@@ -118,12 +119,24 @@ export function browserFileCapabilities(drive: () => ViewDriveClient | null): Vi
       const fileName = string(name).split(/[\\/]/u).pop() || "file.txt";
       const given = bytesOf(content, fileName, (options as { type?: unknown } | undefined)?.type, context.viewId);
       // Under its own name in a folder of its own, away from the app's files (Documents holds its
-      // logs and state); the share sheet's copy is what the person keeps, so it goes after.
+      // logs and state).
       const folder = Array.from(__native.random(8), (b) => b.toString(16).padStart(2, "0")).join("");
-      const path = `${__native.env.tmp.replace(/\/$/u, "")}/saved/${folder}/${fileName}`;
+      const dir = `${__native.env.tmp.replace(/\/$/u, "")}/saved/${folder}`;
+      const path = `${dir}/${fileName}`;
       if (!__native.writeFile(path, given.body)) throw new Error(`Couldn't save ${fileName}`);
-      // The share sheet is how a phone puts a file somewhere: Files, Drive, a message.
-      if (platform() === "ios") command({ cmd: "share", path, removeAfter: true });
+      if (platform() === "android") {
+        // The person picks where it goes (Files, Drive, Downloads); it is there, written and
+        // closed, before the view hears its name. Cancelling is null, as a desktop dialog's.
+        try {
+          const saved = await phoneRequest<{ name: string; uri: string } | null>("file.saveAs", { path, name: fileName, type: given.type || fileTypeOf(fileName) || "application/octet-stream" });
+          return saved ? saved.name : null;
+        } finally {
+          __native.removeFile(path);
+          __native.removeFile(dir);
+        }
+      }
+      // The share sheet is how an iPhone puts a file somewhere: Files, Drive, a message.
+      command({ cmd: "share", path, removeAfter: true });
       return fileName;
     },
     keepFile: async ([content, options], context) => {

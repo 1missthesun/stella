@@ -61,7 +61,7 @@ class JSRuntime(private val context: Context) {
   /** When each one-shot timer is due (`SystemClock.uptimeMillis`, the Looper's clock), for `fireDueTimers`. */
   private val oneShotDue = HashMap<Int, Long>()
   private val pendingRejections = HashMap<Int, String>()
-  private val storage = context.getSharedPreferences("stella-rune-storage", Context.MODE_PRIVATE)
+  private val storage = context.getSharedPreferences(STORAGE_PREFS, Context.MODE_PRIVATE)
   private val http = OkHttpClient.Builder()
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .pingInterval(30, TimeUnit.SECONDS)
@@ -260,10 +260,12 @@ class JSRuntime(private val context: Context) {
     global.set("__native", n)
   }
 
-  private companion object {
+  companion object {
+    /** The app's own storage (localStorage, the UI state, the server registry). */
+    const val STORAGE_PREFS = "stella-rune-storage"
     /** Whether V8's library (and the ICU data it reads as it loads) is in, which happens once per process. */
-    @Volatile var v8Loaded = false
-    const val STOP_WAIT_MS = 1000L
+    @Volatile private var v8Loaded = false
+    private const val STOP_WAIT_MS = 1000L
   }
 
   /** `__native`'s functions (JS thread). */
@@ -332,6 +334,16 @@ class JSRuntime(private val context: Context) {
     @V8Function(name = "storageKeys")
     fun storageKeys(): List<String> = storage.all.filterValues { it is String }.keys.toList()
 
+    // Secrets (the account session, saved-login keys): KeyStore-encrypted, this phone only.
+    @V8Function(name = "secureGet")
+    fun secureGet(k: String): String? = SecureValues.get(k)
+
+    @V8Function(name = "secureSet")
+    fun secureSet(k: String, v: String): Boolean = SecureValues.set(k, v)
+
+    @V8Function(name = "secureRemove")
+    fun secureRemove(k: String) = SecureValues.remove(k)
+
     @V8Function(name = "random")
     fun random(count: Int): V8Value {
       val b = ByteArray(maxOf(0, count))
@@ -385,6 +397,12 @@ class JSRuntime(private val context: Context) {
 
     @V8Function(name = "removeFile")
     fun removeFile(path: String): Boolean = File(path).delete()
+
+    @V8Function(name = "listFiles")
+    fun listFiles(path: String): List<String> = File(path).list()?.sorted() ?: emptyList()
+
+    @V8Function(name = "fileSize")
+    fun fileSize(path: String): Double = File(path).let { if (it.exists()) it.length().toDouble() else -1.0 }
 
     @V8Function(name = "fetch")
     fun fetch(id: Int, req: V8ValueObject, body: V8Value?) {

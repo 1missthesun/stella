@@ -72,6 +72,7 @@ object NativeFields {
   fun handle(m: JSONObject) {
     val t = m.optString("t")
     val n = m.optInt("n", 0)
+    if (container == null) return handleParked(t, n, m)
     when (t) {
       "field" -> configure(n, m)
       "place" -> {
@@ -117,35 +118,84 @@ object NativeFields {
     }
   }
 
+  /** A field while no activity is there to show it: what the engine last said about it. */
+  private class Parked(var look: JSONObject, var text: String, var selStart: Int, var selEnd: Int, var shown: Boolean, var placed: FloatArray)
+  private val parked = LinkedHashMap<Int, Parked>()
+
   /**
    * The activity's root the fields sit in. A recreated activity brings a new one: each field the
    * engine still has is made again in it (same look, text, place and visibility), since an
    * EditText belongs to the activity it was made in.
    */
   fun attach(root: FrameLayout) {
-    val old = container
+    container?.let { if (it !== root) detach(it) }
     container = root
     focusSink = root
-    if (old == null || old === root) return
-    for (f in fields.values.toList()) {
-      val shown = f.view.visibility == View.VISIBLE
-      val selStart = f.view.selectionStart
-      val selEnd = f.view.selectionEnd
-      val look = JSONObject(f.look.toString()).put("value", f.text)
+    val waiting = parked.entries.toList()
+    parked.clear()
+    for ((n, p) in waiting) {
+      val look = JSONObject(p.look.toString()).put("value", p.text)
       look.remove("autoFocus")
-      fields.remove(f.n)
-      old.removeView(f.view)
-      configure(f.n, look)
-      val g = fields[f.n] ?: continue
-      g.look = f.look
-      if (f.placed[2] >= 0) place(g, f.placed)
-      if (!shown) g.view.visibility = View.INVISIBLE
-      if (selStart >= 0) select(g, selStart, if (selEnd >= 0) selEnd else selStart)
+      configure(n, look)
+      val g = fields[n] ?: continue
+      g.look = p.look
+      if (p.placed[2] >= 0) place(g, p.placed)
+      if (!p.shown) g.view.visibility = View.INVISIBLE
+      if (p.selStart >= 0) select(g, p.selStart, if (p.selEnd >= 0) p.selEnd else p.selStart)
+    }
+  }
+
+  /**
+   * The activity whose root this is was destroyed: its fields leave it, kept as the engine
+   * described them until the next activity attaches, so nothing here holds the old one.
+   */
+  fun detach(root: FrameLayout) {
+    if (container !== root) return
+    blur()
+    for (f in fields.values) {
+      parked[f.n] = Parked(f.look, f.text, f.view.selectionStart, f.view.selectionEnd, f.view.visibility == View.VISIBLE, f.placed)
+      root.removeView(f.view)
+    }
+    fields.clear()
+    container = null
+    focusSink = null
+  }
+
+  /** Engine messages for a field while no activity shows it. */
+  private fun handleParked(t: String, n: Int, m: JSONObject) {
+    when (t) {
+      "field" -> {
+        val p = parked[n]
+        if (p == null) parked[n] = Parked(m, m.optString("value", ""), -1, -1, false, FloatArray(4) { -1f })
+        else {
+          p.look = m
+          if (m.has("value")) p.text = m.optString("value")
+        }
+      }
+      "place" -> {
+        val p = parked[n] ?: return
+        val r = m.optJSONArray("rect") ?: return
+        if (r.length() != 4) return
+        p.placed = FloatArray(4) { r.optDouble(it, 0.0).toFloat() }
+        p.shown = true
+      }
+      "hideField" -> parked[n]?.shown = false
+      "fieldGone" -> parked.remove(n)
+      "setText" -> parked[n]?.let {
+        it.text = m.optString("value", "")
+        it.selStart = it.text.length
+        it.selEnd = it.text.length
+      }
+      "select" -> parked[n]?.let {
+        it.selStart = m.optInt("start", 0)
+        it.selEnd = m.optInt("end", it.selStart)
+      }
     }
   }
 
   /** Every field leaves (the JS starts again: `app.reload`). */
   fun removeAll() {
+    parked.clear()
     blur()
     for (f in fields.values) container?.removeView(f.view)
     fields.clear()

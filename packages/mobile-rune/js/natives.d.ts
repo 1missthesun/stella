@@ -40,7 +40,7 @@ declare const __native: {
   storageSet(key: string, value: string): void;
   storageRemove(key: string): void;
   storageKeys(): string[];
-  /** The Keychain, this device only (iOS): secrets that must not sit in `storage`. */
+  /** Secrets that must not sit in `storage`, on this device only: the Keychain (iOS), KeyStore-encrypted preferences (Android). */
   secureGet?(key: string): string | null;
   secureSet?(key: string, value: string): boolean;
   secureRemove?(key: string): void;
@@ -53,9 +53,9 @@ declare const __native: {
   /** `writeFile` whose bytes reach the disk on a background queue, in call order (and before any later `writeFile`). iOS. */
   writeFileLater?(path: string, data: Uint8Array | string): void;
   removeFile(path: string): boolean;
-  /** The names in a folder, sorted (iOS). */
+  /** The names in a folder, sorted. */
   listFiles?(path: string): string[];
-  /** A file's size in bytes, -1 when it isn't there (iOS). */
+  /** A file's size in bytes, -1 when it isn't there. */
   fileSize?(path: string): number;
   /**
    * The lag recorder (LagRecorder.swift), iOS. `lagBusy` is this thread's work since it was last

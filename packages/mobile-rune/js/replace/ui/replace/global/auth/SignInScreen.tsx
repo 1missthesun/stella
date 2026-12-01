@@ -14,6 +14,7 @@ import { usePhoneInsets } from "../../../../../../ui/phone/insets";
 import { UseComputerEntry } from "../../../../../../ui/computer/ConnectComputer";
 import { ConnectServerEntry, SignedOutOfServer } from "../../../../../../ui/servers/ConnectServer";
 import { launchServer } from "../../../../../../js/servers";
+import { signInAgainAfterUpdate } from "../../../../../../js/migration";
 
 const LegalDialog = lazy(() => import("../../../../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
 
@@ -58,6 +59,7 @@ function HostedSignIn() {
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
   const [legal, setLegal] = useState<LegalDocument | null>(null);
+  const [afterUpdate] = useState(signInAgainAfterUpdate);
 
   const run = useCallback(
     async (kind: Exclude<Pending, null>, start: () => Promise<NativeSignInResult>) => {
@@ -89,7 +91,7 @@ function HostedSignIn() {
           {t("mobile.login.heroTitle")}
         </text>
         <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={muted}>
-          {t("mobile.login.heroBody")}
+          {afterUpdate ? t("mobile.login.updatedSignInAgain") : t("mobile.login.heroBody")}
         </text>
       </col>
       <col w="full" gap={12}>

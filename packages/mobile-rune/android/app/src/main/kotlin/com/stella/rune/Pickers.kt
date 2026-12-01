@@ -1,48 +1,111 @@
 package com.stella.rune
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * The phone's answers to the engine's `dialog.openFile` (the composer's add button) and the
- * clipboard reads, as ios/StellaRune/Pickers.swift: a chooser offering the photo picker or the
- * system file picker, the picks copied into the app's cache folder (photos as JPEG), and their
- * paths sent back to TS as the command's reply.
+ * What only the app can answer about files and the clipboard, as ios/StellaRune/Pickers.swift:
+ * - `dialog.openFile {multi, filters?, source?}` (the composer's add button, a view's
+ *   `stella.pickFile`): the photo picker or the system file picker, each pick copied into its own
+ *   folder under `files/picked/` (photos as JPEG), in the order picked; the paths are the reply.
+ * - `file.saveAs {path, name, type}` (a view's `saveFile`): the system's Create Document screen,
+ *   the file written to where the person chose and closed before the reply `{name, uri}`; `null`
+ *   when they cancel.
+ * - `media.imagePreview {path, longEdge, quality}`: a view's picture of a picked image.
+ * - the clipboard reads.
+ *
+ * Each system screen answers the request that opened it: one is open at a time, and a request
+ * that comes while it is open is told the picker is busy. The result contracts belong to the
+ * activity on screen (`register`), and leave with it (`detach`); a result that arrives in an
+ * activity recreated meanwhile still reaches its request.
  */
 object Pickers {
   private const val MAX_PHOTOS = 10
+  /** How long a pick waits in `files/picked/` for its message to be sent or the pick removed. */
+  private const val STAGED_DAYS = 14L
   private val main = Handler(Looper.getMainLooper())
-  private var pending: Long? = null
-  private lateinit var photo: ActivityResultLauncher<PickVisualMediaRequest>
-  private lateinit var photos: ActivityResultLauncher<PickVisualMediaRequest>
-  private lateinit var document: ActivityResultLauncher<Array<String>>
-  private lateinit var documents: ActivityResultLauncher<Array<String>>
-  private var activity: ComponentActivity? = null
+  private lateinit var appContext: Context
 
-  /** Registers the result contracts; called from the activity's `onCreate`. */
+  private enum class Kind { PHOTO, PHOTOS, DOCUMENT, DOCUMENTS, SAVE }
+  /** A request from TS waiting on a system screen: `rid` for engine commands, `id` for phone requests. */
+  private class Pending(val kind: Kind, val rid: Long?, val id: Any?, val save: JSONObject? = null)
+
+  private class Launchers(
+    val owner: ComponentActivity,
+    val photo: ActivityResultLauncher<PickVisualMediaRequest>,
+    val photos: ActivityResultLauncher<PickVisualMediaRequest>,
+    val document: ActivityResultLauncher<Array<String>>,
+    val documents: ActivityResultLauncher<Array<String>>,
+    val save: ActivityResultLauncher<Pair<String, String>>,
+  )
+
+  private var launchers: Launchers? = null
+  /** The request whose system screen is open; its result is its own. */
+  private var open: Pending? = null
+  /** The request whose "Photo Library or Files" choice is showing, with that dialog. */
+  private var choosing: Pair<Long?, AlertDialog>? = null
+
+  /** `ACTION_CREATE_DOCUMENT` for a suggested name and type (`CreateDocument` fixes the type when made). */
+  private class CreateDocument : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+      Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(input.second).putExtra(Intent.EXTRA_TITLE, input.first)
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? = if (resultCode == Activity.RESULT_OK) intent?.data else null
+  }
+
+  fun init(c: Context) {
+    appContext = c.applicationContext
+    thread(name = "stella-picks-prune", priority = Thread.MIN_PRIORITY) { prune() }
+  }
+
+  /** The result contracts of the activity now on screen (its `onCreate`). */
   fun register(a: ComponentActivity) {
-    activity = a
-    photo = a.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> copy(listOfNotNull(uri)) }
-    photos = a.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { uris -> copy(uris) }
-    document = a.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> copy(listOfNotNull(uri)) }
-    documents = a.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> copy(uris) }
+    launchers = Launchers(
+      owner = a,
+      photo = a.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> picked(Kind.PHOTO, listOfNotNull(uri)) },
+      photos = a.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { uris -> picked(Kind.PHOTOS, uris) },
+      document = a.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> picked(Kind.DOCUMENT, listOfNotNull(uri)) },
+      documents = a.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> picked(Kind.DOCUMENTS, uris) },
+      save = a.registerForActivityResult(CreateDocument()) { uri -> saved(uri) },
+    )
+  }
+
+  /** The activity is gone (`onDestroy`): nothing here keeps it. A screen still open answers the next one's contracts. */
+  fun detach(a: ComponentActivity) {
+    if (launchers?.owner === a) launchers = null
+    val c = choosing
+    if (c != null && c.second.ownerActivity === a) {
+      choosing = null
+      reply(c.first, null)
+    }
   }
 
   /** `{t:"reply", rid, ok, value|error}` straight to TS, as the engine's own replies. */
@@ -52,9 +115,18 @@ object Pickers {
     App.js?.deliver(obj.toString())
   }
 
+  /** `{t:"phone.reply", id, ok, value|error, code?}` for a phone request (ui/native/app.ts). */
+  private fun answer(id: Any?, value: Any?, error: String? = null, code: String? = null) {
+    if (id == null) return
+    val obj = JSONObject().put("t", "phone.reply").put("id", id).put("ok", error == null)
+    if (error == null) obj.put("value", value ?: JSONObject.NULL) else obj.put("error", error).put("code", code ?: JSONObject.NULL)
+    App.js?.deliver(obj.toString())
+  }
+
   /** Handles the commands only the app can answer; false for any other. */
   fun handle(m: JSONObject): Boolean {
     val rid = if (m.has("rid") && !m.isNull("rid")) m.optLong("rid") else null
+    val id = if (m.has("id") && !m.isNull("id")) m.get("id") else null
     return when (m.optString("cmd")) {
       "clipboard.readText" -> {
         reply(rid, clipboard().text)
@@ -69,7 +141,15 @@ object Pickers {
         true
       }
       "dialog.openFile" -> {
-        openFile(rid, m.optBoolean("multi", false))
+        openFile(rid, m.optBoolean("multi", false), m.optString("source").ifEmpty { null }, types(m.optJSONArray("filters")))
+        true
+      }
+      "file.saveAs" -> {
+        saveAs(id, m)
+        true
+      }
+      "media.imagePreview" -> {
+        imagePreview(id, m)
         true
       }
       else -> false
@@ -79,66 +159,129 @@ object Pickers {
   private class Clip(val text: String, val html: String?)
 
   private fun clipboard(): Clip {
-    val a = activity ?: return Clip("", null)
-    val clip = a.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return Clip("", null)
+    val clip = appContext.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return Clip("", null)
     if (clip.itemCount == 0) return Clip("", null)
     val item = clip.getItemAt(0)
     val html = if (clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) item.htmlText else null
-    return Clip(item.coerceToText(a)?.toString() ?: "", html)
+    return Clip(item.coerceToText(appContext)?.toString() ?: "", html)
   }
 
   /** Puts text (and its HTML, when given) on the clipboard. */
   fun write(text: String, html: String?) {
-    val a = activity ?: return
     val clip = if (html.isNullOrEmpty()) ClipData.newPlainText("Stella", text) else ClipData.newHtmlText("Stella", text, html)
-    a.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    appContext.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
   }
 
-  private fun finish(paths: List<String>) {
-    val rid = pending
-    pending = null
-    reply(rid, if (paths.isEmpty()) null else JSONArray(paths))
+  // MARK: picking
+
+  /** The MIME types a dialog's `filters` (`[{name, extensions}]`, desktop-style) stand for; null for any file. */
+  private fun types(filters: JSONArray?): List<String>? {
+    filters ?: return null
+    val map = MimeTypeMap.getSingleton()
+    val out = LinkedHashSet<String>()
+    for (i in 0 until filters.length()) {
+      val exts = filters.optJSONObject(i)?.optJSONArray("extensions") ?: continue
+      for (j in 0 until exts.length()) {
+        val ext = exts.optString(j).lowercase().trimStart('.')
+        if (ext == "*" || ext.isEmpty()) return null
+        map.getMimeTypeFromExtension(ext)?.let { out.add(it) }
+      }
+    }
+    return out.toList().ifEmpty { null }
   }
 
-  private fun openFile(rid: Long?, multi: Boolean) {
-    val a = activity ?: return reply(rid, null)
-    if (pending != null) finish(emptyList())
-    pending = rid
+  private fun openFile(rid: Long?, multi: Boolean, source: String?, types: List<String>?) {
+    val l = launchers
+    if (l == null || l.owner.isFinishing || l.owner.isDestroyed) return reply(rid, null)
+    if (open != null) return reply(rid, "Another picker is open.", ok = false)
+    choosing?.let { (before, dialog) ->
+      choosing = null
+      dialog.dismiss()
+      reply(before, null)
+    }
+    val images = types?.any { it.startsWith("image/") } ?: true
+    val videos = types?.any { it.startsWith("video/") } ?: true
+    val onlyMedia = types != null && types.all { it.startsWith("image/") || it.startsWith("video/") }
+    val media = when {
+      images && videos -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+      images -> ActivityResultContracts.PickVisualMedia.ImageOnly
+      else -> ActivityResultContracts.PickVisualMedia.VideoOnly
+    }
+    fun photos() = launch(if (multi) Kind.PHOTOS else Kind.PHOTO, rid) {
+      val request = PickVisualMediaRequest.Builder().setMediaType(media).build()
+      if (multi) l.photos.launch(request) else l.photo.launch(request)
+    }
+    fun files() = launch(if (multi) Kind.DOCUMENTS else Kind.DOCUMENT, rid) {
+      val mimes = types?.toTypedArray() ?: arrayOf("*/*")
+      if (multi) l.documents.launch(mimes) else l.document.launch(mimes)
+    }
+    when {
+      source == "photos" || (onlyMedia && source != "files") -> return photos()
+      source == "files" || !(images || videos) -> return files()
+    }
     var chosen = false
-    AlertDialog.Builder(a, if (App.uiDark) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+    val dialog = AlertDialog.Builder(l.owner, if (App.uiDark) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
       .setItems(arrayOf("Photo Library", "Choose Files")) { _, which ->
         chosen = true
-        val media = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-        when (which) {
-          0 -> if (multi) photos.launch(media) else photo.launch(media)
-          else -> if (multi) documents.launch(arrayOf("*/*")) else document.launch(arrayOf("*/*"))
-        }
+        if (choosing?.first == rid) choosing = null
+        if (which == 0) photos() else files()
       }
       .setNegativeButton(android.R.string.cancel, null)
-      .setOnDismissListener { if (!chosen) finish(emptyList()) }
-      .show()
+      .create()
+    dialog.setOwnerActivity(l.owner)
+    dialog.setOnDismissListener {
+      if (!chosen && choosing?.second === dialog) {
+        choosing = null
+        reply(rid, null)
+      }
+    }
+    choosing = rid to dialog
+    dialog.show()
   }
 
-  /** Copies the picks off the main thread into `cache/picked/<uuid>/`, then replies. */
-  private fun copy(uris: List<Uri>) {
-    val a = activity ?: return finish(emptyList())
-    if (uris.isEmpty()) return finish(emptyList())
-    thread(name = "stella-picks") {
-      val dir = File(a.cacheDir, "picked/${UUID.randomUUID()}").also { it.mkdirs() }
-      val out = ArrayList<String>()
-      for (uri in uris) {
-        try {
-          out.add(copyOne(a, uri, dir).path)
-        } catch (e: Throwable) {
-          AppLog.write("warn", "pick $uri not copied: ${e.message}")
-        }
-      }
-      main.post { finish(out) }
+  private fun launch(kind: Kind, rid: Long?, start: () -> Unit) {
+    val p = Pending(kind, rid, null)
+    open = p
+    try {
+      start()
+    } catch (e: Throwable) {
+      AppLog.write("warn", "picker didn't open: ${e.message}")
+      if (open === p) open = null
+      reply(rid, null)
     }
   }
 
-  private fun copyOne(a: ComponentActivity, uri: Uri, dir: File): File {
-    val cr = a.contentResolver
+  /** A picker's result, for the request that opened it (none: a result from before this process). */
+  private fun picked(kind: Kind, uris: List<Uri>) {
+    val p = open?.takeIf { it.kind == kind } ?: return
+    open = null
+    if (uris.isEmpty()) return reply(p.rid, null)
+    thread(name = "stella-picks") {
+      val out = ArrayList<String>()
+      for (uri in uris) {
+        // Each pick in a folder of its own: two picks of the same name both arrive.
+        val dir = File(appContext.filesDir, "picked/${UUID.randomUUID()}").also { it.mkdirs() }
+        try {
+          out.add(copyOne(uri, dir).path)
+        } catch (e: Throwable) {
+          dir.deleteRecursively()
+          AppLog.write("warn", "pick $uri not copied: ${e.message}")
+        }
+      }
+      main.post { reply(p.rid, if (out.isEmpty()) null else JSONArray(out)) }
+    }
+  }
+
+  /** Picks waiting longer than `STAGED_DAYS` (their message never went, the app was gone). */
+  private fun prune() {
+    val cutoff = System.currentTimeMillis() - STAGED_DAYS * 24 * 3600 * 1000
+    File(appContext.filesDir, "picked").listFiles()?.forEach { if (it.lastModified() < cutoff) it.deleteRecursively() }
+    // Picks before they moved out of the cache folder (the system may clear it while a send waits).
+    File(appContext.cacheDir, "picked").deleteRecursively()
+  }
+
+  private fun copyOne(uri: Uri, dir: File): File {
+    val cr = appContext.contentResolver
     val type = cr.getType(uri) ?: ""
     var name = cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
       if (c.moveToFirst()) c.getString(0) else null
@@ -155,23 +298,116 @@ object Pickers {
       val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { d, _, _ ->
         d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
       }
-      val dest = unique(dir, name.substringBeforeLast('.') + ".jpg")
+      val dest = File(dir, name.substringBeforeLast('.') + ".jpg")
       dest.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
       bitmap.recycle()
       return dest
     }
     if (!name.contains('.')) {
-      android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
+      MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
     }
-    val dest = unique(dir, name)
+    val dest = File(dir, name)
     (cr.openInputStream(uri) ?: error("unreadable")).use { input -> dest.outputStream().use { input.copyTo(it) } }
     return dest
   }
 
-  private fun unique(dir: File, name: String): File {
-    var f = File(dir, name)
-    var i = 2
-    while (f.exists()) f = File(dir, "${name.substringBeforeLast('.')} $i.${name.substringAfterLast('.', "")}".removeSuffix(".")).also { i++ }
-    return f
+  // MARK: saving
+
+  private fun saveAs(id: Any?, m: JSONObject) {
+    val l = launchers
+    val path = m.optString("path")
+    if (path.isEmpty() || !File(path).isFile) return answer(id, null, "No file to save.")
+    if (l == null || l.owner.isFinishing || l.owner.isDestroyed) return answer(id, null, "Stella isn't on screen.", "unavailable")
+    if (open != null) return answer(id, null, "Another picker is open.", "busy")
+    val name = m.optString("name").ifEmpty { File(path).name }
+    val type = m.optString("type").ifEmpty { null }
+      ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+      ?: "application/octet-stream"
+    val p = Pending(Kind.SAVE, null, id, m)
+    open = p
+    try {
+      l.save.launch(name to type)
+    } catch (e: Throwable) {
+      if (open === p) open = null
+      answer(id, null, "The save screen didn't open.")
+    }
+  }
+
+  /** Where the person chose to save: the bytes go there and the file is closed before the reply. */
+  private fun saved(uri: Uri?) {
+    val p = open?.takeIf { it.kind == Kind.SAVE } ?: return
+    open = null
+    if (uri == null) return answer(p.id, null)
+    val from = File(p.save!!.optString("path"))
+    thread(name = "stella-save") {
+      val cr = appContext.contentResolver
+      val error = try {
+        (cr.openOutputStream(uri, "wt") ?: error("no output")).use { out ->
+          from.inputStream().use { it.copyTo(out) }
+          out.flush()
+        }
+        null
+      } catch (e: Throwable) {
+        AppLog.write("warn", "save to $uri failed: ${e.message}")
+        try { DocumentsContract.deleteDocument(cr, uri) } catch (_: Throwable) {}
+        e.message ?: "write failed"
+      }
+      val name = if (error == null) {
+        try {
+          cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Throwable) {
+          null
+        } ?: p.save.optString("name")
+      } else null
+      main.post {
+        if (error != null) answer(p.id, null, "Couldn't save ${p.save.optString("name")}: $error")
+        else answer(p.id, JSONObject().put("name", name).put("uri", uri.toString()))
+      }
+    }
+  }
+
+  // MARK: previews
+
+  /** At most `longEdge` on its long side, upright; PNG when it has transparency (and stays small), else JPEG. */
+  private fun imagePreview(id: Any?, m: JSONObject) {
+    val path = m.optString("path")
+    if (path.isEmpty()) return answer(id, null, "No picture to read.")
+    val longEdge = m.optInt("longEdge", 1024).coerceIn(16, 4096)
+    val quality = (m.optDouble("quality", 0.82).coerceIn(0.3, 1.0) * 100).roundToInt()
+    thread(name = "stella-preview") {
+      val reply = try {
+        var fullW = 0
+        var fullH = 0
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) { d, info, _ ->
+          fullW = info.size.width
+          fullH = info.size.height
+          val scale = minOf(1.0, longEdge.toDouble() / max(fullW, fullH))
+          d.setTargetSize(max(1, (fullW * scale).roundToInt()), max(1, (fullH * scale).roundToInt()))
+          d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val bytes = ByteArrayOutputStream()
+        var type = "image/jpeg"
+        if (bitmap.hasAlpha()) {
+          bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+          type = "image/png"
+        }
+        if (!bitmap.hasAlpha() || bytes.size() > 480 * 1024) {
+          bytes.reset()
+          type = "image/jpeg"
+          val opaque = if (bitmap.hasAlpha()) Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
+          } else bitmap
+          opaque.compress(Bitmap.CompressFormat.JPEG, quality, bytes)
+          if (opaque !== bitmap) opaque.recycle()
+        }
+        val out = JSONObject().put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)).put("type", type)
+          .put("width", bitmap.width).put("height", bitmap.height).put("fullWidth", fullW).put("fullHeight", fullH)
+        bitmap.recycle()
+        out
+      } catch (e: Throwable) {
+        null
+      }
+      main.post { if (reply != null) answer(id, reply) else answer(id, null, "This picture couldn't be read.", "none") }
+    }
   }
 }

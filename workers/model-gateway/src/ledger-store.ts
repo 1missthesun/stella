@@ -264,20 +264,22 @@ export class LedgerStore {
     const remaining = unlimited
       ? null
       : Math.max(0, row.budget - row.spent - row.reserved);
-    // A request leaves room for the others a device runs at once (its chat and
-    // tasks) to get a usable reply each, so the first doesn't take the whole
-    // capability and send the rest to mint another; but it is never held below
-    // a usable reply itself (nor its share) while the capability has that much.
-    // Holding only a quarter cut replies near a limit to the floor's 1,024 tokens.
+    // Requests a device runs at once (its chat and tasks) share the capability:
+    // each is held at its share, or more while that still leaves the others a
+    // usable reply each, so the first doesn't take it all and send the rest to
+    // mint another. A request alone on the capability is held for a usable
+    // reply even past its share: a quarter of a capability near a limit buys
+    // only the floor's 1,024 tokens.
     const usable = Math.max(floor, Math.min(estimate, clampMicroCents(args.usableMicroCents ?? floor)));
-    const share = Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY);
+    const share = Math.max(floor, Math.floor(row.budget / CONCURRENT_HOLDS_PER_CAPABILITY));
+    const alone = row.reserved === 0;
     const held =
       remaining === null
         ? estimate
         : Math.min(
             estimate,
             remaining,
-            Math.max(usable, share, remaining - (CONCURRENT_HOLDS_PER_CAPABILITY - 1) * usable),
+            Math.max(share, alone ? usable : 0, remaining - (CONCURRENT_HOLDS_PER_CAPABILITY - 1) * usable),
           );
     if (remaining !== null && (held < floor || (estimate > 0 && held <= 0))) {
       return { kind: "budget_exhausted", remainingMicroCents: remaining };

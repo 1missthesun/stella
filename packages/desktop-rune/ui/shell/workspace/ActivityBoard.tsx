@@ -15,6 +15,7 @@ import {
 } from "@stella/contracts/backend/activity";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { useBackendView } from "@/platform/backend/use-backend-view";
+import { stableStringify } from "@stella/contracts/backend/client";
 import type { TaskItem } from "@/features/chat/lib/event-transforms";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
 import { Icon, Icons, type IconData } from "../../kit";
@@ -52,6 +53,12 @@ export type ActivityBoardModel = {
   linkedTaskIds: ReadonlySet<string>;
   /** Items the board shows. */
   itemCount: number;
+  /**
+   * The conversation the shown board belongs to; `null` while it is still the previous
+   * conversation's (kept on screen while the new one loads). Dismiss and Clear done act on this one
+   * and only when it is set.
+   */
+  conversationId: string | null;
 };
 
 /**
@@ -62,6 +69,8 @@ export type ActivityBoardModel = {
 export function useActivityBoard(conversationId: string | null | undefined, tasks: readonly TaskItem[]): ActivityBoardModel {
   const view = useBackendView("activity.get", conversationId ? { conversationId } : "skip", { keepPreviousValue: true });
   const snapshot = view.value ?? EMPTY_SNAPSHOT;
+  const boardConversationId =
+    conversationId && view.value !== undefined && (view.valueFor === undefined || view.valueFor === stableStringify({ conversationId })) ? conversationId : null;
   const dismissals = useBoardDismissals();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -70,12 +79,12 @@ export function useActivityBoard(conversationId: string | null | undefined, task
   }, []);
   // Once the board itself no longer holds a cleared item, it needs no hiding here.
   useEffect(() => {
-    if (conversationId && view.status === "ready") settleLeaving(conversationId, snapshot.items);
-  }, [conversationId, snapshot.items, view.status]);
+    if (boardConversationId && view.status === "ready") settleLeaving(boardConversationId, snapshot.items);
+  }, [boardConversationId, snapshot.items, view.status]);
   return useMemo(() => {
     const known: Record<string, BoardTaskStatus> = { ...snapshot.tasks };
     for (const task of tasks) known[task.id] = mergeBoardTaskStatus(snapshot.tasks[task.id], boardTaskStatus(task));
-    const items = conversationId ? snapshot.items.filter((item) => !boardItemLeaving(conversationId, item)) : snapshot.items;
+    const items = boardConversationId ? snapshot.items.filter((item) => !boardItemLeaving(boardConversationId, item)) : snapshot.items;
     const board = presentBoard(items, known, Math.max(now, Date.now()), snapshot.steps);
     const steps: Record<string, readonly TaskStep[]> = {};
     // A finished task's checklist never spins on a step it left marked running.
@@ -85,9 +94,9 @@ export function useActivityBoard(conversationId: string | null | undefined, task
     const shown = [...board.needsYou, ...board.working, ...board.done];
     for (const item of shown) for (const id of item.tasks ?? []) linkedTaskIds.add(id);
     const itemCount = shown.length + board.parked.length + board.parkedOlder.length;
-    return { board, steps, linkedTaskIds, itemCount };
+    return { board, steps, linkedTaskIds, itemCount, conversationId: boardConversationId };
     // `dismissals` changes when an item starts leaving the board.
-  }, [snapshot, tasks, now, conversationId, dismissals]);
+  }, [snapshot, tasks, now, boardConversationId, dismissals]);
 }
 
 /** The loaded message the item came up in, for opening it in focus. */

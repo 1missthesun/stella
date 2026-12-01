@@ -91,29 +91,53 @@ g.performance = {
 
 // ------------------------------------------------------------------ encoding
 
+/** `s` as UTF-8 into `dest` from `at`, as far as it fits; the UTF-16 units read and bytes written. */
+function utf8Into(s: string, dest: Uint8Array, at: number): { read: number; written: number } {
+  const n = s.length;
+  if (n * 3 <= dest.length - at && N.encodeUtf8Into) {
+    const written = N.encodeUtf8Into(s, dest, at);
+    if (written >= 0) return { read: n, written };
+  }
+  const end = dest.length;
+  let o = at;
+  let i = 0;
+  for (; i < n; i++) {
+    let c = s.charCodeAt(i);
+    if (c < 0x80) {
+      if (o >= end) break;
+      dest[o++] = c;
+      continue;
+    }
+    let units = 1;
+    if (c >= 0xd800 && c <= 0xdfff) {
+      const d = c <= 0xdbff && i + 1 < n ? s.charCodeAt(i + 1) : 0;
+      if (d >= 0xdc00 && d <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); units = 2; }
+      else c = 0xfffd;
+    }
+    if (c < 0x800) {
+      if (o + 2 > end) break;
+      dest[o++] = 0xc0 | (c >> 6); dest[o++] = 0x80 | (c & 63);
+    } else if (c < 0x10000) {
+      if (o + 3 > end) break;
+      dest[o++] = 0xe0 | (c >> 12); dest[o++] = 0x80 | ((c >> 6) & 63); dest[o++] = 0x80 | (c & 63);
+    } else {
+      if (o + 4 > end) break;
+      dest[o++] = 0xf0 | (c >> 18); dest[o++] = 0x80 | ((c >> 12) & 63); dest[o++] = 0x80 | ((c >> 6) & 63); dest[o++] = 0x80 | (c & 63);
+    }
+    i += units - 1;
+  }
+  return { read: i, written: o - at };
+}
+
 class TextEncoderPoly {
   readonly encoding = "utf-8";
-  encode(s = ""): Uint8Array {
-    const out: number[] = [];
-    for (let i = 0; i < s.length; i++) {
-      let c = s.charCodeAt(i);
-      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-        const d = s.charCodeAt(i + 1);
-        if (d >= 0xdc00 && d <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i++; }
-        else c = 0xfffd;
-      } else if (c >= 0xd800 && c <= 0xdfff) c = 0xfffd;
-      if (c < 0x80) out.push(c);
-      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    }
-    return new Uint8Array(out);
+  encode(input = ""): Uint8Array {
+    const s = String(input);
+    const out = new Uint8Array(s.length * 3);
+    return out.slice(0, utf8Into(s, out, 0).written);
   }
   encodeInto(s: string, dest: Uint8Array) {
-    const b = this.encode(s);
-    const n = Math.min(b.length, dest.length);
-    dest.set(b.subarray(0, n));
-    return { read: s.length, written: n };
+    return utf8Into(String(s), dest, 0);
   }
 }
 

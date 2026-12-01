@@ -25,6 +25,8 @@ declare const __native: {
   };
   /** Engine frames: one or more `[u32 LE length][ops…]` frames. */
   push(frame: Uint8Array): void;
+  /** `s` as UTF-8 into `dest` from byte `at`, which needs three bytes a UTF-16 unit; the bytes written, -1 without the room. iOS only. */
+  encodeUtf8Into?(s: string, dest: Uint8Array, at: number): number;
   log(level: string, message: string): void;
   now(): number;
   epochNow(): number;

@@ -371,6 +371,9 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       guard let self, let task = self.sockets.removeValue(forKey: id) else { return }
       task.cancel(with: URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure, reason: reason.data(using: .utf8))
     } as @convention(block) (Int, Int, String) -> Void)
+    let ctxRef = ctx.jsGlobalContextRef!
+    let encode = JSObjectMakeFunctionWithCallback(ctxRef, nil, encodeUtf8Into)
+    n.setObject(JSValue(jsValueRef: encode, in: ctx), forKeyedSubscript: "encodeUtf8Into" as NSString)
     ctx.setObject(n, forKeyedSubscript: "__native" as NSString)
   }
 
@@ -514,4 +517,58 @@ final class AppLog {
       handle?.write(line.data(using: .utf8)!)
     }
   }
+}
+
+/// `__native.encodeUtf8Into(s, dest, at)`: `s` as UTF-8 into the Uint8Array `dest` from byte `at`,
+/// a lone surrogate as U+FFFD as `TextEncoder` writes it; the bytes written, or -1 when `dest`
+/// has less than three bytes a UTF-16 unit from `at`. Through JavaScriptCore's C API, so the
+/// string isn't boxed as an NSString and the bytes go straight into the array: the bridge's
+/// props JSON is written this way, and a JS loop is slow on a phone, where JS runs without a JIT.
+private let encodeUtf8Into: JSObjectCallAsFunctionCallback = { ctx, _, _, argc, argv, _ in
+  guard let ctx, argc >= 3, let argv, let destValue = argv[1], let dest = JSValueToObject(ctx, destValue, nil),
+        let str = JSValueToStringCopy(ctx, argv[0], nil)
+  else { return JSValueMakeNumber(ctx, -1) }
+  defer { JSStringRelease(str) }
+  let n = JSStringGetLength(str)
+  let at = Int(JSValueToNumber(ctx, argv[2], nil))
+  let room = JSObjectGetTypedArrayByteLength(ctx, dest, nil)
+  guard JSValueGetTypedArrayType(ctx, destValue, nil) == kJSTypedArrayTypeUint8Array, at >= 0, at + n * 3 <= room,
+        let base = JSObjectGetTypedArrayBytesPtr(ctx, dest, nil)
+  else { return JSValueMakeNumber(ctx, -1) }
+  guard n > 0, let chars = JSStringGetCharactersPtr(str) else { return JSValueMakeNumber(ctx, 0) }
+  let out = base.advanced(by: JSObjectGetTypedArrayByteOffset(ctx, dest, nil) + at).assumingMemoryBound(to: UInt8.self)
+  var i = 0, o = 0
+  while i < n {
+    var c = UInt32(chars[i])
+    i += 1
+    if c < 0x80 {
+      out[o] = UInt8(c)
+      o += 1
+      continue
+    }
+    if c < 0x800 {
+      out[o] = UInt8(0xC0 | (c >> 6))
+      out[o + 1] = UInt8(0x80 | (c & 0x3F))
+      o += 2
+      continue
+    }
+    if c >= 0xD800 && c <= 0xDFFF {
+      if c <= 0xDBFF, i < n, chars[i] >= 0xDC00, chars[i] <= 0xDFFF {
+        c = 0x10000 + ((c - 0xD800) << 10) + (UInt32(chars[i]) - 0xDC00)
+        i += 1
+        out[o] = UInt8(0xF0 | (c >> 18))
+        out[o + 1] = UInt8(0x80 | ((c >> 12) & 0x3F))
+        out[o + 2] = UInt8(0x80 | ((c >> 6) & 0x3F))
+        out[o + 3] = UInt8(0x80 | (c & 0x3F))
+        o += 4
+        continue
+      }
+      c = 0xFFFD
+    }
+    out[o] = UInt8(0xE0 | (c >> 12))
+    out[o + 1] = UInt8(0x80 | ((c >> 6) & 0x3F))
+    out[o + 2] = UInt8(0x80 | (c & 0x3F))
+    o += 3
+  }
+  return JSValueMakeNumber(ctx, Double(o))
 }

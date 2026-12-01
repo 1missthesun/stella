@@ -305,6 +305,10 @@ fn windows_changed(added: Vec<u32>, removed: Vec<u32>) {
     }
 }
 
+/// A command `sme_reset_tree` queues behind whatever the JS sent last: a reload's new run starts
+/// on an empty tree, whatever the old one left mounted (an error screen it never unmounted).
+pub const RESET_TREE: &str = "engine.resetTree";
+
 const SWAP_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// Drains the bridge: applies ops, runs global commands, queues window commands.
@@ -334,6 +338,14 @@ fn drain() {
                 match op {
                     Op::Commit { generation, ack, t0, kind } => {
                         METRICS.lock().unwrap_or_else(|x| x.into_inner()).on_commit(generation, ack, t0, kind, received_at, epoch_ms());
+                    }
+                    // Where it falls among the ops, so a new run's window, after it, stays.
+                    Op::Cmd(v) if v.get("cmd").and_then(|c| c.as_str()) == Some(RESET_TREE) => {
+                        for child in e.tree.get(0).map(|n| n.children.clone()).unwrap_or_default() {
+                            gone.push(child);
+                            added.retain(|a| *a != child);
+                            e.tree.apply(Op::Remove { parent: 0, child });
+                        }
                     }
                     Op::Cmd(v) => cmds.push(v),
                     Op::Blob { id, bytes } => {

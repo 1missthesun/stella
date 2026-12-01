@@ -117,10 +117,13 @@ export function browserFileCapabilities(drive: () => ViewDriveClient | null): Vi
     saveFile: async ([name, content, options], context) => {
       const fileName = string(name).split(/[\\/]/u).pop() || "file.txt";
       const given = bytesOf(content, fileName, (options as { type?: unknown } | undefined)?.type, context.viewId);
-      const path = `${__native.env.documents}/${fileName}`;
+      // Under its own name in a folder of its own, away from the app's files (Documents holds its
+      // logs and state); the share sheet's copy is what the person keeps, so it goes after.
+      const folder = Array.from(__native.random(8), (b) => b.toString(16).padStart(2, "0")).join("");
+      const path = `${__native.env.tmp.replace(/\/$/u, "")}/saved/${folder}/${fileName}`;
       if (!__native.writeFile(path, given.body)) throw new Error(`Couldn't save ${fileName}`);
       // The share sheet is how a phone puts a file somewhere: Files, Drive, a message.
-      if (platform() === "ios") command({ cmd: "share", path });
+      if (platform() === "ios") command({ cmd: "share", path, removeAfter: true });
       return fileName;
     },
     keepFile: async ([content, options], context) => {

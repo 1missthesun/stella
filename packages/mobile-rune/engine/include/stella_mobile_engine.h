@@ -22,6 +22,8 @@ typedef struct {
 
 void sme_init(sme_event_cb events, sme_event_cb native, void *ctx);
 void sme_push(const uint8_t *bytes, size_t len);
+/** A reload's new JS starts on an empty tree: what the old run mounted is removed, after its last ops. */
+void sme_reset_tree(void);
 SmeHost *sme_create(void *metal_layer, float w, float h, float scale, bool dark, sme_wake_cb wake, void *ctx);
 void sme_destroy(SmeHost *h);
 SmeFrame sme_frame(SmeHost *h);

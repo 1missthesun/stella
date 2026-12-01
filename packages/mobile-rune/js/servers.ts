@@ -6,6 +6,7 @@
 // JS again (`app.reload`).
 
 import { normalizeServerOrigin, parseServerDiscovery, type ServerDiscovery } from "@stella/contracts/self-host";
+import { BROWSER_SESSION_TOKEN_KEY } from "@/global/auth/services/auth-storage";
 
 export const HOSTED_SERVER_ID = "hosted";
 
@@ -153,10 +154,49 @@ export const secureKeyFor = (key: string): string => {
   return scope ? `${scope}${key}` : key;
 };
 
+/**
+ * The UI keys holding a server's account session (its token and the session cached beside it).
+ * Where the platform has a Keychain they live there, on this device only, never in the app's
+ * plain storage, which backups carry and restore onto other phones (as packages/mobile keeps
+ * them in SecureStore).
+ */
+export const SECRET_KEYS = [BROWSER_SESSION_TOKEN_KEY, "stella_auth_cached_session"] as const;
+
+const keychain = typeof __native.secureGet === "function";
+
+/** A stored key (scope included) that belongs in the Keychain. */
+export const isSecretStored = (stored: string): boolean =>
+  keychain && SECRET_KEYS.some((key) => stored === key || (stored.startsWith("srv.") && stored.endsWith(`.${key}`)));
+
+/** The app's storage with the session's keys in the Keychain. Plain storage is still read and cleared for them: a build before the Keychain kept them there, and a Keychain write that fails (it never should) falls back to it. */
+export const storedGet = (stored: string): string | null =>
+  isSecretStored(stored) ? (__native.secureGet!(stored) ?? __native.storageGet(stored)) : __native.storageGet(stored);
+
+export const storedSet = (stored: string, value: string) => {
+  if (!isSecretStored(stored)) return __native.storageSet(stored, value);
+  if (__native.secureSet!(stored, value)) __native.storageRemove(stored);
+  else __native.storageSet(stored, value);
+};
+
+export const storedRemove = (stored: string) => {
+  if (isSecretStored(stored)) __native.secureRemove!(stored);
+  __native.storageRemove(stored);
+};
+
+/** Moves sessions an earlier build left in plain storage into the Keychain, every server's. */
+export const moveSecretsToKeychain = () => {
+  for (const stored of __native.storageKeys()) {
+    if (!isSecretStored(stored)) continue;
+    const value = __native.storageGet(stored);
+    if (value !== null && __native.secureSet!(stored, value)) __native.storageRemove(stored);
+  }
+};
+
 export const removeSelfHostedServer = (id: string) => {
   if (id === HOSTED_SERVER_ID) return;
   const scope = storageScopeFor(id)!;
   for (const key of __native.storageKeys()) if (key.startsWith(scope)) __native.storageRemove(key);
+  if (keychain) for (const key of SECRET_KEYS) __native.secureRemove!(`${scope}${key}`);
   writeSelfHostedServers(readSelfHostedServers().filter((entry) => entry.id !== id));
   if (read(ACTIVE_KEY) === id) write(ACTIVE_KEY, HOSTED_SERVER_ID);
 };
@@ -164,7 +204,7 @@ export const removeSelfHostedServer = (id: string) => {
 /** Signs the phone in to a server it just paired with: its session token goes where that server's UI state will read it. */
 export const storeSessionTokenFor = (serverId: string, storageKey: string, token: string) => {
   const scope = storageScopeFor(serverId);
-  __native.storageSet(scope ? `${scope}${storageKey}` : storageKey, token);
+  storedSet(scope ? `${scope}${storageKey}` : storageKey, token);
 };
 
 export const serverHostOf = (entry: ServerEntry): string => (entry.kind === "hosted" ? "stella.sh" : hostOf(entry.origin));

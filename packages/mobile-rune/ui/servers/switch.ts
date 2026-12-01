@@ -17,6 +17,7 @@ import { BROWSER_SESSION_TOKEN_KEY } from "@/global/auth/services/auth-storage";
 import { render } from "../../../desktop-rune/host/reconciler";
 import { HOSTED_SERVER_ID, launchServer, removeSelfHostedServer, setActiveServerId, storageScopeFor, storeSessionTokenFor, upsertSelfHostedServer } from "../../js/servers";
 import { tearDownPush } from "../native/push";
+import { forgetConversationCache } from "../../js/conversation-cache";
 import { SAVED_VALUES_ITEMS, phoneName } from "../saved-values/device";
 import { withdrawSavedValuesDevice } from "../saved-values/saved-values";
 
@@ -40,7 +41,18 @@ const fetchWithin = async (url: string, init: RequestInit, timeoutMs: number): P
 /** packages/mobile's clearAccountChatData and tearDownPushNotifications: nothing of this server's account stays behind. */
 const leaveActiveServer = async (): Promise<void> => {
   await within(tearDownPush().catch(() => undefined), PUSH_TEARDOWN_BUDGET_MS);
-  __native.removeFile(`${__native.env.documents}/conversation-cache`);
+  forgetConversationCache();
+};
+
+/**
+ * Before signing out or deleting the account (packages/mobile's SettingsContent sign-out): off the
+ * account's saved-logins roster with its keys gone, so other devices stop sealing logins to it;
+ * its push token dropped; its chats off the phone. Each step has its own time budget, and all of
+ * them run while the session still works.
+ */
+export const leaveAccount = async (): Promise<void> => {
+  await withdrawSavedValuesDevice().catch(() => undefined);
+  await leaveActiveServer();
 };
 
 /** Starts the app's JS again, on whichever server is now active: the tree first leaves the screen, then the engine runs a new bundle. */

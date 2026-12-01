@@ -189,6 +189,9 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
       let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
       let type = movie ? UTType.movie : provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.jpeg : UTType.image
       let base = provider.suggestedName ?? UUID().uuidString
+      // Each in its own folder: two picks often share a name ("image", a screenshot's), and keep it.
+      let dir = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       group.enter()
       // The file is only there until this returns, so it's read here, on the provider's own queue.
       provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in

@@ -5,7 +5,7 @@
 // SignInScreen stand-in): the headline at the top, the ways in at the bottom within thumb reach.
 // Computers already paired are listed to open again.
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { P2pComputer } from "@stella/contracts/p2p";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
@@ -36,7 +36,7 @@ const set = (next: Sheet) => {
   for (const listener of listeners) listener();
 };
 
-/** Opens the sheet; with a code (a scanned or opened link) it connects at once. */
+/** Opens the sheet; with a code (a link opened from outside the app) it asks before connecting. */
 export const connectComputer = {
   open: (code: string | null = null) => set({ open: true, code }),
   close: () => set({ open: false, code: null }),
@@ -141,11 +141,15 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
     [busy, open],
   );
 
-  // A scanned or opened link connects straight away.
-  useEffect(() => {
-    if (initialCode) void pair(initialCode);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialCode]);
+  // Any page, message or code the camera reads can open a pairing link, and pairing sends what
+  // the person then types to that computer: a link waits for their own tap. A code scanned or
+  // typed in here is theirs already.
+  const [linked, setLinked] = useState(initialCode);
+  const pairLinked = async () => {
+    if (!linked) return;
+    await pair(linked);
+    setLinked(null);
+  };
 
   const scan = async () => {
     setError(null);
@@ -168,66 +172,89 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
           <Icon icon={Icons.stella.ChevronLeft} size={22} color={tokens.c.foreground} />
         </box>
       </row>
-      <col w="full" grow={1} shrink minH={0} gap={14} pt={12} scrollY>
-        <text role="heading" {...look(32, 600, { lh: 38 / 32, em: -1.6 / 32, family: font.display })} color={tokens.c.textStrong}>
-          {t("mobile.p2p.title")}
-        </text>
-        <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={tokens.c.mutedForeground}>
-          {t("mobile.p2p.intro")}
-        </text>
-        {computers.length ? (
-          <col w="full" gap={10} pt={10}>
-            {computers.map((computer) => (
-              <ComputerRow key={computer.id} computer={computer} onOpen={(c) => void open(c)} />
-            ))}
+      {linked ? (
+        <>
+          <col w="full" grow={1} shrink minH={0} gap={14} pt={12} scrollY>
+            <text id="phone-p2p-confirm-title" role="heading" {...look(32, 600, { lh: 38 / 32, em: -1.6 / 32, family: font.display })} color={tokens.c.textStrong}>
+              {t("mobile.p2p.confirmTitleUnknown")}
+            </text>
+            <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={tokens.c.mutedForeground}>
+              {t("mobile.p2p.confirmIntro")}
+            </text>
           </col>
-        ) : null}
-      </col>
-      <col w="full" gap={12}>
-        <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} opacity={busy ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void scan()}>
-          <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
-          <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
-            {t("mobile.p2p.scan")}
-          </text>
-        </box>
-        <row {...s.divider}>
-          <box {...s.dividerLine} />
-          <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={tokens.c.mutedForeground}>
-            {t("mobile.p2p.orType")}
-          </text>
-          <box {...s.dividerLine} />
-        </row>
-        <Form
-          w="full"
-          {...s.form}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void pair(text);
-          }}
-        >
-          <TextField
-            id="phone-p2p-pairing"
-            label={t("devices.enter.label")}
-            hideLabel
-            placeholder="K7M-49PX"
-            value={text}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setText(event.target.value)}
-            disabled={busy}
-            wrapperStyle={s.inputWrapper}
-            inputStyle={s.input}
-          />
-          <Button {...s.button} type="submit" variant="primary" size="large" disabled={busy || !text.trim()}>
-            {busy ? t("devices.enter.connecting") : t("devices.enter.connect")}
-          </Button>
-        </Form>
-        {error ? (
-          <text id="phone-p2p-error" role="alert" w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>
-            {error}
-          </text>
-        ) : null}
-      </col>
+          <col w="full" gap={12}>
+            <Button id="phone-p2p-confirm" {...s.button} variant="primary" size="large" disabled={busy} onClick={() => void pairLinked()}>
+              {busy ? t("devices.enter.connecting") : t("mobile.p2p.confirmPair")}
+            </Button>
+            <Button id="phone-p2p-confirm-cancel" {...s.button} variant="ghost" size="large" disabled={busy} onClick={connectComputer.close}>
+              {t("common.cancel")}
+            </Button>
+          </col>
+        </>
+      ) : (
+        <>
+          <col w="full" grow={1} shrink minH={0} gap={14} pt={12} scrollY>
+            <text role="heading" {...look(32, 600, { lh: 38 / 32, em: -1.6 / 32, family: font.display })} color={tokens.c.textStrong}>
+              {t("mobile.p2p.title")}
+            </text>
+            <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={tokens.c.mutedForeground}>
+              {t("mobile.p2p.intro")}
+            </text>
+            {computers.length ? (
+              <col w="full" gap={10} pt={10}>
+                {computers.map((computer) => (
+                  <ComputerRow key={computer.id} computer={computer} onOpen={(c) => void open(c)} />
+                ))}
+              </col>
+            ) : null}
+          </col>
+          <col w="full" gap={12}>
+            <box id="phone-p2p-scan" role="button" label={t("mobile.p2p.scan")} {...s.scan} opacity={busy ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void scan()}>
+              <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
+              <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
+                {t("mobile.p2p.scan")}
+              </text>
+            </box>
+            <row {...s.divider}>
+              <box {...s.dividerLine} />
+              <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={tokens.c.mutedForeground}>
+                {t("mobile.p2p.orType")}
+              </text>
+              <box {...s.dividerLine} />
+            </row>
+            <Form
+              w="full"
+              {...s.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void pair(text);
+              }}
+            >
+              <TextField
+                id="phone-p2p-pairing"
+                label={t("devices.enter.label")}
+                hideLabel
+                placeholder="K7M-49PX"
+                value={text}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => setText(event.target.value)}
+                disabled={busy}
+                wrapperStyle={s.inputWrapper}
+                inputStyle={s.input}
+              />
+              <Button {...s.button} type="submit" variant="primary" size="large" disabled={busy || !text.trim()}>
+                {busy ? t("devices.enter.connecting") : t("devices.enter.connect")}
+              </Button>
+            </Form>
+            {error ? (
+              <text id="phone-p2p-error" role="alert" w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>
+                {error}
+              </text>
+            ) : null}
+          </col>
+        </>
+      )}
     </col>
   );
 }
@@ -242,7 +269,7 @@ export function ConnectComputerLayer() {
   return open ? (
     <I18nProviderBase>
       <ThemeProvider>
-        <ConnectComputerSheet initialCode={code} />
+        <ConnectComputerSheet key={code ?? ""} initialCode={code} />
       </ThemeProvider>
     </I18nProviderBase>
   ) : null;

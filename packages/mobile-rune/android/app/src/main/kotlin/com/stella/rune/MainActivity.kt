@@ -247,7 +247,9 @@ class MainActivity : ComponentActivity() {
 
     val dm = resources.displayMetrics
     val stellaEnv = HashMap<String, Any?>()
-    intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
+    // Settings from the launching intent (adb's `-e STELLA_…`): development builds only, since any
+    // app or web link can start this exported activity with extras.
+    if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
     App.traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
     val docs = File(filesDir, "Documents").also { it.mkdirs() }
     val env = hashMapOf<String, Any?>(

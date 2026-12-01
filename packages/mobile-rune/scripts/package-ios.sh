@@ -34,7 +34,19 @@ if [[ $upload == 1 && ( -z "$api_key" || -z "$api_issuer" || ! -f "$p8" ) ]]; th
   echo "--upload needs --api-key, --api-issuer and --p8" >&2; exit 2
 fi
 
+# A store build never carries the debug driver: STELLA_SWIFT_DEV (left exported from checking a
+# release build on a phone) would compile it in.
+if [[ -n "${STELLA_SWIFT_DEV:-}" ]]; then
+  echo "STELLA_SWIFT_DEV is set: unset it to package a store build" >&2; exit 2
+fi
 "$here/scripts/build-ios.sh" --device --dist ${build_args[@]+"${build_args[@]}"}
+# --skip-js reuses build/iphoneos/js, which a plain device build fills with a dev-backend bundle.
+if [[ "$(cat "$here/build/iphoneos/js.backend" 2>/dev/null)" != "${STELLA_MOBILE_BACKEND:-prod}" ]]; then
+  echo "build/iphoneos/js isn't a ${STELLA_MOBILE_BACKEND:-prod} bundle: build without --skip-js" >&2; exit 2
+fi
+if grep -aq DebugDriver "$here/build/iphoneos/StellaRune.app/StellaRune"; then
+  echo "the binary has the debug driver in it: not a store build" >&2; exit 2
+fi
 
 out="$here/build/iphoneos"
 app="$out/StellaRune.app"

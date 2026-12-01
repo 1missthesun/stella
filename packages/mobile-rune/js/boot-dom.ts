@@ -9,7 +9,7 @@ import "./launch-server";
 import "./id-base";
 import "./bun-shim";
 import { installDom } from "../../desktop-rune/host/dom";
-import { isSharedKey, launchServer, REGISTRY_PREFIX, storageScopeFor } from "./servers";
+import { isSecretStored, isSharedKey, launchServer, moveSecretsToKeychain, REGISTRY_PREFIX, SECRET_KEYS, storageScopeFor, storedGet, storedRemove, storedSet } from "./servers";
 import { seedPhoneOnboarding } from "./onboarding-gate";
 
 const env = __native.env;
@@ -40,9 +40,10 @@ const fromStored = (stored: string): string | null => {
   return key.startsWith("srv.") ? null : key;
 };
 
-/** localStorage over the app's own storage (UserDefaults on iOS), so values survive restarts. */
+/** localStorage over the app's own storage (UserDefaults on iOS, the session in the Keychain), so values survive restarts. */
 function nativeUiState() {
   seedPhoneOnboarding();
+  moveSecretsToKeychain();
   // A phone follows the system's light and dark mode until the person picks one (the desktop
   // defaults to dark once onboarding is done).
   if (__native.storageGet("stella-color-mode") === null) __native.storageSet("stella-color-mode", "system");
@@ -55,16 +56,23 @@ function nativeUiState() {
         const v = __native.storageGet(k);
         if (v !== null) out[key] = v;
       }
+      for (const key of SECRET_KEYS) {
+        const stored = toStored(key);
+        if (!isSecretStored(stored)) continue;
+        const v = storedGet(stored);
+        if (v !== null) out[key] = v;
+      }
       return out;
     },
     apply(changes: Record<string, string | null>) {
       for (const [k, v] of Object.entries(changes)) {
-        if (v === null) __native.storageRemove(toStored(k));
-        else __native.storageSet(toStored(k), v);
+        if (v === null) storedRemove(toStored(k));
+        else storedSet(toStored(k), v);
       }
     },
     clear() {
       for (const k of __native.storageKeys()) if (fromStored(k) !== null) __native.storageRemove(k);
+      for (const key of SECRET_KEYS) storedRemove(toStored(key));
     },
     onChanged: () => () => {},
   };

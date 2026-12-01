@@ -82,6 +82,19 @@ pub unsafe extern "C" fn sme_push(bytes: *const u8, len: usize) {
     crate::protocol::read_loop(data, tx, b.waker.clone());
 }
 
+/// The JS was stopped for a new run (`App.reload`): what the old run mounted leaves the tree, as
+/// its own `render(null)` would, after anything it sent last. The new run's window then becomes
+/// the main one even when the old run couldn't unmount (it failed, or showed its error screen).
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_reset_tree() {
+    let Some(b) = BRIDGE.get() else { return };
+    let tx = b.tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let _ = tx.send(Msg::Batch(vec![crate::protocol::Op::Cmd(json!({ "cmd": crate::windows::RESET_TREE }))], crate::metrics::epoch_ms()));
+    if let Some(w) = b.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w();
+    }
+}
+
 /// One Metal layer (iOS) or `ANativeWindow` (Android) showing the main window.
 pub struct Host {
     host: LayerHost<Win>,

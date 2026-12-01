@@ -178,6 +178,21 @@ function pruneLeastRecent() {
   for (const r of byRecency.slice(MAX_CLOUD_CONVERSATION_CACHE_CONVERSATIONS)) drop(keyOf(r));
 }
 
+/**
+ * Leaving the account (sign-out, a server switch): every cached chat goes from memory and disk,
+ * and nothing waiting is written back. The folder's removal runs on the same native queue as
+ * `writeFileLater`, so no write queued before lands after it.
+ */
+export function forgetConversationCache() {
+  if (writeTimer) clearTimeout(writeTimer);
+  writeTimer = null;
+  dirty.clear();
+  loaded.clear();
+  index = [];
+  active = null;
+  __native.removeFile(dir());
+}
+
 export function phoneConversationCache() {
   return {
     async retainAccount(accountScope: string): Promise<CloudConversationCachePurgeResult> {

@@ -34,6 +34,8 @@ if [[ $skip_js == 0 ]]; then
   # Dev builds talk to the dev backend; --dist builds to prod (STELLA_MOBILE_BACKEND overrides).
   backend="${STELLA_MOBILE_BACKEND:-$([[ $profile == dist ]] && echo prod || echo dev)}"
   bun "$here/js/build.ts" --out "$out/js" --backend "$backend" ${STELLA_JS_NO_MINIFY:+--no-minify}
+  # Which backend the bundle talks to, so a later --skip-js build can tell what it reuses.
+  echo "$backend" > "$out/js.backend"
 fi
 
 rm -rf "$app"
@@ -69,6 +71,7 @@ xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "
   -framework CoreFoundation -framework Foundation -framework SystemConfiguration -lc++ -liconv -lresolv \
   -o "$app/StellaRune"
 cp "$here/ios/StellaRune/Info.plist" "$app/Info.plist"
+cp "$here/ios/StellaRune/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
 if [[ $sdk == iphoneos ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 iPhoneOS" "$app/Info.plist"
 fi

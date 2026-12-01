@@ -34,17 +34,19 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     return URLSession(configuration: cfg, delegate: self, delegateQueue: q)
   }()
   /// Task ids → JS ids, read on the session's queue and written on the JS thread.
-  private let lock = NSLock()
-  private var _fetchIds: [Int: Int] = [:]
-  private var _socketIds: [Int: Int] = [:]
-  private var fetchIds: [Int: Int] {
-    get { lock.lock(); defer { lock.unlock() }; return _fetchIds }
-    set { lock.lock(); _fetchIds = newValue; lock.unlock() }
+  /// Each read and change happens whole under the lock (a copy changed and written back would
+  /// drop a change the other thread made in between).
+  private final class Ids {
+    private let lock = NSLock()
+    private var ids: [Int: Int] = [:]
+    subscript(task task: Int) -> Int? {
+      get { lock.lock(); defer { lock.unlock() }; return ids[task] }
+      set { lock.lock(); ids[task] = newValue; lock.unlock() }
+    }
+    func removeValue(forKey task: Int) -> Int? { lock.lock(); defer { lock.unlock() }; return ids.removeValue(forKey: task) }
   }
-  private var socketIds: [Int: Int] {
-    get { lock.lock(); defer { lock.unlock() }; return _socketIds }
-    set { lock.lock(); _socketIds = newValue; lock.unlock() }
-  }
+  private let fetchIds = Ids()
+  private let socketIds = Ids()
   private var sockets: [Int: URLSessionWebSocketTask] = [:]
   private let storage = UserDefaults(suiteName: "stella-rune-storage")!
   var onAppCommand: (([String: Any]) -> Void)?
@@ -122,7 +124,11 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     let ctx = JSContext()!
     context = ctx
     ctx.name = "Stella"
+    // Safari's Web Inspector can run any JS in this context (the Keychain's secrets, the
+    // session): development builds only.
+    #if STELLA_DEV
     ctx.isInspectable = true
+    #endif
     ctx.exceptionHandler = { [weak self] _, ex in
       let stack = ex?.objectForKeyedSubscript("stack")?.toString() ?? ""
       self?.log.write("error", "uncaught: \(ex?.toString() ?? "?")\n\(stack)")
@@ -334,7 +340,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     } as @convention(block) (Int, [String: Any], JSValue) -> Void)
     set("fetchAbort", { [weak self] (id: Int) in
       guard let self else { return }
-      self.session.getAllTasks { tasks in tasks.first { self.fetchIds[$0.taskIdentifier] == id }?.cancel() }
+      self.session.getAllTasks { tasks in tasks.first { self.fetchIds[task: $0.taskIdentifier] == id }?.cancel() }
     } as @convention(block) (Int) -> Void)
     set("wsOpen", { [weak self] (id: Int, url: String, protocols: [String]) in self?.openSocket(id, url, protocols) } as @convention(block) (Int, String, [String]) -> Void)
     set("wsSend", { [weak self] (id: Int, v: JSValue) in
@@ -369,7 +375,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       if (req["redirect"] as? String) == "manual" { r.setValue("manual", forHTTPHeaderField: "X-Stella-Redirect") }
       r.httpShouldHandleCookies = (req["credentials"] as? String) == "include"
       let task = session.uploadTask(with: r, fromFile: URL(fileURLWithPath: file))
-      fetchIds[task.taskIdentifier] = id
+      fetchIds[task: task.taskIdentifier] = id
       task.resume()
       return
     }
@@ -380,12 +386,12 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     // origin check on requests the web build makes cookie-free).
     r.httpShouldHandleCookies = (req["credentials"] as? String) == "include"
     let task = session.dataTask(with: r)
-    fetchIds[task.taskIdentifier] = id
+    fetchIds[task: task.taskIdentifier] = id
     task.resume()
   }
 
   func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-    guard let id = fetchIds[dataTask.taskIdentifier] else { return completionHandler(.cancel) }
+    guard let id = fetchIds[task: dataTask.taskIdentifier] else { return completionHandler(.cancel) }
     let h = response as? HTTPURLResponse
     var headers: [String: String] = [:]
     for (k, v) in h?.allHeaderFields ?? [:] { headers[String(describing: k).lowercased()] = String(describing: v) }
@@ -396,7 +402,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   }
 
   func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    guard let id = fetchIds[dataTask.taskIdentifier] else { return }
+    guard let id = fetchIds[task: dataTask.taskIdentifier] else { return }
     perform { [weak self] in
       guard let self else { return }
       self.call("__fetchEvent", [id, "data", self.u8(data)])
@@ -428,7 +434,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     let task = protocols.isEmpty ? session.webSocketTask(with: u) : session.webSocketTask(with: u, protocols: protocols)
     task.maximumMessageSize = 64 << 20
     sockets[id] = task
-    socketIds[task.taskIdentifier] = id
+    socketIds[task: task.taskIdentifier] = id
     task.resume()
     receive(id, task)
   }
@@ -453,7 +459,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   }
 
   func urlSession(_ s: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol proto: String?) {
-    guard let id = socketIds[webSocketTask.taskIdentifier] else { return }
+    guard let id = socketIds[task: webSocketTask.taskIdentifier] else { return }
     perform { [weak self] in self?.call("__wsEvent", [id, "open", proto ?? ""]) }
   }
 

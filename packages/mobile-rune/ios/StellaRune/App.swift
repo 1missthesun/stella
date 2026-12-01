@@ -8,6 +8,16 @@ let processStart = CACurrentMediaTime()
 
 /// The whole app: one Rune view (Metal), the JS runtime driving it, and UIKit's text fields.
 final class App {
+  /// The launch environment's `STELLA_*` settings (a dev sign-in token, replay, relay addresses,
+  /// push off), which the JS reads as `__native.env.env`: development builds only, so nothing
+  /// that starts a store build can hand it any.
+  static let launchSettings: [String: String] = {
+    #if STELLA_DEV
+    return ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("STELLA_") }
+    #else
+    return [:]
+    #endif
+  }()
   static let shared = App()
   var rune: RuneView?
   private(set) var js = JSRuntime()
@@ -78,7 +88,7 @@ final class App {
       "processStartMs": processStart * 1000,
       "locale": Locale.preferredLanguages.first ?? "en",
       "args": ProcessInfo.processInfo.arguments,
-      "env": ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("STELLA_") },
+      "env": Self.launchSettings,
     ]
     bootEnv = env
     Keychain.forgetIfReinstalled()
@@ -148,6 +158,14 @@ final class App {
       guard !items.isEmpty, let root = window?.rootViewController else { return }
       let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
       sheet.popoverPresentationController?.sourceView = root.view
+      // A file made only to be shared (a view's `saveFile`) goes once the sheet is done with it.
+      if m["removeAfter"] as? Bool == true, let p = m["path"] as? String {
+        let folder = URL(fileURLWithPath: p).deletingLastPathComponent()
+        let saved = FileManager.default.temporaryDirectory.appendingPathComponent("saved", isDirectory: true)
+        if folder.deletingLastPathComponent().resolvingSymlinksInPath().path == saved.resolvingSymlinksInPath().path {
+          sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
+        }
+      }
       root.present(sheet, animated: true)
     case "haptic":
       Haptics.play(m["kind"] as? String ?? m["style"] as? String ?? "")
@@ -205,6 +223,9 @@ final class App {
   private func reload() {
     js.onAppCommand = nil
     js.stop()
+    // The new run starts on an empty tree, whatever the old one left up (an error screen whose
+    // Reload this is never unmounts).
+    sme_reset_tree()
     reloads += 1
     NativeFields.shared.removeAll()
     NativeWebViews.shared.removeAll()
@@ -340,16 +361,21 @@ final class KeyboardWatch {
     probe.isHidden = true
     probe.isUserInteractionEnabled = false
     NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] n in
-      guard let self, !self.warming, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue, let w = App.shared.window else { return }
+      guard let self, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue, let w = App.shared.window else { return }
+      if self.warming { self.heldWhileWarming = max(0, w.bounds.maxY - end.minY); return }
       self.move(to: max(0, w.bounds.maxY - end.minY), n.userInfo, in: w)
     }
     NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] n in
-      guard let self, !self.warming, let w = App.shared.window else { return }
+      guard let self, let w = App.shared.window else { return }
+      if self.warming { self.heldWhileWarming = 0; return }
       self.move(to: 0, n.userInfo, in: w)
     }
   }
 
   private var warming = false
+  /// Where the last notification while warming put the keyboard: the warm field's own come and
+  /// go then, but so does a real tap's, whose keyboard stays up.
+  private var heldWhileWarming: CGFloat?
 
   /// UIKit builds the keyboard (its window, layouts and key views, ~100 ms on the main thread)
   /// the first time anything takes focus, which held the first tap on the composer back that
@@ -365,7 +391,13 @@ final class KeyboardWatch {
       field.resignFirstResponder()
     }
     field.removeFromSuperview()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.warming = false }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+      self.warming = false
+      // The latest says where the keyboard is now: down after the warm field alone, up when the
+      // person tapped a field meanwhile (it has slid in by now, so it's placed at once).
+      if let overlap = self.heldWhileWarming, let w = App.shared.window { self.move(to: overlap, nil, in: w) }
+      self.heldWhileWarming = nil
+    }
   }
 
   private func move(to overlap: CGFloat, _ info: [AnyHashable: Any]?, in window: UIWindow) {

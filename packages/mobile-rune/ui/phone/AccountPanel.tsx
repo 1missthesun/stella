@@ -20,6 +20,7 @@ import { MemoryPage } from "./account/MemoryPage";
 import { SavedLoginsPage } from "./account/SavedLoginsPage";
 import { ServerPage, useServerName } from "./account/ServerPage";
 import { savedValuesNeedsAnswer, useSavedValuesTrust } from "../saved-values/trust";
+import { leaveAccount } from "../servers/switch";
 import { NotificationsPage, urgencyLabelKey, useUserAskPolicy } from "./account/NotificationsPage";
 import { SubscriptionPage, SubscriptionSummaryCard } from "./account/SubscriptionPage";
 import { phoneAlert, phoneSheet } from "./ask";
@@ -172,6 +173,7 @@ function AccountRoot({
   const signOut = async () => {
     setSigningOut(true);
     try {
+      await leaveAccount();
       await secureSignOut("current_device");
       accountHintChanged();
     } catch (e) {
@@ -185,6 +187,8 @@ function AccountRoot({
     setDeleting(true);
     let scheduled: boolean;
     try {
+      // Withdrawn first: the account's saved-logins roster and push need the session.
+      await leaveAccount();
       ({ scheduled } = await deleteAuthUser());
     } catch (e) {
       setDeleting(false);

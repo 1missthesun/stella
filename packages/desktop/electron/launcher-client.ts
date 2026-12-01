@@ -200,17 +200,27 @@ export const reportStartupFailure = (reason: string): Promise<void> =>
 /**
  * Another Stella holds the single-instance lock. One that answered has taken this launch and shows
  * itself: this one quits, telling the launcher that this quit before ready is expected. One that
- * never answered (Rune on Windows: stuck, or left behind by an earlier run) means Stella can't
- * start, and the launcher shows that.
+ * never answered (Rune on Windows: stuck, or left behind by an earlier run) holds this same profile,
+ * so this one can't start, but nothing about this version or engine is wrong: the launcher is told
+ * "profile-in-use", which it shows without going back to another version, switching engine or
+ * marking this version as one it went back from. A launcher that doesn't know that answer
+ * (STELLA_LAUNCHER_PROFILE_IN_USE unset) would take any failure as a broken version and roll back,
+ * so it gets an expected quit instead.
  */
 export const quitAsSecondInstance = async () => {
   const holder = (app as { singleInstanceHolder?: "answered" | "silent" | null }).singleInstanceHolder;
   if (holder === "silent") {
     console.error("[startup] another Stella holds the single-instance lock and doesn't answer");
-    await reportStartupFailure(
-      "Another copy of Stella is still running on this computer and isn't responding. Restarting the computer ends it.",
-    );
-    app.exit(1);
+    if (process.env.STELLA_LAUNCHER_PROFILE_IN_USE === "1") {
+      await sendNow({
+        op: "profile-in-use",
+        reason: "Another copy of Stella is still running on this computer and isn't responding. Restarting the computer ends it.",
+      });
+      app.exit(1);
+      return;
+    }
+    await sendNow({ op: "exiting", code: 0, expected: true });
+    app.exit(0);
     return;
   }
   console.log("[startup] Stella is already running; handed this launch to it");

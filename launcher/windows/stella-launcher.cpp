@@ -1354,6 +1354,9 @@ static Env electronEnvironment(const wstring &pipeName) {
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
+    // Understands {"op":"profile-in-use"}: another Stella holds this profile and doesn't answer,
+    // which is shown without going back to another version or switching engine.
+    env[L"STELLA_LAUNCHER_PROFILE_IN_USE"] = L"1";
     // The branch Stella can follow here (app-source-channel.ts); Stella itself falls back to main while the remote has none yet.
     if (O.source.empty()) env[kUpstreamBranchEnv] = wide(followableUpstreamBranch());
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
@@ -1382,6 +1385,8 @@ struct Recovery {
     bool hasKnownGood = false;
     // Repair is offered once per launcher run; after it, Undo is the button.
     bool canRepair = false;
+    // False when nothing about the install is wrong (another Stella holds the profile): Try again only.
+    bool offerRecovery = true;
     Choice automation = Choice::None;
     double automationDelay = 0;
     wstring capturePath;
@@ -1518,7 +1523,8 @@ struct RecoveryDialog {
             SetForegroundWindow(hwnd);
         } else if (msg == TDN_TIMER && !self->clicked && r.automation != Choice::None && wParam > r.automationDelay * 1000) {
             self->clicked = true;
-            int id = r.automation == Choice::Return ? (r.hasKnownGood ? kReturn : kReinstall)
+            int id = !r.offerRecovery && r.automation != Choice::Quit ? kRetry
+                     : r.automation == Choice::Return ? (r.hasKnownGood ? kReturn : kReinstall)
                      : r.automation == Choice::Retry ? kRetry
                      : r.automation == Choice::Repair && r.canRepair ? kRepair
                                                      : kQuit;
@@ -1535,8 +1541,10 @@ struct RecoveryDialog {
         wstring content = wide(r.reason);
         wstring details = wide(r.output.empty() ? string("(Stella wrote no output.)") : joined);
         vector<TASKDIALOG_BUTTON> buttons;
-        if (r.canRepair) buttons.push_back({kRepair, L"Repair"});
-        buttons.push_back({r.hasKnownGood ? kReturn : kReinstall, r.hasKnownGood ? L"Undo last change" : L"Reinstall"});
+        if (r.offerRecovery) {
+            if (r.canRepair) buttons.push_back({kRepair, L"Repair"});
+            buttons.push_back({r.hasKnownGood ? kReturn : kReinstall, r.hasKnownGood ? L"Undo last change" : L"Reinstall"});
+        }
         buttons.push_back({kRetry, L"Try again"});
         buttons.push_back({kQuit, L"Quit"});
         wstring title = wide(r.title.empty() ? string("Stella couldn't start") : r.title);
@@ -1928,6 +1936,7 @@ public:
             title_ = r.title;
             canRepair_ = r.canRepair;
             hasKnownGood_ = r.hasKnownGood;
+            offerRecovery_ = r.offerRecovery;
             command_ = Choice::None;
         });
         setVisible(true);
@@ -1996,6 +2005,7 @@ private:
     std::condition_variable cond_;
     string phase_ = "idle", status_, reason_, version_, title_;
     bool canRepair_ = false;
+    bool offerRecovery_ = true;
     double progress_ = 0, progressTo_ = 0;
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
@@ -2599,8 +2609,8 @@ private:
             st.version = version_.c_str();
             st.progress = starting ? progress_ : 0;
             st.progress_to = starting ? progressTo_ : 0;
-            st.offer_recovery = 1;
-            st.can_repair = canRepair_ && failed;
+            st.offer_recovery = failed ? (offerRecovery_ ? 1 : 0) : 1;
+            st.can_repair = canRepair_ && failed && offerRecovery_;
             st.has_known_good = hasKnownGood_;
             st.output = output.data();
             st.output_count = (int)output.size();
@@ -4356,7 +4366,10 @@ private:
     }
 };
 
-enum class OutcomeKind { Quit, Relaunch, Crashed, Failed };
+// ProfileInUse: another Stella already runs in this profile and doesn't answer. Nothing about this
+// version or engine is wrong, so it never goes back to another version, switches engine or marks
+// the version as one Stella went back from: the window says so and offers Try again.
+enum class OutcomeKind { Quit, Relaunch, Crashed, Failed, ProfileInUse };
 
 struct Outcome {
     OutcomeKind kind;
@@ -4473,6 +4486,7 @@ static Outcome supervise(const wstring &electron) {
     bool pending = false, quitRequested = false, announced = false, teardownForced = false, focusPending = false;
     // Stella said its exit before ready is meant (a second launch it handed to the Stella already running).
     bool expectedExit = false;
+    bool profileInUse = false;
     DWORD announcedCode = 0;
     for (;;) {
         Event event = process->events.next();
@@ -4511,6 +4525,15 @@ static Outcome supervise(const wstring &electron) {
                 announcedCode = (DWORD)code;
                 LOG("supervisor: %s is exiting with %lu", child, announcedCode);
                 process->events.after(10, "exit-grace");
+            } else if (op && !strcmp(op, "profile-in-use")) {
+                const char *reason = mj_get_string(message, "reason");
+                LOG("supervisor: %s found another Stella in this profile that doesn't answer", child);
+                if (!pending) {
+                    pending = true;
+                    profileInUse = true;
+                    pendingReason = reason ? reason : "Another copy of Stella is still running and isn't responding.";
+                    process->terminate();
+                }
             } else if (op && !strcmp(op, "failed")) {
                 const char *reason = mj_get_string(message, "reason");
                 LOG("supervisor: %s reported failure: %s", child, reason ? reason : "unknown");
@@ -4568,7 +4591,7 @@ static Outcome supervise(const wstring &electron) {
             vector<string> output = process->output->lastLines();
             string detail = format("exit %lu", event.code);
             LOG("supervisor: %s exited (%s)", child, detail.c_str());
-            if (pending) return {OutcomeKind::Failed, 0, detail, pendingReason, output};
+            if (pending) return {profileInUse ? OutcomeKind::ProfileInUse : OutcomeKind::Failed, 0, detail, pendingReason, output};
             if (announced && teardownForced)
                 LOG("supervisor: %s's teardown did not finish; its announced exit %lu stands but cleanup is incomplete",
                     child, announcedCode);
@@ -5137,13 +5160,15 @@ static void refreshInstallInfo() {
 
 static bool gRepairUsed = false, gRepaired = false;
 
-static Choice recover(const string &reason, const vector<string> &output, const string &title = string()) {
+static Choice recover(const string &reason, const vector<string> &output, const string &title = string(),
+                      bool offerRecovery = true) {
     gRecoveryCount++;
     Recovery recovery;
     recovery.reason = reason;
     recovery.output = output;
     recovery.title = title;
-    if (!gRepairUsed && gGit && exists(P.app() + L"\\.git")) {
+    recovery.offerRecovery = offerRecovery;
+    if (offerRecovery && !gRepairUsed && gGit && exists(P.app() + L"\\.git")) {
         CmdResult head = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD"}, P.app());
         recovery.canRepair = head.code == 0;
     }
@@ -5160,9 +5185,11 @@ static Choice recover(const string &reason, const vector<string> &output, const 
     }
     if (!O.captureDir.empty()) recovery.capturePath = O.captureDir + L"\\recovery-" + std::to_wstring(gRecoveryCount) + L".png";
     refreshInstallInfo();
-    recovery.hasKnownGood = hasKnownGood();
+    recovery.hasKnownGood = offerRecovery && hasKnownGood();
     Choice choice = gUi->failed(recovery);
     if (forcedExit) LOG("launcher: self-test failed: %s", reason.c_str());
+    // Nothing to go back from: whatever the window (or the plain dialog) offered, it is Try again or Quit.
+    if (!offerRecovery && choice != Choice::Quit && choice != Choice::None) choice = Choice::Retry;
     return choice;
 }
 
@@ -6111,7 +6138,7 @@ static int run() {
     string lastReason;
     vector<string> lastOutput;
     for (;;) {
-        bool failed = false, triedPullForward = false;
+        bool failed = false, triedPullForward = false, profileInUse = false;
         string reason;
         vector<string> output;
         // Not after a recovery choice in the window: what was chosen runs here.
@@ -6217,6 +6244,16 @@ static int run() {
                 }
                 break;
             }
+            case OutcomeKind::ProfileInUse:
+                // Not this version's fault: no going back, no engine switch, no returned-from mark.
+                LOG("launcher: %s", outcome.reason.c_str());
+                crashes.clear();
+                profileInUse = true;
+                failed = true;
+                triedPullForward = true;
+                reason = outcome.reason;
+                output = outcome.output;
+                break;
             case OutcomeKind::Failed:
                 if (recoverStartFailure(ranEngine)) {
                     LOG("launcher: %s", outcome.reason.c_str());
@@ -6256,7 +6293,8 @@ static int run() {
         lastReason = reason;
         lastOutput = output;
         quietCheck = false;
-        next = recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
+        next = profileInUse ? recover(reason, output, "Stella is already running", false)
+                            : recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
         if (next == Choice::Quit || next == Choice::None) {
             setupCountsFlush();
             return 1;

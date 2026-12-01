@@ -56,6 +56,24 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-01",
+    title: "Models on your own computer",
+    summary: "Models you run on your computer, like Ollama or LM Studio, now show up in the model picker by themselves.",
+    tags: ["New"],
+    highlights: [
+      "Pick a model you've installed locally and chat with it; if its server isn't running, Stella says so plainly.",
+      "Cloud chats and tasks start sooner, and a task that's already running keeps going while Stella updates.",
+      "Views Stella makes show as a card under its reply, tables read better, and links inside a view open.",
+      "Dictation keeps the last word you said before you stop or send.",
+      "A message that couldn't be sent says so, with Retry.",
+    ],
+    more: [
+      "A task that sets up a follow-up comes back with its report when the follow-up runs.",
+      "On Linux Wayland, typing goes back to Stella after you use a web page, map or document inside it.",
+      { text: "The app follows your iPhone's language setting, and views show as cards in the chat.", product: "Mobile" },
+    ],
+  },
+  {
     date: "2026-11-30",
     title: "Connect your plan right when you need it",
     summary: "When a job needs Claude, ChatGPT or Gemini, Stella says so and puts the connect buttons right in the chat.",

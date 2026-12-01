@@ -103,7 +103,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
       >
         <GlassSheen radius={HEIGHT / 2} />
         <box key={`pop-${pop}`} w={MARK} h={MARK} center shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
-          <StellaCharacter size={MARK} state={markState} shape={busy ? "star" : "pebble"} eyeColor={tk.c.background} />
+          <StellaCharacter size={MARK} state={markState} eyeColor={tk.c.background} />
         </box>
         {showLabel ? (
           <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>

@@ -5,6 +5,8 @@
 // for what this account took only. Which account took what, and which version its copy is at, is kept
 // in the store itself (`imports`), so the import picks up where it left off on every signed-in start
 // until everything has reached the account, and Delete data, which empties the store, forgets it too.
+// A sign-in whose taking hasn't happened yet (the store not ready, or failing) is kept in this
+// window's storage the moment it happens, and done for that account before any later one takes anything.
 import { BackendClient, BackendRequestError } from "@stella/contracts/backend/client";
 import { DRIVE_VERSIONS_MAX_PATHS } from "@stella/contracts/backend/drive";
 import { putSignedUpload } from "@stella/contracts/request-deadline";
@@ -14,6 +16,8 @@ import type { LocalOwnerClaim, LocalOwnerHost, LocalOwnerImports } from "./local
 
 /** Where earlier versions kept what each account took, by `<subject>\0<viewId>` and `<subject>\1<path>`. */
 const LEGACY_MARKS_KEY = "stella.localOwnerImport.v1";
+/** Sign-ins whose taking hasn't happened yet, oldest first: who signed in and when. */
+const PENDING_KEY = "stella.localOwnerImport.pending";
 const READ_TIMEOUT_MS = 10_000;
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 15 * 60_000;
@@ -23,6 +27,8 @@ const HOST_WAIT_TRIES = 30;
 type Claims = Map<string, { subject: string; mark: string }>;
 
 type Imports = Required<LocalOwnerImports>;
+
+type PendingSignIn = { subject: string; at: number };
 
 const viewItem = (id: string) => `view:${id}`;
 /** How earlier versions named a Drive file; the store moves such a name to the file at that path. */
@@ -51,6 +57,39 @@ const readLocal = <T,>(owner: LocalOwnerHost, view: string, args: unknown): Prom
     );
     if (settled) stop();
   });
+
+const readPending = (): PendingSignIn[] => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "[]") as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (entry): entry is PendingSignIn =>
+            !!entry && typeof entry.subject === "string" && entry.subject !== "" && Number.isFinite(entry.at),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const writePending = (pending: PendingSignIn[]): void => {
+  try {
+    if (pending.length === 0) localStorage.removeItem(PENDING_KEY);
+    else localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  } catch (error) {
+    console.warn("[local-owner] Couldn't keep this sign-in for what this computer kept", error);
+  }
+};
+
+/** `subject` signed in: kept until it has taken what no account had (one entry while the same account stays). */
+const notePending = (subject: string, at: number): void => {
+  const pending = readPending();
+  if (pending.at(-1)?.subject === subject) return;
+  writePending([...pending, { subject, at }]);
+};
+
+const donePending = (entry: PendingSignIn): void =>
+  writePending(readPending().filter((other) => other.subject !== entry.subject || other.at !== entry.at));
 
 const claimsOf = (list: LocalOwnerClaim[]): Claims =>
   new Map(list.map((claim) => [claim.item, { subject: claim.subject, mark: claim.mark }]));
@@ -98,6 +137,8 @@ type Pass = {
   current: () => boolean;
   /** Set when something failed that another pass soon may get past. */
   retry: boolean;
+  /** Cancels what is still out when the account changes. */
+  signal: AbortSignal;
 };
 
 /** The backend asked to slow down: the pass ends and the next starts when it said. */
@@ -155,27 +196,33 @@ const importViews = async (pass: Pass): Promise<void> => {
       const mark = `${view.version}:${live?.dataAt ?? 0}:${storage.seq}`;
       if (held?.mark === mark) return;
       stillCurrent(pass);
-      await cloud.call("viewIndex.record", {
-        conversationId: view.conversationId,
-        filePath: view.filePath,
-        slug: view.slug,
-        title: view.title,
-        source: view.source,
-        ...(view.data !== undefined ? { data: view.data } : {}),
-        createdAt: view.updatedAt,
-        kind: view.kind,
-      });
-      if (live) {
-        await cloud.call("viewIndex.setData", {
+      const { signal } = pass;
+      await cloud.call(
+        "viewIndex.record",
+        {
           conversationId: view.conversationId,
+          filePath: view.filePath,
           slug: view.slug,
-          data: live.data,
-          createdAt: live.dataAt,
-        });
+          title: view.title,
+          source: view.source,
+          ...(view.data !== undefined ? { data: view.data } : {}),
+          createdAt: view.updatedAt,
+          kind: view.kind,
+        },
+        { signal },
+      );
+      if (live) {
+        stillCurrent(pass);
+        await cloud.call(
+          "viewIndex.setData",
+          { conversationId: view.conversationId, slug: view.slug, data: live.data, createdAt: live.dataAt },
+          { signal },
+        );
       }
       const seed = Object.entries(storage.values).map(([key, value]) => ({ key, value }));
       if (seed.length > 0) {
-        await cloud.call("viewStorage.write", { viewId: listed.id, changes: [], seed, owner: subject });
+        stillCurrent(pass);
+        await cloud.call("viewStorage.write", { viewId: listed.id, changes: [], seed, owner: subject }, { signal });
       }
       await settle(pass, item, mark);
     });
@@ -195,7 +242,7 @@ const importDrive = async (pass: Pass): Promise<void> => {
     if (!pass.current()) return;
     const batch = pending.slice(start, start + DRIVE_VERSIONS_MAX_PATHS);
     const accountHas = await attempt(pass, "The account's Drive", () =>
-      cloud.read("drive.versions", { paths: batch.map((file) => file.path) }, { timeoutMs: 20_000 }),
+      cloud.read("drive.versions", { paths: batch.map((file) => file.path) }, { timeoutMs: 20_000, signal: pass.signal }),
     );
     if (!accountHas) continue;
     for (const file of batch) {
@@ -208,10 +255,22 @@ const importDrive = async (pass: Pass): Promise<void> => {
             pass.retry = true;
             return;
           }
-          const prepared = await cloud.call("drive.prepareUpload", { path: file.path, sizeBytes: body.size, contentType: file.contentType });
-          const put = await putSignedUpload({ url: prepared.uploadUrl, body, contentType: prepared.contentType });
+          const { signal } = pass;
+          stillCurrent(pass);
+          const prepared = await cloud.call(
+            "drive.prepareUpload",
+            { path: file.path, sizeBytes: body.size, contentType: file.contentType },
+            { signal },
+          );
+          stillCurrent(pass);
+          const put = await putSignedUpload({ url: prepared.uploadUrl, body, contentType: prepared.contentType, signal });
           if (!put.ok) throw new Error(`${file.path} couldn't be uploaded (${put.status}).`);
-          await cloud.call("drive.finalizeUpload", { path: prepared.path, uploadId: prepared.uploadId, contentType: prepared.contentType, source: file.source });
+          stillCurrent(pass);
+          await cloud.call(
+            "drive.finalizeUpload",
+            { path: prepared.path, uploadId: prepared.uploadId, contentType: prepared.contentType, source: file.source },
+            { signal },
+          );
         }
         await settle(pass, file.item, file.version);
       });
@@ -237,8 +296,10 @@ export type LocalOwnerImportOptions = {
  * the stop (sign-out or another account).
  */
 export const startLocalOwnerImport = (options: LocalOwnerImportOptions): (() => void) => {
+  notePending(options.subject, Date.now());
   let stopped = false;
   let wake: (() => void) | null = null;
+  const abort = new AbortController();
   const live = () => !stopped && options.current();
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -268,8 +329,16 @@ export const startLocalOwnerImport = (options: LocalOwnerImportOptions): (() => 
       let claims: Claims;
       try {
         await adoptLegacyMarks(imports);
+        // Each sign-in still waiting takes what was there when it happened, in order, before this
+        // account takes anything; while one can't, none after it does.
+        for (const entry of readPending()) {
+          if (!live()) return;
+          await imports.reserve(entry.subject, entry.at);
+          donePending(entry);
+        }
         if (!live()) return;
         claims = claimsOf(await imports.reserve(options.subject));
+        if (!live()) return;
       } catch (error) {
         if (!live()) return;
         console.warn("[local-owner] Couldn't take what this computer kept while signed out yet", error);
@@ -280,7 +349,16 @@ export const startLocalOwnerImport = (options: LocalOwnerImportOptions): (() => 
       const cloud = options.client();
       let next: number | null = null;
       try {
-        const pass: Pass = { owner, imports, cloud, subject: options.subject, claims, current: live, retry: false };
+        const pass: Pass = {
+          owner,
+          imports,
+          cloud,
+          subject: options.subject,
+          claims,
+          current: live,
+          retry: false,
+          signal: abort.signal,
+        };
         await importViews(pass);
         await importDrive(pass);
         if (pass.retry) next = delay;
@@ -300,6 +378,7 @@ export const startLocalOwnerImport = (options: LocalOwnerImportOptions): (() => 
   })();
   return () => {
     stopped = true;
+    abort.abort(new Error("The account changed."));
     wake?.();
   };
 };

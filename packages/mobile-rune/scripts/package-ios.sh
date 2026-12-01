@@ -8,6 +8,9 @@
 # The bundle id must match the profile's. Of ios/StellaRune/StellaRune.entitlements (push, Sign in
 # with Apple) the build signs in what the profile grants, with the profile's values, so enabling a
 # capability on the App ID and making a new profile is all it takes to turn one on.
+# --bundle-id com.stella.mobile ships it in place of the React Native app (the same Keychain group,
+# team.bundle id): its first launch takes over that app's sessions, servers, device link and unsent
+# messages (ios/StellaRune/LegacyMigration.swift). Under any other bundle id there is nothing to take.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 profile=""; identity="Apple Distribution"; keychain=""; bundle_id="com.stella.rune"

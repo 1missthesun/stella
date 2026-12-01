@@ -2,6 +2,10 @@
 # Builds Stella Rune for iOS: the engine static library (Rust), the JS bundle (Bun) and the
 # Swift app, assembled into StellaRune.app (simulator by default).
 #   scripts/build-ios.sh [--device] [--debug] [--skip-engine] [--skip-js] [--install <udid>] [--launch]
+# A simulator build is com.stella.rune.dev in a SIMULATOR.<bundle id> Keychain group unless
+# STELLA_IOS_BUNDLE_ID / STELLA_IOS_APP_ID_PREFIX say otherwise: com.stella.mobile with prefix
+# 7UVYHQ763X installs over the React Native app's dev build with its Keychain items, to try the
+# import of its data (ios/StellaRune/LegacyMigration.swift).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -49,15 +53,16 @@ swift_defines=(); [[ $profile == dist && -z "${STELLA_SWIFT_DEV:-}" ]] || swift_
 # is refused at launch); a device build signs them in with a real identity.
 entitlements="$here/ios/StellaRune/StellaRune.entitlements"
 link_entitlements=()
+bundle_id="${STELLA_IOS_BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$here/ios/StellaRune/Info.plist")}"
 if [[ $sdk == iphonesimulator ]]; then
   # The Keychain (Keychain.swift) refuses an app without an application identifier and keychain
   # group (errSecMissingEntitlement); Xcode gives a simulator build simulated ones, as here. A device
   # build gets them from its provisioning profile (package-ios.sh).
-  bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$here/ios/StellaRune/Info.plist")"
+  app_id_prefix="${STELLA_IOS_APP_ID_PREFIX:-SIMULATOR}"
   sim_entitlements="$out/StellaRune.sim.entitlements"
   cp "$entitlements" "$sim_entitlements"
-  /usr/libexec/PlistBuddy -c "Add :application-identifier string SIMULATOR.$bundle_id" "$sim_entitlements"
-  /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string SIMULATOR.$bundle_id" "$sim_entitlements"
+  /usr/libexec/PlistBuddy -c "Add :application-identifier string $app_id_prefix.$bundle_id" "$sim_entitlements"
+  /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $app_id_prefix.$bundle_id" "$sim_entitlements"
   link_entitlements=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$sim_entitlements")
 fi
 xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "$swift_target" -sdk "$sdk_path" \
@@ -71,6 +76,7 @@ xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "
   -framework CoreFoundation -framework Foundation -framework SystemConfiguration -lc++ -liconv -lresolv \
   -o "$app/StellaRune"
 cp "$here/ios/StellaRune/Info.plist" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" "$app/Info.plist"
 cp "$here/ios/StellaRune/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
 if [[ $sdk == iphoneos ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 iPhoneOS" "$app/Info.plist"
@@ -84,7 +90,7 @@ echo "built $app ($(du -sh "$app" | cut -f1); binary $(du -h "$app/StellaRune" |
 if [[ -n "$install" ]]; then
   xcrun simctl install "$install" "$app"
   if [[ $launch == 1 ]]; then
-    xcrun simctl terminate "$install" com.stella.rune.dev >/dev/null 2>&1 || true
-    xcrun simctl launch "$install" com.stella.rune.dev
+    xcrun simctl terminate "$install" "$bundle_id" >/dev/null 2>&1 || true
+    xcrun simctl launch "$install" "$bundle_id"
   fi
 fi

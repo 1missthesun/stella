@@ -93,6 +93,11 @@ final class App {
     ]
     bootEnv = env
     Keychain.forgetIfReinstalled()
+    // The React Native app this one replaced (same bundle id): its sessions, servers, device link
+    // and unsent messages, before the JS reads any of them.
+    if LegacyMigration.run() == .waiting {
+      LegacyMigration.retryWhenUnlocked { [weak self] in self?.reload() }
+    }
     js.start(bundle: res.appendingPathComponent("app.js"), env: env)
     #if STELLA_DEV
     Trace.mark("engine.create.start")

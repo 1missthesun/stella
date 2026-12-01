@@ -19,6 +19,7 @@ import { scanQrCode } from "../native/scanner";
 import { usePhoneInsets } from "../phone/insets";
 import { isPairingLink, phoneP2p } from "../../js/p2p";
 import { computerMode } from "./computer-mode";
+import { pairAgainAfterUpdate } from "../../js/legacy-import";
 
 const SIDE = 28;
 const CONTROL_H = 54;
@@ -200,7 +201,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
               {t("mobile.p2p.title")}
             </text>
             <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={tokens.c.mutedForeground}>
-              {t("mobile.p2p.intro")}
+              {pairAgainAfterUpdate(computers.length > 0) ? t("mobile.p2p.updatedPairAgain") : t("mobile.p2p.intro")}
             </text>
             {computers.length ? (
               <col w="full" gap={10} pt={10}>

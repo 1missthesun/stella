@@ -21,6 +21,7 @@ import { installTrace } from "./trace";
 import { installReplay } from "./replay";
 import { phoneConversationCache } from "./conversation-cache";
 import { watchSignInAfterUpdate } from "./migration";
+import { importLegacyOutbox } from "./legacy-import";
 import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
 import { installDiagnostics } from "./diagnostics";
@@ -72,6 +73,7 @@ try {
   (globalThis as any).stella = { store, useStore: makeUseStore(store), command, now, engine, on: onEngineEvent, windowPortal, pressedByKeys, views: createPhoneViews(), phone: { env, post: (m: object) => __native.post(JSON.stringify(m)) } };
   installBackButton();
   watchSignInAfterUpdate();
+  importLegacyOutbox();
   // The direct device link: a computer the phone was using opens again, and its links pair.
   if (env.env.STELLA_PHONE_UI !== "probe") {
     restoreComputerMode();

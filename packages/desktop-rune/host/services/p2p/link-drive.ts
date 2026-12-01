@@ -2,8 +2,9 @@
 // its own loopback, so the device link hands this device a URL on its own loopback instead, and
 // answers it (ranges included) with the computer's file read chunk by chunk over the link. A web
 // page's preview (`drive.pagePreview`) comes the same way, whole. Every chunk of one URL is read at
-// the version `drive.fileUrl` (or `drive.pagePreview`) named, so a file replaced mid-read fails the
-// response instead of joining two versions.
+// the version `drive.fileUrl` (or `drive.pagePreview`) named and must come back naming it, so a file
+// replaced mid-read fails the response instead of joining two versions; a URL without a version
+// (a computer that doesn't name one) is never served.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DriveFileUrl, DrivePagePreview } from "@stella/contracts/backend/drive";
@@ -17,8 +18,8 @@ type ReadDrive = (
   path: string,
   offset: number,
   length: number,
-  preview?: PagePreviewShape,
-  version?: string,
+  preview: PagePreviewShape | undefined,
+  version: string,
 ) => Promise<P2pFileChunk>;
 
 /** A preview can be a PNG where the computer couldn't make a JPEG: four times a JPEG's room. */
@@ -44,7 +45,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
   };
 
   const url = (computerId: string, file: DriveFileUrl): string =>
-    signedUrl([computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt), "", file.version]);
+    signedUrl([computerId, file.path, file.name, file.contentType, String(file.sizeBytes), String(file.expiresAt), "", file.version ?? ""]);
 
   const previewUrl = (computerId: string, preview: DrivePagePreview, shape: PagePreviewShape): string =>
     signedUrl([
@@ -55,7 +56,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
       "",
       String(preview.expiresAt),
       shape,
-      preview.version,
+      preview.version ?? "",
     ]);
 
   /** A page's preview, read whole (its size is known only once the computer has drawn it). */
@@ -63,7 +64,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     computerId: string,
     path: string,
     shape: PagePreviewShape,
-    version: string | undefined,
+    version: string,
   ): Promise<{ bytes: Buffer; mimeType?: string }> => {
     const parts: Buffer[] = [];
     let mimeType: string | undefined;
@@ -78,7 +79,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
     }
   };
 
-  const stream = (computerId: string, path: string, version: string | undefined, size: number, start: number, end: number) => {
+  const stream = (computerId: string, path: string, version: string, size: number, start: number, end: number) => {
     let offset = start;
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -119,7 +120,8 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive) {
       string,
       string,
     ];
-    const version = versionText || undefined;
+    if (!versionText) return Promise.resolve(new Response("Not found", { status: 404, headers: CORS }));
+    const version = versionText;
     const shape = PAGE_PREVIEW_SHAPES.find((entry) => entry === previewText);
     if (shape) {
       return previewBytes(computerId, path, shape, version).then(

@@ -302,7 +302,9 @@ const computerPagePreviewFor = async (
   const owner = computerLink.ownerFor(conversationId);
   if (!owner) throw new Error("That computer isn't paired.");
   const preview = await owner.client.call("drive.pagePreview", { path: drivePath, shape });
-  const identity = `${CACHE_SCHEMA}:computer-page:${owner.computerId}:${shape}:${preview.path}:${preview.version}`;
+  if (!preview.version) throw new Error("That computer can't read one version of a page at a time. Update Stella on it.");
+  // `computer-page-pinned`: previews kept before every chunk had to name its version are never read again.
+  const identity = `${CACHE_SCHEMA}:computer-page-pinned:${owner.computerId}:${shape}:${preview.path}:${preview.version}`;
   const cached = readManifest(identity);
   if (cached?.kind === "page") return cached;
   const parts: Uint8Array[] = [];

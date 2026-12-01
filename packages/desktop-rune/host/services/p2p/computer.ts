@@ -456,14 +456,13 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
           if (typeof body.drive !== "string" || !ownerOpen()) throw new Error("That file isn't in this computer's Drive.");
           const preview = PAGE_PREVIEW_SHAPES.find((shape) => shape === body.preview);
           if (body.preview !== undefined && !preview) throw new Error("That isn't a page preview.");
-          if (body.version !== undefined && (typeof body.version !== "string" || !body.version)) throw new Error("Bad version.");
+          // An unpinned read would take each chunk from whatever version is there by then.
+          if (typeof body.version !== "string" || !body.version) {
+            throw new Error("Update Stella on this device to read this computer's Drive.");
+          }
           const file = await deps.owner!.driveFile(body.drive, preview, body.version);
           if (!file) {
-            throw new Error(
-              body.version
-                ? "That version of the file isn't in this computer's Drive any more."
-                : "That file isn't in this computer's Drive.",
-            );
+            throw new Error("That version of the file isn't in this computer's Drive any more.");
           }
           path = file.path;
           mimeType = file.contentType;

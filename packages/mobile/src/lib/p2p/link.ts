@@ -128,6 +128,22 @@ const tagOf = (text: string): string => {
 
 const fetching = new Map<string, Promise<DriveFileUrl>>();
 
+/** Where pinned copies of a computer's Drive files are kept (`computer-drive` held unpinned ones). */
+const COMPUTER_DRIVE_CACHE = "computer-drive-pinned";
+let unpinnedCacheGone = false;
+
+/** Removes copies kept before reads were pinned to one version, once per launch. */
+const dropUnpinnedCache = (): void => {
+  if (unpinnedCacheGone) return;
+  unpinnedCacheGone = true;
+  try {
+    const legacy = new Directory(Paths.cache, "computer-drive");
+    if (legacy.exists) legacy.delete();
+  } catch {
+    // Only a cache: the OS clears it in time.
+  }
+};
+
 /**
  * A file of a computer's own Drive, kept in this phone's cache: the computer's `drive.fileUrl` names
  * its own loopback, so the file comes over the link once per version and opens from here. Every
@@ -142,7 +158,11 @@ export const computerDriveFile = (conversationId: string, path: string): Promise
   if (pending) return pending;
   const request = (async (): Promise<DriveFileUrl> => {
     const file = await owner.client.call("drive.fileUrl", { path });
-    const folder = new Directory(Paths.cache, "computer-drive", tagOf(`${key}\n${file.version}`));
+    if (!file.version) throw new Error("That computer can't read one version of a file at a time. Update Stella on it.");
+    // Copies made before every chunk had to name its version may have joined two: they live under the
+    // old folder, never read again.
+    dropUnpinnedCache();
+    const folder = new Directory(Paths.cache, COMPUTER_DRIVE_CACHE, tagOf(`${key}\n${file.version}`));
     const name = file.name.replace(/[/\\:]/g, "_") || "file";
     const target = new File(folder, name);
     if (!target.exists || target.size !== file.sizeBytes) {

@@ -49,13 +49,6 @@ export const parseShareDocument = (value: string): ShareDocument | null => {
   return { kind: "local", device: match[5]!, path: match[6]! };
 };
 
-/** The name-only key a link was kept under before links carried their page; it names no page on its own. */
-export const legacyShareCanvasKey = (document: ShareDocument): string | null => {
-  if (document.kind === "canvas") return document.slug;
-  const base = document.path.split(/[\\/]/u).pop()?.replace(/\.html?$/iu, "") ?? "";
-  return SHARE_CANVAS_PATTERN.test(base) ? base : null;
-};
-
 export type PublishedShare = {
   url: string;
   slug: string;

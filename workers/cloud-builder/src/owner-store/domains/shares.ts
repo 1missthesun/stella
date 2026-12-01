@@ -1,5 +1,4 @@
 import {
-  legacyShareCanvasKey,
   parseShareDocument,
   SHARE_CANVAS_PATTERN,
   SHARE_DOCUMENT_MAX_CHARS,
@@ -16,7 +15,6 @@ import {
   type ShareLink,
   type ShareVisibility,
 } from "@stella/contracts/backend/shares";
-import { withCanvasActionManifest } from "@stella/contracts/canvas-actions";
 import {
   buildCanvasShareUrl,
   buildFileShareUrl,
@@ -95,7 +93,9 @@ export const SHARES_VIEWS_MIGRATION = {
 /**
  * A canvas link is kept for the page it shares (`shareDocumentId`), not a file's name: two pages
  * with one name (two folders', the account's and a paired computer's) each have their own link.
- * Rows from before have no `document`; one is a page's only once it is shown to hold that page.
+ * Rows from before have no `document` and are never bound to a page later: a name, or the same HTML,
+ * can be another page's, so a page saved without a bound row gets its own new link and an older
+ * link keeps its audience until its owner revokes it.
  * `canvas` stays only as older clients' lookup key: on a page's row it is the html tool canvas's
  * slug, and null on every other page's. An older worker would look links up and change them by name
  * again, so it must refuse the owner once this is applied (writer floor 1).
@@ -247,17 +247,15 @@ const toLink = (base: string, row: ShareRow): ShareLink => ({
   document: row.document,
 });
 
-type ShareIdentity = { id: string; document: ShareDocument; legacyKeys: string[] };
+type ShareIdentity = { id: string; document: ShareDocument };
 
 /** A page's identity as links are kept by: an account Drive path in its one normal form. */
-const identityOf = (raw: string, extraLegacyKey?: string): ShareIdentity => {
+const identityOf = (raw: string): ShareIdentity => {
   const parsed = parseShareDocument(raw);
   if (!parsed) throw new RpcError("BAD_REQUEST", "This page can't be shared by link.");
   const document: ShareDocument =
     parsed.kind === "drive" ? { kind: "drive", path: normalizeDrivePath(parsed.path) } : parsed;
-  const legacy = legacyShareCanvasKey(document);
-  const legacyKeys = [...new Set([legacy, extraLegacyKey].filter((key): key is string => Boolean(key)))];
-  return { id: shareDocumentId(document), document, legacyKeys };
+  return { id: shareDocumentId(document), document };
 };
 
 /** An older Stella changing a page's link without naming the page: it can't show the link is that page's. */
@@ -266,55 +264,9 @@ const documentRequired = () =>
     reason: "share_document_required",
   });
 
-const boundRow = (db: OwnerDbReader, id: string): ShareRow | null =>
-  db.one<ShareRow>("SELECT * FROM shares WHERE document = ?", id);
-
-const decoder = new TextDecoder();
-
-/** The page a link shows, without the actions manifest a canvas file carries and its link leaves out. */
-const sharedPage = (bytes: Uint8Array): string =>
-  withCanvasActionManifest(decoder.decode(bytes), []).trimStart();
-
-/**
- * A row saved before links carried their page, under one of this page's name-only keys, becomes
- * this page's only when it holds this page's own HTML: the name alone could be another page's.
- * Anything else stays unmatched and this page gets its own link.
- */
-const claimLegacyRow = async (
-  ctx: OwnerContext,
-  identity: ShareIdentity,
-  html: Uint8Array,
-): Promise<ShareRow | null> => {
-  for (const key of identity.legacyKeys) {
-    const candidate = ctx.db.one<ShareRow>(
-      "SELECT * FROM shares WHERE canvas = ? AND document IS NULL AND view_id IS NULL AND file_path IS NULL",
-      key,
-    );
-    if (!candidate) continue;
-    const object = await bucketOf(ctx.env).get(candidate.r2_key);
-    if (!object) continue;
-    if (sharedPage(new Uint8Array(await object.arrayBuffer())) !== sharedPage(html)) continue;
-    // Read again after the wait: another call may have bound this page, or claimed the row.
-    const bound = boundRow(ctx.db, identity.id);
-    if (bound) return bound;
-    const row = ctx.db.one<ShareRow>("SELECT * FROM shares WHERE slug = ? AND document IS NULL", candidate.slug);
-    if (!row) continue;
-    const canvas = identity.document.kind === "canvas" ? row.canvas : null;
-    ctx.db.run("UPDATE shares SET document = ?, canvas = ? WHERE slug = ?", identity.id, canvas, row.slug);
-    return { ...row, document: identity.id, canvas };
-  }
-  return null;
-};
-
-/** This page's link: the one saved for it, else an older row shown to hold it. */
-const rowForPage = async (
-  ctx: OwnerContext,
-  identity: ShareIdentity,
-  html: Uint8Array,
-): Promise<ShareRow | null> =>
-  boundRow(ctx.db, identity.id) ??
-  (await claimLegacyRow(ctx, identity, html)) ??
-  boundRow(ctx.db, identity.id);
+/** The link saved for this page; a link from before links carried their page is never one. */
+const rowForPage = (db: OwnerDbReader, identity: ShareIdentity): ShareRow | null =>
+  db.one<ShareRow>("SELECT * FROM shares WHERE document = ?", identity.id);
 
 /** Older clients look links up by `canvas`: only the html tool canvas's own row carries it. */
 const canvasAliasFor = (db: OwnerDbReader, identity: ShareIdentity): string | null =>
@@ -461,7 +413,7 @@ const save = async (ctx: OwnerContext, args: SaveArgs): Promise<SavedCanvasShare
     "Too many canvases saved. Please wait a moment.",
   );
   const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = await rowForPage(ctx, identity, bytes);
+  const existing = rowForPage(ctx.db, identity);
 
   if (existing) {
     const visibility = args.visibility ?? visibilityOf(existing);
@@ -761,7 +713,7 @@ const saveDriveDocument = async (
     throw new RpcError("BAD_REQUEST", "Only HTML pages can be published this way.");
   }
   // The page is the account Drive file at `path`; older clients' `canvas` names only a former lookup key.
-  const identity = identityOf(shareDocumentId({ kind: "drive", path }), args.canvas);
+  const identity = identityOf(shareDocumentId({ kind: "drive", path }));
   if (args.document !== undefined && identityOf(args.document).id !== identity.id) {
     throw new RpcError("BAD_REQUEST", "This link is for another page.");
   }
@@ -816,7 +768,7 @@ const saveDriveDocument = async (
   }
 
   const expiresAt = ctx.now + SHARE_TTL_MS;
-  const existing = await rowForPage(ctx, identity, html);
+  const existing = rowForPage(ctx.db, identity);
   const visibility = args.visibility ?? (existing ? visibilityOf(existing) : "private");
   const slug = existing?.slug ?? generateSlug();
   const key = existing?.r2_key ?? keyForSlug(slug);

@@ -580,15 +580,17 @@ const nodeReplWorkerMain = async (
     IDENTIFIER_RE.test(name)
       ? `tools.${name}`
       : `tools[${JSON.stringify(name)}]`;
-  const listTools = Object.freeze(() =>
+  // $list() gives the names, as models treat it (filtering with .includes, regex tests): tools[name] calls any of them.
+  // ALL_TOOLS (Codex's habit) keeps each one's access expression.
+  const listTools = Object.freeze(() => [...toolFunctions.keys()].sort());
+  const listToolDetails = () =>
     [...toolFunctions.keys()].sort().map((name) =>
       Object.freeze({
         name,
         access: toolAccess(name),
         dotNotation: IDENTIFIER_RE.test(name),
       }),
-    ),
-  );
+    );
   const lookupTool = (property: PropertyKey) =>
     property === "$search"
       ? searchTool
@@ -843,7 +845,7 @@ const nodeReplWorkerMain = async (
       reset:
         "codeRuntime.reset() ends the current generation after this cell and discards all bindings. codeRuntime.status() reports the current generation.",
       tools:
-        "Use tools.$list() for exact callable names and access expressions, including bracket notation for names that are not valid JavaScript identifiers. Use await tools.$search({ query }) for scoped discovery." +
+        "Use tools.$list() for the exact callable names; tools[name](...) calls any of them, including names that are not valid JavaScript identifiers. Use await tools.$search({ query }) for scoped discovery." +
         (workerData.deviceControl
           ? " Browser and computer APIs are documented by their installed skills."
           : ""),
@@ -1013,7 +1015,7 @@ const nodeReplWorkerMain = async (
       configurable: true,
     },
     ALL_TOOLS: {
-      get: () => listTools(),
+      get: () => listToolDetails(),
       enumerable: false,
       configurable: true,
     },

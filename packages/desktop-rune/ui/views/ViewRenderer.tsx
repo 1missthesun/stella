@@ -498,6 +498,7 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
     <>
       <image
         src={src}
+        referrer="none"
         fit={(p.fit as "cover" | "contain") ?? "cover"}
         {...(size(p.width) !== undefined ? { w: size(p.width) } : {})}
         {...(size(p.height) !== undefined ? { h: size(p.height) } : {})}
@@ -509,7 +510,7 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
         {...(zoomable ? { onPress: () => setOpen(true), cursor: "zoomIn" } : {})}
         {...(typeof p.alt === "string" ? { label: p.alt } : {})}
       />
-      {zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
+      {zoomable ? <ImageLightbox id={`${id}-zoom`} open={open} onOpenChange={setOpen} src={src} referrer="none" {...(typeof p.alt === "string" ? { alt: p.alt } : {})} /> : null}
     </>
   );
 }
@@ -586,6 +587,7 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
         key={src}
         id={`${id}-video`}
         src={src}
+        referrer="none"
         fit={p.fit === "cover" ? "cover" : "contain"}
         autoplay={autoplay}
         loop={Boolean(p.loop)}
@@ -605,7 +607,7 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
 /** `<Audio>`: play and pause, a timeline to scrub, time, volume and keys. It never starts by itself: sound waits for a press. */
 function ViewAudio({ id, p }: { id: string; p: Record<string, unknown> }) {
   const src = useImageSrc(String(p.src ?? ""));
-  return <AudioPlayer key={src} id={`${id}-audio`} src={src} loop={Boolean(p.loop)} muted={Boolean(p.muted)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} />;
+  return <AudioPlayer key={src} id={`${id}-audio`} src={src} referrer="none" loop={Boolean(p.loop)} muted={Boolean(p.muted)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} />;
 }
 
 function ViewProgress({ p, t, paint }: { p: Record<string, unknown>; t: Tokens; paint: Paint }) {

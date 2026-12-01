@@ -3,6 +3,7 @@ import { registerAll } from "./dom/files";
 import { popupMenu } from "./dom/menu";
 import { loadHostedHtml } from "./dom/hosted-html";
 import { elementOf } from "./dom/registry";
+import type { FramedMediaHost } from "./dom/elements";
 import { downloadPath } from "./downloads";
 import { createEngineViews } from "./views/wasm-vm";
 import { viewOpenableUrl } from "@stella/views/links";
@@ -38,7 +39,11 @@ function target(id: string): HTMLElement | undefined {
 }
 
 const fieldOf = (id: string) => target(id) as HTMLInputElement | HTMLTextAreaElement | undefined;
-const mediaOf = (id: string) => elementOf(id) as HTMLMediaElement | undefined;
+/** The media element for an id: the element itself, or the one a `referrer="none"` frame holds. */
+const mediaOf = (id: string) => {
+  const el = elementOf(id) as FramedMediaHost | undefined;
+  return el?.__runeMedia ?? (el as HTMLMediaElement | undefined);
+};
 const frameOf = (id: string) => elementOf(id) as HTMLIFrameElement | undefined;
 
 type Pinnable = HTMLElement & { __runePin?: () => void; __runeUnpin?: () => void; __runeGlideToEnd?: () => void };

@@ -227,10 +227,12 @@ export type AudioPlayerProps = {
   autoplay?: boolean;
   loop?: boolean;
   muted?: boolean;
+  /** `"none"`: loaded with no Referer (a View's media; see the element's `referrer`). */
+  referrer?: "none";
 };
 
 /** desktop-ui's `AudioPlayer`: round play button, scrubber with a knob on hover, elapsed and remaining time, and mute with a volume slider. Keys: Space/K play and pause, arrows and J/L seek, ↑/↓ volume, M mute. */
-export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: startMuted = false }: AudioPlayerProps) {
+export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: startMuted = false, referrer }: AudioPlayerProps) {
   const t = useT();
   const tk = useTokens();
   const { clock, toggle, seekTo, seekRatio } = useTransport(id, onError);
@@ -254,7 +256,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       keys={PLAYER_KEYS}
       onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, volume })}
     >
-      <audio id={id} src={src} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
+      <audio id={id} src={src} {...(referrer ? { referrer } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
       <box
         role="button"
         focusable
@@ -374,6 +376,8 @@ export type VideoPlayerProps = {
   controls?: boolean;
   /** The player box's own props (size, corners, a full-screen layer); by default it fills its parent with 8 pt corners. */
   frame?: Record<string, unknown>;
+  /** `"none"`: loaded with no Referer (a View's media; see the element's `referrer`). */
+  referrer?: "none";
 };
 
 /**
@@ -382,7 +386,7 @@ export type VideoPlayerProps = {
  * button while paused. Press the picture to play or pause, double-press for full size. Keys:
  * Space/K play and pause, ←/→ 5 s, J/L 10 s, ↑/↓ volume, M mute, F full size, 0–9 jump.
  */
-export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame }: VideoPlayerProps) {
+export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame, referrer }: VideoPlayerProps) {
   const t = useT();
   const { clock, toggle, seekTo, seekRatio } = useTransport(id, onError);
   const volume = useVolume(startMuted);
@@ -462,6 +466,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
       <video
         id={id}
         src={src}
+        {...(referrer ? { referrer } : {})}
         fit={fit}
         loopMedia={loop}
         muted={volume.muted}

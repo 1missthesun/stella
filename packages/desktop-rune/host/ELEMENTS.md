@@ -347,6 +347,9 @@ Text inside is lit with the surface it sits on.
 
 ### image, icon, video
 
+- `image`, `video`, `audio` take `referrer="none"`: the web host loads them with no Referer
+  (a View's media, which sites such as twimg refuse to serve to another site's pages). The engine
+  never sends one.
 - `image`: `src`, `fit` (`cover` | `contain` | `stretch`), `tint`, and any box paint (border,
   radius, shadows). Without `w` and `h` it takes the image's natural size (1 image px = 1 pt; an
   SVG's own size) once it has decoded, like `<img>`. It shrinks with the ratio kept to fit the

@@ -197,7 +197,7 @@ export function Image(raw: ImageProps) {
       s.minWidth ??= 0;
     }
   }
-  return h.wrap(createElement("img", { ...h.props, src: src || undefined, alt: p.label ?? "", draggable: false, decoding: "async" }));
+  return h.wrap(createElement("img", { ...h.props, src: src || undefined, alt: p.label ?? "", draggable: false, decoding: "async", ...(p.referrer === "none" ? { referrerPolicy: "no-referrer" as const } : {}) }));
 }
 
 export function Surface(raw: SurfaceProps) {
@@ -239,20 +239,81 @@ export function Surface(raw: SurfaceProps) {
   }));
 }
 
+/** An element whose media plays in a frame (`referrer="none"`): the engine's media commands reach it here. */
+export type FramedMediaHost = HTMLElement & { __runeMedia?: HTMLMediaElement };
+
+/**
+ * The media element inside a `referrer="none"` frame, made on first use. `<video>` and `<audio>`
+ * take no `referrerpolicy` (only images, links, frames and fetch do), so a View's media plays in
+ * a frame of its own: a same-origin blank document whose referrer meta, set before the element
+ * exists, keeps the page's address off every request it makes (the first load and each range
+ * request a seek sends). The page's own policy, and what Stripe sees, are unchanged. Styles go on
+ * through CSSOM, which no content security policy refuses.
+ */
+function framedMedia(frame: HTMLIFrameElement | null, kind: "video" | "audio"): HTMLMediaElement | null {
+  const doc = frame?.contentDocument;
+  if (!doc?.head || !doc.body) return null;
+  const found = doc.getElementById("m");
+  if (found) return found as HTMLMediaElement;
+  const meta = doc.createElement("meta");
+  meta.name = "referrer";
+  meta.content = "no-referrer";
+  doc.head.append(meta);
+  for (const el of [doc.documentElement, doc.body]) Object.assign(el.style, { margin: "0", width: "100%", height: "100%", overflow: "hidden", background: "transparent", colorScheme: "normal" });
+  const media = doc.createElement(kind);
+  media.id = "m";
+  Object.assign(media.style, { display: "block", width: "100%", height: "100%" });
+  media.setAttribute("playsinline", "");
+  doc.body.append(media);
+  return media;
+}
+
 export function Media(kind: "video" | "audio") {
   const Component = (raw: MediaProps) => {
     const p = useDirect(raw);
     const h = useHost(p, "rimg");
+    const framed = p.referrer === "none";
+    const frame = useRef<HTMLIFrameElement | null>(null);
+    // A frame moved in the page loads a fresh blank document: make the element again.
+    const [, reload] = useReducer((n: number) => n + 1, 0);
     h.props.style.objectFit = p.fit ?? "contain";
+    const src = webSrc(p.src);
     // React writes `muted` only when the element is made, so later changes (the mute button) and the volume go on the element itself.
     const volume = Math.min(1, Math.max(0, typeof p.volume === "number" && Number.isFinite(p.volume) ? p.volume : 1));
     useLayoutEffect(() => {
-      const media = h.el.current as HTMLMediaElement | null;
+      const host = h.el.current as FramedMediaHost | null;
+      const media = framed ? framedMedia(frame.current, kind) : (host as HTMLMediaElement | null);
       if (!media) return;
       if (media.muted !== !!p.muted) media.muted = !!p.muted;
       if (media.volume !== volume) media.volume = volume;
+      if (!framed || !host) return;
+      host.__runeMedia = media;
+      media.style.objectFit = p.fit ?? "contain";
+      media.autoplay = !!p.autoplay;
+      media.loop = !!p.loopMedia;
+      media.preload = "metadata";
+      if ((media.getAttribute("src") ?? "") !== src) {
+        if (src) media.src = src;
+        else media.removeAttribute("src");
+      }
     });
-    return h.wrap(createElement(kind, { ...h.props, src: webSrc(p.src) || undefined, autoPlay: p.autoplay, muted: p.muted, loop: p.loopMedia, playsInline: true, preload: "metadata" }));
+    if (framed) {
+      h.props.style.position ??= "relative";
+      return h.wrap(
+        createElement(
+          "div",
+          h.props,
+          createElement("iframe", {
+            ref: frame,
+            onLoad: reload,
+            tabIndex: -1,
+            "aria-hidden": true,
+            style: { position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, pointerEvents: "none", borderRadius: "inherit", background: "transparent", colorScheme: "normal" },
+          }),
+        ),
+      );
+    }
+    return h.wrap(createElement(kind, { ...h.props, src: src || undefined, autoPlay: p.autoplay, muted: p.muted, loop: p.loopMedia, playsInline: true, preload: "metadata" }));
   };
   Component.displayName = kind;
   return Component;

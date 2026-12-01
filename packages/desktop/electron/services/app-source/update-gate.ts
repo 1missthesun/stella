@@ -335,8 +335,10 @@ export const prebuildElectronBundles = async (
   log: Log,
   prepared?: string,
 ): Promise<void> => {
-  // Nothing runs Electron's bundles under Rune, and its install has no esbuild to build them.
+  // Nothing runs Electron's bundles under Rune, and its install has no esbuild to build them; a
+  // version without the Electron app (applied from Electron, for the launcher to start on Rune) has none.
   if (runsOnRune()) return;
+  if (!(await fs.stat(path.join(cwd, ELECTRON_ENTRY)).catch(() => null))) return;
   const startedAt = Date.now();
   try {
     const script = pathToFileURL(
@@ -442,7 +444,8 @@ export const warmDependencies = async (args: {
     const added = [...lockedPackages(await lock(to))].filter((spec) => !before.has(spec));
     if (added.length === 0) return;
     const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
-    if (runsOnRune()) {
+    // A version without Electron installs the Rune way even when this Stella runs on Electron.
+    if (runsOnRune() || (await runsOnlyOnRune(cwd, to))) {
       // Only what the Rune install will fetch (packages/desktop/scripts/lib/install-set.mjs): the
       // new commit's manifests installed the same way, into a throwaway folder.
       await writeManifests(cwd, to, scratch, signal);

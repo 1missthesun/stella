@@ -139,20 +139,30 @@ enum Pins {
 }
 
 /// The published source has two branches (packages/contracts/app-source-channel.ts): main stops at the
-/// last release with Electron in it, every release since goes to rune. This launcher follows rune, and
-/// main in a namespace that has no rune branch yet; both land on the same local names.
+/// last release with Electron in it, every release since goes to rune. This launcher follows rune where
+/// it starts a version without Electron on Rune (runeHere), else main, whose last version still runs on
+/// Electron; and main in a namespace that has no rune branch yet. Both land on the same local names.
 enum UpstreamChannel {
     static let legacy = "main"
     static let rune = "rune"
     static let env = "STELLA_LAUNCHER_UPSTREAM_BRANCH"
 
     private static let lock = NSLock()
-    private static var current = rune
+    private static var noRuneBranch = false
+    private static var logged: String?
+    /// Whether a version without Electron starts here (Launcher.followsRune).
+    static var runeHere: () -> Bool = { true }
 
     /// The upstream branch followed now.
     static var followed: String {
+        let here = runeHere()
         lock.lock(); defer { lock.unlock() }
-        return current
+        let branch = !noRuneBranch && here ? rune : legacy
+        if logged != branch {
+            log("upstream: following \(branch)")
+            logged = branch
+        }
+        return branch
     }
 
     /// Runs `body` with the followed branch, again with main when the remote has no such branch.
@@ -163,7 +173,7 @@ enum UpstreamChannel {
         } catch {
             guard branch != legacy, isMissingBranch(error) else { throw error }
             log("upstream: no \(branch) branch yet; following \(legacy)")
-            lock.lock(); current = legacy; lock.unlock()
+            lock.lock(); noRuneBranch = true; lock.unlock()
             return try body(legacy)
         }
     }

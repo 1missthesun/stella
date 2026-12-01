@@ -72,11 +72,19 @@ export const appleClientSecret = async (clientId: string, key: AppleKey): Promis
 export const appleProvider = async (env: unknown) => {
   const clientId = appleServicesId(env);
   const key = appleKey(env);
-  const enabled = Boolean(clientId && key);
   const bundleIds = appleBundleIds(env);
+  let clientSecret = "";
+  if (clientId && key) {
+    // A key that doesn't load turns Apple off instead of failing every other sign-in.
+    clientSecret = await appleClientSecret(clientId, key).catch((error: unknown) => {
+      log("error", "apple_client_secret_failed", { message: messageOf(error) });
+      return "";
+    });
+  }
+  const enabled = Boolean(clientSecret);
   return {
     clientId: clientId ?? "",
-    clientSecret: enabled ? await appleClientSecret(clientId!, key!) : "",
+    clientSecret,
     appBundleIdentifier: bundleIds[0]!,
     audience: bundleIds,
     enabled,
@@ -234,17 +242,30 @@ type RevokeOutcome = "revoked" | "gone" | "retry";
 const revokeToken = async (env: Cloudflare.Env, grant: Grant): Promise<{ outcome: RevokeOutcome; error?: string }> => {
   const key = appleKey(env);
   if (!key) return { outcome: "retry", error: "Sign in with Apple isn't set up on this Stella." };
+  const clientSecret = await appleClientSecret(grant.clientId, key);
+  // Apple's revoke answers 200 even to a wrong client or a dead token, so the token is checked
+  // first at the token endpoint, which tells those apart: invalid_grant means the grant has
+  // already ended (revoked by the person, or by an earlier attempt), anything else is retried.
+  const check = await applePost("/auth/token", {
+    client_id: grant.clientId,
+    client_secret: clientSecret,
+    grant_type: "refresh_token",
+    refresh_token: grant.refreshToken,
+  });
+  if (!check.ok) {
+    const failure = await appleErrorOf(check);
+    if (failure.status === 400 && failure.error === "invalid_grant") return { outcome: "gone", error: failure.error };
+    return { outcome: "retry", error: `check ${failure.status} ${failure.error}` };
+  }
   const response = await applePost("/auth/revoke", {
     client_id: grant.clientId,
-    client_secret: await appleClientSecret(grant.clientId, key),
+    client_secret: clientSecret,
     token: grant.refreshToken,
     token_type_hint: "refresh_token",
   });
   if (response.ok) return { outcome: "revoked" };
   const failure = await appleErrorOf(response);
-  // invalid_grant: the token no longer works, so the grant it belonged to has already ended.
-  if (failure.status === 400 && failure.error === "invalid_grant") return { outcome: "gone", error: failure.error };
-  return { outcome: "retry", error: `${failure.status} ${failure.error}` };
+  return { outcome: "retry", error: `revoke ${failure.status} ${failure.error}` };
 };
 
 type GrantRow = {
@@ -287,7 +308,7 @@ export const revokeAppleGrants = async (
     }
     if (result.outcome !== "retry") {
       await d1(env).prepare(`DELETE FROM apple_grants WHERE ${where[0]}`).bind(...where.slice(1)).run();
-      log("info", "apple_grant_revoked", { clientId: row.client_id, outcome: result.outcome });
+      log("info", "apple_grant_revoked", { clientId: row.client_id, outcome: result.outcome, detail: result.error ?? null });
       continue;
     }
     const attempts = row.attempts + 1;

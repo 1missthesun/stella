@@ -17,8 +17,9 @@
 // and its runtime bytecode folder (packages/runtime/kernel/shared/runtime-bytecode.ts).
 //
 // The bundle names the stella-engine build launchers fetch with it, which must be the one built
-// from this tree's packages/desktop-rune/engine (scripts/lib/release-approval.mjs): --engine-tree
-// passes that git tree when the tree has no .git (publish-app-bundle.mjs does).
+// from this tree's engine source, packages/desktop-rune/engine and ../p2p (its engine key,
+// scripts/lib/release-approval.mjs): --engine-tree passes that key when the tree has no .git
+// (publish-app-bundle.mjs does).
 //
 // Writes <out>/<commit>/app-<platform>.tar.gz and <out>/<commit>/app-bundle.json:
 //
@@ -35,7 +36,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ENGINE_DIR, enginePinProblems } from "./lib/release-approval.mjs";
+import { ENGINE_SOURCE_DIRS, engineKeyOf, enginePinProblems } from "./lib/release-approval.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback = "") => {
@@ -82,8 +83,8 @@ if (!(launcher.stellaEngine?.version && engineAsset?.url && engineAsset?.sha256)
 if (!args.includes("--unpinned")) {
   const engineTree =
     option("engine-tree") ||
-    spawnSync("git", ["rev-parse", "--verify", "--quiet", `${commit}:${ENGINE_DIR}`], { cwd: tree, encoding: "utf8" }).stdout?.trim() ||
-    fail(`Pass --engine-tree <git tree of ${ENGINE_DIR}>: the tree has no git object for it.`);
+    (() => { try { return engineKeyOf(tree, commit); } catch { return null; } })() ||
+    fail(`Pass --engine-tree <engine key of ${ENGINE_SOURCE_DIRS.join(" + ")}> (scripts/engine-version.mjs --full): the tree has no git objects for it.`);
   if (!/^[0-9a-f]{40}$/.test(engineTree)) fail(`--engine-tree takes a full git tree id, got ${engineTree}.`);
   const problems = enginePinProblems(launcher, engineTree, { platforms: [platform] });
   if (problems.length) fail(problems.join("\n"));

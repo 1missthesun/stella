@@ -43,7 +43,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ELECTRON_ENTRY, ENGINE_DIR, PRODUCTION_NAMESPACES, requireApproval } from "./lib/release-approval.mjs";
+import { ELECTRON_ENTRY, PRODUCTION_NAMESPACES, engineKeyOf, requireApproval } from "./lib/release-approval.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [mode, ...args] = process.argv.slice(2);
@@ -183,8 +183,8 @@ const checkoutUpstream = async (commit, dir) => {
   git(["fetch", "-q", "--depth", "1", "--no-tags", remote, commit ?? `refs/heads/${branch}`]);
   const fetched = git(["rev-parse", "FETCH_HEAD^{commit}"]);
   if (commit && fetched !== commit) fail(`Fetched ${fetched} for ${commit}.`);
-  // The engine source's git tree, which the pinned stella-engine build must be made from.
-  const engineTree = spawnSync("git", ["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", `${fetched}:${ENGINE_DIR}`], { encoding: "utf8" }).stdout.trim();
+  // The engine key (engine + p2p source), which the pinned stella-engine build must be made from.
+  const engineTree = engineKeyOf(dir, fetched, ["--git-dir", gitDir]) ?? "";
   git(["-c", "core.autocrlf=false", "checkout", "-q", "--force", fetched]);
   // Its index, beside the tree: Windows bundles carry it (build-app-bundle.mjs --git-index).
   fs.copyFileSync(path.join(gitDir, "index"), `${dir}.git-index`);

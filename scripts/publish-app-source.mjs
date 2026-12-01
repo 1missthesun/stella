@@ -6,13 +6,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  ENGINE_DIR,
-  engineTreeOf,
+  ENGINE_SOURCE_DIRS,
+  engineKeyOf,
   enginePinProblems,
   hasElectronAt,
   PRODUCTION_NAMESPACES,
   publishedEngineProblems,
   requireApproval,
+  treeAt,
 } from "./lib/release-approval.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -238,7 +239,7 @@ const sourceSha = run("git", ["rev-parse", "--verify", `${ref}^{commit}`], { cwd
 // other namespaces are told.
 {
   const launcher = JSON.parse(run("git", ["show", `${sourceSha}:packages/desktop/launcher.json`], { cwd: repoRoot }));
-  const problems = enginePinProblems(launcher, engineTreeOf(repoRoot, sourceSha));
+  const problems = enginePinProblems(launcher, engineKeyOf(repoRoot, sourceSha));
   if (!problems.length && production) problems.push(...(await publishedEngineProblems(launcher)));
   if (problems.length && production) throw new Error(`Refusing to publish ${sourceSha.slice(0, 12)} to ${namespace}:\n  ${problems.join("\n  ")}`);
   for (const problem of problems) console.warn(`WARNING: ${problem}`);
@@ -334,18 +335,23 @@ try {
   if (fetched) git(["reset", "-q", "--soft", "FETCH_HEAD"]);
   git(["add", "-A"]);
   git(["add", "-f", "AGENTS.md"]);
-  // The engine folder goes up exactly as the source has it, including tracked files a .gitignore
-  // matches (engine/.cargo/config.toml): the published engine tree is the version launcher.json
-  // pins, and the bundle build and approval refuse a pin that isn't it.
-  const sourceEngineTree = engineTreeOf(repoRoot, sourceSha);
-  if (sourceEngineTree) {
-    git(["add", "-f", "--", ENGINE_DIR]);
-    const stagedEngineTree = git(["rev-parse", `${git(["write-tree"])}:${ENGINE_DIR}`]);
-    if (stagedEngineTree !== sourceEngineTree) {
-      throw new Error(
-        `The published ${ENGINE_DIR} would be ${stagedEngineTree.slice(0, 12)}, not the source's ${sourceEngineTree.slice(0, 12)}.`,
-      );
+  // The engine's source folders (engine and the ../p2p crate it links) go up exactly as the source
+  // has them, including tracked files a .gitignore matches (engine/.cargo/config.toml): together
+  // they are the engine key launcher.json pins, and the bundle build and approval refuse a pin
+  // that isn't the published tree's.
+  const sourceTrees = ENGINE_SOURCE_DIRS.map((dir) => [dir, treeAt(repoRoot, sourceSha, dir)]).filter(([, tree]) => tree);
+  if (sourceTrees.length) {
+    git(["add", "-f", "--", ...sourceTrees.map(([dir]) => dir)]);
+    const staged = git(["write-tree"]);
+    for (const [dir, tree] of sourceTrees) {
+      const stagedTree = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${staged}:${dir}`], { cwd: workDir, encoding: "utf8" }).stdout.trim();
+      if (stagedTree !== tree) {
+        throw new Error(`The published ${dir} would be ${stagedTree.slice(0, 12) || "missing"}, not the source's ${tree.slice(0, 12)}.`);
+      }
     }
+    const published = engineKeyOf(workDir, staged);
+    const source = engineKeyOf(repoRoot, sourceSha);
+    if (published !== source) throw new Error(`The published engine key would be ${published?.slice(0, 12)}, not the source's ${source?.slice(0, 12)}.`);
   }
   if (fetched && spawnSync("git", ["diff", "--cached", "--quiet", "FETCH_HEAD"], { cwd: workDir }).status === 0) {
     publishedTip = git(["rev-parse", "HEAD"]);

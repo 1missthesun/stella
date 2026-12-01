@@ -71,7 +71,10 @@ import {
 import { createAnthropicAssembler } from "./assemble/anthropic.js";
 import { createGoogleAssembler } from "./assemble/google.js";
 import { createOpenAICompletionsAssembler } from "./assemble/openai-completions.js";
-import { createOpenAIResponsesAssembler } from "./assemble/openai-responses.js";
+import {
+  createOpenAIResponsesAssembler,
+  responsesResultFailure,
+} from "./assemble/openai-responses.js";
 import { createSseParser, frameJson, type SseFrame } from "./assemble/sse.js";
 import type { Assembler } from "./assemble/types.js";
 import { openClientStream, type ClientStream } from "./client-stream.js";
@@ -1541,7 +1544,7 @@ const relayManaged = async (
       /application\/json/iu.test(contentType) &&
       !/text\/event-stream/iu.test(contentType);
     let assembled: Record<string, unknown> | null = null;
-    let assemblyFailure: { message: string; detail?: unknown } | null = null;
+    let assemblyFailure: { message: string; detail?: unknown; final?: boolean } | null = null;
     let budgetStop: AttemptCost | null = null;
 
     try {
@@ -1552,7 +1555,11 @@ const relayManaged = async (
         usageParser.pushText(text);
         const parsed = JSON.parse(text) as unknown;
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          assembled = parsed as Record<string, unknown>;
+          const body = parsed as Record<string, unknown>;
+          const failure =
+            protocol === "openai-responses" ? responsesResultFailure(body) : null;
+          if (failure) assemblyFailure = failure;
+          else assembled = body;
         } else {
           assemblyFailure = {
             message: "The model provider returned a non-object JSON body.",
@@ -1660,6 +1667,7 @@ const relayManaged = async (
               assemblyFailure = {
                 message: outcome.message,
                 detail: outcome.detail,
+                final: outcome.final,
               };
             }
           }
@@ -1699,7 +1707,7 @@ const relayManaged = async (
       );
       await finish(
         "failed",
-        firstUpstreamByte ? costOf(usage, false) : nothingBilled,
+        firstUpstreamByte ? costOf(usage, assemblyFailure?.final === true) : nothingBilled,
         upstream.status,
         !firstUpstreamByte,
       );

@@ -7,7 +7,7 @@ import { EngineScopedModelList } from "./EngineScopedModelList";
 import { InAgentModelPicker } from "./model-picker-scope";
 import { ProviderOnlyPicker, type ProviderOption, } from "./ProviderOnlyPicker";
 import { VoiceCatalogPicker } from "./VoiceCatalogPicker";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceVisible, useStellaLiveVoicePlan } from "@/shared/lib/realtime-voice-visibility";
 import { coerceRealtimeVoiceProvider, resolveReadAloudProvider, type ReadAloudVoiceProvider, type RealtimeVoicePreferences, type RealtimeVoiceUnderlyingProvider, } from "@stella/contracts/local-preferences";
 import { useStellaModelsSignIn } from "@/global/auth/hooks/use-stella-models-sign-in";
 import { saveModelSelection } from "@/global/settings/lib/save-model-selection";
@@ -153,7 +153,13 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
     const runsElsewhere = destination.kind !== "here";
     const askToSignInForStella = useStellaModelsSignIn();
     const imageProviderOptions = useByokProviderOptions(IMAGE_PROVIDER_OPTIONS);
-    const voiceProviderOptions = useByokProviderOptions(VOICE_PROVIDER_OPTIONS);
+    const stellaLiveVoice = useStellaLiveVoicePlan();
+    const voiceProviderChoices = useByokProviderOptions(VOICE_PROVIDER_OPTIONS);
+    // Stella's own live voice is on paid plans only; Free can still talk on its own key.
+    const voiceProviderOptions = useMemo(
+        () => stellaLiveVoice ? voiceProviderChoices : voiceProviderChoices.filter((option) => option.key !== "stella"),
+        [stellaLiveVoice, voiceProviderChoices],
+    );
     const voiceVisible = useRealtimeVoiceVisible();
     const { allModels, defaults: stellaDefaultModels, groups, refresh, refreshing, audience, error: catalogError, } = useModelCatalog();
     useEffect(() => rediscoverLocalModels(), []);

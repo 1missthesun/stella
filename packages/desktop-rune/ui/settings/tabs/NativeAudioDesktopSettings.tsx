@@ -7,6 +7,7 @@ import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recov
 import { useT } from "@/shared/i18n";
 import {
   loadRealtimeVoiceVisible,
+  useRealtimeVoiceOffered,
   useRealtimeVoiceVisible,
 } from "@/shared/lib/realtime-voice-visibility";
 
@@ -97,6 +98,7 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
   const s = useSettings();
   const t = useT();
   const voiceVisible = useRealtimeVoiceVisible();
+  const voiceOffered = useRealtimeVoiceOffered();
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ export function NativeWakeWordRow({ micEnabled }: { micEnabled: boolean }) {
     });
   }, []);
 
-  if (!micEnabled || !voiceVisible) return null;
+  if (!micEnabled || !voiceOffered) return null;
 
   return (
     <SettingsRow>

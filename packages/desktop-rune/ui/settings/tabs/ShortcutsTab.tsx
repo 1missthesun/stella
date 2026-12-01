@@ -6,7 +6,7 @@ import { SettingsTabHeader } from "../AiryControls";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { shortcutRecorderProps } from "../../shell/shortcut-recorder";
 
 function formatShortcutForDisplay(shortcut: string, offLabel: string): string[] {
@@ -42,7 +42,7 @@ export function ShortcutsTab() {
   const s = useSettings();
   const sPill = usePill();
   const t = useT();
-  const voiceVisible = useRealtimeVoiceVisible();
+  const voiceVisible = useRealtimeVoiceOffered();
   const actionLabel = useCallback(
     (action: ShortcutAction) => t(`settings.shortcuts.actions.${action}`),
     [t],

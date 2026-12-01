@@ -13,7 +13,7 @@ import type { ChatContext } from "@/shared/types/desktop";
 import { useComposerMessage, useComposerMessageStore } from "@/features/chat/hooks/use-composer-message-state";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
 import { setReadAloudEnabled } from "@/features/voice/services/read-aloud/read-aloud-pref";
-import { useRealtimeVoiceVisible } from "@/shared/lib/realtime-voice-visibility";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 import { useT } from "@/shared/i18n";
 import { useCompanionBubbles } from "@/shell/companion/use-companion-bubbles";
 import { Icon, Icons, WorkingDots, type IconData } from "../../kit";
@@ -219,7 +219,7 @@ export function CompanionPanelRoot() {
   const { dragging, onDrag, onContextMenu } = useMarkPress();
 
   const arcVisible = hovered || expanded;
-  const showVoice = useRealtimeVoiceVisible();
+  const showVoice = useRealtimeVoiceOffered();
   const toggleVoice = useCallback(() => {
     api?.voice?.toggleRtc?.();
   }, [api]);

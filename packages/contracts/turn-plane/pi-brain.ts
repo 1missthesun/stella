@@ -210,6 +210,12 @@ export const decidePiBrainClaim = (args: {
 
 export type PiBrainResponse = { record: PiBrainRecord | null };
 
+/** POST body that clears the chat's place (Automatic): no device or cloud holds it until one claims it or is picked. */
+export type PiBrainClear = { clear: true };
+
+export const isPiBrainClear = (value: unknown): value is PiBrainClear =>
+  Boolean(value) && typeof value === "object" && (value as { clear?: unknown }).clear === true;
+
 export const piBrainPath = (conversationId: string): string =>
   `/conversations/${encodeURIComponent(conversationId)}/pi-brain`;
 

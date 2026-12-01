@@ -1,6 +1,7 @@
 import { parseSafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import {
   parsePiBrainClaim,
+  isPiBrainClear,
   parsePiBrainHost,
   PI_BRAIN_ELSEWHERE_CODE,
   piBrainHostName,
@@ -257,6 +258,10 @@ export abstract class OrchestratorLocalTurn extends OrchestratorJournalWrites {
     const owner = await this.localTurnOwner(request);
     if (owner instanceof Response) return owner;
     const body = await request.json().catch(() => null);
+    if (isPiBrainClear(body)) {
+      await this.clearPiBrain();
+      return json({ record: null } satisfies PiBrainResponse);
+    }
     const host = parsePiBrainHost(body);
     if (!host) return json({ error: "Name the cloud or a device." }, 400);
     const failover =

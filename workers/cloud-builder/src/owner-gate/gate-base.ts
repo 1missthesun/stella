@@ -63,7 +63,6 @@ import {
   dispatchesTableDdl,
 } from "./schema.js";
 import { withTimeout, log } from "./support.js";
-import { OwnerGateIoProbe } from "./io-probe.js";
 
 export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   protected schemaReady = false;
@@ -92,17 +91,8 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   protected cloudChatReaderPreparationState?: Map<string, Promise<void>>;
   protected cloudChatReaderPreparedState?: Set<string>;
 
-  /** TEMPORARY one-day residency diagnostic; see io-probe.ts. */
-  protected readonly ioProbe: OwnerGateIoProbe;
-
   constructor(ctx: DurableObjectState, env: OwnerGateEnv) {
-    const ioProbe = new OwnerGateIoProbe(
-      () => ctx.id.name ?? "",
-      (event, fields) => log("info", event, fields),
-    );
-    super(ctx, ioProbe.env(env));
-    this.ioProbe = ioProbe;
-    ioProbe.watchWaitUntil(ctx);
+    super(ctx, env);
     try {
       ctx.setWebSocketAutoResponse(
         new WebSocketRequestResponsePair(

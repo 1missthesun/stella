@@ -2721,7 +2721,6 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         preserveExisting: false,
         afterAlarm: true,
       });
-      this.ioProbe.report();
     }
   }
 }

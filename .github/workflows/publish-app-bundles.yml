@@ -3,7 +3,9 @@ name: Publish App Bundles
 # Builds the app bundles a first install opens Stella from (scripts/publish-app-bundle.mjs) for
 # the published app source of a namespace, each on its own platform with the Bun the launcher
 # installs there, and with publish on uploads them to R2 app-bundles/<namespace>/<commit>/ and
-# points app-bundles/<namespace>/app-bundle.json (the backend's APP_BUNDLE_MANIFEST_URL) at them.
+# points the branch's manifest at them: app-bundles/<namespace>/app-bundle-rune.json (the backend's
+# APP_BUNDLE_MANIFEST_URL_RUNE) for rune, app-bundle.json (APP_BUNDLE_MANIFEST_URL, what launchers
+# from before the channel split read) for main (packages/contracts/app-source-channel.ts).
 # Platforms built elsewhere (`build --upload` on a machine of that platform) keep their entries:
 # assemble gathers every platform published for the commit.
 
@@ -15,6 +17,11 @@ on:
         type: choice
         options: [stella-app-prod, stella-app-dev]
         default: stella-app-prod
+      branch:
+        description: "Upstream branch (rune: every release since the channel split; main: the last with Electron)"
+        type: choice
+        options: [rune, main]
+        default: rune
       platforms:
         description: "Platforms to build here (comma-separated, or all)"
         type: string
@@ -24,7 +31,7 @@ on:
         type: string
         default: ""
       publish:
-        description: "Upload to R2 and move the namespace's app-bundle.json (off: build only)"
+        description: "Upload to R2 and move the branch's manifest (off: build only)"
         type: boolean
         default: false
 
@@ -50,6 +57,7 @@ jobs:
           NAMESPACE: ${{ inputs.namespace }}
           PLATFORMS: ${{ inputs.platforms }}
           COMMIT: ${{ inputs.commit }}
+          BRANCH: ${{ inputs.branch }}
         run: |
           set -euo pipefail
           case "$NAMESPACE" in
@@ -62,7 +70,7 @@ jobs:
             token=$(jq -r .upstream.token <<<"$access")
             echo "::add-mask::$token"
             COMMIT=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
-              git ls-remote "$remote" refs/heads/main | cut -f1)
+              git ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)
           fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "No upstream commit ($COMMIT)"; exit 1; }
           all='[{"platform":"linux-x64","runner":"ubuntu-24.04"},{"platform":"linux-arm64","runner":"ubuntu-24.04-arm"},{"platform":"darwin-arm64","runner":"macos-15"},{"platform":"darwin-x64","runner":"macos-15-intel"},{"platform":"win-x64","runner":"windows-2025"},{"platform":"win-arm64","runner":"windows-11-arm"}]'
@@ -95,7 +103,7 @@ jobs:
         with:
           node-version: 24
       - name: Build
-        run: node scripts/publish-app-bundle.mjs build --namespace "${{ inputs.namespace }}" --commit "${{ needs.plan.outputs.commit }}" --out out
+        run: node scripts/publish-app-bundle.mjs build --namespace "${{ inputs.namespace }}" --branch "${{ inputs.branch }}" --commit "${{ needs.plan.outputs.commit }}" --out out
       - uses: actions/upload-artifact@v4
         with:
           name: app-bundle-${{ matrix.platform }}
@@ -130,4 +138,4 @@ jobs:
           if [ -d out ] && [ -n "$(ls -A out)" ]; then
             node scripts/publish-app-bundle.mjs upload --namespace "${{ inputs.namespace }}" --dir out
           fi
-          node scripts/publish-app-bundle.mjs assemble --namespace "${{ inputs.namespace }}" --commit "${{ needs.plan.outputs.commit }}"
+          node scripts/publish-app-bundle.mjs assemble --namespace "${{ inputs.namespace }}" --branch "${{ inputs.branch }}" --commit "${{ needs.plan.outputs.commit }}"

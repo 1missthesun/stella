@@ -84,7 +84,15 @@ static const char *kBunVersion = "1.4.4";
 #define STELLA_WIDEN_(text) L##text
 #define STELLA_WIDEN(text) STELLA_WIDEN_(text)
 static const wchar_t *kDefaultBackendURL = STELLA_WIDEN(STELLA_DEFAULT_BACKEND_URL);
+// The local name of the published version (refs/heads/main, refs/remotes/stella-upstream/main),
+// whichever upstream branch it came from. The published source has two branches
+// (packages/contracts/app-source-channel.ts): main stops at the last release with Electron in it,
+// every release since goes to rune. This launcher follows rune, and main in a namespace that has no
+// rune branch yet.
 static const char *kUpstreamBranch = "main";
+static const char *kLegacyUpstreamBranch = "main";
+static const char *kRuneUpstreamBranch = "rune";
+static const wchar_t *kUpstreamBranchEnv = L"STELLA_LAUNCHER_UPSTREAM_BRANCH";
 static const char *kUpstreamRemoteName = "stella-upstream";
 static const char *kKnownGoodRef = "refs/stella/known-good";
 // What going back to the last working version left (the version that broke).
@@ -1333,6 +1341,8 @@ static Env electronEnvironment(const wstring &pipeName) {
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
+    // Stella follows the branch this launcher follows (app-source-channel.ts).
+    env[kUpstreamBranchEnv] = wide(kRuneUpstreamBranch);
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
     env.erase(L"STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backendOverride && gHasServer) {
@@ -3018,8 +3028,41 @@ static DWORD parentProcessId(DWORD pid) {
     return parent;
 }
 
-// The app bundle the backend offers a first install (bootstrap's "bundle").
+// The app bundle the backend offers a first install: bootstrap's "channels.rune.bundle", else its
+// "bundle" (main's).
 static string gBundleManifest;
+
+// The upstream branch followed: rune until the remote turns out not to have one.
+static std::mutex gUpstreamBranchLock;
+static string gUpstreamBranch = kRuneUpstreamBranch;
+
+static string followedUpstreamBranch() {
+    std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
+    return gUpstreamBranch;
+}
+
+static bool missingRemoteBranch(const string &message) {
+    for (const char *sign : {"couldn't find remote ref", "not found in upstream", "Could not find remote branch",
+                             "no such ref was fetched"})
+        if (message.find(sign) != string::npos) return true;
+    return false;
+}
+
+// Runs body with the followed branch, again with main when the remote has no such branch.
+template <typename Body> static void withUpstreamBranch(Body body) {
+    string branch = followedUpstreamBranch();
+    try {
+        body(branch);
+    } catch (const LauncherError &error) {
+        if (branch == kLegacyUpstreamBranch || !missingRemoteBranch(error.message)) throw;
+        LOG("upstream: no %s branch yet; following %s", branch.c_str(), kLegacyUpstreamBranch);
+        {
+            std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
+            gUpstreamBranch = kLegacyUpstreamBranch;
+        }
+        body(string(kLegacyUpstreamBranch));
+    }
+}
 
 static void bootstrapAccess(string &remote, string &token) {
     wstring base = backendURL();
@@ -3031,7 +3074,9 @@ static void bootstrapAccess(string &remote, string &token) {
     mj_value *json = mj_parse(r.body.data(), r.body.size());
     if (!json) fail("The app source bootstrap returned an unexpected body.");
     {
-        const char *manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
+        const char *manifest =
+            mj_get_string(mj_get(mj_get(mj_get(json, "channels"), kRuneUpstreamBranch), "bundle"), "manifest");
+        if (!manifest || !*manifest) manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
         gBundleManifest = manifest ? manifest : "";
     }
     const mj_value *body = mj_get(json, "upstream");
@@ -3063,18 +3108,34 @@ static void cloneSource() {
     } else {
         string token;
         bootstrapAccess(remote, token);
-        args.push_back("--branch");
-        args.push_back(kUpstreamBranch);
         env = {{L"GIT_CONFIG_COUNT", L"2"},
                {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
                {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
                {L"GIT_CONFIG_KEY_1", L"protocol.version"},
                {L"GIT_CONFIG_VALUE_1", L"1"}};
     }
-    args.push_back(remote);
-    args.push_back(utf8(staging));
     LOG("install: cloning %s", remote.c_str());
-    gGit->run(args, P.installRoot(), env);
+    if (O.source.empty()) {
+        string taken;
+        withUpstreamBranch([&](const string &branch) {
+            removeTree(staging);
+            vector<string> full = args;
+            full.insert(full.end(), {"--branch", branch, remote, utf8(staging)});
+            gGit->run(full, P.installRoot(), env);
+            taken = branch;
+        });
+        if (taken != kUpstreamBranch) {
+            // The clone names the branch it took; Stella and recovery read the published version
+            // from the local names.
+            string gd = utf8(staging + L"\\.git"), remoteRef = string("refs/remotes/") + kUpstreamRemoteName + "/";
+            gGit->run({"--git-dir", gd, "update-ref", remoteRef + kUpstreamBranch, remoteRef + taken}, P.installRoot());
+            gGit->run({"--git-dir", gd, "branch", "-q", "-M", taken, kUpstreamBranch}, P.installRoot());
+        }
+    } else {
+        args.push_back(remote);
+        args.push_back(utf8(staging));
+        gGit->run(args, P.installRoot(), env);
+    }
     if (!MoveFileExW(staging.c_str(), P.app().c_str(), 0)) fail(format("could not move the checkout into place (error %lu)", GetLastError()));
     LOG("install: source at %s", gGit->run({"rev-parse", "HEAD"}, P.app()).c_str());
 }
@@ -4579,8 +4640,9 @@ static string fetchPublished() {
                                                   {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
                                                   {L"GIT_CONFIG_KEY_1", L"protocol.version"},
                                                   {L"GIT_CONFIG_VALUE_1", L"1"}};
-        gGit->run({"fetch", "--quiet", "--no-tags", remote, string("+refs/heads/") + kUpstreamBranch + ":" + upstream},
-                  app, env);
+        withUpstreamBranch([&](const string &branch) {
+            gGit->run({"fetch", "--quiet", "--no-tags", remote, "+refs/heads/" + branch + ":" + upstream}, app, env);
+        });
     }
     return gGit->run({"rev-parse", "--verify", upstream + "^{commit}"}, app);
 }
@@ -4957,9 +5019,9 @@ static void catchUpStuckUpdate() {
                                                   {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
                                                   {L"GIT_CONFIG_KEY_1", L"protocol.version"},
                                                   {L"GIT_CONFIG_VALUE_1", L"1"}};
-        gGit->run({"fetch", "--quiet", "--no-tags", remote,
-                   string("+refs/heads/") + kUpstreamBranch + ":" + upstream},
-                  app, env);
+        withUpstreamBranch([&](const string &branch) {
+            gGit->run({"fetch", "--quiet", "--no-tags", remote, "+refs/heads/" + branch + ":" + upstream}, app, env);
+        });
     }
     string tip = gGit->run({"rev-parse", "--verify", upstream + "^{commit}"}, app);
     if (!hasPath(tip, kFixedUpdateCheck)) {
@@ -5575,7 +5637,12 @@ private:
 // Stage 2: PortableGit, the git checkout of the bundle's commit, its signature, the packages.
 static void hydrate(bool rune) {
     wstring app = P.app(), gitDir = app + L"\\.git-hydrate", finalDir = app + L"\\.git";
-    string branch = O.sourceRef.empty() ? kUpstreamBranch : O.sourceRef;
+    string branch = O.sourceRef.empty() ? followedUpstreamBranch() : O.sourceRef;
+    // The upstream's branch lands on the local name the published version is read from, unless a
+    // source ref was named.
+    auto localRef = [&](const string &b) {
+        return string("refs/remotes/") + kUpstreamRemoteName + "/" + (O.sourceRef.empty() ? string(kUpstreamBranch) : b);
+    };
     string commit;
     {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
@@ -5619,12 +5686,17 @@ static void hydrate(bool rune) {
         hgit({"remote", "add", kUpstreamRemoteName, remote});
         if (hydrateHistory(gitDir, commit)) {
             // The upstream's branch as of the bundle; Stella fetches what came after.
-            hgit({"update-ref", string("refs/remotes/") + kUpstreamRemoteName + "/" + branch, commit});
+            hgit({"update-ref", localRef(branch), commit});
         } else {
             ULONGLONG started = GetTickCount64();
-            gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
-                       "+refs/heads/" + branch + ":refs/remotes/" + kUpstreamRemoteName + "/" + branch},
-                      app, auth);
+            auto fetchBranch = [&](const string &b) {
+                gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
+                           "+refs/heads/" + b + ":" + localRef(b)},
+                          app, auth);
+                branch = b;
+            };
+            if (O.sourceRef.empty()) withUpstreamBranch(fetchBranch);
+            else fetchBranch(branch);
             LOG("hydrate: fetched %s in %.1fs", branch.c_str(), (GetTickCount64() - started) / 1000.0);
         }
         if (gGit->raw({"--git-dir", gd, "cat-file", "-e", commit + "^{commit}"}, app).code != 0) {

@@ -4,6 +4,7 @@ import {
   APP_SOURCE_RELEASES_PATH,
   type AppSourceReleaseFrame,
 } from "@stella/contracts/backend/app-source";
+import { LEGACY_UPSTREAM_BRANCH, RUNE_UPSTREAM_BRANCH } from "@stella/contracts/app-source-channel";
 import { SOCKET_KEEPALIVE_PING, SOCKET_KEEPALIVE_PONG } from "@stella/contracts/backend/protocol";
 import type { Env } from "./build-session/shared/env.js";
 import { errorMessage, log } from "./build-session/shared/keys.js";
@@ -14,10 +15,18 @@ const RECORD_KEY = "published";
 const MIN_CHECK_INTERVAL_MS = 2_000;
 const STALE_RECORD_MS = 10 * 60_000;
 
-type PublishedRecord = { version: string | null; checkedAt: number };
+type Versions = { main: string | null; rune: string | null };
+// `version` is main's tip; `versions` (from the channel split on) has each branch's. A record written
+// before the split has no `versions`.
+type PublishedRecord = { version: string | null; versions?: Versions; checkedAt: number };
 
-const frame = (version: string | null) =>
-  JSON.stringify({ t: "published", version } satisfies AppSourceReleaseFrame);
+const versionsOf = (record: PublishedRecord): Versions =>
+  record.versions ?? { main: record.version, rune: null };
+
+const frame = (record: PublishedRecord) => {
+  const versions = versionsOf(record);
+  return JSON.stringify({ t: "published", version: versions.main, versions } satisfies AppSourceReleaseFrame);
+};
 
 export class AppReleaseChannel extends DurableObject<Env> {
   private checking: { promise: Promise<PublishedRecord>; read: { at: number | null } } | null = null;
@@ -35,7 +44,7 @@ export class AppReleaseChannel extends DurableObject<Env> {
     }
     if (request.method === "POST") {
       const record = await this.check(Date.now());
-      return Response.json({ version: record.version }, { headers: { "cache-control": "no-store" } });
+      return Response.json({ version: record.version, versions: versionsOf(record) }, { headers: { "cache-control": "no-store" } });
     }
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { allow: "GET, POST" } });
   }
@@ -46,7 +55,7 @@ export class AppReleaseChannel extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
-    if (record) server.send(frame(record.version));
+    if (record) server.send(frame(record));
     if (record && Date.now() - record.checkedAt > STALE_RECORD_MS) {
       this.ctx.waitUntil(this.check().catch(() => {}));
     }
@@ -72,22 +81,24 @@ export class AppReleaseChannel extends DurableObject<Env> {
       const wait = previous ? previous.checkedAt + MIN_CHECK_INTERVAL_MS - Date.now() : 0;
       if (wait > 0) await Effect.runPromise(Effect.sleep(wait));
       read.at = Date.now();
-      let version: string | null;
+      let versions: Versions;
       try {
-        version = await this.readUpstream();
+        versions = await this.readUpstream();
       } catch (error) {
         log("error", "app_source_release_check_failed", { message: errorMessage(error) });
         throw error;
       }
-      const next: PublishedRecord = { version, checkedAt: Date.now() };
+      const version = versions.main;
+      const next: PublishedRecord = { version, versions, checkedAt: Date.now() };
       this.ctx.storage.kv.put(RECORD_KEY, next);
-      if (version !== (previous?.version ?? null)) {
+      const before = previous ? versionsOf(previous) : { main: null, rune: null };
+      if (versions.main !== before.main || versions.rune !== before.rune) {
         const sockets = this.ctx.getWebSockets();
         let sent = 0;
         for (const socket of sockets) {
           if (socket.readyState !== WebSocket.OPEN) continue;
           try {
-            socket.send(frame(version));
+            socket.send(frame(next));
             sent += 1;
           } catch {
           }
@@ -106,17 +117,28 @@ export class AppReleaseChannel extends DurableObject<Env> {
     return promise;
   }
 
-  private async readUpstream(): Promise<string | null> {
+  private async readUpstream(): Promise<Versions> {
     let repo: ArtifactsRepo;
     try {
       repo = await this.env.ARTIFACTS.get(UPSTREAM_REPO);
     } catch (error) {
-      if (error instanceof Error && (error as { code?: unknown }).code === "NOT_FOUND") return null;
+      if (error instanceof Error && (error as { code?: unknown }).code === "NOT_FOUND") return { main: null, rune: null };
       throw error;
     }
+    const tipOf = async (ref: string) => {
+      try {
+        const [tip] = await repo.log({ ref, limit: 1 });
+        return tip?.hash ?? null;
+      } catch (error) {
+        // A branch not published yet (rune before the channel split).
+        const code = (error as { code?: unknown }).code;
+        if (code === "NOT_FOUND" || /not found|unknown ref|no such|does not exist/i.test(errorMessage(error))) return null;
+        throw error;
+      }
+    };
     try {
-      const [tip] = await repo.log({ ref: "main", limit: 1 });
-      return tip?.hash ?? null;
+      const [main, rune] = await Promise.all([tipOf(LEGACY_UPSTREAM_BRANCH), tipOf(RUNE_UPSTREAM_BRANCH)]);
+      return { main, rune };
     } finally {
       (repo as unknown as { [Symbol.dispose]?: () => void })[Symbol.dispose]?.();
     }

@@ -132,8 +132,47 @@ enum Pins {
     ]
 
     static let defaultBackendURL = Deployment.backendURL
+    /// The local name of the published version: `refs/heads/main` and `refs/remotes/stella-upstream/main`,
+    /// whichever upstream branch it came from (UpstreamChannel).
     static let upstreamBranch = "main"
     static let upstreamRemoteName = "stella-upstream"
+}
+
+/// The published source has two branches (packages/contracts/app-source-channel.ts): main stops at the
+/// last release with Electron in it, every release since goes to rune. This launcher follows rune, and
+/// main in a namespace that has no rune branch yet; both land on the same local names.
+enum UpstreamChannel {
+    static let legacy = "main"
+    static let rune = "rune"
+    static let env = "STELLA_LAUNCHER_UPSTREAM_BRANCH"
+
+    private static let lock = NSLock()
+    private static var current = rune
+
+    /// The upstream branch followed now.
+    static var followed: String {
+        lock.lock(); defer { lock.unlock() }
+        return current
+    }
+
+    /// Runs `body` with the followed branch, again with main when the remote has no such branch.
+    static func withFallback<T>(_ body: (String) throws -> T) throws -> T {
+        let branch = followed
+        do {
+            return try body(branch)
+        } catch {
+            guard branch != legacy, isMissingBranch(error) else { throw error }
+            log("upstream: no \(branch) branch yet; following \(legacy)")
+            lock.lock(); current = legacy; lock.unlock()
+            return try body(legacy)
+        }
+    }
+
+    static func isMissingBranch(_ error: Error) -> Bool {
+        let text = String(describing: error)
+        return ["couldn't find remote ref", "not found in upstream", "Could not find remote branch", "no such ref was fetched"]
+            .contains { text.contains($0) }
+    }
 }
 
 final class Logger {

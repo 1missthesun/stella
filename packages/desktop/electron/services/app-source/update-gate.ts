@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
+import { RUNE_UPSTREAM_BRANCH, upstreamBranchFromEnv, LEGACY_UPSTREAM_BRANCH } from "@stella/contracts/app-source-channel";
 
 export type GateResult = { ok: true } | { ok: false; output: string };
 
@@ -38,6 +39,16 @@ try {
 export const runsOnRune = () => process.env.STELLA_LAUNCHER_ENGINE === "rune";
 const RUNE_HOST_BUILDER = path.join("packages", "desktop-rune", "host", "services", "host-bundle-build.ts");
 const RUNE_HOST_BUILD = path.join("packages", "desktop-rune", ".cache", "host", "current.json");
+
+// A version without the Electron app (app-source-channel.ts) runs only on Rune, and only a launcher
+// that follows the rune branch starts it right: older ones may pick Electron for it, and fetch main
+// beside it. Under any other launcher it waits until a newer launcher has taken over.
+const ELECTRON_ENTRY = "packages/desktop/electron/start.mjs";
+const runsOnlyOnRune = async (cwd: string, commit: string) =>
+  (await gitRaw(cwd, ["cat-file", "-e", `${commit}:${ELECTRON_ENTRY}`])).code !== 0;
+const launcherFollowsRune = () => upstreamBranchFromEnv(process.env, LEGACY_UPSTREAM_BRANCH) === RUNE_UPSTREAM_BRANCH;
+export const NEEDS_NEWER_LAUNCHER =
+  "This version of Stella needs a newer Stella launcher. It installs once Stella has restarted on the new launcher.";
 
 const BUILD_ROOTS = [
   "scripts/lib/",
@@ -232,18 +243,26 @@ export const buildOnScratch = async (args: {
   signal?: AbortSignal;
 }): Promise<ScratchBuild> => {
   const { cwd, commit, scratch } = args;
-  const rune = runsOnRune();
+  const startedAt = Date.now();
+  const runeOnly = await runsOnlyOnRune(cwd, commit);
+  if (runeOnly && !launcherFollowsRune()) return { ok: false, ms: 0, output: NEEDS_NEWER_LAUNCHER };
+  // A version that runs only on Rune is checked the way Rune builds it, with the launcher's Bun when
+  // this Stella runs on Electron.
+  const rune = runsOnRune() || runeOnly;
+  const bun = runsOnRune() ? process.execPath : process.env.STELLA_BUN_PATH?.trim();
+  if (rune && !bun) {
+    return { ok: false, ms: 0, output: "This version of Stella runs only on the Rune engine, and the launcher named no Bun to check it with." };
+  }
   // Kept Electron bundles are adopted at Electron's next start; the Rune host builds its own.
   const keep = rune ? undefined : args.keep;
   const options = { background: args.background, signal: args.signal };
-  const startedAt = Date.now();
   const attempt = async (whole: boolean) => {
     await writeTree(cwd, commit, scratch, whole, options);
     await linkNodeModules(cwd, scratch);
     await copyEnvFiles(cwd, scratch);
     if (rune) {
       const builder = path.join(scratch, RUNE_HOST_BUILDER);
-      return await run(process.execPath, [builder], {
+      return await run(bun!, [builder], {
         cwd: path.dirname(builder),
         timeoutMs: BUILD_TIMEOUT_MS,
         ...options,
@@ -295,6 +314,10 @@ export const checkMergedUpdate = async (
   log: Log,
   options: { background?: boolean; signal?: AbortSignal; keep?: string } = {},
 ): Promise<GateResult> => {
+  if (!launcherFollowsRune() && (await runsOnlyOnRune(cwd, commit))) {
+    log("app-source.update-gate", { code: 1, ms: 0, refused: "needs a launcher that follows rune" });
+    return { ok: false, output: NEEDS_NEWER_LAUNCHER };
+  }
   const files = await changedFiles(cwd, "HEAD", commit);
   const keep = runsOnRune() ? undefined : options.keep;
   if (files && !keep && !(await touchesBundleInputs(cwd, files))) {

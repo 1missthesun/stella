@@ -8,6 +8,10 @@
 //   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
 //   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history]
 //
+// --branch names the upstream branch (default main; packages/contracts/app-source-channel.ts). A
+// branch other than main has its own moving manifest, app-bundle-<branch>.json, which the
+// backend's APP_BUNDLE_MANIFEST_URL_<BRANCH> names; main's app-bundle.json is what older launchers read.
+//
 // build: fetches the namespace's upstream (the backend's bootstrap, as a launcher does) at its
 // tip or --commit and builds this platform's bundle into <out>/<commit>/: the archive, named by
 // its sha256, and app-<platform>.json, the platform's manifest entry. --upload puts both in R2.
@@ -62,6 +66,9 @@ if (!["build", "upload", "assemble"].includes(mode)) {
 const namespace = option("namespace") || fail("Pass --namespace (stella-app-dev or stella-app-prod).");
 const backend = (option("backend") || NAMESPACE_BACKENDS[namespace] || fail(`No backend known for ${namespace}; pass --backend.`)).replace(/\/+$/, "");
 const prefix = `app-bundles/${namespace}`;
+const branch = option("branch", "main");
+if (!/^[a-z][a-z0-9-]*$/.test(branch)) fail(`Bad --branch ${branch}.`);
+const MANIFEST = branch === "main" ? "app-bundle.json" : `app-bundle-${branch}.json`;
 const baseUrl = (option("base-url") || `${RELEASES}/${prefix}`).replace(/\/+$/, "");
 const platform = `${{ darwin: "darwin", linux: "linux", win32: "win" }[process.platform]}-${process.arch}`;
 
@@ -99,9 +106,9 @@ const upstreamAccess = async () => {
 
 const upstreamTip = async () => {
   const { remote, env } = await upstreamAccess();
-  const line = run("git", ["ls-remote", remote, "refs/heads/main"], { env }).split("\n")[0] ?? "";
+  const line = run("git", ["ls-remote", remote, `refs/heads/${branch}`], { env }).split("\n")[0] ?? "";
   const tip = line.split(/\s+/)[0];
-  if (!/^[0-9a-f]{40}$/.test(tip)) fail(`The upstream of ${namespace} has no main branch.`);
+  if (!/^[0-9a-f]{40}$/.test(tip)) fail(`The upstream of ${namespace} has no ${branch} branch.`);
   return tip;
 };
 
@@ -158,7 +165,7 @@ const checkoutUpstream = async (commit, dir) => {
   const git = (gitArgs) => run("git", ["--git-dir", gitDir, "--work-tree", dir, ...gitArgs], { env });
   fs.mkdirSync(dir, { recursive: true });
   git(["init", "-q"]);
-  git(["fetch", "-q", "--depth", "1", "--no-tags", remote, commit ?? "refs/heads/main"]);
+  git(["fetch", "-q", "--depth", "1", "--no-tags", remote, commit ?? `refs/heads/${branch}`]);
   const fetched = git(["rev-parse", "FETCH_HEAD^{commit}"]);
   if (commit && fetched !== commit) fail(`Fetched ${fetched} for ${commit}.`);
   git(["-c", "core.autocrlf=false", "checkout", "-q", "--force", fetched]);
@@ -304,12 +311,12 @@ if (mode === "assemble") {
   const manifest = { format: 1, commit, history, platforms };
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
-  fs.writeFileSync(path.join(target, "app-bundle.json"), text);
+  fs.writeFileSync(path.join(target, MANIFEST), text);
   if (!local) {
     r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", IMMUTABLE);
-    r2Put(`${prefix}/app-bundle.json`, path.join(target, "app-bundle.json"), "application/json", "public, max-age=60");
+    r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "public, max-age=60");
     fs.rmSync(target, { recursive: true, force: true });
   }
-  log(`${namespace} app-bundle.json → ${commit.slice(0, 12)}: ${found.join(", ")}${missing.length ? `; still cloning on ${missing.join(", ")}` : ""}`);
-  log(`APP_BUNDLE_MANIFEST_URL = ${local ? path.join(target, "app-bundle.json") : `${baseUrl}/app-bundle.json`}`);
+  log(`${namespace} ${MANIFEST} → ${commit.slice(0, 12)}: ${found.join(", ")}${missing.length ? `; still cloning on ${missing.join(", ")}` : ""}`);
+  log(`APP_BUNDLE_MANIFEST_URL${branch === "main" ? "" : `_${branch.toUpperCase()}`} = ${local ? path.join(target, MANIFEST) : `${baseUrl}/${MANIFEST}`}`);
 }

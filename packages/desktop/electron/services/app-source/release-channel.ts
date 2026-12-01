@@ -16,7 +16,8 @@ const MIN_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 5 * 60_000;
 
 export type ReleaseChannelOptions = {
-  onPublished: (version: string | null) => void;
+  /** `version` is main's tip; `versions` each branch's (from the channel split on, else absent). */
+  onPublished: (version: string | null, versions: { [branch: string]: string | null } | null) => void;
   log: (event: string, data?: Record<string, unknown>) => void;
 };
 
@@ -93,11 +94,13 @@ export class ReleaseChannel {
       }
       if (frame?.t !== "published") return;
       this.attempt = 0;
-      const version =
-        typeof frame.version === "string" && /^[0-9a-f]{40,64}$/.test(frame.version)
-          ? frame.version
+      const sha = (value: unknown) =>
+        typeof value === "string" && /^[0-9a-f]{40,64}$/.test(value) ? value : null;
+      const versions =
+        frame.versions && typeof frame.versions === "object"
+          ? Object.fromEntries(Object.entries(frame.versions).map(([branch, tip]) => [branch, sha(tip)]))
           : null;
-      this.options.onPublished(version);
+      this.options.onPublished(sha(frame.version), versions);
     };
     socket.onclose = (event) => {
       if (this.socket !== socket) return;

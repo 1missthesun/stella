@@ -86,6 +86,14 @@ export type AppSourceViews = {
 
 export const APP_SOURCE_RELEASES_PATH = "/api/app-source/releases";
 
-export type AppSourceReleaseFrame = { t: "published"; version: string | null };
+/**
+ * `version` is main's tip (what every older desktop reads); `versions` has each published branch's tip
+ * (app-source-channel.ts), from the channel split on.
+ */
+export type AppSourceReleaseFrame = {
+  t: "published";
+  version: string | null;
+  versions?: { main: string | null; rune?: string | null };
+};
 
 export const WEB_RENDERER_UPLOAD_PREFIX = "/api/app-source/web-renderer/";

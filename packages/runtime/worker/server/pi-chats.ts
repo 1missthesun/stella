@@ -623,7 +623,7 @@ export const piChatsFor = (
       },
       setStellaModel: (pick) => {
         const dataDir = session.config.get().stellaDataDirPath;
-        updateLocalModelPreferences(dataDir, conversationModelPatch(loadLocalPreferences(dataDir), pick));
+        updateLocalModelPreferences(dataDir, (current) => conversationModelPatch(current, pick));
       },
       agentLogs: {
         append: async (args) => {

@@ -5,6 +5,8 @@
 // this computer's own. Pickers reload on `stella:local-model-preferences-changed`, which this
 // fires when the chat or the computer's model changes.
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { isUnsupportedEngineCall } from "@stella/contracts/backend/engines";
+import type { BackendClient } from "@stella/contracts/backend/client";
 import type { LocalModelPreferences } from "@stella/contracts/desktop/ipc-contract";
 import { cloudExecutionFromLocal, localPatchForCloudExecution, sameCloudExecution } from "@/features/cloud/cloud-model-selection-mirror";
 import { chatComputer, followChatComputer, noteChatComputerSelection, useChatComputerKnown } from "@/features/execution-placement/chat-computer";
@@ -28,6 +30,26 @@ const CHAT_MODEL_KEYS = new Set<keyof LocalModelPreferences>([
 const EVERY_PROVIDER: ReadonlySet<string> = { has: () => true } as unknown as ReadonlySet<string>;
 
 const system = () => window.electronAPI?.system;
+
+const sameModel = (left: CloudExecutionSelection, right: CloudExecutionSelection): boolean =>
+  left.engine === right.engine && left.provider === right.provider && left.model === right.model;
+
+/** An effort change goes onto the model the computer holds when it arrives; returns the choice it holds then. */
+const sendToComputer = async (
+  client: BackendClient,
+  execution: CloudExecutionSelection,
+  current: CloudExecutionSelection,
+): Promise<CloudExecutionSelection> => {
+  if (sameModel(execution, current)) {
+    try {
+      return (await client.call("engines.setReasoningEffort", { reasoningEffort: execution.reasoningEffort })).selection;
+    } catch (error) {
+      if (!isUnsupportedEngineCall(error)) throw error;
+    }
+  }
+  await client.call("engines.setExecution", { execution });
+  return execution;
+};
 
 const withComputerModel = (device: LocalModelPreferences, selection: CloudExecutionSelection): LocalModelPreferences => ({
   ...device,
@@ -62,8 +84,9 @@ export const modelPreferences = {
     if (!execution) throw new Error("That model can't run on the other computer.");
     if (!sameCloudExecution(execution, target.selection)) {
       if (!target.client) throw new Error("The other computer isn't reachable.");
-      await target.client.call("engines.setExecution", { execution });
-      noteChatComputerSelection(target.conversationId, execution);
+      const held = await sendToComputer(target.client, execution, target.selection);
+      noteChatComputerSelection(target.conversationId, held);
+      return withComputerModel(saved, held);
     }
     return withComputerModel(saved, execution);
   },

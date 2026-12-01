@@ -400,6 +400,7 @@ import {
   IPC_PREFERENCES_READ_ALOUD_CHANGED,
   IPC_PREFERENCES_SET_LOCKED_COMPUTER_USE,
   IPC_PREFERENCES_SET_MODELS,
+  IPC_PREFERENCES_SET_MODELS_AT,
   IPC_PREFERENCES_SET_ONBOARDING_COMPLETED,
   IPC_PREFERENCES_SET_PREVENT_SLEEP,
   IPC_PREFERENCES_SET_READ_ALOUD,
@@ -749,6 +750,10 @@ export type LocalModelPreferences = {
   realtimeVoice: RealtimeVoicePreferences;
   memoryEnabled: boolean;
   memoryChoice: boolean | null;
+  /** Goes up with every write that changes these preferences, whoever makes it. */
+  modelRevision: number;
+  /** When `modelRevision` last went up. */
+  modelChangedAt: number;
 };
 
 export type LocalLlmOAuthProviderSummary = {
@@ -1281,6 +1286,11 @@ export type IpcInvokeContract = {
   [IPC_PREFERENCES_SET_MODELS]: Invoke<
     [payload: Partial<LocalModelPreferences>],
     LocalModelPreferences | null
+  >;
+  /** Saves `payload` only while the preferences are still at `revision`. */
+  [IPC_PREFERENCES_SET_MODELS_AT]: Invoke<
+    [payload: Partial<LocalModelPreferences>, revision: number],
+    { applied: boolean; preferences: LocalModelPreferences } | null
   >;
   [IPC_CHATGPT_LIST_MODELS]: Invoke<
     [],

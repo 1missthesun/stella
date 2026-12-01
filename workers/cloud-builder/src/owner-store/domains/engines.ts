@@ -509,6 +509,7 @@ type Selection = {
   selection: CloudExecutionSelection;
   execution: LegacyCloudExecutionSelection;
   selectedAt: number | null;
+  selectionUnreadable?: true;
 };
 
 const parseStored = (raw: string | null): CloudExecutionSelection | null => {
@@ -533,7 +534,7 @@ const readSelection = (db: OwnerDbReader): Selection => {
     : legacy && isLegacyCloudExecution(legacy)
       ? legacy
       : DEFAULT_EXECUTION;
-  return { selection, execution, selectedAt: stored ? row.updated_at : null };
+  return { selection, execution, selectedAt: row.updated_at, ...(stored ? {} : { selectionUnreadable: true as const }) };
 };
 
 const ACCOUNT_COLUMNS =
@@ -1724,10 +1725,7 @@ export const selectCloudModel = (ctx: OwnerContext, pick: string): CloudExecutio
   return execution;
 };
 
-const setExecution = (
-  ctx: OwnerContext,
-  args: EngineCalls["engines.setExecution"]["args"],
-): null => {
+const limitModelChanges = (ctx: OwnerContext): void =>
   enforceOwnerRateLimit(
     ctx.db,
     ctx.now,
@@ -1735,8 +1733,39 @@ const setExecution = (
     { count: 60, windowMs: 60_000 },
     "Too many model changes. Please wait a moment.",
   );
+
+const setExecution = (
+  ctx: OwnerContext,
+  args: EngineCalls["engines.setExecution"]["args"],
+): null => {
+  limitModelChanges(ctx);
   writeSelection(ctx, args.execution);
   return null;
+};
+
+const setExecutionIfUnpicked = (
+  ctx: OwnerContext,
+  args: EngineCalls["engines.setExecutionIfUnpicked"]["args"],
+): EngineCalls["engines.setExecutionIfUnpicked"]["result"] => {
+  limitModelChanges(ctx);
+  const picked = ctx.db.one("SELECT 1 AS present FROM engine_settings WHERE id = 1") !== null;
+  if (!picked) writeSelection(ctx, args.execution);
+  const { selection, selectedAt, selectionUnreadable } = readSelection(ctx.db);
+  return { applied: !picked, selection: selectionUnreadable ? null : selection, selectedAt };
+};
+
+const setReasoningEffort = (
+  ctx: OwnerContext,
+  args: EngineCalls["engines.setReasoningEffort"]["args"],
+): EngineCalls["engines.setReasoningEffort"]["result"] => {
+  limitModelChanges(ctx);
+  const current = readSelection(ctx.db);
+  if (current.selectionUnreadable) {
+    throw new RpcError("CONFLICT", "This model was picked in a newer version of Stella. Pick a model here to change its effort.");
+  }
+  const selection = parseExecution({ ...current.selection, reasoningEffort: args.reasoningEffort });
+  writeSelection(ctx, selection);
+  return { selection };
 };
 
 /**
@@ -2006,6 +2035,19 @@ export const enginesDomain = {
       scope: "owner",
       parse: object({ execution: parseExecution }),
       handler: setExecution,
+    },
+    "engines.setExecutionIfUnpicked": {
+      scope: "owner",
+      parse: object({ execution: parseExecution }),
+      handler: setExecutionIfUnpicked,
+    },
+    "engines.setReasoningEffort": {
+      scope: "owner",
+      parse: object({
+        reasoningEffort: (value: unknown, path?: string) =>
+          normalizeExecutionEffort(literal(...REASONING_EFFORTS)(value, path)),
+      }),
+      handler: setReasoningEffort,
     },
     "engines.listModels": {
       scope: "owner",

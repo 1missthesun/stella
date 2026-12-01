@@ -12,7 +12,7 @@ import { resolveBundleFrames } from "../source/bundle-stacks.js";
 import { rendererCacheDir } from "../source/renderer-protocol.js";
 import { exportDesktopDebugLogs, getDesktopDebugPaths } from "../observability/desktop-debug-logging.js";
 import { resolveLogPaths } from "@stella/node-shared/observability/log-paths";
-import { getLocalModelPreferences, getOnboardingCompleted, getPreventComputerSleep, getReadAloudEnabled, setReadAloudEnabled, getTelemetryState, setTelemetryEnabled, loadLocalPreferences, normalizeImageGenerationPreferences, normalizeCodexServiceTier, normalizeRealtimeVoicePreferences, setOnboardingCompleted, updateLocalModelPreferences, updateLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
+import { getLocalModelPreferences, getOnboardingCompleted, getPreventComputerSleep, getReadAloudEnabled, setReadAloudEnabled, getTelemetryState, setTelemetryEnabled, loadLocalPreferences, normalizeImageGenerationPreferences, normalizeCodexServiceTier, normalizeRealtimeVoicePreferences, setOnboardingCompleted, updateLocalModelPreferences, updateLocalModelPreferencesAt, updateLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
 import { coerceAgentRuntimeEngine } from "@stella/contracts/agent-engine";
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import { listChatGptModels } from "@stella/contracts/chatgpt-siwc-flows";
@@ -62,6 +62,7 @@ import {
   IPC_PREFERENCES_GET_LOCKED_COMPUTER_USE,
   IPC_PREFERENCES_GET_TELEMETRY,
   IPC_PREFERENCES_SET_MODELS,
+  IPC_PREFERENCES_SET_MODELS_AT,
   IPC_PREFERENCES_LOCAL_MODELS_CHANGED,
   IPC_PREFERENCES_SET_ONBOARDING_COMPLETED,
   IPC_PREFERENCES_SET_PREVENT_SLEEP,
@@ -1034,16 +1035,7 @@ export const registerSystemHandlers = (options) => {
             discoverLocalModels: request.discoverLocalModels === true,
         });
     });
-    handleIpc(IPC_PREFERENCES_SET_MODELS, (event, payload) => {
-        if (!options.externalLinkService.assertPrivilegedSender(event, IPC_PREFERENCES_SET_MODELS)) {
-            throw new Error("Blocked untrusted preferences:setLocalModelPreferences request.");
-        }
-        const stellaAppDir = options.getStellaAppDir();
-        if (!stellaAppDir)
-            return null;
-        const previousRealtimeVoice = payload?.realtimeVoice !== undefined
-            ? getLocalModelPreferences(stellaAppDir).realtimeVoice
-            : null;
+    const modelPreferencesPatchOf = (payload) => {
         const nextDefaultModels = sanitizeStringRecord(payload?.defaultModels);
         const nextOverrides = sanitizeStringRecord(payload?.modelOverrides);
         const nextAssistantPropagatedAgents = sanitizeStringList(payload?.assistantPropagatedAgents);
@@ -1123,8 +1115,16 @@ export const registerSystemHandlers = (options) => {
             patch.memoryChoice =
                 typeof payload.memoryChoice === "boolean" ? payload.memoryChoice : null;
         }
-        const saved = updateLocalModelPreferences(stellaAppDir, patch);
-        if (previousRealtimeVoice &&
+        return patch;
+    };
+    const savedModelPreferences = (stellaAppDir, payload, save) => {
+        const previousRealtimeVoice = payload?.realtimeVoice !== undefined
+            ? getLocalModelPreferences(stellaAppDir).realtimeVoice
+            : null;
+        const result = save(modelPreferencesPatchOf(payload));
+        const saved = result.preferences;
+        if (result.applied &&
+            previousRealtimeVoice &&
             hasRealtimeVoiceSessionRouteChanged(previousRealtimeVoice, saved.realtimeVoice)) {
             for (const window of BrowserWindow.getAllWindows()) {
                 if (window.isDestroyed() || window.webContents.isDestroyed())
@@ -1135,7 +1135,31 @@ export const registerSystemHandlers = (options) => {
                 catch {}
             }
         }
-        return saved;
+        return result;
+    };
+    handleIpc(IPC_PREFERENCES_SET_MODELS, (event, payload) => {
+        if (!options.externalLinkService.assertPrivilegedSender(event, IPC_PREFERENCES_SET_MODELS)) {
+            throw new Error("Blocked untrusted preferences:setLocalModelPreferences request.");
+        }
+        const stellaAppDir = options.getStellaAppDir();
+        if (!stellaAppDir)
+            return null;
+        return savedModelPreferences(stellaAppDir, payload, (patch) => ({
+            applied: true,
+            preferences: updateLocalModelPreferences(stellaAppDir, patch),
+        })).preferences;
+    });
+    handleIpc(IPC_PREFERENCES_SET_MODELS_AT, (event, payload, revision) => {
+        if (!options.externalLinkService.assertPrivilegedSender(event, IPC_PREFERENCES_SET_MODELS_AT)) {
+            throw new Error("Blocked untrusted preferences:setLocalModelPreferencesAt request.");
+        }
+        if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+            throw new Error("Invalid model preferences revision.");
+        }
+        const stellaAppDir = options.getStellaAppDir();
+        if (!stellaAppDir)
+            return null;
+        return savedModelPreferences(stellaAppDir, payload, (patch) => updateLocalModelPreferencesAt(stellaAppDir, revision, patch));
     });
     handleIpc(IPC_LLM_CREDENTIALS_LIST, (event) => {
         if (!options.externalLinkService.assertPrivilegedSender(event, IPC_LLM_CREDENTIALS_LIST)) {

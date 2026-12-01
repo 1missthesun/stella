@@ -11,7 +11,7 @@ import {
   type EngineModelCatalog,
   type EngineModelOption,
 } from "@stella/contracts/engine-model-catalog";
-import { isEngineConnectionUsable, type EngineSettings } from "@stella/contracts/backend/engines";
+import { isEngineConnectionUsable, isUnsupportedEngineCall, type EngineSettings } from "@stella/contracts/backend/engines";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import {
@@ -38,6 +38,19 @@ import { userFacingError } from "./user-facing-error";
 import { currentServerFeatures } from "./server-features";
 
 export type ModelEngine = Exclude<CloudExecutionSelection["engine"], "provider">;
+
+/** A write the picker owes its store, in the order the user made them. */
+type ModelWrite =
+  | { kind: "pick"; execution: CloudExecutionSelection }
+  | { kind: "initial"; execution: CloudExecutionSelection }
+  | { kind: "effort"; reasoningEffort: CloudExecutionSelection["reasoningEffort"] };
+
+const mergeModelWrite = (queued: ModelWrite | null, next: ModelWrite): ModelWrite =>
+  next.kind === "effort" && queued && queued.kind !== "effort"
+    ? { ...queued, execution: { ...queued.execution, reasoningEffort: next.reasoningEffort } }
+    : next.kind === "initial" && queued
+      ? queued
+      : next;
 
 export const MODEL_ENGINE_OPTIONS: ReadonlyArray<{ id: ModelEngine; label: string }> = [
   { id: "stella", label: "Stella" },
@@ -170,7 +183,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       : null;
   const currentScope = useRef<string | null>(scope);
   const writePending = useRef(false);
-  const desired = useRef<CloudExecutionSelection | null>(null);
+  const desired = useRef<ModelWrite | null>(null);
   const readRevision = useRef(0);
   const [state, setState] = useState<LoadedState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -298,32 +311,68 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     });
   }, [computer, liveEngines, scope]);
 
-  const apply = useCallback((next: CloudExecutionSelection) => {
+  const write = useCallback((next: ModelWrite) => {
     if (!active || !scope || !loaded || (!computer && !owner)) return;
     ++readRevision.current;
     setLoading(false);
-    setState((current) => (current?.scope === scope ? { ...current, execution: next } : current));
-    desired.current = next;
+    setState((current) =>
+      current?.scope === scope
+        ? {
+            ...current,
+            execution: next.kind === "effort" ? { ...current.execution, reasoningEffort: next.reasoningEffort } : next.execution,
+          }
+        : current,
+    );
+    desired.current = mergeModelWrite(desired.current, next);
     if (writePending.current) return;
     writePending.current = true;
     let saved = loaded.execution;
+    const send = async <T,>(request: (client: BackendClient) => Promise<T>): Promise<T | undefined> =>
+      computer
+        ? await request(computer.client)
+        : await runOwnerBoundModelRequest({
+            getToken: () => getAuthTokenForSubject(owner!.expectedSubject),
+            isCurrent: () => currentScope.current === scope,
+            request: async () => await request(getBackendClient()),
+          });
+    const show = (held: CloudExecutionSelection) => {
+      if (desired.current || currentScope.current !== scope) return;
+      setState((current) => (current?.scope === scope ? { ...current, execution: held } : current));
+    };
     void (async () => {
       try {
         while (desired.current && currentScope.current === scope) {
           const target = desired.current;
           desired.current = null;
-          if (computer) {
-            await computer.client.call("engines.setExecution", { execution: target });
-          } else {
-            await runOwnerBoundModelRequest({
-              getToken: () => getAuthTokenForSubject(owner!.expectedSubject),
-              isCurrent: () => currentScope.current === scope,
-              request: async () => {
-                await getBackendClient().call("engines.setExecution", { execution: target });
-              },
-            });
+          if (target.kind === "pick") {
+            await send((client) => client.call("engines.setExecution", { execution: target.execution }));
+            saved = target.execution;
+            continue;
           }
-          saved = target;
+          if (target.kind === "initial") {
+            try {
+              const result = await send((client) => client.call("engines.setExecutionIfUnpicked", { execution: target.execution }));
+              if (!result) break;
+              saved = result.applied ? target.execution : (result.selection ?? saved);
+            } catch (error) {
+              if (!isUnsupportedEngineCall(error)) throw error;
+              await send((client) => client.call("engines.setExecution", { execution: target.execution }));
+              saved = target.execution;
+            }
+            show(saved);
+            continue;
+          }
+          try {
+            const result = await send((client) => client.call("engines.setReasoningEffort", { reasoningEffort: target.reasoningEffort }));
+            if (!result) break;
+            saved = result.selection;
+          } catch (error) {
+            if (!isUnsupportedEngineCall(error)) throw error;
+            const execution = { ...saved, reasoningEffort: target.reasoningEffort };
+            await send((client) => client.call("engines.setExecution", { execution }));
+            saved = execution;
+          }
+          show(saved);
         }
       } catch (error) {
         if (currentScope.current === scope) {
@@ -337,6 +386,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       }
     })();
   }, [active, computer, owner, scope, loaded, t]);
+
+  const apply = useCallback((next: CloudExecutionSelection) => write({ kind: "pick", execution: next }), [write]);
 
   const brainId = execution ? brainIdOf(execution) : "stella";
   const engine: CloudExecutionSelection["engine"] = execution?.engine ?? "stella";
@@ -385,28 +436,30 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     [apply, effort, execution],
   );
 
-  const selectEngineModel = useCallback(
-    (targetEngine: ModelEngine, model: string) => {
-      if (!execution) return;
+  const engineExecution = useCallback(
+    (targetEngine: ModelEngine, model: string): CloudExecutionSelection | null => {
+      const reasoningEffort = effort;
       if (targetEngine === "stella") {
         const allowed =
           model === STELLA_DEFAULT_MODEL ||
           catalog.models.some((entry) => entry.id === model && entry.allowedForAudience);
-        if (!allowed) return;
-        void apply({ engine: "stella", provider: "stella", model, reasoningEffort: effort });
-        return;
+        return allowed ? { engine: "stella", provider: "stella", model, reasoningEffort } : null;
       }
-      if (!engineModelList(engineModels, targetEngine).some((entry) => entry.id === model)) {
-        return;
-      }
-      const reasoningEffort = effort;
-      void apply(
-        targetEngine === "anthropic"
-          ? { engine: "anthropic", provider: "anthropic", model, reasoningEffort }
-          : { engine: "chatgpt", provider: "chatgpt", model, reasoningEffort },
-      );
+      if (!engineModelList(engineModels, targetEngine).some((entry) => entry.id === model)) return null;
+      return targetEngine === "anthropic"
+        ? { engine: "anthropic", provider: "anthropic", model, reasoningEffort }
+        : { engine: "chatgpt", provider: "chatgpt", model, reasoningEffort };
     },
-    [apply, catalog.models, effort, engineModels, execution],
+    [catalog.models, effort, engineModels],
+  );
+
+  const selectEngineModel = useCallback(
+    (targetEngine: ModelEngine, model: string) => {
+      if (!execution) return;
+      const next = engineExecution(targetEngine, model);
+      if (next) void apply(next);
+    },
+    [apply, engineExecution, execution],
   );
 
   const selectEngine = useCallback(
@@ -428,18 +481,15 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       : loaded.connectedProviders.includes("chatgpt")
         ? "chatgpt"
         : null;
-    if (target) selectEngine(target);
-  }, [accountEngines, computer, loaded, selectEngine]);
+    const next = target ? engineExecution(target, defaultModelFor(target, loaded.engineModels)) : null;
+    if (next) write({ kind: "initial", execution: next });
+  }, [accountEngines, computer, engineExecution, loaded, write]);
 
   const selectEffort = useCallback(
     (next: CloudExecutionSelection["reasoningEffort"]) => {
-      // The effort goes onto the pick as the account has it now, so a model picked elsewhere
-      // since this screen last read it isn't put back.
-      const live = liveEngines && !writePending.current ? (liveEngines.selection ?? liveEngines.execution) : null;
-      const base = live ?? execution;
-      if (base) void apply({ ...base, reasoningEffort: next });
+      if (execution) write({ kind: "effort", reasoningEffort: next });
     },
-    [apply, execution, liveEngines],
+    [execution, write],
   );
 
   const onComputer = Boolean(computer);

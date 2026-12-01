@@ -68,6 +68,10 @@ export type LocalPreferences = {
   useNativeClaudeCodeRuntime: boolean;
   codexModel: string;
   codexModelExplicit: boolean;
+  /** Goes up with every write that changes the model preferences, so a reader knows which write it saw. */
+  modelRevision: number;
+  /** When `modelRevision` last went up. */
+  modelChangedAt: number;
   /** Which CHATGPT_REPLACED_MODELS upgrade these preferences have had. */
   chatGptModelGeneration: number;
   codexReasoningEffort: ReasoningEffort;
@@ -122,6 +126,8 @@ export type LocalModelPreferencesSnapshot = Pick<
   | "realtimeVoice"
   | "memoryEnabled"
   | "memoryChoice"
+  | "modelRevision"
+  | "modelChangedAt"
 >;
 
 const DEFAULT_MAX_AGENT_CONCURRENCY = 24;
@@ -138,6 +144,8 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   useNativeClaudeCodeRuntime: false,
   codexModel: DEFAULT_CODEX_MODEL,
   codexModelExplicit: false,
+  modelRevision: 0,
+  modelChangedAt: 0,
   chatGptModelGeneration: CHATGPT_MODEL_GENERATION,
   codexReasoningEffort: DEFAULT_REASONING_EFFORT,
   codexServiceTier: DEFAULT_CODEX_SERVICE_TIER,
@@ -244,6 +252,14 @@ const normalizeCurrentPreferences = (
           .useNativeAgentRuntimes === true,
   codexModel: normalizeCodexModel(parsed.codexModel),
   codexModelExplicit: parsed.codexModelExplicit === true,
+  modelRevision:
+    typeof parsed.modelRevision === "number" && Number.isSafeInteger(parsed.modelRevision) && parsed.modelRevision > 0
+      ? parsed.modelRevision
+      : 0,
+  modelChangedAt:
+    typeof parsed.modelChangedAt === "number" && Number.isSafeInteger(parsed.modelChangedAt) && parsed.modelChangedAt > 0
+      ? parsed.modelChangedAt
+      : 0,
   chatGptModelGeneration: chatGptModelGenerationOf(parsed.chatGptModelGeneration),
   codexReasoningEffort: normalizeReasoningEffort(parsed.codexReasoningEffort),
   codexServiceTier: normalizeCodexServiceTier(parsed.codexServiceTier),
@@ -565,10 +581,9 @@ export const getRealtimeVoicePreferences = (
   );
 };
 
-export const getLocalModelPreferences = (
-  stellaDataDir: string,
+const modelPreferencesOf = (
+  prefs: LocalPreferences,
 ): LocalModelPreferencesSnapshot => {
-  const prefs = loadLocalPreferences(stellaDataDir);
   return {
     defaultModels: { ...prefs.defaultModels },
     modelOverrides: { ...prefs.modelOverrides },
@@ -584,6 +599,8 @@ export const getLocalModelPreferences = (
     useNativeClaudeCodeRuntime: prefs.useNativeClaudeCodeRuntime,
     codexModel: prefs.codexModel,
     codexModelExplicit: prefs.codexModelExplicit,
+    modelRevision: prefs.modelRevision,
+    modelChangedAt: prefs.modelChangedAt,
     codexReasoningEffort: prefs.codexReasoningEffort,
     codexServiceTier: prefs.codexServiceTier,
     claudeCodeModel: prefs.claudeCodeModel,
@@ -596,92 +613,127 @@ export const getLocalModelPreferences = (
   };
 };
 
+export const getLocalModelPreferences = (
+  stellaDataDir: string,
+): LocalModelPreferencesSnapshot =>
+  modelPreferencesOf(loadLocalPreferences(stellaDataDir));
+
+type ModelPreferencesChange =
+  | Partial<LocalModelPreferencesSnapshot>
+  | ((current: LocalModelPreferencesSnapshot) => Partial<LocalModelPreferencesSnapshot>);
+
+const writeModelPreferences = (
+  stellaDataDir: string,
+  change: ModelPreferencesChange,
+  ifRevision?: number,
+): { applied: boolean; preferences: LocalModelPreferencesSnapshot } => {
+  let applied = true;
+  const written = updateLocalPreferences(stellaDataDir, (prefs) => {
+    if (ifRevision !== undefined && prefs.modelRevision !== ifRevision) {
+      applied = false;
+      return null;
+    }
+    const patch = typeof change === "function" ? change(modelPreferencesOf(prefs)) : change;
+    const next = {
+      defaultModels:
+        patch.defaultModels === undefined
+          ? prefs.defaultModels
+          : normalizeModelPreferenceMap(patch.defaultModels),
+      modelOverrides:
+        patch.modelOverrides === undefined
+          ? prefs.modelOverrides
+          : normalizeModelPreferenceMap(patch.modelOverrides),
+      assistantPropagatedAgents:
+        patch.assistantPropagatedAgents === undefined
+          ? prefs.assistantPropagatedAgents
+          : normalizeAssistantPropagatedAgents(patch.assistantPropagatedAgents),
+      reasoningEfforts:
+        patch.reasoningEfforts === undefined
+          ? prefs.reasoningEfforts
+          : normalizeReasoningEfforts(patch.reasoningEfforts),
+      stellaConversationModelOverrides:
+        patch.stellaConversationModelOverrides === undefined
+          ? prefs.stellaConversationModelOverrides
+          : normalizeModelPreferenceMap(patch.stellaConversationModelOverrides),
+      stellaConversationReasoningEfforts:
+        patch.stellaConversationReasoningEfforts === undefined
+          ? prefs.stellaConversationReasoningEfforts
+          : normalizeReasoningEfforts(patch.stellaConversationReasoningEfforts),
+      agentRuntimeEngine:
+        patch.agentRuntimeEngine === undefined
+          ? prefs.agentRuntimeEngine
+          : normalizeEngine(patch.agentRuntimeEngine),
+      useNativeClaudeCodeRuntime:
+        patch.useNativeClaudeCodeRuntime === undefined
+          ? prefs.useNativeClaudeCodeRuntime
+          : patch.useNativeClaudeCodeRuntime === true,
+      codexModel:
+        patch.codexModel === undefined
+          ? prefs.codexModel
+          : normalizeCodexModel(patch.codexModel),
+      codexModelExplicit:
+        patch.codexModelExplicit === undefined
+          ? prefs.codexModelExplicit
+          : patch.codexModelExplicit === true,
+      codexReasoningEffort:
+        patch.codexReasoningEffort === undefined
+          ? prefs.codexReasoningEffort
+          : normalizeReasoningEffort(patch.codexReasoningEffort),
+      codexServiceTier:
+        patch.codexServiceTier === undefined
+          ? prefs.codexServiceTier
+          : normalizeCodexServiceTier(patch.codexServiceTier),
+      claudeCodeModel:
+        patch.claudeCodeModel === undefined
+          ? prefs.claudeCodeModel
+          : normalizeClaudeCodeModel(patch.claudeCodeModel),
+      claudeCodeReasoningEffort:
+        patch.claudeCodeReasoningEffort === undefined
+          ? prefs.claudeCodeReasoningEffort
+          : normalizeReasoningEffort(patch.claudeCodeReasoningEffort),
+      maxAgentConcurrency:
+        patch.maxAgentConcurrency === undefined
+          ? prefs.maxAgentConcurrency
+          : normalizeConcurrency(patch.maxAgentConcurrency),
+      imageGeneration:
+        patch.imageGeneration === undefined
+          ? prefs.imageGeneration
+          : normalizeImageGenerationPreferences(patch.imageGeneration),
+      realtimeVoice:
+        patch.realtimeVoice === undefined
+          ? prefs.realtimeVoice
+          : normalizeRealtimeVoicePreferences(patch.realtimeVoice),
+      memoryEnabled:
+        patch.memoryEnabled === undefined
+          ? prefs.memoryEnabled
+          : patch.memoryEnabled !== false,
+      memoryChoice:
+        patch.memoryChoice === undefined
+          ? prefs.memoryChoice
+          : typeof patch.memoryChoice === "boolean"
+            ? patch.memoryChoice
+            : null,
+    };
+    const changed =
+      JSON.stringify(modelPreferencesOf({ ...prefs, ...next })) !== JSON.stringify(modelPreferencesOf(prefs));
+    return changed ? { ...next, modelRevision: prefs.modelRevision + 1, modelChangedAt: Date.now() } : next;
+  });
+  return { applied, preferences: modelPreferencesOf(written) };
+};
+
+/** A function change reads the preferences under the same lock that writes it. */
 export const updateLocalModelPreferences = (
   stellaDataDir: string,
-  patch: Partial<LocalModelPreferencesSnapshot>,
-): LocalModelPreferencesSnapshot => {
-  updateLocalPreferences(stellaDataDir, (prefs) => ({
-    defaultModels:
-      patch.defaultModels === undefined
-        ? prefs.defaultModels
-        : normalizeModelPreferenceMap(patch.defaultModels),
-    modelOverrides:
-      patch.modelOverrides === undefined
-        ? prefs.modelOverrides
-        : normalizeModelPreferenceMap(patch.modelOverrides),
-    assistantPropagatedAgents:
-      patch.assistantPropagatedAgents === undefined
-        ? prefs.assistantPropagatedAgents
-        : normalizeAssistantPropagatedAgents(patch.assistantPropagatedAgents),
-    reasoningEfforts:
-      patch.reasoningEfforts === undefined
-        ? prefs.reasoningEfforts
-        : normalizeReasoningEfforts(patch.reasoningEfforts),
-    stellaConversationModelOverrides:
-      patch.stellaConversationModelOverrides === undefined
-        ? prefs.stellaConversationModelOverrides
-        : normalizeModelPreferenceMap(patch.stellaConversationModelOverrides),
-    stellaConversationReasoningEfforts:
-      patch.stellaConversationReasoningEfforts === undefined
-        ? prefs.stellaConversationReasoningEfforts
-        : normalizeReasoningEfforts(patch.stellaConversationReasoningEfforts),
-    agentRuntimeEngine:
-      patch.agentRuntimeEngine === undefined
-        ? prefs.agentRuntimeEngine
-        : normalizeEngine(patch.agentRuntimeEngine),
-    useNativeClaudeCodeRuntime:
-      patch.useNativeClaudeCodeRuntime === undefined
-        ? prefs.useNativeClaudeCodeRuntime
-        : patch.useNativeClaudeCodeRuntime === true,
-    codexModel:
-      patch.codexModel === undefined
-        ? prefs.codexModel
-        : normalizeCodexModel(patch.codexModel),
-    codexModelExplicit:
-      patch.codexModelExplicit === undefined
-        ? prefs.codexModelExplicit
-        : patch.codexModelExplicit === true,
-    codexReasoningEffort:
-      patch.codexReasoningEffort === undefined
-        ? prefs.codexReasoningEffort
-        : normalizeReasoningEffort(patch.codexReasoningEffort),
-    codexServiceTier:
-      patch.codexServiceTier === undefined
-        ? prefs.codexServiceTier
-        : normalizeCodexServiceTier(patch.codexServiceTier),
-    claudeCodeModel:
-      patch.claudeCodeModel === undefined
-        ? prefs.claudeCodeModel
-        : normalizeClaudeCodeModel(patch.claudeCodeModel),
-    claudeCodeReasoningEffort:
-      patch.claudeCodeReasoningEffort === undefined
-        ? prefs.claudeCodeReasoningEffort
-        : normalizeReasoningEffort(patch.claudeCodeReasoningEffort),
-    maxAgentConcurrency:
-      patch.maxAgentConcurrency === undefined
-        ? prefs.maxAgentConcurrency
-        : normalizeConcurrency(patch.maxAgentConcurrency),
-    imageGeneration:
-      patch.imageGeneration === undefined
-        ? prefs.imageGeneration
-        : normalizeImageGenerationPreferences(patch.imageGeneration),
-    realtimeVoice:
-      patch.realtimeVoice === undefined
-        ? prefs.realtimeVoice
-        : normalizeRealtimeVoicePreferences(patch.realtimeVoice),
-    memoryEnabled:
-      patch.memoryEnabled === undefined
-        ? prefs.memoryEnabled
-        : patch.memoryEnabled !== false,
-    memoryChoice:
-      patch.memoryChoice === undefined
-        ? prefs.memoryChoice
-        : typeof patch.memoryChoice === "boolean"
-          ? patch.memoryChoice
-          : null,
-  }));
-  return getLocalModelPreferences(stellaDataDir);
-};
+  change: ModelPreferencesChange,
+): LocalModelPreferencesSnapshot => writeModelPreferences(stellaDataDir, change).preferences;
+
+/** Writes only while the preferences are still at `revision`: a write since then is newer and stays. */
+export const updateLocalModelPreferencesAt = (
+  stellaDataDir: string,
+  revision: number,
+  change: ModelPreferencesChange,
+): { applied: boolean; preferences: LocalModelPreferencesSnapshot } =>
+  writeModelPreferences(stellaDataDir, change, revision);
 
 export const getPreventComputerSleep = (stellaDataDir: string): boolean => {
   return loadLocalPreferences(stellaDataDir).preventComputerSleep;

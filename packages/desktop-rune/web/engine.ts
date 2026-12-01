@@ -123,6 +123,7 @@ export const webEngine: Engine = {
   freeBlob: () => {},
   window: {
     focus: async () => window.focus(),
+    activate: async () => window.focus(),
     show: async () => {},
     hide: async () => {},
     close: async () => {},
@@ -174,6 +175,7 @@ export const webEngine: Engine = {
     };
   },
   app: { setBadge: async () => false, setAppUserModelId: async () => {} },
+  power: { block: async () => false, unblock: async () => false },
   menu: {
     popup: (items: MenuItem[], at) => popupMenu(items, at),
     setApplicationMenu: async () => {},

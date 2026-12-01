@@ -1,4 +1,5 @@
 import { app, type BrowserWindow } from "../host/platform/index.ts";
+import type { RestoreOutcome } from "./services/auth-service.js";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { fstatSync } from "node:fs";
 import net from "node:net";
@@ -68,10 +69,22 @@ const handleMessage = (message: Record<string, unknown>) => {
     return;
   }
   if (message.op === "focus") {
-    // Stella was opened again while it runs: the same path as a second instance
-    // (it shows and focuses the window). The answer keeps the launcher's window down.
-    app.emit("second-instance", { preventDefault() {} }, [], process.cwd(), {});
-    send({ op: "focused" });
+    // Stella was opened again while it runs: the same path as a second instance (the stella://
+    // link it was opened with, then the primary window). Answered once the window manager has
+    // given the window focus, or with focused:false when it declined (the window asked for
+    // attention instead), never before: the launcher shows its own window only for a Stella that
+    // doesn't answer at all. `token`: the later launch's activation token (Linux).
+    const url = typeof message.url === "string" && message.url ? message.url : null;
+    const activationToken = typeof message.token === "string" && message.token ? message.token : undefined;
+    let answered = false;
+    const onRestored = (outcome: RestoreOutcome) => {
+      if (answered) return;
+      answered = true;
+      if (outcome !== "focused") console.warn(`[launcher] reopened, but the window wasn't focused (${outcome})`);
+      // `pending`: the window is still being drawn and takes focus once it shows.
+      send({ op: "focused", focused: outcome === "focused", ...(outcome === "pending" ? { pending: true } : {}) });
+    };
+    app.emit("second-instance", { preventDefault() {} }, url ? [url] : [], process.cwd(), { activationToken, onRestored });
   }
 };
 

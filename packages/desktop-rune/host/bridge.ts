@@ -205,6 +205,8 @@ export type EngineEvent =
   | { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean }
   /** A link the system opened with the app (macOS Apple Event; Windows/Linux the launch's own `stella://` arguments). Later launches' links come through the host's single-instance lock. */
   | { t: "open-url"; url: string }
+  /** The app was reopened while it runs (macOS: Dock icon, Finder, `open`); `visible`: a reopenable window already shows. Main restores its primary window. */
+  | { t: "reopen"; visible: boolean }
   | { t: "rec"; result: unknown }
   | { t: "swapfx"; stage: "run" | "none" }
   /** A window's selection settled (a drag, double/triple-click, shift-extend or select-all released) with its line boxes' union in window points as scrolled, or cleared. */
@@ -386,6 +388,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     request, command, blob, freeBlob,
     window: {
       focus: (id: string) => win(id, "focus"),
+      /** Shows, restores and focuses with an activation token another process forwarded (Wayland `XDG_ACTIVATION_TOKEN`, X11 `DESKTOP_STARTUP_ID`), so the compositor grants the focus; like `focus` elsewhere. */
+      activate: (id: string, token: string) => win(id, "activate", { token }),
       show: (id: string) => win(id, "show"),
       hide: (id: string) => win(id, "hide"),
       close: (id: string) => win(id, "close"),
@@ -430,6 +434,11 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       setBadge: (label: string | null, count?: number, description?: string) => request<boolean>("app.setBadge", { label: label ?? "", count, description }),
       /** Windows: the process's AppUserModelID, which toasts post under; nothing elsewhere. */
       setAppUserModelId: (id: string) => request("app.setAppUserModelId", { id }),
+    },
+    power: {
+      /** Windows: holds the system (and with `display`, the screen) awake until `unblock(id)` or exit. */
+      block: (id: number, display: boolean, reason: string) => request<boolean>("power.block", { id, display, reason }),
+      unblock: (id: number) => request<boolean>("power.unblock", { id }),
     },
     menu: {
       /** A native pop-up menu at a window point, or under an element (`anchor` = its `id`). Resolves with the picked id. */
@@ -573,8 +582,12 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       zoom: (target: string, factor: number) => request("webview.zoom", { target, factor }),
       /** Every page prefers this color scheme (the app's), as Chromium gives an iframe its owner's. */
       colorScheme: (dark: boolean) => request("webview.colorScheme", { dark }),
-      /** Where pages keep storage, cookies and cache (WebView2 only); set before any page opens. */
-      dataDir: (dir: string) => request("webview.dataDir", { dir }),
+      /**
+       * Where pages keep storage, cookies and cache (WebView2 only). Named once per process: the
+       * engine starts no WebView2 (not even its hidden warm-up) before this, and refuses another
+       * folder afterwards. `prewarm: false` leaves WebView2 down until the first page.
+       */
+      dataDir: (dir: string, options?: { prewarm?: boolean }) => request("webview.dataDir", { dir, prewarm: options?.prewarm ?? true }),
       url: (target: string) => request<string | null>("webview.url", { target }),
       /** Why a native view shows or hides: its rect, whether it fits its scroll viewport (`clip`), and the overlays covering it. */
       state: (target: string) =>

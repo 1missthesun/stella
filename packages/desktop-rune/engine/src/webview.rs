@@ -864,6 +864,11 @@ thread_local! {
     static CONTEXT: RefCell<Option<wry::WebContext>> = const { RefCell::new(None) };
 }
 
+#[cfg(target_os = "windows")]
+thread_local! {
+    static WIN_CONTEXT: RefCell<Option<wry::WebContext>> = const { RefCell::new(None) };
+}
+
 /// Linux views share one WebKit context, like Electron's default session: WebKitGTK answers a
 /// custom scheme with the first handler registered in the process, so a scheme registered by a
 /// view whose own context was freed would go unanswered for every later view.
@@ -882,25 +887,43 @@ fn create(n: u32, window: u32, p: &Props, r: [f32; 4]) -> Result<(WebView, Nativ
     #[cfg(target_os = "windows")]
     {
         use wry::WebViewBuilderExtWindows;
-        let b = WebViewBuilder::new();
-        let b = match win_env::get() {
-            Some(env) => b.with_environment(env),
-            None => b,
-        };
-        build(n, window, p, r, b, &p.protocols)
+        match win_env::get() {
+            Some(env) => build(n, window, p, r, WebViewBuilder::new().with_environment(env), &p.protocols),
+            // The shared environment failed to start: wry starts its own, in the same named
+            // folder (never WebView2's default beside the engine binary).
+            None => {
+                let dir = win_env::folder().ok_or("WebView2's data folder isn't named yet")?;
+                WIN_CONTEXT.with(|c| {
+                    let mut c = c.borrow_mut();
+                    let context = c.get_or_insert_with(|| wry::WebContext::new(Some(dir)));
+                    build(n, window, p, r, WebViewBuilder::new_with_web_context(context), &p.protocols)
+                })
+            }
+        }
     }
     #[cfg(target_os = "macos")]
     build(n, window, p, r, WebViewBuilder::new(), &p.protocols)
 }
 
 /// Where pages keep their storage, cookies and cache: a folder under Stella's user data the host
-/// names before any page opens. Only WebView2 takes one; without it WebView2 keeps its data
-/// beside the engine binary, a folder every engine update replaces.
-pub fn set_data_dir(dir: &str) {
+/// names once it settles userData. Only WebView2 takes one, and it is fixed for the process: the
+/// environment (the hidden warm controller included) never starts before it is named, so no page
+/// lands in WebView2's default folder beside the engine binary or in another profile's. Naming a
+/// different folder afterwards is refused. `prewarm: false` (low-memory devices) leaves WebView2
+/// down until the first page asks for it.
+pub fn set_data_dir(dir: &str, prewarm: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    win_env::set_data_dir(dir);
+    {
+        win_env::set_data_dir(dir, prewarm)?;
+        // The main window's next update starts the warm environment it held back.
+        crate::windows::wake_all();
+        Ok(())
+    }
     #[cfg(not(target_os = "windows"))]
-    let _ = dir;
+    {
+        let _ = (dir, prewarm);
+        Ok(())
+    }
 }
 
 /// Starts WebView2 a second after the main window first commits, so the first page anyone opens
@@ -927,9 +950,13 @@ pub fn prewarm(window: u32, tx: &mut rune::Tx) {
     };
     match AFTER.checked_sub(since.elapsed()) {
         Some(left) if !left.is_zero() => tx.wake_after(left),
+        // Until the host names the data folder (set_data_dir wakes this window again).
+        _ if !win_env::named() => {}
         _ => {
             SINCE.set(Some(None));
-            win_env::ready(hwnd_of(window));
+            if win_env::prewarms() {
+                win_env::ready(hwnd_of(window));
+            }
         }
     }
 }
@@ -964,16 +991,57 @@ mod win_env {
     thread_local! {
         static ENV: RefCell<State> = const { RefCell::new(State::Idle) };
         static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static PREWARM: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     }
 
-    pub fn set_data_dir(dir: &str) {
-        let dir = (!dir.trim().is_empty()).then(|| PathBuf::from(dir.trim()));
-        DATA_DIR.with(|d| *d.borrow_mut() = dir);
+    /// Names the data folder once per process. The same folder again is fine (a reloaded host);
+    /// another one is refused, since a started environment can't move and a page must never
+    /// see a second profile.
+    pub fn set_data_dir(dir: &str, prewarm: bool) -> Result<(), String> {
+        let dir = dir.trim();
+        if dir.is_empty() || !std::path::Path::new(dir).is_absolute() {
+            return Err(format!("WebView2 data folder must be an absolute path, not {dir:?}"));
+        }
+        let dir = PathBuf::from(dir);
+        DATA_DIR.with(|d| {
+            let mut d = d.borrow_mut();
+            match &*d {
+                Some(set) if !same_path(set, &dir) => Err(format!("WebView2 data folder is already {}; refusing {}", set.display(), dir.display())),
+                Some(_) => Ok(()),
+                None => {
+                    *d = Some(dir);
+                    PREWARM.set(prewarm);
+                    Ok(())
+                }
+            }
+        })
+    }
+
+    /// Whether the host has named the data folder (nothing starts WebView2 before that).
+    pub fn named() -> bool {
+        DATA_DIR.with(|d| d.borrow().is_some())
+    }
+
+    /// The folder the host named.
+    pub fn folder() -> Option<PathBuf> {
+        DATA_DIR.with(|d| d.borrow().clone())
+    }
+
+    /// Whether the main window warms WebView2 ahead of the first page.
+    pub fn prewarms() -> bool {
+        PREWARM.get()
+    }
+
+    fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+        let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let lower = |p: PathBuf| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+        lower(canon(a)) == lower(canon(b))
     }
 
     /// The data folder the environment starts with. The first time, it takes over the folder
-    /// WebView2 kept beside an earlier engine binary (`<exe>.WebView2` in this or a sibling
-    /// `stella-engine-<version>` folder, newest first), so sign-ins and storage survive the move.
+    /// WebView2 kept beside an earlier engine binary of the same launcher install (`<exe>.WebView2`
+    /// in this or a sibling `stella-engine-<version>` folder, newest first), so sign-ins and
+    /// storage survive the move.
     fn data_dir() -> Option<PathBuf> {
         let dir = DATA_DIR.with(|d| d.borrow().clone())?;
         if !dir.exists()
@@ -999,7 +1067,7 @@ mod win_env {
             }
         }
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            eprintln!("stella-engine: WebView2 data folder {} unavailable ({e}); using WebView2's default", dir.display());
+            eprintln!("stella-engine: WebView2 data folder {} unavailable ({e})", dir.display());
             return None;
         }
         Some(dir)
@@ -1039,25 +1107,37 @@ mod win_env {
         copied
     }
 
+    /// Only an engine the launcher installed into its own root (`<STELLA_LAUNCHER_DATA_DIR>\runtimes\
+    /// stella-engine-<version>\`) migrates, and only from that same `runtimes` folder: those
+    /// folders held this install's pages and nobody else's. A harness or development engine
+    /// (a build folder several profiles share) never takes another profile's data.
     fn legacy_data_dir() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
         let name = format!("{}.WebView2", exe.file_name()?.to_string_lossy());
         let own = exe.parent()?.to_path_buf();
+        let runtimes = own.parent()?;
+        let root = std::env::var_os("STELLA_LAUNCHER_DATA_DIR").map(PathBuf::from)?;
+        if !own.file_name()?.to_string_lossy().starts_with("stella-engine-") || !same_path(runtimes, &root.join("runtimes")) {
+            return None;
+        }
         let mut candidates = vec![own.join(&name)];
-        if let Some(runtimes) = own.parent() {
-            for entry in std::fs::read_dir(runtimes).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path != own && entry.file_name().to_string_lossy().starts_with("stella-engine-") {
-                    candidates.push(path.join(&name));
-                }
+        for entry in std::fs::read_dir(runtimes).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path != own && entry.file_name().to_string_lossy().starts_with("stella-engine-") {
+                candidates.push(path.join(&name));
             }
         }
         let modified = |p: &PathBuf| std::fs::metadata(p.join("EBWebView")).or_else(|_| std::fs::metadata(p)).and_then(|m| m.modified()).ok();
         candidates.into_iter().filter(|p| p.is_dir()).max_by_key(|p| modified(p))
     }
 
-    /// Whether views can be built now; on first ask, starts the environment, warmed in `parent`.
+    /// Whether views can be built now; on first ask once the data folder is named, starts the
+    /// environment, warmed in `parent`. Views wait (like views whose window has no native handle
+    /// yet) until then.
     pub fn ready(parent: HWND) -> bool {
+        if !named() {
+            return false;
+        }
         if ENV.with(|e| matches!(*e.borrow(), State::Idle)) {
             start(parent);
         }
@@ -1103,7 +1183,12 @@ mod win_env {
         }));
         // Same arguments and language as wry's `create_environment` (autoplay on), in Stella's own data folder.
         let options = CoreWebView2EnvironmentOptions::default();
-        let data = data_dir().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+        // No folder, no environment: an empty one would put pages in WebView2's default beside
+        // the engine binary, shared by every profile that runs it.
+        let Some(data) = data_dir().map(|d| HSTRING::from(d.as_os_str())) else {
+            ENV.with(|e| *e.borrow_mut() = State::Failed);
+            return;
+        };
         // SAFETY: COM calls on the UI thread, an STA like wry's; handlers run from its message loop.
         let started = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

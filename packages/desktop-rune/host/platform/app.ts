@@ -8,7 +8,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { engine, warnOnce } from "./engine";
+import { isLowMemoryWindowsDevice } from "@stella/node-shared/shared/resource-profile";
+import { engine, onEngine, warnOnce } from "./engine";
 import { ProcessSingleton } from "./process-singleton";
 
 const home = os.homedir();
@@ -111,11 +112,15 @@ class App extends EventEmitter {
 
   setPath(name: string, value: string) {
     this.paths.set(name, value);
-    // WebView2 keeps its pages' storage under userData, read once when its environment starts
-    // (a second after the first window commits): it follows userData as soon as main settles it,
-    // so a launcher's isolated root (STELLA_LAUNCHER_USER_DATA_DIR) keeps its pages' data too.
+    // WebView2 keeps its pages' storage under userData. The engine holds WebView2 (its hidden
+    // warm-up included) until main settles userData here, then fixes that folder for the process,
+    // so a launcher's isolated root (STELLA_LAUNCHER_USER_DATA_DIR) never shares pages' data with
+    // another profile. Low-memory Windows devices skip the warm-up: WebView2's browser and
+    // renderer start with the first page instead.
     if (name === "userData" && process.platform === "win32") {
-      void engine()?.webview.dataDir(path.join(value, "WebView2")).catch(() => {});
+      void engine()
+        ?.webview.dataDir(path.join(value, "WebView2"), { prewarm: !isLowMemoryWindowsDevice() })
+        .catch((error) => console.error(`[host] WebView2 data folder refused: ${error instanceof Error ? error.message : String(error)}`));
     }
   }
 
@@ -275,3 +280,32 @@ class App extends EventEmitter {
 }
 
 export const app = new App();
+
+// A link the system opened Stella with (engine `open-url`: macOS Launch Services, or on Windows and
+// Linux a `stella://` argument the engine was started with). A cold launch's link arrives before
+// main listens, so links wait until it does. The launch's own link is also in this process's
+// arguments, which main reads itself (captureInitialAuthUrl): that copy is delivered once.
+const pendingOpenUrls: string[] = [];
+let launchUrlSeen = false;
+const deliverOpenUrl = (url: string) => {
+  if (!launchUrlSeen && process.argv.slice(1).includes(url)) {
+    launchUrlSeen = true;
+    return;
+  }
+  if (app.listenerCount("open-url") === 0) {
+    pendingOpenUrls.push(url);
+    return;
+  }
+  app.emit("open-url", preventable(), url);
+};
+app.on("newListener", (name) => {
+  if (name !== "open-url" || pendingOpenUrls.length === 0) return;
+  queueMicrotask(() => {
+    for (const url of pendingOpenUrls.splice(0)) app.emit("open-url", preventable(), url);
+  });
+});
+onEngine("open-url", (event) => deliverOpenUrl(event.url));
+// The app was reopened (macOS: its Dock icon, or opening it again while it runs). Main owns which
+// window is primary and rebuilds it when a close destroyed it, so the engine hands the reopen
+// here instead of unhiding a native window that may have no content left: Electron's "activate".
+onEngine("reopen", (event) => app.emit("activate", preventable(), event.visible));

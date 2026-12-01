@@ -529,6 +529,8 @@ struct Options {
     double hold = 0;
     Choice recoveryChoice = Choice::None;
     wstring captureDir;
+    // A stella:// link the system opened Stella with (sign-in, pairing and connect links).
+    wstring openUrl;
     double readyTimeout = envSeconds(L"STELLA_LAUNCHER_READY_TIMEOUT_SECONDS", 90);
     double stableSeconds = envSeconds(L"STELLA_LAUNCHER_STABLE_SECONDS", 60);
 };
@@ -587,6 +589,33 @@ static const char *kUsage =
     "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine.exe; implies rune).\n";
 
+// A stella:// link as the system passes it: the scheme, then printable characters only (never
+// written to the log: links carry one-time codes).
+static bool isStellaLink(const wstring &arg) {
+    if (arg.size() < 10 || arg.size() > 8192 || _wcsnicmp(arg.c_str(), L"stella://", 9) != 0) return false;
+    for (wchar_t c : arg)
+        if (c < 0x21 || c == 0x7f || c == L'"') return false;
+    return true;
+}
+
+// The link waiting for Stella: this launch's own, or one a later launch handed over (WM_COPYDATA).
+// It goes with the next "focus" while Stella runs, else with the next start.
+static std::mutex gOpenUrlLock;
+static wstring gOpenUrl;
+
+static void queueOpenUrl(const wstring &url) {
+    if (!isStellaLink(url)) return;
+    std::lock_guard<std::mutex> lock(gOpenUrlLock);
+    gOpenUrl = url;
+}
+
+static wstring takeOpenUrl() {
+    std::lock_guard<std::mutex> lock(gOpenUrlLock);
+    wstring url;
+    url.swap(gOpenUrl);
+    return url;
+}
+
 static void parseOptions() {
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -625,6 +654,9 @@ static void parseOptions() {
         } else if (a == L"-h" || a == L"--help" || a == L"/?") {
             LOG("%s", kUsage);
             ExitProcess(0);
+        } else if (isStellaLink(a)) {
+            LOG("launcher: opened with a stella:// link");
+            O.openUrl = a;
         } else {
             LOG("launcher: ignoring argument %s", utf8(a).c_str());
         }
@@ -1648,6 +1680,9 @@ static bool systemUsesDarkTheme() {
 
 static const wchar_t *kWindowClass = L"StellaLauncherWindow";
 static const wchar_t *kRootProperty = L"StellaLauncherRoot";
+// WM_COPYDATA from a later launch: the stella:// link it was opened with (UTF-16, no terminator).
+static const ULONG_PTR kOpenUrlCopyData = 0x53544c4b;  // 'STLK'
+
 
 static ULONG_PTR rootTag() {
     uint32_t h = 2166136261u;
@@ -2206,6 +2241,16 @@ private:
             cond_.notify_all();
             return 0;
         }
+        case WM_COPYDATA: {
+            auto data = (const COPYDATASTRUCT *)lParam;
+            if (!data || data->dwData != kOpenUrlCopyData || !data->lpData || data->cbData > 8192 * sizeof(wchar_t))
+                return FALSE;
+            wstring url((const wchar_t *)data->lpData, data->cbData / sizeof(wchar_t));
+            if (!isStellaLink(url)) return FALSE;
+            LOG("ui: Stella was opened again with a stella:// link");
+            queueOpenUrl(url);
+            return TRUE;
+        }
         case WM_UI_ACTIVATE: {
             // wParam 1: Stella was opened again; it comes forward itself while it runs.
             bool running;
@@ -2649,8 +2694,9 @@ private:
     }
 };
 
-// focus: Stella itself comes forward (a plain reopen); else the launcher's window.
-static bool showRunningLauncher(bool focus) {
+// focus: Stella itself comes forward (a plain reopen); else the launcher's window. url: the
+// stella:// link this launch was opened with, handed over first so it goes with the focus.
+static bool showRunningLauncher(bool focus, const wstring &url) {
     struct Search {
         ULONG_PTR tag;
         HWND found;
@@ -2667,6 +2713,13 @@ static bool showRunningLauncher(bool focus) {
         },
         (LPARAM)&search);
     if (!search.found) return false;
+    if (!url.empty()) {
+        COPYDATASTRUCT data = {kOpenUrlCopyData, (DWORD)(url.size() * sizeof(wchar_t)), (PVOID)url.c_str()};
+        DWORD_PTR taken = 0;
+        // A launcher from before links answers FALSE: the link is lost there, the focus still goes.
+        if (!SendMessageTimeoutW(search.found, WM_COPYDATA, 0, (LPARAM)&data, SMTO_ABORTIFHUNG, 5000, &taken) || !taken)
+            LOG("launcher: the running launcher didn't take the stella:// link");
+    }
     // This process was just opened by the user, so it may hand the foreground on:
     // to the launcher, or to the Stella it asks to come forward.
     AllowSetForegroundWindow(ASFW_ANY);
@@ -3249,6 +3302,76 @@ static unsigned long long launcherVersionOf(const wstring &exe) {
     return 0;
 }
 
+static bool readRegistryString(const wstring &key, const wchar_t *name, wstring &out) {
+    DWORD bytes = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
+        bytes < sizeof(wchar_t))
+        return false;
+    vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, 0);
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, buffer.data(), &bytes) != ERROR_SUCCESS)
+        return false;
+    out = buffer.data();
+    return true;
+}
+
+static bool writeRegistryString(const wstring &key, const wchar_t *name, const wstring &value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(),
+                           (DWORD)((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+// The program a shell\open\command runs: its first (quoted) token.
+static wstring commandProgram(const wstring &command) {
+    wstring t = command;
+    size_t start = t.find_first_not_of(L" \t");
+    if (start == wstring::npos) return wstring();
+    if (t[start] == L'"') {
+        size_t end = t.find(L'"', start + 1);
+        return end == wstring::npos ? t.substr(start + 1) : t.substr(start + 1, end - start - 1);
+    }
+    size_t end = t.find_first_of(L" \t", start);
+    return t.substr(start, end == wstring::npos ? wstring::npos : end - start);
+}
+
+static bool startsWithPath(const wstring &path, const wstring &dir) {
+    return path.size() > dir.size() && _wcsnicmp(path.c_str(), dir.c_str(), dir.size()) == 0 &&
+           (path[dir.size()] == L'\\' || path[dir.size()] == L'/');
+}
+
+// stella:// (sign-in, pairing and connect links) opens this install's launcher, which hands the
+// link to Stella cold or warm. HKCU's entry is checked on every start, so an install the user
+// moved, or one whose entry an older Stella left pointing at an engine that's gone, is repaired
+// when it's next opened. An entry is Stella's when it carries our marker or runs a Stella.exe or a
+// program under this install's root; any other is a handler the user or another app chose, and
+// stays. The per-user default-app choice (UserChoice) is the user's and is never touched.
+static void registerUrlScheme(const wstring &launcher) {
+    const wstring key = L"Software\\Classes\\stella";
+    const wstring commandKey = key + L"\\shell\\open\\command";
+    const wstring command = L"\"" + launcher + L"\" \"%1\"";
+    wstring current, marker;
+    bool has = readRegistryString(commandKey, nullptr, current);
+    bool ours = readRegistryString(key, L"StellaLauncher", marker);
+    if (has && ours && _wcsicmp(current.c_str(), command.c_str()) == 0) return;
+    if (has && !ours) {
+        wstring program = commandProgram(current);
+        const wchar_t *name = PathFindFileNameW(program.c_str());
+        ours = (name && _wcsicmp(name, L"Stella.exe") == 0) || startsWithPath(program, P.root) ||
+               startsWithPath(program, installDir());
+        if (!ours) {
+            LOG("install: stella:// links open %s, which isn't Stella; leaving it", utf8(program).c_str());
+            return;
+        }
+    }
+    bool ok = writeRegistryString(key, nullptr, L"URL:Stella") && writeRegistryString(key, L"URL Protocol", L"") &&
+              writeRegistryString(key + L"\\DefaultIcon", nullptr, L"\"" + launcher + L"\",0") &&
+              writeRegistryString(commandKey, nullptr, command) && writeRegistryString(key, L"StellaLauncher", launcher);
+    if (ok) {
+        LOG("install: stella:// links open %s", utf8(launcher).c_str());
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    } else {
+        LOG("install: could not register stella:// links (error %lu)", GetLastError());
+    }
+}
+
 static void installSelf() {
     wstring dir = installDir();
     wstring target = installedLauncher();
@@ -3266,6 +3389,7 @@ static void installSelf() {
         else
             LOG("install: could not copy the launcher to %s (error %lu)", utf8(target).c_str(), GetLastError());
     }
+    registerUrlScheme(exists(target) ? target : self);
     wstring programs = knownFolder(FOLDERID_Programs);
     if (programs.empty()) return;
     wstring link = programs + L"\\Stella.lnk";
@@ -4587,8 +4711,12 @@ public:
             env[L"MIMALLOC_PURGE_DELAY"] = L"0";
             if (!gBunBin.empty()) env[L"STELLA_RUNE_BUN"] = gBunBin;
         }
-        bool ok = createProcess(exe, engine_ ? commandLine({exe}) : commandLine({exe, app}), app, env, nul, outWrite, outWrite,
-                                0, &pi);
+        // A stella:// link waiting for Stella goes with this start: the engine hands its launch
+        // links to Stella (Rune's on_open_url), Electron reads its arguments.
+        wstring url = takeOpenUrl();
+        vector<wstring> args = engine_ ? vector<wstring>{exe} : vector<wstring>{exe, app};
+        if (!url.empty()) args.push_back(url);
+        bool ok = createProcess(exe, commandLine(args), app, env, nul, outWrite, outWrite, 0, &pi);
         DWORD error = GetLastError();
         CloseHandle(outWrite);
         CloseHandle(nul);
@@ -4871,6 +4999,9 @@ static Outcome supervise(const wstring &electron) {
     ULONGLONG readyAt = 0;
     string pendingReason;
     bool pending = false, quitRequested = false, announced = false, teardownForced = false, focusPending = false;
+    // Shut down in the launcher's window ends the run however the exit goes: never a crash, a
+    // failed start or a rollback.
+    bool shutdownRequested = false;
     // Stella said its exit before ready is meant (a second launch it handed to the Stella already running).
     bool expectedExit = false;
     bool profileInUse = false;
@@ -4899,6 +5030,11 @@ static Outcome supervise(const wstring &electron) {
                 }
             } else if (op && !strcmp(op, "focused")) {
                 focusPending = false;
+                const mj_value *focused = mj_get(message, "focused");
+                if (mj_get(message, "pending"))
+                    LOG("supervisor: %s is still drawing its window; it comes forward once shown", child);
+                else if (focused && focused->type == MJ_BOOL && !focused->boolean)
+                    LOG("supervisor: %s's window didn't take the focus (Windows declined it)", child);
             } else if (op && !strcmp(op, "sign")) {
                 handleSign(message, *process, false);
             } else if (op && !strcmp(op, "sign-commit")) {
@@ -4956,11 +5092,19 @@ static Outcome supervise(const wstring &electron) {
             } else if ((name == "self-test-quit" || name == "shutdown") && !quitRequested) {
                 LOG("supervisor: %s asks %s to quit", name == "shutdown" ? "Shut down" : "self-test", child);
                 quitRequested = true;
+                shutdownRequested = name == "shutdown";
                 process->send("{\"op\":\"quit\"}");
                 process->events.after(30, "quit-timeout");
             } else if (name == "focus") {
                 focusPending = true;
-                process->send("{\"op\":\"focus\"}");
+                wstring url = takeOpenUrl();
+                if (url.empty()) {
+                    process->send("{\"op\":\"focus\"}");
+                } else {
+                    char *q = mj_quote(utf8(url).c_str());
+                    process->send(format("{\"op\":\"focus\",\"url\":%s}", q));
+                    free(q);
+                }
                 process->events.after(1.5, "focus-timeout");
             } else if (name == "focus-timeout" && focusPending) {
                 // A Stella from before "focus" doesn't answer: the window shows instead.
@@ -4980,6 +5124,11 @@ static Outcome supervise(const wstring &electron) {
             vector<string> output = process->output->lastLines();
             string detail = format("exit %lu", event.code);
             LOG("supervisor: %s exited (%s)", child, detail.c_str());
+            if (shutdownRequested) {
+                DWORD code = announced ? announcedCode : event.code;
+                if (code != 0) LOG("supervisor: %s didn't quit cleanly when shut down (%s); quitting anyway", child, detail.c_str());
+                return {OutcomeKind::Quit, 0, detail, string(), output};
+            }
             if (pending) return {profileInUse ? OutcomeKind::ProfileInUse : OutcomeKind::Failed, 0, detail, pendingReason, output};
             if (announced && teardownForced)
                 LOG("supervisor: %s's teardown did not finish; its announced exit %lu stands but cleanup is incomplete",
@@ -6742,7 +6891,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         Sleep(250);
     }
     if (lock == INVALID_HANDLE_VALUE) {
-        if (showRunningLauncher(!O.recovery)) {
+        if (showRunningLauncher(!O.recovery, O.openUrl)) {
             LOG("launcher: another launcher owns %s; showed its window", utf8(P.root).c_str());
             return 0;
         }
@@ -6750,6 +6899,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return O.selfTest ? 1 : 0;
     }
     S = State::load();
+    if (!O.openUrl.empty()) queueOpenUrl(O.openUrl);
     followServerFile();
     setupNoteAbandoned();
     handOverDownloadSource();

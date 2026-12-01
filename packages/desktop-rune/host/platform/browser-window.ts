@@ -493,9 +493,19 @@ export class BrowserWindow extends BaseWindow {
     this.engineCall("hide", (e, id) => e.window.hide(id));
     this.emit("hide");
   }
-  focus() {
+  /**
+   * `activationToken`: one another process forwarded (a later launch's `XDG_ACTIVATION_TOKEN` on
+   * Wayland, `DESKTOP_STARTUP_ID` on X11), which lets the compositor grant the focus. Not Electron API.
+   */
+  focus(options?: { activationToken?: string }) {
     if (this.destroyed || !this.state.focusable) return;
     // Focus is the window manager's to grant (Hyprland, GNOME and macOS may refuse it): only the engine's focus event marks it.
+    const token = options?.activationToken;
+    if (token) {
+      // An engine without `window.activate` refuses it: plain focus then.
+      this.engineCall("activate", (e, id) => e.window.activate(id, token).catch(() => e.window.focus(id)));
+      return;
+    }
     this.engineCall("focus", (e, id) => e.window.focus(id));
   }
   blur() { if (this.state.focused) this.handleEngineEvent("blur"); }

@@ -226,27 +226,54 @@ class PowerMonitor extends EventEmitter {
 
 export const powerMonitor = new PowerMonitor();
 
-onEngine("power", (event) => powerMonitor.emit(event.kind));
+// A macOS dark wake (Power Nap, a scheduled maintenance wake) arrives as a `resume` with
+// `user: false` while the displays stay off, then again with `user: true` if the person wakes the
+// Mac. `resume` means the person is back (listeners reconnect, refresh sign-in, restart the wake
+// word and its microphone), so it fires once, for the user wake.
+onEngine("power", (event) => {
+  if (event.kind === "resume" && event.user === false) return;
+  powerMonitor.emit(event.kind);
+});
 
-const blockers = new Map<number, { type: string; child: ChildProcess | null }>();
+const blockers = new Map<number, { type: string; child: ChildProcess | null; engine: boolean }>();
 let nextBlocker = 1;
 
+/** A child that holds sleep off until it, or this process, exits. */
+const blockerChild = (type: string, reason: string): ChildProcess | null => {
+  const cmd = process.platform === "darwin"
+    ? ["caffeinate", type === "prevent-display-sleep" ? "-d" : "-i", "-w", String(process.pid)]
+    : process.platform === "linux"
+      // Fallback only (no engine, or logind refused it over the bus): the wait loop ends the
+      // inhibitor once this process is gone, which `sleep infinity` never did after a crash.
+      ? ["systemd-inhibit", `--what=${type === "prevent-display-sleep" ? "idle:sleep" : "sleep"}`, "--who=Stella", `--why=${reason}`, "--mode=block",
+        "sh", "-c", `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`]
+      : null;
+  if (!cmd) return null;
+  const child = spawn(cmd[0]!, cmd.slice(1), { stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+  return child;
+};
+
+// The OS holds the block against the engine where it can (a Windows power request, as Chromium
+// takes; a logind inhibitor on Linux), so it ends with Stella even when Stella crashes. macOS's
+// `caffeinate -w` watches this process itself.
 export const powerSaveBlocker = {
   start(type: "prevent-app-suspension" | "prevent-display-sleep") {
     const id = nextBlocker++;
     const reason = "Stella is working";
-    const cmd = process.platform === "linux"
-      ? ["systemd-inhibit", `--what=${type === "prevent-display-sleep" ? "idle:sleep" : "sleep"}`, "--who=Stella", `--why=${reason}`, "--mode=block", "sleep", "infinity"]
-      : process.platform === "darwin"
-        ? ["caffeinate", type === "prevent-display-sleep" ? "-d" : "-i", "-w", String(process.pid)]
-        : null;
-    let child: ChildProcess | null = null;
-    if (cmd) {
-      child = spawn(cmd[0]!, cmd.slice(1), { stdio: "ignore" });
-      child.on("error", () => {});
-      child.unref();
+    if (process.platform !== "win32" && process.platform !== "linux") {
+      blockers.set(id, { type, child: blockerChild(type, reason), engine: false });
+      return id;
     }
-    blockers.set(id, { type, child });
+    const entry = { type, child: null as ChildProcess | null, engine: true };
+    blockers.set(id, entry);
+    void viaEngine("power.block", (e) => e.power.block(id, type === "prevent-display-sleep", reason), () => false).then((held) => {
+      if (held || blockers.get(id) !== entry) return;
+      entry.engine = false;
+      if (process.platform === "linux") entry.child = blockerChild(type, reason);
+      else console.error("[powerSaveBlocker] Windows refused to hold the computer awake");
+    });
     return id;
   },
   stop(id: number) {
@@ -254,6 +281,7 @@ export const powerSaveBlocker = {
     if (!b) return false;
     b.child?.kill();
     blockers.delete(id);
+    if (b.engine) void viaEngine("power.unblock", (e) => e.power.unblock(id), () => false);
     return true;
   },
   isStarted(id: number) { return blockers.has(id); },

@@ -34,6 +34,7 @@ mod props;
 mod protocol;
 mod pump;
 mod services;
+mod sleep_block;
 mod style;
 mod surface;
 mod swap_view;
@@ -401,6 +402,19 @@ fn main() {
     let schemes = std::env::var("STELLA_RUNE_URL_SCHEMES").unwrap_or_else(|_| "stella".into());
     rune::url_schemes(schemes.split(',').map(str::trim).filter(|s| !s.is_empty()));
     let app = app.on_open_url(|_s: &mut Win, url: &str, _tx| engine::send(serde_json::json!({ "t": "open-url", "url": url })));
+    // A reopen (macOS: the Dock icon, or opening Stella again while it runs) goes to the host,
+    // which owns the primary window: after ⌘W main destroyed its window object, so Rune's default
+    // (unhide the native window hidden last) would bring back a window with nothing bound to it,
+    // and a visible viewer would stop it from bringing back anything. Without a host, the default.
+    let app = app.on_reopen(|s: &mut Win, visible, _tx| {
+        if !s.main || engine::read(|e| e.child.is_none()) {
+            return false;
+        }
+        engine::send(serde_json::json!({ "t": "reopen", "visible": visible }));
+        true
+    });
+    #[cfg(not(windows))]
+    let app = app.on_displays(display_watch::changed);
     let _ = services::APP.set(app.handle());
     // Electron opens the full window centred in the primary work area (full-window.js) when no
     // place is given; the system's default would cascade it. Windows made it there already.

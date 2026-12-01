@@ -86,8 +86,14 @@ export const createBootstrapServices = (options) => {
         // Stella opened again (a second instance, or the launcher's "focus" when it is reopened)
         // shows the window wherever it is: minimized, or hidden in the tray after its close button
         // on Windows, where focus() alone does nothing.
-        onSecondInstanceFocus: () => {
-            state.windowManager?.showWindow();
+        onSecondInstanceFocus: (activation) => {
+            const windowManager = state.windowManager;
+            if (!windowManager) {
+                activation?.onRestored?.("none");
+                return;
+            }
+            void windowManager.restorePrimary({ activationToken: activation?.activationToken })
+                .then((outcome) => activation?.onRestored?.(outcome));
         },
         onSessionInvalidated: () => {
             authSessionInvalidated.broadcast(options.getAllWindows());

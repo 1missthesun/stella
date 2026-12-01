@@ -8,6 +8,9 @@ export type EngineDisplay = {
   bounds: { x: number; y: number; width: number; height: number };
   workArea: { x: number; y: number; width: number; height: number };
   size?: { width: number; height: number };
+  /** Rune's own rect: origin in the native global space, size in physical pixels. */
+  physical?: { x: number; y: number; width: number; height: number };
+  primary?: boolean;
   scaleFactor: number;
   rotation?: number;
   internal?: boolean;
@@ -40,6 +43,8 @@ export type EngineEventOf = {
   appearance: { t: "appearance"; dark: boolean; accentColor?: string; reducedMotion?: boolean };
   power: { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean };
   display: { t: "display"; kind?: string };
+  "open-url": { t: "open-url"; url: string };
+  reopen: { t: "reopen"; visible: boolean };
   inputhook: Extract<import("../bridge").EngineEvent, { t: "inputhook" }>;
   audio: Extract<import("../bridge").EngineEvent, { t: "audio" }>;
   mic: Extract<import("../bridge").EngineEvent, { t: "mic" }>;

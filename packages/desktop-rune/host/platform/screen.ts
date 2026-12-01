@@ -9,7 +9,7 @@ type Point = { x: number; y: number };
 const fallbackDisplay = (): EngineDisplay => {
   const width = Number(process.env.STELLA_RUNE_SCREEN_W ?? 1920);
   const height = Number(process.env.STELLA_RUNE_SCREEN_H ?? 1080);
-  return { id: 1, label: "Display", bounds: { x: 0, y: 0, width, height }, workArea: { x: 0, y: 0, width, height }, scaleFactor: 1 };
+  return { id: 1, label: "Display", primary: true, bounds: { x: 0, y: 0, width, height }, workArea: { x: 0, y: 0, width, height }, scaleFactor: 1 };
 };
 
 const complete = (d: EngineDisplay) => ({
@@ -30,25 +30,38 @@ let refreshing: Promise<void> | null = null;
 
 const sameDisplays = (a: Display[], b: Display[]) => JSON.stringify(a) === JSON.stringify(b);
 
+/** The system's primary display: the engine flags it, and its list order isn't the primary first. */
+const primary = (): Display => displays.find((d) => d.primary) ?? displays[0]!;
+
+/** Physical rect (Windows desktop pixels) of a display, derived from DIP when the engine sent none. */
+const physicalOf = (d: Display) => {
+  if (d.physical) return d.physical;
+  const k = d.scaleFactor || 1;
+  return { x: d.bounds.x * k, y: d.bounds.y * k, width: d.bounds.width * k, height: d.bounds.height * k };
+};
+
+const distanceSq = (r: { x: number; y: number; width: number; height: number }, p: Point) => {
+  const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.width));
+  const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.height));
+  return dx * dx + dy * dy;
+};
+
 class Screen extends EventEmitter {
   constructor() { super(); this.setMaxListeners(0); }
-  getPrimaryDisplay(): Display { void refreshDisplays(); return displays[0]!; }
+  getPrimaryDisplay(): Display { void refreshDisplays(); return primary(); }
   getAllDisplays(): Display[] { void refreshDisplays(); return [...displays]; }
   getCursorScreenPoint(): Point { void refreshCursor(); return { ...cursor }; }
   getDisplayNearestPoint(point: Point): Display {
-    let best = displays[0]!;
+    let best = primary();
     let bestDistance = Infinity;
     for (const d of displays) {
-      const { x, y, width, height } = d.bounds;
-      const dx = Math.max(x - point.x, 0, point.x - (x + width));
-      const dy = Math.max(y - point.y, 0, point.y - (y + height));
-      const distance = dx * dx + dy * dy;
+      const distance = distanceSq(d.bounds, point);
       if (distance < bestDistance) { best = d; bestDistance = distance; }
     }
     return best;
   }
   getDisplayMatching(rect: { x: number; y: number; width: number; height: number }): Display {
-    let best = displays[0]!;
+    let best = primary();
     let bestArea = -1;
     for (const d of displays) {
       const w = Math.min(rect.x + rect.width, d.bounds.x + d.bounds.width) - Math.max(rect.x, d.bounds.x);
@@ -58,16 +71,27 @@ class Screen extends EventEmitter {
     }
     return bestArea > 0 ? best : this.getDisplayNearestPoint({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
   }
+  /** Windows: a physical desktop-pixel point to DIP, as Electron does: find the display by its
+   *  physical rect, then scale the offset from its physical origin onto its DIP origin. Monitors
+   *  with different scales make the physical and DIP layouts differ, so neither the display nor
+   *  the result can come from dividing the whole point by one scale. */
   screenToDipPoint(point: Point): Point {
-    const scale = this.getDisplayNearestPoint(point).scaleFactor || 1;
-    return { x: point.x / scale, y: point.y / scale };
+    let best = primary();
+    let bestDistance = Infinity;
+    for (const d of displays) {
+      const distance = distanceSq(physicalOf(d), point);
+      if (distance < bestDistance) { best = d; bestDistance = distance; }
+    }
+    const scale = best.scaleFactor || 1;
+    const phys = physicalOf(best);
+    return { x: best.bounds.x + (point.x - phys.x) / scale, y: best.bounds.y + (point.y - phys.y) / scale };
   }
 }
 
 export const screen = new Screen();
 
 export function primaryDisplaySync(): Display {
-  return displays[0]!;
+  return primary();
 }
 
 export async function refreshDisplays(): Promise<void> {

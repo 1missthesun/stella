@@ -36,6 +36,26 @@ import {
   REQUEST_BUDGET_MS,
   withDeadline,
 } from "@stella/contracts/request-deadline";
+/**
+ * What a second instance or the launcher's "focus" carries besides its arguments: a forwarded
+ * activation token, and (in-process, from the launcher client) who hears how the restore went.
+ */
+export type RestoreOutcome = "focused" | "declined" | "pending" | "none";
+
+export type SecondInstanceActivation = {
+  activationToken?: string;
+  onRestored?: (outcome: RestoreOutcome) => void;
+};
+
+const readSecondInstanceActivation = (data: unknown): SecondInstanceActivation => {
+  if (!data || typeof data !== "object") return {};
+  const { activationToken, onRestored } = data as Record<string, unknown>;
+  return {
+    activationToken: typeof activationToken === "string" && activationToken ? activationToken : undefined,
+    onRestored: typeof onRestored === "function" ? (onRestored as SecondInstanceActivation["onRestored"]) : undefined,
+  };
+};
+
 const HOST_AUTH_TOKEN_REFRESH_MARGIN_MS = 3 * 60_000;
 const HOST_AUTH_TOKEN_SCHEDULE_MARGIN_MS = 4 * 60_000;
 const HOST_AUTH_TOKEN_SCHEDULE_MIN_DELAY_MS = 15_000;
@@ -257,7 +277,8 @@ type AuthServiceOptions = {
   onAuthCallback: (url: string) => void;
   onPairingLink?: (url: string) => void;
   onConnectClaim?: (code: string) => void;
-  onSecondInstanceFocus: () => void;
+  /** Restores the primary window (one path for every reopen); calls `onRestored` with how it went. */
+  onSecondInstanceFocus: (activation: SecondInstanceActivation) => void;
   onSessionInvalidated?: () => void;
 };
 
@@ -1325,10 +1346,15 @@ export class AuthService {
   }
 
   bindSingleInstanceHandler() {
-    app.on("second-instance", (_event, argv) => {
+    app.on("second-instance", (_event, argv, _cwd, data) => {
+      const activation = readSecondInstanceActivation(data);
       const url = this.getDeepLinkUrl(argv);
       const result = url ? this.handleAuthCallback(url) : "rejected";
-      if (result !== "challenge") this.options.onSecondInstanceFocus();
+      if (result === "challenge") {
+        activation.onRestored?.("none");
+        return;
+      }
+      this.options.onSecondInstanceFocus(activation);
     });
   }
 

@@ -1164,6 +1164,9 @@ final class Launcher {
         var pending: (String, [String])?
         lastHold = nil
         var quitRequested = false
+        // Shut down in the launcher's window ends the run however the exit goes: never a crash,
+        // a failed start or a rollback.
+        var shutdownRequested = false
         var announcedExit: Int32?
         // Stella said its exit before ready is meant (a second launch it handed to the Stella already running).
         var expectedExit = false
@@ -1243,6 +1246,7 @@ final class Launcher {
                     // A self-test proves the whole install, hydration included.
                     process.after(0.5, "self-test-quit")
                 case "self-test-quit", "shutdown":
+                    if name == "shutdown" { shutdownRequested = true }
                     log("supervisor: \(name == "shutdown" ? "Shut down" : "self-test") asks \(child) to quit")
                     quitRequested = true
                     process.send(["op": "quit"])
@@ -1276,6 +1280,12 @@ final class Launcher {
                 let output = process.output.lastLines
                 let detail = signal != 0 ? "signal \(signal)" : "exit \(code)"
                 log("supervisor: \(child) exited (\(detail))")
+                if shutdownRequested {
+                    if !(announcedExit == 0 || (announcedExit == nil && signal == 0 && code == 0)) {
+                        log("supervisor: \(child) didn't quit cleanly when shut down (\(detail)); quitting anyway")
+                    }
+                    return .quit
+                }
                 if let pending { return .failed(pending.0, output) }
                 if let announcedExit, teardownForced {
                     log("supervisor: \(child)'s teardown did not finish; its announced exit \(announcedExit) stands but cleanup is incomplete")

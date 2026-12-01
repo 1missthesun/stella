@@ -1948,8 +1948,14 @@ typedef enum { CMD_NONE, CMD_START, CMD_RETURN, CMD_REINSTALL, CMD_ACCEPT, CMD_R
 
 static int g_ui;
 static volatile sig_atomic_t g_shutdown;
+/* The quit signal (SIGTERM, SIGINT, SIGHUP) that asked the supervised Stella to quit, or 0. */
+static volatile sig_atomic_t g_quit_signal;
 /* Opening Stella again while it runs: the supervisor asks Stella to come forward. */
 static volatile sig_atomic_t g_focus;
+/* The activation token that later launch brought (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID), which
+ * Stella's window is activated with so the compositor grants it focus; under g_focus_lock. */
+static GMutex g_focus_lock;
+static char g_focus_token[256];
 /* Set while a launcher whose Stella quit finishes hydrating; Stella opened again meanwhile starts it again. */
 static volatile sig_atomic_t g_finishing_setup, g_reopened;
 
@@ -2546,6 +2552,16 @@ static int ui_prefers_dark(void) {
     return dark;
 }
 
+/* An activation token as Wayland and X11 startup notification hand them out: printable ASCII
+ * without quotes or backslashes, so it goes into JSON and a socket line as it is. */
+static int valid_activation_token(const char *token) {
+    size_t i, len = strlen(token);
+    if (len == 0 || len >= sizeof(g_focus_token)) return 0;
+    for (i = 0; i < len; i++)
+        if (token[i] <= 0x20 || token[i] >= 0x7f || token[i] == '"' || token[i] == '\\') return 0;
+    return 1;
+}
+
 static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) {
     int client = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
     (void)condition; (void)data;
@@ -2553,8 +2569,18 @@ static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) 
         struct timeval wait = {0, 300000};
         char ask = 0;
         int running;
+        char token[sizeof(g_focus_token)] = {0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
         if (read(client, &ask, 1) != 1) ask = 0;
+        /* A launcher that knows tokens sends its own after 'f', ended by a newline; an older
+         * one closes after the byte (end of file at once). */
+        if (ask == 'f') {
+            size_t got = 0;
+            char c;
+            while (got + 1 < sizeof(token) && read(client, &c, 1) == 1 && c != '\n') token[got++] = c;
+            token[got] = 0;
+            if (!valid_activation_token(token)) token[0] = 0;
+        }
         close(client);
         g_mutex_lock(&U.lock);
         running = U.phase == PHASE_RUNNING;
@@ -2563,7 +2589,10 @@ static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) 
             LOG("ui: Stella was opened again while its setup finishes");
             g_reopened = 1;
         } else if (ask == 'f' && running) {
-            LOG("ui: Stella was opened again; bringing it forward");
+            LOG("ui: Stella was opened again; bringing it forward%s", token[0] ? " (with its activation token)" : "");
+            g_mutex_lock(&g_focus_lock);
+            memcpy(g_focus_token, token, sizeof(g_focus_token));
+            g_mutex_unlock(&g_focus_lock);
             g_focus = 1;
         } else {
             LOG("ui: another launcher asked for the window");
@@ -2618,6 +2647,17 @@ static void ask_running_launcher_to_show(int focus) {
         if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
             char ask = focus ? 'f' : 'w';
             if (write(fd, &ask, 1) != 1) LOG("launcher: could not ask the running launcher (%s)", strerror(errno));
+            /* This launch's activation token lets the running Stella take the focus the compositor
+             * gave this launch (Wayland gives it only to the process the user started). */
+            if (focus) {
+                const char *token = getenv("XDG_ACTIVATION_TOKEN");
+                if (!token || !*token) token = getenv("DESKTOP_STARTUP_ID");
+                if (token && valid_activation_token(token)) {
+                    char line[sizeof(g_focus_token) + 1];
+                    int n = snprintf(line, sizeof(line), "%s\n", token);
+                    if (n > 0 && write(fd, line, (size_t)n) != n) LOG("launcher: could not pass the activation token (%s)", strerror(errno));
+                }
+            }
             LOG("launcher: asked the running launcher to %s", focus ? "bring Stella forward" : "show");
         }
     }
@@ -4308,6 +4348,9 @@ static Outcome supervise(const char *electron_bin) {
     int quit_requested = 0, announced = 0, announced_code = 0, exited = 0;
     /* Stella said its exit before ready is meant (a second launch it handed to the Stella already running). */
     int expected_exit = 0;
+    /* Someone shut Stella down (the window's Shut down, or a quit signal to this launcher): that
+     * ends the run however the exit goes, never a crash, a failed start or a rollback. */
+    int shutdown_requested = 0;
 
     memset(&result, 0, sizeof(result));
     const char *child = g_engine_bin && !strcmp(electron_bin, g_engine_bin) ? "stella-engine" : "Electron";
@@ -4321,9 +4364,10 @@ static Outcome supervise(const char *electron_bin) {
         free(spawned_head);
         return result;
     }
-    g_current = e;
+    /* Cleared before g_current is set: a quit signal from here on is this run's. */
     g_shutdown = 0;
     g_focus = 0;
+    g_current = e;
     timers[T_READY_TIMEOUT] = now_seconds() + O.ready_timeout;
 
     while (!exited) {
@@ -4377,7 +4421,15 @@ static Outcome supervise(const char *electron_bin) {
                             }
                         }
                     } else if (op && !strcmp(op, "focused")) {
+                        const mj_value *focused = mj_get(msg, "focused");
                         timers[T_FOCUS] = 0;
+                        /* Stella answers only once the compositor focused its window, or with
+                         * focused:false when it declined (the window asked for attention) or is
+                         * still drawing a window it rebuilt (pending: it takes focus once shown). */
+                        if (mj_get(msg, "pending"))
+                            LOG("supervisor: %s is still drawing its window; it comes forward once shown", child);
+                        else if (focused && focused->type == MJ_BOOL && !focused->boolean)
+                            LOG("supervisor: the window manager didn't focus %s's window; it asked for attention", child);
                     } else if (op && !strcmp(op, "sign")) {
                         handle_sign(e, msg, 0);
                     } else if (op && !strcmp(op, "sign-commit")) {
@@ -4414,13 +4466,27 @@ static Outcome supervise(const char *electron_bin) {
 
         now = now_seconds();
         if (g_focus) {
+            char token[sizeof(g_focus_token)];
             g_focus = 0;
-            electron_send(e, "{\"op\":\"focus\"}\n");
+            g_mutex_lock(&g_focus_lock);
+            memcpy(token, g_focus_token, sizeof(token));
+            g_focus_token[0] = 0;
+            g_mutex_unlock(&g_focus_lock);
+            if (token[0]) {
+                char line[sizeof(token) + 32];
+                snprintf(line, sizeof(line), "{\"op\":\"focus\",\"token\":\"%s\"}\n", token);
+                electron_send(e, line);
+            } else {
+                electron_send(e, "{\"op\":\"focus\"}\n");
+            }
             /* A Stella from before "focus" doesn't answer: the window shows instead. */
             timers[T_FOCUS] = now + 1.5;
         }
+        if (g_shutdown && !shutdown_requested) {
+            shutdown_requested = 1;
+            LOG("supervisor: %s asks Stella to quit", g_quit_signal ? "a quit signal" : "the window");
+        }
         if (g_shutdown && !quit_requested) {
-            LOG("supervisor: the window asks Stella to quit");
             quit_requested = 1;
             electron_send(e, "{\"op\":\"quit\"}\n");
             timers[T_QUIT_TIMEOUT] = now + 30;
@@ -4503,7 +4569,7 @@ static Outcome supervise(const char *electron_bin) {
         electron_free(e);
         result.output = output;
         result.detail = detail;
-        if (pending_reason) {
+        if (pending_reason && !shutdown_requested) {
             result.kind = OUT_FAILED;
             result.reason = pending_reason;
             goto done;
@@ -4513,6 +4579,14 @@ static Outcome supervise(const char *electron_bin) {
                 announced_code);
         }
         if (announced) { code = announced_code; sig = 0; }
+        if (shutdown_requested) {
+            if (!(sig == 0 && code == 0))
+                LOG("supervisor: %s didn't quit cleanly when shut down (%s); quitting anyway", child, detail);
+            free(pending_reason);
+            pending_reason = NULL;
+            result.kind = OUT_QUIT;
+            goto done;
+        }
         if (sig == 0 && code == RELAUNCH_EXIT_CODE) { result.kind = OUT_RELAUNCH; goto done; }
         if (quit_requested && !(sig == 0 && code == 0)) {
             result.kind = OUT_FAILED;
@@ -6895,8 +6969,17 @@ static int launcher_run(void) {
     }
 }
 
+/* A quit signal while Stella runs goes through the supervisor's own shut down: Stella is asked
+ * to quit, the launcher keeps the install's lock until its teardown is over (a launch meanwhile
+ * can't start a second Stella on the same profile), and the run ends as a quit, never as a crash
+ * or a failed start. A second signal, or one with nothing supervised, ends the launcher now. */
 static void on_signal(int sig) {
     Electron *e = g_current;
+    if (e && !e->reaped && !g_quit_signal) {
+        g_quit_signal = sig;
+        g_shutdown = 1;
+        return;
+    }
     if (e && !e->reaped) kill(e->pid, SIGTERM);
     _exit(128 + sig);
 }
@@ -7206,6 +7289,8 @@ int main(int argc, char **argv) {
 
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;
+    /* The first signal returns to a running supervisor (on_signal): restart what it interrupted. */
+    sa.sa_flags = SA_RESTART;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);

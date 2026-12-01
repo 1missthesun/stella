@@ -71,8 +71,8 @@ pub fn route(v: Value) {
         "webview.menuPicked" => reply(rid, crate::webview::menu_picked(&v)),
         #[cfg(feature = "webview")]
         "webview.dataDir" => {
-            crate::webview::set_data_dir(s(&v, "dir"));
-            reply(rid, Ok(Value::Null));
+            let prewarm = v.get("prewarm").and_then(Value::as_bool).unwrap_or(true);
+            reply(rid, crate::webview::set_data_dir(s(&v, "dir"), prewarm).map(|()| Value::Null));
         }
         #[cfg(feature = "webview")]
         "webview.colorScheme" => {
@@ -127,6 +127,7 @@ pub fn route(v: Value) {
         "screen.cursorPoint" => reply(rid, Err("screen.cursorPoint: Rune doesn't report the pointer outside its windows".into())),
         "notify" => reply(rid, crate::services::notify(&v)),
         "app.setAppUserModelId" => reply(rid, crate::services::set_app_user_model_id(&v)),
+        "power.block" | "power.unblock" => crate::sleep_block::command(rid, &cmd, &v),
         "app.setBadge" => reply(rid, crate::services::badge(&v)),
         "tray.create" | "tray.setMenu" | "tray.setTooltip" | "tray.setIcon" | "tray.destroy" => reply(rid, crate::services::tray(&cmd, &v)),
         "shortcut.register" | "shortcut.unregister" | "shortcut.unregisterAll" => reply(rid, crate::services::shortcut(&cmd, &v)),
@@ -269,20 +270,31 @@ pub(crate) fn display_id(name: &str, at: (i32, i32)) -> u32 {
     h.finish() as u32
 }
 
+/// A display's rect in Electron's DIP space from Rune's `(position, size)`. Rune's sizes are
+/// physical pixels everywhere, but its origins differ: Wayland gives the compositor's logical
+/// layout (already DIP: a 1.5x monitor right of a 1920-wide one starts at x=1920), while Windows,
+/// X11 and macOS give physical desktop pixels, which one monitor's scale turns into DIP. Dividing
+/// a Wayland origin by its scale put that monitor at x=1280, inside the first one.
+fn dip_rect(logical_origin: bool, k: f64, (x, y): (i32, i32), (w, h): (u32, u32)) -> Value {
+    let pt = |v: f64| (v / k).round();
+    let origin = |v: i32| if logical_origin { f64::from(v) } else { pt(f64::from(v)) };
+    json!({ "x": origin(x), "y": origin(y), "width": pt(f64::from(w)), "height": pt(f64::from(h)) })
+}
+
 fn displays() -> Value {
     let list: Vec<Value> = rune::displays()
         .into_iter()
         .map(|d| {
-            let ((wx, wy), (ww, wh)) = d.work_area();
+            let (work_at, work_size) = d.work_area();
             let k = if d.scale > 0.0 { d.scale } else { 1.0 };
-            let pt = |v: f64| (v / k).round();
+            let logical_origin = matches!(d.native_id(), Some(rune::NativeDisplayId::Wayland(_)));
             json!({
                 "id": display_id(d.name.as_deref().unwrap_or(""), d.position),
                 "label": d.name,
                 "primary": d.primary,
                 "scaleFactor": d.scale,
-                "bounds": { "x": pt(d.position.0 as f64), "y": pt(d.position.1 as f64), "width": pt(d.size.0 as f64), "height": pt(d.size.1 as f64) },
-                "workArea": { "x": pt(wx as f64), "y": pt(wy as f64), "width": pt(ww as f64), "height": pt(wh as f64) },
+                "bounds": dip_rect(logical_origin, k, d.position, d.size),
+                "workArea": dip_rect(logical_origin, k, work_at, work_size),
                 "physical": { "x": d.position.0, "y": d.position.1, "width": d.size.0, "height": d.size.1 },
             })
         })
@@ -445,6 +457,7 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
             "window.setFullScreen" => tx.set_full_screen(v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)),
             "window.center" => tx.center_window(),
             "window.focus" => handle(st).ok_or("window not open")?.focus(),
+            "window.activate" => handle(st).ok_or("window not open")?.activate(s(&v, "token").to_owned()),
             "window.show" => handle(st).ok_or("window not open")?.show(),
             "window.restore" => {
                 let h = handle(st).ok_or("window not open")?;

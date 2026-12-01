@@ -109,6 +109,11 @@ export const DICTATION_SESSIONS_MIGRATION = {
   ],
 };
 
+export const VOICE_CALL_ATTEMPT_MIGRATION = {
+  id: "voice.3-call-attempt",
+  statements: ["ALTER TABLE voice_leases ADD COLUMN call_attempt TEXT"],
+};
+
 type LeaseRow = {
   lease_id: string;
   model: string;
@@ -123,6 +128,8 @@ type LeaseRow = {
   closed_at: number | null;
   close_reason: string | null;
   hangup_pending: number;
+  /** The one create-call attempt allowed to bind a provider call to this lease. */
+  call_attempt: string | null;
 };
 
 const secret = (env: Cloudflare.Env, name: string): string | null => {
@@ -202,9 +209,12 @@ const scheduleReap = (ctx: OwnerContext, at: number): void => {
   ctx.jobs.schedule(VOICE_REAP_JOB, at, null, { id: VOICE_REAP_JOB });
 };
 
+/** A provider call is billable from the moment it was delivered to the customer, never before. */
+const deliveredCall = (lease: LeaseRow): boolean => lease.call_started_at !== null && lease.call_id !== null;
+
 const voiceEnvelope = (lease: LeaseRow, until: number): number => {
-  if (lease.call_started_at === null) return 0;
-  const seconds = Math.max(MIN_BILLED_SECONDS, Math.ceil(Math.max(0, until - lease.call_started_at) / 1_000));
+  if (!deliveredCall(lease)) return 0;
+  const seconds = Math.max(MIN_BILLED_SECONDS, Math.ceil(Math.max(0, until - lease.call_started_at!) / 1_000));
   return Math.min(SESSION_CHARGE_CAP, seconds * ENVELOPE_MICRO_CENTS_PER_SECOND);
 };
 
@@ -222,14 +232,14 @@ const chargeLease = (
       chargeMicroCents: residual,
       reservationId: voiceSpendId(lease.lease_id),
       release: input.release,
-      ...(lease.call_started_at !== null
+      ...(deliveredCall(lease)
         ? {
             cost: {
               id,
               category: "voice",
               provider: "openai",
               sku: lease.model,
-              quantity: { seconds: Math.max(0, Math.ceil((input.until - lease.call_started_at) / 1_000)) },
+              quantity: { seconds: Math.max(0, Math.ceil((input.until - lease.call_started_at!) / 1_000)) },
               providerCostMicroCents: residual,
               basis: "estimated",
               outcome: input.outcome,
@@ -246,31 +256,87 @@ const chargeLease = (
   return charged ? residual : 0;
 };
 
-const closeLease = async (ctx: OwnerContext, leaseId: string, reason: string, closedAt: number): Promise<void> => {
-  const lease = readLease(ctx, leaseId);
-  if (lease?.status !== "open") return;
-  const now = Date.now();
+/** A provider call created for a lease that never received it: its up-front minimum is Stella's cost, not the customer's. */
+const settleUndeliveredCall = (ctx: OwnerContext, lease: LeaseRow): void => {
+  const id = `${voiceSpendId(lease.lease_id)}:undelivered`;
+  settleSpend(
+    { ...ctx, now: Date.now() },
+    {
+      receiptId: id,
+      chargeMicroCents: 0,
+      reservationId: voiceSpendId(lease.lease_id),
+      release: true,
+      cost: {
+        id,
+        category: "voice",
+        provider: "openai",
+        sku: lease.model,
+        quantity: { seconds: MIN_BILLED_SECONDS },
+        providerCostMicroCents: MIN_BILLED_SECONDS * ENVELOPE_MICRO_CENTS_PER_SECOND,
+        basis: "estimated",
+        outcome: "aborted",
+        requestId: lease.lease_id,
+        tariffVersion: TARIFF_VERSION,
+      } satisfies CostEntry,
+    },
+  );
+};
+
+/**
+ * Closes an open lease and settles what its delivered call owes. Its hold stays
+ * until the provider call is gone unless `releaseHold`. Returns the provider
+ * call still to hang up.
+ */
+const closeLeaseNow = (
+  ctx: OwnerContext,
+  lease: LeaseRow,
+  reason: string,
+  closedAt: number,
+  releaseHold = !lease.call_id,
+): string | null => {
   ctx.db.run(
     "UPDATE voice_leases SET status = 'closed', closed_at = ?, close_reason = ?, hangup_pending = ? WHERE lease_id = ? AND status = 'open'",
-    now,
+    Date.now(),
     reason,
     lease.call_id ? 1 : 0,
     lease.lease_id,
   );
   const outcome: CostOutcome = reason.startsWith("openai_") ? "failed" : reason === "ended" ? "succeeded" : "aborted";
-  const residual = chargeLease(ctx, lease, { until: closedAt, receipt: "final", outcome, release: !lease.call_id });
+  const residual = chargeLease(ctx, lease, { until: closedAt, receipt: "final", outcome, release: releaseHold });
   log("info", "voice_lease_closed", {
     leaseId: lease.lease_id,
     reason,
     chargedMicroCents: lease.charged + residual,
     hadCall: lease.call_id !== null,
+    delivered: deliveredCall(lease),
   });
-  if (lease.call_id && (await closeLiveSession(ctx.env, lease.call_id))) {
-    ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ?", lease.lease_id);
-    releaseSpend(ctx, voiceSpendId(lease.lease_id));
-  } else if (lease.call_id) {
-    scheduleReap(ctx, now + 30_000);
+  return lease.call_id;
+};
+
+/** Settles a closed lease once its provider call is confirmed gone (or given up on). */
+const settleHangup = (ctx: OwnerContext, lease: LeaseRow, until: number | null): void => {
+  if (!deliveredCall(lease)) settleUndeliveredCall(ctx, lease);
+  else if (until === null) releaseSpend(ctx, voiceSpendId(lease.lease_id));
+  else chargeLease(ctx, lease, { until, receipt: "hangup", outcome: "aborted", release: true });
+};
+
+/** Hangs up a closed lease's provider call. One that isn't confirmed stays owed and the reaper retries it. */
+const hangUp = async (ctx: OwnerContext, leaseId: string, callId: string): Promise<void> => {
+  if (!(await closeLiveSession(ctx.env, callId))) {
+    scheduleReap(ctx, Date.now() + 30_000);
+    return;
   }
+  const lease = readLease(ctx, leaseId);
+  if (lease?.call_id !== callId || lease.hangup_pending !== 1) return;
+  ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ? AND call_id = ?", leaseId, callId);
+  settleHangup(ctx, lease, null);
+};
+
+const closeLease = async (ctx: OwnerContext, leaseId: string, reason: string, closedAt: number): Promise<void> => {
+  const lease = readLease(ctx, leaseId);
+  if (lease?.status !== "open") return;
+  const callId = closeLeaseNow(ctx, lease, reason, closedAt);
+  if (callId) await hangUp(ctx, lease.lease_id, callId);
 };
 
 const closedLease = (reason: string | null): VoiceLease => ({ directive: "closed", leaseExpiresAt: null, reason });
@@ -311,36 +377,40 @@ const openSession = async (
     store: false,
   });
 
-  // Close every open lease, re-reading after each hang-up: another start can
-  // insert its lease while this one awaits a provider. The final "none open"
-  // check, the reservation and the insert below share one synchronous step,
-  // so at most one lease is ever open and the newest start wins.
-  for (
-    let open = ctx.db.one<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open' LIMIT 1");
-    open;
-    open = ctx.db.one<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open' LIMIT 1")
-  ) {
-    await closeLease(ctx, open.lease_id, "superseded", Date.now());
-  }
+  // One synchronous step supersedes every open lease, stages this lease's hold
+  // and inserts it: at most one lease is open, the newest start wins, and a
+  // start that can't be afforded rolls back and leaves the running session be.
+  // Superseded provider calls are hung up after the step.
   const now = Date.now();
   const leaseId = `voice_${crypto.randomUUID()}`;
-  const hold = reserveSpend(
-    { ...ctx, now },
-    { id: voiceSpendId(leaseId), microCents: SESSION_CHARGE_CAP, expiresAt: now + VOICE_RESERVATION_MS, category: "voice" },
-  );
-  if (!hold.reserved) throw outOfBudget("Realtime voice needs more usage allowance than you have left.");
-  ctx.db.run(
-    `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, 'open', ?, ?)`,
-    leaseId,
-    model,
-    voice,
-    sessionConfig,
-    now,
-    now,
-  );
+  const start = (): Array<{ leaseId: string; callId: string }> => {
+    const owed: Array<{ leaseId: string; callId: string }> = [];
+    for (const open of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE status = 'open'")) {
+      // The superseded lease's hold makes room for this one's.
+      const callId = closeLeaseNow(ctx, open, "superseded", now, true);
+      if (callId) owed.push({ leaseId: open.lease_id, callId });
+    }
+    const hold = reserveSpend(
+      { ...ctx, now },
+      { id: voiceSpendId(leaseId), microCents: SESSION_CHARGE_CAP, expiresAt: now + VOICE_RESERVATION_MS, category: "voice" },
+    );
+    if (!hold.reserved) throw outOfBudget("Realtime voice needs more usage allowance than you have left.");
+    ctx.db.run(
+      `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at)
+       VALUES (?, ?, ?, ?, 'open', ?, ?)`,
+      leaseId,
+      model,
+      voice,
+      sessionConfig,
+      now,
+      now,
+    );
+    return owed;
+  };
+  const owed = ctx.db.transaction ? ctx.db.transaction(start) : start();
   scheduleReap(ctx, now + IDLE_REAP_MS + 1_000);
-  log("info", "voice_session_opened", { leaseId, model });
+  log("info", "voice_session_opened", { leaseId, model, superseded: owed.length });
+  await Promise.all(owed.map((call) => hangUp(ctx, call.leaseId, call.callId)));
   return { leaseId, model, voice, leaseExpiresAt: now + LEASE_TTL_MS };
 };
 
@@ -369,16 +439,24 @@ const leaseEvent = async (
 const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: string }> => {
   const args = object({ leaseId: string({ min: 1, max: 200 }), sdp: string({ min: 10, max: 1_000_000 }) })(raw);
   const lease = readLease(ctx, args.leaseId);
-  if (!lease || lease.status !== "open" || lease.call_started_at !== null) {
+  if (
+    !lease ||
+    lease.status !== "open" ||
+    lease.call_attempt !== null ||
+    lease.call_id !== null ||
+    lease.call_started_at !== null
+  ) {
     throw new RpcError("CONFLICT", "The realtime voice session is no longer available.");
   }
   const apiKey = secret(ctx.env, "OPENAI_API_KEY");
   if (!apiKey) throw new RpcError("UNAVAILABLE", "Voice sessions are not configured yet.", { retryable: false });
-  const startedAt = Date.now();
+  // Only this attempt may bind a provider call to the lease; billing starts
+  // when it does, not before.
+  const attempt = crypto.randomUUID();
   ctx.db.run(
-    "UPDATE voice_leases SET call_started_at = ?, last_seen_at = ? WHERE lease_id = ?",
-    startedAt,
-    startedAt,
+    "UPDATE voice_leases SET call_attempt = ?, last_seen_at = ? WHERE lease_id = ? AND status = 'open' AND call_attempt IS NULL",
+    attempt,
+    Date.now(),
     lease.lease_id,
   );
   let response: Response;
@@ -403,41 +481,38 @@ const createCall = async (ctx: OwnerContext, raw: unknown): Promise<{ sdp: strin
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     log("error", "voice_session_create_failed", { leaseId: lease.lease_id, status: response.status, detail: detail.slice(0, 500) });
-    ctx.db.run("UPDATE voice_leases SET call_started_at = NULL WHERE lease_id = ?", lease.lease_id);
     await closeLease(ctx, lease.lease_id, `openai_session_${response.status}`, Date.now());
     throw new RpcError("UNAVAILABLE", "Failed to create the live voice session.", { retryable: response.status >= 500 });
   }
   const created = await readLiveSession(response);
   const current = readLease(ctx, lease.lease_id);
-  if (!created || current?.status !== "open") {
-    if (created) {
-      // The lease closed (superseded) while the provider was creating its
-      // session. Record the session as owed a hang-up before trying one, so a
-      // failed hang-up is retried by the reaper instead of being forgotten.
-      // The customer never received it: clearing the call start keeps the
-      // reaper's hang-up settlement from charging for it.
-      ctx.db.run(
-        "UPDATE voice_leases SET call_id = ?, hangup_pending = 1, call_started_at = NULL WHERE lease_id = ? AND call_id IS NULL",
-        created.sessionId,
-        lease.lease_id,
-      );
-      if (await closeLiveSession(ctx.env, created.sessionId)) {
-        ctx.db.run(
-          "UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ? AND call_id = ?",
-          lease.lease_id,
-          created.sessionId,
-        );
-        releaseSpend(ctx, voiceSpendId(lease.lease_id));
-      } else {
-        scheduleReap(ctx, Date.now() + 30_000);
-      }
-    }
-    await closeLease(ctx, lease.lease_id, "openai_session_unbound", Date.now());
-    throw new RpcError("CONFLICT", "The live voice session is no longer available.");
+  if (created && current?.status === "open" && current.call_attempt === attempt && current.call_id === null) {
+    const connectedAt = Date.now();
+    ctx.db.run(
+      "UPDATE voice_leases SET call_id = ?, call_started_at = ?, last_seen_at = ? WHERE lease_id = ? AND call_attempt = ?",
+      created.sessionId,
+      connectedAt,
+      connectedAt,
+      lease.lease_id,
+      attempt,
+    );
+    log("info", "voice_session_created", { leaseId: lease.lease_id });
+    return { sdp: created.sdp };
   }
-  ctx.db.run("UPDATE voice_leases SET call_id = ? WHERE lease_id = ?", created.sessionId, lease.lease_id);
-  log("info", "voice_session_created", { leaseId: lease.lease_id });
-  return { sdp: created.sdp };
+  // No usable call reached the customer: the lease closed (superseded) while
+  // the provider was creating it, or the provider's answer was unusable. A
+  // created session is owed a hang-up, recorded before trying one so a failed
+  // hang-up is retried by the reaper, and never a customer charge.
+  if (current?.status === "open") closeLeaseNow(ctx, current, "openai_session_unbound", Date.now());
+  if (created) {
+    ctx.db.run(
+      "UPDATE voice_leases SET call_id = ?, hangup_pending = 1 WHERE lease_id = ? AND call_id IS NULL",
+      created.sessionId,
+      lease.lease_id,
+    );
+    await hangUp(ctx, lease.lease_id, created.sessionId);
+  }
+  throw new RpcError("CONFLICT", "The live voice session is no longer available.");
 };
 
 const readLiveSession = async (response: Response): Promise<{ sessionId: string; sdp: string } | null> => {
@@ -464,9 +539,9 @@ const reap = async (ctx: OwnerContext): Promise<void> => {
   for (const lease of ctx.db.all<LeaseRow>("SELECT * FROM voice_leases WHERE hangup_pending = 1 AND call_id IS NOT NULL")) {
     if (await closeLiveSession(ctx.env, lease.call_id!)) {
       ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ?", lease.lease_id);
-      chargeLease(ctx, lease, { until: Date.now(), receipt: "hangup", outcome: "aborted", release: true });
+      settleHangup(ctx, lease, Date.now());
     } else if (now - (lease.closed_at ?? now) > VOICE_RESERVATION_MS) {
-      chargeLease(ctx, lease, { until: Date.now(), receipt: "hangup", outcome: "aborted", release: true });
+      settleHangup(ctx, lease, Date.now());
     }
   }
   ctx.db.run(
@@ -938,7 +1013,7 @@ const historyArg: Parser<VoiceHistoryMessage> = object({
 
 export const voiceDomain = {
   name: "voice",
-  migrations: [VOICE_MIGRATION, DICTATION_SESSIONS_MIGRATION],
+  migrations: [VOICE_MIGRATION, DICTATION_SESSIONS_MIGRATION, VOICE_CALL_ATTEMPT_MIGRATION],
   calls: {
     "voice.session": {
       scope: "owner",

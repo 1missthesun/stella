@@ -192,15 +192,24 @@ export const make = async (args: {
         tokenKey,
       });
       if (!result.ok) throw new Error(result.reason ?? "token_load_failed");
-      return result.payload ?? null;
+      return { payload: result.payload ?? null, revision: result.revision };
     },
-    save: async (tokenKey, payload) => {
+    save: async (tokenKey, payload, options) => {
       const result = await requestHostConnectorTokenStore({
         operation: "save",
         tokenKey,
         payload,
+        ...(options?.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
       });
       if (!result.ok) throw new Error(result.reason ?? "token_save_failed");
+      const committed = result.committed !== false;
+      return {
+        committed,
+        payload: committed ? payload : (result.payload ?? null),
+        revision: result.revision,
+      };
     },
     delete: async (tokenKeys) => {
       const result = await requestHostConnectorTokenStore({

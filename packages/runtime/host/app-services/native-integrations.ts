@@ -18,7 +18,7 @@ import {
 } from "../../kernel/connectors/native-oauth-provider-config.js";
 import {
   deleteConnectorAccessTokens,
-  loadConnectorAccessToken,
+  hasConnectorAccessToken,
 } from "../../kernel/connectors/oauth.js";
 import {
   hasConnectorAccount,
@@ -406,7 +406,7 @@ export const ensureNativeCredential = async (
         `${entry.name} supports OAuth, but Stella's provider setup is not ready yet.`,
       );
     }
-    if (await loadConnectorAccessToken(stellaAppDir, config.tokenKey)) return;
+    if (await hasConnectorAccessToken(stellaAppDir, config.tokenKey)) return;
     const connected =
       config.flow === "device"
         ? await options.requestDeviceOAuth?.({

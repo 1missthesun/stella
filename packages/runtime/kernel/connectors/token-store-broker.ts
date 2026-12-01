@@ -1,8 +1,22 @@
 import type { ConnectorTokenPayload } from "@stella/node-shared/connectors/token-store.js";
 
+/** `revision` is absent only when the store predates revisions. */
+export type BrokeredConnectorToken = {
+  payload: ConnectorTokenPayload | null;
+  revision?: number;
+};
+
+export type BrokeredConnectorTokenSave = BrokeredConnectorToken & {
+  committed: boolean;
+};
+
 export type ConnectorTokenStoreBroker = {
-  load: (tokenKey: string) => Promise<ConnectorTokenPayload | null>;
-  save: (tokenKey: string, payload: ConnectorTokenPayload) => Promise<void>;
+  load: (tokenKey: string) => Promise<BrokeredConnectorToken>;
+  save: (
+    tokenKey: string,
+    payload: ConnectorTokenPayload,
+    options?: { expectedRevision?: number },
+  ) => Promise<BrokeredConnectorTokenSave>;
   delete: (tokenKeys: string[]) => Promise<void>;
 };
 

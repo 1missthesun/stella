@@ -16,11 +16,21 @@ import type {
 
 export type ConnectorTokenStoreRequest =
   | { operation: "load"; tokenKey: string }
-  | { operation: "save"; tokenKey: string; payload: ConnectorTokenPayload }
+  | {
+      operation: "save";
+      tokenKey: string;
+      payload: ConnectorTokenPayload;
+      expectedRevision?: number;
+    }
   | { operation: "delete"; tokenKeys: string[] };
 
 export type ConnectorTokenStoreResult =
-  | { ok: true; payload?: ConnectorTokenPayload | null }
+  | {
+      ok: true;
+      payload?: ConnectorTokenPayload | null;
+      revision?: number;
+      committed?: boolean;
+    }
   | { ok: false; reason: string };
 
 export type ConnectorCredentialResult =

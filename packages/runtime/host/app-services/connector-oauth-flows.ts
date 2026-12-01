@@ -1,5 +1,6 @@
 import type { AppServiceContext } from "./index.js";
 import { createCancelableRegistry } from "./cancelable.js";
+import type { ConnectorTokenPayload } from "../../kernel/connectors/oauth.js";
 
 const flows = createCancelableRegistry();
 
@@ -16,16 +17,33 @@ const ensureTokenStore = async (context: AppServiceContext) => {
     const result = (await request(payload)) as {
       ok?: boolean;
       reason?: string;
-      payload?: unknown;
+      payload?: ConnectorTokenPayload | null;
+      revision?: number;
+      committed?: boolean;
     };
     if (!result?.ok) throw new Error(result?.reason ?? "token_store_failed");
     return result;
   };
   oauth.setConnectorTokenStoreBroker({
-    load: async (tokenKey) =>
-      ((await call({ operation: "load", tokenKey })).payload ?? null) as never,
-    save: async (tokenKey, payload) => {
-      await call({ operation: "save", tokenKey, payload });
+    load: async (tokenKey) => {
+      const result = await call({ operation: "load", tokenKey });
+      return { payload: result.payload ?? null, revision: result.revision };
+    },
+    save: async (tokenKey, payload, options) => {
+      const result = await call({
+        operation: "save",
+        tokenKey,
+        payload,
+        ...(options?.expectedRevision !== undefined
+          ? { expectedRevision: options.expectedRevision }
+          : {}),
+      });
+      const committed = result.committed !== false;
+      return {
+        committed,
+        payload: committed ? payload : (result.payload ?? null),
+        revision: result.revision,
+      };
     },
     delete: async (tokenKeys) => {
       await call({ operation: "delete", tokenKeys });

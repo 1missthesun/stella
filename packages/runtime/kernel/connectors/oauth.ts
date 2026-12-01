@@ -14,10 +14,11 @@ import {
 } from "./effect-runtime.js";
 import {
   deleteStoredConnectorTokens,
-  readStoredConnectorToken,
+  readStoredConnectorTokenEntry,
   writeStoredConnectorToken,
   type ConnectorTokenPayload,
 } from "@stella/node-shared/connectors/token-store.js";
+import { ConnectorAuthError } from "./mcp-http-session.js";
 import {
   SIGN_IN_PAGE_HEADERS,
   signInErrorHtml,
@@ -30,6 +31,8 @@ import {
   getConnectorTokenStoreBroker,
   hasConnectorTokenStoreBroker,
   setConnectorTokenStoreBroker,
+  type BrokeredConnectorToken,
+  type BrokeredConnectorTokenSave,
   type ConnectorTokenStoreBroker,
 } from "./token-store-broker.js";
 
@@ -97,6 +100,84 @@ export const saveConnectorTokenPayload = async (
   await writeStoredConnectorToken(stellaAppDir, tokenKey, payload);
 };
 
+const loadConnectorTokenEntry = (
+  stellaAppDir: string,
+  tokenKey: string,
+): Promise<BrokeredConnectorToken> => {
+  const broker = getConnectorTokenStoreBroker();
+  return broker
+    ? broker.load(tokenKey)
+    : readStoredConnectorTokenEntry(stellaAppDir, tokenKey);
+};
+
+const commitRefreshedConnectorToken = (
+  stellaAppDir: string,
+  tokenKey: string,
+  payload: ConnectorTokenPayload,
+  observedRevision: number | undefined,
+): Promise<BrokeredConnectorTokenSave> => {
+  const options =
+    observedRevision === undefined ? {} : { expectedRevision: observedRevision };
+  const broker = getConnectorTokenStoreBroker();
+  return broker
+    ? broker.save(tokenKey, payload, options)
+    : writeStoredConnectorToken(stellaAppDir, tokenKey, payload, options);
+};
+
+/** The provider refused the stored refresh grant; only a new sign-in restores this key. */
+export class ConnectorRefreshRejectedError extends Error {
+  readonly kind = "refresh_rejected" as const;
+  constructor(
+    readonly tokenKey: string,
+    detail: string,
+  ) {
+    super(`The saved sign-in for "${tokenKey}" was refused by its provider: ${detail}`);
+    this.name = "ConnectorRefreshRejectedError";
+  }
+}
+
+const usablePayload = (payload: ConnectorTokenPayload | null) =>
+  payload?.accessToken ? payload : null;
+
+const needsRefresh = (payload: ConnectorTokenPayload) =>
+  Boolean(payload.expiresAt && payload.expiresAt <= serverNow() + 30_000);
+
+/**
+ * Decides from a read taken after this process owns the key's refresh, so a
+ * caller whose earlier read predates another refresh's commit reuses that
+ * result instead of submitting the grant it replaced. The commit is
+ * conditional on the revision that read saw: a key relinked, refreshed
+ * elsewhere or removed meanwhile keeps what it holds now.
+ */
+const refreshFromCurrentRow = async (
+  stellaAppDir: string,
+  tokenKey: string,
+): Promise<ConnectorTokenPayload | null> => {
+  const observed = await loadConnectorTokenEntry(stellaAppDir, tokenKey);
+  const payload = usablePayload(observed.payload);
+  if (!payload || !needsRefresh(payload)) return payload;
+  let next: ConnectorTokenPayload | null;
+  try {
+    next = await exchangeRefreshGrant(payload);
+  } catch (error) {
+    if (!isRefreshGrantRejection(error)) throw error;
+    const current = await loadConnectorTokenEntry(stellaAppDir, tokenKey);
+    if (current.revision !== observed.revision) return usablePayload(current.payload);
+    throw new ConnectorRefreshRejectedError(
+      tokenKey,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  if (!next) return null;
+  const saved = await commitRefreshedConnectorToken(
+    stellaAppDir,
+    tokenKey,
+    next,
+    observed.revision,
+  );
+  return saved.committed ? next : usablePayload(saved.payload);
+};
+
 const connectorRefreshLatches = new Map<
   string,
   Deferred.Deferred<ConnectorTokenPayload | null, unknown>
@@ -105,50 +186,53 @@ const connectorRefreshLatches = new Map<
 const refreshConnectorAccessTokenDeduped = (
   stellaAppDir: string,
   tokenKey: string,
-  payload: ConnectorTokenPayload,
 ): Effect.Effect<ConnectorTokenPayload | null, unknown> =>
   Effect.gen(function* () {
-    const inflight = connectorRefreshLatches.get(tokenKey);
+    const latchKey = `${stellaAppDir}\0${tokenKey}`;
+    const inflight = connectorRefreshLatches.get(latchKey);
     if (inflight) {
       return yield* Deferred.await(inflight);
     }
     const latch = Deferred.makeUnsafe<ConnectorTokenPayload | null, unknown>();
-    connectorRefreshLatches.set(tokenKey, latch);
+    connectorRefreshLatches.set(latchKey, latch);
     const exit = yield* Effect.exit(
-      tryConnectorOp(() =>
-        refreshConnectorAccessToken(stellaAppDir, tokenKey, payload),
-      ),
+      tryConnectorOp(() => refreshFromCurrentRow(stellaAppDir, tokenKey)),
     );
-    if (connectorRefreshLatches.get(tokenKey) === latch) {
-      connectorRefreshLatches.delete(tokenKey);
+    if (connectorRefreshLatches.get(latchKey) === latch) {
+      connectorRefreshLatches.delete(latchKey);
     }
     yield* Deferred.done(latch, exit);
     return yield* exit;
   });
 
+/**
+ * With `owner`, a refused refresh grant surfaces as that connector's
+ * ConnectorAuthError so the caller's reauthorization prompt can replace it.
+ */
 export const loadConnectorTokenPayload = async (
   stellaAppDir: string,
   tokenKey?: string,
+  owner?: { displayName: string },
 ): Promise<ConnectorTokenPayload | null> => {
   if (!tokenKey) return null;
   const key = tokenKey;
-  return await runConnectorEffect(
-    Effect.gen(function* () {
-      const broker = getConnectorTokenStoreBroker();
-      const payload = yield* tryConnectorOp(() =>
-        broker ? broker.load(key) : readStoredConnectorToken(stellaAppDir, key),
-      );
-      if (!payload?.accessToken) return null;
-      if (!payload.expiresAt || payload.expiresAt > serverNow() + 30_000) {
-        return payload;
-      }
-      return yield* refreshConnectorAccessTokenDeduped(
-        stellaAppDir,
-        key,
-        payload,
-      );
-    }),
-  );
+  try {
+    return await runConnectorEffect(
+      Effect.gen(function* () {
+        const { payload } = yield* tryConnectorOp(() =>
+          loadConnectorTokenEntry(stellaAppDir, key),
+        );
+        const usable = usablePayload(payload);
+        if (!usable || !needsRefresh(usable)) return usable;
+        return yield* refreshConnectorAccessTokenDeduped(stellaAppDir, key);
+      }),
+    );
+  } catch (error) {
+    if (owner && error instanceof ConnectorRefreshRejectedError) {
+      throw new ConnectorAuthError(401, owner.displayName, key, error.message);
+    }
+    throw error;
+  }
 };
 
 const normalizeScopes = (scopes?: string[]) => {
@@ -235,6 +319,17 @@ const fetchWithTimeout = async (
   );
 };
 
+class OAuthHttpError extends Error {
+  constructor(
+    url: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`${url} failed (${status}): ${body.slice(0, 500)}`);
+    this.name = "OAuthHttpError";
+  }
+}
+
 const fetchJson = async <T>(
   url: string,
   init?: RequestInit,
@@ -243,11 +338,26 @@ const fetchJson = async <T>(
   const response = await fetchWithTimeout(url, init, timeoutMs);
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(
-      `${url} failed (${response.status}): ${text.slice(0, 500)}`,
-    );
+    throw new OAuthHttpError(url, response.status, text);
   }
   return JSON.parse(text) as T;
+};
+
+/**
+ * RFC 6749 §5.2: a refused refresh grant is `invalid_grant` on a 400 (some
+ * providers use 401). Stella's backend exchange relays the provider's code as
+ * `provider_error`. Anything else (timeouts, 5xx, other codes) may succeed on
+ * a later attempt.
+ */
+const isRefreshGrantRejection = (error: unknown) => {
+  if (!(error instanceof OAuthHttpError)) return false;
+  if (error.status !== 400 && error.status !== 401) return false;
+  try {
+    const body = JSON.parse(error.body) as { error?: unknown; provider_error?: unknown };
+    return body?.error === "invalid_grant" || body?.provider_error === "invalid_grant";
+  } catch {
+    return false;
+  }
 };
 
 const providerError = (
@@ -365,9 +475,7 @@ const discoverAuthorizationServerMetadata = async (
   );
 };
 
-const refreshConnectorAccessToken = async (
-  stellaAppDir: string,
-  tokenKey: string,
+const exchangeRefreshGrant = async (
   payload: ConnectorTokenPayload,
 ): Promise<ConnectorTokenPayload | null> => {
   if (!payload.refreshToken || !payload.clientId) {
@@ -404,7 +512,7 @@ const refreshConnectorAccessToken = async (
       },
       60_000,
     );
-    const next: ConnectorTokenPayload = {
+    return {
       ...payload,
       accessToken: token.access_token,
       refreshToken: token.refresh_token ?? payload.refreshToken,
@@ -419,8 +527,6 @@ const refreshConnectorAccessToken = async (
         token.api_base_url_for_customer ??
         payload.resourceUrl,
     };
-    await saveConnectorTokenPayload(stellaAppDir, tokenKey, next);
-    return next;
   }
   if (!payload.tokenEndpoint) return null;
   const body = new URLSearchParams({
@@ -447,7 +553,7 @@ const refreshConnectorAccessToken = async (
     },
     60_000,
   );
-  const next: ConnectorTokenPayload = {
+  return {
     ...payload,
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? payload.refreshToken,
@@ -462,17 +568,29 @@ const refreshConnectorAccessToken = async (
       token.api_base_url_for_customer ??
       payload.resourceUrl,
   };
-  await saveConnectorTokenPayload(stellaAppDir, tokenKey, next);
-  return next;
 };
 
 export const loadConnectorAccessToken = async (
   stellaAppDir: string,
   tokenKey?: string,
+  owner?: { displayName: string },
 ): Promise<string | null> => {
   return (
-    (await loadConnectorTokenPayload(stellaAppDir, tokenKey))?.accessToken ?? null
+    (await loadConnectorTokenPayload(stellaAppDir, tokenKey, owner))?.accessToken ?? null
   );
+};
+
+/** Whether `tokenKey` holds a usable credential; a refused refresh grant counts as none. */
+export const hasConnectorAccessToken = async (
+  stellaAppDir: string,
+  tokenKey?: string,
+): Promise<boolean> => {
+  try {
+    return Boolean(await loadConnectorAccessToken(stellaAppDir, tokenKey));
+  } catch (error) {
+    if (error instanceof ConnectorRefreshRejectedError) return false;
+    throw error;
+  }
 };
 
 export const beginConnectorDeviceOAuth = async (args: {

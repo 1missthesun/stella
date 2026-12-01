@@ -335,6 +335,9 @@ static Paths P;
 
 /* Set in a launcher started on trial: the pipe its installed launcher waits on. */
 static int g_trial_fd = -1;
+/* In a launcher on trial that reported ready: it becomes the installed launcher once the
+ * launcher that started it has exited (trial_await_parent). */
+static volatile int g_trial_confirming;
 /* Set in the installed launcher while a candidate is on trial: nothing is staged meanwhile. */
 static volatile int g_trial_running;
 /* The single-instance lock, handed to a candidate on trial. */
@@ -3772,7 +3775,7 @@ static void install_desktop_entry(void) {
     self[n] = 0;
     mkdirs(P.bin_dir, 0755);
     installed = xasprintf("%s/stella-launcher", P.bin_dir);
-    if (g_trial_fd < 0 && strcmp(self, installed) != 0 &&
+    if (g_trial_fd < 0 && !g_trial_confirming && strcmp(self, installed) != 0 &&
         (!file_exists(installed) || probe_version(installed) <= LAUNCHER_VERSION)) {
         if (copy_file(self, installed, 0755) == 0) LOG("install: copied the launcher to %s", installed);
         else LOG("install: could not copy the launcher to %s", installed);
@@ -4412,12 +4415,15 @@ static Outcome supervise(const char *electron_bin) {
                     if (!msg) LOG("channel: ignored malformed line %.200s", e->chan_buf);
                     op = mj_get_string(msg, "op");
                     if (op && !strcmp(op, "ready")) {
-                        if (ready_at == 0) {
+                        if (pending_reason || announced) {
+                            /* Already given up on (the ready timeout, a reported failure) or on its
+                             * way out: this run failed or is ending, however its ready arrives. */
+                            if (ready_at == 0) LOG("supervisor: %s reported ready after this run was ended; ignored", child);
+                        } else if (ready_at == 0) {
                             ready_at = now_seconds();
                             LOG("supervisor: ready");
                             trial_confirm();
-                            /* Not a ready after the ready timeout gave up on it: that install failed. */
-                            if (!pending_reason && setup_active(SETUP_INSTALL)) {
+                            if (setup_active(SETUP_INSTALL)) {
                                 setup_end(SETUP_INSTALL, "done", NULL);
                                 setup_counts_flush_later();
                             }
@@ -5161,8 +5167,8 @@ static char *installed_launcher(void) { return xasprintf("%s/stella-launcher", P
  * the desktop entry starts, stays the launcher that last got Stella to ready. The
  * installed launcher starts the candidate on trial (trial_run), handing it the
  * single-instance lock; the candidate moves itself to bin/stella-launcher only once
- * Stella reports ready under it (trial_confirm). A candidate that exits, crashes or
- * hangs before that is refused: launcher-trial.json keeps its version so it is never
+ * Stella reported ready under it in time and the installed launcher has exited
+ * (trial_confirm). A candidate that exits, crashes or hangs before that is refused: launcher-trial.json keeps its version so it is never
  * staged or tried again, and the installed launcher starts Stella itself. A distinct
  * newer version, or opening the launcher's window (--recovery), clears the refusal.
  */
@@ -5378,7 +5384,7 @@ static CheckResult update_check(const char *base) {
     }
     LOG("update: verified %ld", published);
     /* Into the candidate slot, never over the installed launcher: it only gets there
-     * once Stella was ready under it (trial_confirm). */
+     * once its trial succeeded (trial_confirm). */
     installed = candidate_launcher();
     {
         int fd = open(staged, O_RDONLY | O_CLOEXEC);
@@ -5453,8 +5459,8 @@ static void updater_start(void) {
     int custom = url && *url;
     if (LAUNCHER_VERSION <= 0 || O.self_test || (P.isolated && !custom)) return;
     /* On trial this launcher runs from the candidate slot, which a check must not replace;
-     * it checks once Stella was ready under it (trial_confirm). */
-    if (g_trial_fd >= 0 || g_updates_on) return;
+     * it checks once it is the installed launcher (trial_promote). */
+    if (g_trial_fd >= 0 || g_trial_confirming || g_updates_on) return;
     g_first_check = CHECK_PENDING;
     g_updates_on = 1;
     g_thread_new("update", updater, xstrdup(custom ? url : UPDATE_BASE_URL));
@@ -5622,7 +5628,7 @@ static void trial_stop_leftovers(void) {
  * Starts the candidate on trial and waits: it holds the single-instance lock from here
  * (its fd is the same open lock), so no second launcher starts meanwhile, and this
  * launcher keeps it too in case the candidate dies. Returns 1 once Stella was ready under
- * the candidate (it is the installed launcher now; this one exits), 0 when it failed (it
+ * the candidate in time (this one exits, and then it is the installed launcher), 0 when it failed (it
  * is refused) or couldn't be started: this launcher starts Stella itself.
  */
 static int trial_run(const char *slot, int version, const struct stat *slot_st, int show) {
@@ -5637,6 +5643,7 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
     double timeout = env_seconds("STELLA_LAUNCHER_TRIAL_TIMEOUT_SECONDS", 20 * 60), deadline;
     char buf[64];
     size_t got = 0;
+    int status = 0, reaped = 0;
     if (g_lock_fd < 0) return 0;
     g_mutex_lock(&g_trial_lock);
     t = trial_read();
@@ -5722,28 +5729,39 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
             break; /* EOF: the candidate exited (or closed its end) without ready */
         }
         if (now_seconds() >= deadline) {
+            /* The pipe stays open until the candidate is gone: it becomes the installed launcher
+             * only once this launcher has exited (trial_await_parent), which a refusal never does. */
+            double until = now_seconds() + 10;
             LOG("update: %d didn't get Stella ready in %ds; stopping it", version, (int)timeout);
             kill(pid, SIGTERM);
-            {
-                double until = now_seconds() + 10;
-                while (now_seconds() < until && waitpid(pid, NULL, WNOHANG) == 0) g_usleep(100000);
+            while (!reaped) {
+                pid_t w = waitpid(pid, &status, WNOHANG);
+                if (w == pid) reaped = 1;
+                else if (w < 0 && errno != EINTR) break;
+                else if (now_seconds() >= until) break;
+                else g_usleep(100000);
             }
-            kill(pid, SIGKILL);
+            /* Unreaped, the pid is still this child's (at worst a zombie), so it can't name another process. */
+            if (!reaped) kill(pid, SIGKILL);
             break;
         }
     }
-    close(pipefd[0]);
     if (promoted) {
-        LOG("update: Stella is ready under %d, now the installed launcher; this launcher (%d) exits", version,
+        close(pipefd[0]);
+        LOG("update: Stella is ready under %d; this launcher (%d) exits so it becomes the installed launcher", version,
             LAUNCHER_VERSION);
         return 1;
     }
     {
-        int status = 0;
         char *installed = installed_launcher();
         struct stat st;
         int moved;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        while (!reaped) {
+            pid_t w = waitpid(pid, &status, 0);
+            if (w == pid) reaped = 1;
+            else if (w < 0 && errno != EINTR) break;
+        }
+        close(pipefd[0]);
         trial_stop_leftovers();
         prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0);
         moved = stat(installed, &st) == 0 && st.st_dev == slot_st->st_dev && st.st_ino == slot_st->st_ino;
@@ -5755,8 +5773,8 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
         trial_write(t);
         g_mutex_unlock(&g_trial_lock);
         if (moved) {
-            /* Ready was reached and it moved itself into place before it stopped: it is the
-             * installed launcher; this one starts Stella this time. */
+            /* A launcher from before trial_await_parent moved itself into place at ready, then
+             * stopped: it is the installed launcher; this one starts Stella this time. */
             LOG("update: %d stopped (status %d) after it became the installed launcher", version, status);
         } else {
             struct stat now_st;
@@ -5774,23 +5792,25 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
 }
 
 /*
- * In a launcher started on trial: Stella is ready, so this launcher moves itself to
- * bin/stella-launcher (one rename; the previous one keeps running from its old inode
- * until it exits) and tells the launcher that started it, which then exits.
+ * In a launcher started on trial: Stella is ready under it, so it tells the launcher that
+ * started it. That launcher exits when it accepts the ready within its trial time, and only
+ * then does this one move itself to bin/stella-launcher (one rename; the previous one keeps
+ * running from its old inode until it exits). A launcher that refuses the trial stops this
+ * one before it lets go of the pipe, so a ready it no longer waits for promotes nothing.
  */
 static void updater_start(void);
 
-static void trial_confirm(void) {
-    char *slot, *installed;
+static void trial_promote(void) {
+    char *slot = candidate_launcher(), *installed = installed_launcher();
     struct stat st;
     TrialRecord t;
-    if (g_trial_fd < 0) return;
-    slot = candidate_launcher();
-    installed = installed_launcher();
+    int moved = 0;
     if (stat(slot, &st) == 0 && g_own_exe_known && st.st_dev == g_own_exe.st_dev && st.st_ino == g_own_exe.st_ino) {
         if (rename(slot, installed) == 0) {
             fsync_dir(P.bin_dir);
-            LOG("update: Stella is ready; %d is the installed launcher now", LAUNCHER_VERSION);
+            moved = 1;
+            LOG("update: the launcher that started this one has exited; %d is the installed launcher now",
+                LAUNCHER_VERSION);
         } else {
             LOG("update: could not move %s into place: %s", slot, strerror(errno));
         }
@@ -5800,15 +5820,40 @@ static void trial_confirm(void) {
     g_mutex_lock(&g_trial_lock);
     t = trial_read();
     t.candidate = t.attempts = 0;
-    if (t.refused == LAUNCHER_VERSION) t.refused = 0;
+    if (moved && t.refused == LAUNCHER_VERSION) t.refused = 0;
     trial_write(t);
     g_mutex_unlock(&g_trial_lock);
-    if (write(g_trial_fd, "ready\n", 6) != 6) LOG("update: the launcher that started this one is gone");
-    close(g_trial_fd);
-    g_trial_fd = -1;
     free(slot);
     free(installed);
+    g_trial_confirming = 0;
     updater_start();
+}
+
+/* Waits for the launcher that started this one to close its end of the pipe: a pipe's write
+ * end polls POLLERR once no reader is left. */
+static gpointer trial_await_parent(gpointer data) {
+    int fd = GPOINTER_TO_INT(data);
+    struct pollfd pfd = {fd, 0, 0};
+    while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
+    close(fd);
+    trial_promote();
+    return NULL;
+}
+
+static void trial_confirm(void) {
+    int fd = g_trial_fd;
+    if (fd < 0) return;
+    g_trial_fd = -1;
+    g_trial_confirming = 1;
+    if (write(fd, "ready\n", 6) != 6) {
+        LOG("update: the launcher that started this one is gone");
+        close(fd);
+        trial_promote();
+        return;
+    }
+    LOG("update: Stella is ready; %d becomes the installed launcher once the launcher that started it exits",
+        LAUNCHER_VERSION);
+    g_thread_unref(g_thread_new("trial", trial_await_parent, GINT_TO_POINTER(fd)));
 }
 
 /* In a launcher on trial, before Stella was ready: it doesn't recover or ask anything;

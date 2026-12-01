@@ -54,8 +54,8 @@ export interface WorkspaceStageHandle {
 
 const STAGE_INSET = 20;
 const STAGE_RADIUS = 14;
-/** A stage-mode viewer is a card hanging below the glass top bar, as far under its capsules as the composer is below it. */
-const STAGE_TOP = SHELL_TOPBAR_HEIGHT + 9;
+/** A stage-mode viewer is a card hanging below the glass top bar, 12px under the floating capsules (y=44 -> y=56). */
+const STAGE_TOP = SHELL_TOPBAR_HEIGHT;
 /** `@container file-viewer (min-width: 760px)`: the strip moves to the left edge and stands up. */
 /** `@container file-viewer (min-width: 760px)`, against the viewer's content box (inside its 1px border). */
 const WIDE_VIEWER = 760;

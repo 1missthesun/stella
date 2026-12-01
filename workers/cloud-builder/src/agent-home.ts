@@ -82,7 +82,9 @@ export class AgentHome {
     return async () => {
       const { preference } = await cloud.getMemoryContext();
       if (!preference.memoryEnabled) {
-        throw new Error("memory: memory is turned off for this user; nothing was written.");
+        throw new Error(
+          "memory: memory is turned off for this user; nothing was written.",
+        );
       }
       return preference.memoryEpoch;
     };

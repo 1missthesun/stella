@@ -18,7 +18,10 @@ const sha256 = (text: string): string =>
 const scopeOf = (context: ToolContext | undefined): string | null => {
   if (!context?.conversationId) return null;
   const agentId = context.agentId?.trim();
-  return agentId || `${context.conversationId}:${context.agentType?.trim() || "unknown"}`;
+  return (
+    agentId ||
+    `${context.conversationId}:${context.agentType?.trim() || "unknown"}`
+  );
 };
 
 const keyFor = (

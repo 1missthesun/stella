@@ -26,6 +26,7 @@ import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
 import {
   assertMemoryRewriteFresh,
   assertMemoryWithinLimit,
+  recordMemoryAbsent,
   recordMemoryRead,
   recordMemoryWrite,
 } from "./memory-read-ledger.js";
@@ -333,8 +334,9 @@ export const handleRead = async (
   args: Record<string, unknown>,
   context?: ToolContext,
 ): Promise<ToolResult> => {
+  let filePath: string | null = null;
   try {
-    const filePath = resolveFilePath(args.file_path, context);
+    filePath = resolveFilePath(args.file_path, context);
     const pathBlock = isBlockedPath(filePath, context);
     if (pathBlock) {
       throw new Error(pathBlock);
@@ -390,7 +392,6 @@ export const handleRead = async (
 
     const textFilePath = opened.path;
     const content = opened.bytes.toString("utf8");
-    recordMemoryRead(context, textFilePath, content);
     const offset = Number(args.offset ?? 1);
     const limit = Number(args.limit ?? 2000);
     const rawLines = normalizeToLF(content).split("\n");
@@ -410,6 +411,14 @@ export const handleRead = async (
       startLine === 1 &&
       safeLimit >= totalLines &&
       !content.split("\n").some((line) => line.length > 2000);
+    recordMemoryRead(
+      context,
+      textFilePath,
+      content,
+      servedEveryLine &&
+        rawLines.length === displayLines.length &&
+        rawLines.every((line, index) => line === displayLines[index]),
+    );
     if (isSkillInstructionPath(textFilePath) && servedEveryLine) {
       recordFullSkillRead({
         filePath: textFilePath,
@@ -421,6 +430,9 @@ export const handleRead = async (
       result: `File: ${textFilePath}\n${formatted.header}\n\n${formatted.body}`,
     };
   } catch (error) {
+    if (filePath && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      recordMemoryAbsent(context, filePath);
+    }
     return { error: `Error reading file: ${(error as Error).message}` };
   }
 };

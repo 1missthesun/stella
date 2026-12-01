@@ -5,7 +5,10 @@ import { isBlockedPath } from "./command-safety.js";
 import type { ToolContext, ToolResult } from "./types.js";
 import { memorySyncNoteForFile } from "../memory/memory-sync-note.js";
 import {
+  assertMemoryRewriteFresh,
   assertMemoryWithinLimit,
+  isLedgeredMemoryFile,
+  recordMemoryDelete,
   recordMemoryWrite,
 } from "./memory-read-ledger.js";
 import { expandHomePath, toolContextHome } from "./utils.js";
@@ -561,7 +564,7 @@ const writePatchText = async (
   filePath: string,
   content: string,
   context: ToolContext | undefined,
-  options: { exclusive?: boolean; expected?: string } = {},
+  options: { exclusive?: boolean; expected?: string | null } = {},
 ): Promise<void> => {
   const exclusive = options.exclusive ?? false;
   const before = options.expected ?? null;
@@ -639,10 +642,20 @@ const applyUpdate = async (
     if (op.moveTo) {
       const moveBlock = isBlockedPath(op.moveTo, context);
       if (moveBlock) throw new Error(moveBlock);
-      await writePatchText(op.moveTo, newContent, context);
+      if (op.moveTo !== op.path && isLedgeredMemoryFile(context, op.moveTo)) {
+        const replaced = await readPatchText(op.moveTo, context).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw error;
+        });
+        assertMemoryRewriteFresh(context, op.moveTo, replaced);
+        await writePatchText(op.moveTo, newContent, context, { expected: replaced });
+      } else {
+        await writePatchText(op.moveTo, newContent, context);
+      }
       if (op.moveTo !== op.path) {
         try {
           await deletePatchFile(op.path, context);
+          recordMemoryDelete(context, op.path);
         } catch {
           throw new Error(
             `apply_patch: failed to remove original '${op.path}' after move to '${op.moveTo}'.`,
@@ -670,6 +683,7 @@ const applyAdd = async (
   if (block) throw new Error(block);
   return withFileWriteLock(op.path, async () => {
     const content = op.lines.join("\n") + (op.lines.length > 0 ? "\n" : "");
+    assertMemoryRewriteFresh(context, op.path, null);
     await writePatchText(op.path, content, context, { exclusive: true });
     return { kind: "add" as const, path: op.path };
   });
@@ -683,6 +697,7 @@ const applyDelete = async (
   if (block) throw new Error(block);
   return withFileWriteLock(op.path, async () => {
     await deletePatchFile(op.path, context);
+    recordMemoryDelete(context, op.path);
     return { kind: "delete" as const, path: op.path };
   });
 };

@@ -1,5 +1,5 @@
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { viewAtom } from "@/platform/view-state/view-state";
 import { EVIDENCE_TILE_WIDTH, isEvidenceMediaKind, type EvidenceCard } from "@stella/contracts/chat-evidence";
 import { useEvidenceCards } from "@/features/chat/hooks/use-evidence-cards";
@@ -26,16 +26,20 @@ const expandStacks = (cards: readonly EvidenceCard[]): EvidenceCard[] =>
       : [card],
   );
 
-const fittingCount = (cards: readonly EvidenceCard[], width: number): number => {
-  if (width <= 0) return cards.length;
+/** A tile the row shows before its files' (a View the reply made), at a media tile's height. */
+export type LeadTile = { key: string; width: number; node: ReactNode };
+type RowTile = { key: string; width: number; node: ReactNode };
+
+const fittingCount = (tiles: readonly RowTile[], width: number): number => {
+  if (width <= 0) return tiles.length;
   let used = 0;
-  for (let index = 0; index < cards.length; index += 1) {
-    const next = used + (index > 0 ? TILE_GAP : 0) + EVIDENCE_TILE_WIDTH[cards[index]!.kind];
-    const reserve = cards.length - index - 1 > 0 ? TILE_GAP + MORE_TILE_WIDTH : 0;
+  for (let index = 0; index < tiles.length; index += 1) {
+    const next = used + (index > 0 ? TILE_GAP : 0) + tiles[index]!.width;
+    const reserve = tiles.length - index - 1 > 0 ? TILE_GAP + MORE_TILE_WIDTH : 0;
     if (next + reserve > width) return index;
     used = next;
   }
-  return cards.length;
+  return tiles.length;
 };
 
 const chosenExpansion = viewAtom<Record<string, boolean>>("chat.attachmentsExpanded", {});
@@ -84,11 +88,13 @@ function ToggleTile({ label, text, expanded, onPress }: { label: string; text: s
 }
 
 const NO_DRIVE_CARDS: readonly EvidenceCard[] = [];
+const NO_LEAD: readonly LeadTile[] = [];
 
 export const MessageAttachments = ({
   filePaths,
   part,
   driveCards = NO_DRIVE_CARDS,
+  lead = NO_LEAD,
   expansionKey,
   expandedByDefault = false,
   conversationId = null,
@@ -96,6 +102,8 @@ export const MessageAttachments = ({
   filePaths: string[];
   part: "media" | "documents";
   driveCards?: readonly EvidenceCard[];
+  /** Tiles that open the media row, ahead of its files: the reply's Views. */
+  lead?: readonly LeadTile[];
   expansionKey?: string;
   expandedByDefault?: boolean;
   /** The chat showing these files, which may read them from another computer. */
@@ -122,33 +130,37 @@ export const MessageAttachments = ({
     return { media, documents };
   }, [cards, driveCards]);
 
-  const rowCount = fittingCount(media, rowWidth);
-  const collapsible = rowCount < media.length;
+  const tiles: RowTile[] = [
+    ...lead,
+    ...media.map((card) => ({ key: card.id, width: EVIDENCE_TILE_WIDTH[card.kind], node: <MediaTile card={card} driveOwner={driveOwner} /> })),
+  ];
+  const rowCount = fittingCount(tiles, rowWidth);
+  const collapsible = rowCount < tiles.length;
   const wrapped = expanded && collapsible;
-  const cappedCount = showEverything || media.length <= EXPANDED_TILE_CAP ? media.length : EXPANDED_TILE_CAP;
+  const cappedCount = showEverything || tiles.length <= EXPANDED_TILE_CAP ? tiles.length : EXPANDED_TILE_CAP;
   const shownCount = wrapped ? cappedCount : rowCount;
-  const shown = media.slice(0, shownCount);
-  const hiddenCount = media.length - shownCount;
+  const shown = tiles.slice(0, shownCount);
+  const hiddenCount = tiles.length - shownCount;
   const setExpanded = (next: boolean) => {
     if (expansionKey) chooseExpansion(expansionKey, next);
     if (!next) setShowEverything(false);
   };
 
   if (part === "media") {
-    if (media.length === 0) return null;
+    if (tiles.length === 0) return null;
     return (
       <col w="full" minW={0} mt={6}>
         <row w="full" minW={0} gap={TILE_GAP} wrap={wrapped} clip={wrapped ? undefined : 0} onSize={(r) => setRowWidth(Math.floor(r.w))}>
-          {shown.map((card) => (
-            <box key={card.id} shrink={false}>
-              <MediaTile card={card} driveOwner={driveOwner} />
+          {shown.map((tile) => (
+            <box key={tile.key} shrink={false}>
+              {tile.node}
             </box>
           ))}
           {!wrapped && hiddenCount > 0 ? (
             <ToggleTile expanded={false} text={`+${hiddenCount}`} label={t("app.chat.attachmentStrip.showMore", { count: hiddenCount })} onPress={() => setExpanded(true)} />
           ) : null}
           {wrapped && hiddenCount > 0 ? (
-            <ToggleTile expanded={false} text={`+${hiddenCount}`} label={t("app.chat.attachmentStrip.showAll", { count: media.length })} onPress={() => setShowEverything(true)} />
+            <ToggleTile expanded={false} text={`+${hiddenCount}`} label={t("app.chat.attachmentStrip.showAll", { count: tiles.length })} onPress={() => setShowEverything(true)} />
           ) : null}
           {wrapped ? <ToggleTile expanded text={t("app.chat.attachmentStrip.showLess")} label={t("app.chat.attachmentStrip.showLess")} onPress={() => setExpanded(false)} /> : null}
         </row>

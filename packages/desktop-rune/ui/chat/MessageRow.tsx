@@ -49,7 +49,7 @@ import { ScheduleNotices } from "./cards/ScheduleNotices";
 import { ReminderFireCard } from "./cards/ReminderFireCard";
 import { WelcomeMessage } from "../features/welcome/WelcomeMessage";
 import { ConnectPlanChoices } from "../features/connect-plan/ConnectPlanChoices";
-import { MessageAttachments } from "./evidence/MessageAttachments";
+import { MessageAttachments, type LeadTile } from "./evidence/MessageAttachments";
 import { FilePills } from "./FilePills";
 import { AppPreviewCard } from "./cards/AppPreviewCard";
 import { AgentUpdateCard } from "@/features/app-source/AppSourceCards";
@@ -58,7 +58,7 @@ import { OfficePreviewCard } from "./cards/OfficePreviewCard";
 import { InlineGeneratedImageStrip } from "./cards/InlineGeneratedImageCard";
 import { SourceDiffEndResource } from "./cards/SourceDiffEndResource";
 import { isViewFile } from "../views/ViewTabContent";
-import { ViewPreviewCard } from "../views/ViewPreviewCard";
+import { VIEW_TILE_W, ViewPreviewCard } from "../views/ViewPreviewCard";
 import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payload";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { previewCard, pillColors } from "./surfaces";
@@ -488,7 +488,13 @@ export const AssistantMessageRow = memo(
         return drivePath ? [drivePath] : [];
       }),
     );
-    const hasMedia = evidencePaths.length > 0 || driveCards.length > 0;
+    // The reply's views open its media row, each the size of the images and pages beside it.
+    const viewTiles: LeadTile[] = viewCards.map((payload) => ({
+      key: `view:${payload.filePath}`,
+      width: VIEW_TILE_W,
+      node: <ViewPreviewCard filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />,
+    }));
+    const hasMedia = evidencePaths.length > 0 || driveCards.length > 0 || viewTiles.length > 0;
     const unpreviewableFiles = linkedFiles.filter((file) => file.cloudDriveFile || !evidencePathSet.has(file.path));
     const resourceShownElsewhere =
       !resourcePayload ||
@@ -559,23 +565,16 @@ export const AssistantMessageRow = memo(
               {!row.isIntraTurn ? <MessageActions text={copyText} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
             </row>
           ) : null}
-          {viewCards.length > 0 ? (
-            <row w="full" minW={0} wrap gap={10} mt={hasBody ? 6 : 0}>
-              {viewCards.map((payload) => (
-                <ViewPreviewCard key={`view:${payload.filePath}`} filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />
-              ))}
-            </row>
-          ) : null}
           {row.reminder ? <ReminderFireCard mark={row.reminder} text={text} firedAtMs={row.timestampMs} /> : null}
           {hasBody && (inlineImageStrip || hasMedia) ? (
             <col w="full" gap={PART_GAP}>
               {inlineImageStrip}
-              {hasMedia ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
+              {hasMedia ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
             </col>
           ) : null}
           {!hasBody && hasMedia ? (
             <col w="full" gap={PART_GAP}>
-              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} expansionKey={row.id} expandedByDefault={latestMedia} />
+              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} />
               <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" />
             </col>
           ) : null}

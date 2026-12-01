@@ -476,6 +476,16 @@ pub extern "C" fn sme_gpu_busy_us() -> u64 {
     }
 }
 
+/// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
+/// engine gives back the GPU textures and caches its next frames can make again
+/// (`LayerHost::rest`). On a phone those textures are most of the app's memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_rest(h: *mut Host, all: bool) {
+    if let Some(h) = host(h) {
+        h.host.rest(all);
+    }
+}
+
 /// Keeps one line per GPU pass and copy from now (`on`), or stops and hands the lines kept to
 /// `out` (dev measurements: what a frame is made of).
 #[unsafe(no_mangle)]
@@ -485,7 +495,11 @@ pub extern "C" fn sme_pass_log(on: bool, out: EventCb, ctx: *mut c_void) {
         if on {
             wgpu_hal::metal::work::log(true);
         } else {
-            let s = wgpu_hal::metal::work::take_log().join("\n");
+            let mut lines = wgpu_hal::metal::work::take_log();
+            let textures = wgpu_hal::metal::work::textures();
+            lines.push(format!("--- textures: {} holding {:.1} MB", textures.len(), textures.iter().map(|t| t.1).sum::<u64>() as f64 / 1_048_576.0));
+            lines.extend(textures.iter().map(|(what, bytes)| format!("{:8.2} MB  {what}", *bytes as f64 / 1_048_576.0)));
+            let s = lines.join("\n");
             wgpu_hal::metal::work::log(false);
             out(ctx, s.as_ptr(), s.len());
         }

@@ -11,6 +11,15 @@ final class RuneView: UIView {
   private(set) var host: OpaquePointer?
   private var link: CADisplayLink?
   private var wakeTimer: Timer?
+  /// When a finger, a coast or the keyboard last moved the screen, and whether the engine has
+  /// given its spare memory back since (`restSoon`).
+  private var busyAt = CACurrentMediaTime()
+  private var rested = false
+  private var restTimer: Timer?
+  /// How long the app is left alone before the engine gives back what the screen on show doesn't
+  /// use: the full-screen textures a drawer, a sheet or a transition drew through (tens of MB each
+  /// at 3x), which it makes again within the frame that next needs them.
+  private static let restAfter: TimeInterval = 10
   private var lastSize: CGSize = .zero
   private var lastScale: CGFloat = 0
   var onFirstFrame: (() -> Void)?
@@ -141,6 +150,7 @@ final class RuneView: UIView {
     let nc = NotificationCenter.default
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.enterBackground() }
     nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.enterForeground() }
+    nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in self?.memoryLow() }
     // Also on becoming active: the app can start or come back without a willEnterForeground.
     nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.enterForeground() }
   }
@@ -152,12 +162,43 @@ final class RuneView: UIView {
     link?.isPaused = false
   }
 
+  /// Gives the engine's spare memory back once the app has been left alone for `restAfter`
+  /// and the screen is still.
+  private func restSoon() {
+    guard restTimer == nil, !rested, !backgrounded else { return }
+    restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.restTimer = nil
+      guard !self.rested, !self.backgrounded, let host = self.host else { return }
+      // Not in the middle of something moving (a reply streaming in): its frames would pay for it.
+      if CACurrentMediaTime() - self.busyAt >= Self.restAfter, self.link?.isPaused != false {
+        sme_rest(host, false)
+        self.rested = true
+      } else {
+        self.restSoon()
+      }
+    }
+  }
+
+  /// The system says memory is low: the same, at once.
+  private func memoryLow() {
+    guard !backgrounded, let host else { return }
+    sme_rest(host, false)
+    rested = true
+  }
+
   private func enterBackground() {
     guard !backgrounded else { return }
     backgrounded = true
     wakeTimer?.invalidate()
     wakeTimer = nil
     link?.isPaused = true
+    // Out of sight the engine keeps no texture its next frame can make again (most of the app's
+    // memory): a small app in the background is one iOS leaves running.
+    restTimer?.invalidate()
+    restTimer = nil
+    if let host { sme_rest(host, true) }
+    rested = true
     downAt.removeAll()
     fingers.removeAll()
     dragFrom.removeAll()
@@ -235,6 +276,11 @@ final class RuneView: UIView {
       }
     }
     pace(l, fast: !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving)
+    if !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving {
+      busyAt = began
+      rested = false
+    }
+    if !rested { restSoon() }
     let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
     LagRecorder.shared.hold(.keyboard, KeyboardWatch.shared.moving)
     if fingers.isEmpty && !f.animating {

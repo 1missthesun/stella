@@ -1,3 +1,4 @@
+import Metal
 import CoreText
 import QuartzCore
 import SafariServices
@@ -194,6 +195,7 @@ final class App {
       rune?.resetRecording()
       rune?.recording = true
       #if STELLA_DEV
+      perfWorkFrom = Work.now()
       sme_trace_start()
       js.traceControl(label: m["label"] as? String ?? "run", on: true)
       #endif
@@ -249,6 +251,9 @@ final class App {
   /// When the recording started and the process's CPU time then (ms); a launch recording runs from process start.
   private lazy var perfFrom: (at: CFTimeInterval, cpuMs: Double) = (processStart, 0)
   private var perfGpuFrom: UInt64 = 0
+  #if STELLA_DEV
+  private var perfWorkFrom = Work()
+  #endif
 
   private func writePerf(label: String) {
     guard let r = rune else { return }
@@ -257,8 +262,9 @@ final class App {
     var gaps: [Double] = []
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
-    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "hot": RuneView.hot]
+    var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "gpuMB": Memory.gpuMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "hot": RuneView.hot]
     #if STELLA_DEV
+    obj["work"] = Work.now().since(perfWorkFrom)
     obj["engine"] = Trace.stopEngine()
     obj["frameAt"] = times.map { ($0 - processStart) * 1000 }
     js.traceControl(label: label, on: false)
@@ -598,9 +604,32 @@ enum Memory {
     }
     return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
   }
+
+  /// What the process holds on the GPU (textures, buffers, drawables), in MB. On a phone it is
+  /// part of the footprint.
+  static func gpuMB() -> Double { Double(gpu?.currentAllocatedSize ?? 0) / 1_048_576 }
+  private static let gpu = MTLCreateSystemDefaultDevice()
 }
 
 #if STELLA_DEV
+@_silgen_name("proc_pid_rusage") private func proc_pid_rusage(_ pid: Int32, _ flavor: Int32, _ buffer: UnsafeMutableRawPointer) -> Int32
+
+/// The kernel's account of what the process has cost so far: CPU instructions and cycles, the
+/// energy billed to it, and how often it woke a sleeping core. Time on a CPU says little on a
+/// phone (the same work takes longer on a slow core, or at a low clock); these say how much
+/// work there was.
+struct Work {
+  var instructions: UInt64 = 0, cycles: UInt64 = 0, energyNj: UInt64 = 0, fastInstructions: UInt64 = 0, fastEnergyNj: UInt64 = 0, wakeups: UInt64 = 0
+  static func now() -> Work {
+    var u = rusage_info_v6()
+    guard proc_pid_rusage(getpid(), 6, &u) == 0 else { return Work() }
+    return Work(instructions: u.ri_instructions, cycles: u.ri_cycles, energyNj: u.ri_energy_nj, fastInstructions: u.ri_pinstructions, fastEnergyNj: u.ri_penergy_nj, wakeups: u.ri_pkg_idle_wkups &+ u.ri_interrupt_wkups)
+  }
+  func since(_ from: Work) -> [String: Any] {
+    ["instructions": instructions &- from.instructions, "cycles": cycles &- from.cycles, "energyNj": energyNj &- from.energyNj, "fastInstructions": fastInstructions &- from.fastInstructions, "fastEnergyNj": fastEnergyNj &- from.fastEnergyNj, "wakeups": wakeups &- from.wakeups]
+  }
+}
+
 /// Dev-build trace milestones (ms after process start) in Documents/marks.json: launch, JS boot,
 /// the first frame, "chat.ready" from TS, background/foreground. Each mark also gets a
 /// "<name>.frame" mark at the next frame drawn after it, when it reached the screen.

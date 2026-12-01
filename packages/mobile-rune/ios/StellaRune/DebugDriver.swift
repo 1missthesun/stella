@@ -21,6 +21,10 @@ import WebKit
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 ///   pick?file=name               the open Files picker answered with Documents/<name>, as if picked there
+/// JavaScriptCore's account of its heap (heapSize, heapCapacity, extraMemorySize, objectCount,
+/// objectTypeCounts…). Not in its public headers; dev builds only.
+@_silgen_name("JSGetMemoryUsageStatistics") private func JSGetMemoryUsageStatistics(_ ctx: JSContextRef) -> JSObjectRef
+
 enum DebugDriver {
   private static var timer: Timer?
   /// Where a held drag's finger rests (`drag?…&hold=1`), for `lift`.
@@ -169,8 +173,16 @@ enum DebugDriver {
     case "/gc":
       // A full JavaScriptCore collection, then the footprint, for leak checks.
       App.shared.js.perform {
-        JSGarbageCollect(App.shared.js.context.jsGlobalContextRef)
-        AppLog.shared.write("info", String(format: "gc: footprint %.1f MB", Memory.residentMB()))
+        guard let ctx = App.shared.js.context else { return }
+        JSGarbageCollect(ctx.jsGlobalContextRef)
+        AppLog.shared.write("info", String(format: "gc: footprint %.1f MB, on the GPU %.1f MB", Memory.residentMB(), Memory.gpuMB()))
+        // Where the memory is, to Documents/mem-<name>.json (`gc?name=`): the footprint, the
+        // GPU's part of it, and JavaScriptCore's own account of its heap by kind of object.
+        var out: [String: Any] = ["footprintMB": Memory.residentMB(), "gpuMB": Memory.gpuMB()]
+        if let stats = JSValue(jsValueRef: JSGetMemoryUsageStatistics(ctx.jsGlobalContextRef), in: ctx)?.toDictionary() { out["js"] = stats }
+        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
+          try? data.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mem-\(q["name"] ?? "0").json"))
+        }
       }
     case "/stall":
       // Holds the main thread for `ms` every 50 ms, `n` times (`stall?ms=30&n=100`): frames go

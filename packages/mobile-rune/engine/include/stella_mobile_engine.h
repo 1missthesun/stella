@@ -39,6 +39,9 @@ void sme_keyboard(SmeHost *h, float height);
 void sme_keyboard_frame(SmeHost *h, float height);
 /** Reduce Transparency (glass turns solid), Increase Contrast, Reduce Motion. */
 void sme_accessibility(SmeHost *h, bool reduce_transparency, bool increase_contrast, bool reduce_motion);
+/// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
+/// engine gives back the GPU textures and caches its next frames can make again.
+void sme_rest(SmeHost *h, bool all);
 void sme_touch(SmeHost *h, uint64_t id, uint32_t phase, float x, float y, double time);
 void sme_field_event(uint32_t node, const uint8_t *json, size_t len);
 /// Whether a touch at window point (x, y) is for web view `node`'s page rather than for

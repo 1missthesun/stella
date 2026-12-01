@@ -662,7 +662,7 @@ export const reserveSpend = (
   pruneGrants(ctx);
   const access = billingAccess(ctx);
   const wanted = Math.max(0, Math.ceil(input.microCents));
-  if (!access.allowed) return { ...access, reserved: false, reservedMicroCents: 0 };
+  if (!access.allowed || spendCancelled(ctx, input.id)) return { ...access, reserved: false, reservedMicroCents: 0 };
   if (access.availableMicroCents === null) return { ...access, reserved: true, reservedMicroCents: wanted };
   const existing = ctx.db.one<{ budget: number; settled: number }>(
     "SELECT budget, settled FROM billing_grants WHERE jti = ?",
@@ -702,6 +702,17 @@ export const reservationHeld = (ctx: { db: OwnerDbReader }, id: string): number 
 
 export const releaseSpend = (ctx: OwnerContext, id: string): void => {
   ctx.db.run("DELETE FROM billing_grants WHERE jti = ?", id);
+};
+
+const cancelledSpendReceipt = (id: string): string => `cancelled:${id}`;
+
+const spendCancelled = (ctx: OwnerContext, id: string): boolean =>
+  Boolean(ctx.db.one("SELECT 1 AS seen FROM billing_receipts WHERE id = ?", cancelledSpendReceipt(id)));
+
+/** Releases a reservation for good: a reserve under its id that arrives later (a delayed or retried hold) is refused. */
+export const cancelSpend = (ctx: OwnerContext, id: string): void => {
+  releaseSpend(ctx, id);
+  claimReceipt(ctx, cancelledSpendReceipt(id), 0);
 };
 
 /** Charges the account and returns the part of it paid from prepaid credit. */

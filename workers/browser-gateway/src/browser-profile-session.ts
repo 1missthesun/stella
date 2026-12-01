@@ -64,6 +64,7 @@ export class BrowserProfileSession extends DurableObject<BrowserGatewayEnv> {
       env.COMPUTE_BILLING as unknown as BrowserBilling | undefined,
       env.BROWSER,
       keepAliveMs,
+      () => this.armMeterAlarm(),
     );
     if (
       (env.DEVICE_CODE_FIXTURE === undefined) !==

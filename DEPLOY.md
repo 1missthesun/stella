@@ -663,7 +663,29 @@ after the app-source publish; stella.sh after the website deploy.
    (and `stella-app-prod` for prod, with `--release <n>`: the release number
    goes into the published commit as `Stella-Release: <n>`, which is how
    install counts name a release). It publishes `HEAD` by default
-   (`--ref` to choose). An unchanged tree publishes nothing. It then tells
+   (`--ref` to choose). An unchanged tree publishes nothing.
+   **Production needs an approval** (`scripts/lib/release-approval.mjs`):
+   `stella-app-prod` publishes only a source commit approved with
+   `node scripts/approve-release.mjs --release <n> --ref <commit> [--label <label>] [--branch rune|main]`,
+   run by the release task once the release is reviewed and has its go. It
+   pushes an annotated tag `release-approval/<label>` (label defaults to the
+   release number; a hotfix takes its own, e.g. `61f2`) for that exact
+   commit, recording its tree, its stella-engine pin and its upstream branch;
+   the commit must already be on an origin branch, and an existing approval
+   is never moved. The publisher finds the approval naming the commit
+   (`--approval <label>` picks one) and refuses on any mismatch: another
+   commit or tree, another engine pin, another branch, another `--release`
+   (which defaults to the approved one). Pushing to `master` is not
+   approval: master holds work that isn't released.
+   **Engine pin:** both publication paths refuse a source whose
+   `launcher.json` `stellaEngine.version` isn't the first 12 hex digits of
+   its own `packages/desktop-rune/engine` tree (the name
+   `publish-rune-engine.yml` gives the build), or whose pin lacks a
+   platform, a matching URL or a sha256; `approve-release.mjs` also checks
+   the pin against the published build's `manifest.json`. In production this
+   is fatal; dev and `--out` only warn. Fix a mismatch by publishing the
+   engine for the new tree and pinning it (`scripts/pin-rune-engine.mjs`),
+   never by approving around it. It then tells
    that namespace's backend, which pushes the version to connected desktops
    (pill within seconds); desktops don't poll, so if the notice fails, rerun
    the publish (it re-sends) or they see it at their next launch/reconnect.
@@ -726,7 +748,19 @@ after the app-source publish; stella.sh after the website deploy.
    ```
    Pass the same `--commit <upstream sha>` everywhere if the upstream may
    move while you build; `assemble` refuses a commit that isn't the tip
-   (first installs would open an old Stella and update at once). Archives go
+   (first installs would open an old Stella and update at once).
+   In production (`stella-app-prod` without `--out`) `build` and
+   `assemble` need an explicit `--branch`, and `assemble` writes a
+   manifest only for a commit in that branch's history (a tree with Electron
+   for `main`) whose `Stella-Source` has a release approval for that branch
+   and whose every platform entry carries the approved engine.
+   `--force` waives only the tip check (a rollback to an earlier published
+   commit of the same branch); it never moves a branch's manifest to another
+   branch's commit. `build` refuses a tree whose engine pin isn't its own
+   engine tree (`--unpinned` only for local experiments) and takes the
+   install filter and bytecode folder from the checked-out tree's own
+   `install-set.mjs` and `runtime-bytecode.ts`, not from the dispatching
+   checkout. Archives go
    to `app-bundles/<namespace>/<commit>/app-<platform>-<sha256>.tar.gz`
    (immutable, named by content), each platform's entry beside them
    (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`

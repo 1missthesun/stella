@@ -3,13 +3,22 @@
 // (the launcher's first stage; see packages/node-shared/integrations/app-hydration.ts): the
 // published tree's files plus what Stella's first start would otherwise build or install first.
 // That is the Rune host and UI boot bundles (packages/desktop-rune/.cache, HOST.md "Boot
-// bundles"), the runtime worker's bytecode build (packages/desktop/dist-electron/runtime-bytecode)
-// and the few packages the host loads before its bundle (React). It has no .git and no other
+// bundles"), the runtime worker's bytecode build (where the tree's own runtime-bytecode.ts puts
+// it) and the few packages the host loads before its bundle (React). It has no .git and no other
 // node_modules: the launcher checks the same commit out in place and installs the packages behind
 // the open window.
 //
 //   bun scripts/build-app-bundle.mjs --tree <app-source tree> --out <dir> --backend <url>
-//       [--commit <sha>] [--base-url <url>] [--unpinned]
+//       [--commit <sha>] [--engine-tree <git tree>] [--base-url <url>] [--unpinned]
+//
+// The builder may come from another checkout than the tree (publish-app-bundles.yml runs the
+// dispatch ref's scripts for either upstream branch), so everything that differs between source
+// lines is read from the tree itself: its install set (packages/desktop/scripts/lib/install-set.mjs)
+// and its runtime bytecode folder (packages/runtime/kernel/shared/runtime-bytecode.ts).
+//
+// The bundle names the stella-engine build launchers fetch with it, which must be the one built
+// from this tree's packages/desktop-rune/engine (scripts/lib/release-approval.mjs): --engine-tree
+// passes that git tree when the tree has no .git (publish-app-bundle.mjs does).
 //
 // Writes <out>/<commit>/app-<platform>.tar.gz and <out>/<commit>/app-bundle.json:
 //
@@ -25,7 +34,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RUNE_INSTALL_FILTER } from "../packages/desktop/scripts/lib/install-set.mjs";
+import { pathToFileURL } from "node:url";
+import { ENGINE_DIR, enginePinProblems } from "./lib/release-approval.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback = "") => {
@@ -69,6 +79,29 @@ const engineAsset = launcher.stellaEngine?.assets?.[platform];
 if (!(launcher.stellaEngine?.version && engineAsset?.url && engineAsset?.sha256) && !args.includes("--unpinned")) {
   fail(`launcher.json pins no stella-engine build for ${platform}, so launchers start Electron there.`);
 }
+// The pinned engine is the one built from this tree's engine source.
+if (!args.includes("--unpinned")) {
+  const engineTree =
+    option("engine-tree") ||
+    spawnSync("git", ["rev-parse", "--verify", "--quiet", `${commit}:${ENGINE_DIR}`], { cwd: tree, encoding: "utf8" }).stdout?.trim() ||
+    fail(`Pass --engine-tree <git tree of ${ENGINE_DIR}>: the tree has no git object for it.`);
+  if (!/^[0-9a-f]{40}$/.test(engineTree)) fail(`--engine-tree takes a full git tree id, got ${engineTree}.`);
+  const problems = enginePinProblems(launcher, engineTree, { platforms: [platform] });
+  if (problems.length) fail(problems.join("\n"));
+}
+
+// What differs between source lines comes from the tree, not from this script's checkout.
+const treeModule = async (relative) => {
+  const file = path.join(tree, relative);
+  return fs.existsSync(file) ? import(pathToFileURL(file).href) : null;
+};
+const installSet = await treeModule("packages/desktop/scripts/lib/install-set.mjs");
+const installFilter = installSet?.installSetArgs?.(tree) ?? installSet?.RUNE_INSTALL_FILTER;
+if (!Array.isArray(installFilter)) fail("The tree's packages/desktop/scripts/lib/install-set.mjs names no install set.");
+const bytecodeModule = await treeModule("packages/runtime/kernel/shared/runtime-bytecode.ts");
+const BYTECODE_PARTS = bytecodeModule?.RUNTIME_BYTECODE_DIR_PARTS;
+if (!Array.isArray(BYTECODE_PARTS) || BYTECODE_PARTS.length < 2) fail("The tree's runtime-bytecode.ts names no bytecode folder.");
+const BYTECODE_REL = BYTECODE_PARTS.join("/");
 
 // The environment Stella runs with under a launcher: production UI, the launcher's backend, and
 // none of this shell's VITE_ values (the UI boot bundle's key holds them).
@@ -87,7 +120,8 @@ const run = (command, commandArgs, cwd, env = {}) => {
 
 // The published files, without git, packages or build outputs.
 const SKIPPED = new Set([".git", "node_modules", ".cache"]);
-const OUTPUT_DIRS = ["packages/desktop/dist-electron"];
+// The bytecode's build-output folder (packages/desktop/dist-electron, or dist after Electron).
+const OUTPUT_DIRS = [BYTECODE_PARTS.slice(0, -1).join("/")];
 const treeFiles = [];
 const walk = (dir) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -125,11 +159,11 @@ try {
   }
   // The Rune install set (packages/desktop/scripts/lib/install-set.mjs): every boot bundle builds
   // from what a Rune install has, nothing Electron's renderer or main process alone uses.
-  const installArgs = ["install", "--frozen-lockfile", "--ignore-scripts", ...RUNE_INSTALL_FILTER];
+  const installArgs = ["install", "--frozen-lockfile", "--ignore-scripts", ...installFilter];
   log(`installed packages in ${run(process.execPath, installArgs, app, { STELLA_SKIP_DESKTOP_POSTINSTALL: "1" })}s`);
   // Output folders made before any build.
   for (const dir of ["host", "ui"]) fs.mkdirSync(path.join(app, "packages", "desktop-rune", ".cache", dir), { recursive: true });
-  fs.mkdirSync(path.join(app, "packages", "desktop", "dist-electron", "runtime-bytecode"), { recursive: true });
+  fs.mkdirSync(path.join(app, ...BYTECODE_PARTS), { recursive: true });
 
   // Whole seconds on every file: a tar keeps them, and the boot bundles and the runtime
   // bytecode are checked against them.
@@ -145,7 +179,7 @@ try {
   log(`built the Rune boot bundles in ${run(process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app)}s`);
 
   // The bytecode is good for this Bun binary wherever it is installed.
-  const bytecodeDir = path.join(app, "packages", "desktop", "dist-electron", "runtime-bytecode");
+  const bytecodeDir = path.join(app, ...BYTECODE_PARTS);
   const currentFile = path.join(bytecodeDir, "current.json");
   const current = readJson(currentFile);
   const { computeRuntimeSourceStamp } = await import(
@@ -190,7 +224,7 @@ try {
   collect("packages/desktop-rune/.cache");
   for (const name of fs.readdirSync(bytecodeDir)) {
     if (name === "entry.js" || name === "current.json" || name === current.file || name === `${current.file}.jsc`) {
-      outputs.push(`packages/desktop/dist-electron/runtime-bytecode/${name}`);
+      outputs.push(`${BYTECODE_REL}/${name}`);
     }
   }
   // The build's lazy chunks (provider catalogues and SDKs, sucrase, ajv): a build whose
@@ -200,7 +234,7 @@ try {
     if (typeof current.chunksDir !== "string" || !/^chunks-[0-9a-f]+$/.test(current.chunksDir) || !fs.existsSync(path.join(bytecodeDir, current.chunksDir))) {
       fail(`The runtime bytecode names chunks ${JSON.stringify(current.chunksDir)} that it didn't build.`);
     }
-    collect(`packages/desktop/dist-electron/runtime-bytecode/${current.chunksDir}`);
+    collect(`${BYTECODE_REL}/${current.chunksDir}`);
   }
 
   // The early packages as plain folders in the Rune package's node_modules, where the host and

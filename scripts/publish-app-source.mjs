@@ -5,6 +5,14 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, wri
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  engineTreeOf,
+  enginePinProblems,
+  hasElectronAt,
+  PRODUCTION_NAMESPACES,
+  publishedEngineProblems,
+  requireApproval,
+} from "./lib/release-approval.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const UPSTREAM_REPO = "upstream";
@@ -46,8 +54,13 @@ const outDir = option("out", "");
 const depsSeed = args.includes("--deps-seed");
 // The release number ("--release 60") goes into the published commit as a
 // Stella-Release trailer, so counts can name the release an install runs.
-const releaseNumber = option("release", "");
+let releaseNumber = option("release", "");
 if (releaseNumber && !/^\d{1,6}$/.test(releaseNumber)) throw new Error(`--release must be a number, got ${releaseNumber}`);
+// Production publishes only a commit approved for release (scripts/approve-release.mjs mints
+// release-approval/<label> on origin; scripts/lib/release-approval.mjs). --approval <label> names
+// it (default: the one approval of this commit); --release, when given, must be the approved one.
+const approvalLabel = option("approval", "");
+const production = PRODUCTION_NAMESPACES.has(namespace) && !outDir;
 const depsSeedBaseUrl = option("deps-seed-base-url", "");
 // The upstream branch (packages/contracts/app-source-channel.ts): a tree with Electron goes to main,
 // one without goes to rune, which starts from main's tip the first time. --branch overrides, but a
@@ -217,7 +230,31 @@ const addDepsSeed = (dir) => {
   }
 };
 
-const sourceSha = run("git", ["rev-parse", ref], { cwd: repoRoot });
+const sourceSha = run("git", ["rev-parse", "--verify", `${ref}^{commit}`], { cwd: repoRoot });
+
+// The engine the launchers run this source on must be the one built from it (launcher.json's pin
+// names its engine tree), with every platform published. Production refuses anything else;
+// other namespaces are told.
+{
+  const launcher = JSON.parse(run("git", ["show", `${sourceSha}:packages/desktop/launcher.json`], { cwd: repoRoot }));
+  const problems = enginePinProblems(launcher, engineTreeOf(repoRoot, sourceSha));
+  if (!problems.length && production) problems.push(...(await publishedEngineProblems(launcher)));
+  if (problems.length && production) throw new Error(`Refusing to publish ${sourceSha.slice(0, 12)} to ${namespace}:\n  ${problems.join("\n  ")}`);
+  for (const problem of problems) console.warn(`WARNING: ${problem}`);
+  if (production) {
+    const approval = requireApproval({
+      cwd: repoRoot,
+      label: approvalLabel || undefined,
+      source: sourceSha,
+      tree: run("git", ["rev-parse", `${sourceSha}^{tree}`], { cwd: repoRoot }),
+      engine: launcher.stellaEngine?.version ?? null,
+      branch: branch || (hasElectronAt(repoRoot, sourceSha) ? "main" : "rune"),
+      release: releaseNumber || undefined,
+    });
+    releaseNumber ||= approval.release;
+    console.log(`Approved by ${approval.name}: release ${approval.release}, upstream ${approval.branch}.`);
+  }
+}
 const workDir = mkdtempSync(path.join(tmpdir(), "stella-app-source-"));
 let publishedTip;
 

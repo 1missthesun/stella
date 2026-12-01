@@ -1,4 +1,4 @@
-import { WAITING_FOR_MAX_CHARS, WAKERS_MAX } from "@stella/contracts/agent-waiting";
+import { validWakers, WAITING_FOR_MAX_CHARS } from "@stella/contracts/agent-waiting";
 import type { TurnBrokerTurnStateCheckpointReceipt } from "@stella/contracts/turn-credential-broker";
 import type { AgentExecutorResult } from "./shared/types.js";
 import { parseTurnStateCheckpointRequest } from "../turn-state-checkpoint.js";
@@ -82,12 +82,7 @@ export const parseAgentExecutorResult = (
     typeof result.ok !== "boolean" ||
     (result.finalText !== undefined && !boundedOutput(result.finalText)) ||
     (result.error !== undefined && !boundedOutput(result.error)) ||
-    (result.waitingFor !== undefined &&
-      (typeof result.waitingFor !== "string" || result.waitingFor.length > WAITING_FOR_MAX_CHARS)) ||
-    (result.wakers !== undefined &&
-      (!Array.isArray(result.wakers) ||
-        result.wakers.length > WAKERS_MAX ||
-        !result.wakers.every((waker) => typeof waker === "string" && waker.length <= WAITING_FOR_MAX_CHARS))) ||
+    (result.waitingFor !== undefined && typeof result.waitingFor !== "string") ||
     (result.finished !== undefined && result.finished !== true) ||
     (result.usage !== undefined &&
       (!result.usage ||
@@ -102,6 +97,11 @@ export const parseAgentExecutorResult = (
   ) {
     return null;
   }
+  if (typeof result.waitingFor === "string" && result.waitingFor.length > WAITING_FOR_MAX_CHARS) {
+    result.waitingFor = result.waitingFor.slice(0, WAITING_FOR_MAX_CHARS);
+  }
+  // Wakers only describe a wait; a list this Worker can't read leaves the wait recorded without them.
+  if (result.wakers !== undefined && !validWakers(result.wakers)) delete result.wakers;
   if (result.timings !== undefined) {
     const timings = result.timings;
     const valid =

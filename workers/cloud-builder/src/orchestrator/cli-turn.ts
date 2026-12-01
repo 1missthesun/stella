@@ -50,14 +50,6 @@ const COMPOSER_PREWARM_RECHECK_MS = 5_000;
 export abstract class OrchestratorCliTurn extends OrchestratorTools {
   #claudeCode?: CloudClaudeCodeTransport;
 
-  protected abstract usageLimitHolds(): Array<{
-    threadId?: string;
-    until?: number;
-    deviceId?: string;
-    monthly?: true;
-    createdAtMs: number;
-  }>;
-
   protected claudeCodeTransport(): CloudClaudeCodeTransport {
     this.#claudeCode ??= createCloudClaudeCodeTransport({
       env: this.env,

@@ -224,6 +224,7 @@ export abstract class OrchestratorTurnLifecycle extends OrchestratorOwner {
       return json({ ok: false, canceled: true });
     }
     this.recordTerminal(turn, "completed", undefined, wallClockMs);
+    await this.releaseSupersededReplyHold(turn, null);
     await this.deliverTerminal(turn, completedOwed);
     await this.afterTerminal(turn);
     await this.ctx.blockConcurrencyWhile(async () => {

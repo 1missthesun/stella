@@ -17,25 +17,10 @@ export const AUTH_CHALLENGE_STATE_PARAM = "state" as const;
 export const AUTH_CHALLENGE_EMBED_PARAM = "embed" as const;
 export const AUTH_CHALLENGE_THEME_PARAM = "theme" as const;
 
-/** The scheme an embedded desktop check hands its token back on; the app's own webview answers it. */
-export const AUTH_CHALLENGE_INLINE_PROTOCOL = "stella-check" as const;
-
 export type AuthChallengeEmbedPhase = "ready" | "interactive" | "solved" | "retrying";
 
+/** Older desktop apps (before sign-in moved to the browser) draw the embed inside their sign-in dialog and read these. */
 export type AuthChallengeEmbedMessage = {
   type: "stella-challenge";
   phase: AuthChallengeEmbedPhase;
-};
-
-export const isAuthChallengeEmbedMessage = (value: unknown): value is AuthChallengeEmbedMessage => {
-  const message = value as Partial<AuthChallengeEmbedMessage> | null;
-  return (
-    Boolean(message) &&
-    typeof message === "object" &&
-    message!.type === "stella-challenge" &&
-    (message!.phase === "ready" ||
-      message!.phase === "interactive" ||
-      message!.phase === "solved" ||
-      message!.phase === "retrying")
-  );
 };

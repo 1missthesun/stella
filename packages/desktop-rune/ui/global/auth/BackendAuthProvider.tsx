@@ -166,6 +166,17 @@ function DesktopAuthRuntimeEffects({
     });
   }, []);
 
+  // A sign-in finished in the person's browser: the desktop already holds the new session.
+  useEffect(
+    () =>
+      window.desktop?.system.onBrowserSignInResult((result) => {
+        if (!result.ok) return;
+        clearCachedToken();
+        void refreshAuthSession();
+      }),
+    [],
+  );
+
   return null;
 }
 

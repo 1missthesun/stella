@@ -50,14 +50,14 @@ A new signing key pair comes from `bun scripts/generate-capability-keys.mjs <kid
 
 ## 3. Cloudflare Turnstile (web and desktop)
 
-Turnstile protects magic-link sign-in for the website, the embedded `/chat` app, and the desktop app. Mobile does NOT use it (see section 6).
+Turnstile protects magic-link sign-in for the website and the embedded `/chat` app. The desktop app signs in through the website in the person's own browser (`/sign-in?app=…`), so the website's widget covers it. Older desktop apps still load `/challenge` themselves. Mobile does NOT use it (see section 6).
 
-1. Cloudflare dashboard → Turnstile → Add widget. Mode: **Managed**. Hostnames: the website host (e.g. `stella.sh`) and any preview hosts. The desktop app loads the hosted page `https://<website>/challenge`, so the website host covers desktop too.
+1. Cloudflare dashboard → Turnstile → Add widget. Mode: **Managed**. Hostnames: the website host (e.g. `stella.sh`) and any preview hosts. The desktop app opens the hosted pages `https://<website>/sign-in` and `/challenge` in the system browser, so the website host covers desktop too.
 2. Copy the **site key** (public) and **secret key**.
 3. Cloud builder (each env): `bunx wrangler secret put TURNSTILE_SECRET_KEY [--env production]`. When unset, Turnstile verification is OFF and a warning is logged once.
 4. Client builds (public site key):
    - Website: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in the website build's env (`packages/website/scripts/deploy-stella.sh` for Stella). The website build also forwards it to the embedded chat app as `VITE_TURNSTILE_SITE_KEY`.
-   - Desktop: `VITE_TURNSTILE_SITE_KEY` in `packages/desktop-rune/.env` (or the environment); the interface and the main services read it at startup (`packages/desktop-rune/host/services/ui-env.ts`). Optionally `STELLA_WEB_URL` / `VITE_STELLA_WEB_URL` if the hosted challenge page is not at the default `https://stella.sh`.
+   - Desktop: `VITE_TURNSTILE_SITE_KEY` in `packages/desktop-rune/.env` (or the environment), read at startup (`packages/desktop-rune/host/services/ui-env.ts`); it turns on answering the model gateway's step-up checks, which open `/challenge` in the system browser. Optionally `STELLA_WEB_URL` / `VITE_STELLA_WEB_URL` if that page is not at the default `https://stella.sh`. Desktop sign-in needs no key: it happens on the website. The backend's `STELLA_WEBSITE_URL` (default `https://stella.sh`) is where it sends the desktop to sign in.
    When a client has no site key it sends no token and the server refuses account creation in production (fail closed), so set the key everywhere Turnstile is on.
 
 ## 4. Cloud builder settings
@@ -154,7 +154,7 @@ curl -s -H "authorization: Bearer $ADMIN" "$BACKEND/api/admin/owners/top?limit=2
 curl -s -X POST -H "content-type: application/json" -d '{"purpose":"magic-link"}' "$BACKEND/api/auth/integrity/challenge"
 ```
 
-Expected client behaviour once everything is set: website and desktop magic-link sign-in show a Turnstile widget (usually invisible); a mobile magic link on a real device sends with no visible step; a curl to `/api/auth/link/send` without a token or proof is refused with `integrity_required`. There is no anonymous sign-in: `/api/auth/sign-in/anonymous` is a 404, and a leftover anonymous token is refused (401) by cloud-builder and the gateway.
+Expected client behaviour once everything is set: website magic-link sign-in (including desktop sign-in, which happens there) shows a Turnstile widget (usually invisible); a mobile magic link on a real device sends with no visible step; a curl to `/api/auth/link/send` without a token or proof is refused with `integrity_required`. There is no anonymous sign-in: `/api/auth/sign-in/anonymous` is a 404, and a leftover anonymous token is refused (401) by cloud-builder and the gateway.
 
 ## 9. Things intentionally not done in code
 

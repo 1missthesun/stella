@@ -113,7 +113,10 @@ export type SignInClaimResult =
 export const claimSignInAttempt = async (
   io: SignInHandoffIo,
   backendUrl: string,
-  attempt: Pick<SignInAttempt, "requestId" | "claimSecret">,
+  attempt: Pick<SignInAttempt, "requestId" | "claimSecret"> & {
+    /** The code the browser showed, for requests finished in the person's own browser. */
+    code?: string;
+  },
   signal: AbortSignal,
 ): Promise<SignInClaimResult> => {
   for (let index = 0; index < SIGN_IN_CLAIM_TRIES; index += 1) {
@@ -124,7 +127,11 @@ export const claimSignInAttempt = async (
       response = await io.request(`${backendUrl}/api/auth/link/claim`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: attempt.requestId, claimSecret: attempt.claimSecret }),
+        body: JSON.stringify({
+          requestId: attempt.requestId,
+          claimSecret: attempt.claimSecret,
+          ...(attempt.code ? { code: attempt.code } : {}),
+        }),
       });
     } catch {
       continue;

@@ -28,7 +28,7 @@ import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
 import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
-import { authSessionInvalidated, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, } from "../api/events.js";
+import { authSessionInvalidated, browserSignInResult, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, } from "../api/events.js";
 export const createBootstrapServices = (options) => {
     const { config, lifecycle, state } = options;
     const uiStateService = new UiStateService();
@@ -97,6 +97,15 @@ export const createBootstrapServices = (options) => {
         },
         onSessionInvalidated: () => {
             authSessionInvalidated.broadcast(options.getAllWindows());
+        },
+        onBrowserSignInResult: (result) => {
+            const full = state.windowManager?.getFullWindow();
+            if (full && !full.isDestroyed()) {
+                if (full.isMinimized()) full.restore();
+                full.show();
+                full.focus();
+            }
+            browserSignInResult.broadcast(options.getAllWindows(), result);
         },
     });
     selfHostService = new SelfHostService({

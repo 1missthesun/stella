@@ -1,5 +1,12 @@
 import { isAppIntegrityPurpose } from "@stella/contracts/app-integrity";
 import {
+  APP_SIGN_IN_PAGE_PATH,
+  APP_SIGN_IN_LAUNCH_PATTERN,
+  APP_SIGN_IN_REQUEST_PARAM,
+  newAppSignInCode,
+  normalizeAppSignInCode,
+} from "@stella/contracts/app-sign-in";
+import {
   MAX_STATUS_ATTEMPT_IDS,
   SIGN_IN_ATTEMPT_ID_PATTERN,
   type SignInHandoffStatus,
@@ -7,8 +14,8 @@ import {
 } from "@stella/contracts/auth-handoff";
 import { APIError, type BetterAuthPlugin } from "better-auth";
 import { Effect } from "effect";
-import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
-import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from "better-auth/crypto";
+import { createAuthEndpoint, createAuthMiddleware, sessionMiddleware } from "better-auth/api";
+import { makeSignature, symmetricDecrypt, symmetricEncrypt, type SecretConfig } from "better-auth/crypto";
 import { isDisposableEmail } from "./disposable-email-domains.js";
 import { issueIntegrityNonce } from "./integrity.js";
 import { readOttCookie, withClearedOttCookie } from "./ott-cookie.js";
@@ -43,6 +50,8 @@ export type HandoffConfig = {
 
 const MAGIC_LINK_EXPIRY_MS = 10 * 60_000;
 const CLAIM_WINDOW_MS = 3 * 60_000;
+/** Long enough to read the code off the browser and type it into the app. */
+const APP_BROWSER_CLAIM_WINDOW_MS = 10 * 60_000;
 const BROWSER_SOCIAL_HANDOFF_EXPIRY_MS = 3 * 60_000;
 const MAX_CLAIM_ATTEMPTS = 5;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -54,6 +63,12 @@ const MAGIC_LINK_VERIFY_PATH = "/magic-link/verify";
 const LINK_VERIFY_PATH = "/link/verify";
 const SOCIAL_VERIFY_PATH = "/desktop-social/verify";
 const SOCIAL_FLOW_PREFIX = "desktop-social:";
+/** The identity of an app request the website approves (`/app-sign-in/*`): no email link or social callback ever matches it. */
+/**
+ * App requests finished in the person's browser are marked `app-browser:<sha256 of launch secret>`;
+ * approving checks the launch secret and leaves `app-browser:` (one use).
+ */
+const APP_BROWSER_PREFIX = "app-browser:";
 const MAGIC_LINK_LANDING_PATH = "/link/open";
 const OTT_PATTERN = /^[A-Za-z0-9._~-]{8,2048}$/;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
@@ -247,6 +262,14 @@ const handoffTargetOf = (
 };
 
 const isSocialRequest = (row: Pick<LinkRow, "email">): boolean => row.email.startsWith(SOCIAL_FLOW_PREFIX);
+
+const isAppBrowserRequest = (row: Pick<LinkRow, "email">): boolean => row.email.startsWith(APP_BROWSER_PREFIX);
+
+/**
+ * An approved app request is claimed with its claim secret and the code the browser handed back:
+ * approving replaces the stored claim hash with this one, so the secret alone no longer claims it.
+ */
+const appBrowserClaimHash = (claimHash: string, code: string) => sha256Base64Url(`${claimHash}\n${code}`);
 
 type IssuedKind = "magic-link" | "ott";
 type IssuedBinding = { identity: string; user_id: string | null };
@@ -722,9 +745,14 @@ export const stellaHandoff = (config: HandoffConfig) => {
         const fresh =
           (row.status === "completed" || row.status === "claimed") &&
           row.completed_at !== null &&
-          now <= row.completed_at + CLAIM_WINDOW_MS &&
+          now <= row.completed_at + (isAppBrowserRequest(row) ? APP_BROWSER_CLAIM_WINDOW_MS : CLAIM_WINDOW_MS) &&
           now <= row.expires_at;
-        if (!fresh || !row.token_enc || !hashesMatch(row.claim_hash, await sha256Base64Url(claimSecret))) {
+        let proof: string | null = await sha256Base64Url(claimSecret);
+        if (isAppBrowserRequest(row)) {
+          const code = normalizeAppSignInCode(text(body.code));
+          proof = code ? await appBrowserClaimHash(proof, code) : null;
+        }
+        if (!fresh || !row.token_enc || !proof || !hashesMatch(row.claim_hash, proof)) {
           await db()
             .prepare("UPDATE auth_link_requests SET claim_attempts = ? WHERE request_id = ?")
             .bind(attempts, requestId)
@@ -776,6 +804,86 @@ export const stellaHandoff = (config: HandoffConfig) => {
         "/desktop-social/verify",
         { method: ["GET", "POST"], metadata: { allowedMediaTypes: [FORM_MEDIA_TYPE] } },
         async (ctx) => releaseToApp(ctx, CONFIRM_COPY.desktop, "/desktop-social/verify"),
+      ),
+
+      appSignInStart: createAuthEndpoint("/app-sign-in/start", { method: "POST" }, async (ctx) => {
+        const body = isRecord(ctx.body) ? ctx.body : null;
+        if (!body) return fail(400, "Invalid JSON body");
+        const claimHash = text(body.claimHash);
+        if (!CLAIM_HASH_PATTERN.test(claimHash)) return fail(400, "A valid claimHash is required");
+        const launchHash = text(body.launchHash);
+        if (!CLAIM_HASH_PATTERN.test(launchHash)) return fail(400, "A valid launchHash is required");
+        const attemptId = attemptIdOf(body);
+        if (!attemptId) return fail(400, "A valid attemptId is required");
+        const request = await startLinkRequest({ attemptId, email: `${APP_BROWSER_PREFIX}${launchHash}`, claimHash });
+        if (!request) return reply({ error: "attempt_conflict" }, 409);
+        const { requestId, expiresAt } = request;
+        const signInURL = new URL(APP_SIGN_IN_PAGE_PATH, config.websiteUrl);
+        signInURL.searchParams.set(APP_SIGN_IN_REQUEST_PARAM, requestId);
+        return started(requestId, expiresAt, { signInURL: signInURL.toString() });
+      }),
+
+      // The website, signed in as the person, gives the app request its own new session. The browser
+      // gets only the code that, with the app's claim secret, claims it.
+      appSignInApprove: createAuthEndpoint(
+        "/app-sign-in/approve",
+        { method: "POST", use: [sessionMiddleware], requireHeaders: true },
+        async (ctx) => {
+          const body = isRecord(ctx.body) ? ctx.body : {};
+          const requestId = text(body.requestId);
+          if (!REQUEST_ID_PATTERN.test(requestId)) return fail(400, "A valid requestId is required");
+          const launch = text(body.launch);
+          const { user } = ctx.context.session;
+          if ((user as { isAnonymous?: boolean | null }).isAnonymous === true) {
+            return reply({ error: "sign_in_required" }, 403);
+          }
+          const row = await linkRow(requestId);
+          const now = Date.now();
+          if (!row || !isAppBrowserRequest(row) || row.expires_at <= now) return reply({ error: "expired" }, 410);
+          if (row.status !== "pending") return reply({ error: "already_used" }, 409);
+          // Only the browser the app opened holds the launch secret (in the page's fragment).
+          const marker = APP_SIGN_IN_LAUNCH_PATTERN.test(launch)
+            ? `${APP_BROWSER_PREFIX}${await sha256Base64Url(launch)}`
+            : null;
+          if (!marker || !hashesMatch(row.email, marker)) return reply({ error: "other_browser" }, 403);
+          const userAgent = ctx.request?.headers.get("user-agent")?.slice(0, 400);
+          const ipAddress = ctx.request?.headers.get("cf-connecting-ip") ?? undefined;
+          const session = (await ctx.context.internalAdapter.createSession(user.id, false, {
+            ...(userAgent ? { userAgent } : {}),
+            ...(ipAddress ? { ipAddress } : {}),
+          })) as { id: string; token: string } | null;
+          if (!session?.token) return fail(500, "Couldn't finish signing in.");
+          const issued: IssuedSession = {
+            token: encodeURIComponent(`${session.token}.${await makeSignature(session.token, ctx.context.secret)}`),
+            userId: user.id,
+            email: "",
+            sessionId: session.id,
+          };
+          const code = newAppSignInCode((count) => crypto.getRandomValues(new Uint8Array(count)));
+          const stored = await db()
+            .prepare(
+              `UPDATE auth_link_requests
+                  SET status = 'completed', token_enc = ?, to_user_id = ?, completed_at = ?, claim_hash = ?, email = ?
+                WHERE request_id = ? AND email = ? AND status = 'pending' AND expires_at > ? AND claim_hash = ?`,
+            )
+            .bind(
+              await encrypt(issued.token),
+              user.id,
+              now,
+              await appBrowserClaimHash(row.claim_hash, code),
+              APP_BROWSER_PREFIX,
+              requestId,
+              marker,
+              now,
+              row.claim_hash,
+            )
+            .run();
+          if ((stored.meta.changes ?? 0) === 0) {
+            await revokeIssued(issued);
+            return reply({ error: "already_used" }, 409);
+          }
+          return reply({ code, expiresInMs: Math.max(0, row.expires_at - now) });
+        },
       ),
 
       browserSocialStart: createAuthEndpoint("/browser-social/start", { method: "POST" }, async (ctx) => {

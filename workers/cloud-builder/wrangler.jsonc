@@ -58,6 +58,7 @@
   },
   "vars": {
     "STELLA_AUTH_URL": "https://auth-dev.stella.sh",
+    "STELLA_WEBSITE_URL": "https://stella-website-dev.fromyou.workers.dev",
     "GMAIL_PUSH_TOPIC": "projects/fromyou-468223/topics/stella-gmail-dev",
     "EMAIL_FEATURE": "1",
     "TELEMETRY_ENVIRONMENT": "development",

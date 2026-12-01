@@ -450,6 +450,8 @@ const buildOptions = (env: AuthEnv, api: () => HandoffApi) => {
         "/link/status": { window: 60, max: 60 },
         "/link/claim": { window: 60, max: 10 },
         "/desktop-social/start": { window: 60, max: 3 },
+        "/app-sign-in/start": { window: 60, max: 10 },
+        "/app-sign-in/approve": { window: 60, max: 10 },
         "/browser-social/start": { window: 60, max: 3 },
         "/integrity/challenge": { window: 60, max: 30 },
       },

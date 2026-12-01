@@ -1,6 +1,6 @@
 import { noteFreshTokenTime } from "@stella/contracts/backend/client";
 import { serverNow } from "@stella/contracts/server-clock";
-import { app, BrowserWindow, powerMonitor, type PreventableEvent } from "../../host/platform/index.ts";
+import { app, powerMonitor, shell } from "../../host/platform/index.ts";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -9,6 +9,8 @@ import type { PiRunnerTarget } from "@stella/node-shared/lifecycle-targets";
 import { readConfiguredBackendUrl } from "@stella/contracts/stella-api";
 import { parsePairingLink } from "@stella/contracts/self-host";
 import { parseConnectClaimLink } from "@stella/contracts/backend/integrations";
+import type { BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
+import { BrowserSignIn } from "./browser-sign-in.js";
 import {
   getAuthSessionIdentityIntent,
   getAuthSnapshotSession,
@@ -207,16 +209,12 @@ class ProtectedStorageUnavailableError extends Error {
 
 const DESKTOP_AUTH_ORIGIN = "http://127.0.0.1:57314";
 const DEFAULT_STELLA_WEB_URL = "https://stella.sh";
-const CHALLENGE_INTERACTION_DELAY_MS = 3_000;
-const CHALLENGE_TIMEOUT_MS = 90_000;
-/** A verification page that hasn't loaded by now won't: say so instead of waiting out the timeout. */
-const CHALLENGE_LOAD_TIMEOUT_MS = 20_000;
+/** How long a check opened in the person's browser may take before the request it guards gives up. */
+const CHALLENGE_TIMEOUT_MS = 3 * 60_000;
 const TURNSTILE_TOKEN_MAX_LENGTH = 4096;
 
 type PendingChallenge = {
-  window: BrowserWindow;
   resolve: (token: string) => void;
-  interactionTimer: ReturnType<typeof setTimeout>;
   timeoutTimer: ReturnType<typeof setTimeout>;
 };
 
@@ -261,6 +259,24 @@ const readAuthFailure = async (
   };
 };
 
+/** What every auth request from this app carries: its trusted origin and a readable device name. */
+const withAppHeaders = (init?: HeadersInit): Headers => {
+  const headers = new Headers(init);
+  if (!headers.has("origin")) {
+    headers.set("origin", DESKTOP_AUTH_ORIGIN);
+  }
+  if (!headers.has("user-agent")) {
+    const platform =
+      process.platform === "darwin"
+        ? "Macintosh"
+        : process.platform === "win32"
+          ? "Windows"
+          : "Linux";
+    headers.set("user-agent", `Stella Desktop (${platform})`);
+  }
+  return headers;
+};
+
 const decodeBase64UrlJson = (value: string): unknown => {
   try {
     return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
@@ -280,6 +296,8 @@ type AuthServiceOptions = {
   /** Restores the primary window (one path for every reopen); calls `onRestored` with how it went. */
   onSecondInstanceFocus: (activation: SecondInstanceActivation) => void;
   onSessionInvalidated?: () => void;
+  /** A sign-in finished in the person's browser (its `stella://sign-in` link, or the code typed in). */
+  onBrowserSignInResult?: (result: BrowserSignInResult) => void;
 };
 
 export class AuthService {
@@ -305,8 +323,17 @@ export class AuthService {
   private sessionStateDerived = false;
   private powerResumeBound = false;
   private readonly pendingChallenges = new Map<string, PendingChallenge>();
+  readonly browserSignIn: BrowserSignIn;
 
   constructor(private readonly options: AuthServiceOptions) {
+    this.browserSignIn = new BrowserSignIn({
+      protocol: options.authProtocol.toLowerCase(),
+      request: (url, init) => this.appFetch(url, init),
+      backendUrl: () => this.getBackendUrl(),
+      openExternal: (url) => shell.openExternal(url),
+      applySessionToken: (token) => this.applySessionToken(token),
+      onResult: (result) => this.options.onBrowserSignInResult?.(result),
+    });
     // Services are constructed before Electron is ready. Only the isolated
     // harness has a storage provider available at that point. Do not evaluate
     // getBearerToken() for normal runs: reading an encrypted session here
@@ -617,19 +644,7 @@ export class AuthService {
     if (!backendUrl) {
       throw new Error("Stella backend URL is not configured.");
     }
-    const headers = new Headers(init.headers);
-    if (!headers.has("origin")) {
-      headers.set("origin", DESKTOP_AUTH_ORIGIN);
-    }
-    if (!headers.has("user-agent")) {
-      const platform =
-        process.platform === "darwin"
-          ? "Macintosh"
-          : process.platform === "win32"
-            ? "Windows"
-            : "Linux";
-      headers.set("user-agent", `Stella Desktop (${platform})`);
-    }
+    const headers = withAppHeaders(init.headers);
     const token = this.getBearerToken();
     if (token) {
       headers.set("authorization", `Bearer ${token}`);
@@ -646,6 +661,19 @@ export class AuthService {
     );
     this.applyAuthResponseToken(response);
     return response;
+  }
+
+  /** An auth request as this app with no stored session: sign-in requests that prove themselves another way. */
+  private async appFetch(
+    url: string,
+    init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+  ): Promise<Response> {
+    return await fetchWithDeadline(
+      fetch,
+      url,
+      { ...init, headers: withAppHeaders(init.headers) },
+      { label: "sign-in", timeoutMs: REQUEST_BUDGET_MS.call },
+    );
   }
 
   private getChallengeSiteUrl(): string {
@@ -682,13 +710,15 @@ export class AuthService {
       return true;
     }
     this.pendingChallenges.delete(state);
-    clearTimeout(pending.interactionTimer);
     clearTimeout(pending.timeoutTimer);
     pending.resolve(token);
-    if (!pending.window.isDestroyed()) pending.window.close();
     return true;
   }
 
+  /**
+   * A human check the model gateway asked for: the check page opens in the person's own browser,
+   * which passes it (usually invisibly) and hands the token back on `stella://turnstile`.
+   */
   async getChallengeToken(): Promise<string | undefined> {
     if (!process.env.VITE_TURNSTILE_SITE_KEY?.trim()) return undefined;
 
@@ -704,109 +734,23 @@ export class AuthService {
     );
     challengeUrl.searchParams.set(AUTH_CHALLENGE_STATE_PARAM, state);
 
-    const challengeWindow = new BrowserWindow({
-      width: 440,
-      height: 560,
-      show: false,
-      resizable: true,
-      title: "Verify with Stella",
-      backgroundColor: "#f6f5f0",
-      webPreferences: { partition: `stella-turnstile-${state}` },
-    });
-    challengeWindow.webContents.setWindowOpenHandler(() => ({
-      action: "deny",
-    }));
-
-    return await new Promise<string>((resolve, reject) => {
-      let settled = false;
-      const finishWithError = (error: Error) => {
-        if (settled) return;
-        settled = true;
-        const pending = this.pendingChallenges.get(state);
-        if (pending) {
-          this.pendingChallenges.delete(state);
-          clearTimeout(pending.interactionTimer);
-          clearTimeout(pending.timeoutTimer);
-        }
-        if (!challengeWindow.isDestroyed()) challengeWindow.close();
-        reject(error);
-      };
-      const interactionTimer = setTimeout(() => {
-        if (!challengeWindow.isDestroyed()) challengeWindow.show();
-      }, CHALLENGE_INTERACTION_DELAY_MS);
+    const token = new Promise<string>((resolve, reject) => {
       const timeoutTimer = setTimeout(() => {
-        finishWithError(
-          new Error(
-            "Human verification timed out after 90 seconds. Try again.",
-          ),
-        );
+        this.pendingChallenges.delete(state);
+        reject(new Error("Human verification didn't finish in your browser. Try again."));
       }, CHALLENGE_TIMEOUT_MS);
-      const loadTimer = setTimeout(() => {
-        finishWithError(
-          new Error(
-            "Human verification could not load. Check your connection and try again.",
-          ),
-        );
-      }, CHALLENGE_LOAD_TIMEOUT_MS);
-      interactionTimer.unref?.();
       timeoutTimer.unref?.();
-      loadTimer.unref?.();
-      challengeWindow.webContents.once("page-loaded", () =>
-        clearTimeout(loadTimer),
-      );
-      this.pendingChallenges.set(state, {
-        window: challengeWindow,
-        resolve: (token) => {
-          if (settled) return;
-          settled = true;
-          resolve(token);
-        },
-        interactionTimer,
-        timeoutTimer,
-      });
-
-      const handleNavigation = (event: PreventableEvent, url: string) => {
-        if (this.resolveChallengeCallback(url)) {
-          event.preventDefault();
-          return;
-        }
-        try {
-          const destination = new URL(url);
-          if (
-            destination.origin === challengeUrl.origin &&
-            destination.pathname === challengeUrl.pathname
-          ) {
-            return;
-          }
-        } catch {}
-        event.preventDefault();
-        finishWithError(new Error("Human verification left the trusted page."));
-      };
-      challengeWindow.webContents.on("will-navigate", handleNavigation);
-      challengeWindow.webContents.on("will-redirect", handleNavigation);
-      challengeWindow.webContents.on(
-        "did-fail-load",
-        (_event, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
-          if (!isMainFrame || errorCode === -3) return;
-          finishWithError(
-            new Error(`Human verification could not load: ${errorDescription}`),
-          );
-        },
-      );
-      challengeWindow.on("closed", () => {
-        clearTimeout(loadTimer);
-        if (!settled) {
-          finishWithError(
-            new Error("Human verification was closed before it finished."),
-          );
-        }
-      });
-      void challengeWindow.loadURL(challengeUrl.toString()).catch((cause) => {
-        finishWithError(
-          new Error("Human verification could not load.", { cause }),
-        );
-      });
+      this.pendingChallenges.set(state, { resolve, timeoutTimer });
     });
+    try {
+      await shell.openExternal(challengeUrl.toString());
+    } catch (cause) {
+      const pending = this.pendingChallenges.get(state);
+      if (pending) clearTimeout(pending.timeoutTimer);
+      this.pendingChallenges.delete(state);
+      throw new Error("Stella couldn't open your browser for human verification.", { cause });
+    }
+    return await token;
   }
 
   private applySessionDerivedState(session: unknown | null) {
@@ -1379,6 +1323,9 @@ export class AuthService {
     }
     if (this.resolveChallengeCallback(url)) {
       return "challenge";
+    }
+    if (this.browserSignIn.handleLink(url)) {
+      return "auth";
     }
     if (this.options.onPairingLink && parsePairingLink(url)) {
       this.options.onPairingLink(url);

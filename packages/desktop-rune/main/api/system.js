@@ -33,6 +33,7 @@ import { fromWindow, notify, notifyFromWindow, subscribe } from "./define.js";
 import {
   antigravitySignInProgress,
   authSessionInvalidated,
+  browserSignInResult,
   chatgptProfilesChanged,
   claudeAccountsChanged,
   claudeAccountsInstallProgress,
@@ -545,6 +546,7 @@ export const createSystemApi = (options) => {
         system: {
             onAntigravitySignInProgress: subscribe(antigravitySignInProgress),
             onAuthSessionInvalidated: subscribe(authSessionInvalidated),
+            onBrowserSignInResult: subscribe(browserSignInResult),
             onChatGptProfilesChanged: subscribe(chatgptProfilesChanged),
             onClaudeLocalAccountsChanged: subscribe(claudeAccountsChanged),
             onClaudeCliInstallProgress: subscribe(claudeAccountsInstallProgress),
@@ -632,9 +634,17 @@ export const createSystemApi = (options) => {
                     allowCached: payload?.allowCached === true,
                 });
             },
-            /** @type {() => string | undefined | Promise<string | undefined>} */
-            getChallengeToken: async () => {
-                return await options.authService.getChallengeToken();
+            /**
+             * Opens the sign-in page in the person's own browser; it hands the session back on `stella://sign-in`.
+             * @type {() => Promise<import("@stella/contracts/desktop/browser-sign-in").BrowserSignInResult>} */
+            startBrowserSignIn: async () => {
+                return await options.authService.browserSignIn.start();
+            },
+            /**
+             * The code (or whole link) the browser showed, typed in when the link didn't reach Stella.
+             * @type {(payload: { input: string }) => Promise<import("@stella/contracts/desktop/browser-sign-in").BrowserSignInResult>} */
+            finishBrowserSignIn: async (payload) => {
+                return await options.authService.browserSignIn.finishWithInput(typeof payload?.input === "string" ? payload.input.slice(0, 2_000) : "");
             },
             /** @type {(payload?: SignOutOptions) => OkResult | Promise<OkResult>} */
             signOutAuth: async (payload) => {

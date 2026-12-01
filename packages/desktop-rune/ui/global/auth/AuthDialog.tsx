@@ -1,6 +1,6 @@
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogTitle, Press, T, tx, VisuallyHidden } from "../../kit/compat";
 import { useAuthDialog } from "./AuthDialog.styles";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MagicLinkAuthFlow } from "./MagicLinkAuthFlow";
 import { authClient } from "@/global/auth/lib/auth-client";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
@@ -9,33 +9,10 @@ import { useAuthBootstrapState } from "@/global/auth/BackendAuthProvider";
 import { RememberedAccountSignIn } from "./RememberedAccountSignIn";
 import { dropAfterSignIn } from "@/global/auth/sign-in-then";
 import { stageHeldSendForRedirect } from "@/features/chat/held-send";
-import {
-  applyAndVerifyAccountSessionToken,
-  startBrowserGoogleSignIn,
-} from "@/global/auth/services/account-connection";
+import { startBrowserGoogleSignIn } from "@/global/auth/services/account-connection";
 import { refreshAuthSession } from "@/global/auth/services/auth-session";
-import {
-  generateClaimSecret,
-  hashClaimSecret,
-} from "@/global/auth/lib/claim-secret";
-import {
-  createSignInAttemptId,
-  signInHandoffIo,
-} from "@/global/auth/lib/sign-in-handoff-io";
-import {
-  readSignInHandoffStart,
-  signInAttemptDeadline,
-  watchSignInAttempts,
-  type SignInAttempt,
-} from "@stella/contracts/auth-handoff";
-import { steadyNow } from "@stella/contracts/server-clock";
-import { openExternalUrl } from "@/platform/desktop/open-external";
-import { requireBackendUrl } from "@/platform/backend/backend-url";
 import { useT } from "@/shared/i18n";
-import {
-  fetchWithDeadline,
-  REQUEST_BUDGET_MS,
-} from "@stella/contracts/request-deadline";
+import { BrowserSignIn, resetBrowserSignInAutoStart } from "./BrowserSignIn";
 
 interface AuthDialogProps {
   open: boolean;
@@ -52,76 +29,6 @@ type SocialSignInResult = {
   } | null;
 };
 
-type Translate = ReturnType<typeof useT>;
-
-const startDesktopSocialAuth = async (t: Translate) => {
-  const backendUrl = requireBackendUrl();
-  const claimSecret = generateClaimSecret();
-  const attemptId = createSignInAttemptId();
-  const response = await fetchWithDeadline(
-    fetch,
-    `${backendUrl}/api/auth/desktop-social/start`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider: "google",
-        claimHash: await hashClaimSecret(claimSecret),
-        attemptId,
-      }),
-    },
-    { label: "sign-in", timeoutMs: REQUEST_BUDGET_MS.call },
-  );
-  const data = (await response.json().catch(() => null)) as {
-    callbackURL?: string;
-    error?: string;
-  } | null;
-  const started = readSignInHandoffStart(data);
-  if (!response.ok || !started || !data?.callbackURL) {
-    throw new Error(data?.error || t("global.auth.googleStartFailed"));
-  }
-  return {
-    backendUrl,
-    callbackURL: data.callbackURL,
-    // Waits as long as the server keeps the request (its time left, not a fixed local limit).
-    attempt: {
-      requestId: started.requestId,
-      claimSecret,
-      deadline: signInAttemptDeadline(started, steadyNow()),
-    } satisfies SignInAttempt,
-  };
-};
-
-const pollDesktopSocialAuth = async (
-  backendUrl: string,
-  attempt: SignInAttempt,
-  signal: AbortSignal,
-  t: Translate,
-): Promise<boolean> => {
-  let attempts = [attempt];
-  const { io, dispose } = signInHandoffIo();
-  try {
-    const outcome = await watchSignInAttempts({
-      io,
-      backendUrl,
-      attempts: () => attempts,
-      dropAttempt: () => {
-        attempts = [];
-      },
-      signal,
-    });
-    if (outcome.kind === "canceled") return false;
-    if (outcome.kind === "token") {
-      await applyAndVerifyAccountSessionToken(outcome.token);
-      return true;
-    }
-    if (outcome.kind === "expired") throw new Error(t("global.auth.googleExpired"));
-    throw new Error(t("global.auth.googleNoSession"));
-  } finally {
-    dispose();
-  }
-};
-
 export const AuthDialog = ({ open, onOpenChange }: AuthDialogProps) => {
   const s = useAuthDialog();
   const t = useT();
@@ -131,6 +38,11 @@ export const AuthDialog = ({ open, onOpenChange }: AuthDialogProps) => {
   useEffect(() => {
     if (signedIn && open) onOpenChange(false);
   }, [signedIn, open, onOpenChange]);
+  // Each showing opens the browser once, whether the dialog closes or goes away with its route.
+  useEffect(() => {
+    if (!open) return;
+    return resetBrowserSignInAutoStart;
+  }, [open]);
   const handleOpenChange = useCallback(
     (next: boolean) => {
       if (!next) dropAfterSignIn();
@@ -169,24 +81,29 @@ function SignInChoices({ onDismiss }: { onDismiss: () => void }) {
       <RememberedAccountSignIn hint={hint} account={account} onSignIn={() => setShowMethods(true)} onDismiss={onDismiss} />
     );
   }
-  return <AuthMethods loginHint={hint?.signedOut ? hint.email : null} />;
+  return <AuthMethods autoStart />;
 }
 
-export function AuthMethods({ loginHint }: { loginHint?: string | null } = {}) {
+/**
+ * The ways to sign in. The desktop app signs in through the person's own browser (`autoStart`
+ * opens it right away, for a dialog someone opened by pressing "Sign in"); the web chat offers
+ * Google, a passkey and an emailed link in the page.
+ */
+export function AuthMethods({ autoStart = false }: { autoStart?: boolean } = {}) {
+  if (window.desktop) return <BrowserSignIn autoStart={autoStart} />;
+  return <WebAuthMethods />;
+}
+
+function WebAuthMethods() {
   const s = useAuthDialog();
   const t = useT();
-  const { user } = useAuthSessionState();
-  const bootstrapStatus = useAuthBootstrapState().status;
-  const accountHint =
-    loginHint ??
-    (bootstrapStatus === "reauth_required" ? (user?.email ?? null) : null);
   return (
     <>
       <col {...s.authDialogHero}>
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
       </col>
-      <GoogleAuthButton loginHint={accountHint} />
+      <GoogleAuthButton />
       <PasskeyAuthButton />
       <row {...s.authDialogMethodDivider}>
         <box {...s.authDialogMethodDividerLine} />
@@ -198,79 +115,29 @@ export function AuthMethods({ loginHint }: { loginHint?: string | null } = {}) {
   );
 }
 
-function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
+/** Google's page replaces this one; it comes back signed in. */
+function GoogleAuthButton() {
   const s = useAuthDialog();
   const t = useT();
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The wait ends when this button goes away (dialog closed, signed in or out elsewhere).
-  const waitRef = useRef<AbortController | null>(null);
-  useEffect(() => () => waitRef.current?.abort(), []);
 
   const handleSignIn = useCallback(async () => {
     setError(null);
     setIsSigningIn(true);
-    waitRef.current?.abort();
-    const wait = new AbortController();
-    waitRef.current = wait;
-
+    // A message waiting for the sign-in goes with the tab, to send when it comes back signed in.
+    stageHeldSendForRedirect();
     try {
-      if (!window.desktop) {
-        let result: SocialSignInResult | undefined;
-        // Google's page replaces this one: a message waiting for the sign-in goes with the tab, to
-        // send when it comes back signed in.
-        stageHeldSendForRedirect();
-        try {
-          result = (await startBrowserGoogleSignIn()) as
-            | SocialSignInResult
-            | undefined;
-        } catch {
-          setError(t("global.auth.googleStartFailed"));
-          return;
-        }
-        if (result?.error) {
-          setError(
-            result.error.message ||
-              result.error.statusText ||
-              t("global.auth.googleStartFailed"),
-          );
-        }
-        return;
+      const result = (await startBrowserGoogleSignIn()) as SocialSignInResult | undefined;
+      if (result?.error) {
+        setError(result.error.message || result.error.statusText || t("global.auth.googleStartFailed"));
+        setIsSigningIn(false);
       }
-
-      const { backendUrl, callbackURL, attempt } =
-        await startDesktopSocialAuth(t);
-      const result = (await authClient.signIn.social({
-        provider: "google",
-        callbackURL,
-        disableRedirect: true,
-        ...(loginHint ? { loginHint } : {}),
-      })) as SocialSignInResult | undefined;
-      const url = result?.data?.url;
-
-      if (result?.error || !url) {
-        setError(
-          result?.error?.message ||
-            result?.error?.statusText ||
-            t("global.auth.googleStartFailed"),
-        );
-        return;
-      }
-
-      openExternalUrl(url);
-      await pollDesktopSocialAuth(backendUrl, attempt, wait.signal, t);
-    } catch (err) {
-      if (wait.signal.aborted) return;
-      setError(
-        err instanceof Error ? err.message : t("global.auth.googleStartFailed"),
-      );
-    } finally {
-      if (waitRef.current === wait) {
-        waitRef.current = null;
-        if (!wait.signal.aborted) setIsSigningIn(false);
-      }
+    } catch {
+      setError(t("global.auth.googleStartFailed"));
+      setIsSigningIn(false);
     }
-  }, [loginHint, t]);
+  }, [t]);
 
   return (
     <col {...s.authDialogGoogleWrap}>
@@ -285,7 +152,7 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
   );
 }
 
-/** Passkeys bind to the auth domain, so this only offers itself in the web shell. */
+/** Passkeys bind to the auth domain, so only the web chat offers them. */
 function PasskeyAuthButton() {
   const s = useAuthDialog();
   const t = useT();
@@ -308,8 +175,6 @@ function PasskeyAuthButton() {
       setIsSigningIn(false);
     }
   }, [t]);
-
-  if (window.desktop) return null;
 
   return (
     <col {...s.authDialogGoogleWrap}>

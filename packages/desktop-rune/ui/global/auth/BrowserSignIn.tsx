@@ -1,0 +1,135 @@
+import { Button, Form, Press, T, TextField, tx, type DomEvent } from "../../kit/compat";
+import { useAuthDialog } from "./AuthDialog.styles";
+import { useCallback, useEffect, useState } from "react";
+import type { BrowserSignInFailure, BrowserSignInResult } from "@stella/contracts/desktop/browser-sign-in";
+import { useT } from "@/shared/i18n";
+
+type Phase = "idle" | "opening" | "waiting" | "finishing";
+
+const FAILURE_KEYS: Record<BrowserSignInFailure, string> = {
+  unreachable: "global.auth.browserUnreachable",
+  start_failed: "global.auth.browserStartFailed",
+  open_failed: "global.auth.browserOpenFailed",
+  unknown_request: "global.auth.browserStale",
+  bad_code: "global.auth.browserBadCode",
+  save_failed: "global.auth.finishFailed",
+};
+
+// One automatic browser open per time the sign-in dialog is shown, however often it redraws.
+let autoStarted = false;
+
+/** The sign-in dialog closed: the next time it opens, it opens the browser again. */
+export const resetBrowserSignInAutoStart = () => {
+  autoStarted = false;
+};
+
+/**
+ * Desktop sign-in: the person signs in on stella.sh in their own browser, which hands the session
+ * back on `stella://sign-in`; the code it shows is typed here when that link doesn't reach the app.
+ */
+export function BrowserSignIn({ autoStart = false }: { autoStart?: boolean }) {
+  const s = useAuthDialog();
+  const t = useT();
+  const [phase, setPhase] = useState<Phase>(() => (autoStart && !autoStarted ? "opening" : "idle"));
+  const [failure, setFailure] = useState<BrowserSignInFailure | null>(null);
+  const [code, setCode] = useState("");
+
+  const settle = useCallback((result: BrowserSignInResult, before: Phase) => {
+    if (result.ok) {
+      setFailure(null);
+      setPhase("finishing");
+      return;
+    }
+    setFailure(result.reason);
+    setPhase(before);
+  }, []);
+
+  const open = useCallback(() => {
+    setFailure(null);
+    setPhase("opening");
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "opening") return;
+    autoStarted = true;
+    let current = true;
+    void window.desktop!.system.startBrowserSignIn()
+      .catch((): BrowserSignInResult => ({ ok: false, reason: "start_failed" }))
+      .then((result) => {
+        if (!current) return;
+        if (result.ok) setPhase("waiting");
+        else settle(result, "idle");
+      });
+    return () => {
+      current = false;
+    };
+  }, [phase, settle]);
+
+  // The link from the browser lands in the app directly; this shows how it went.
+  useEffect(
+    () => window.desktop?.system.onBrowserSignInResult((result) => settle(result, "waiting")),
+    [settle],
+  );
+
+  const submitCode = (event: DomEvent) => {
+    event.preventDefault();
+    if (!code.trim() || phase === "finishing") return;
+    setFailure(null);
+    setPhase("finishing");
+    void window.desktop!.system.finishBrowserSignIn({ input: code })
+      .catch((): BrowserSignInResult => ({ ok: false, reason: "unreachable" }))
+      .then((result) => settle(result, "waiting"));
+  };
+
+  const error = failure ? <T w="full" {...s.authDialogError}>{t(FAILURE_KEYS[failure])}</T> : null;
+
+  if (phase === "idle") {
+    return (
+      <>
+        <col {...s.authDialogHero}>
+          <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
+          <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
+        </col>
+        <col {...s.authDialogForm}>
+          <Button {...s.authDialogCta} type="button" variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" onClick={open}>
+            {t("global.auth.browserContinue")}
+          </Button>
+          {error}
+        </col>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <col {...s.authDialogHero}>
+        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.browserWaitingTitle")}</T>
+      </col>
+      <col {...s.authDialogGoogleWrap}>
+        <Press {...s.authDialogGoogle} onPress={open} disabled={phase !== "waiting"} {...(phase !== "waiting" ? s.authDialogGoogleDisabled : null)}>
+          {t("global.auth.browserOpenAgain")}
+        </Press>
+      </col>
+      <row {...s.authDialogMethodDivider}>
+        <box {...s.authDialogMethodDividerLine} />
+        <T {...tx(s.authDialogMethodDivider)}>{t("global.auth.browserOrCode")}</T>
+        <box {...s.authDialogMethodDividerLine} />
+      </row>
+      <Form w="full" {...s.authDialogForm} onSubmit={submitCode}>
+        <TextField
+          label={t("global.auth.browserCodeLabel")}
+          hideLabel
+          placeholder={t("global.auth.browserCodeLabel")}
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          autoComplete="one-time-code"
+          spellCheck={false}
+        />
+        <Button {...s.authDialogCta} type="submit" variant="primary" size="large" className="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" disabled={!code.trim() || phase === "finishing"}>
+          {phase === "finishing" ? t("global.auth.signingIn") : t("global.auth.browserCodeSubmit")}
+        </Button>
+        {error}
+      </Form>
+    </>
+  );
+}

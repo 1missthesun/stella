@@ -73,6 +73,8 @@ const MAX_DESCRIPTION_CHARS = 200;
 const MAX_ERROR_CHARS = 300;
 const FIRE_RETRY_DELAY_MS = 60_000;
 const MAX_FIRE_RETRIES = 3;
+const RUN_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
+const FIRE_LEASE_MS = 5 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const RECEIPT_TTL_MS = 7 * DAY_MS;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/u;
@@ -250,6 +252,52 @@ export const SCHEDULES_REVISION_MIGRATION = {
   ],
 };
 
+/**
+ * Each fire owns the revision and the deadline it was claimed for (`claim_fire_id`, `fire_revision`,
+ * `claim_due_at`), and a same-fire or run-level retry owns the deadline it was armed for. Rows from before
+ * this pass carry claims no fire was bound to: a firing row whose deadline moved past its claim, or that is no
+ * longer active, was edited while out (its revision is pushed behind so it settles without moving the edit);
+ * an armed retry whose deadline is not the one its failure set was edited (it is dropped and the schedule fires
+ * fresh on its own timeline). Active or firing schedules with no fire job get one.
+ */
+export const SCHEDULES_FIRE_CLAIMS_MIGRATION = {
+  id: "schedules.14-fire-claims",
+  // A writer without fire claims would carry a retry's old fire into an edited timeline again.
+  writerFloor: 1,
+  statements: [
+    `ALTER TABLE schedules ADD COLUMN claim_fire_id TEXT`,
+    `ALTER TABLE schedules ADD COLUMN claim_due_at INTEGER`,
+    `ALTER TABLE schedule_runs ADD COLUMN revision INTEGER`,
+    `UPDATE schedules SET claim_fire_id = active_fire_id, claim_due_at = next_run_at,
+       fire_revision = CASE
+         WHEN fire_revision IS NOT NULL THEN fire_revision
+         WHEN status = 'active' AND next_run_at <= COALESCE(fire_started_at, 0) THEN revision
+         ELSE revision - 1 END
+      WHERE run_state = 'firing' AND active_fire_id IS NOT NULL`,
+    `UPDATE schedules SET active_fire_id = NULL, failure_count = 0
+      WHERE run_state = 'armed' AND active_fire_id IS NOT NULL
+        AND NOT (status = 'active' AND (fire_revision IS NULL OR fire_revision = revision)
+                 AND last_error_at IS NOT NULL AND next_run_at = last_error_at + ${FIRE_RETRY_DELAY_MS})`,
+    `UPDATE schedules SET claim_fire_id = active_fire_id, claim_due_at = next_run_at, fire_revision = revision
+      WHERE run_state = 'armed' AND active_fire_id IS NOT NULL`,
+    `UPDATE schedules SET retry_of = NULL, retry_attempt = NULL
+      WHERE retry_of IS NOT NULL AND run_state = 'armed' AND active_fire_id IS NULL
+        AND NOT (status = 'active' AND next_run_at = updated_at + CASE retry_attempt
+          ${RUN_RETRY_DELAYS_MS.map((delay, index) => `WHEN ${index + 2} THEN ${delay}`).join(" ")} ELSE -1 END)`,
+    `UPDATE schedules SET claim_due_at = next_run_at
+      WHERE retry_of IS NOT NULL AND run_state = 'armed' AND active_fire_id IS NULL`,
+    `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts)
+       SELECT 'schedule:' || s.schedule_id, '${SCHEDULE_FIRE_JOB}',
+              CASE WHEN s.run_state = 'firing' THEN COALESCE(s.fire_started_at, 0) + ${FIRE_LEASE_MS} ELSE s.next_run_at END,
+              CASE WHEN s.active_fire_id IS NULL THEN json_object('scheduleId', s.schedule_id)
+                   ELSE json_object('scheduleId', s.schedule_id, 'fireId', s.active_fire_id) END,
+              0
+         FROM schedules s
+        WHERE (s.status = 'active' OR (s.run_state = 'firing' AND s.active_fire_id IS NOT NULL))
+          AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
+  ],
+};
+
 type Row = {
   schedule_id: string;
   kind: string;
@@ -284,6 +332,8 @@ type Row = {
   fire_started_at: number | null;
   revision: number;
   fire_revision: number | null;
+  claim_fire_id: string | null;
+  claim_due_at: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -291,8 +341,6 @@ type Row = {
 type RunState =
   | { kind: "armed"; retryFireId: string | null }
   | { kind: "firing"; fireId: string; startedAt: number };
-
-const FIRE_LEASE_MS = 5 * 60_000;
 
 const runStateOf = (row: Pick<Row, "run_state" | "active_fire_id" | "fire_started_at">): RunState =>
   row.run_state === "firing" && row.active_fire_id
@@ -304,41 +352,97 @@ const sameRun = (a: RunState, b: RunState): boolean =>
     ? b.kind === "firing" && a.fireId === b.fireId && a.startedAt === b.startedAt
     : b.kind === "armed" && a.retryFireId === b.retryFireId;
 
+/**
+ * Whether the fire `fireId` still owns the schedule's timeline: it was claimed for the current revision and
+ * deadline, and nothing (an edit, a pause, an older worker's write) has moved either since. A claim made by a
+ * worker that predates fire claims is judged by its deadline alone: one still at or before its start was not
+ * moved.
+ */
+const claimHolds = (
+  row: Pick<Row, "status" | "revision" | "fire_revision" | "claim_fire_id" | "claim_due_at" | "next_run_at" | "fire_started_at">,
+  fireId: string,
+): boolean => {
+  if (row.status !== "active") return false;
+  if (row.claim_fire_id === fireId) return row.fire_revision === row.revision && row.claim_due_at === row.next_run_at;
+  return (row.fire_revision === null || row.fire_revision === row.revision) && row.next_run_at <= (row.fire_started_at ?? 0);
+};
+
+/** A same-fire retry is honoured only while it still owns the deadline its failure armed. */
+const retryHolds = (row: Row, retryFireId: string): boolean =>
+  row.claim_fire_id === retryFireId && claimHolds(row, retryFireId);
+
+type TransitionFields = Partial<
+  Pick<
+    Row,
+    | "status"
+    | "next_run_at"
+    | "last_run_at"
+    | "last_error"
+    | "last_error_at"
+    | "failure_count"
+    | "waiting_since"
+    | "failure_told_at"
+    | "retry_of"
+    | "retry_attempt"
+  >
+>;
+
+const DEADLINE_FIELDS = new Set<keyof TransitionFields>(["status", "next_run_at", "waiting_since"]);
+
+/**
+ * The one writer of a schedule's run state. A fire that no longer owns the timeline (see `claimHolds`) can
+ * settle, but none of its deadline writes (status, next run, waiting) land. Claims bind here: a fresh fire takes
+ * the current revision and deadline, a same-fire retry keeps the revision its fire was claimed for, and an armed
+ * retry owns exactly the deadline it was armed for.
+ */
 const transitionRun = (
   ctx: OwnerContext,
   scheduleId: string,
   from: RunState,
   to: RunState,
-  fields: Partial<
-    Pick<
-      Row,
-      | "status"
-      | "next_run_at"
-      | "last_run_at"
-      | "last_error"
-      | "last_error_at"
-      | "failure_count"
-      | "waiting_since"
-      | "failure_told_at"
-      | "fire_revision"
-    >
-  > = {},
+  requested: TransitionFields = {},
 ): boolean => {
   const current = readRow(ctx.db, scheduleId);
   if (!current || !sameRun(runStateOf(current), from)) return false;
+  const fields: Record<string, string | number | null> = {};
+  const owns = from.kind !== "firing" || claimHolds(current, from.fireId);
+  for (const [column, value] of Object.entries(requested) as [keyof TransitionFields, string | number | null][]) {
+    if (!owns && DEADLINE_FIELDS.has(column)) continue;
+    fields[column] = value;
+  }
+  const nextRunAt = (fields.next_run_at as number | undefined) ?? current.next_run_at;
+  if (to.kind === "firing") {
+    if (from.kind === "armed" && !(from.retryFireId === to.fireId && retryHolds(current, to.fireId))) {
+      fields.claim_fire_id = to.fireId;
+      fields.fire_revision = current.revision;
+      fields.claim_due_at = nextRunAt;
+    }
+  } else if (to.retryFireId !== null) {
+    if (!owns || from.kind !== "firing" || from.fireId !== to.retryFireId) return false;
+    fields.claim_due_at = nextRunAt;
+  } else {
+    fields.claim_fire_id = null;
+    if (!owns) {
+      fields.retry_of = null;
+      fields.retry_attempt = null;
+    }
+    fields.claim_due_at = current.retry_of !== null && fields.retry_of !== null ? nextRunAt : null;
+  }
   const entries = Object.entries(fields);
   ctx.db.run(
     `UPDATE schedules SET run_state = ?, active_fire_id = ?, fire_started_at = ?,
             ${entries.map(([column]) => `${column} = ?, `).join("")}updated_at = ?
-      WHERE schedule_id = ? AND run_state = ? AND active_fire_id IS ?`,
+      WHERE schedule_id = ? AND run_state = ? AND active_fire_id IS ? AND revision = ? AND next_run_at = ?`,
     to.kind,
     to.kind === "firing" ? to.fireId : to.retryFireId,
     to.kind === "firing" ? to.startedAt : null,
-    ...entries.map(([, value]) => value as string | number | null),
+    ...entries.map(([, value]) => value),
     ctx.now,
     scheduleId,
     current.run_state,
     current.active_fire_id,
+    current.revision,
+    current.next_run_at,
   );
   arm(ctx, scheduleId);
   return true;
@@ -564,6 +668,7 @@ const reportZone = (
     ctx.now,
   );
   if (zone !== current.zone) retimeFollowing(ctx, zone);
+  reconcileFireJobs(ctx);
   return readZone(ctx.db);
 };
 
@@ -856,6 +961,8 @@ const createSchedule = async (
         fire_started_at: null,
         revision: 0,
         fire_revision: null,
+        claim_fire_id: null,
+        claim_due_at: null,
         created_at: ctx.now,
         updated_at: ctx.now,
       };
@@ -978,11 +1085,17 @@ const updateSchedule = async (
           : {}),
         updated_at: ctx.now,
       };
-      if (next.schedule_json !== row.schedule_json || next.next_run_at !== row.next_run_at || next.status !== row.status) {
+      const retimed =
+        next.schedule_json !== row.schedule_json || next.next_run_at !== row.next_run_at || next.status !== row.status;
+      if (retimed) {
+        // A new timeline: retries of runs from the old one (same-fire or run-level) no longer apply.
         next.revision = row.revision + 1;
+        next.retry_of = null;
+        next.retry_attempt = null;
       }
       ctx.db.run(
         `UPDATE schedules SET prompt = ?, schedule_json = ?, next_run_at = ?, status = ?, revision = ?,
+                retry_of = ?, retry_attempt = ?,
                 description = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
                 last_check_at = ?, last_finding = ?, failing_since = ?, repair_sent_at = ?, last_error = ?,
                 last_error_at = ?, waiting_since = ?, updated_at = ? WHERE schedule_id = ?`,
@@ -991,6 +1104,8 @@ const updateSchedule = async (
         next.next_run_at,
         next.status,
         next.revision,
+        next.retry_of,
+        next.retry_attempt,
         next.description,
         next.route,
         next.target_thread_id,
@@ -1008,7 +1123,12 @@ const updateSchedule = async (
         next.updated_at,
         next.schedule_id,
       );
-      if (next.status !== row.status || next.next_run_at !== row.next_run_at) arm(ctx, next.schedule_id);
+      const run = runStateOf(row);
+      if (retimed && run.kind === "armed" && run.retryFireId !== null) {
+        transitionRun(ctx, next.schedule_id, run, { kind: "armed", retryFireId: null }, { failure_count: 0 });
+      } else if (next.status !== row.status || next.next_run_at !== row.next_run_at) {
+        arm(ctx, next.schedule_id);
+      }
       const edited =
         next.prompt !== row.prompt ||
         next.schedule_json !== row.schedule_json ||
@@ -1381,7 +1501,7 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   const run = runStateOf(row);
   if (run.kind !== "firing" || run.fireId !== fireId) return;
   const armed = (retryFireId: string | null): RunState => ({ kind: "armed", retryFireId });
-  if (row.fire_revision !== null && row.fire_revision !== row.revision) {
+  if (!claimHolds(row, fireId)) {
     // The user gave it a new time or state while this run was out: the run settles, and the edit stands.
     const moved = transitionRun(
       ctx,
@@ -1442,7 +1562,6 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   }
 };
 
-const RUN_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 const RUN_RECORD_TTL_MS = 7 * DAY_MS;
 const RUN_RECORD_MAX_MS = 30 * DAY_MS;
 const CLOUD_RUN_CHECK_MS = 12 * 60 * 60_000;
@@ -1468,6 +1587,7 @@ type RunRecord = {
   cloud_turn_id: string | null;
   cloud_thread_id: string | null;
   done_at: number | null;
+  revision: number | null;
 };
 
 const readRun = (db: OwnerDbReader, fireId: string): RunRecord | null =>
@@ -1480,14 +1600,15 @@ const recordRun = (ctx: OwnerContext, row: Row, fireId: string): void => {
     ctx.now - RUN_RECORD_MAX_MS,
   );
   ctx.db.run(
-    `INSERT INTO schedule_runs (fire_id, schedule_id, first_fire_id, attempt, due_at, handed, created_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?) ON CONFLICT (fire_id) DO NOTHING`,
+    `INSERT INTO schedule_runs (fire_id, schedule_id, first_fire_id, attempt, due_at, handed, created_at, revision)
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT (fire_id) DO NOTHING`,
     fireId,
     row.schedule_id,
     row.retry_of ?? fireId,
     row.retry_attempt ?? 1,
     row.waiting_since ?? row.next_run_at,
     ctx.now,
+    row.claim_fire_id === fireId ? row.fire_revision : null,
   );
 };
 
@@ -1751,6 +1872,9 @@ const retryRun = (ctx: OwnerContext, row: Row, run: RunRecord): boolean => {
   if (delay === undefined) return false;
   const state = runStateOf(row);
   if (state.kind !== "armed" || state.retryFireId !== null) return false;
+  // A run retries only on the timeline it was claimed for: after an edit, or for a run claimed before runs
+  // carried their revision, it is reported instead of rerun.
+  if (run.revision === null || run.revision !== row.revision) return false;
   let oneTime: boolean;
   try {
     oneTime = parseStored(row.schedule_json).kind === "at";
@@ -1760,13 +1884,16 @@ const retryRun = (ctx: OwnerContext, row: Row, run: RunRecord): boolean => {
   const retryAt = ctx.now + delay;
   if (oneTime ? row.status !== "done" : row.status !== "active" || retryAt >= row.next_run_at) return false;
   ctx.db.run(
-    `UPDATE schedules SET status = 'active', next_run_at = ?, retry_of = ?, retry_attempt = ?, updated_at = ?
-      WHERE schedule_id = ? AND run_state = 'armed' AND active_fire_id IS NULL`,
+    `UPDATE schedules SET status = 'active', next_run_at = ?, retry_of = ?, retry_attempt = ?, claim_due_at = ?,
+            updated_at = ?
+      WHERE schedule_id = ? AND run_state = 'armed' AND active_fire_id IS NULL AND revision = ?`,
     retryAt,
     run.first_fire_id,
     run.attempt + 1,
+    retryAt,
     ctx.now,
     row.schedule_id,
+    run.revision,
   );
   arm(ctx, row.schedule_id);
   log("info", "schedule_run_retry", {
@@ -1913,7 +2040,8 @@ const claimRun = (
       return null;
     }
     log("error", "schedule_fire_interrupted", { scheduleId: row.schedule_id, fireId: run.fireId });
-    if (row.status !== "active" || row.failure_count + 1 > MAX_FIRE_RETRIES) {
+    // A cut-off fire whose timeline was edited meanwhile is settled, not resumed: the edit stands.
+    if (!claimHolds(row, run.fireId) || row.failure_count + 1 > MAX_FIRE_RETRIES) {
       finishFire(ctx, row.schedule_id, run.fireId, { error: INTERRUPTED_RUN });
       return null;
     }
@@ -1926,10 +2054,20 @@ const claimRun = (
     arm(ctx, row.schedule_id);
     return null;
   }
-  const retrying = payloadFireId !== undefined && payloadFireId === run.retryFireId;
+  const retrying =
+    payloadFireId !== undefined && payloadFireId === run.retryFireId && retryHolds(row, payloadFireId);
   const fireId = retrying ? payloadFireId : crypto.randomUUID();
   const firing: RunState = { kind: "firing", fireId, startedAt: ctx.now };
-  if (!transitionRun(ctx, row.schedule_id, run, firing, { last_run_at: ctx.now, fire_revision: row.revision })) return null;
+  // A run-level retry marker counts only for the deadline its retry armed; anything else is a fresh run.
+  const staleRetry = !retrying && row.retry_of !== null && row.claim_due_at !== row.next_run_at;
+  if (
+    !transitionRun(ctx, row.schedule_id, run, firing, {
+      last_run_at: ctx.now,
+      ...(staleRetry ? { retry_of: null, retry_attempt: null } : {}),
+    })
+  ) {
+    return null;
+  }
   return { fireId, retrying };
 };
 
@@ -1941,8 +2079,10 @@ const fire = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
   const claimed = claimRun(ctx, row, payloadFireId);
   if (!claimed) return;
   const { fireId, retrying } = claimed;
+  const owned = readRow(ctx.db, scheduleId);
+  if (!owned) return;
   try {
-    await runFire(ctx, row, fireId, retrying, snapshot);
+    await runFire(ctx, owned, fireId, retrying, snapshot);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log("error", "schedule_fire_failed", { scheduleId, fireId, message });
@@ -2067,6 +2207,11 @@ const waitForComputer = async (
   if (!current) return;
   const run = runStateOf(current);
   if (run.kind !== "firing" || run.fireId !== fireId) return;
+  if (!claimHolds(current, fireId)) {
+    // Edited while this fire looked for a computer: the run ends here and the edited deadline stands.
+    transitionRun(ctx, row.schedule_id, run, { kind: "armed", retryFireId: null });
+    return;
+  }
   const dueAt = row.waiting_since ?? row.next_run_at;
   let nextRunAt = ctx.now + WAIT_RECHECK_MS;
   try {
@@ -2108,7 +2253,21 @@ const waitForComputer = async (
 
 const SCHEDULE_WAITING_PUSH_KIND = "schedule-waiting";
 
+/** Arms any active or firing schedule that has lost its fire job (a dropped job, an older worker's write). */
+const reconcileFireJobs = (ctx: OwnerContext): void => {
+  const orphans = ctx.db.all<{ schedule_id: string }>(
+    `SELECT s.schedule_id FROM schedules s
+      WHERE (s.status = 'active' OR (s.run_state = 'firing' AND s.active_fire_id IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
+  );
+  for (const { schedule_id } of orphans) {
+    log("error", "schedule_job_missing", { scheduleId: schedule_id });
+    arm(ctx, schedule_id);
+  }
+};
+
 const computerBack = (ctx: OwnerContext, raw: unknown): { woke: number } => {
+  reconcileFireJobs(ctx);
   const { deviceId } = object({ deviceId: string({ max: 256 }) })(raw);
   const rows = ctx.db.all<Row>(
     `SELECT * FROM schedules WHERE status = 'active' AND waiting_since IS NOT NULL
@@ -2521,6 +2680,7 @@ export const schedulesDomain = {
     SCHEDULES_RUNS_MIGRATION,
     SCHEDULES_CLOUD_RUNS_MIGRATION,
     SCHEDULES_REVISION_MIGRATION,
+    SCHEDULES_FIRE_CLAIMS_MIGRATION,
   ],
   views: {
     "schedules.list": {

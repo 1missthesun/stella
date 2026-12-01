@@ -709,6 +709,23 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
             : {}),
         };
         produced.push(row);
+        // A turn whose replies have no text keeps its tool events here: its views still get their cards.
+        const orphanViews = deriveTurnViewPayloads(message.toolEvents.filter(isOwnTurnToolEvent));
+        if (orphanViews.length > 0) {
+          const viewsKey = `assistant-views-${message._id}`;
+          produced.push({
+            kind: "assistant",
+            id: viewsKey,
+            text: "",
+            cacheKey: viewsKey,
+            replyToUserMessageId: message._id,
+            viewPayloads: orphanViews,
+            sourceMessageId: message._id,
+            ...(typeof message.sequence === "number"
+              ? { sourceMessageSequence: message.sequence }
+              : {}),
+          });
+        }
         const userBackgroundWorks = buildBackgroundWorks(message.toolEvents);
         const userBackgroundWork = userBackgroundWorks[0];
         if (userBackgroundWork) {

@@ -359,6 +359,9 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               <text size={compact ? 11.5 : 12} weight={500} color={tokens.c.textBase} maxLines={1} truncate>
                 {tier.tagline}
               </text>
+              <text size={11} color={tokens.c.textWeaker} maxLines={1} truncate>
+                {tier.reach}
+              </text>
             </col>
           ))}
         </row>

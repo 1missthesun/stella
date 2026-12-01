@@ -59,6 +59,7 @@ export default function App() {
 - **Colours:** `text`, `muted`, `accent`, `danger`, `success`, `warning`, `surface`, `subtle`, `border`, or hex. Prefer the names: they follow light and dark mode.
 - **Hooks:**
   - React's: useState, useReducer, useEffect, useMemo, useCallback, useRef, useContext.
+  - `memo(Row)` for the rows of a long list that re-renders often (a `useFrame` animation, streaming text): a row whose props are unchanged is skipped, which cuts a 200-row frame about 12×. Pass rows stable values (items from state or `useMemo`, not objects built inline).
   - `useStorage(key, initial)` keeps a value across restarts and, for a view the tool made, syncs it across the user's devices.
   - `useData()` gives the view's data, live (`null` until it has some). Update it with `view({ slug, data })` and no `source`; it reaches every device. Without the tool, rewrite `<slug>.data.json` beside the view (this computer only).
   - Also useViewport, useTheme, `useFrame((dt) => …)`, `useInterval(fn, ms)` and `useKey("mod+k", fn)`.

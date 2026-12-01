@@ -95,7 +95,7 @@ class ConversationStore {
   readonly accountScope: string;
   readonly ownerGeneration: string;
   /** A chat on a paired computer: its stream comes over the device link, not the cloud. */
-  private readonly remote: boolean;
+  readonly remote: boolean;
   private state: ConversationState;
   private readonly listeners = new Set<() => void>();
   private socket: ConversationSocket | null = null;
@@ -580,11 +580,18 @@ export const conversationStore = (
   return created;
 };
 
+/**
+ * Retires the stores of every other account (or generation of it). The account's chats and paired
+ * computers' chats are kept apart: neither side ever retires the other's, since both can be open
+ * at once (a computer's chat over the account's, after its pairing link).
+ */
 export const retireCloudConversationClientAuthority = (
   accountScope: string,
   ownerGeneration?: string,
 ): void => {
+  const remote = accountScope === REMOTE_ACCOUNT_SCOPE;
   for (const [key, store] of stores) {
+    if (store.remote !== remote) continue;
     if (
       store.accountScope === accountScope &&
       (ownerGeneration === undefined ||

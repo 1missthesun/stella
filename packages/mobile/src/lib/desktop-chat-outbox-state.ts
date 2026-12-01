@@ -10,6 +10,8 @@ import {
   type ChatSendParts,
 } from "@stella/contracts/pasted-text";
 import { TURN_CONTEXT_TEXT_MAX_CHARS } from "@stella/contracts/turn-plane/turn-start";
+import { parseRemoteConversationId } from "@stella/contracts/p2p";
+import { REMOTE_ACCOUNT_SCOPE } from "@stella/contracts/remote-conversations";
 
 export type DesktopChatOutboxAttachment = {
   path: string;
@@ -177,6 +179,28 @@ export const desktopChatOutboxAuthorityMatches = (
   record.authority.ownerGeneration === authority.ownerGeneration &&
   record.authority.conversationId === authority.conversationId;
 
+/**
+ * Every paired computer's chat shares one scope, so a send to another computer's chat isn't stale
+ * here: it waits for that computer. Only forgetting the computer removes it.
+ */
+const otherComputersChat = (
+  conversationId: string,
+  authority: DesktopChatOutboxAuthority,
+): boolean => {
+  if (authority.accountScope !== REMOTE_ACCOUNT_SCOPE) return false;
+  const record = parseRemoteConversationId(conversationId);
+  const current = parseRemoteConversationId(authority.conversationId);
+  return !record || !current || record.tag !== current.tag;
+};
+
+/** Sends to a forgotten computer's chats. */
+export const isDesktopChatOutboxForComputer = (
+  record: DesktopChatOutboxRecord,
+  tag: string,
+): boolean =>
+  record.authority?.accountScope === REMOTE_ACCOUNT_SCOPE &&
+  parseRemoteConversationId(record.authority.conversationId)?.tag === tag;
+
 export const partitionDesktopChatOutboxForAuthority = (
   records: DesktopChatOutboxRecord[],
   authority: DesktopChatOutboxAuthority,
@@ -192,7 +216,10 @@ export const partitionDesktopChatOutboxForAuthority = (
     if (desktopChatOutboxAuthorityMatches(record, authority)) {
       active.push(record);
       retained.push(record);
-    } else if (record.authority?.accountScope === authority.accountScope) {
+    } else if (
+      record.authority?.accountScope === authority.accountScope &&
+      !otherComputersChat(record.authority.conversationId, authority)
+    ) {
       stale.push(record);
     } else {
       retained.push(record);

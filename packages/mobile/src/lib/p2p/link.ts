@@ -10,7 +10,7 @@ import * as Device from "expo-device";
 import { Directory, File, Paths } from "expo-file-system";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import type { DriveFileUrl } from "@stella/contracts/backend/drive";
-import { P2P_CODE_PREFIX, type P2pComputer, type P2pComputerPreview, type P2pNodeEvent, type P2pTransport } from "@stella/contracts/p2p";
+import { P2P_CODE_PREFIX, peerTag, type P2pComputer, type P2pComputerPreview, type P2pNodeEvent, type P2pTransport } from "@stella/contracts/p2p";
 import { createComputerLink, createPeerStore } from "@stella/contracts/p2p-device";
 import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
 import {
@@ -19,6 +19,7 @@ import {
   stellaP2pAvailable,
   stellaP2pCommand,
 } from "../../../modules/stella-p2p";
+import { forgetDesktopChatOutboxComputer } from "../desktop-chat-outbox";
 
 export { stellaP2pAvailable };
 
@@ -323,6 +324,7 @@ export const pairWithComputer = async (input: PairInput): Promise<P2pComputer> =
 export const forgetComputer = async (id: string): Promise<void> => {
   await p2pTransport.command("computer.forget", { id });
   await computerLink.forget(id);
+  await forgetDesktopChatOutboxComputer(peerTag(id)).catch(() => undefined);
   if ((await AsyncStorage.getItem(LAST_CHAT_KEY).catch(() => null)) === id) {
     await AsyncStorage.removeItem(LAST_CHAT_KEY).catch(() => undefined);
   }

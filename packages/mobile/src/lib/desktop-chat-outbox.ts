@@ -4,6 +4,7 @@ import { accountChatMetadataReadsBlocked } from "./chat-account-metadata-queue";
 import {
   acknowledgeDesktopChatOutboxRecords,
   appendDesktopChatOutboxRecord,
+  isDesktopChatOutboxForComputer,
   parseDesktopChatOutbox,
   partitionDesktopChatOutboxForAuthority,
   setDesktopChatOutboxRecordPhase,
@@ -125,6 +126,13 @@ export const setDesktopChatOutboxPhase = (
 ): Promise<void> =>
   mutate(thread, (current) => ({
     records: setDesktopChatOutboxRecordPhase(current, sendId, phase, authority),
+    value: undefined,
+  }));
+
+/** Drops what was waiting for a computer this phone no longer pairs with. */
+export const forgetDesktopChatOutboxComputer = (tag: string): Promise<void> =>
+  mutate("p2p", (current) => ({
+    records: current.filter((record) => !isDesktopChatOutboxForComputer(record, tag)),
     value: undefined,
   }));
 

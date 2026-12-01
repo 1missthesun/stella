@@ -13,7 +13,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendSocketUrl, backendUrl } from "@/platform/backend/backend-client";
 import { useCloudEngines } from "./cloud-engines-api";
-import type { NotSentReason } from "@stella/contracts/send-state";
+import { offeredIn, type NotSentReason } from "@stella/contracts/send-state";
 import { newCloudConversationId } from "./turn-start-client";
 import {
   getCloudExecutionSelectionSnapshot,
@@ -465,9 +465,20 @@ export const useConversation = (
         activeAuthorityKeyRef.current === sendAuthorityKey;
       const turnOrder = admissionOrder(sendAuthorityKey);
       let submission = entry.submission;
+      const stoppingNow = () => {
+        const send = pendingPrompts.find(sendAuthority, clientMsgId)?.send;
+        return (send?.kind === "admitting" || send?.kind === "dispatched") && send.cancelRequested ? send : null;
+      };
       try {
         if (!isCurrentAuthority()) return;
-        if (submission.uploadIds?.length) {
+        const stoppedBefore = stoppingNow();
+        if (stoppedBefore && !offeredIn(stoppedBefore)) {
+          pendingPrompts.drop(sendAuthority, clientMsgId);
+          return;
+        }
+        // A stopped send is settled by its key alone: its files aren't needed, and after a reload
+        // they may no longer be known here.
+        if (!stoppedBefore && submission.uploadIds?.length) {
           for (const id of submission.uploadIds) browserAttachmentUploads.retry(id);
           const uploaded = await waitForAttachmentUploads(submission.uploadIds);
           const attachments = [...submission.attachments, ...uploaded];
@@ -482,11 +493,12 @@ export const useConversation = (
         await turnOrder.previous;
         if (!isCurrentAuthority()) return;
         const claimed = pendingPrompts.find(sendAuthority, clientMsgId)?.send;
-        const stopping = claimed?.kind === "admitting" && claimed.cancelRequested;
-        if (stopping && !claimed.offered) {
+        const stopped = stoppingNow();
+        if (stopped && !offeredIn(stopped)) {
           pendingPrompts.drop(sendAuthority, clientMsgId);
           return;
         }
+        const stopping = stopped !== null;
         const requestedConversationId = submission.requestedConversationId;
         if (!requestedConversationId) {
           throw new SendFailure(
@@ -513,6 +525,7 @@ export const useConversation = (
               getToken: (options) => getAuthToken(options ?? {}),
             });
           } catch {
+            turnOrder.release();
             await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
             return;
           }
@@ -659,6 +672,19 @@ export const useConversation = (
       } catch (error) {
         if (!isCurrentAuthority()) return;
         const failure = classifySendFailure(error);
+        const stopped = stoppingNow();
+        if (stopped && !offeredIn(stopped)) {
+          pendingPrompts.drop(sendAuthority, clientMsgId);
+          return;
+        }
+        if (stopped) {
+          // It goes back to withdrawing (see transitionSend's failed): after a pause, so a server that
+          // keeps failing isn't asked in a loop, and out of the way of later sends meanwhile.
+          turnOrder.release();
+          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+          if (!isCurrentAuthority()) return;
+          pendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
+        }
         pendingPrompts.transition(sendAuthority, clientMsgId, {
           type: "failed",
           ...failure,
@@ -815,27 +841,42 @@ export const useConversation = (
         return true;
       }
       if (remote) return withdrawRemoteSend(clientMsgId);
-      if (!entry.dispatchId) {
-        queue.transition(authority, clientMsgId, {
-          type: "cancel_requested",
-        });
-        return true;
-      }
+      // Recorded first, so a cancel whose answer is lost is still asked for after a reload.
+      queue.transition(authority, clientMsgId, {
+        type: "cancel_requested",
+      });
+      if (!entry.dispatchId) return true;
+      const dispatchId = entry.dispatchId;
       const placementOrigin = config.httpOrigin;
-      if (!placementOrigin) return false;
-      try {
+      if (!placementOrigin) return true;
+      const stillStopping = () => {
+        const send = pendingPrompts.find(authority, clientMsgId)?.send;
+        return send?.kind === "dispatched" && send.cancelRequested;
+      };
+      const cancelOnce = async (): Promise<void> => {
         const canceled = await cancelDispatch({
           httpOrigin: placementOrigin,
           getToken: (options) => getAuthToken(options ?? {}),
-          ...browserExecutionCancelArgs(entry.dispatchId),
+          ...browserExecutionCancelArgs(dispatchId),
         });
-        if (canceled.state === "canceled") {
-          pendingPrompts.drop(authority, clientMsgId);
-        }
+        if (canceled.state === "canceled") pendingPrompts.drop(authority, clientMsgId);
+      };
+      try {
+        await cancelOnce();
         return true;
       } catch {
-        return false;
+        if (!stillStopping()) return false;
       }
+      void (async () => {
+        while (stillStopping()) {
+          await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+          try {
+            if (stillStopping()) await cancelOnce();
+            return;
+          } catch {}
+        }
+      })();
+      return true;
     },
     [authority, config.httpOrigin, queue, remote],
   );

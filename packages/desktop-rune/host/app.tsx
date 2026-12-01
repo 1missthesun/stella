@@ -145,11 +145,17 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
     try { return statSync(absolute).mtimeMs <= watchSwapStartedAt; } catch { return watchSwapStartedAt > 0; }
   };
 
-  /** An app-source update has already moved the files, so a swap the watcher has seen covers it. */
+  /**
+   * An app-source update has already moved the files (and signed the checkout) when it asks, so the
+   * swap that answers it must read them after that: a pending watcher swap (it starts now), a
+   * queued one that hasn't started yet (applySwap joins it), or a fresh one. A watcher swap already
+   * building may have read some files before the checkout finished, including shared UI outside
+   * the watched folder, so its result never answers an update; only a finished one that provably
+   * read every changed file after it was written does.
+   */
   function swapForUpdate(paths: string[]): Promise<boolean> {
     if (pending) return swap();
-    if (watchSwap) return watchSwap;
-    if (watchSwapOk && paths.length > 0 && paths.every(builtByWatcher)) return Promise.resolve(true);
+    if (!watchSwap && watchSwapOk && paths.length > 0 && paths.every(builtByWatcher)) return Promise.resolve(true);
     return applySwap(paths.join(", ") || "app-source", now());
   }
 

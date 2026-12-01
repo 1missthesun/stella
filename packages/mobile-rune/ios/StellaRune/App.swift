@@ -284,6 +284,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
   func application(_ app: UIApplication, didFinishLaunchingWithOptions opts: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     // First: it keeps the last run's log and catches crashes from here on.
     Diagnostics.shared.start()
+    // Rune's scroll shift (a scroll moves the kept frame's pixels and redraws only the strip it
+    // brings in) saved no GPU time on an iPhone 13 Pro Max: on a tile-based GPU its full-screen
+    // copies cost what the redraw did, and most scrolled frames still drew whole. Off here; a launch environment's RUNE_SCROLL_SHIFT=1 still turns it on.
+    setenv("RUNE_SCROLL_SHIFT", "0", 0)
     #if STELLA_DEV
     Trace.mark("app.didFinishLaunching")
     #endif

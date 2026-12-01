@@ -137,8 +137,11 @@ walk(tree);
 treeFiles.sort();
 
 // Packages the host requires before its bundle (host/services/ui-mode.ts pinReactBuild) and the
-// bundles keep external; shipped as plain folders, which the install later replaces.
-const EARLY_PACKAGES = ["react", "react-reconciler", "scheduler"];
+// bundles keep external; shipped as plain folders, which the install later replaces. photon-node
+// (pure JS + WASM, no dependencies) is what host/platform/native-image.ts loads for any resize or
+// re-encode, which a first start does before hydration (the Windows tray icon): without it every
+// Windows first start from a bundle failed with "Cannot find module '@silvia-odwyer/photon-node'".
+const EARLY_PACKAGES = ["react", "react-reconciler", "scheduler", "@silvia-odwyer/photon-node"];
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-"));
 const app = path.join(work, "app");

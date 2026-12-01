@@ -57,6 +57,24 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-01",
+    title: "One Stella on every computer",
+    summary: "Updates and your own changes to Stella now reach every computer you're signed in on, by themselves.",
+    tags: ["New"],
+    highlights: [
+      "If an update won't start, Stella goes back to the version that worked, tells you, and doesn't take that update again.",
+      "On Windows, Stella's window opens with its content already showing, and another Stella on the same computer no longer stops it from starting.",
+      "On Linux, Stella starts and signs in on computers without the secret-tool app.",
+      "A message you send before signing in goes out once you're in, and queued messages keep their order.",
+      "Your skills, memories and model choice stay as they are when another computer syncs.",
+    ],
+    more: [
+      "Pictures in views show at once when you come back to them.",
+      "Your primary email account stays the one Stella uses after you reconnect it.",
+      { text: "Opening Stella again during its first install waits for the install instead of failing.", product: "Launcher" },
+    ],
+  },
+  {
+    date: "2026-12-01",
     title: "Models on your own computer",
     summary: "Models you run on your computer, like Ollama or LM Studio, now show up in the model picker by themselves.",
     tags: ["New"],

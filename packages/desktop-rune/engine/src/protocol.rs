@@ -121,7 +121,8 @@ fn uncount(text: &str) {
     KEPT_TEXT_BYTES.fetch_sub(text.len(), Ordering::Relaxed);
 }
 
-/// How many shared texts the engine keeps, and their UTF-8 bytes.
+/// How many shared texts the engine keeps, and their UTF-8 bytes: the phone engine's memory account.
+#[allow(dead_code)]
 pub fn kept_texts() -> (usize, usize) {
     (KEPT_TEXTS.load(Ordering::Relaxed), KEPT_TEXT_BYTES.load(Ordering::Relaxed))
 }

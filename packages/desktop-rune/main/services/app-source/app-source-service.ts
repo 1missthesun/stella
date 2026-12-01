@@ -208,7 +208,11 @@ type TakeSource = {
 };
 
 /** The change from another of the account's computers that a merge task brings in, saved with that task. */
-type MergedChange = { named: string; summary: string; device: string; tip: string };
+/**
+ * Another computer's change as it arrives: `named` is its last commit, and `base` (when that computer recorded one) is
+ * where the change began, so Undo here takes back `base..named` exactly as Undo there would.
+ */
+type MergedChange = { named: string; summary: string; device: string; tip: string; base?: string };
 
 type Recheck = "moment" | "quiet";
 
@@ -246,6 +250,9 @@ const validMergedChange = (value: unknown): MergedChange | null => {
     tip: change.tip,
     summary: typeof change.summary === "string" ? change.summary : "",
     device: typeof change.device === "string" ? change.device : "",
+    ...(typeof change.base === "string" && SHA_PATTERN.test(change.base) && change.base !== change.named
+      ? { base: change.base }
+      : {}),
   };
 };
 
@@ -320,6 +327,11 @@ const COMMIT_AGENTS_DIR = "stella-commits";
 const CHANGE_TAG = "stella-change/";
 const CHANGE_TAG_PREFIX = `refs/tags/${CHANGE_TAG}`;
 const FORK_CHANGES_PREFIX = "refs/stella/fork-changes/";
+/** The trailer a change tag carries its base in (`Stella-Base: <sha>`): HEAD before the change went in. */
+const CHANGE_BASE_TRAILER = "Stella-Base:";
+/** One file per change commit (`<sha>`, holding its base) for changes made on another computer, read from their tags. */
+const CHANGE_BASES_DIR = "stella-change-bases";
+const FORK_CHANGE_SCAN = 500;
 const BOOTSTRAP_PATH = "/api/app-source/bootstrap";
 const RESULT_REF = "refs/stella/update-result";
 const INCOMING_REF = "refs/stella/incoming";
@@ -572,8 +584,12 @@ export class AppSourceService {
   private accountChange: {
     head: string;
     tip: string;
-    /** The change the arrival names (`summary` is its subject): its own commit, which Undo takes back, and nothing else. */
+    /**
+     * The change the arrival names (`summary` is its subject): Undo takes back that change and nothing else, from
+     * `base` (where its own computer recorded it began) or else from its own commit's parent.
+     */
     named: string;
+    base?: string;
     summary: string;
     device: string;
   } | null = null;
@@ -599,6 +615,8 @@ export class AppSourceService {
     null;
   private readonly onFocus = () => void this.refresh();
   private readonly rejected = new Map<string, string>();
+  /** Bases a fork's change tag named that aren't ancestors of the tagged commit: never kept. */
+  private readonly refusedBases = new Set<string>();
   /** Interface-only drafts applied by themselves this session (or refused for good); a temporary failure backs off. */
   private readonly autoApplied = new Set<string>();
   private readonly autoApplyRetry = new Map<string, { failures: number; at: number }>();
@@ -942,8 +960,11 @@ export class AppSourceService {
     return false;
   }
 
-  /** `retire` false keeps the draft's agent file: the branch moved on and its newer commits are still that agent's. */
-  /** `base`: HEAD before the draft went in, so Undo takes back everything it brought, however many commits. */
+  /**
+   * `retire` false keeps the draft's agent file: the branch moved on and its newer commits are still that agent's.
+   * `base`: HEAD before the draft went in, so Undo takes back everything it brought, however many commits; the change
+   * tag carries it to the account's other computers, so their Undo takes back the same commits.
+   */
   private async rememberAgent(cwd: string, name: string, sha: string, retire = true, base?: string) {
     const from = path.join(await this.commonDir(cwd), DRAFT_AGENTS_DIR, name);
     const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
@@ -957,6 +978,7 @@ export class AppSourceService {
         "--force",
         "--annotate",
         `--message=${deviceName()}`,
+        ...(base && base !== sha ? [`--message=${CHANGE_BASE_TRAILER} ${base}`] : []),
         `${CHANGE_TAG}${Buffer.from(agentId).toString("hex")}`,
         sha,
       ],
@@ -985,6 +1007,80 @@ export class AppSourceService {
     return agentId
       ? { agentId, undone: rest.includes("undone"), ...(base && base !== sha ? { base } : {}) }
       : null;
+  }
+
+  /**
+   * Where the change ending at `sha` began, as recorded here or by the computer that made it; undefined when nothing
+   * recorded one (a change from an older Stella), and Undo takes back only `sha` itself.
+   */
+  private async baseOf(cwd: string, sha: string) {
+    const own = (await this.changeOf(cwd, sha))?.base;
+    if (own) return own;
+    if (!SHA_PATTERN.test(sha)) return undefined;
+    const text = await fs
+      .readFile(path.join(await this.commonDir(cwd), CHANGE_BASES_DIR, sha), "utf8")
+      .catch(() => "");
+    const base = text.trim();
+    return SHA_PATTERN.test(base) && base !== sha ? base : undefined;
+  }
+
+  /** Keeps `base` as where another computer's change ending at `sha` began, once git shows it is an ancestor of it. */
+  private async writeChangeBase(cwd: string, sha: string, base: string) {
+    if (!SHA_PATTERN.test(sha) || !SHA_PATTERN.test(base) || base === sha) return false;
+    if (!(await isAncestorStrict(cwd, base, sha))) return false;
+    const dir = path.join(await this.commonDir(cwd), CHANGE_BASES_DIR);
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, sha);
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(staging, `${base}\n`);
+    await fs.rename(staging, file);
+    return true;
+  }
+
+  /**
+   * The account's change tags as fetched from the fork: each tagged commit with the base its computer recorded (none
+   * from an older Stella).
+   */
+  private async forkChangeTags(cwd: string) {
+    const out = await git(cwd, [
+      "for-each-ref",
+      "--format=%(*objectname)%00%(contents:body)%01",
+      FORK_CHANGES_PREFIX,
+    ]);
+    const tags = new Map<string, string | undefined>();
+    for (const record of out.split("\x01")) {
+      const [sha = "", body = ""] = record.replace(/^\n/, "").split("\0");
+      if (!SHA_PATTERN.test(sha)) continue;
+      const base = body
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => line.startsWith(CHANGE_BASE_TRAILER))
+        ?.slice(CHANGE_BASE_TRAILER.length)
+        .trim();
+      tags.set(sha, base && SHA_PATTERN.test(base) && base !== sha ? base : undefined);
+    }
+    return tags;
+  }
+
+  /**
+   * Keeps the base of every change the fork's tags carry, so a later tag for the same task (which moves it) or a fork
+   * gone doesn't lose where an earlier change began.
+   */
+  private async recordForkBases(cwd: string) {
+    const dir = path.join(await this.commonDir(cwd), CHANGE_BASES_DIR);
+    const known = new Set(await fs.readdir(dir).catch(() => [] as string[]));
+    for (const [sha, base] of await this.forkChangeTags(cwd)) {
+      if (!base || known.has(sha) || this.refusedBases.has(`${sha}:${base}`)) continue;
+      const kept = await this.writeChangeBase(cwd, sha, base).catch((error: unknown) => {
+        this.options.log("app-source.change-base-failed", { sha: sha.slice(0, 12), message: errorMessage(error) });
+        return null;
+      });
+      if (kept === false) {
+        if (this.refusedBases.size > 256) this.refusedBases.clear();
+        this.refusedBases.add(`${sha}:${base}`);
+        this.options.log("app-source.change-base-refused", { sha: sha.slice(0, 12), base: base.slice(0, 12) });
+      }
+    }
   }
 
   /** The draft tip's refusal by the window, kept on disk so neither a later automatic try nor a relaunch forces it in again. */
@@ -1076,7 +1172,7 @@ export class AppSourceService {
       const row = (await this.readRecent(cwd, await this.recentLog(cwd))).find(
         (entry) => entry.commit.sha === sha,
       );
-      const recorded = row ? undefined : (await this.changeOf(cwd, sha))?.base;
+      const recorded = row ? undefined : await this.baseOf(cwd, sha);
       const base = row
         ? row.base
         : recorded && (await isAncestor(cwd, recorded, sha))
@@ -1186,6 +1282,13 @@ export class AppSourceService {
         "The changes from your other computers include the version Stella went back from. They'll come with the next version.",
       );
     }
+    const mergedChange: MergedChange = {
+      named: change.named,
+      summary: change.summary,
+      device: change.device,
+      tip,
+      ...(change.base ? { base: change.base } : {}),
+    };
     return await this.take(cwd, {
       wanted: { kind: "draft", name: remoteMergeDraftName(tip), at: Date.now() },
       kind: "remote",
@@ -1193,7 +1296,7 @@ export class AppSourceService {
       tip,
       approved,
       recheck: "moment",
-      change: { named: change.named, summary: change.summary, device: change.device, tip },
+      change: mergedChange,
       emptyMessage: "Nothing new from your other computers.",
       subject: `${REMOTE_MERGE_SUBJECT} ${tip.slice(0, 12)}`,
       trustIdenticalTree: false,
@@ -1201,7 +1304,7 @@ export class AppSourceService {
         remoteMergeBrief(plan, head, ref, gateOutput),
       pendingDraft: remoteMergeDraftName(tip),
       pendingDraftExists: false,
-      receipt: { change: { named: change.named, summary: change.summary, device: change.device, tip } },
+      receipt: { change: mergedChange },
     });
   }
 
@@ -2693,6 +2796,7 @@ export class AppSourceService {
             head,
             tip: forkOffer.tip,
             named: named.sha,
+            ...(named.base ? { base: named.base } : {}),
             summary: named.subject,
             device: await this.forkDevice(cwd),
           }
@@ -3950,11 +4054,14 @@ export class AppSourceService {
   private async noteNamedChange(cwd: string, to: string, change: MergedChange) {
     // Only git's own yes or no decides; a failed check throws, so the receipt (and its journal) stays to be tried again.
     const holds = (await isAncestorStrict(cwd, change.named, to)) && (await isAncestorStrict(cwd, change.tip, to));
+    // Where the change began goes on disk before the arrival names it, so its Undo never takes back a different range.
+    const based = holds && change.base ? await this.writeChangeBase(cwd, change.named, change.base) : false;
     if (holds && !(await this.noteChangeArrived(change))) return false;
     this.options.log("app-source.named-change-arrived", {
       named: change.named.slice(0, 12),
       to: to.slice(0, 12),
       recorded: holds,
+      ...(change.base ? { base: change.base.slice(0, 12), based } : {}),
     });
     return true;
   }
@@ -4199,9 +4306,10 @@ export class AppSourceService {
         },
         base: firstParent,
       };
-      if (change?.base && change.base !== firstParent && (await isAncestor(cwd, change.base, sha))) {
-        row.base = change.base;
-        within = position.get(change.base) ?? lines.length;
+      const changeBase = change?.base ?? (await this.baseOf(cwd, sha));
+      if (changeBase && changeBase !== firstParent && (await isAncestor(cwd, changeBase, sha))) {
+        row.base = changeBase;
+        within = position.get(changeBase) ?? lines.length;
       }
       rows.push(row);
       if (move) move.row = row;
@@ -4386,18 +4494,30 @@ export class AppSourceService {
     return (await this.mergedTree(cwd, onto, tip)) === withPublished;
   }
 
+  /**
+   * The newest change the fork brings: the newest commit its computer tagged as a change (with the base it recorded,
+   * once git shows that is an ancestor of it), or else the newest commit of its own that isn't a merge.
+   */
   private async forkChange(cwd: string, head: string, tip: string) {
     const out = await git(cwd, [
       "log",
-      "--no-merges",
-      "-n1",
-      "--format=%H%x00%s",
+      "--topo-order",
+      `-n${FORK_CHANGE_SCAN}`,
+      "--format=%H%x00%P%x00%s",
       tip,
       `^${head}`,
       ...(this.upstreamTracked ? [`^${UPSTREAM_REF}`] : []),
     ]);
-    const [sha = "", subject = ""] = out.trim().split("\0");
-    return { sha: sha || tip, subject: subject.trim() };
+    const tags = await this.forkChangeTags(cwd);
+    for (const line of out.split("\n").filter(Boolean)) {
+      const [sha = "", parents = "", subject = ""] = line.split("\0");
+      const tagged = tags.has(sha);
+      if (!tagged && parents.trim().includes(" ")) continue;
+      const recorded = tags.get(sha) ?? (await this.baseOf(cwd, sha));
+      const base = recorded && (await isAncestorStrict(cwd, recorded, sha).catch(() => false)) ? recorded : undefined;
+      return { sha, subject: subject.trim(), ...(base ? { base } : {}) };
+    }
+    return { sha: tip, subject: "" };
   }
 
   private async forkDevice(cwd: string) {
@@ -4762,6 +4882,9 @@ export class AppSourceService {
         `+${CHANGE_TAG_PREFIX}*:${FORK_CHANGES_PREFIX}*`,
       ],
       { env: fetchEnv(fork.token), timeoutMs: 5 * 60_000 },
+    );
+    await this.recordForkBases(cwd).catch((error: unknown) =>
+      this.options.log("app-source.change-bases-failed", { message: errorMessage(error) }),
     );
     if (!(await this.adoptFetched(cwd, ref))) {
       this.forkUnrelated = true;

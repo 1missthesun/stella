@@ -69,13 +69,24 @@ export async function stopTurn(
   const prompt = Number(entry);
   if (scheme !== "pi" || !syncId || !Number.isSafeInteger(prompt) || prompt <= 0) return false;
   if ((await harness.snapshot(JournalSyncDoc, root.id, context))?.syncId !== syncId) return false;
+  return await stopPromptTurn(harness, root, prompt as EntryId, context, interrupt);
+}
+
+/** `stopTurn` for the turn its prompt entry opened, by that entry's id. */
+export async function stopPromptTurn(
+  harness: Harness,
+  root: Conversation,
+  prompt: EntryId,
+  context: Context,
+  interrupt?: () => () => void,
+): Promise<boolean> {
   const { model } = await root.agent(context);
   let marker = true;
   let interruptTurn: (() => void) | undefined;
   for (;;) {
     const taskId = await harness.commit(async (tx) => {
       const live = await tx.doc(LiveDoc, root.id);
-      if (!live.run || !(await turnIsNewest(tx, root, prompt as EntryId))) return undefined;
+      if (!live.run || !(await turnIsNewest(tx, root, prompt))) return undefined;
       if (marker && !live.generation?.message) await tx.appendEntry(root.id, { kind: AssistantEntry.kind, model: [stoppedReply(model)] });
       interruptTurn = interrupt?.();
       return live.run.taskId;

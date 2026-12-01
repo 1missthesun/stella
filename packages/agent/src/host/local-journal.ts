@@ -327,24 +327,6 @@ export function localJournals(options: { dir: string; deviceId: string; report(e
       }
       return null;
     },
-    /**
-     * The turn that took a device's message, by the id the device sent it with (a message whose id is
-     * its own turn's keeps it only as that), live or ended; null while no turn here holds it.
-     */
-    turnOfMessage(conversationId: string, clientMsgId: string) {
-      const opened = book(conversationId);
-      const prompt = opened.records.findLast(
-        (record) =>
-          record.kind === "message" &&
-          record.role === "user" &&
-          (record.clientMsgId === clientMsgId || (record.clientMsgId === undefined && record.localTurnId === clientMsgId)),
-      );
-      if (!prompt) return null;
-      for (const [localTurnId, turn] of opened.turns) {
-        if (turn.turnId === prompt.turnId) return { ...turn, localTurnId };
-      }
-      return null;
-    },
     subscribe(listener: (change: LocalJournalChange) => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

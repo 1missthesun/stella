@@ -17,7 +17,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type TaskId, type UserInput } from "@earendil-works/pi-durable";
+import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type SubmissionRecord, type TaskId, type UserInput } from "@earendil-works/pi-durable";
 import {
   formatAgentMessage,
   type AgentDirectoryAgentRow,
@@ -62,6 +62,7 @@ import {
   type PiUserMessage,
 } from "@stella/contracts/pi-chat";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
+import type { P2pTurnWithdrawn } from "@stella/contracts/p2p";
 import { isWelcomeAssistantMessage, WELCOME_VERSION, welcomeAssistantMessage } from "@stella/contracts/welcome-message";
 import { parseInstallGuide } from "@stella/contracts/install-source";
 import type { DeviceSigner } from "@stella/node-shared/home/device";
@@ -144,7 +145,7 @@ import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
 import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
-import { afterStop, stopStella, stopTurn } from "../stella/stop.ts";
+import { afterStop, stopPromptTurn, stopStella, stopTurn } from "../stella/stop.ts";
 import {
   appendedEntries,
   onConversationChange,
@@ -2527,12 +2528,64 @@ export function desktopChats(options: DesktopChatsOptions) {
       return { submissionId: null, alreadyAnswered: true };
     }
     await afterStop(chat.harness, chat.root, context);
+    const known = await submissionOf(chat, requestId);
+    if (known?.type === "input" && withdrawnInput(known)) return { submissionId: null, withdrawn: true as const };
+    if (known) return { submissionId: known.id, replayed: true as const };
     const input = await withQueuedPlace(chat, await withReminders(conversationId, chat, content, sent));
     const submission = await chat.root.submit(
       { type: "input", content: input, requestId, whenBusy: "steer" },
       context,
     );
     return { submissionId: submission.id };
+  };
+
+  const submissionOf = (chat: Chat, requestId: string): Promise<SubmissionRecord | undefined> =>
+    chat.harness.commit((tx) => tx.submissionByRequest(chat.root.id, requestId), context);
+
+  /** Taken back before it reached the transcript: by `withdraw`, or by a stop that cleared the queue. */
+  const withdrawnInput = (record: SubmissionRecord): boolean => record.status === "unanswered" && record.entry === undefined;
+
+  const interruptRootTurns = (conversationId: string) => () => {
+    const interrupts = cliEngines.map((engine) => engine.rootTurns(conversationId));
+    return () => {
+      for (const interrupt of interrupts) interrupt();
+    };
+  };
+
+  /**
+   * A message sent with `requestId` taken back, exactly it and nothing else of the chat's: still queued, that one
+   * submission is withdrawn; placed, the turn its prompt opened is stopped while it is still the chat's newest; one
+   * never admitted gets a settled record under its id, so a later offer of it is refused rather than run.
+   */
+  const withdraw = async (conversationId: string, requestId: string): Promise<P2pTurnWithdrawn> => {
+    const chat = await open(conversationId);
+    await caughtUp(chat);
+    for (;;) {
+      const record = await submissionOf(chat, requestId);
+      if (!record) {
+        if (await transcriptHasPrompt(chat, requestId)) return { state: "finished" };
+        const refused = await chat.harness.commit(async (tx) => {
+          if (await tx.submissionByRequest(chat.root.id, requestId)) return false;
+          await tx.createSubmission({ type: "input", status: "unanswered", conversationId: chat.root.id, requestId, reason: "withdrawn" });
+          return true;
+        }, context);
+        if (refused) return { state: "withdrawn" };
+        continue;
+      }
+      if (record.type !== "input") return { state: "finished" };
+      if (record.status === "queued") {
+        if ((await chat.harness.abortSubmission(record.id, context, chat.root.id)) === "aborted") return { state: "withdrawn" };
+        continue;
+      }
+      if (record.status === "placed") {
+        await modelsSettled(chat);
+        const stopped = await stopPromptTurn(chat.harness, chat.root, record.entry, context, interruptRootTurns(conversationId));
+        if (!stopped) return { state: "finished" };
+        if ((await brainHost(conversationId)) === null) await answerKept(chat, true);
+        return { state: "stopped" };
+      }
+      return { state: withdrawnInput(record) ? "withdrawn" : "finished" };
+    }
   };
 
   const noteUserMessages = (messages: readonly Message[], into: ReminderContext): void => {
@@ -3202,6 +3255,7 @@ export function desktopChats(options: DesktopChatsOptions) {
 
   return {
     submit,
+    withdraw,
     automation,
     resumeUsageLimit,
     startAgent,
@@ -3422,12 +3476,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           const chat = await open(request.conversationId);
           await modelsSettled(chat);
           if (request.localTurnId !== undefined) {
-            const stopped = await stopTurn(chat.harness, chat.root, request.localTurnId, context, () => {
-              const interrupts = cliEngines.map((engine) => engine.rootTurns(request.conversationId));
-              return () => {
-                for (const interrupt of interrupts) interrupt();
-              };
-            });
+            const stopped = await stopTurn(chat.harness, chat.root, request.localTurnId, context, interruptRootTurns(request.conversationId));
             if (stopped && (await brainHost(request.conversationId)) === null) await answerKept(chat, true);
             return { ok: stopped };
           }

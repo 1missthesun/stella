@@ -1169,18 +1169,17 @@ const placedContent = async (
 };
 
 /**
- * Paired devices' messages as this runtime saw them, per session, by chat and message id: those being
- * taken now, those taken (a taken one can wait behind a running turn, where the transcript doesn't
- * show it yet), and those a device withdrew, which are never taken after.
+ * Paired devices' messages being taken now, per session, by chat and message id, and those a device
+ * withdrew while this runtime ran: an offer still being taken checks it last, right before submitting.
  */
-type DeviceTurns = { admitting: Map<string, Promise<unknown>>; admitted: Set<string>; withdrawn: Set<string> };
+type DeviceTurns = { admitting: Map<string, Promise<unknown>>; withdrawn: Set<string> };
 const deviceTurnsBySession = new WeakMap<OpenSession, DeviceTurns>();
-/** How many taken and withdrawn ids each set remembers: a message is offered again within moments, not days. */
+/** How many withdrawn ids are remembered: a withdrawal races an offer within moments, not days. */
 const DEVICE_TURN_MEMORY = 2_000;
 
 const deviceTurnsOf = (session: OpenSession): DeviceTurns => {
   let known = deviceTurnsBySession.get(session);
-  if (!known) deviceTurnsBySession.set(session, (known = { admitting: new Map(), admitted: new Set(), withdrawn: new Set() }));
+  if (!known) deviceTurnsBySession.set(session, (known = { admitting: new Map(), withdrawn: new Set() }));
   return known;
 };
 
@@ -1194,6 +1193,8 @@ const rememberDeviceTurn = (set: Set<string>, key: string): void => {
     set.delete(oldest);
   }
 };
+
+const WITHDRAWN_TURN = "This message was withdrawn on the device that sent it.";
 
 /** A paired device's message into one of this computer's own chats: it runs here, as a cloud-placed one does. */
 export const piJournalTurn = async (
@@ -1210,7 +1211,6 @@ export const piJournalTurn = async (
   const earlier = turns.admitting.get(key);
   const admission = (async () => {
     await earlier?.catch(() => undefined);
-    if (turns.admitted.has(key)) return { accepted: true as const, replayed: true };
     const chats = await piChatsFor(session, hostBus);
     const journaled = (await chats.request({ op: "journaled", conversationId: turn.conversationId, requestId: turn.clientMsgId })) as {
       journaled?: boolean;
@@ -1224,18 +1224,13 @@ export const piJournalTurn = async (
       ...(turn.context ? { context: turn.context } : {}),
     });
     // Checked last, right before it's taken: a withdrawal that came in meanwhile wins.
-    if (turns.withdrawn.has(key)) throw new Error("This message was withdrawn on the device that sent it.");
-    rememberDeviceTurn(turns.admitted, key);
-    try {
-      await chats.submit(turn.conversationId, turn.clientMsgId, content, {
-        ...(turn.locale ? { locale: turn.locale } : {}),
-        ...(turn.timezone ? { timezone: turn.timezone } : {}),
-      });
-    } catch (error) {
-      turns.admitted.delete(key);
-      throw error;
-    }
-    return { accepted: true as const, replayed: false };
+    if (turns.withdrawn.has(key)) throw new Error(WITHDRAWN_TURN);
+    const submitted = await chats.submit(turn.conversationId, turn.clientMsgId, content, {
+      ...(turn.locale ? { locale: turn.locale } : {}),
+      ...(turn.timezone ? { timezone: turn.timezone } : {}),
+    });
+    if ("withdrawn" in submitted) throw new Error(WITHDRAWN_TURN);
+    return { accepted: true as const, replayed: "replayed" in submitted };
   })();
   turns.admitting.set(key, admission);
   try {
@@ -1247,8 +1242,8 @@ export const piJournalTurn = async (
 
 /**
  * A paired device stopped a message it offered without hearing back. Once any offer of it still being
- * taken settles, the answer is definite: never taken (and now never will be), or taken and stopped
- * (the turn holding it, found by its id in the chat's journal), or that turn had already ended.
+ * taken settles, the chat's own record of that message answers, and acts on exactly it: never taken
+ * (and now never will be), withdrawn from the queue, its turn stopped, or that turn had already ended.
  */
 export const piJournalWithdraw = async (
   session: OpenSession,
@@ -1262,23 +1257,7 @@ export const piJournalWithdraw = async (
   rememberDeviceTurn(turns.withdrawn, key);
   await turns.admitting.get(key)?.catch(() => undefined);
   const chats = await piChatsFor(session, hostBus);
-  const held = localJournalsFor(session, hostBus).turnOfMessage(request.conversationId, request.clientMsgId);
-  if (held) {
-    if (held.ended) return { state: "finished" };
-    await chats.request({ op: "abort", conversationId: request.conversationId, localTurnId: held.localTurnId });
-    return { state: "stopped" };
-  }
-  if (turns.admitted.has(key)) {
-    // Taken moments ago with no turn of its own yet: it waits behind the chat's running turn or was
-    // steered into it. Stopping the chat is stopping it.
-    await chats.request({ op: "abort", conversationId: request.conversationId });
-    return { state: "stopped" };
-  }
-  const journaled = (await chats.request({ op: "journaled", conversationId: request.conversationId, requestId: request.clientMsgId })) as {
-    journaled?: boolean;
-  };
-  // In the transcript from before this runtime started, with no turn here: it ran then.
-  return { state: journaled.journaled ? "finished" : "withdrawn" };
+  return await chats.withdraw(request.conversationId, request.clientMsgId);
 };
 
 export const piPlacedChat = async (

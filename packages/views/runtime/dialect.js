@@ -1401,10 +1401,16 @@ function themeColor(kind, color) {
   const RADIUS_STEP = { none: 0, xs: "sm", "2xl": "xl" };
   const WEIGHT_NAME = { normal: 400, medium: 500, semibold: 600, bold: 700 };
   const SIDE = { left: "start", right: "end" };
-  const RENAMED = { Text: { tone: "color" }, Disclosure: { label: "title" }, Tabs: { items: "tabs" }, Chart: { xKey: "x", yKey: "y", series: "y" } };
+  // [from, to] pairs, in the order they apply.
+  const RENAMED = { Text: [["tone", "color"]], Disclosure: [["label", "title"]], Tabs: [["items", "tabs"]], Chart: [["xKey", "x"], ["yKey", "y"], ["series", "y"]] };
 
   const spaceOf = (v) => (typeof v === "string" && hasOwn(SPACE, v) ? SPACE[v] : v);
   const sideColumns = (columns) => (columns.some((c) => c && hasOwn(SIDE, c.align)) ? columns.map((c) => (c && hasOwn(SIDE, c.align) ? Object.assign({}, c, { align: SIDE[c.align] }) : c)) : columns);
+
+  const hasString = (values) => {
+    for (let i = 0; i < values.length; i++) if (typeof values[i] === "string") return true;
+    return false;
+  };
 
   /** A kit element's props with the web's spellings as the kit's own, or the same props when it has none. */
   function kitSpellings(name, props) {
@@ -1416,13 +1422,15 @@ function themeColor(kind, color) {
     if (typeof props.gap === "string" && hasOwn(SPACE, props.gap)) set("gap", SPACE[props.gap]);
     const pad = props.padding;
     if (typeof pad === "string" && hasOwn(SPACE, pad)) set("padding", SPACE[pad]);
-    else if (Array.isArray(pad) && pad.some((p) => typeof p === "string")) set("padding", pad.map(spaceOf));
+    else if (Array.isArray(pad) && hasString(pad)) set("padding", pad.map(spaceOf));
     if (typeof props.radius === "string" && hasOwn(RADIUS_STEP, props.radius)) set("radius", RADIUS_STEP[props.radius]);
     const renamed = RENAMED[name];
     if (renamed) {
-      for (const from in renamed) {
+      for (let i = 0; i < renamed.length; i++) {
+        const from = renamed[i][0];
         if (props[from] === undefined) continue;
-        if (props[renamed[from]] === undefined) set(renamed[from], props[from]);
+        const to = renamed[i][1];
+        if (props[to] === undefined) set(to, props[from]);
         if (out) delete out[from];
       }
     }

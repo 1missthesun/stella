@@ -118,6 +118,23 @@ export const isAncestor = async (
   (await gitRaw(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]))
     .code === 0;
 
+/**
+ * `isAncestor` for answers that must not be guessed: true or false only when git says so (exit 0 or 1). Any other
+ * exit (a missing commit, an unreadable repository) throws, so the caller can try again instead of taking "no".
+ */
+export const isAncestorStrict = async (
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+) => {
+  const result = await gitRaw(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]);
+  if (result.code === 0) return true;
+  if (result.code === 1) return false;
+  throw new Error(
+    result.stderr.trim() || `git merge-base --is-ancestor failed (exit ${result.code})`,
+  );
+};
+
 export type Worktree = { path: string; head: string; branch: string | null };
 
 export const listWorktrees = async (cwd: string): Promise<Worktree[]> => {

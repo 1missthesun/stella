@@ -51,6 +51,7 @@ import {
   git,
   gitRaw,
   isAncestor,
+  isAncestorStrict,
   isDraftName,
   listWorktrees,
   run,
@@ -3569,11 +3570,10 @@ export class AppSourceService {
    * was away come in one move (or one merge), and Undo on the arrival takes back the named one and nothing else.
    */
   /** True once the arrival is saved on disk. */
-  private async noteChangeArrived(to: string, change: { named: string; summary: string; device: string }) {
-    const cwd = this.options.stellaAppDir;
-    const sha = change.named !== to && (await isAncestor(cwd, change.named, to)) ? change.named : to;
+  /** Saves `change.named` (already seen to be in what went in) as what arrived. True once it is on disk. */
+  private async noteChangeArrived(change: { named: string; summary: string; device: string }) {
     return await this.saveIntent((intent) => {
-      intent.arrived = { sha, from: change.device || null, change: change.summary, at: Date.now() };
+      intent.arrived = { sha: change.named, from: change.device || null, change: change.summary, at: Date.now() };
     });
   }
 
@@ -3628,8 +3628,9 @@ export class AppSourceService {
    * (an Undo of a merge would take back more than the change). True once that is settled on disk.
    */
   private async noteNamedChange(cwd: string, to: string, change: MergedChange) {
-    const holds = (await isAncestor(cwd, change.named, to)) && (await isAncestor(cwd, change.tip, to));
-    if (holds && !(await this.noteChangeArrived(to, change))) return false;
+    // Only git's own yes or no decides; a failed check throws, so the receipt (and its journal) stays to be tried again.
+    const holds = (await isAncestorStrict(cwd, change.named, to)) && (await isAncestorStrict(cwd, change.tip, to));
+    if (holds && !(await this.noteChangeArrived(change))) return false;
     this.options.log("app-source.named-change-arrived", {
       named: change.named.slice(0, 12),
       to: to.slice(0, 12),

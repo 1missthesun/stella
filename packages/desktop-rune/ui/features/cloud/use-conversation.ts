@@ -696,6 +696,10 @@ export const useConversation = (
             );
           }
         }
+        if (settled.status !== "terminal" && stoppingNow()) {
+          // Its Stop couldn't be saved apart from it, so the send stays and withdraws again itself.
+          throw new SendFailure("network", "Stella couldn't confirm the stop yet.");
+        }
         if (settled.status === "terminal") {
           pendingPrompts.transition(sendAuthority, clientMsgId, { type: "settled" });
           if (

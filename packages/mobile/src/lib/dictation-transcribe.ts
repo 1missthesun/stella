@@ -107,6 +107,7 @@ export const loadDictationStreamingAvailable = (): Promise<boolean> => {
 
 export const transcribeDictationWav = async (
   wav: Uint8Array,
+  signal?: AbortSignal,
 ): Promise<string> => {
   const seconds = Math.max(
     1,
@@ -118,6 +119,7 @@ export const transcribeDictationWav = async (
       {
         label: "Transcribing",
         timeoutMs: BASE_TIMEOUT_MS + seconds * TIMEOUT_MS_PER_SECOND,
+        signal,
       },
       async (signal) =>
         await fetch(`${backendOrigin()}/api/dictation/transcribe`, {
@@ -131,6 +133,7 @@ export const transcribeDictationWav = async (
         }),
     );
   } catch (error) {
+    if (signal?.aborted) throw error;
     if (isRequestTimeout(error)) {
       throw new DictationTranscribeError(
         "Transcribing that recording took too long. Try again.",

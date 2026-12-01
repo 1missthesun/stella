@@ -377,13 +377,13 @@ export class DictationStream {
       this.rejectFinishing = (error) => complete(error);
       socket.onclose = (event) => {
         if (this.streamError) complete(this.streamError);
-        else if (event.code === 1000 || this.hasFinalTranscript) {
-          complete(
-            null,
-            (this.hasFinalTranscript ? this.finalTranscript : this.transcript).trim(),
-          );
+        else if (this.hasFinalTranscript) {
+          complete(null, this.finalTranscript.trim());
         } else {
-          complete(new Error(event.reason || "Dictation disconnected."));
+          // A close without a final, even a clean one, can leave the last words untranscribed.
+          complete(
+            new Error(event.reason || "Dictation ended without a final transcript."),
+          );
         }
       };
       socket.onerror = () => this.fail(new Error("Dictation failed."));

@@ -194,6 +194,10 @@ const parseCursor = (raw: string | null): CloudHomeSyncCursor => {
     return {
       schemaVersion: CURSOR_SCHEMA_VERSION,
       skills,
+      ...(typeof parsed.skillsGeneration === "string" &&
+      parsed.skillsGeneration.length <= 256
+        ? { skillsGeneration: parsed.skillsGeneration }
+        : {}),
       ...(typeof parsed.lastCompletedAt === "number" &&
       Number.isFinite(parsed.lastCompletedAt) &&
       parsed.lastCompletedAt >= 0
@@ -403,6 +407,29 @@ const skillIdempotencyKey = async (
     await sha256Text(`${accountScope}\0${skill.slug}\0${skill.treeSha256}`)
   ).slice(0, 48)}`;
 
+const scanIsComplete = (scan: LocalCloudHomeScan): boolean =>
+  !scan.warnings.some((warning) => SKILL_SCAN_INCOMPLETE_CODES.has(warning.code));
+
+/**
+ * Only a skill this computer verifiably mirrored (its local tree equal to the cloud's at that
+ * exact revision), and that is gone from the same skills folder now, was deleted here. A skill
+ * another computer brought, one whose copies differed (a conflict this computer lost), or one
+ * changed since, isn't this computer's to remove.
+ */
+const mayDeleteMirror = (
+  cursor: CloudHomeSyncCursor,
+  cloud: CloudSkillHead,
+): boolean => {
+  const known = cursor.skills[cloud.slug];
+  return Boolean(
+    known &&
+      cloud.treeSha256 !== undefined &&
+      known.localTreeSha256 === cloud.treeSha256 &&
+      known.cloudRevision === cloud.revision &&
+      known.cloudVersionId === cloud.versionId,
+  );
+};
+
 const cursorMatchesSkill = (
   cursor: CloudHomeSyncCursor,
   local: LocalCloudSkillPackage,
@@ -541,6 +568,19 @@ export const runCloudHomeSync = async (
   const cursor = parseCursor(options.cursorStore.getItem(cursorKey));
   const persistCursor = () =>
     options.cursorStore.setItem(cursorKey, JSON.stringify(cursor));
+  if (
+    scan.skillsGeneration === undefined ||
+    cursor.skillsGeneration !== scan.skillsGeneration
+  ) {
+    // Observations made in another skills folder (or before folders were identified) say
+    // nothing about this one: a skill missing here was never deleted by the user from it.
+    const present = new Set(scan.skills.map((local) => local.slug));
+    for (const slug of Object.keys(cursor.skills)) {
+      if (!present.has(slug)) delete cursor.skills[slug];
+    }
+    if (scan.skillsGeneration === undefined) delete cursor.skillsGeneration;
+    else cursor.skillsGeneration = scan.skillsGeneration;
+  }
   persistCursor();
   status = {
     ...status,
@@ -684,25 +724,41 @@ export const runCloudHomeSync = async (
   }
 
   const deviceSlugs = new Set(scan.skills.map((local) => local.slug));
-  if (
-    !scan.warnings.some((warning) =>
-      SKILL_SCAN_INCOMPLETE_CODES.has(warning.code),
-    )
-  ) {
+  let deletionAuthority =
+    scan.skillsGeneration !== undefined && scanIsComplete(scan);
+  const deletable = deletionAuthority
+    ? [...skillsBySlug.values()].filter(
+        (cloud) => !deviceSlugs.has(cloud.slug) && mayDeleteMirror(cursor, cloud),
+      )
+    : [];
+  if (deletable.length > 0) {
+    // Deleting acts on a scan taken before the uploads: the folder is read again so a skill
+    // that came back, or a folder moved or replaced meanwhile, never turns into a deletion.
+    let recheck: LocalCloudHomeScan | null = null;
+    try {
+      recheck = await awaitBounded({
+        operation: options.scanLocal,
+        timeoutMs: SCAN_TIMEOUT_MS,
+        signal: options.signal,
+      });
+    } catch {
+      if (options.signal?.aborted) return interrupted();
+    }
+    if (
+      !recheck ||
+      recheck.skillsGeneration !== scan.skillsGeneration ||
+      !scanIsComplete(recheck)
+    ) {
+      deletionAuthority = false;
+    } else {
+      for (const local of recheck.skills) deviceSlugs.add(local.slug);
+    }
+  }
+  if (deletionAuthority) {
     const deletionsToRetry = new Set<string>();
-    for (const cloud of skillsBySlug.values()) {
+    for (const cloud of deletable) {
       if (options.signal?.aborted) return interrupted();
       if (deviceSlugs.has(cloud.slug)) continue;
-      // Only a skill this computer synced, unchanged since, and gone from it now was deleted here.
-      // A skill another computer brought, or changed since, isn't this computer's to remove.
-      const known = cursor.skills[cloud.slug];
-      if (
-        !known ||
-        known.cloudRevision !== cloud.revision ||
-        known.cloudVersionId !== cloud.versionId
-      ) {
-        continue;
-      }
       let deletion: CloudSkillMirrorDeletion | null = null;
       try {
         deletion = await awaitBounded({

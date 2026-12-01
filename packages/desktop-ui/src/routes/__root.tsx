@@ -81,7 +81,6 @@ import {
   STELLA_COMPOSE_TEXT_EVENT,
   type StellaComposeTextDetail,
 } from "@/shared/lib/stella-orb-chat";
-import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
 import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivityNotificationsBridge";
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
@@ -469,8 +468,6 @@ function RootLayout() {
 }
 
 function RootChrome({ conversationId }: { conversationId: string | null }) {
-  useRestrictedStellaModelReset();
-
   const navigate = useNavigate();
   const { dialog: activeDialog } = Route.useSearch();
   const chat = useChatRuntime();

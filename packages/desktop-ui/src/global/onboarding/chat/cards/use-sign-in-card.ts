@@ -186,6 +186,11 @@ export function useSignInCard({
     stellaAvailable,
   ]);
 
+  const accountHasPick: boolean | null = !isAuthenticated
+    ? false
+    : engines === undefined
+      ? null
+      : typeof engines.selectedAt === "number";
   const inUse = optionInUse(selection);
   const lensOn: SignInOptionId | null = inUse && connected[inUse] ? inUse : null;
 
@@ -233,22 +238,22 @@ export function useSignInCard({
   }, [credentials, keyDraft, keyProvider, reloadSelection, t]);
 
   const handleContinue = useCallback(async () => {
-    if (!lensOn) {
+    if (!lensOn && accountHasPick === false) {
       const fallback = (["stella", ...options.map((option) => option.id), "apikey"] as const).find(
         (id) => connected[id],
       );
       if (fallback) await applyOption(fallback);
     }
     onAnswer("done");
-  }, [applyOption, connected, lensOn, onAnswer, options]);
+  }, [accountHasPick, applyOption, connected, lensOn, onAnswer, options]);
 
   const claudeReady = claudeLocal.loaded && claudeLocal.cliInstalled && claudeLocal.signedIn;
   useEffect(() => {
-    if (!active || answered !== undefined || !selectionLoaded || !claudeLocal.loaded) return;
+    if (!active || answered !== undefined || !selectionLoaded || !claudeLocal.loaded || accountHasPick === null) return;
     if (uiState.getItem(ENGINE_DEFAULT_DECIDED_KEY)) return;
     uiState.setItem(ENGINE_DEFAULT_DECIDED_KEY, "1");
-    if (inUse === "stella" && claudeReady) void applyOption("claude");
-  }, [active, answered, applyOption, claudeLocal.loaded, claudeReady, inUse, selectionLoaded]);
+    if (!accountHasPick && inUse === "stella" && claudeReady) void applyOption("claude");
+  }, [accountHasPick, active, answered, applyOption, claudeLocal.loaded, claudeReady, inUse, selectionLoaded]);
 
   const { reload: reloadClaudeLocal } = claudeLocal;
   const claudeLogin = useClaudeLogin({

@@ -22,7 +22,6 @@ import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStag
 import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
 import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
-import { useRestrictedStellaModelReset } from "@/global/settings/hooks/use-restricted-stella-model-reset";
 import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivityNotificationsBridge";
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
@@ -446,8 +445,6 @@ function ChatCover({ isOnChatRoute, children }: { isOnChatRoute: boolean; childr
 
 /** desktop-ui's `RootChrome`: the chat surface and route outlet under the top bar, the stage, and the shell's dialogs. */
 function RootChrome({ conversationId }: { conversationId: string | null }) {
-  useRestrictedStellaModelReset();
-
   const navigate = useNavigate();
   const activeDialog = useRouterState({ select: (s) => (s.location.search as { dialog?: "auth" | "connect" }).dialog });
   const chat = useChatRuntime();

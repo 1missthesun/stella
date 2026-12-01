@@ -29,6 +29,9 @@ type ServerSelection = {
 
 const PENDING_PICK_RETRY_MS = 30_000;
 
+const isStellaDefault = (execution: CloudExecutionSelection): boolean =>
+  execution.engine === "stella" && execution.model === "stella/default";
+
 type PendingPick = { execution: CloudExecutionSelection; pickedAt: number };
 
 const createSelectionController = (accountId: string) => {
@@ -121,8 +124,13 @@ const createSelectionController = (accountId: string) => {
     const pending = readPending();
     if (pending && typeof selectedAt === "number" && selectedAt > pending.pickedAt) {
       uiState.removeItem(pendingKey);
-    } else if (selectedAt === null || pending) {
+    } else if (pending) {
       await pushLocal(local);
+      return;
+    } else if (selectedAt === null) {
+      const own = derive(local);
+      if (own && !isStellaDefault(own)) await pushLocal(local);
+      else reconciled = own;
       return;
     }
     const current = derive(local);

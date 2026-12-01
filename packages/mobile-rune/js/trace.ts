@@ -9,7 +9,7 @@ import { traceRoute } from "../../desktop-rune/host/services/trace";
  *  done in microtasks, which the entry points' run times above leave out), the components rendered and the ones
  *  that started a render themselves. */
 const react = (reset: boolean) => {
-  const t = traceRoute(new URLSearchParams(reset ? "reset=1" : "")) as { enabled: boolean; rows?: [string, string, number, number][]; renders?: unknown; triggers?: unknown; renderCount?: number; updateCalls?: number; updateChanged?: number };
+  const t = traceRoute(new URLSearchParams(reset ? "reset=1" : "")) as { enabled: boolean; rows?: [string, string, number, number][]; renders?: unknown; triggers?: unknown; selfMs?: unknown; renderCount?: number; updateCalls?: number; updateChanged?: number };
   if (!t.enabled) return undefined;
   const ms: Record<string, number> = {};
   const n: Record<string, number> = {};
@@ -18,7 +18,7 @@ const react = (reset: boolean) => {
     ms[k] = (ms[k] ?? 0) + dur;
     n[k] = (n[k] ?? 0) + 1;
   }
-  return { ms, n, renderCount: t.renderCount, renders: t.renders, triggers: t.triggers, updateCalls: t.updateCalls, updateChanged: t.updateChanged };
+  return { ms, n, renderCount: t.renderCount, renders: t.renders, triggers: t.triggers, selfMs: t.selfMs, updateCalls: t.updateCalls, updateChanged: t.updateChanged };
 };
 
 const ENTRIES = ["__runeEvent", "__timerFire", "__fetchEvent", "__wsEvent"] as const;

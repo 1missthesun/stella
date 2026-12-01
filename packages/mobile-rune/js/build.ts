@@ -204,6 +204,8 @@ const mobilePlugin: BunPlugin = {
     // Rune elements are the engine's own host elements: `rune-jsx` is React's JSX runtime, as the desktop host's tsconfig.build.json makes it.
     build.onResolve({ filter: /^rune-jsx\/jsx-(dev-)?runtime$/ }, (a) => ({ path: resolveFrom(a.path.replace(/^rune-jsx/, "react"), UI_ROOT) }));
     // One React for everything (desktop-ui's), and the reconciler next to it.
+    // STELLA_JS_PROFILE=1 builds React's profiling reconciler, which times each component (js/trace.ts reports it).
+    if (process.env.STELLA_JS_PROFILE === "1") build.onResolve({ filter: /^react-reconciler$/ }, () => ({ path: resolveFrom("react-reconciler/cjs/react-reconciler.profiling.js", RUNE) }));
     build.onResolve({ filter: /^(react|react-dom|react-reconciler)(\/.*)?$/ }, (a) => ({ path: resolveFrom(a.path, a.path.startsWith("react-reconciler") ? RUNE : UI_ROOT) }));
     // The phone's own files use the desktop's workspace packages (`@stella/views`, `@stella/contracts`), linked under desktop-rune.
     build.onResolve({ filter: /^@stella\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, RUNE) } : undefined));

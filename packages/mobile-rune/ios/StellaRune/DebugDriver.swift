@@ -20,10 +20,14 @@ import WebKit
 ///   dark?on=0|1                  the app's appearance
 ///   menu?pick=n                  the open menu's, sheet's or alert's nth item (an alert past its last: Cancel)
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
+///   jsprof?start | stop=name       JavaScriptCore's sampling profiler (Documents/jsprof-<name>.json)
 ///   pick?file=name               the open Files picker answered with Documents/<name>, as if picked there
 /// JavaScriptCore's account of its heap (heapSize, heapCapacity, extraMemorySize, objectCount,
 /// objectTypeCounts…). Not in its public headers; dev builds only.
 @_silgen_name("JSGetMemoryUsageStatistics") private func JSGetMemoryUsageStatistics(_ ctx: JSContextRef) -> JSObjectRef
+@_silgen_name("JSContextGroupEnableSamplingProfiler") private func JSContextGroupEnableSamplingProfiler(_ group: JSContextGroupRef) -> Bool
+@_silgen_name("JSContextGroupDisableSamplingProfiler") private func JSContextGroupDisableSamplingProfiler(_ group: JSContextGroupRef)
+@_silgen_name("JSContextGroupTakeSamplesFromSamplingProfiler") private func JSContextGroupTakeSamplesFromSamplingProfiler(_ group: JSContextGroupRef) -> JSStringRef?
 
 enum DebugDriver {
   private static var timer: Timer?
@@ -182,6 +186,24 @@ enum DebugDriver {
         if let stats = JSValue(jsValueRef: JSGetMemoryUsageStatistics(ctx.jsGlobalContextRef), in: ctx)?.toDictionary() { out["js"] = stats }
         if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
           try? data.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mem-\(q["name"] ?? "0").json"))
+        }
+      }
+    case "/jsprof":
+      // JavaScriptCore's own sampling profiler over the JS thread (`jsprof?start`, then
+      // `jsprof?stop=<name>`): every sample's stack with function names, to
+      // Documents/jsprof-<name>.json. It names the JS a sample of the process can't.
+      App.shared.js.perform {
+        guard let ctx = App.shared.js.context, let group = JSContextGetGroup(ctx.jsGlobalContextRef) else { return }
+        if q["start"] != nil {
+          _ = JSContextGroupTakeSamplesFromSamplingProfiler(group)
+          AppLog.shared.write("info", "jsprof: \(JSContextGroupEnableSamplingProfiler(group) ? "started" : "was running")")
+        } else if let name = q["stop"] {
+          JSContextGroupDisableSamplingProfiler(group)
+          guard let json = JSContextGroupTakeSamplesFromSamplingProfiler(group) else { return AppLog.shared.write("info", "jsprof: no samples") }
+          let text = JSStringCopyCFString(kCFAllocatorDefault, json) as String
+          JSStringRelease(json)
+          try? text.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("jsprof-\(name).json"), atomically: true, encoding: .utf8)
+          AppLog.shared.write("info", "jsprof: \(text.utf8.count) bytes")
         }
       }
     case "/stall":

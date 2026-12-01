@@ -271,7 +271,7 @@ fn spawn_ts() -> Boot {
     let (tx, rx) = mpsc::channel();
     let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
     let w2 = waker.clone();
-    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop(from_host, tx, w2)).expect("bridge thread");
+    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, views::take_fast)).expect("bridge thread");
     Boot { rx, to_host, child, waker }
 }
 

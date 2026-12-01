@@ -15,6 +15,13 @@
 //! `{kind:"warning", message}`, `{kind:"exit", exit:"finished"|"failed"|"stopped", message?}`,
 //! and once per asked-for frame `{t:"views", id:"", kind:"frame", at, started?, presentsAt?, hz?}`
 //! (epoch milliseconds: when it was encoded, when it began, when it is due on screen).
+//!
+//! A view's traffic doesn't wait for the UI thread. The bridge and the outbox wait for a window's
+//! poll, which runs once a drawn frame, so a frame message and the posts it led to each sat out a
+//! display frame and a `useFrame` view stepped every second or third refresh. Instead the bridge
+//! thread hands `views.deliver`, `views.frame`, `views.pause`, `views.resume` and `views.stop` over
+//! as they arrive (`take_fast`, in their order), and a run's events go to the host from its own
+//! thread, held only until `views.start` has replied so none overtakes that reply.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,9 +44,14 @@ fn with_runs<R>(f: impl FnOnce(&mut HashMap<String, Run>) -> R) -> R {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+/// A run's events before its `views.start` reply has gone out (`Some`), then `None`: they go
+/// straight to the host.
+type Gate = Arc<Mutex<Option<Vec<Value>>>>;
+
 struct Handler {
     id: String,
     generation: u64,
+    gate: Gate,
 }
 
 impl Handler {
@@ -47,8 +59,58 @@ impl Handler {
         event["t"] = "views".into();
         event["id"] = self.id.clone().into();
         event["gen"] = self.generation.into();
-        crate::windows::send_any_thread(event);
+        let mut held = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        match held.as_mut() {
+            Some(waiting) => waiting.push(event),
+            None => send_now(&event),
+        }
     }
+}
+
+/// Writes one event to the host from any thread, in the order of the calls.
+fn send_now(event: &Value) {
+    let mut line = event.to_string().into_bytes();
+    line.push(b'\n');
+    crate::to_host::push(line, None);
+}
+
+fn reply_now(rid: Option<u64>, result: Result<Value, String>) {
+    match (rid, result) {
+        (Some(rid), Ok(value)) => send_now(&json!({ "t": "reply", "rid": rid, "ok": true, "value": value })),
+        (Some(rid), Err(error)) => send_now(&json!({ "t": "reply", "rid": rid, "ok": false, "error": error })),
+        (None, Err(e)) => eprintln!("stella-engine: command failed: {e}"),
+        (None, Ok(_)) => {}
+    }
+}
+
+/// Lets a started run's events through: what it emitted before the reply first, in order.
+fn open(gate: &Gate) {
+    let mut held = gate.lock().unwrap_or_else(|e| e.into_inner());
+    for event in held.take().unwrap_or_default() {
+        send_now(&event);
+    }
+}
+
+/// From the bridge thread, before the batch goes to the UI thread: runs the views commands that
+/// need nothing of it and takes them out of `ops`.
+pub fn take_fast(ops: &mut Vec<crate::protocol::Op>) {
+    ops.retain(|op| {
+        let crate::protocol::Op::Cmd(v) = op else { return true };
+        let Some(cmd) = v.get("cmd").and_then(|c| c.as_str()) else { return true };
+        let rid = v.get("rid").and_then(|r| r.as_u64());
+        match cmd {
+            "views.frame" => {
+                want_frame();
+                reply_now(rid, Ok(Value::Null));
+                false
+            }
+            "views.deliver" | "views.stop" | "views.pause" | "views.resume" => {
+                reply_now(rid, run_command(cmd, v));
+                false
+            }
+            _ => true,
+        }
+    });
 }
 
 impl LiveHandler for Handler {
@@ -95,8 +157,21 @@ fn id_of(v: &Value) -> Result<String, String> {
 }
 
 pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
-    let result = match cmd {
-        "views.start" => start(v),
+    if cmd == "views.start" {
+        match start(v) {
+            Ok((value, gate)) => {
+                reply_now(rid, Ok(value));
+                open(&gate);
+            }
+            Err(error) => reply_now(rid, Err(error)),
+        }
+        return;
+    }
+    reply_now(rid, run_command(cmd, v));
+}
+
+fn run_command(cmd: &str, v: &Value) -> Result<Value, String> {
+    match cmd {
         "views.deliver" => deliver(v),
         "views.stop" => id_of(v).map(|id| {
             if let Some(run) = with_runs(|runs| runs.remove(&id)) {
@@ -112,11 +187,10 @@ pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
             r.map(|_| Value::Bool(true)).map_err(|e| message(&e))
         }),
         _ => Err(format!("{cmd}: unknown views command")),
-    };
-    crate::engine::reply(rid, result);
+    }
 }
 
-fn start(v: &Value) -> Result<Value, String> {
+fn start(v: &Value) -> Result<(Value, Gate), String> {
     let id = id_of(v)?;
     let program = v.get("program").and_then(|x| x.as_str()).ok_or("views.start: missing program")?;
     let input = v.get("input").cloned().unwrap_or(Value::Null).to_string();
@@ -129,12 +203,13 @@ fn start(v: &Value) -> Result<Value, String> {
         ..LiveOptions::default()
     };
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let handler = Handler { id: id.clone(), generation };
+    let gate: Gate = Arc::new(Mutex::new(Some(Vec::new())));
+    let handler = Handler { id: id.clone(), generation, gate: gate.clone() };
     let live = compiled.start_live(input, Box::new(handler), options, None, None).map_err(|e| message(&e))?;
     if let Some(previous) = with_runs(|runs| runs.insert(id, Run { live, generation })) {
         previous.live.stop();
     }
-    Ok(json!({ "gen": generation }))
+    Ok((json!({ "gen": generation }), gate))
 }
 
 fn deliver(v: &Value) -> Result<Value, String> {

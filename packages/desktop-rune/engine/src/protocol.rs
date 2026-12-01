@@ -369,7 +369,13 @@ fn decode(frame: &[u8]) -> Vec<Op> {
 /// Largest frame the host sends (blobs included); anything bigger is a corrupted stream.
 const MAX_FRAME: usize = 256 << 20;
 
-pub fn read_loop(mut out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Option<Waker>>>) {
+pub fn read_loop(out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Option<Waker>>>) {
+    read_loop_with(out, tx, waker, |_| {});
+}
+
+/// `read_loop`, with `take` running on this thread over each batch first: what it removes never
+/// waits for the UI thread (a batch it empties isn't sent on).
+pub fn read_loop_with(mut out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Option<Waker>>>, take: impl Fn(&mut Vec<Op>)) {
     let mut len = [0u8; 4];
     let mut buf = Vec::new();
     loop {
@@ -385,7 +391,13 @@ pub fn read_loop(mut out: impl Read, tx: mpsc::Sender<Msg>, waker: Arc<Mutex<Opt
         if out.read_exact(&mut buf).is_err() {
             break;
         }
-        let ops = decode(&buf);
+        let mut ops = decode(&buf);
+        if !ops.is_empty() {
+            take(&mut ops);
+            if ops.is_empty() {
+                continue;
+            }
+        }
         if tx.send(Msg::Batch(ops, epoch_ms())).is_err() {
             break;
         }

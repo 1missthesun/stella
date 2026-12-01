@@ -203,6 +203,8 @@ export type AgentCompletionDelivery = {
   status: "completed" | "failed" | "canceled";
   resultJson?: string;
   errorMessage?: string;
+  /** Views the task wrote since its last message to Stella (`withAgentViews`). */
+  views?: string[];
   threadUpdatedAt: number;
   clientMsgId: string;
 };

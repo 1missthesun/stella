@@ -1,6 +1,7 @@
 import { MAX_AGENT_DEPTH, type AgentLineage } from "@stella/contracts/agent-depth";
 import { storedAgentStatusOf, type StoredAgentStatus } from "@stella/contracts/agent-status";
 import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import { withAgentViews } from "@stella/contracts/backend/agent-reports";
 import type { ManagedModelAudience } from "@stella/contracts/gateway/capability";
 import {
   OWNER_EVENT_VERSION,
@@ -818,6 +819,7 @@ export const agentCompletionPromptText = (args: {
   status: "completed" | "failed" | "canceled";
   resultJson?: string;
   errorMessage?: string;
+  views?: readonly string[];
 }): string => {
   const resultText = agentLifecycleReport(args);
   const label =
@@ -827,6 +829,6 @@ export const agentCompletionPromptText = (args: {
         ? "[Agent canceled]"
         : "[Agent failed]";
   const description = args.description?.trim() || args.threadId;
-  return `${label} ${description} (thread ${args.threadId})\n\n${resultText}`;
+  return withAgentViews(`${label} ${description} (thread ${args.threadId})\n\n${resultText}`, args.views ?? []);
 };
 

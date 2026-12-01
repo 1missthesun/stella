@@ -85,6 +85,19 @@ export type AgentReportViews = {
   };
 };
 
+/** The ledger event a task's View version makes (`conversations.publishView`), with `detail.slug`. */
+export const AGENT_VIEW_EVENT = "view_published";
+
+/**
+ * Appended to an agent's message to Stella that comes with Views it wrote since its last one.
+ * `presentation:` ends a report's body, so it never shows as part of the task's result.
+ */
+export const withAgentViews = (text: string, slugs: readonly string[]): string => {
+  if (slugs.length === 0) return text;
+  const names = slugs.map((slug) => `"${slug}"`).join(", ");
+  return `${text}\n\npresentation: comes with View${slugs.length > 1 ? "s" : ""} ${names}: show ${slugs.length > 1 ? "them" : "it"}, give a short takeaway, don't re-explain ${slugs.length > 1 ? "them" : "it"}.`;
+};
+
 export const AGENT_NO_FINAL_MESSAGE =
   "The agent's run ended without a closing message.";
 

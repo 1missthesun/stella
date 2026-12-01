@@ -20,6 +20,7 @@ import type {
 } from "@stella/contracts/turn-plane/owner-events";
 import { welcomeCard } from "@stella/contracts/welcome-message";
 import type { PublishViewArgs } from "@stella/contracts/backend/conversations";
+import { AGENT_VIEW_EVENT } from "@stella/contracts/backend/agent-reports";
 import {
   parseViewCard,
   VIEW_CARD_MAX_DATA_BYTES,
@@ -29,6 +30,7 @@ import {
 } from "@stella/contracts/view-card";
 import { empty, json, literal, number, object, optional, string } from "../args.js";
 import { assertOwnViewPath, boundedViewTime, recordViewVersion } from "./view-index.js";
+import { appendAgentEvent } from "./agent-events.js";
 import { RpcError } from "../errors.js";
 import { accountResettingError, readOwnerState } from "./account.js";
 import {
@@ -524,6 +526,18 @@ const publishView = async (ctx: OwnerContext, args: PublishViewArgs): Promise<{ 
       event: "view_index_record_failed",
       message: error instanceof Error ? error.message : String(error),
     }));
+  }
+  // The task's ledger keeps it, so its next message to Stella says it comes with this View.
+  if (args.restoredFrom === undefined) {
+    appendAgentEvent(ctx.db, {
+      key: `${AGENT_VIEW_EVENT}:${args.agentId}:${card.slug}:${card.createdAt}`,
+      kind: AGENT_VIEW_EVENT,
+      source: "conversations.publishView",
+      threadId: args.agentId,
+      conversationId: args.conversationId,
+      detail: { slug: card.slug },
+      createdAt: ctx.now,
+    });
   }
   const posted = await ctx.host.postConversationCard({
     conversationId: args.conversationId,

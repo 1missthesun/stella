@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// The phone's answers to the engine's `dialog.openFile` (the composer's add button, a view's
 /// `stella.pickFile`) and `clipboard.readText`: an action sheet offering the camera, the photo
-/// library or Files, the picks copied into the app's tmp folder, and their paths sent back to TS as
-/// the command's reply.
+/// library or Files, each pick copied into its own folder under Application Support/Picked (kept
+/// until the send that carries it is accepted, as iOS may empty tmp while it waits), and their paths
+/// sent back to TS as the command's reply, in the order picked.
 final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   static let shared = Pickers()
   private var pending: UInt64?
@@ -50,10 +51,18 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     return top
   }
 
-  private func finish(_ urls: [URL]) {
+  private func finish(_ urls: [URL], failed: Int = 0) {
     let rid = pending
     pending = nil
     Pickers.reply(rid, urls.isEmpty ? NSNull() : urls.map(\.path))
+    if failed > 0 { reportUnreadable(failed) }
+  }
+
+  private func reportUnreadable(_ count: Int) {
+    let message = count == 1 ? "One of the files you picked couldn't be read, so it wasn't added." : "\(count) of the files you picked couldn't be read, so they weren't added."
+    let alert = UIAlertController(title: "Not added", message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    root?.present(alert, animated: true)
   }
 
   /// The content types a dialog's `filters` (`[{name, extensions}]`, desktop-style) stand for; nil
@@ -169,8 +178,31 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     root?.present(picker, animated: true)
   }
 
+  static let stagingRoot: URL = {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    var root = support.appendingPathComponent("Picked", isDirectory: true)
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? root.setResourceValues(values)
+    pruneStaging(root)
+    return root
+  }()
+
+  /// Picks nobody sent or removed (an abandoned draft) leave after two weeks.
+  private static func pruneStaging(_ root: URL) {
+    let cutoff = Date().addingTimeInterval(-14 * 24 * 3600)
+    let fm = FileManager.default
+    guard let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+    for entry in entries {
+      let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+      if modified < cutoff { try? fm.removeItem(at: entry) }
+    }
+  }
+
+  /// A folder of its own for one picked item, so two picks with the same name never meet.
   private static func inbox() -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("picked/\(UUID().uuidString)", isDirectory: true)
+    let dir = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
@@ -178,11 +210,10 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
     guard !results.isEmpty else { return finish([]) }
-    let dir = Pickers.inbox()
     let group = DispatchGroup()
-    var out: [URL] = []
+    var out = [URL?](repeating: nil, count: results.count)
     let lock = NSLock()
-    for r in results {
+    for (index, r) in results.enumerated() {
       let provider = r.itemProvider
       // Videos as they are; photos made small enough to send (`PickedImages`), which also turns
       // HEIC (which not every model reads) into JPEG.
@@ -190,8 +221,7 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
       let type = movie ? UTType.movie : provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.jpeg : UTType.image
       let base = provider.suggestedName ?? UUID().uuidString
       // Each in its own folder: two picks often share a name ("image", a screenshot's), and keep it.
-      let dir = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      let dir = Pickers.inbox()
       group.enter()
       // The file is only there until this returns, so it's read here, on the provider's own queue.
       provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
@@ -204,19 +234,23 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
           if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { dest = copy }
         }
         guard let dest else { return }
-        lock.lock(); out.append(dest); lock.unlock()
+        lock.lock(); out[index] = dest; lock.unlock()
       }
     }
-    group.notify(queue: .main) { [weak self] in self?.finish(out) }
+    group.notify(queue: .main) { [weak self] in
+      let picked = out.compactMap { $0 }
+      self?.finish(picked, failed: out.count - picked.count)
+    }
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     // Picked as copies, so they're ours to move; images are made small enough to send
     // (`PickedImages`), off the main thread.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let dir = Pickers.inbox()
       var out: [URL] = []
+      var failed = 0
       for url in urls {
+        let dir = Pickers.inbox()
         if PickedImages.isImage(url),
            let fitted = PickedImages.fit(url, into: dir, base: url.deletingPathExtension().lastPathComponent) {
           out.append(fitted)
@@ -225,9 +259,12 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
         let dest = dir.appendingPathComponent(url.lastPathComponent)
         if (try? FileManager.default.moveItem(at: url, to: dest)) != nil || (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
           out.append(dest)
+        } else {
+          try? FileManager.default.removeItem(at: dir)
+          failed += 1
         }
       }
-      DispatchQueue.main.async { self?.finish(out) }
+      DispatchQueue.main.async { self?.finish(out, failed: failed) }
     }
   }
 

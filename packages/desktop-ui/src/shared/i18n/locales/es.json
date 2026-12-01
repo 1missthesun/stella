@@ -170,8 +170,7 @@
           "many": "{count} cambios de archivo",
           "one": "{count} cambio de archivo",
           "other": "{count} cambios de archivo"
-        },
-        "openInPanel": "Abrir en el panel"
+        }
       },
       "fileCategory": {
         "archive": "Archivo comprimido",
@@ -210,7 +209,6 @@
         "hostRequired": "La vista previa de imágenes requiere el entorno de ejecución de Electron.",
         "image": "Imagen",
         "loadFailed": "No se pudo cargar la imagen",
-        "openInPanel": "Abrir en el panel",
         "stripLabel": "Imágenes generadas"
       },
       "mapCard": {
@@ -2182,7 +2180,7 @@
       "title": "Proveedores conectados"
     },
     "developerPreviews": {
-      "description": "Muestra los cambios de código en el chat y ábrelos en el panel lateral.",
+      "description": "Muestra los cambios de código en el chat.",
       "title": "Vistas previas de archivos para desarrolladores"
     },
     "engineAccounts": {

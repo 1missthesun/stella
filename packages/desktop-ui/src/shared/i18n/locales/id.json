@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "{count} perubahan berkas"
-        },
-        "openInPanel": "Buka di panel"
+        }
       },
       "fileCategory": {
         "archive": "Arsip",
@@ -200,7 +199,6 @@
         "hostRequired": "Pratinjau gambar memerlukan runtime host Electron.",
         "image": "Gambar",
         "loadFailed": "Tidak dapat memuat gambar",
-        "openInPanel": "Buka di panel",
         "stripLabel": "Gambar yang dibuat"
       },
       "mapCard": {
@@ -2162,7 +2160,7 @@
       "title": "Penyedia terhubung"
     },
     "developerPreviews": {
-      "description": "Tampilkan perubahan kode di obrolan dan buka di panel samping.",
+      "description": "Tampilkan perubahan kode di obrolan.",
       "title": "Pratinjau berkas pengembang"
     },
     "engineAccounts": {

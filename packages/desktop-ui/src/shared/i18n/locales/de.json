@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} Dateiänderung",
           "other": "{count} Dateiänderungen"
-        },
-        "openInPanel": "Im Panel öffnen"
+        }
       },
       "fileCategory": {
         "archive": "Archiv",
@@ -205,7 +204,6 @@
         "hostRequired": "Die Bildvorschau erfordert die Electron-Host-Laufzeit.",
         "image": "Bild",
         "loadFailed": "Bild konnte nicht geladen werden",
-        "openInPanel": "Im Panel öffnen",
         "stripLabel": "Erzeugte Bilder"
       },
       "mapCard": {
@@ -2172,7 +2170,7 @@
       "title": "Verbundene Anbieter"
     },
     "developerPreviews": {
-      "description": "Zeigt Code-Änderungen im Chat an und öffnet sie im Seitenpanel.",
+      "description": "Zeigt Code-Änderungen im Chat an.",
       "title": "Entwickler-Dateivorschauen"
     },
     "engineAccounts": {

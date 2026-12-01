@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} filændring",
           "other": "{count} filændringer"
-        },
-        "openInPanel": "Åbn i panel"
+        }
       },
       "fileCategory": {
         "archive": "Arkiv",
@@ -205,7 +204,6 @@
         "hostRequired": "Forhåndsvisning af billeder kræver Electron-værtsmiljøet.",
         "image": "Billede",
         "loadFailed": "Kunne ikke indlæse billedet",
-        "openInPanel": "Åbn i panel",
         "stripLabel": "Genererede billeder"
       },
       "mapCard": {
@@ -2172,7 +2170,7 @@
       "title": "Tilsluttede udbydere"
     },
     "developerPreviews": {
-      "description": "Vis kodeændringer i chatten, og åbn dem i sidepanelet.",
+      "description": "Vis kodeændringer i chatten.",
       "title": "Filforhåndsvisninger for udviklere"
     },
     "engineAccounts": {

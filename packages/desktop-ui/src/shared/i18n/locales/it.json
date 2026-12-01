@@ -170,8 +170,7 @@
           "many": "{count} modifiche ai file",
           "one": "{count} modifica ai file",
           "other": "{count} modifiche ai file"
-        },
-        "openInPanel": "Apri nel pannello"
+        }
       },
       "fileCategory": {
         "archive": "Archivio",
@@ -210,7 +209,6 @@
         "hostRequired": "L'anteprima delle immagini richiede il runtime host di Electron.",
         "image": "Immagine",
         "loadFailed": "Impossibile caricare l'immagine",
-        "openInPanel": "Apri nel pannello",
         "stripLabel": "Immagini generate"
       },
       "mapCard": {
@@ -2182,7 +2180,7 @@
       "title": "Provider connessi"
     },
     "developerPreviews": {
-      "description": "Mostra le modifiche al codice nella chat e aprile nel pannello laterale.",
+      "description": "Mostra le modifiche al codice nella chat.",
       "title": "Anteprime file per sviluppatori"
     },
     "engineAccounts": {

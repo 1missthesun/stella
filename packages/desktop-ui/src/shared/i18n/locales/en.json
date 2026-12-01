@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} file change",
           "other": "{count} file changes"
-        },
-        "openInPanel": "Open in panel"
+        }
       },
       "fileCategory": {
         "archive": "Archive",
@@ -205,7 +204,6 @@
         "hostRequired": "Image preview requires the Electron host runtime.",
         "image": "Image",
         "loadFailed": "Could not load image",
-        "openInPanel": "Open in panel",
         "stripLabel": "Generated images"
       },
       "mapCard": {
@@ -2172,7 +2170,7 @@
       "title": "Connected providers"
     },
     "developerPreviews": {
-      "description": "Show code changes in chat and open them in the side panel.",
+      "description": "Show code changes in chat.",
       "title": "Developer file previews"
     },
     "engineAccounts": {

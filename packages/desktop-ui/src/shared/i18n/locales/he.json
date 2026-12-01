@@ -170,8 +170,7 @@
           "one": "שינוי {count} בקובץ",
           "other": "{count} שינויים בקבצים",
           "two": "{count} שינויים בקבצים"
-        },
-        "openInPanel": "פתח בפאנל"
+        }
       },
       "fileCategory": {
         "archive": "ארכיון",
@@ -210,7 +209,6 @@
         "hostRequired": "התצוגה המקדימה של התמונה דורשת את סביבת ההרצה של Electron.",
         "image": "תמונה",
         "loadFailed": "לא ניתן היה לטעון את התמונה",
-        "openInPanel": "פתח בפאנל",
         "stripLabel": "תמונות שנוצרו"
       },
       "mapCard": {
@@ -2182,7 +2180,7 @@
       "title": "ספקים מחוברים"
     },
     "developerPreviews": {
-      "description": "הצגת שינויי קוד בצ'אט ופתיחתם בלוח הצד.",
+      "description": "הצגת שינויי קוד בצ'אט.",
       "title": "תצוגות מקדימות של קבצים למפתחים"
     },
     "engineAccounts": {

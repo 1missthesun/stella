@@ -170,8 +170,7 @@
           "few": "{count} modificări de fișiere",
           "one": "{count} modificare de fișier",
           "other": "{count} de modificări de fișiere"
-        },
-        "openInPanel": "Deschide în panou"
+        }
       },
       "fileCategory": {
         "archive": "Arhivă",
@@ -210,7 +209,6 @@
         "hostRequired": "Previzualizarea imaginii necesită mediul de rulare Electron.",
         "image": "Imagine",
         "loadFailed": "Imaginea nu a putut fi încărcată",
-        "openInPanel": "Deschide în panou",
         "stripLabel": "Imagini generate"
       },
       "mapCard": {
@@ -2182,7 +2180,7 @@
       "title": "Furnizori conectați"
     },
     "developerPreviews": {
-      "description": "Afișează modificările de cod în chat și le deschide în panoul lateral.",
+      "description": "Afișează modificările de cod în chat.",
       "title": "Previzualizări de fișiere pentru dezvoltatori"
     },
     "engineAccounts": {

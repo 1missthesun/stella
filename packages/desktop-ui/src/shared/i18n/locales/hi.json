@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} फ़ाइल बदलाव",
           "other": "{count} फ़ाइल बदलाव"
-        },
-        "openInPanel": "पैनल में खोलें"
+        }
       },
       "fileCategory": {
         "archive": "संग्रह",
@@ -205,7 +204,6 @@
         "hostRequired": "छवि पूर्वावलोकन के लिए Electron होस्ट रनटाइम आवश्यक है।",
         "image": "छवि",
         "loadFailed": "छवि लोड नहीं हो सकी",
-        "openInPanel": "पैनल में खोलें",
         "stripLabel": "बनाई गई छवियाँ"
       },
       "mapCard": {
@@ -2172,7 +2170,7 @@
       "title": "कनेक्ट किए गए प्रदाता"
     },
     "developerPreviews": {
-      "description": "चैट में कोड परिवर्तन दिखाएँ और उन्हें साइड पैनल में खोलें।",
+      "description": "चैट में कोड परिवर्तन दिखाएँ।",
       "title": "डेवलपर फ़ाइल पूर्वावलोकन"
     },
     "engineAccounts": {

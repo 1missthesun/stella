@@ -170,8 +170,7 @@
           "many": "{count} modifications de fichiers",
           "one": "{count} modification de fichier",
           "other": "{count} modifications de fichiers"
-        },
-        "openInPanel": "Ouvrir dans le panneau"
+        }
       },
       "fileCategory": {
         "archive": "Archive",
@@ -210,7 +209,6 @@
         "hostRequired": "L’aperçu d’image nécessite l’environnement hôte Electron.",
         "image": "Image",
         "loadFailed": "Impossible de charger l’image",
-        "openInPanel": "Ouvrir dans le panneau",
         "stripLabel": "Images générées"
       },
       "mapCard": {
@@ -2182,7 +2180,7 @@
       "title": "Fournisseurs connectés"
     },
     "developerPreviews": {
-      "description": "Affiche les modifications de code dans le chat et ouvre-les dans le panneau latéral.",
+      "description": "Affiche les modifications de code dans le chat.",
       "title": "Aperçus de fichiers pour développeurs"
     },
     "engineAccounts": {

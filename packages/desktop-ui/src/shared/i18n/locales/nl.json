@@ -165,8 +165,7 @@
         "fileChangeCount": {
           "one": "{count} bestandswijziging",
           "other": "{count} bestandswijzigingen"
-        },
-        "openInPanel": "In paneel openen"
+        }
       },
       "fileCategory": {
         "archive": "Archief",
@@ -205,7 +204,6 @@
         "hostRequired": "Afbeeldingsvoorbeeld vereist de Electron-hostruntime.",
         "image": "Afbeelding",
         "loadFailed": "Kon afbeelding niet laden",
-        "openInPanel": "In paneel openen",
         "stripLabel": "Gegenereerde afbeeldingen"
       },
       "mapCard": {
@@ -2172,7 +2170,7 @@
       "title": "Verbonden providers"
     },
     "developerPreviews": {
-      "description": "Toon codewijzigingen in de chat en open ze in het zijpaneel.",
+      "description": "Toon codewijzigingen in de chat.",
       "title": "Bestandsvoorbeelden voor ontwikkelaars"
     },
     "engineAccounts": {

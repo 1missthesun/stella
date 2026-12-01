@@ -160,8 +160,7 @@
       "endResource": {
         "fileChangeCount": {
           "other": "{count} 項檔案變更"
-        },
-        "openInPanel": "在面板中開啟"
+        }
       },
       "fileCategory": {
         "archive": "壓縮檔",
@@ -200,7 +199,6 @@
         "hostRequired": "圖片預覽需要 Electron 主機執行環境。",
         "image": "圖片",
         "loadFailed": "無法載入圖片",
-        "openInPanel": "在面板中開啟",
         "stripLabel": "生成的圖片"
       },
       "mapCard": {
@@ -2162,7 +2160,7 @@
       "title": "已連接的供應商"
     },
     "developerPreviews": {
-      "description": "在聊天中顯示程式碼變更，並在側邊面板中開啟它們。",
+      "description": "在聊天中顯示程式碼變更。",
       "title": "開發者檔案預覽"
     },
     "engineAccounts": {

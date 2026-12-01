@@ -577,11 +577,13 @@ export const runCloudHomeSync = async (
     scan.skillsGeneration === undefined ||
     cursor.skillsGeneration !== scan.skillsGeneration
   ) {
-    // Observations made in another skills folder (or before folders were identified) say
-    // nothing about this one: a skill missing here was never deleted by the user from it.
-    const present = presentSlugs(scan);
-    for (const slug of Object.keys(cursor.skills)) {
-      if (!present.has(slug)) delete cursor.skills[slug];
+    // Observations made in another skills folder (or before folders were identified) grant
+    // nothing in this one, not even to an entry that only shares a name: an entry keeps its
+    // deletion grant only when this folder holds the very tree it recorded, and every other
+    // skill is granted again only after its contents are verified against the cloud copy.
+    const packaged = new Map(scan.skills.map((local) => [local.slug, local.treeSha256]));
+    for (const [slug, known] of Object.entries(cursor.skills)) {
+      if (packaged.get(slug) !== known.localTreeSha256) delete cursor.skills[slug];
     }
     if (scan.skillsGeneration === undefined) delete cursor.skillsGeneration;
     else cursor.skillsGeneration = scan.skillsGeneration;

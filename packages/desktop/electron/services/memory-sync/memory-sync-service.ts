@@ -71,8 +71,8 @@ type SyncState = {
   files: Record<string, SyncedPair>;
   /**
    * The memories/ folder the memories/ pairs in `files` were verified against. Only that folder
-   * may turn a missing file into an account deletion. `undefined` is a state written before
-   * folders were identified, which trusts whatever folder is there.
+   * may turn a missing file into an account deletion; `undefined` (a state written before folders
+   * were identified) and `null` authorize none.
    */
   memoriesRoot?: MemoriesRoot | null;
   refused: Record<string, string>;
@@ -597,20 +597,25 @@ export class MemorySyncService {
     const cloud = new Map(listing.files.map((file) => [file.path, file.sha]));
     const files: Record<string, SyncedPair> = { ...state.files };
     let root = scanned.root;
-    const rootTrusted =
+    const rootProven =
       root !== null &&
-      (state.memoriesRoot === undefined || sameMemoriesRoot(state.memoriesRoot, root));
-    if (!rootTrusted) {
-      // A memories/ folder that is gone, moved or replaced as a whole was not emptied by the
-      // user: the account's memories come back here instead of being deleted from every device.
-      // The forgotten base is saved before anything is written, so an interrupted restore never
-      // reads the files it has yet to bring back as deletions.
-      const forgotten = Object.keys(files).filter((file) => file.startsWith(`${MEMORIES_DIR}/`));
+      root.generation !== null &&
+      state.memoriesRoot != null &&
+      sameMemoriesRoot(state.memoriesRoot, root);
+    if (!rootProven) {
+      // Only the memories/ folder an earlier pass verified can turn a missing file into an account
+      // deletion. A folder that is gone, moved, replaced, or never identified (a state saved before
+      // folders were) proves nothing about files missing from it: their bases are forgotten, saved
+      // before anything is written, so they come back from the account instead of being deleted
+      // everywhere, and an interrupted restore never reads them as deletions.
+      const forgotten = Object.keys(files).filter(
+        (file) => file.startsWith(`${MEMORIES_DIR}/`) && !local.has(file),
+      );
       for (const file of forgotten) delete files[file];
       if (forgotten.length > 0 || state.memoriesRoot !== null) {
         state = { ...state, files: { ...files }, memoriesRoot: null };
         await this.saveState(state);
-        this.log("memory_sync.memories_dir_replaced", {
+        this.log("memory_sync.memories_dir_unproven", {
           files: forgotten.length,
           missing: root === null,
         });
@@ -628,7 +633,9 @@ export class MemorySyncService {
     }
     const verifiedRoot = async (): Promise<MemoriesRoot | null> => {
       const now = await this.local.root().catch(() => null);
-      return root !== null && sameMemoriesRoot(root, now) ? root : null;
+      return root !== null && root.generation !== null && sameMemoriesRoot(root, now)
+        ? root
+        : null;
     };
     const refused: Record<string, string> = {};
     const refusals: Record<string, Omit<Refusal, "sha">> = {};
@@ -650,7 +657,7 @@ export class MemorySyncService {
       backend,
       epoch: listing.memoryEpoch,
       importing,
-      root,
+      root: rootProven ? root : null,
       files,
       refused,
       refusals,

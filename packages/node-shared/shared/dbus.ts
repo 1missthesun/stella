@@ -8,7 +8,17 @@
 // (both accepted); other arrays → JS arrays; (…) → JS arrays; v → `Variant`.
 
 import net from "node:net";
-import { forkDelayed } from "./effect-timers";
+
+/**
+ * Calls `fire` once after `ms`; the returned function cancels it. Built on the platform's
+ * AbortSignal.timeout rather than effect-timers.ts: this file and the Secret Service helper run as
+ * raw source before the app's packages are installed, so they may import only node: modules.
+ */
+export const afterDelay = (ms: number, fire: () => void): (() => void) => {
+  const signal = AbortSignal.timeout(ms);
+  signal.addEventListener("abort", fire, { once: true });
+  return () => signal.removeEventListener("abort", fire);
+};
 
 export class Variant {
   constructor(readonly sig: string, readonly value: unknown) {}
@@ -282,7 +292,7 @@ export class Bus {
   call(destination: string, path: string, iface: string, member: string, sig = "", body: unknown[] = [], timeoutMs = 5000): Promise<unknown[]> {
     return new Promise((resolve, reject) => {
       const serial = this.send({ type: METHOD_CALL, flags: 0, destination, path, iface, member, sig, body });
-      const cancelTimeout = forkDelayed(timeoutMs, () => { this.pending.delete(serial); reject(new Error(`${iface}.${member}: no reply`)); });
+      const cancelTimeout = afterDelay(timeoutMs, () => { this.pending.delete(serial); reject(new Error(`${iface}.${member}: no reply`)); });
       this.pending.set(serial, { resolve: (m) => { cancelTimeout(); resolve(m.body); }, reject: (e) => { cancelTimeout(); reject(e); } });
     });
   }

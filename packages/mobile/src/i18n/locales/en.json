@@ -100,9 +100,9 @@
         "media": "Image, video, music and 3D",
         "voice": "Dictation and read-aloud",
         "byok": "Bring your own models and keys",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "plusReach": "~550 replies or ~300 min live voice a month",
+        "proReach": "~1,500 replies or ~800 min live voice a month",
+        "maxReach": "~3,200 replies or ~1,700 min live voice a month",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {
@@ -112,8 +112,8 @@
       "tagline": {
         "free": "Try Stella",
         "plus": "Smarter Stella",
-        "pro": "Smarter everywhere, more use",
-        "max": "Smarter everywhere, highest use"
+        "pro": "Smarter Stella, more use",
+        "max": "Smarter Stella, highest use"
       }
     }
   },

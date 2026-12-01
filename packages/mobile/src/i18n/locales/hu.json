@@ -100,9 +100,9 @@
         "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "byok": "Saját modellek és kulcsok",
-        "plusReach": "~500 replies or ~300 min live voice a month",
-        "proReach": "~450 smarter replies or ~800 min live voice a month",
-        "maxReach": "~950 smarter replies or ~1,700 min live voice a month",
+        "plusReach": "~550 replies or ~300 min live voice a month",
+        "proReach": "~1,500 replies or ~800 min live voice a month",
+        "maxReach": "~3,200 replies or ~1,700 min live voice a month",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {

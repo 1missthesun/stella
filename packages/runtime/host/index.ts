@@ -2035,6 +2035,16 @@ export class StellaRuntimeHost {
     );
     return result?.outcome ?? "refused";
   }
+  async stopAgent(threadId: string): Promise<AgentStopDeviceOutcome> {
+    const result = await this.requestWorker<{
+      outcome?: AgentStopDeviceOutcome;
+    } | null>(
+      METHOD_NAMES.INTERNAL_WORKER_STOP_LOCAL_AGENT,
+      { threadId, ownerGeneration: "" },
+      { ensureWorker: true, recordActivity: true, retryOnceOnDisconnect: false },
+    );
+    return result?.outcome ?? "refused";
+  }
   async createBackgroundAgent(payload: unknown) {
     return await this.requestWorker(
       METHOD_NAMES.INTERNAL_WORKER_CREATE_BACKGROUND_AGENT,

@@ -186,12 +186,19 @@ export const createBootstrapServices = (options) => {
             if (!runner || !conversationId) {
                 throw new Error("Stella isn't ready to start an agent yet.");
             }
-            await runner.createBackgroundAgent({
+            const { threadId } = await runner.createBackgroundAgent({
                 conversationId,
                 description: brief.description,
                 prompt: brief.prompt,
                 agentType: "general",
             });
+            return { threadId };
+        },
+        stopAgent: async (threadId) => {
+            const runner = lifecycle.getRunner();
+            if (!runner) return false;
+            const outcome = await runner.stopAgent(threadId);
+            return outcome !== "refused";
         },
         broadcast: (status) => {
             memorySyncStatus.broadcast(options.getAllWindows(), status);

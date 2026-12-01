@@ -33,6 +33,7 @@ export const memoryMergeBrief = (
 ${files}
 
 For each file:
+- If the file or this computer's saved version no longer exists, leave it: the memory was erased or already merged. Never recreate the file or bring back what either version held.
 - Edit the file in place with your file tools so it holds everything true from both versions: keep what either side added, drop duplicates, and where they contradict keep the one that reads as newer.
 - Keep its layout, and keep a file with a character limit under it; tighten wording rather than drop facts.
 - When the file is merged, delete this computer's saved version.

@@ -254,6 +254,9 @@ export class RuntimeHostAdapter {
     messageAgent(payload) {
         return this.host.messageAgent(payload);
     }
+    stopAgent(threadId) {
+        return this.host.stopAgent(threadId);
+    }
     persistVoiceTranscript(args) {
         return this.host.persistVoiceTranscript(args);
     }

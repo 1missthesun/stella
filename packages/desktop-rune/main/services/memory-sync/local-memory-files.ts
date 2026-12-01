@@ -423,13 +423,11 @@ export class LocalMemoryFiles {
       : { status: "moved" };
   }
 
-  /**
-   * Finishes or undoes changes a previous run was interrupted in, from the intent files they left: a
-   * held original goes back under its name unless its replacement or deletion was what it expected,
-   * and anything that can't go back is kept as a conflict copy. Staged bytes are never live and go.
-   */
-  async recover(): Promise<number> {
-    let recovered = 0;
+  /** The intent files changes left behind in the data folder and memories/, for recovery or erasure. */
+  private async intents(): Promise<
+    Array<{ intent: string; relative: string; expected: string; kind: IntentKind }>
+  > {
+    const found: Array<{ intent: string; relative: string; expected: string; kind: IntentKind }> = [];
     let visited = 0;
     const visit = async (relativeDir: string | null, recurse: boolean): Promise<void> => {
       const directory = relativeDir === null ? this.stellaDataDir : this.absolute(relativeDir);
@@ -452,34 +450,60 @@ export class LocalMemoryFiles {
         const [, base, expected, kind] = match as unknown as [string, string, string, IntentKind];
         const relative = relativeDir === null ? base : `${relativeDir}/${base}`;
         if (!isSyncedMemoryPath(relative)) continue;
-        const intent = path.join(directory, entry.name);
-        if (kind === "staged") {
-          await fs.rm(intent, { force: true });
-          recovered += 1;
-          continue;
-        }
-        let bytes: Uint8Array;
-        try {
-          bytes = new Uint8Array(await fs.readFile(intent));
-        } catch {
-          continue;
-        }
-        const asExpected = sha256Hex(bytes).startsWith(expected);
-        const live = (await this.read(relative)) !== null;
-        if (asExpected && (kind === "deleting" || live)) {
-          await fs.rm(intent, { force: true });
-        } else if (live) {
-          await this.preserve(relative, bytes);
-          await fs.rm(intent, { force: true });
-        } else {
-          await this.restore(relative, intent, bytes);
-        }
-        this.hashes.delete(relative);
-        recovered += 1;
+        found.push({ intent: path.join(directory, entry.name), relative, expected, kind });
       }
     };
     await visit(null, false);
     await visit(MEMORIES_DIR, true);
+    return found;
+  }
+
+  /**
+   * Finishes or undoes changes a previous run was interrupted in, from the intent files they left: a
+   * held original goes back under its name unless its replacement or deletion was what it expected,
+   * and anything that can't go back is kept as a conflict copy. Staged bytes are never live and go.
+   */
+  async recover(): Promise<number> {
+    let recovered = 0;
+    for (const { intent, relative, expected, kind } of await this.intents()) {
+      if (kind === "staged") {
+        await fs.rm(intent, { force: true });
+        recovered += 1;
+        continue;
+      }
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await fs.readFile(intent));
+      } catch {
+        continue;
+      }
+      const asExpected = sha256Hex(bytes).startsWith(expected);
+      const live = (await this.read(relative)) !== null;
+      if (asExpected && (kind === "deleting" || live)) {
+        await fs.rm(intent, { force: true });
+      } else if (live) {
+        await this.preserve(relative, bytes);
+        await fs.rm(intent, { force: true });
+      } else {
+        await this.restore(relative, intent, bytes);
+      }
+      this.hashes.delete(relative);
+      recovered += 1;
+    }
     return recovered;
+  }
+
+  /**
+   * Deletes every synced file, and every held or staged copy an interrupted change left, so recovery has
+   * nothing to put back afterwards.
+   */
+  async erase(): Promise<number> {
+    for (const { intent } of await this.intents()) await fs.rm(intent, { force: true });
+    const { files } = await this.scan();
+    for (const relative of files.keys()) {
+      await fs.rm(this.absolute(relative), { force: true });
+      this.hashes.delete(relative);
+    }
+    return files.size;
   }
 }

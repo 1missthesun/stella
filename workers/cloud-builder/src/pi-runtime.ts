@@ -1727,8 +1727,11 @@ export class PiConversationRuntime {
     if (up) {
       try {
         const linked = [...new Set([...held.linked, ...answerLinkedPaths(end.answer ?? "")])];
-        const { deliveredFiles } = await lease.quiesce(linked);
-        this.#options.log("pi_agent_quiesced", { threadId: held.threadId, delivered: deliveredFiles.length });
+        const { deliveredFiles, settled } = await lease.quiesce(linked);
+        this.#options.log(settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled", {
+          threadId: held.threadId,
+          delivered: deliveredFiles.length,
+        });
       } catch (error) {
         this.#options.report(error);
       }

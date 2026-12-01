@@ -73,8 +73,12 @@ const DAEMON_STDERR_EXCERPT_CHARS = 400;
 const BRIDGE_PARALLEL_EXCHANGES = 8;
 const BRIDGE_QUEUED_EXCHANGES = 64;
 const BRIDGE_QUEUE_WAIT_MS = 10 * 60_000;
-// How long quiesce waits for calls already admitted before it syncs back.
+// How long quiesce lets calls already admitted finish before it asks the
+// workspace to cancel them; the workspace then waits for them to settle.
 const BRIDGE_FENCE_WAIT_MS = 60_000;
+// How long, after the workspace answers quiesce, the admitted calls' own
+// exchanges get to come back before the lease counts as not drained.
+const BRIDGE_SETTLE_WAIT_MS = 10_000;
 
 const OUTCOME_UNKNOWN =
   "The workspace did not return a verified result for that call, so whether it ran is unknown. It was not run again; check its effects before repeating it.";
@@ -429,6 +433,78 @@ export const createAgentSandboxAttachment = (
     );
   };
 
+  const unsettled = (
+    running: number,
+    error: string,
+  ): AttachedToolControlResponse => ({
+    version: ATTACHED_TOOL_PROTOCOL_VERSION,
+    status: "unsettled",
+    running: Math.max(1, running),
+    error,
+  });
+
+  // Quiesce is clean only when no admitted call can still change the
+  // workspace: the lane is closed and empty, and the workspace confirms every
+  // call it admitted settled before it synced back. Anything else answers
+  // "unsettled", which keeps the lease from being kept or reused.
+  const quiesce = async (args: {
+    turnId: string;
+    attemptGeneration: number;
+    linkedPaths?: readonly string[];
+  }): Promise<AttachedToolControlResponse> => {
+    const fenced = await lane.fence(BRIDGE_FENCE_WAIT_MS);
+    if (fenced === "busy") {
+      deps.emitEvent?.("attached_quiesce_canceling", {
+        running: lane.running,
+        waitedMs: BRIDGE_FENCE_WAIT_MS,
+      });
+    }
+    let response: AttachedToolControlResponse;
+    try {
+      response = parseAttachedToolControlResponse(
+        await roundTrip({
+          version: ATTACHED_TOOL_PROTOCOL_VERSION,
+          turnId: args.turnId,
+          attemptGeneration: args.attemptGeneration,
+          control: "quiesce",
+          linkedPaths: args.linkedPaths ?? [],
+        }),
+      );
+    } catch (error) {
+      if (fenced === "drained") throw error;
+      response = unsettled(
+        lane.running,
+        `The workspace did not confirm that its running calls settled: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (
+      response.status === "quiesced" &&
+      (await lane.fence(BRIDGE_SETTLE_WAIT_MS)) === "busy"
+    ) {
+      response = unsettled(
+        lane.running,
+        "Workspace calls were still in flight after the workspace synced back.",
+      );
+    }
+    if (response.status === "failed") {
+      deps.emitEvent?.("attached_control_failed", {
+        control: "quiesce",
+        error: response.error,
+      });
+    }
+    if (response.status === "unsettled") {
+      deps.emitEvent?.("attached_quiesce_unsettled", {
+        running: response.running,
+        error: response.error,
+      });
+    }
+    if (response.status === "quiesced" && response.worldSync) {
+      deps.emitEvent?.("world_sync_timing", response.worldSync);
+    }
+    await reportDaemonLoss(response);
+    return response;
+  };
+
   return {
     boot: async (args): Promise<AttachBoot> => {
       deps.context.assertActive();
@@ -535,33 +611,20 @@ export const createAgentSandboxAttachment = (
     },
 
     control: async (args): Promise<AttachedToolControlResponse> => {
-      if (args.control === "quiesce") await lane.fence(BRIDGE_FENCE_WAIT_MS);
+      if (args.control === "quiesce") return await quiesce(args);
       const response = parseAttachedToolControlResponse(
-        await roundTrip(
-          args.control === "quiesce"
-            ? {
-                version: ATTACHED_TOOL_PROTOCOL_VERSION,
-                turnId: args.turnId,
-                attemptGeneration: args.attemptGeneration,
-                control: "quiesce",
-                linkedPaths: args.linkedPaths ?? [],
-              }
-            : {
-                version: ATTACHED_TOOL_PROTOCOL_VERSION,
-                turnId: args.turnId,
-                attemptGeneration: args.attemptGeneration,
-                control: "boot_report",
-              },
-        ),
+        await roundTrip({
+          version: ATTACHED_TOOL_PROTOCOL_VERSION,
+          turnId: args.turnId,
+          attemptGeneration: args.attemptGeneration,
+          control: "boot_report",
+        }),
       );
       if (response.status === "failed") {
         deps.emitEvent?.("attached_control_failed", {
           control: args.control,
           error: response.error,
         });
-      }
-      if (response.status === "quiesced" && response.worldSync) {
-        deps.emitEvent?.("world_sync_timing", response.worldSync);
       }
       await reportDaemonLoss(response);
       return response;

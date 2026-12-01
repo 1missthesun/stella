@@ -75,6 +75,10 @@ export type AttachedToolHostInput = Readonly<{
   }>;
 }>;
 
+// How long quiesce waits, after canceling the running tools, for every
+// admitted call to settle before it gives up and reports "unsettled".
+const QUIESCE_SETTLE_MS = 30_000;
+
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
 
@@ -288,6 +292,20 @@ export type AttachedToolDispatcher = Readonly<{
   ): Promise<AttachedToolResponse | AttachedToolControlResponse>;
 }>;
 
+/** Whether quiesce still admits work; a call checks it again right before its tool runs. */
+export type AttachedToolAdmission = Readonly<{ open(): boolean }>;
+
+const CLOSING =
+  "This agent's workspace is closing, so that call did not run.";
+
+/**
+ * Answers tool calls and controls for one attached turn. Quiesce closes
+ * admission, cancels what is running, and waits (bounded) for every admitted
+ * call to settle, including its own world push, before `reconcile` syncs the
+ * workspace back. When calls are still unsettled at the bound it answers
+ * "unsettled" and syncs nothing, so a clean quiesce always means no admitted
+ * call can still change the workspace.
+ */
 export const createAttachedToolDispatcher = (args: {
   identity: Readonly<{ turnId: string; attemptGeneration: number }>;
   bootNotices: readonly string[];
@@ -297,9 +315,36 @@ export const createAttachedToolDispatcher = (args: {
     toolCallId: string,
     toolName: string,
     params: Record<string, unknown>,
+    admission: AttachedToolAdmission,
   ) => Promise<SerializedAgentToolResult>;
-  quiesce: (linkedPaths: readonly string[]) => Promise<AttachedToolHostReport>;
+  cancel: () => Promise<void>;
+  reconcile: (
+    linkedPaths: readonly string[],
+  ) => Promise<AttachedToolHostReport>;
+  settleMs: number;
 }): AttachedToolDispatcher => {
+  let closing = false;
+  const admission: AttachedToolAdmission = { open: () => !closing };
+  const admitted = new Set<Promise<unknown>>();
+  let quiescing:
+    | Promise<
+        | Readonly<{ settled: true; report: AttachedToolHostReport }>
+        | Readonly<{ settled: false; running: number }>
+      >
+    | undefined;
+
+  const settle = async (): Promise<number> => {
+    if (admitted.size > 0) {
+      await Effect.runPromise(
+        Effect.raceFirst(
+          Effect.promise(() => Promise.allSettled([...admitted])),
+          Effect.sleep(args.settleMs),
+        ),
+      );
+    }
+    return admitted.size;
+  };
+
   const belongsToTurn = (request: {
     turnId: string;
     attemptGeneration: number;
@@ -330,13 +375,25 @@ export const createAttachedToolDispatcher = (args: {
     if (known?.kind === "lost") {
       return { ...envelope, status: "failed", error: known.error };
     }
+    if (closing) return { ...envelope, status: "failed", error: CLOSING };
+    const run = args.execute(
+      key,
+      request.toolCallId,
+      request.toolName,
+      { ...request.params },
+      admission,
+    );
+    const tracked = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    admitted.add(tracked);
+    void tracked.then(() => admitted.delete(tracked));
     try {
       return {
         ...envelope,
         status: "completed",
-        result: await args.execute(key, request.toolCallId, request.toolName, {
-          ...request.params,
-        }),
+        result: await run,
       };
     } catch (error) {
       return {
@@ -365,11 +422,30 @@ export const createAttachedToolDispatcher = (args: {
         notices: args.bootNotices,
       };
     }
-    const report = await args.quiesce(request.linkedPaths);
+    closing = true;
+    const outcome = await (quiescing ??= (async () => {
+      await args.cancel().catch((error: unknown) => {
+        console.error(`quiesce cancel failed: ${asError(error).message}`);
+      });
+      const running = await settle();
+      if (running > 0) return { settled: false, running } as const;
+      return {
+        settled: true,
+        report: await args.reconcile(request.linkedPaths),
+      } as const;
+    })());
+    if (!outcome.settled) {
+      return {
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        status: "unsettled",
+        running: outcome.running,
+        error: `${outcome.running} workspace call${outcome.running === 1 ? " was" : "s were"} still running after being stopped, so this workspace was not synced back.`,
+      };
+    }
     return {
       version: ATTACHED_TOOL_PROTOCOL_VERSION,
       status: "quiesced",
-      deliveredFiles: report.deliveredFiles,
+      deliveredFiles: outcome.report.deliveredFiles,
       worldSync: takeWorldSyncTiming(),
     };
   };
@@ -471,6 +547,7 @@ export const runAttachedToolHost = (
         toolCallId: string,
         toolName: string,
         params: Record<string, unknown>,
+        admission: AttachedToolAdmission,
       ): Promise<SerializedAgentToolResult> => {
         calls.set(key, { kind: "running" });
         const syncAtBoundary =
@@ -498,6 +575,15 @@ export const runAttachedToolHost = (
             calls.set(key, { kind: "lost", error: error.message });
             throw error;
           }
+        }
+        // Quiesce may have closed and canceled the running tools while this
+        // call was still pulling; starting it now would outlive the sync.
+        if (!admission.open()) {
+          const error = new Error(
+            `This agent's workspace is closing, so ${toolName} did not run.`,
+          );
+          calls.set(key, { kind: "lost", error: error.message });
+          throw error;
         }
         let result: ToolResult;
         try {
@@ -539,10 +625,9 @@ export const runAttachedToolHost = (
         return serialized;
       };
 
-      const quiesce = async (
+      const reconcile = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
-        await toolHost.shutdown();
         await pullWorldProjection({
           root: workspaceRoot,
           access: input.world,
@@ -667,11 +752,13 @@ export const runAttachedToolHost = (
         bootNotices,
         calls,
         execute,
-        quiesce: async (linkedPaths) => {
-          const report = await quiesce(linkedPaths);
+        cancel: () => toolHost.shutdown(),
+        reconcile: async (linkedPaths) => {
+          const report = await reconcile(linkedPaths);
           await Effect.runPromise(Deferred.succeed(done, report));
           return report;
         },
+        settleMs: QUIESCE_SETTLE_MS,
       });
 
       const serve = async (socket: Socket): Promise<void> => {

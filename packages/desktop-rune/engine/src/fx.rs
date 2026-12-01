@@ -1307,6 +1307,14 @@ impl Compositor<Win> for Comp {
         self.animating || (self.window.is_none() && self.swap.animating())
     }
 
+    /// The blur atlas goes back to what the last frame's glass took: a popover's or a wider
+    /// panel's had grown it, and it only ever grows by itself.
+    fn trim(&mut self, device: &wgpu::Device) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fx.trim(device);
+        }
+    }
+
     fn release_gpu(&mut self) {
         self.gpu = None;
         self.warming = None;

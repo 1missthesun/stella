@@ -10,6 +10,17 @@
  * quiesce needs before it syncs the workspace back.
  */
 
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+
+/** Runs `fire` after `delayMs` on an Effect fiber; the returned function cancels it. */
+const forkDelayed = (delayMs: number, fire: () => void): (() => void) => {
+  const fiber = Effect.runFork(Effect.sleep(delayMs).pipe(Effect.andThen(Effect.sync(fire))));
+  return () => {
+    void Effect.runFork(Fiber.interrupt(fiber));
+  };
+};
+
 export class BridgeLaneRefusedError extends Error {
   constructor(message: string) {
     super(message);
@@ -82,11 +93,11 @@ export const createBridgeLane = (limits: {
       await new Promise<void>((resolve, reject) => {
         const waiter: Waiter = {
           grant: () => {
-            clearTimeout(timer);
+            cancel();
             resolve();
           },
         };
-        const timer = setTimeout(() => {
+        const cancel = forkDelayed(limits.waitMs, () => {
           const index = waiting.indexOf(waiter);
           if (index < 0) return;
           waiting.splice(index, 1);
@@ -95,7 +106,7 @@ export const createBridgeLane = (limits: {
               "The workspace stayed busy for too long, so that call did not run.",
             ),
           );
-        }, limits.waitMs);
+        });
         waiting.push(waiter);
       });
       const leave = releaser();
@@ -108,14 +119,14 @@ export const createBridgeLane = (limits: {
     fence: async (maxWaitMs) => {
       fenced = true;
       if (running === 0) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      let cancel: (() => void) | undefined;
       await Promise.race([
         new Promise<void>((resolve) => idle.push(resolve)),
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, maxWaitMs);
+          cancel = forkDelayed(maxWaitMs, resolve);
         }),
       ]);
-      clearTimeout(timer);
+      cancel?.();
     },
   };
 };

@@ -160,6 +160,12 @@ async function tearDown(): Promise<void> {
   const token = __native.storageGet(TOKEN_KEY);
   __native.storageRemove(TOKEN_KEY);
   await phoneRequest("push.clear").catch(() => undefined);
+  // Nothing registered from this phone any more (an earlier teardown, or never registered). A
+  // session that ended elsewhere has had its tokens dropped by the backend already.
+  if (!token) {
+    log("unregistered (nothing to remove)");
+    return;
+  }
   const response = await postBackend("/api/mobile/push-token/unregister", { mobileDeviceId: mobileDeviceId(), ...(token ? { token } : {}) }).catch(() => null);
   log(`unregistered (${response ? response.status : "offline"})`);
 }

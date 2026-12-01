@@ -9,6 +9,7 @@ import type { Message, ModelThinkingLevel, SystemMessage, UserMessage } from "@e
 import { SYSTEM_REMINDER_TAG, wrapSystemReminder } from "@stella/contracts/system-reminders";
 import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_PROVIDER_ID } from "../engine/selection.ts";
 import { accountProviderOfRegistryId } from "../provider/account-byok-ids.ts";
+import { CHATGPT_PROVIDER_ID } from "../provider/chatgpt.ts";
 import { parseStellaModelId, STELLA_PROVIDER_ID } from "../provider/stella.ts";
 
 export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
@@ -75,9 +76,13 @@ const replyRunsOn = (message: Message): RunsOn | undefined => {
   return runsOn(message.provider, message.model);
 };
 
+// A ChatGPT-plan reply is stamped with pi-ai's own "openai" provider: the plan adapter calls the model as OpenAI.
+const routeOf = (model: string): string =>
+  model.startsWith(`${CHATGPT_PROVIDER_ID}/`) ? `openai/${model.slice(CHATGPT_PROVIDER_ID.length + 1)}` : model;
+
 const sameRun = (a: RunsOn, b: RunsOn): boolean => {
   if (a.engine !== b.engine) return false;
-  if (a.model === b.model) return true;
+  if (routeOf(a.model) === routeOf(b.model)) return true;
   if (a.engine !== "Claude Code") return false;
   const alias = (model: string) => CLAUDE_CODE_ALIASES.find((name) => model.includes(name));
   return alias(a.model) !== undefined && alias(a.model) === alias(b.model);

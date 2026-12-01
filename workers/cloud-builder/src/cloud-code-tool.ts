@@ -600,9 +600,11 @@ export const createCloudCodeAgentTool = async (
       lifted.set(executionId, sink);
       const screenshots: LiftedScreenshot[] = [];
       liftedScreenshots.set(executionId, screenshots);
-      const connectorTools = connect
-        ? await connect.tools(reservedNames).catch(() => [])
-        : [];
+      // Each call is a fresh sandbox, so code that never names tools can't reach a connected service's tools.
+      const connectorTools =
+        connect && /\btools\b|\bALL_TOOLS\b/u.test(args.code)
+          ? await connect.tools(reservedNames).catch(() => [])
+          : [];
       const liveCatalog = [
         ...catalog.filter((entry) => !withheld.has(entry.name)),
         ...connectorTools,

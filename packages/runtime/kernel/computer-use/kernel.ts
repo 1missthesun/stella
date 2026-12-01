@@ -294,6 +294,7 @@ const CONNECT_METHODS = new Set<ConnectMethod>([
 ]);
 
 const CONNECTOR_TOOL_NAMES_TIMEOUT_MS = 10_000;
+const mentionsTools = (code: string): boolean => /\btools\b|\bALL_TOOLS\b/u.test(code);
 
 const SKY_METHODS = new Set<SkyMethod>([
   "list_apps",
@@ -385,7 +386,9 @@ type ActiveEvaluation = {
   resolve: (result: NodeReplEvaluationResult) => void;
   reject: (error: Error) => void;
   context: ToolContext;
-  connectorToolNames: ReadonlySet<string>;
+  connectorToolNames: Set<string>;
+  /** Set once this evaluation has the current connector names; until then they are the last known ones. */
+  connectorsLoaded?: Promise<void>;
   onToolResult?: (result: ToolResult) => void;
   onToolUpdate?: ToolUpdateCallback;
   onResponseMeta?: (meta: BrowserUseResponseMeta) => void;
@@ -752,6 +755,7 @@ class NodeReplKernel {
   private readonly memory?: NodeReplMemoryHost;
   private readonly deviceControl: boolean;
   private readonly connectClient?: ReplConnectClient;
+  private knownConnectorToolNames: readonly string[] = [];
   private readonly cloudBrowser?: CloudBrowserBridge;
   private readonly onTerminated: (kernel: NodeReplKernel) => void;
   private tail: Promise<void> = Promise.resolve();
@@ -1065,7 +1069,12 @@ class NodeReplKernel {
       if (this.closed) {
         throw new KernelTerminatedError("Kernel closed.", "closed");
       }
-      const connectorToolNames = await this.loadConnectorToolNames();
+      // A cell that never names `tools` (arithmetic, sky, browser) runs at once on the last known connector
+      // names; a nested call to a name it doesn't know waits for the current list then (handleToolCall).
+      const current = mentionsTools(code);
+      const connectorToolNames = current
+        ? await this.loadConnectorToolNames()
+        : this.knownConnectorToolNames;
       return await this.evaluate(
         code,
         context,
@@ -1077,6 +1086,7 @@ class NodeReplKernel {
         options.onContent,
         options.onShownCall,
         connectorToolNames,
+        current,
       );
     };
     const task = this.tail.then(run, run);
@@ -1113,6 +1123,7 @@ class NodeReplKernel {
     onContent?: (item: NodeReplContentItem, cursor: number) => void,
     onShownCall?: (call: CodeShownCall) => void,
     connectorToolNames: readonly string[] = [],
+    connectorsCurrent = true,
   ): Promise<NodeReplEvaluationResult> {
     if (signal?.aborted) {
       return Promise.reject(
@@ -1144,6 +1155,7 @@ class NodeReplKernel {
         reject,
         context,
         connectorToolNames: new Set(connectorToolNames),
+        ...(connectorsCurrent ? { connectorsLoaded: Promise.resolve() } : {}),
         onToolResult,
         onToolUpdate,
         onResponseMeta,
@@ -1453,7 +1465,7 @@ class NodeReplKernel {
     }
   }
 
-  private async loadConnectorToolNames(): Promise<string[]> {
+  private async loadConnectorToolNames(): Promise<readonly string[]> {
     const client = this.connectClient;
     if (!client) return [];
     try {
@@ -1468,10 +1480,23 @@ class NodeReplKernel {
           ),
         ),
       );
-      return entries.map((entry) => entry.name);
+      this.knownConnectorToolNames = entries.map((entry) => entry.name);
+      return this.knownConnectorToolNames;
     } catch {
       return [];
     }
+  }
+
+  private connectorsFor(active: ActiveEvaluation, toolName: string): Promise<void> | undefined {
+    if (active.connectorsLoaded) return active.connectorsLoaded;
+    const known =
+      !toolName.startsWith("$") &&
+      ((active.context.allowedToolNames ?? []).includes(toolName) || active.connectorToolNames.has(toolName));
+    if (known) return undefined;
+    active.connectorsLoaded = this.loadConnectorToolNames().then((names) => {
+      for (const name of names) active.connectorToolNames.add(name);
+    });
+    return active.connectorsLoaded;
   }
 
   private connectClientFor(active: ActiveEvaluation): ReplConnectClient {
@@ -2362,6 +2387,7 @@ class NodeReplKernel {
     requested: Extract<WorkerToNodeReplParentMessage, { type: "tool-call" }>,
   ) {
     const active = this.active;
+    if (active) await this.connectorsFor(active, requested.toolName);
     const message = active ? this.fitToolCall(active, requested) : requested;
     if (!message) return;
     if (

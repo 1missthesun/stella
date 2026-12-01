@@ -46,6 +46,7 @@ import {
   WRITE_TOOL_PARAMETERS,
   WRITE_TOOL_REPLAY,
 } from "@stella/runtime/kernel/tools/defs/write-def.js";
+import { getToolArgumentPreparer } from "@stella/runtime/kernel/tools/argument-preparers.js";
 
 export type PiAttachedToolCall = {
   conversationId: number;
@@ -89,23 +90,29 @@ const asResult = (result: SerializedAgentToolResult) => {
 export const piAttachedCoding = (run: PiAttachedToolRun): Extension =>
   defineExtension({
     name: STELLA_CODING_EXTENSION,
-    tools: TOOLS.map(([name, description, parameters, replay]) => ({
-      name,
-      description,
-      parameters: parameters as unknown as TSchema,
-      replay: replay === "safe" ? ("safe" as const) : ("unsafe" as const),
-      async execute(args: unknown, api: { conversationId: number; callId: string }, context: Context) {
-        return asResult(
-          await run(
-            {
-              conversationId: api.conversationId,
-              callId: api.callId,
-              toolName: name,
-              params: (args ?? {}) as Record<string, unknown>,
-            },
-            context,
-          ),
-        );
-      },
-    })),
+    tools: TOOLS.map(([name, description, parameters, replay]) => {
+      // Repairs arguments models commonly get wrong (Bash's `command` for `cmd`) before the
+      // call is checked against the schema, as the desktop runtime does.
+      const repair = getToolArgumentPreparer(name);
+      return {
+        name,
+        description,
+        parameters: parameters as unknown as TSchema,
+        ...(repair ? { prepareArguments: (args: unknown) => repair(args) as never } : {}),
+        replay: replay === "safe" ? ("safe" as const) : ("unsafe" as const),
+        async execute(args: unknown, api: { conversationId: number; callId: string }, context: Context) {
+          return asResult(
+            await run(
+              {
+                conversationId: api.conversationId,
+                callId: api.callId,
+                toolName: name,
+                params: (args ?? {}) as Record<string, unknown>,
+              },
+              context,
+            ),
+          );
+        },
+      };
+    }),
   });

@@ -60,7 +60,7 @@ import os from "node:os";
 import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
-import { runDirFor, sweepDeadRuns } from "./run-dirs";
+import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "../..");
@@ -417,6 +417,7 @@ async function start() {
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
   if (!keepData) rmSync(RUN_DIR, { recursive: true, force: true });
+  try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
   const dataDir = path.join(RUN_DIR, "data");
   const userDataDir = path.join(RUN_DIR, "user-data");

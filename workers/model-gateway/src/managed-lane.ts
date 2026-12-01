@@ -1096,6 +1096,14 @@ export const handleManagedRelay = async (args: {
             `This capability's request limit (${reservation.maxRequests}) has been reached.`,
             quotaErrorOptions({ scope: "capability", now: deps.now() }),
           );
+        // Clients re-mint on request_limit, which is what a replaced capability needs.
+        case "closed":
+          throw new GatewayError(
+            429,
+            "request_limit",
+            "This capability was replaced and takes no new requests.",
+            quotaErrorOptions({ scope: "capability", now: deps.now() }),
+          );
         case "reserved":
           held = reservation.held;
           heldMicroCents = reservation.held.heldMicroCents;

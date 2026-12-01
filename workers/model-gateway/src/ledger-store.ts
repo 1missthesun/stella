@@ -35,7 +35,8 @@ export type LedgerReserveResult =
   | { kind: "replay"; status: number; body: string }
   | { kind: "in_flight" }
   | { kind: "budget_exhausted"; remainingMicroCents: number }
-  | { kind: "request_limit"; maxRequests: number };
+  | { kind: "request_limit"; maxRequests: number }
+  | { kind: "closed" };
 
 export type LedgerSettleArgs = {
   requestId: string;
@@ -59,6 +60,7 @@ export type LedgerSnapshot = {
   reservedMicroCents: number;
   requests: number;
   maxRequests: number | null;
+  closed: boolean;
   expiresAt: number;
 } | null;
 
@@ -69,6 +71,7 @@ type LedgerRow = {
   reserved: number;
   requests: number;
   max_requests: number | null;
+  closed: number;
   expires_at: number;
 };
 
@@ -94,6 +97,7 @@ const SCHEMA = [
     reserved INTEGER NOT NULL DEFAULT 0,
     requests INTEGER NOT NULL DEFAULT 0,
     max_requests INTEGER,
+    closed INTEGER NOT NULL DEFAULT 0,
     expires_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS ledger_expiry ON ledger(expires_at)`,
@@ -147,6 +151,15 @@ export class LedgerStore {
     if (!columns.has("attempts")) {
       this.storage.sql.exec("ALTER TABLE results ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
     }
+    const ledgerColumns = new Set(
+      this.storage.sql
+        .exec<{ name: string }>("SELECT name FROM pragma_table_info('ledger')")
+        .toArray()
+        .map((column) => column.name),
+    );
+    if (!ledgerColumns.has("closed")) {
+      this.storage.sql.exec("ALTER TABLE ledger ADD COLUMN closed INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   private ledgerRow(jti: string): LedgerRow | null {
@@ -158,22 +171,24 @@ export class LedgerStore {
   }
 
   /**
-   * Stops a capability taking new requests once its device has been given a
-   * replacement; requests already in flight keep their holds and settle as
-   * usual. A capability never used yet is recorded closed, so it can't start.
+   * Stops a capability taking new holds for good once its device has been
+   * given a replacement: billing moves what it hadn't spent or held to that
+   * replacement. Requests already in flight keep their holds, settle and
+   * replay as usual. A capability never used yet is recorded closed, so it
+   * can't start.
    */
   closeSync(args: GatewayCapabilityCloseRequest): GatewayCapabilityCloseResult {
     const row = this.ledgerRow(args.jti);
     if (!row) {
       this.storage.sql.exec(
-        "INSERT INTO ledger (jti, budget, spent, reserved, requests, max_requests, expires_at) VALUES (?, ?, 0, 0, 0, 0, ?)",
+        "INSERT INTO ledger (jti, budget, spent, reserved, requests, max_requests, closed, expires_at) VALUES (?, ?, 0, 0, 0, NULL, 1, ?)",
         args.jti,
         Math.round(args.budgetMicroCents),
         Math.round(args.expiresAt),
       );
       return { spentMicroCents: 0, reservedMicroCents: 0 };
     }
-    this.storage.sql.exec("UPDATE ledger SET max_requests = requests WHERE jti = ?", args.jti);
+    this.storage.sql.exec("UPDATE ledger SET closed = 1 WHERE jti = ?", args.jti);
     return { spentMicroCents: row.spent, reservedMicroCents: row.reserved };
   }
 
@@ -186,6 +201,7 @@ export class LedgerStore {
           reservedMicroCents: row.reserved,
           requests: row.requests,
           maxRequests: row.max_requests,
+          closed: row.closed === 1,
           expiresAt: row.expires_at,
         }
       : null;
@@ -239,18 +255,21 @@ export class LedgerStore {
       if (existing.status > 0 && existing.body !== null) {
         return { kind: "replay", status: existing.status, body: existing.body };
       }
-      if (existing.status === 0) {
-        if (now - existing.created_at <= RESERVATION_LEASE_MS) {
-          return { kind: "in_flight" };
-        }
-        this.storage.sql.exec(
-          "UPDATE ledger SET reserved = MAX(0, reserved - ?) WHERE jti = ?",
-          existing.reserved,
-          args.jti,
-        );
-        row = this.ledgerRow(args.jti) ?? row;
-        replacingLapsed = true;
+      if (existing.status === 0 && now - existing.created_at <= RESERVATION_LEASE_MS) {
+        return { kind: "in_flight" };
       }
+    }
+    // A lapsed attempt keeps its hold until it settles or the row expires: re-reserving it would take allowance
+    // billing has already moved to the replacement.
+    if (row.closed === 1) return { kind: "closed" };
+    if (existing?.status === 0) {
+      this.storage.sql.exec(
+        "UPDATE ledger SET reserved = MAX(0, reserved - ?) WHERE jti = ?",
+        existing.reserved,
+        args.jti,
+      );
+      row = this.ledgerRow(args.jti) ?? row;
+      replacingLapsed = true;
     }
 
     if (

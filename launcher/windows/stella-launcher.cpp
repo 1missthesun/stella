@@ -1336,6 +1336,7 @@ static Env baseEnvironment() {
 static std::atomic<bool> gBundleStage{false};
 
 static string followedUpstreamBranch();
+static string followableUpstreamBranch();
 
 static Env electronEnvironment(const wstring &pipeName) {
     Env env = baseEnvironment();
@@ -1353,8 +1354,8 @@ static Env electronEnvironment(const wstring &pipeName) {
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
-    // Stella follows the branch this launcher follows (app-source-channel.ts).
-    if (O.source.empty()) env[kUpstreamBranchEnv] = wide(followedUpstreamBranch());
+    // The branch Stella can follow here (app-source-channel.ts); Stella itself falls back to main while the remote has none yet.
+    if (O.source.empty()) env[kUpstreamBranchEnv] = wide(followableUpstreamBranch());
     env.erase(L"STELLA_LAUNCHER_SERVER_ID");
     env.erase(L"STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backendOverride && gHasServer) {
@@ -3058,17 +3059,37 @@ static bool followsRune() {
     return true;
 }
 
-// The remote turned out to have no rune branch: main is followed from then on.
+// The remote turned out to have no rune branch (a namespace before its first Rune release): main is
+// fetched instead. Only for the backend it was found missing on, and only for kRuneReprobeMs, after
+// which the next fetch asks for rune again, so a release published meanwhile is found without
+// restarting the launcher. It never changes what Stella is told it can follow
+// (followableUpstreamBranch): Stella falls back to main on its own while rune is missing.
+static const ULONGLONG kRuneReprobeMs = 10 * 60 * 1000;
 static std::mutex gUpstreamBranchLock;
-static bool gNoRuneBranch = false;
+static wstring gNoRuneBranchOn;
+static ULONGLONG gNoRuneBranchAt = 0;
 
-// The upstream branch followed: rune where Stella runs without Electron here (followsRune) and the
-// remote has one, else main.
+static bool runeBranchMissing() {
+    wstring backend = backendURL();
+    std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
+    if (gNoRuneBranchOn.empty()) return false;
+    if (gNoRuneBranchOn == backend && GetTickCount64() - gNoRuneBranchAt < kRuneReprobeMs) return true;
+    gNoRuneBranchOn.clear();
+    return false;
+}
+
+// The branch this computer can follow: rune where Stella runs without Electron here (followsRune),
+// else main. What Stella is told (STELLA_LAUNCHER_UPSTREAM_BRANCH), whatever the last fetch found:
+// it is a capability, not the remote's state.
+static string followableUpstreamBranch() { return followsRune() ? kRuneUpstreamBranch : kLegacyUpstreamBranch; }
+
+// The upstream branch fetched: the followable one, except main while the remote has no rune yet.
 static string followedUpstreamBranch() {
     bool here = followsRune();
+    bool missing = runeBranchMissing();
     std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
     static string logged;
-    string branch = !gNoRuneBranch && here ? kRuneUpstreamBranch : kLegacyUpstreamBranch;
+    string branch = !missing && here ? kRuneUpstreamBranch : kLegacyUpstreamBranch;
     if (logged != branch) {
         LOG("upstream: following %s", branch.c_str());
         logged = branch;
@@ -3090,10 +3111,13 @@ template <typename Body> static void withUpstreamBranch(Body body) {
         body(branch);
     } catch (const LauncherError &error) {
         if (branch == kLegacyUpstreamBranch || !missingRemoteBranch(error.message)) throw;
-        LOG("upstream: no %s branch yet; following %s", branch.c_str(), kLegacyUpstreamBranch);
+        LOG("upstream: no %s branch yet at %s; fetching %s (asks again in %llu min)", branch.c_str(),
+            utf8(backendURL()).c_str(), kLegacyUpstreamBranch, kRuneReprobeMs / 60000);
         {
+            wstring backend = backendURL();
             std::lock_guard<std::mutex> lock(gUpstreamBranchLock);
-            gNoRuneBranch = true;
+            gNoRuneBranchOn = backend;
+            gNoRuneBranchAt = GetTickCount64();
         }
         body(string(kLegacyUpstreamBranch));
     }

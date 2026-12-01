@@ -171,7 +171,7 @@ export function SettingsContent({
   const isSignedIn = Boolean(user);
   const showFeedback = isSignedIn && !isSelfHostedLaunch;
   const showLoadingHeader = session.isPending && !user;
-  const escalation = useUserAskEscalationPolicy(isSignedIn, active);
+  const escalation = useUserAskEscalationPolicy(isSignedIn, active, user?.id ?? null);
 
   useEffect(() => {
     if (!active) {

@@ -1,3 +1,4 @@
+import { requestAiConsent } from "@/global/ai-consent/ai-consent-gate";
 import { getAuthToken } from "@/global/auth/services/auth-token";
 import { backendUrl } from "@/platform/backend/backend-client";
 import {
@@ -10,6 +11,9 @@ export const voiceBackendFetch = async (
   init: { body: BodyInit; contentType: string; headers?: Record<string, string>; signal?: AbortSignal },
 ): Promise<Response> => {
   if (!backendUrl) throw new Error("VITE_STELLA_BACKEND_URL is not set.");
+  // Every voice request (read aloud, transcription, live Voice) sends the person's words or audio
+  // to an AI service, so none leaves before they've agreed to AI data sharing (the phone asks).
+  if (!(await requestAiConsent())) throw new Error("AI data sharing wasn't agreed to, so nothing was sent.");
   const token = await getAuthToken();
   if (!token) throw new Error("Sign in to Stella to use voice.");
   const response = await fetchWithInactivity(

@@ -41,41 +41,49 @@ const stored = (): boolean => {
   }
 };
 
-type Asking = { resolve: (agreed: boolean) => void; promise: Promise<boolean> };
+// The prompt belongs to the account (or signed-out device) that asked: agreeing records consent for
+// that one, and a sign-out or account switch while it's open declines it, so a request started under
+// one account is never sent under another's agreement.
+type Asking = { key: string; resolve: (agreed: boolean) => void; promise: Promise<boolean> };
 let asking: Asking | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
-subscribeAuthSession(emit);
 
 export const hasAiConsent = (): boolean => stored();
-
-export const requestAiConsent = (): Promise<boolean> => {
-  if (stored()) return Promise.resolve(true);
-  if (asking) return asking.promise;
-  let resolve!: (agreed: boolean) => void;
-  const promise = new Promise<boolean>((done) => {
-    resolve = done;
-  });
-  asking = { resolve, promise };
-  emit();
-  return promise;
-};
 
 const settle = (agreed: boolean) => {
   const current = asking;
   if (!current) return;
   if (agreed) {
-    const key = storageKey();
-    agreedThisRun.add(key);
+    agreedThisRun.add(current.key);
     try {
-      localStorage.setItem(key, "1");
+      localStorage.setItem(current.key, "1");
     } catch {}
   }
   asking = null;
   emit();
   current.resolve(agreed);
+};
+
+subscribeAuthSession(() => {
+  if (asking && !getAuthSessionSnapshot().isPending && asking.key !== storageKey()) settle(false);
+  emit();
+});
+
+export const requestAiConsent = (): Promise<boolean> => {
+  if (stored()) return Promise.resolve(true);
+  const key = storageKey();
+  if (asking?.key === key) return asking.promise;
+  if (asking) settle(false);
+  let resolve!: (agreed: boolean) => void;
+  const promise = new Promise<boolean>((done) => {
+    resolve = done;
+  });
+  asking = { key, resolve, promise };
+  emit();
+  return promise;
 };
 
 export const aiConsent = {

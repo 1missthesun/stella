@@ -2861,8 +2861,29 @@ static bool sourceIsRuneOnly() {
            exists(P.app() + L"\\packages\\desktop-rune\\host\\main.tsx");
 }
 
+// <root>\electron-fallback: the tree of a version stella-engine couldn't start (recoverStartFailure),
+// which then runs on Electron. "" when there is none.
+static string electronFallbackTree() {
+    string text;
+    if (!readFile(P.root + L"\\electron-fallback", text)) return string();
+    return trim(text);
+}
+
+// Whether HEAD is the version on the Electron fallback: only while HEAD is that tree, so the next
+// version is tried on stella-engine again.
+static bool onElectronFallback() {
+    string tree = electronFallbackTree();
+    if (tree.empty() || !gGit || !exists(P.app() + L"\\.git")) return false;
+    try {
+        return gGit->run({"rev-parse", "HEAD^{tree}"}, P.app()) == tree;
+    } catch (const LauncherError &) {
+        return false;
+    }
+}
+
 // Rune is the engine wherever the source supports it; --engine, the environment and the files
 // <root>\electron-engine and <root>\rune-engine choose one by hand, for sources that still have Electron.
+// A version stella-engine couldn't start runs on Electron (onElectronFallback).
 static bool engineRequested() {
     if (sourceIsRuneOnly()) {
         if (!O.engine.empty() && O.engine != L"rune")
@@ -2873,6 +2894,15 @@ static bool engineRequested() {
     if (!O.engineBin.empty()) return true;
     if (exists(P.root + L"\\electron-engine")) return false;
     if (exists(P.root + L"\\rune-engine")) return true;
+    if (onElectronFallback()) {
+        static string logged;
+        string tree = electronFallbackTree();
+        if (logged != tree) {
+            LOG("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one");
+            logged = tree;
+        }
+        return false;
+    }
     return engineAvailable();
 }
 
@@ -4815,34 +4845,88 @@ static void takePublishedEngineVersion() {
     }
 }
 
-// A new stella-engine that can't start (it stops before it is ready, or crashes twice right
-// after) goes back to the last working version, with its engine, without asking: the recovery
-// window would leave the person with no Stella until they find the button. Once per broken
-// version: <root>\engine-fallback lists the trees already left, so a version taken again and
-// failing again shows the window.
-static bool fallBackFromEngine(const string &ran) {
-    if (ran.empty() || ran == "local" || !O.engine.empty() || !O.engineBin.empty()) return false;
+// Whether a version that couldn't start on stella-engine can run on Electron instead: it still
+// has the Electron app, and no engine was chosen by hand (--engine, --engine-bin, the environment,
+// <root>\electron-engine or <root>\rune-engine).
+static bool electronFallbackPossible() {
+    return exists(P.app() + L"\\packages\\desktop\\electron\\start.mjs") && O.engine.empty() && O.engineBin.empty() &&
+           !exists(P.root + L"\\electron-engine") && !exists(P.root + L"\\rune-engine");
+}
+
+// A start that failed (Stella stopped before it was ready, reported a failure, or crashed twice
+// right after) heals without asking: the recovery window would leave the person with no Stella
+// until they find the button, and a version that can't start can't update itself. In order:
+//  1. back to the last working version (refs/stella/known-good), with this install's own changes
+//     since then on top when they apply again onto it;
+//  2. this version on Electron, when it ran on stella-engine and still has Electron: a Rune-only
+//     gap (the engine, or Electron API Rune's shim lacks) leaves it working, own changes and all;
+//  3. back to the last working version without those own changes when they didn't apply again
+//     (they stay under kReturnedFromRef).
+// Once per broken version: <root>\engine-fallback lists the trees already left
+// ("<tree> <engine|electron>"), <root>\electron-fallback the one on Electron, so a version taken
+// again and failing again goes on to the next step, then to a newer published version, then to
+// the window. True when something changed and Stella should start again.
+static bool recoverStartFailure(const string &ran) {
+    if (!gGit || !exists(P.app() + L"\\.git")) return false;
+    wstring app = P.app();
+    string headTree;
     try {
-        if (!hasKnownGood()) return false;
-        wstring app = P.app();
-        string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
-        string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
-        if (headTree == knownTree) return false;
-        string headEngine = pinnedEngine("HEAD"), knownEngine = pinnedEngine(kKnownGoodRef);
-        if (!headEngine.empty() && headEngine == knownEngine) return false;
-        wstring listPath = P.root + L"\\engine-fallback";
-        string list;
-        readFile(listPath, list);
-        if (list.find(headTree) != string::npos) return false;
-        writeFileAtomic(listPath, list + headTree + " " + ran + "\n");
-        LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)", ran.c_str(),
-            knownEngine.empty() ? "Electron" : knownEngine.c_str());
-        gUi->starting("Restoring the last working version…", 0, 0.3, false);
-        return returnToKnownGood(true);
-    } catch (const LauncherError &e) {
-        LOG("recovery: going back failed: %s", e.message.c_str());
+        headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
+    } catch (const LauncherError &) {
         return false;
     }
+    wstring listPath = P.root + L"\\engine-fallback";
+    auto noteLeft = [&]() {
+        string list;
+        readFile(listPath, list);
+        writeFileAtomic(listPath, list + headTree + " " + (ran.empty() ? string("electron") : ran) + "\n");
+    };
+    bool declined = false;
+    try {
+        if (hasKnownGood()) {
+            string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
+            string list;
+            readFile(listPath, list);
+            if (knownTree != headTree && list.find(headTree) == string::npos) {
+                string knownEngine = pinnedEngine(kKnownGoodRef);
+                LOG("recovery: this version (tree %s, %s %s) could not start; going back to the last working version "
+                    "(tree %s, engine %s)",
+                    short12(headTree).c_str(), ran.empty() ? "on" : "stella-engine", ran.empty() ? "Electron" : ran.c_str(),
+                    short12(knownTree).c_str(), knownEngine.empty() ? "Electron" : knownEngine.c_str());
+                gUi->starting("Restoring the last working version…", 0, 0.3, false);
+                if (returnToKnownGood(true)) {
+                    noteLeft();
+                    return true;
+                }
+                declined = true;
+            }
+        }
+    } catch (const LauncherError &e) {
+        LOG("recovery: going back failed: %s", e.message.c_str());
+    }
+    if (!ran.empty() && electronFallbackPossible() && electronFallbackTree() != headTree) {
+        if (writeFileAtomic(P.root + L"\\electron-fallback", headTree + "\n")) {
+            LOG("recovery: stella-engine %s could not start this version (tree %s); starting it on Electron until the "
+                "next version",
+                ran.c_str(), short12(headTree).c_str());
+            return true;
+        }
+        LOG("recovery: could not write electron-fallback");
+    }
+    if (declined) {
+        LOG("recovery: going back to the last working version without this install's own changes since it; they stay "
+            "under %s",
+            kReturnedFromRef);
+        gUi->starting("Restoring the last working version…", 0, 0.3, false);
+        try {
+            returnToKnownGood(false);
+            noteLeft();
+            return true;
+        } catch (const LauncherError &e) {
+            LOG("recovery: going back failed: %s", e.message.c_str());
+        }
+    }
+    return false;
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
@@ -5925,7 +6009,7 @@ static int run() {
                 if (!outcome.reason.empty()) {
                     LOG("launcher: %s", outcome.reason.c_str());
                     if (setupActive(SetupInstall)) setupEnd(SetupInstall, "failed", outcome.reason);
-                    if (fallBackFromEngine(ranEngine) || pullForwardAfterFailure()) {
+                    if (recoverStartFailure(ranEngine) || pullForwardAfterFailure()) {
                         crashTimes.clear();
                         continue;
                     }
@@ -5964,7 +6048,7 @@ static int run() {
                     outcome.detail.c_str(), crashTimes.size());
                 if (crashTimes.size() >= 2) {
                     crashTimes.clear();
-                    if (fallBackFromEngine(ranEngine)) continue;
+                    if (recoverStartFailure(ranEngine)) continue;
                     failed = true;
                     reason = "Stella crashed twice shortly after starting (" + outcome.detail + ").";
                     output = outcome.output;
@@ -5974,7 +6058,7 @@ static int run() {
                 break;
             }
             case OutcomeKind::Failed:
-                if (fallBackFromEngine(ranEngine)) {
+                if (recoverStartFailure(ranEngine)) {
                     LOG("launcher: %s", outcome.reason.c_str());
                     continue;
                 }

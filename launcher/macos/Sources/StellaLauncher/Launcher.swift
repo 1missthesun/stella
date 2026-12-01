@@ -406,7 +406,7 @@ final class Launcher {
                     return nil
                 case let .quitBeforeReady(output):
                     log("launcher: Stella quit before it finished starting.")
-                    guard fallBackFromEngine() || pullForwardAfterFailure() else {
+                    guard recoverStartFailure() || pullForwardAfterFailure() else {
                         if setup.active(.install) {
                             setup.end(.install, "failed", failure: "Stella quit before it finished starting.")
                         }
@@ -427,11 +427,11 @@ final class Launcher {
                     log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); recent early crashes \(crashTimes.count)")
                     if crashTimes.count >= 2 {
                         crashTimes = []
-                        if fallBackFromEngine() { continue }
+                        if recoverStartFailure() { continue }
                         return ("Stella crashed twice shortly after starting (\(detail)).", output, .start)
                     }
                 case let .failed(reason, output):
-                    if fallBackFromEngine() {
+                    if recoverStartFailure() {
                         log("launcher: \(reason)")
                         continue
                     }
@@ -904,6 +904,7 @@ final class Launcher {
 
     /// Rune is the engine wherever the source supports it; --engine, the environment and the files
     /// <root>/electron-engine and <root>/rune-engine choose one by hand, for sources that still have Electron.
+    /// A version stella-engine couldn't start runs on Electron (onElectronFallback).
     private var engineRequested: Bool {
         if sourceIsRuneOnly { return true }
         if let engine = options.engine { return engine == "rune" }
@@ -911,7 +912,34 @@ final class Launcher {
         let fm = FileManager.default
         if fm.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path) { return false }
         if fm.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path) { return true }
+        if onElectronFallback {
+            if let tree = electronFallbackTree, loggedElectronFallback != tree {
+                log("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one")
+                loggedElectronFallback = tree
+            }
+            return false
+        }
         return Install.engineAvailable(paths: paths)
+    }
+
+    private var loggedElectronFallback: String?
+
+    /// <root>/electron-fallback: the tree of a version stella-engine couldn't start
+    /// (recoverStartFailure), which then runs on Electron.
+    private var electronFallbackTree: String? {
+        let text = (try? String(contentsOf: paths.root.appendingPathComponent("electron-fallback"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
+
+    /// Whether HEAD is the version on the Electron fallback: only while HEAD is that tree, so the
+    /// next version is tried on stella-engine again.
+    private var onElectronFallback: Bool {
+        guard let tree = electronFallbackTree,
+              FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path),
+              let (git, _) = try? tools(quiet: true),
+              let head = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app) else { return false }
+        return head == tree
     }
 
     /// quiet: hydration's (Stella is already open; the launcher window stays hidden).
@@ -1432,37 +1460,89 @@ final class Launcher {
         return engine["version"] as? String
     }
 
-    /// A new stella-engine that can't start (it stops before it is ready, or crashes twice
-    /// right after) goes back to the last working version, with its engine, without asking:
-    /// the recovery window would leave the person with no Stella until they find the button.
-    /// Once per broken version: <root>/engine-fallback lists the trees already left, so a
-    /// version taken again and failing again shows the window.
-    private func fallBackFromEngine() -> Bool {
-        guard let ran = engine?.version, ran != "local", options.engine == nil, options.engineBin == nil,
-              hasKnownGood(), let (git, _) = try? tools() else { return false }
-        let app = paths.app
-        guard let headTree = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: app),
-              let knownTree = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: app),
-              headTree != knownTree else { return false }
-        let headEngine = pinnedEngine(git, "HEAD"), knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
-        if let headEngine, headEngine == knownEngine { return false }
+    /// Whether a version that couldn't start on stella-engine can run on Electron instead: it
+    /// still has the Electron app, and no engine was chosen by hand (--engine, --engine-bin, the
+    /// environment, <root>/electron-engine or <root>/rune-engine).
+    private var electronFallbackPossible: Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: paths.app.appendingPathComponent("packages/desktop/electron/start.mjs").path)
+            && options.engine == nil && options.engineBin == nil
+            && !fm.fileExists(atPath: paths.root.appendingPathComponent("electron-engine").path)
+            && !fm.fileExists(atPath: paths.root.appendingPathComponent("rune-engine").path)
+    }
+
+    /// A start that failed (Stella stopped before it was ready, reported a failure, or crashed
+    /// twice right after) heals without asking: the recovery window would leave the person with
+    /// no Stella until they find the button, and a version that can't start can't update itself.
+    /// In order:
+    ///  1. back to the last working version (refs/stella/known-good), with this install's own
+    ///     changes since then on top when they apply again onto it;
+    ///  2. this version on Electron, when it ran on stella-engine and still has Electron: a
+    ///     Rune-only gap (the engine, or Electron API Rune's shim lacks) leaves it working, own
+    ///     changes and all;
+    ///  3. back to the last working version without those own changes when they didn't apply
+    ///     again (they stay under returnedFromRef).
+    /// Once per broken version: <root>/engine-fallback lists the trees already left
+    /// ("<tree> <engine|electron>"), <root>/electron-fallback the one on Electron, so a version
+    /// taken again and failing again goes on to the next step, then to a newer published
+    /// version, then to the window. True when something changed and Stella should start again.
+    private func recoverStartFailure() -> Bool {
+        let ran = engine?.version
+        guard FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path),
+              let (git, _) = try? tools(),
+              let headTree = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app) else { return false }
         let list = paths.root.appendingPathComponent("engine-fallback")
-        let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
-        if left.contains(headTree) { return false }
-        try? (left + "\(headTree) \(ran)\n").write(to: list, atomically: true, encoding: .utf8)
-        log("recovery: stella-engine \(ran) could not start; going back to the last working version (engine \(knownEngine ?? "Electron"))")
-        ui.update {
-            $0.phase = .starting
-            $0.status = "Restoring the last working version…"
-            $0.progress = 0
-            $0.progressTo = 0.30
+        let noteLeft = {
+            let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
+            try? (left + "\(headTree) \(ran ?? "electron")\n").write(to: list, atomically: true, encoding: .utf8)
         }
-        do {
-            return try returnToKnownGood(automatic: true)
-        } catch {
-            log("recovery: going back failed: \(error)")
-            return false
+        let restoring = {
+            self.ui.update {
+                $0.phase = .starting
+                $0.status = "Restoring the last working version…"
+                $0.progress = 0
+                $0.progressTo = 0.30
+            }
         }
+        var declined = false
+        if hasKnownGood(),
+           let knownTree = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app),
+           knownTree != headTree,
+           !((try? String(contentsOf: list, encoding: .utf8)) ?? "").contains(headTree) {
+            let knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
+            log("recovery: this version (tree \(headTree.prefix(12)), \(ran.map { "stella-engine \($0)" } ?? "on Electron")) could not start; going back to the last working version (tree \(knownTree.prefix(12)), engine \(knownEngine ?? "Electron"))")
+            restoring()
+            do {
+                if try returnToKnownGood(automatic: true) {
+                    noteLeft()
+                    return true
+                }
+                declined = true
+            } catch {
+                log("recovery: going back failed: \(error)")
+            }
+        }
+        if let ran, electronFallbackPossible, electronFallbackTree != headTree {
+            do {
+                try "\(headTree)\n".write(to: paths.root.appendingPathComponent("electron-fallback"), atomically: true, encoding: .utf8)
+                log("recovery: stella-engine \(ran) could not start this version (tree \(headTree.prefix(12))); starting it on Electron until the next version")
+                return true
+            } catch {
+                log("recovery: could not write electron-fallback: \(error)")
+            }
+        }
+        if declined {
+            log("recovery: going back to the last working version without this install's own changes since it; they stay under \(Launcher.returnedFromRef)")
+            restoring()
+            do {
+                try returnToKnownGood(automatic: false)
+                noteLeft()
+                return true
+            } catch {
+                log("recovery: going back failed: \(error)")
+            }
+        }
+        return false
     }
 
     /// Back to the last working version. Automatic (a start that failed) only when this

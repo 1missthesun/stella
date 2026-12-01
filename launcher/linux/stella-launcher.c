@@ -2806,9 +2806,34 @@ static int rune_only_unmet(void) {
     return 0;
 }
 
+/* <root>/electron-fallback: the tree of a version stella-engine couldn't start
+ * (recover_start_failure), which then runs on Electron. Only while HEAD is that
+ * tree: the next version is tried on stella-engine again. */
+static char *electron_fallback_tree(void) {
+    char *path = xasprintf("%s/electron-fallback", P.root), *text = read_file(path, NULL), *end;
+    free(path);
+    if (!text) return NULL;
+    for (end = text + strlen(text); end > text && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' '); end--) end[-1] = 0;
+    if (!*text) { free(text); return NULL; }
+    return text;
+}
+
+static int on_electron_fallback(void) {
+    char *tree = electron_fallback_tree(), *git_dir, *head_tree = NULL;
+    int on = 0;
+    if (!tree) return 0;
+    git_dir = xasprintf("%s/.git", P.app);
+    if (g_git && file_exists(git_dir) && (head_tree = GIT("rev-parse", "HEAD^{tree}"))) on = !strcmp(tree, head_tree);
+    free(git_dir);
+    free(head_tree);
+    free(tree);
+    return on;
+}
+
 /* Rune is the engine wherever the source supports it. --engine, the
  * environment and the files <root>/electron-engine and <root>/rune-engine
- * choose one by hand, for sources that still have Electron. */
+ * choose one by hand, for sources that still have Electron. A version
+ * stella-engine couldn't start runs on Electron (on_electron_fallback). */
 static int engine_requested(void) {
     static int electron_logged;
     char *flag;
@@ -2824,6 +2849,16 @@ static int engine_requested(void) {
     on = file_exists(flag);
     free(flag);
     if (on) return 1;
+    if (on_electron_fallback()) {
+        static char logged_tree[64];
+        char *tree = GIT("rev-parse", "HEAD^{tree}");
+        if (tree && strncmp(logged_tree, tree, sizeof(logged_tree) - 1) != 0) {
+            LOG("launcher: this version couldn't start on stella-engine here; it runs on Electron until the next one");
+            snprintf(logged_tree, sizeof(logged_tree), "%s", tree);
+        }
+        free(tree);
+        return 0;
+    }
     if (engine_available() && wayland_session() && engine_libraries_present()) return 1;
     if (!electron_logged) LOG("launcher: this version keeps Electron here");
     electron_logged = 1;
@@ -3780,8 +3815,9 @@ static Outcome supervise(const char *electron_bin) {
             } else {
                 result.kind = OUT_QUIT;
                 /* Quitting before it was ready when nobody asked: a version that
-                 * can't start looks like this (launcher_run tries the last working
-                 * engine and a newer published version, then shows the failure). */
+                 * can't start looks like this (launcher_run heals it with
+                 * recover_start_failure or a newer published version, then shows
+                 * the failure). */
                 if (ready_at == 0 && !quit_requested && !expected_exit)
                     result.reason = xstrdup("Stella quit before it finished starting.");
             }
@@ -5714,40 +5750,113 @@ out:
     free(to);
 }
 
-/* A new stella-engine that can't start (it stops before it is ready, or
- * crashes twice right after) goes back to the last working version, with
- * its engine, without asking: the recovery window would leave the person
- * with no Stella until they find the button. Once per broken version: the
- * file engine-fallback lists the trees already left, so a version taken
- * again and failing again shows the window. */
-static int fall_back_from_engine(const char *ran_engine) {
-    char *head_tree, *known_tree, *head_engine, *known_engine, *list_path, *list;
-    int go = 0;
-    if (!ran_engine || !strcmp(ran_engine, "local") || O.engine || O.engine_bin || !has_known_good()) return 0;
-    head_tree = GIT("rev-parse", "HEAD^{tree}");
-    known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
-    head_engine = pinned_engine("HEAD");
-    known_engine = pinned_engine(KNOWN_GOOD_REF);
+/* Whether a version that couldn't start on stella-engine can run on Electron
+ * instead: it still has the Electron app, and no engine was chosen by hand
+ * (--engine, --engine-bin, the environment, <root>/electron-engine or
+ * <root>/rune-engine). */
+static int electron_fallback_possible(void) {
+    char *flag, *start = xasprintf("%s/packages/desktop/electron/start.mjs", P.app);
+    int ok = file_exists(start) && !O.engine && !O.engine_bin;
+    free(start);
+    if (ok) {
+        flag = xasprintf("%s/electron-engine", P.root);
+        ok = !file_exists(flag);
+        free(flag);
+    }
+    if (ok) {
+        flag = xasprintf("%s/rune-engine", P.root);
+        ok = !file_exists(flag);
+        free(flag);
+    }
+    return ok;
+}
+
+/* A start that failed (Stella stopped before it was ready, reported a failure,
+ * or crashed twice right after) heals without asking: the recovery window
+ * would leave the person with no Stella until they find the button, and a
+ * version that can't start can't update itself. In order:
+ *  1. back to the last working version (refs/stella/known-good), with this
+ *     install's own changes since then on top when they apply again onto it;
+ *  2. this version on Electron, when it ran on stella-engine and still has
+ *     Electron: a Rune-only gap (the engine, or Electron API Rune's shim
+ *     lacks) leaves it working, own changes and all;
+ *  3. back to the last working version without those own changes when they
+ *     didn't apply again (they stay under RETURNED_FROM_REF).
+ * Once per broken version: <root>/engine-fallback lists the trees already
+ * left ("<tree> <engine|electron>"), <root>/electron-fallback the one on
+ * Electron, so a version taken again and failing again goes on to the next
+ * step, then to a newer published version, then to the window. 1 when
+ * something changed and Stella should start again. */
+static int recover_start_failure(const char *ran_engine) {
+    char *head_tree = NULL, *known_tree = NULL, *list_path = NULL, *list = NULL, *on_electron = NULL, *git_dir;
+    int go = 0, declined = 0, rc;
+    if (!g_git) return 0;
+    git_dir = xasprintf("%s/.git", P.app);
+    rc = file_exists(git_dir);
+    free(git_dir);
+    if (!rc || !(head_tree = GIT("rev-parse", "HEAD^{tree}"))) return 0;
     list_path = xasprintf("%s/engine-fallback", P.root);
     list = read_file(list_path, NULL);
-    if (head_tree && known_tree && strcmp(head_tree, known_tree) != 0 &&
-        !(head_engine && known_engine && !strcmp(head_engine, known_engine)) && !(list && strstr(list, head_tree))) {
-        FILE *f = fopen(list_path, "a");
-        if (f) {
-            fprintf(f, "%s %s\n", head_tree, ran_engine);
-            fclose(f);
-        }
-        LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)",
-            ran_engine, known_engine ? known_engine : "Electron");
+    if (has_known_good() && (known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}")) && strcmp(head_tree, known_tree) != 0 &&
+        !(list && strstr(list, head_tree))) {
+        char *known_engine = pinned_engine(KNOWN_GOOD_REF);
+        LOG("recovery: this version (tree %.12s, %s %s) could not start; going back to the last working version "
+            "(tree %.12s, engine %s)",
+            head_tree, ran_engine ? "stella-engine" : "on", ran_engine ? ran_engine : "Electron", known_tree,
+            known_engine ? known_engine : "Electron");
+        free(known_engine);
         progress_show("Restoring the last working version…", 0, 0.30);
-        int rc = return_to_known_good(1);
-        if (rc == 0) go = 1;
-        else if (rc < 0) LOG("recovery: going back failed: %s", last_error());
+        rc = return_to_known_good(1);
+        if (rc == 0) {
+            FILE *f = fopen(list_path, "a");
+            if (f) {
+                fprintf(f, "%s %s\n", head_tree, ran_engine ? ran_engine : "electron");
+                fclose(f);
+            }
+            go = 1;
+            goto out;
+        }
+        if (rc < 0) LOG("recovery: going back failed: %s", last_error());
+        else declined = 1;
     }
+    on_electron = electron_fallback_tree();
+    if (ran_engine && electron_fallback_possible() && !(on_electron && !strcmp(on_electron, head_tree))) {
+        char *path = xasprintf("%s/electron-fallback", P.root);
+        FILE *f = fopen(path, "w");
+        if (f) {
+            fprintf(f, "%s\n", head_tree);
+            fclose(f);
+            LOG("recovery: stella-engine %s could not start this version (tree %.12s); starting it on Electron until "
+                "the next version",
+                ran_engine, head_tree);
+            go = 1;
+        } else {
+            LOG("recovery: could not write %s: %s", path, strerror(errno));
+        }
+        free(path);
+        if (go) goto out;
+    }
+    if (declined) {
+        LOG("recovery: going back to the last working version without this install's own changes since it; they "
+            "stay under %s",
+            RETURNED_FROM_REF);
+        progress_show("Restoring the last working version…", 0, 0.30);
+        rc = return_to_known_good(0);
+        if (rc == 0) {
+            FILE *f = fopen(list_path, "a");
+            if (f) {
+                fprintf(f, "%s %s\n", head_tree, ran_engine ? ran_engine : "electron");
+                fclose(f);
+            }
+            go = 1;
+        } else {
+            LOG("recovery: going back failed: %s", last_error());
+        }
+    }
+out:
+    free(on_electron);
     free(list);
     free(list_path);
-    free(known_engine);
-    free(head_engine);
     free(known_tree);
     free(head_tree);
     return go;
@@ -5866,7 +5975,7 @@ static int launcher_run(void) {
                 if (outcome.reason) {
                     LOG("launcher: %s", outcome.reason);
                     if (setup_active(SETUP_INSTALL)) setup_end(SETUP_INSTALL, "failed", outcome.reason);
-                    if (fall_back_from_engine(ran_engine) || pull_forward_after_failure()) {
+                    if (recover_start_failure(ran_engine) || pull_forward_after_failure()) {
                         free(outcome.reason);
                         sl_free(&outcome.output);
                         free(outcome.detail);
@@ -5919,7 +6028,7 @@ static int launcher_run(void) {
                     outcome.detail, crash_count);
                 if (crash_count >= 2) {
                     crash_count = 0;
-                    if (fall_back_from_engine(ran_engine)) {
+                    if (recover_start_failure(ran_engine)) {
                         sl_free(&outcome.output);
                         free(outcome.detail);
                         command = CMD_START;
@@ -5937,7 +6046,7 @@ static int launcher_run(void) {
                 break;
             }
             case OUT_FAILED:
-                if (fall_back_from_engine(ran_engine)) {
+                if (recover_start_failure(ran_engine)) {
                     LOG("launcher: %s", outcome.reason);
                     free(outcome.reason);
                     sl_free(&outcome.output);

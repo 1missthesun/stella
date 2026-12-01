@@ -29,7 +29,13 @@ import {
   PERSONALITY_FILE,
 } from "@stella/node-shared/memory/memory-layout.js";
 import { tokenSubject } from "../engine-account-access.js";
-import { LocalMemoryFiles, sha256Hex } from "./local-memory-files.js";
+import {
+  LocalMemoryFiles,
+  MemoriesRootChanged,
+  sameMemoriesRoot,
+  sha256Hex,
+  type MemoriesRoot,
+} from "./local-memory-files.js";
 import { memoryMergeBrief, type MemoryMerge } from "./memory-merge-brief.js";
 import {
   planMemorySync,
@@ -63,6 +69,12 @@ type SyncState = {
   owner: string | null;
   epoch: string | null;
   files: Record<string, SyncedPair>;
+  /**
+   * The memories/ folder the memories/ pairs in `files` were verified against. Only that folder
+   * may turn a missing file into an account deletion. `undefined` is a state written before
+   * folders were identified, which trusts whatever folder is there.
+   */
+  memoriesRoot?: MemoriesRoot | null;
   refused: Record<string, string>;
   refusals?: Record<string, Omit<Refusal, "sha">>;
   merges: PendingMerge[];
@@ -74,6 +86,7 @@ const emptyState = (): SyncState => ({
   owner: null,
   epoch: null,
   files: {},
+  memoriesRoot: null,
   refused: {},
   refusals: {},
   merges: [],
@@ -85,6 +98,16 @@ const isPair = (value: unknown): value is SyncedPair =>
   value !== null &&
   typeof (value as SyncedPair).local === "string" &&
   typeof (value as SyncedPair).cloud === "string";
+
+const parseRoot = (value: unknown): MemoriesRoot | null => {
+  if (typeof value !== "object" || value === null) return null;
+  const root = value as Partial<MemoriesRoot>;
+  return typeof root.dev === "string" &&
+    typeof root.ino === "string" &&
+    (typeof root.generation === "string" || root.generation === null)
+    ? { dev: root.dev, ino: root.ino, generation: root.generation }
+    : null;
+};
 
 const parseState = (raw: string): SyncState => {
   const value = JSON.parse(raw) as Partial<SyncState>;
@@ -109,6 +132,7 @@ const parseState = (raw: string): SyncState => {
     owner: typeof value.owner === "string" ? value.owner : null,
     epoch: typeof value.epoch === "string" ? value.epoch : null,
     files,
+    ...("memoriesRoot" in value ? { memoriesRoot: parseRoot(value.memoriesRoot) } : {}),
     refused,
     refusals,
     merges: Array.isArray(value.merges)
@@ -295,7 +319,7 @@ export class MemorySyncService {
     try {
       const [state, local] = await Promise.all([this.loadState(), this.local.scan()]);
       const synced = state.owner === subject ? state.files : {};
-      for (const [file, sha] of local) {
+      for (const [file, sha] of local.files) {
         if (synced[file]?.local !== sha) waitingFiles += 1;
       }
     } catch (error) {
@@ -328,7 +352,7 @@ export class MemorySyncService {
       return { ok: false, error: "This computer's memory is not on hold." };
     }
     const work = (async () => {
-      const files = await this.local.scan();
+      const { files } = await this.local.scan();
       for (const relative of files.keys()) {
         await fs.rm(this.local.absolute(relative), { force: true });
       }
@@ -365,7 +389,10 @@ export class MemorySyncService {
 
   private async hasUnsyncedEdits(): Promise<boolean> {
     try {
-      const [state, local] = await Promise.all([this.loadState(), this.local.scan()]);
+      const [state, { files: local }] = await Promise.all([
+        this.loadState(),
+        this.local.scan(),
+      ]);
       if (state.owner !== null && state.owner !== this.subject) return false;
       return state.epoch === null ? local.size > 0 : !this.matchesState(state, local);
     } catch {
@@ -522,7 +549,14 @@ export class MemorySyncService {
       this.publish({ phase: "held", heldReason: "other_account" });
       return;
     }
-    const local = await this.local.scan();
+    let scanned;
+    try {
+      scanned = await this.local.scan();
+    } catch (error) {
+      if (error instanceof MemoriesRootChanged) throw new PassStopped("MEMORIES_ROOT_CHANGED");
+      throw error;
+    }
+    const local = scanned.files;
     if (
       mode === "local" &&
       state.epoch !== null &&
@@ -560,15 +594,40 @@ export class MemorySyncService {
 
     const cloud = new Map(listing.files.map((file) => [file.path, file.sha]));
     const files: Record<string, SyncedPair> = { ...state.files };
-    if (!this.local.memoriesDirFound) {
-      // A memories/ folder that is gone as a whole was lost or moved, not emptied by the user:
-      // the account's memories come back here instead of being deleted from every device.
+    let root = scanned.root;
+    const rootTrusted =
+      root !== null &&
+      (state.memoriesRoot === undefined || sameMemoriesRoot(state.memoriesRoot, root));
+    if (!rootTrusted) {
+      // A memories/ folder that is gone, moved or replaced as a whole was not emptied by the
+      // user: the account's memories come back here instead of being deleted from every device.
+      // The forgotten base is saved before anything is written, so an interrupted restore never
+      // reads the files it has yet to bring back as deletions.
       const forgotten = Object.keys(files).filter((file) => file.startsWith(`${MEMORIES_DIR}/`));
       for (const file of forgotten) delete files[file];
-      if (forgotten.length > 0) {
-        this.log("memory_sync.memories_dir_missing", { files: forgotten.length });
+      if (forgotten.length > 0 || state.memoriesRoot !== null) {
+        state = { ...state, files: { ...files }, memoriesRoot: null };
+        await this.saveState(state);
+        this.log("memory_sync.memories_dir_replaced", {
+          files: forgotten.length,
+          missing: root === null,
+        });
       }
     }
+    if (root !== null) {
+      try {
+        root = await this.local.ensureGeneration(root);
+      } catch (error) {
+        if (error instanceof MemoriesRootChanged) throw new PassStopped("MEMORIES_ROOT_CHANGED");
+        this.log("memory_sync.root_marker_failed", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const verifiedRoot = async (): Promise<MemoriesRoot | null> => {
+      const now = await this.local.root().catch(() => null);
+      return root !== null && sameMemoriesRoot(root, now) ? root : null;
+    };
     const refused: Record<string, string> = {};
     const refusals: Record<string, Omit<Refusal, "sha">> = {};
     const now = Date.now();
@@ -589,6 +648,7 @@ export class MemorySyncService {
       backend,
       epoch: listing.memoryEpoch,
       importing,
+      root,
       files,
       refused,
       refusals,
@@ -633,21 +693,27 @@ export class MemorySyncService {
         merges.push(...this.preserved.splice(0));
       }
     } catch (error) {
+      const memoriesRoot = await verifiedRoot();
       if (error instanceof PassStopped) {
-        await this.saveState({ ...state, files, refused, refusals, merges });
+        await this.saveState({ ...state, files, memoriesRoot, refused, refusals, merges });
         this.log("memory_sync.stopped", { reason: error.reason });
         this.request("full", UNSETTLED_RETRY_MS);
         return;
       }
-      await this.saveState({ ...state, files, refused, refusals, merges });
+      await this.saveState({ ...state, files, memoriesRoot, refused, refusals, merges });
       throw error;
     }
 
+    const memoriesRoot = await verifiedRoot();
+    if (memoriesRoot === null && (await this.local.root().catch(() => null)) !== null) {
+      settled = false;
+    }
     state = {
       ...state,
       owner: subject,
       epoch: listing.memoryEpoch,
       files,
+      memoriesRoot,
       refused,
       refusals,
       merges: await this.handOffMerges(merges),
@@ -739,6 +805,7 @@ export class MemorySyncService {
       backend: BackendClient;
       epoch: string;
       importing: boolean;
+      root: MemoriesRoot | null;
       files: Record<string, SyncedPair>;
       refused: Record<string, string>;
       refusals: Record<string, Omit<Refusal, "sha">>;
@@ -807,6 +874,7 @@ export class MemorySyncService {
         return true;
       }
       case "deleteCloud": {
+        if (!(await this.local.stillAbsent(action.path, context.root))) return false;
         const outcome = await this.callCloud(() =>
           backend.call("memory.files.delete", {
             ...fence,
@@ -916,9 +984,13 @@ export class MemorySyncService {
     await fs.mkdir(this.stateDir, { recursive: true });
     const file = path.join(this.stateDir, STATE_FILE);
     const temporary = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, {
-      mode: 0o600,
-    });
+    const handle = await fs.open(temporary, "w", 0o600);
+    try {
+      await handle.writeFile(`${JSON.stringify(state, null, 2)}\n`);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(temporary, file);
   }
 

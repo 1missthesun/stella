@@ -18,9 +18,11 @@ import UIKit
 ///   `Application Support/p2p`. A key this app already made stays;
 /// - from AsyncStorage (`Application Support/<bundle id>/RCTAsyncLocalStorage_V1`: `manifest.json`,
 ///   values over 1 KB in files named by the key's MD5) the computer chats it knew, the computer a
-///   signed-out launch reopened, whether onboarding was seen, its unsent messages (staged for
-///   js/legacy-import.ts, which writes them in the outbox's own format) and Views' saved values
-///   (into `Documents/stella-views`, js/replace/web/views/storage.ts).
+///   signed-out launch reopened, whether onboarding was seen, Views' saved values (into
+///   `Documents/stella-views`, js/replace/web/views/storage.ts) and its unsent messages: those to
+///   Stella (the chat's and CarPlay's outboxes) staged for js/legacy-import.ts, which writes them in
+///   the outbox's own format; those to a paired computer (by computer, with their picked files
+///   copied out of its cache) into js/legacy-unsent.ts's list, as android/…/LegacyMigration.kt does.
 ///
 /// Only an install that still has the React Native app's files is one it replaced: Keychain items
 /// outlive a deleted app, its files don't, so a clean install never brings back an old account's
@@ -54,8 +56,15 @@ enum LegacyMigration {
   private static let rnDeviceId = "stella-mobile_phone-access.mobile-device-id"
   private static let rnServers = "stella-mobile.servers.v1"
   private static let rnActiveServer = "stella-mobile.active-server.v1"
-  private static let rnCloudOutbox = "stella-mobile-cloud-chat-outbox-v1"
-  private static let rnP2pOutbox = "stella-mobile-p2p-chat-outbox-v1"
+  /// Messages to Stella: the chat's and CarPlay's outboxes (desktop-chat-outbox-state.ts records),
+  /// and the computer chats' one of builds after 1.0.49 (records under the `p2p` account).
+  private static let rnStellaOutboxes = ["stella-mobile-cloud-chat-outbox-v1", "stella-mobile-carplay-chat-outbox-v1", "stella-mobile-p2p-chat-outbox-v1"]
+  /// Messages to a paired computer, by computer (lib/p2p/computer-chat.ts `OutboxItem[]`).
+  private static let rnComputerOutbox = "stella-p2p-outbox-v1:"
+  /// js/legacy-unsent.ts.
+  private static let unsentKey = "stella-mobile.legacy-unsent.v1"
+  private static let unsentHandledKey = "stella-mobile.legacy-unsent.handled.v1"
+  private static let maxAttachmentBytes = 200 * 1024 * 1024
   private static let rnOnboardingSeen = "stella-mobile:onboarding-seen"
 
   // This app's: desktop-ui's auth storage (js/servers.ts keeps these two in the Keychain) and
@@ -209,7 +218,11 @@ enum LegacyMigration {
       state.link = try copyDeviceLink(from: paths.p2pFrom, to: paths.p2pTo)
     }
 
-    try step("local") { try importLocal(paths, async, activeServer: expo.values[rnActiveServer]) }
+    try step("local") { try importLocal(paths, async) }
+    // Each once: the JS takes the staged messages and the person settles the unsent ones, so a
+    // later run must never put them back.
+    try step("outbox") { try stageOutbox(async, activeServer: expo.values[rnActiveServer]) }
+    try step("unsent") { try importUnsent(paths, async) }
   }
 
   private static func importScope(_ scope: String, _ expo: ExpoValues) throws {
@@ -239,7 +252,7 @@ enum LegacyMigration {
     }
   }
 
-  private static func importLocal(_ paths: Paths, _ async: AsyncStorage, activeServer: String?) throws {
+  private static func importLocal(_ paths: Paths, _ async: AsyncStorage) throws {
     if let chats = async.value(p2pChats) { try putPlainIfAbsent(p2pChats, chats) }
     // The earlier app reopened that computer's chat only when it launched signed out.
     let last = async.value(p2pLast)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -251,19 +264,6 @@ enum LegacyMigration {
     }
     if let mode = async.value(colorMode), ["light", "dark", "system"].contains(mode) {
       try putPlainIfAbsent(colorMode, mode)
-    }
-
-    // Unsent messages: the outbox's format is the JS's, so js/legacy-import.ts writes them, into
-    // the storage of the server the earlier app was using.
-    let cloud = async.value(rnCloudOutbox)
-    let p2p = async.value(rnP2pOutbox)
-    if cloud != nil || p2p != nil {
-      let active = activeServer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      var staged: [String: Any] = ["version": 1, "scope": active.isEmpty || active == "hosted" ? "" : "srv.\(active)."]
-      if let cloud { staged["cloud"] = cloud }
-      if let p2p { staged["p2p"] = p2p }
-      let json = String(decoding: try JSONSerialization.data(withJSONObject: staged), as: UTF8.self)
-      try putPlainIfAbsent(stagedOutboxKey, json)
     }
 
     // Views' saved values: `stella-views:synced:v2:<account>:<view id>` (v1 had no account) and
@@ -282,6 +282,94 @@ enum LegacyMigration {
       guard let value = async.value(key) else { continue }
       try putFileIfAbsent(paths.views.appendingPathComponent(encodeURIComponent(file) + ".json"), Data(value.utf8))
     }
+  }
+
+  /// Unsent messages to Stella, as they were, merged into one list for js/legacy-import.ts, which
+  /// writes each into the outbox (the JS's format) in the storage of the server the earlier app was
+  /// using: `{version: 1, scope, cloud}`, as android/…/LegacyMigration.kt stages them.
+  private static func stageOutbox(_ async: AsyncStorage, activeServer: String?) throws {
+    var records: [Any] = []
+    for key in rnStellaOutboxes {
+      guard let raw = async.value(key) else { continue }
+      guard let list = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [Any] else { throw Retry(why: "an outbox didn't read") }
+      records += list.filter { $0 is [String: Any] }
+    }
+    if records.isEmpty { return }
+    let active = activeServer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let cloud = String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self)
+    let staged: [String: Any] = ["version": 1, "scope": active.isEmpty || active == "hosted" ? "" : "srv.\(active).", "cloud": cloud]
+    try putPlainIfAbsent(stagedOutboxKey, String(decoding: try JSONSerialization.data(withJSONObject: staged), as: UTF8.self))
+  }
+
+  /// Unsent messages to a paired computer name no account or conversation, so they can't become
+  /// outbox entries: they go to js/legacy-unsent.ts's list (the phone offers each to put back in the
+  /// composer or discard), their picked files copied out of the earlier app's cache, which its
+  /// cleanup or iOS may empty, into `Application Support/legacy-unsent/picked/<id>/<name>`.
+  private static func importUnsent(_ paths: Paths, _ async: AsyncStorage) throws {
+    var found: [[String: Any]] = []
+    for key in async.keys where key.hasPrefix(rnComputerOutbox) {
+      let computerId = String(key.dropFirst(rnComputerOutbox.count))
+      guard let raw = async.value(key), let list = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [Any] else { throw Retry(why: "a computer's outbox didn't read") }
+      for case let o as [String: Any] in list {
+        guard let requestId = o["requestId"] as? String, !requestId.isEmpty else { continue }
+        let id = "computer:\(computerId):\(requestId)"
+        var files: [[String: Any]] = []
+        for (index, a) in ((o["attachments"] as? [Any]) ?? []).compactMap({ $0 as? [String: Any] }).enumerated() {
+          files.append(try copyAttachment(id: id, index: index, a, into: paths.unsent))
+        }
+        var item: [String: Any] = ["id": id, "to": "computer", "computerId": computerId, "text": o["text"] as? String ?? "", "createdAt": (o["createdAt"] as? NSNumber)?.int64Value ?? 0, "attachments": files]
+        if let failed = o["failed"] as? String, !failed.isEmpty { item["failed"] = failed }
+        found.append(item)
+      }
+    }
+    if found.isEmpty { return }
+    // What the list has, then what's new that the person hasn't already settled.
+    var merged = (plain.string(forKey: unsentKey).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [[String: Any]]) ?? []
+    let handled = (plain.string(forKey: unsentHandledKey).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String]) ?? []
+    var ids = Set(merged.compactMap { $0["id"] as? String })
+    for item in found.sorted(by: { ($0["createdAt"] as? Int64 ?? 0) < ($1["createdAt"] as? Int64 ?? 0) }) {
+      let id = item["id"] as! String
+      if ids.contains(id) || handled.contains(id) { continue }
+      merged.append(item)
+      ids.insert(id)
+    }
+    try putPlain(unsentKey, String(decoding: try JSONSerialization.data(withJSONObject: merged), as: UTF8.self))
+  }
+
+  /// One picked file, copied (and read back) to a place fixed by its message and position, so a
+  /// rerun lands on the same copy. One that's gone, or too large, keeps its name only.
+  private static func copyAttachment(id: String, index: Int, _ a: [String: Any], into folder: URL) throws -> [String: Any] {
+    let fm = FileManager.default
+    let source = (a["uri"] as? String).flatMap(legacyFile)
+    let name = ((a["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? source?.lastPathComponent ?? "file").replacingOccurrences(of: "/", with: "_").prefix(120)
+    var out: [String: Any] = ["name": String(name), "kind": a["kind"] as? String == "image" ? "image" : "file"]
+    guard let source, let size = (try? fm.attributesOfItem(atPath: source.path))?[.size] as? Int, size > 0, size <= maxAttachmentBytes else { return out }
+    let digest = Insecure.MD5.hash(data: Data("\(id)/\(index)".utf8)).map { String(format: "%02x", $0) }.joined()
+    let dest = folder.appendingPathComponent("picked/\(digest)", isDirectory: true).appendingPathComponent(String(name))
+    if (try? Data(contentsOf: dest)) != (try? Data(contentsOf: source)) {
+      try? fm.removeItem(at: dest)
+      try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try fm.copyItem(at: source, to: dest)
+      guard (try? Data(contentsOf: dest)) == (try? Data(contentsOf: source)) else { throw Retry(why: "an unsent message's file didn't copy") }
+    }
+    var excluded = URLResourceValues()
+    excluded.isExcludedFromBackup = true
+    var root = folder
+    try? root.setResourceValues(excluded)
+    out["path"] = dest.path
+    return out
+  }
+
+  /// A file the earlier app named by its `file://` URI. The data container's path can change when
+  /// the app is updated, so a path in an earlier one is found again under this one's home.
+  private static func legacyFile(_ uri: String) -> URL? {
+    let path = uri.hasPrefix("file://") ? (URL(string: uri)?.path ?? String(uri.dropFirst(7))) : uri
+    guard path.hasPrefix("/") else { return nil }
+    if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+    // `…/Containers/Data/Application/<UUID>/Library/Caches/…`: the part after the container's UUID.
+    guard let container = path.range(of: #"/Application/[0-9A-Fa-f-]{36}/"#, options: .regularExpression) else { return nil }
+    let moved = (NSHomeDirectory() as NSString).appendingPathComponent(String(path[container.upperBound...]))
+    return FileManager.default.fileExists(atPath: moved) ? URL(fileURLWithPath: moved) : nil
   }
 
   /// The earlier app's `{mode, deviceId, setAt}` as desktop-ui's execution-target store keeps it.
@@ -427,6 +515,7 @@ enum LegacyMigration {
     let transcripts: URL
     let expoUpdates: URL
     let views: URL
+    let unsent: URL
 
     init() {
       let fm = FileManager.default
@@ -438,6 +527,7 @@ enum LegacyMigration {
       transcripts = documents.appendingPathComponent("SQLite", isDirectory: true).appendingPathComponent("stella-mobile-transcripts.db")
       expoUpdates = support.appendingPathComponent(".expo-internal", isDirectory: true)
       views = documents.appendingPathComponent("stella-views", isDirectory: true)
+      unsent = support.appendingPathComponent("legacy-unsent", isDirectory: true)
     }
 
     /// The earlier app's own files: only an install it was replaced by still has them.

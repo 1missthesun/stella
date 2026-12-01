@@ -927,8 +927,9 @@ class NodeReplKernel {
 
   async retireBrowserTabs(
     backends: readonly BrowserBackend[],
+    idleEpoch: number,
   ): Promise<readonly BrowserBackend[]> {
-    return (await this.browser.retireTabs?.(backends)) ?? [];
+    return (await this.browser.retireTabs?.(backends, idleEpoch)) ?? [];
   }
 
   async fillSecureField(
@@ -3296,8 +3297,9 @@ export class NodeReplKernelRegistry {
     if (!taskTabs || this.sweeping) return;
     this.sweeping = true;
     try {
-      for (const owner of taskTabs.due(now)) {
-        await this.retireOwnerTabs(owner, taskTabs.backends(owner)).catch(
+      for (const { owner, epoch } of taskTabs.due(now)) {
+        if (!taskTabs.idleSince(owner, epoch)) continue;
+        await this.retireOwnerTabs(owner, taskTabs.backends(owner), epoch).catch(
           () => undefined,
         );
       }
@@ -3309,13 +3311,14 @@ export class NodeReplKernelRegistry {
   private async retireOwnerTabs(
     owner: string,
     backends: readonly BrowserBackend[],
+    idleEpoch: number,
   ): Promise<void> {
     const taskTabs = this.options.taskTabs!;
     const kernels = [...this.kernels.values()].filter(
       (kernel) => kernel.browserSessionId === owner,
     );
     if (kernels.length > 0) {
-      for (const kernel of kernels) await kernel.retireBrowserTabs(backends);
+      for (const kernel of kernels) await kernel.retireBrowserTabs(backends, idleEpoch);
       return;
     }
     const session = this.browserSessionFactory({
@@ -3328,7 +3331,7 @@ export class NodeReplKernelRegistry {
       taskTabs,
     });
     try {
-      await session.retireTabs?.(backends);
+      await session.retireTabs?.(backends, idleEpoch);
     } finally {
       await session.dispose().catch(() => undefined);
     }

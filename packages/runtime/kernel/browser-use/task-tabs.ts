@@ -104,6 +104,8 @@ export class TaskTabs {
   private readonly owners: Record<string, OwnerRecord>;
   private readonly running = new Set<string>();
   private readonly persistedUsedAt = new Map<string, number>();
+  // Bumped whenever an owner starts or uses its tabs; a sweep picked at one epoch retires nothing after another.
+  private readonly activity = new Map<string, number>();
 
   constructor(private readonly file?: string) {
     let raw: unknown;
@@ -115,7 +117,21 @@ export class TaskTabs {
     this.owners = readOwners(raw);
   }
 
+  epoch(owner: string): number {
+    return this.activity.get(owner) ?? 0;
+  }
+
+  private touch(owner: string): void {
+    this.activity.set(owner, this.epoch(owner) + 1);
+  }
+
+  /** Whether the owner is still idle at the epoch a sweep selected it at. */
+  idleSince(owner: string, epoch: number): boolean {
+    return !this.running.has(owner) && this.epoch(owner) === epoch;
+  }
+
   used(owner: string, backend: Backend, now = Date.now()): void {
+    this.touch(owner);
     const record = (this.owners[owner] ??= { backends: [], usedAt: now });
     let changed = false;
     if (!record.backends.includes(backend)) {
@@ -133,6 +149,7 @@ export class TaskTabs {
   }
 
   started(owner: string): void {
+    this.touch(owner);
     this.running.add(owner);
     const record = this.owners[owner];
     if (record?.closeAt === undefined) return;
@@ -172,7 +189,7 @@ export class TaskTabs {
     };
   }
 
-  due(now = Date.now()): string[] {
+  due(now = Date.now()): Array<Readonly<{ owner: string; epoch: number }>> {
     return Object.entries(this.owners)
       .filter(
         ([owner, record]) =>
@@ -182,7 +199,7 @@ export class TaskTabs {
             ? savedWaitMs(record.closeAt, TASK_TABS_CLOSE_GRACE_MS, now) === 0
             : record.usedAt <= now - TASK_TABS_ORPHAN_AGE_MS),
       )
-      .map(([owner]) => owner);
+      .map(([owner]) => ({ owner, epoch: this.epoch(owner) }));
   }
 
   backends(owner: string): readonly Backend[] {

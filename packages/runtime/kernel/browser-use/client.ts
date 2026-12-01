@@ -212,7 +212,10 @@ export interface BrowserSessionClient {
   resolveDefaultBackend?(): Promise<Readonly<{ backend: BrowserBackend }>>;
   beginTurn?(turnId: string): void;
   endTurn?(turnId: string, behavior: BrowserTurnEndBehavior): Promise<void>;
-  retireTabs?(backends: readonly BrowserBackend[]): Promise<readonly BrowserBackend[]>;
+  retireTabs?(
+    backends: readonly BrowserBackend[],
+    idleEpoch: number,
+  ): Promise<readonly BrowserBackend[]>;
   dispose(): Promise<void>;
 }
 
@@ -1284,16 +1287,24 @@ export class BrowserSession implements BrowserSessionClient {
 
   async retireTabs(
     backends: readonly BrowserBackend[],
+    idleEpoch: number,
   ): Promise<readonly BrowserBackend[]> {
     if (this.disposed) return [];
     return await this.enqueue(async () => {
-      const turn = this.activeTurn ?? this.createTurnLease(randomUUID());
+      // A background sweep never borrows a live turn's lease: a task that started or used its tabs since the sweep
+      // picked it keeps them.
+      const idle = () =>
+        !this.activeTurn &&
+        (this.taskTabs?.idleSince(this.sessionId, idleEpoch) ?? true);
+      if (!idle()) return [];
+      const turn = this.createTurnLease(randomUUID());
       const targets = [...new Set([...this.activeTurnBackends, ...backends])];
       const retired: BrowserBackend[] = [];
       try {
         for (const backend of targets) {
+          if (!idle()) break;
           try {
-            if (await this.retireTabsOnBackend(turn, backend)) {
+            if (await this.retireTabsOnBackend(turn, backend, idle)) {
               retired.push(backend);
             }
           } catch {}
@@ -1311,17 +1322,18 @@ export class BrowserSession implements BrowserSessionClient {
           ).catch(() => undefined);
         }
       } finally {
-        if (this.activeTurn === turn) this.activeTurn = undefined;
-        this.activeTurnBackends.clear();
-        this.resetOwnerBinding();
-        if (this.socket) {
-          this.invalidateSocket(
-            this.socket,
-            new BrowserTransportError(
-              "connection_closed",
-              "Browser tabs retired.",
-            ),
-          );
+        if (!this.activeTurn) {
+          this.activeTurnBackends.clear();
+          this.resetOwnerBinding();
+          if (this.socket) {
+            this.invalidateSocket(
+              this.socket,
+              new BrowserTransportError(
+                "connection_closed",
+                "Browser tabs retired.",
+              ),
+            );
+          }
         }
       }
       return retired;
@@ -1335,6 +1347,7 @@ export class BrowserSession implements BrowserSessionClient {
       ownerLeaseIssuedAt: number;
     }>,
     backend: BrowserBackend,
+    idle: () => boolean,
   ): Promise<boolean> {
     if (backend === "in-app" && !this.usedInApp) {
       this.taskTabs?.retired(this.sessionId, backend);
@@ -1395,6 +1408,7 @@ export class BrowserSession implements BrowserSessionClient {
           (report !== undefined && reportMentionsTab(report, tab)),
       )
       .map((tab) => ({ tabId: tab.tabId, status: "handoff" }));
+    if (!idle()) return false;
     const finalized = await send("finalize_tabs", {
       keep,
       preserveMarked: true,

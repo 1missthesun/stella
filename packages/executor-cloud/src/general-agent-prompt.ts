@@ -15,34 +15,10 @@ export type GeneralAgentPromptSkills = {
   }>;
 };
 
-type GeneralAgentPromptWorkspace =
-  | {
-      workspace: "materialized";
-      drive?: DriveSyncResult;
-    }
-  | {
-      workspace: "lazy";
-    };
-
 export type GeneralAgentPromptOptions = {
   threadId?: string;
-  executionContext?: string;
   skills?: GeneralAgentPromptSkills;
-} & GeneralAgentPromptWorkspace;
-
-const lazyWorkspaceSentence = (workspaceRoot: string) => `No sandbox is \
-running yet. \`Read\`, \`Write\`, \`Edit\`, \`Grep\` and \`apply_patch\` work on \
-${workspaceRoot} directly. \`Bash\` first tries a lightweight shell over \
-the same files: ordinary text and file commands (cat, ls, find, grep, rg, sed, \
-awk, head, tail, sort, uniq, wc, cut, tr, jq, yq, diff, tar, xargs) with pipes, \
-redirects, quoting, globs, loops and functions. A command that needs anything \
-else (node, bun, git, a package install or build, the network, a background \
-job, tty, the user's drive, or any path outside ${workspaceRoot} such as /tmp) \
-runs whole in a full Linux sandbox instead. The sandbox starts on first use, \
-restores this world, synchronizes the user's drive into it, and runs every \
-later \`Bash\` of the turn. The switch is automatic and no command runs \
-in both, so never repeat a command because of where it ran. Call a workspace \
-tool before you reason about what a path contains.`;
+};
 
 const driveSection = (
   drive: DriveSyncResult | undefined,
@@ -154,17 +130,15 @@ which files appear on the card your report carries.`;
 export const generalAgentWorldGuidance = (workspaceRoot: string = WORLD_ROOT): string =>
   worldSection(workspaceRoot);
 
+/**
+ * Only what holds for the whole thread goes here: the CLI's launch arguments
+ * carry it, so anything that changes between turns (the drive's files, which
+ * computers are online) would stop a warm Claude process being reused. Those
+ * travel with each turn's input instead.
+ */
 export const buildGeneralAgentPrompt = (
   body: string,
   options: GeneralAgentPromptOptions,
-): string => {
-  const workspaceRoot = WORLD_ROOT;
-  const workspaceLines =
-    options.workspace === "lazy"
-      ? `\n\n${lazyWorkspaceSentence(workspaceRoot)}`
-      : driveSection(options.drive, workspaceRoot);
-  return `${body.trim()}
+): string => `${body.trim()}
 
-${worldSection(workspaceRoot)}${workspaceLines}${skillSection(options.skills)}${options.executionContext ? `\n\n${options.executionContext}` : ""}${options.threadId ? `\n\nThread ID: ${options.threadId}` : ""}`;
-};
-
+${worldSection(WORLD_ROOT)}${skillSection(options.skills)}${options.threadId ? `\n\nThread ID: ${options.threadId}` : ""}`;

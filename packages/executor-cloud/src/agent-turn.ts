@@ -50,6 +50,7 @@ import { toDriveFile, type ProducedFileReport } from "./produced-files.js";
 import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
 import {
   buildGeneralAgentPrompt,
+  driveHydrationNotice,
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
@@ -335,13 +336,10 @@ export const resolveOfficeBinPath = (): string | undefined => {
 export const CLOUD_GENERAL_PROMPT = (options: {
   body: string;
   threadId?: string;
-  drive?: DriveSyncResult;
   skills?: GeneralAgentPromptSkills;
 }): string =>
   buildGeneralAgentPrompt(options.body, {
-    workspace: "materialized",
     ...(options.threadId ? { threadId: options.threadId } : {}),
-    ...(options.drive ? { drive: options.drive } : {}),
     ...(options.skills ? { skills: options.skills } : {}),
   });
 
@@ -601,8 +599,10 @@ export const runAgentTurn = (
         body: promptBody,
         threadId: input.threadId,
         ...(input.skills ? { skills: input.skills } : {}),
-        drive: driveSync,
       });
+      const turnContext = [driveHydrationNotice(driveSync), input.turnContext?.trim()]
+        .filter((part): part is string => Boolean(part))
+        .join("\n\n");
       const toolHost = yield* Effect.acquireRelease(
         Effect.sync(() =>
           createToolHost({
@@ -875,6 +875,7 @@ export const runAgentTurn = (
                 nativeTools: claudeToolSet.nativeTools,
               }),
               prompt: input.prompt,
+              ...(turnContext ? { turnContext } : {}),
               systemPrompt: buildClaudeCodeNativeToolRuntimePrompt(
                 cloudSystemPrompt,
                 claudeToolSet.nativeTools,

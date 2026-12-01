@@ -100,6 +100,7 @@ import {
 import type { AgentInbox, InboxMessage } from "./agent-inbox.js";
 import type { CloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
+import { wrapSystemReminder } from "@stella/contracts/system-reminders";
 import { claudeKeeperSocketPath, type ClaudeKeeperClient } from "./claude-keeper-client.js";
 import type { ClaudeKeeperState } from "./claude-keeper-protocol.js";
 import type { ClaudeCodeToolMcpHost } from "@stella/runtime/kernel/integrations/claude-code-tool-mcp-host.js";
@@ -1607,6 +1608,8 @@ export const runNativeAgentTurn = async (
 const runNativeAgentTurnSignedIn = async (options: {
   profile: CloudClaudeRoleProfile;
   prompt: string;
+  /** This turn's observations (drive files, online computers): sent with the prompt, never in the system prompt. */
+  turnContext?: string;
   systemPrompt: string;
   execution: Extract<CloudExecutionSelection, { engine: "anthropic" }>;
   claudeAccount: CloudClaudeAccountInput;
@@ -1647,7 +1650,9 @@ const runNativeAgentTurnSignedIn = async (options: {
     );
   }
   await prepareCloudClaudeCli();
-  let inputPrompt = options.prompt;
+  const withContext = (text: string): string =>
+    options.turnContext ? `${wrapSystemReminder(options.turnContext)}\n\n${text}` : text;
+  let inputPrompt = withContext(options.prompt);
   const adopted =
     !options.fresh && options.recoveryHistory === undefined && options.adoptedSession
       ? await adoptSyncedSession({
@@ -1695,7 +1700,7 @@ const runNativeAgentTurnSignedIn = async (options: {
       inputPrompt = buildNativeSessionRecoveryPrompt({
         history: recoveryHistory,
         expectedCursor: options.authoritativeHistoryCursor,
-        prompt: options.prompt,
+        prompt: withContext(options.prompt),
       });
     }
   } else if (!adopted) {

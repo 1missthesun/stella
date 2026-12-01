@@ -2004,7 +2004,6 @@ export const runAgentAttempt = async (
           history: true,
         }),
         ...(rulesSection ? [rulesSection] : []),
-        ...(devicesSection ? [devicesSection] : []),
         ...(turn.threadId
           ? [
               agentIdentityText({
@@ -2016,6 +2015,7 @@ export const runAgentAttempt = async (
             ]
           : []),
       ].join("\n\n"),
+      ...(devicesSection ? { turnContext: devicesSection } : {}),
     };
     if (orchestrator) {
       const spec =

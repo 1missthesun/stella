@@ -77,7 +77,13 @@ const parseAdoptedSession = (
 };
 
 export type CloudCliTurnRoleInput =
-  | { role: "agent"; systemPrompt: string; toolCatalog?: never }
+  | {
+      role: "agent";
+      systemPrompt: string;
+      /** What changes between turns (online computers), sent with the prompt so the warm CLI process stays reusable. */
+      turnContext?: string;
+      toolCatalog?: never;
+    }
   | ({ role: "orchestrator" } & CloudOrchestratorCliTurnSpec);
 
 export const CLOUD_ORCHESTRATOR_SYSTEM_PROMPT_MAX_CHARS = 512 * 1024;

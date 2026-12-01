@@ -7,12 +7,14 @@
 // idle thread isn't woken to check), what it sent the engine, and how much it holds (elements,
 // timers). An episode's `js` block is made of these.
 //
-// It also carries the recorder's file off the phone: when `lag-log.jsonl` has new lines it goes to
-// the signed-in user's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most
-// every two minutes and when the app leaves the screen. Numbers only; nothing from the chat.
+// It also carries the recorder's file off the phone once the signed-in account shares diagnostics:
+// the recorder keeps one file per account (`Documents/lag/<owner>.jsonl`, diagnostics.ts), and when
+// the signed-in account's has new lines it goes to that account's own Drive as
+// `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most every two minutes and when the app
+// leaves the screen. Numbers only; nothing from the chat.
 import { stats } from "../../desktop-rune/host/bridge";
 import { liveInstances } from "../../desktop-rune/host/reconciler";
-import { installId, uploadFileToDrive } from "./diagnostics";
+import { diagnosticsOwner, diagnosticsSharing, installId, uploadFileToDrive } from "./diagnostics";
 
 const REPORT_MS = 2_000;
 const UPLOAD_CHECK_MS = 60_000;
@@ -54,15 +56,19 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
   let uploading = false;
   let uploadedAt = -UPLOAD_GAP_MS;
   const upload = async (leaving: boolean) => {
+    const owner = diagnosticsOwner();
+    if (!owner || !diagnosticsSharing.get(owner)) return;
+    const path = `${N.env.documents}/lag/${owner}.jsonl`;
+    const sentKey = `${UPLOADED_KEY}.${owner}`;
     const rev = N.lagRev!();
-    if (uploading || rev === 0 || String(rev) === N.storageGet(UPLOADED_KEY)) return;
+    if (uploading || rev === 0 || String(rev) === N.storageGet(sentKey) || (N.fileSize?.(path) ?? 1) <= 0) return;
     if (!leaving && N.now() - uploadedAt < UPLOAD_GAP_MS) return;
     uploading = true;
     try {
       // Streamed from disk natively: the JS thread never reads the file (it read and encoded half a
       // megabyte here, a 70 ms stall, every time the log went up).
-      const saved = await uploadFileToDrive(`${N.env.documents}/lag-log.jsonl`, `Diagnostics/Stella Rune/lag-log-${installId()}.jsonl`, "application/x-ndjson", "stella-rune-lag-log", "Saving the lag log");
-      N.storageSet(UPLOADED_KEY, String(rev));
+      const saved = await uploadFileToDrive(path, `Diagnostics/Stella Rune/lag-log-${installId()}.jsonl`, "application/x-ndjson", "stella-rune-lag-log", "Saving the lag log", owner);
+      N.storageSet(sentKey, String(rev));
       uploadedAt = N.now();
       console.info(`[lag] log saved to Drive at ${saved.path} (${saved.bytes} bytes, revision ${rev})`);
     } catch (e) {

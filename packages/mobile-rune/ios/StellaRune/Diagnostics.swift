@@ -2,10 +2,13 @@ import Foundation
 import MetricKit
 import UIKit
 
-/// What goes wrong on a real phone, kept so it reaches us without anyone plugging the phone in or
-/// tapping TestFlight's Share (on in every build). Reports land in `Documents/diagnostics/`, and
-/// js/diagnostics.ts moves each to the signed-in user's own Drive (`Diagnostics/Stella Rune/reports/`)
-/// and deletes it here:
+/// What goes wrong on a real phone, kept so it can reach us without anyone plugging the phone in or
+/// tapping TestFlight's Share (on in every build). Reports land in `Documents/diagnostics/<owner>/`,
+/// one folder per account and server that was signed in when they were made (`signed-out` and
+/// `mixed` for none or several), and js/diagnostics.ts moves each to that same account's own Drive
+/// (`Diagnostics/Stella Rune/reports/`), only once its owner has turned on sharing, and deletes it here.
+/// Reports never cross accounts: a run whose log spans a sign-out or account switch is `mixed` and
+/// stays on the phone. Whatever isn't sent within 7 days is deleted. The reports:
 ///   - `<stamp>-crash.txt`: a signal or an uncaught exception, with the stack of the thread it hit;
 ///   - `<stamp>-ended-<state>.log`: the log of a run that ended while still launching or on screen
 ///     (a crash, a hang the user gave up on, iOS killing it), from the previous launch's log;
@@ -23,9 +26,60 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
   private lazy var runURL = docs.appendingPathComponent("run.json")
   private lazy var crashURL = docs.appendingPathComponent("crash-latest.txt")
   lazy var logURL = docs.appendingPathComponent("engine.log")
+  lazy var lagDir: URL = docs.appendingPathComponent("lag", isDirectory: true)
   private var run: [String: Any] = [:]
   private let queue = DispatchQueue(label: "stella-diagnostics")
   private var started = false
+  private let ownerLock = NSLock()
+  private var owner: String? = UserDefaults.standard.string(forKey: Diagnostics.ownerKey)
+  private var ownerSince = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Diagnostics.ownerSinceKey))
+
+  private static let ownerKey = "stella.diag.owner"
+  private static let ownerSinceKey = "stella.diag.ownerSince"
+  private static let keepFor: TimeInterval = 7 * 24 * 60 * 60
+  static let signedOut = "signed-out"
+  static let mixed = "mixed"
+
+  /// The account and server signed in now, as js/diagnostics.ts's tag, or `signed-out`.
+  var ownerFolder: String {
+    ownerLock.lock()
+    defer { ownerLock.unlock() }
+    return owner ?? Self.signedOut
+  }
+
+  /// The lag recorder's file for whoever is signed in now.
+  var lagURL: URL { lagDir.appendingPathComponent("\(ownerFolder).jsonl") }
+
+  /// The account the JS side is signed in to (`diag.owner`): a hex tag of its server and user, or nil.
+  func setOwner(_ tag: String?) {
+    let valid = tag.flatMap { $0.count == 32 && $0.allSatisfy(\.isHexDigit) ? $0 : nil }
+    ownerLock.lock()
+    let changed = valid != owner
+    if changed {
+      owner = valid
+      ownerSince = Date()
+      UserDefaults.standard.set(valid, forKey: Self.ownerKey)
+      UserDefaults.standard.set(ownerSince.timeIntervalSince1970, forKey: Self.ownerSinceKey)
+    }
+    ownerLock.unlock()
+    guard changed, started else { return }
+    DispatchQueue.main.async { [weak self] in self?.noteOwner() }
+  }
+
+  /// Whose this run's log is: the one owner it had throughout, else `mixed`.
+  private static func folder(ofRun run: [String: Any]) -> String {
+    let owners = run["owners"] as? [String] ?? []
+    return owners.count == 1 ? owners[0] : mixed
+  }
+
+  private func noteOwner() {
+    var owners = run["owners"] as? [String] ?? []
+    let now = ownerFolder
+    guard !owners.contains(now) else { return }
+    owners.append(now)
+    run["owners"] = owners
+    save()
+  }
 
   static let build: String = {
     let info = Bundle.main.infoDictionary ?? [:]
@@ -48,6 +102,8 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     started = true
     let fm = FileManager.default
     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: lagDir, withIntermediateDirectories: true)
+    expire()
     let prevLog = docs.appendingPathComponent("engine.prev.log")
     try? fm.removeItem(at: prevLog)
     try? fm.moveItem(at: logURL, to: prevLog)
@@ -57,15 +113,18 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
       let state = prev["state"] as? String ?? "unknown"
       if state == "launching" || state == "foreground" {
         let header = "Stella Rune \(prev["build"] as? String ?? "?"), launched \(prev["launchedAt"] as? String ?? "?"), ended while \(state == "launching" ? "launching (its UI never appeared)" : "on screen (a crash, a hang or iOS ending it)")\(prev["contentAt"].map { ", first content at \($0)" } ?? "").\n\n"
-        stage(log: prevLog, header: header, name: "ended-\(state)")
+        stage(log: prevLog, header: header, name: "ended-\(state)", folder: Self.folder(ofRun: prev))
       }
     }
     if let size = (try? fm.attributesOfItem(atPath: crashURL.path))?[.size] as? Int, size > 0 {
-      try? fm.moveItem(at: crashURL, to: dir.appendingPathComponent("\(Self.stamp())-crash.txt"))
+      let prev = (try? Data(contentsOf: runURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+      let target = folderURL(Self.folder(ofRun: prev))
+      try? fm.createDirectory(at: target, withIntermediateDirectories: true)
+      try? fm.moveItem(at: crashURL, to: target.appendingPathComponent("\(Self.stamp())-crash.txt"))
     }
 
     // This run.
-    run = ["build": Self.build, "launchedAt": Self.iso(), "state": "launching", "device": UIDevice.current.model, "os": UIDevice.current.systemVersion]
+    run = ["build": Self.build, "launchedAt": Self.iso(), "state": "launching", "device": UIDevice.current.model, "os": UIDevice.current.systemVersion, "owners": [ownerFolder]]
     save()
     freopen(logURL.path, "w", stderr)
     setvbuf(stderr, nil, _IOLBF, 0)
@@ -98,7 +157,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
   func snapshot(reason: String) {
     fflush(stderr)
     let header = "Stella Rune \(Self.build), launched \(run["launchedAt"] as? String ?? "?"): \(reason) at \(Self.iso()).\n\n"
-    stage(log: logURL, header: header, name: reason)
+    stage(log: logURL, header: header, name: reason, folder: Self.folder(ofRun: run))
   }
 
   private func set(state: String) {
@@ -112,38 +171,73 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     try? data.write(to: runURL, options: .atomic)
   }
 
-  /// A copy of a log (its last 512 KB) as a report.
-  private func stage(log: URL, header: String, name: String) {
-    queue.async { [dir] in
+  private func folderURL(_ folder: String) -> URL { dir.appendingPathComponent(folder, isDirectory: true) }
+
+  /// A copy of a log (its last 512 KB) as a report of `folder`'s owner.
+  private func stage(log: URL, header: String, name: String, folder: String) {
+    let target = folderURL(folder)
+    queue.async {
       guard let data = try? Data(contentsOf: log) else { return }
       var out = Data(header.utf8)
       out.append(data.suffix(512 * 1024))
-      try? out.write(to: dir.appendingPathComponent("\(Self.stamp())-\(name).log"))
-      Self.trim(dir)
+      try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+      try? out.write(to: target.appendingPathComponent("\(Self.stamp())-\(name).log"))
+      Self.trim(target)
     }
   }
 
-  /// At most 20 reports wait on the phone (a phone that stays signed out keeps only the newest).
+  /// At most 20 reports wait per owner (an owner who never shares keeps only the newest).
   private static func trim(_ dir: URL) {
     let fm = FileManager.default
     guard let names = try? fm.contentsOfDirectory(atPath: dir.path), names.count > 20 else { return }
     for name in names.sorted().dropLast(20) { try? fm.removeItem(at: dir.appendingPathComponent(name)) }
   }
 
+  /// Reports and lag logs not sent within a week are deleted, and so is anything from builds that
+  /// kept them without an owner (loose files in `diagnostics/`, `Documents/lag-log.jsonl`).
+  private func expire() {
+    let fm = FileManager.default
+    let cutoff = Date().addingTimeInterval(-Self.keepFor)
+    let old = { (url: URL) -> Bool in
+      ((try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date).map { $0 < cutoff } ?? true
+    }
+    try? fm.removeItem(at: docs.appendingPathComponent("lag-log.jsonl"))
+    for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+      let url = dir.appendingPathComponent(name)
+      var isDir: ObjCBool = false
+      guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+        try? fm.removeItem(at: url)
+        continue
+      }
+      let files = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
+      for file in files where old(url.appendingPathComponent(file)) { try? fm.removeItem(at: url.appendingPathComponent(file)) }
+      if ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).isEmpty { try? fm.removeItem(at: url) }
+    }
+    for name in (try? fm.contentsOfDirectory(atPath: lagDir.path)) ?? [] where old(lagDir.appendingPathComponent(name)) {
+      try? fm.removeItem(at: lagDir.appendingPathComponent(name))
+    }
+  }
+
   // MARK: MetricKit
 
   func didReceive(_ payloads: [MXDiagnosticPayload]) {
-    for p in payloads { write(p.jsonRepresentation(), kind: "metrickit-diagnostics") }
+    for p in payloads { write(p.jsonRepresentation(), kind: "metrickit-diagnostics", since: p.timeStampBegin) }
   }
 
   func didReceive(_ payloads: [MXMetricPayload]) {
-    for p in payloads { write(p.jsonRepresentation(), kind: "metrickit-metrics") }
+    for p in payloads { write(p.jsonRepresentation(), kind: "metrickit-metrics", since: p.timeStampBegin) }
   }
 
-  private func write(_ data: Data, kind: String) {
-    queue.async { [dir] in
-      try? data.write(to: dir.appendingPathComponent("\(Self.stamp())-\(UUID().uuidString.prefix(4))-\(kind).json"))
-      Self.trim(dir)
+  /// A MetricKit payload covers up to a day: it is the current owner's only if they were signed in for all of it.
+  private func write(_ data: Data, kind: String, since: Date) {
+    ownerLock.lock()
+    let folder = ownerSince <= since ? (owner ?? Self.signedOut) : Self.mixed
+    ownerLock.unlock()
+    let target = folderURL(folder)
+    queue.async {
+      try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+      try? data.write(to: target.appendingPathComponent("\(Self.stamp())-\(UUID().uuidString.prefix(4))-\(kind).json"))
+      Self.trim(target)
     }
     AppLog.shared.write("info", "[diagnostics] MetricKit \(kind) (\(data.count) bytes)")
   }

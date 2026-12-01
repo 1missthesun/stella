@@ -180,6 +180,8 @@ final class App {
       if #available(iOS 16.0, *) {
         UNUserNotificationCenter.current().setBadgeCount(Int(m["label"] as? String ?? "") ?? 0)
       }
+    case "diag.owner":
+      Diagnostics.shared.setOwner(m["owner"] as? String)
     case "diag.snapshot":
       Diagnostics.shared.snapshot(reason: (m["reason"] as? String ?? "snapshot").filter { $0.isLetter || $0.isNumber || $0 == "-" })
     case "firstContent":

@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Every display-link tick costs a few additions here. Ticks are summed into one-second buckets;
 /// when buckets go bad (frames arriving late, or the display running below the rate the app asks
-/// for) an episode opens, and when it ends one JSON line goes to `Documents/lag-log.jsonl` with:
+/// for) an episode opens, and when it ends one JSON line goes to `Documents/lag/<owner>.jsonl` (the signed-in account's own file, Diagnostics.swift) with:
 ///
 /// - `verdict`: the cause in words, picked by the rules in `verdict(…)`;
 /// - `state`: Low Power Mode, thermal state, battery, memory, CPU share, keyboard;
@@ -70,7 +70,6 @@ final class LagRecorder {
     var touching, keyboard: Bool
   }
 
-  private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("lag-log.jsonl")
   private let io = DispatchQueue(label: "stella.lag-log", qos: .utility)
   private let launched = CACurrentMediaTime()
   private var foregrounded = CACurrentMediaTime()
@@ -488,7 +487,9 @@ final class LagRecorder {
     line["device"] = "\(Self.model) iOS \(UIDevice.current.systemVersion)"
     guard let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else { return }
     AppLog.shared.write("lag", "\(fields["kind"] ?? "?"): \(fields["verdict"] ?? fields["changed"] ?? "")")
-    io.async { [url] in
+    // The file of whoever is signed in now (Documents/lag/<owner>.jsonl), so a line never reaches another account's Drive.
+    let url = Diagnostics.shared.lagURL
+    io.async {
       var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
       text += String(decoding: data, as: UTF8.self) + "\n"
       // Bounded: the newest 300 lines.

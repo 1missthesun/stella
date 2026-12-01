@@ -17,6 +17,7 @@ import { BROWSER_SESSION_TOKEN_KEY } from "@/global/auth/services/auth-storage";
 import { render } from "../../../desktop-rune/host/reconciler";
 import { HOSTED_SERVER_ID, launchServer, removeSelfHostedServer, setActiveServerId, storageScopeFor, storeSessionTokenFor, upsertSelfHostedServer } from "../../js/servers";
 import { tearDownPush } from "../native/push";
+import { forgetDiagnosticsOwner } from "../../js/diagnostics";
 import { forgetConversationCache } from "../../js/conversation-cache";
 import { SAVED_VALUES_ITEMS, phoneName } from "../saved-values/device";
 import { withdrawSavedValuesDevice } from "../saved-values/saved-values";
@@ -57,6 +58,7 @@ export const leaveAccount = async (): Promise<void> => {
 
 /** Starts the app's JS again, on whichever server is now active: the tree first leaves the screen, then the engine runs a new bundle. */
 const reloadApp = async (): Promise<void> => {
+  forgetDiagnosticsOwner();
   render(null);
   await new Promise((done) => setTimeout(done, UNMOUNT_SETTLE_MS));
   __native.post(JSON.stringify({ cmd: "app.reload" }));

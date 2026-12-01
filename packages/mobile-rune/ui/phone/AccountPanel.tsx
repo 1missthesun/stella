@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { resolveThemeColors } from "../../../theme";
 import { useTheme } from "@/context/theme-context";
 import { useCloudBrowserActions } from "@/features/cloud/use-cloud-browser-interactions";
@@ -21,6 +21,7 @@ import { SavedLoginsPage } from "./account/SavedLoginsPage";
 import { ServerPage, useServerName } from "./account/ServerPage";
 import { savedValuesNeedsAnswer, useSavedValuesTrust } from "../saved-values/trust";
 import { leaveAccount } from "../servers/switch";
+import { diagnosticsSharing } from "../../js/diagnostics";
 import { NotificationsPage, urgencyLabelKey, useUserAskPolicy } from "./account/NotificationsPage";
 import { SubscriptionPage, SubscriptionSummaryCard } from "./account/SubscriptionPage";
 import { phoneAlert, phoneSheet } from "./ask";
@@ -143,6 +144,7 @@ function AccountRoot({
   const push = useServerFeature("push");
   const voiceAvailable = useRealtimeVoiceAvailable();
   const voiceOn = useRealtimeVoiceSetting();
+  const sharingDiagnostics = useSyncExternalStore(diagnosticsSharing.subscribe, () => diagnosticsSharing.get());
   const { resetProfile } = useCloudBrowserActions();
   const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -319,6 +321,11 @@ function AccountRoot({
             onPress={() => onOpen("appearance")}
           />
           {push || signedIn ? <NavRow id="phone-account-notifications" label={t("mobile.settings.notificationsSection")} trailing={escalationLabel} onPress={() => onOpen("notifications")} /> : null}
+          {signedIn && diagnosticsSharing.available() ? (
+            <ToggleRow label={t("mobile.settings.shareDiagnostics")} sub={t("mobile.settings.shareDiagnosticsSub")}>
+              <Toggle id="phone-account-diagnostics" label={t("mobile.settings.shareDiagnostics")} value={sharingDiagnostics} onChange={(next) => diagnosticsSharing.set(next)} />
+            </ToggleRow>
+          ) : null}
           {voiceAvailable ? (
             <ToggleRow label={t("settings.voiceAgent.title")} sub={t("settings.voiceAgent.description")}>
               <Toggle id="phone-account-voice" label={t("settings.voiceAgent.title")} value={voiceOn} onChange={(next) => void setRealtimeVoiceVisible(next)} />

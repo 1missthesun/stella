@@ -69,7 +69,7 @@ A paired iPhone is reachable over Wi-Fi with `xcrun devicectl` (no cable): insta
 
 ## Diagnostics
 
-On in every build (`ios/StellaRune/Diagnostics.swift`, `js/diagnostics.ts`). The process's stderr (engine reports and the app log) goes to `Documents/engine.log` (the previous launch's stays as `engine.prev.log`). Reports wait in `Documents/diagnostics/` and go to the signed-in user's Drive as `Diagnostics/Stella Rune/reports/<install>-<stamp>-<kind>`, then leave the phone:
+Recorded in every build (`ios/StellaRune/Diagnostics.swift`, `js/diagnostics.ts`); sent only when the signed-in account turns on **Account → Share diagnostics** (off by default, per account and server; turn it on in a test account before relying on reports or lag logs). The process's stderr (engine reports and the app log) goes to `Documents/engine.log` (the previous launch's stays as `engine.prev.log`). Reports wait in `Documents/diagnostics/<owner>/`, where `<owner>` is a hash of the server id and user id signed in when they were made (`signed-out`, or `mixed` for a run that spanned a sign-out or account switch, and a MetricKit payload whose window started before the current account signed in). Only the signed-in account's own folder goes to its Drive as `Diagnostics/Stella Rune/reports/<install>-<stamp>-<kind>`, then leaves the phone; anything not sent within 7 days is deleted at launch. The JS tells the natives the owner (`diag.owner`) on every sign-in, sign-out and server switch, and re-checks it before each upload step:
 
 - `crash.txt`: a signal or uncaught exception, with the crashing thread's stack (dist binaries are stripped: frames are offsets into `StellaRune`).
 - `ended-launching.log` / `ended-foreground.log`: the previous run ended before its UI appeared, or while on screen (a crash, a hang the user gave up on, iOS ending it); its log.
@@ -78,7 +78,7 @@ On in every build (`ios/StellaRune/Diagnostics.swift`, `js/diagnostics.ts`). The
 
 ## The lag recorder
 
-On in every build, TestFlight included (`ios/StellaRune/LagRecorder.swift`, `js/lag-report.ts`). It watches every display-link tick and the JS thread, and when the app stops keeping up it writes one JSON line to `Documents/lag-log.jsonl` (the newest 300 lines). When the file has new lines the app saves it to the signed-in user's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most every two minutes and whenever the app leaves the screen. It holds numbers and the app's own code only, nothing from a chat.
+On in every build, TestFlight included (`ios/StellaRune/LagRecorder.swift`, `js/lag-report.ts`). It watches every display-link tick and the JS thread, and when the app stops keeping up it writes one JSON line to the signed-in account's file, `Documents/lag/<owner>.jsonl` (the newest 300 lines; `<owner>` as in Diagnostics). When that account shares diagnostics and its file has new lines, the app saves it to that account's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most every two minutes and whenever the app leaves the screen. It holds numbers and the app's own code only, nothing from a chat.
 
 Line kinds (every line has `at`, `build`, `device` and `state`):
 

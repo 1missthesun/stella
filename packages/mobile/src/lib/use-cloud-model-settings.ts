@@ -421,19 +421,25 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
     // A computer's own model is that computer's choice: only the account's picker moves off Stella here.
     if (computer || !loaded || loaded.execution.engine !== "stella") return;
     if (currentServerFeatures().managedModels) return;
+    // Only an account with no pick of its own gets one this way: a pick the user made stays theirs.
+    if (!accountEngines || accountEngines.selectedAt !== null) return;
     const target: ModelEngine | null = loaded.connectedProviders.includes("anthropic")
       ? "anthropic"
       : loaded.connectedProviders.includes("chatgpt")
         ? "chatgpt"
         : null;
     if (target) selectEngine(target);
-  }, [computer, loaded, selectEngine]);
+  }, [accountEngines, computer, loaded, selectEngine]);
 
   const selectEffort = useCallback(
     (next: CloudExecutionSelection["reasoningEffort"]) => {
-      if (execution) void apply({ ...execution, reasoningEffort: next });
+      // The effort goes onto the pick as the account has it now, so a model picked elsewhere
+      // since this screen last read it isn't put back.
+      const live = liveEngines && !writePending.current ? (liveEngines.selection ?? liveEngines.execution) : null;
+      const base = live ?? execution;
+      if (base) void apply({ ...base, reasoningEffort: next });
     },
-    [apply, execution],
+    [apply, execution, liveEngines],
   );
 
   const onComputer = Boolean(computer);

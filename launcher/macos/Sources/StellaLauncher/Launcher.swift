@@ -173,7 +173,7 @@ final class Launcher {
                     continue
                 }
             case .returnToKnownGood:
-                do { try returnToKnownGood() } catch { log("recovery: return failed: \(error)") }
+                do { try returnToKnownGood(automatic: false) } catch { log("recovery: return failed: \(error)") }
             case .acceptOutsideChanges:
                 do { try acceptOutsideChanges() } catch { log("outside: accepting failed: \(error)") }
             case .reinstall:
@@ -1458,21 +1458,34 @@ final class Launcher {
             $0.progressTo = 0.30
         }
         do {
-            try returnToKnownGood()
-            return true
+            return try returnToKnownGood(automatic: true)
         } catch {
             log("recovery: going back failed: \(error)")
             return false
         }
     }
 
-    private func returnToKnownGood() throws {
+    /// Back to the last working version. Automatic (a start that failed) only when this
+    /// install's own changes since then come along: false, changing nothing, when they wouldn't.
+    /// Chosen in the recovery window, it goes back regardless; they stay under returnedFromRef.
+    @discardableResult
+    private func returnToKnownGood(automatic: Bool) throws -> Bool {
         let (git, signer) = try tools()
         guard hasKnownGood() else {
             try reinstall()
-            return
+            return true
         }
         let app = paths.app
+        var replayed: String?
+        let knownCommit = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{commit}"], cwd: app)
+        let at = try git.run(["rev-parse", "HEAD"], cwd: app)
+        if knownCommit != at, isAncestor(git, knownCommit, of: at) {
+            replayed = try? replayOwnChanges(git, known: knownCommit)
+            if replayed == nil, automatic {
+                log("recovery: this install's own changes since \(knownCommit.prefix(12)) don't go again onto it; not going back by itself")
+                return false
+            }
+        }
         if !(try signer.changedFiles(git: git, app: app)).isEmpty {
             let stamp = ISO8601DateFormatter().string(from: Date())
             try git.run(["stash", "push", "--include-untracked", "-m", "Stella recovery \(stamp)"],
@@ -1492,6 +1505,14 @@ final class Launcher {
                 try git.run(["update-ref", Launcher.returnedFromRef, head], cwd: app)
                 try git.run(["reset", "--hard", "--quiet", known], cwd: app)
                 log("recovery: went back from \(head.prefix(12)) to the last working version \(known.prefix(12))")
+                if let replayed, replayed != known {
+                    do {
+                        try git.run(["merge", "--ff-only", "--quiet", replayed], cwd: app)
+                        log("recovery: this install's own changes are back on top: \(replayed.prefix(12))")
+                    } catch {
+                        log("recovery: putting this install's own changes back failed: \(error)")
+                    }
+                }
             } else {
                 let commit = try git.run(
                     ["commit-tree", knownTree, "-p", head, "-m", Launcher.returnSubject],
@@ -1502,6 +1523,46 @@ final class Launcher {
         }
         state.forgetDeps(paths)
         try signer.signHead(git: git, app: app, expected: nil)
+        return true
+    }
+
+    /// known with HEAD's own changes since it applied again in order, each with its message:
+    /// the commits on HEAD's first-parent line after known that the published history doesn't
+    /// have (changes applied here, changes merged from the person's other computers). known
+    /// itself when there are none; nil when the published history isn't here to tell them
+    /// apart, or one of them doesn't apply cleanly onto known (or brings published commits
+    /// newer than known).
+    private func replayOwnChanges(_ git: GitTool, known: String) throws -> String? {
+        let app = paths.app
+        guard let published = refCommit(git, "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)") else {
+            return nil
+        }
+        var cur = known, count = 0
+        let list = try git.run(["rev-list", "--first-parent", "--reverse", "--parents", "\(known)..HEAD", "^\(published)"],
+                               cwd: app)
+        for line in list.split(separator: "\n") {
+            let ids = line.split(separator: " ").map(String.init)
+            guard ids.count >= 2 else { continue }
+            let tree: String?
+            if ids.count > 2 {
+                if isAncestor(git, ids[2], of: published) { continue }  // an update
+                // A merge from elsewhere: merged again, unless it would bring published commits
+                // known doesn't have (the version being left).
+                guard let base = try? git.run(["merge-base", ids[2], published], cwd: app),
+                      isAncestor(git, base, of: known) else { return nil }
+                tree = cleanMergeTree(git, base: nil, ours: cur, theirs: ids[2])
+            } else {
+                tree = cleanMergeTree(git, base: ids[1], ours: cur, theirs: ids[0])
+            }
+            guard let tree else { return nil }
+            let message = try git.run(["log", "-1", "--format=%B", ids[0]], cwd: app)
+            cur = try git.run(ids.count > 2 ? ["commit-tree", tree, "-p", cur, "-p", ids[2], "-m", message]
+                                            : ["commit-tree", tree, "-p", cur, "-m", message],
+                              cwd: app, extraEnv: GitTool.identityEnv)
+            count += 1
+        }
+        if count > 0 { log("recovery: \(count) change(s) of this install's own go again onto \(known.prefix(12))") }
+        return cur
     }
 
     private func isAncestor(_ git: GitTool, _ ancestor: String, of commit: String) -> Bool {

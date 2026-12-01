@@ -4472,12 +4472,31 @@ static bool isAncestor(const string &ancestor, const string &of) {
     return gGit->raw({"merge-base", "--is-ancestor", ancestor, of}, P.app()).code == 0;
 }
 
-static void returnToKnownGood() {
+static string replayOwnChanges(const string &known, bool &ok);
+
+// Back to the last working version. Automatic (a start that failed) only when this install's
+// own changes since then come along: false, changing nothing, when they wouldn't. Chosen in the
+// recovery window, it goes back regardless; they stay under kReturnedFromRef.
+static bool returnToKnownGood(bool automatic) {
     if (!hasKnownGood()) {
         reinstall();
-        return;
+        return true;
     }
     wstring app = P.app();
+    string replayed;
+    {
+        string known = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{commit}"}, app);
+        string at = gGit->run({"rev-parse", "HEAD"}, app);
+        if (known != at && isAncestor(known, at)) {
+            bool ok = false;
+            replayed = replayOwnChanges(known, ok);
+            if (!ok && automatic) {
+                LOG("recovery: this install's own changes since %s don't go again onto it; not going back by itself",
+                    short12(known).c_str());
+                return false;
+            }
+        }
+    }
     if (!changedFiles().empty()) {
         gGit->run({"stash", "push", "--include-untracked", "-m", "Stella recovery " + isoNow()}, app, kIdentityEnv);
         LOG("recovery: stashed uncommitted changes");
@@ -4495,6 +4514,14 @@ static void returnToKnownGood() {
             gGit->run({"reset", "--hard", "--quiet", known}, app);
             LOG("recovery: went back from %s to the last working version %s", short12(head).c_str(),
                 short12(known).c_str());
+            if (!replayed.empty() && replayed != known) {
+                try {
+                    gGit->run({"merge", "--ff-only", "--quiet", replayed}, app);
+                    LOG("recovery: this install's own changes are back on top: %s", short12(replayed).c_str());
+                } catch (const LauncherError &e) {
+                    LOG("recovery: putting this install's own changes back failed: %s", e.message.c_str());
+                }
+            }
         } else {
             string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", kReturnSubject}, app, kIdentityEnv);
             gGit->run({"merge", "--ff-only", commit}, app);
@@ -4503,6 +4530,7 @@ static void returnToKnownGood() {
     }
     forgetDeps();
     signHead("");
+    return true;
 }
 
 // The version of Stella published now, fetched into the upstream branch's remote ref.
@@ -4632,6 +4660,46 @@ static string replayAfterReturn(const string &ret, const string &parent, const s
         if (tree.empty()) return string();
         cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"}, app, kIdentityEnv);
     }
+    return cur;
+}
+
+// known with HEAD's own changes since it applied again in order, each with its message: the
+// commits on HEAD's first-parent line after known that the published history doesn't have
+// (changes applied here, changes merged from the person's other computers). known itself when
+// there are none. ok is false when the published history isn't here to tell them apart, or one
+// of them doesn't apply cleanly onto known (or brings published commits newer than known).
+static string replayOwnChanges(const string &known, bool &ok) {
+    ok = false;
+    wstring app = P.app();
+    string published = refCommit(string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch);
+    if (published.empty()) return string();
+    string cur = known;
+    int count = 0;
+    for (const string &line : splitLines(gGit->run(
+             {"rev-list", "--first-parent", "--reverse", "--parents", known + "..HEAD", "^" + published}, app))) {
+        std::istringstream fields(line);
+        vector<string> ids;
+        for (string id; fields >> id;) ids.push_back(id);
+        if (ids.size() < 2) continue;
+        string tree;
+        if (ids.size() > 2) {
+            if (isAncestor(ids[2], published)) continue;  // an update
+            // A merge from elsewhere: merged again, unless it would bring published commits
+            // known doesn't have (the version being left).
+            CmdResult base = gGit->raw({"merge-base", ids[2], published}, app);
+            if (base.code != 0 || !isAncestor(trim(base.out), known)) return string();
+            tree = cleanMergeTree("", cur, ids[2]);
+        } else {
+            tree = cleanMergeTree(ids[1], cur, ids[0]);
+        }
+        if (tree.empty()) return string();
+        string message = gGit->run({"log", "-1", "--format=%B", ids[0]}, app);
+        cur = ids.size() > 2 ? gGit->run({"commit-tree", tree, "-p", cur, "-p", ids[2], "-m", message}, app, kIdentityEnv)
+                             : gGit->run({"commit-tree", tree, "-p", cur, "-m", message}, app, kIdentityEnv);
+        count++;
+    }
+    if (count) LOG("recovery: %d change(s) of this install's own go again onto %s", count, short12(known).c_str());
+    ok = true;
     return cur;
 }
 
@@ -4770,8 +4838,7 @@ static bool fallBackFromEngine(const string &ran) {
         LOG("recovery: stella-engine %s could not start; going back to the last working version (engine %s)", ran.c_str(),
             knownEngine.empty() ? "Electron" : knownEngine.c_str());
         gUi->starting("Restoring the last working version…", 0, 0.3, false);
-        returnToKnownGood();
-        return true;
+        return returnToKnownGood(true);
     } catch (const LauncherError &e) {
         LOG("recovery: going back failed: %s", e.message.c_str());
         return false;
@@ -5652,6 +5719,13 @@ static wstring prepareForLaunch() {
         hydrate(false);
     }
     gBundleStage = false;
+    // Opening Stella again (or a restart) while hydration still installs the packages waits
+    // for it, rather than installing them a second time beside it in the same folder.
+    if (hydrationRunning()) {
+        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
+        progress("Finishing setup…", 0.40, 0.90);
+        while (hydrationRunning()) Sleep(250);
+    }
     setupStep("git");
     ensureTools();
     if (!exists(P.app() + L"\\.git")) {
@@ -5821,7 +5895,7 @@ static int run() {
                               next == Choice::Return ? 0.3 : 0.1, false);
                 ensureTools();
                 try {
-                    if (next == Choice::Return) returnToKnownGood();
+                    if (next == Choice::Return) returnToKnownGood(false);
                     else reinstall();
                 } catch (const LauncherError &e) {
                     LOG("recovery: %s failed: %s", choiceName(next), e.message.c_str());

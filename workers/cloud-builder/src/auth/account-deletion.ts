@@ -21,6 +21,7 @@ const STUCK_AFTER_MS = 3 * 24 * 60 * 60_000;
 
 type DeletionRow = {
   user_id: string;
+  request_id: string | null;
   email: string | null;
   status: "pending" | "deleting" | "done";
   requested_at: number;
@@ -77,12 +78,18 @@ const isSelfHostOwner = async (env: Cloudflare.Env, userId: string): Promise<boo
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
 
 /** Keeps every Apple token this user has for revocation; true when one of their Apple sign-ins has none. */
-const noteAppleGrants = async (env: Cloudflare.Env, userId: string): Promise<boolean> => {
+const noteAppleGrants = async (env: Cloudflare.Env, userId: string, request?: DeletionRow): Promise<boolean> => {
   const { manual } = await collectAppleGrants(env, userId);
-  if (manual) {
-    await d1(env).prepare("UPDATE account_deletions SET apple_manual = 1 WHERE user_id = ?").bind(userId).run();
-  }
+  if (manual) await markAppleManual(env, userId, request);
   return manual;
+};
+
+/** Notes that the person must remove Stella from their Apple Account, on this request only when one is given. */
+const markAppleManual = async (env: Cloudflare.Env, userId: string, request?: DeletionRow): Promise<void> => {
+  const statement = request
+    ? d1(env).prepare(`UPDATE account_deletions SET apple_manual = 1 WHERE ${SAME_REQUEST}`).bind(...sameRequest(request))
+    : d1(env).prepare("UPDATE account_deletions SET apple_manual = 1 WHERE user_id = ?").bind(userId);
+  await statement.run();
 };
 
 export const requestAccountDeletion = async (request: Request, env: Cloudflare.Env): Promise<Response> => {
@@ -109,15 +116,16 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
   }
 
   const gate = ownerGateStub(env.OWNER_GATES, user.id);
+  const requestId = crypto.randomUUID();
   let inserted = false;
   let row: DeletionRow | null = null;
   try {
     const result = await d1(env)
       .prepare(
-        `INSERT INTO account_deletions (user_id, email, status, requested_at, due_at)
-         VALUES (?, ?, 'pending', ?, ?) ON CONFLICT (user_id) DO NOTHING`,
+        `INSERT INTO account_deletions (user_id, request_id, email, status, requested_at, due_at)
+         VALUES (?, ?, ?, 'pending', ?, ?) ON CONFLICT (user_id) DO NOTHING`,
       )
-      .bind(user.id, email || null, now, now + grace)
+      .bind(user.id, requestId, email || null, now, now + grace)
       .run();
     inserted = (result.meta.changes ?? 0) > 0;
     row = await d1(env)
@@ -133,8 +141,8 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
     if (inserted) {
       await gate.setDeletionHold(false).catch(() => undefined);
       await d1(env)
-        .prepare("DELETE FROM account_deletions WHERE user_id = ? AND requested_at = ?")
-        .bind(user.id, now)
+        .prepare("DELETE FROM account_deletions WHERE user_id = ? AND request_id = ?")
+        .bind(user.id, requestId)
         .run()
         .catch(() => undefined);
     }
@@ -155,10 +163,7 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
   if (email && row.confirmation_sent_at === null) {
     try {
       await sendDeletionEmail(env, email, "requested", row.due_at, appleManual);
-      await d1(env)
-        .prepare("UPDATE account_deletions SET confirmation_sent_at = ? WHERE user_id = ?")
-        .bind(Date.now(), user.id)
-        .run();
+      await markConfirmationSent(env, row, Date.now());
     } catch (error) {
       log("error", "account_deletion_confirmation_failed", { message: messageOf(error) });
     }
@@ -171,15 +176,24 @@ export const requestAccountDeletion = async (request: Request, env: Cloudflare.E
   });
 };
 
-export const cancelAccountDeletion = async (env: Cloudflare.Env, userId: string): Promise<boolean> => {
+/** Cancels the user's pending request, or only `request` when given and still pending. */
+export const cancelAccountDeletion = async (
+  env: Cloudflare.Env,
+  userId: string,
+  request?: Pick<DeletionRow, "request_id" | "requested_at">,
+): Promise<boolean> => {
   const row = await d1(env)
     .prepare("SELECT * FROM account_deletions WHERE user_id = ? AND status = 'pending'")
     .bind(userId)
     .first<DeletionRow>();
   if (!row) return false;
+  if (request && (row.request_id !== request.request_id || row.requested_at !== request.requested_at)) return false;
   const removed = await d1(env)
-    .prepare("DELETE FROM account_deletions WHERE user_id = ? AND status = 'pending'")
-    .bind(userId)
+    .prepare(
+      `DELETE FROM account_deletions
+       WHERE user_id = ? AND status = 'pending' AND request_id IS ? AND requested_at = ?`,
+    )
+    .bind(userId, row.request_id, row.requested_at)
     .run();
   if ((removed.meta.changes ?? 0) === 0) return false;
   try {
@@ -187,10 +201,11 @@ export const cancelAccountDeletion = async (env: Cloudflare.Env, userId: string)
   } catch (error) {
     await d1(env)
       .prepare(
-        `INSERT INTO account_deletions (user_id, email, status, requested_at, due_at, confirmation_sent_at, attempts)
-         VALUES (?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
+        `INSERT INTO account_deletions
+           (user_id, request_id, email, status, requested_at, due_at, confirmation_sent_at, attempts, apple_manual)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`,
       )
-      .bind(row.user_id, row.email, row.requested_at, row.due_at, row.confirmation_sent_at, row.attempts)
+      .bind(row.user_id, row.request_id, row.email, row.requested_at, row.due_at, row.confirmation_sent_at, row.attempts, row.apple_manual ?? 0)
       .run()
       .catch(() => undefined);
     throw error;
@@ -212,24 +227,31 @@ const signedInSince = async (env: Cloudflare.Env, row: DeletionRow): Promise<boo
   return found !== null;
 };
 
+/** Matches only the request `row` was read as; a later request for the same user is another generation. */
+const SAME_REQUEST = "user_id = ? AND request_id IS ? AND requested_at = ?";
+const sameRequest = (row: DeletionRow) => [row.user_id, row.request_id, row.requested_at] as const;
+
+const markConfirmationSent = (env: Cloudflare.Env, row: DeletionRow, at: number) =>
+  d1(env)
+    .prepare(`UPDATE account_deletions SET confirmation_sent_at = ? WHERE ${SAME_REQUEST}`)
+    .bind(at, ...sameRequest(row))
+    .run();
+
 const recordFailure = (env: Cloudflare.Env, row: DeletionRow, error: unknown) =>
   d1(env)
-    .prepare("UPDATE account_deletions SET attempts = attempts + 1, last_error = ? WHERE user_id = ?")
-    .bind(messageOf(error), row.user_id)
+    .prepare(`UPDATE account_deletions SET attempts = attempts + 1, last_error = ? WHERE ${SAME_REQUEST}`)
+    .bind(messageOf(error), ...sameRequest(row))
     .run();
 
 const advancePending = async (env: Cloudflare.Env, row: DeletionRow, now: number): Promise<void> => {
   if (await signedInSince(env, row)) {
-    await cancelAccountDeletion(env, row.user_id);
+    await cancelAccountDeletion(env, row.user_id, row);
     return;
   }
   if (row.email && row.confirmation_sent_at === null && row.due_at > now) {
     try {
       await sendDeletionEmail(env, row.email, "requested", row.due_at, row.apple_manual === 1);
-      await d1(env)
-        .prepare("UPDATE account_deletions SET confirmation_sent_at = ? WHERE user_id = ?")
-        .bind(now, row.user_id)
-        .run();
+      await markConfirmationSent(env, row, now);
     } catch (error) {
       log("error", "account_deletion_confirmation_failed", { message: messageOf(error) });
     }
@@ -239,8 +261,11 @@ const advancePending = async (env: Cloudflare.Env, row: DeletionRow, now: number
     return;
   }
   const started = await d1(env)
-    .prepare("UPDATE account_deletions SET status = 'deleting', started_at = ? WHERE user_id = ? AND status = 'pending'")
-    .bind(now, row.user_id)
+    .prepare(
+      `UPDATE account_deletions SET status = 'deleting', started_at = ?
+       WHERE ${SAME_REQUEST} AND status = 'pending' AND due_at <= ?`,
+    )
+    .bind(now, ...sameRequest(row), now)
     .run();
   if ((started.meta.changes ?? 0) === 0) return;
   log("info", "account_deletion_started", { requestedAt: row.requested_at });
@@ -252,23 +277,34 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
   if (row.owner_closed_at === null) {
     // Apple's tokens live on the account rows deleted below: keep them first, and revoke
     // while the record still exists. A revoke Apple refuses is retried from apple_grants.
-    await noteAppleGrants(env, row.user_id);
+    await noteAppleGrants(env, row.user_id, row);
     await revokeAppleGrants(env, row.user_id, now);
-    await d1(env).batch([
-      d1(env).prepare('DELETE FROM "session" WHERE "userId" = ?').bind(row.user_id),
-      d1(env).prepare('DELETE FROM "account" WHERE "userId" = ?').bind(row.user_id),
-      d1(env).prepare('DELETE FROM "user" WHERE "id" = ?').bind(row.user_id),
+    // Each batch opens with the request it purges for, still deleting and not yet closed; every
+    // other statement runs only while that holds, so nothing is removed for another request.
+    const db = d1(env);
+    const ours = `EXISTS (SELECT 1 FROM account_deletions WHERE ${SAME_REQUEST} AND status = 'deleting' AND owner_closed_at IS NULL)`;
+    const anchor = db
+      .prepare(`UPDATE account_deletions SET started_at = started_at WHERE ${SAME_REQUEST} AND status = 'deleting' AND owner_closed_at IS NULL`)
+      .bind(...sameRequest(row));
+    const [held] = await db.batch([
+      anchor,
+      db.prepare(`DELETE FROM "session" WHERE "userId" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      db.prepare(`DELETE FROM "account" WHERE "userId" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      db.prepare(`DELETE FROM "user" WHERE "id" = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
     ]);
+    if ((held?.meta.changes ?? 0) === 0) return;
     await gate.closeOwner();
-    await d1(env).batch([
-      d1(env).prepare("DELETE FROM github_installations WHERE owner_id = ?").bind(row.user_id),
-      d1(env).prepare("DELETE FROM slack_github_connects WHERE owner_id = ?").bind(row.user_id),
-      d1(env).prepare("DELETE FROM device_pairings WHERE owner_user_id = ?").bind(row.user_id),
-      forgetFeedbackSender(d1(env), row.user_id),
-      d1(env)
-        .prepare("UPDATE account_deletions SET owner_closed_at = ? WHERE user_id = ?")
-        .bind(now, row.user_id),
+    const [closed] = await db.batch([
+      anchor,
+      db.prepare(`DELETE FROM github_installations WHERE owner_id = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      db.prepare(`DELETE FROM slack_github_connects WHERE owner_id = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      db.prepare(`DELETE FROM device_pairings WHERE owner_user_id = ? AND ${ours}`).bind(row.user_id, ...sameRequest(row)),
+      forgetFeedbackSender(db, row.user_id, { when: ours, params: sameRequest(row) }),
+      db
+        .prepare(`UPDATE account_deletions SET owner_closed_at = ? WHERE ${SAME_REQUEST} AND status = 'deleting'`)
+        .bind(now, ...sameRequest(row)),
     ]);
+    if ((closed?.meta.changes ?? 0) === 0) return;
   }
   const status = await gate.deletionStatus();
   if (!status.closed || status.purging) {
@@ -278,9 +314,7 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
     return;
   }
   const apple = await revokeAppleGrants(env, row.user_id, now);
-  if (apple.abandoned) {
-    await d1(env).prepare("UPDATE account_deletions SET apple_manual = 1 WHERE user_id = ?").bind(row.user_id).run();
-  }
+  if (apple.abandoned) await markAppleManual(env, row.user_id, row);
   if (apple.pending) return;
   // Done and the completion notice owed, in one write: a sweep that stops after this can't
   // purge again, and the notice is delivered from the record (deliverCompletionNotice).
@@ -288,15 +322,15 @@ const advanceDeleting = async (env: Cloudflare.Env, row: DeletionRow, now: numbe
     .prepare(
       `UPDATE account_deletions SET status = 'done', completed_at = ?, last_error = NULL,
          notice_state = CASE WHEN email IS NULL THEN NULL ELSE 'owed' END, notice_due_at = ?
-       WHERE user_id = ? AND status = 'deleting'`,
+       WHERE ${SAME_REQUEST} AND status = 'deleting'`,
     )
-    .bind(Date.now(), now, row.user_id)
+    .bind(Date.now(), now, ...sameRequest(row))
     .run();
   if ((finished.meta.changes ?? 0) === 0) return;
   log("info", "account_deletion_completed", { requestedAt: row.requested_at, startedAt: row.started_at });
   const owed = await d1(env)
-    .prepare("SELECT * FROM account_deletions WHERE user_id = ? AND notice_state = 'owed'")
-    .bind(row.user_id)
+    .prepare(`SELECT * FROM account_deletions WHERE ${SAME_REQUEST} AND notice_state = 'owed'`)
+    .bind(...sameRequest(row))
     .first<DeletionRow>();
   if (owed) await deliverCompletionNotice(env, owed, now);
 };
@@ -315,9 +349,9 @@ const closeNotice = (env: Cloudflare.Env, row: DeletionRow, state: "sent" | "aba
   d1(env)
     .prepare(
       `UPDATE account_deletions SET notice_state = ?, email = NULL, notice_due_at = NULL, last_error = ?
-       WHERE user_id = ? AND notice_state IN ('owed', 'sending')`,
+       WHERE ${SAME_REQUEST} AND notice_state IN ('owed', 'sending')`,
     )
-    .bind(state, error ?? null, row.user_id)
+    .bind(state, error ?? null, ...sameRequest(row))
     .run();
 
 /**
@@ -355,9 +389,9 @@ const deliverCompletionNotice = async (env: Cloudflare.Env, row: DeletionRow, no
     .prepare(
       `UPDATE account_deletions SET notice_state = 'sending', notice_transport = ?, notice_claimed_at = ?,
          notice_unknown_at = ?
-       WHERE user_id = ? AND notice_state = ? AND notice_claimed_at IS ?`,
+       WHERE ${SAME_REQUEST} AND notice_state = ? AND notice_claimed_at IS ?`,
     )
-    .bind(transport, now, unknownAt, row.user_id, row.notice_state ?? null, row.notice_claimed_at ?? null)
+    .bind(transport, now, unknownAt, ...sameRequest(row), row.notice_state ?? null, row.notice_claimed_at ?? null)
     .run();
   if ((claimed.meta.changes ?? 0) === 0) return;
   try {
@@ -395,9 +429,9 @@ const recordNoticeFailure = async (
     .prepare(
       `UPDATE account_deletions SET notice_state = 'owed', notice_attempts = ?, notice_due_at = ?,
          notice_unknown_at = ?, notice_claimed_at = NULL, last_error = ?
-       WHERE user_id = ? AND notice_state IN ('owed', 'sending')`,
+       WHERE ${SAME_REQUEST} AND notice_state IN ('owed', 'sending')`,
     )
-    .bind(attempts, now + NOTICE_RETRY_MS, unknownAt, messageOf(error), row.user_id)
+    .bind(attempts, now + NOTICE_RETRY_MS, unknownAt, messageOf(error), ...sameRequest(row))
     .run();
 };
 

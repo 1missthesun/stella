@@ -302,11 +302,18 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     return socket;
   };
 
-  const upload = async (computerId: string, file: ComputerTurnFile): Promise<string> => {
+  const stoppedSend = (signal: AbortSignal | undefined) => {
+    if (signal?.aborted) throw new Error("The send was stopped.");
+  };
+
+  /** Sends a file chunk by chunk; a stopped send stops before its next chunk is read or sent. */
+  const upload = async (computerId: string, file: ComputerTurnFile, signal?: AbortSignal): Promise<string> => {
     if (!options.readFile) throw new Error("This device can't send files.");
     const id = channelId();
     for (let offset = 0; ; ) {
+      stoppedSend(signal);
       const chunk = await options.readFile(file.path, offset, P2P_FILE_CHUNK);
+      stoppedSend(signal);
       const bytes = base64Bytes(chunk.data);
       const done = offset + bytes >= chunk.size;
       const result = await request<P2pFilePut>(computerId, {
@@ -334,15 +341,16 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       if (!target) throw new Error("That computer isn't paired with this device anymore.");
       await untilOnline(target.computer.id, signal);
       try {
+        stoppedSend(signal);
         const attachments = await Promise.all(
           (turn.files ?? []).map(async (file) => ({
-            path: await upload(target.computer.id, file),
+            path: await upload(target.computer.id, file, signal),
             name: file.name,
             ...(file.mimeType ? { mimeType: file.mimeType } : {}),
           })),
         );
         const { files: _files, ...fields } = turn;
-        if (signal?.aborted) throw new Error("The send was stopped.");
+        stoppedSend(signal);
         return await request<P2pTurnStarted>(
           target.computer.id,
           { m: "turn.start", conversationId: target.conversationId, turn: { ...fields, ...(attachments.length ? { attachments } : {}) } },

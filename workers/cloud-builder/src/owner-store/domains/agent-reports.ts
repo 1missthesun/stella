@@ -595,12 +595,13 @@ const wakeTasksPastTheirTeammates = (db: OwnerDb, threadId: string, now: number,
   wakeIfNoTeammateAtWork(db, thread, now);
   const before = applied.threadBefore as ThreadRow | null;
   if (!before || !atWork(before) || atWork(thread)) return;
-  // It just left work: tasks waiting on its reply. Their wakers name its thread.
-  const named = `%(thread_id: ${threadId})%`;
+  // It just left work: tasks waiting on its reply. Their wakers name its thread. instr, not LIKE: the owner store's
+  // SQLite refuses LIKE patterns over 50 bytes ("pattern too complex"), which would roll back this thread's change.
+  const named = `(thread_id: ${threadId})`;
   for (const waiter of db.all<ThreadRow>(
     `SELECT * FROM agent_threads
       WHERE updated_at >= ? AND thread_id <> ?
-        AND ((status = 'completed' AND result_json LIKE ?) OR (status = 'running' AND idle_json LIKE ?))
+        AND ((status = 'completed' AND instr(result_json, ?) > 0) OR (status = 'running' AND instr(idle_json, ?) > 0))
       LIMIT 50`,
     now - TEAMMATE_WAIT_LOOKBACK_MS,
     threadId,

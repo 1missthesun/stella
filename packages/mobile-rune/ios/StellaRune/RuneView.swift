@@ -69,6 +69,10 @@ final class RuneView: UIView {
     // native text fields to where it drew their boxes (NativeFields `place`), so a field never
     // trails its box while the keyboard or a growing composer moves it.
     layer.presentsWithTransaction = true
+    #if STELLA_DEV
+    // To weigh what the wait for each frame's scheduling costs (STELLA_PRESENT_TX=0: fields may trail).
+    if ProcessInfo.processInfo.environment["STELLA_PRESENT_TX"] == "0" { layer.presentsWithTransaction = false }
+    #endif
     layer.isOpaque = true
     contentScaleFactor = UIScreen.main.scale
   }

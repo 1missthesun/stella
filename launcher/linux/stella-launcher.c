@@ -2387,6 +2387,7 @@ static StrList base_environment(void) {
 static int g_bundle_stage;
 
 static const char *upstream_branch(void);
+static const char *followable_upstream_branch(void);
 
 static StrList electron_environment(void) {
     StrList env = base_environment();
@@ -2400,8 +2401,9 @@ static StrList electron_environment(void) {
     /* Moves onto a staged launcher itself before every start (update_before_restart):
      * Stella hands over for launchers without this (launcher-handover.ts). */
     env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
-    /* Stella follows the branch this launcher follows (app-source-channel.ts). */
-    if (!O.source) env_set(&env, UPSTREAM_BRANCH_ENV, upstream_branch());
+    /* The branch Stella can follow here (app-source-channel.ts); Stella itself falls back to main
+     * while the remote has no such branch yet. */
+    if (!O.source) env_set(&env, UPSTREAM_BRANCH_ENV, followable_upstream_branch());
     env_unset(&env, "STELLA_LAUNCHER_SERVER_ID");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backend && g_server) {
@@ -3006,8 +3008,38 @@ static char *g_bundle_manifest;
 
 static int electron_forced(void);
 
-/* The remote turned out to have no rune branch: main is followed from then on. */
-static int g_no_rune_branch;
+/* The remote turned out to have no rune branch (a namespace before its first Rune release): main is
+ * fetched instead. Only for the backend it was found missing on, and only for RUNE_REPROBE_SECONDS,
+ * after which the next fetch asks for rune again, so a release published meanwhile is found without
+ * restarting the launcher. It never changes the branch Stella is told it can follow
+ * (followable_upstream_branch): Stella falls back to main on its own while rune is missing. */
+#define RUNE_REPROBE_SECONDS 600.0
+static pthread_mutex_t g_no_rune_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_no_rune_branch_on;
+static double g_no_rune_branch_at;
+
+static int rune_branch_missing(void) {
+    int missing = 0;
+    pthread_mutex_lock(&g_no_rune_lock);
+    if (g_no_rune_branch_on) {
+        if (!strcmp(g_no_rune_branch_on, backend_url()) && now_seconds() - g_no_rune_branch_at < RUNE_REPROBE_SECONDS) {
+            missing = 1;
+        } else {
+            free(g_no_rune_branch_on);
+            g_no_rune_branch_on = NULL;
+        }
+    }
+    pthread_mutex_unlock(&g_no_rune_lock);
+    return missing;
+}
+
+static void note_rune_branch_missing(void) {
+    pthread_mutex_lock(&g_no_rune_lock);
+    free(g_no_rune_branch_on);
+    g_no_rune_branch_on = xstrdup(backend_url());
+    g_no_rune_branch_at = now_seconds();
+    pthread_mutex_unlock(&g_no_rune_lock);
+}
 
 /* Whether this install follows rune, whose versions have no Electron: only where this launcher
  * would start a version without Electron on Rune. Elsewhere (an X11 session, no WebKitGTK 4.1,
@@ -3027,11 +3059,18 @@ static int follows_rune(void) {
     return wayland_session() && engine_libraries_present();
 }
 
-/* The upstream branch followed: rune where Stella runs without Electron here (follows_rune) and
- * the remote has one, else main. */
+/* The branch this computer can follow: rune where Stella runs without Electron here (follows_rune),
+ * else main. What Stella is told (STELLA_LAUNCHER_UPSTREAM_BRANCH), whatever the last fetch found:
+ * it is a capability, not the remote's state. */
+static const char *followable_upstream_branch(void) {
+    return follows_rune() ? RUNE_UPSTREAM_BRANCH : LEGACY_UPSTREAM_BRANCH;
+}
+
+/* The upstream branch fetched: the followable one, except main while the remote has no rune yet
+ * (rune_branch_missing). */
 static const char *upstream_branch(void) {
     static const char *logged;
-    const char *branch = !g_no_rune_branch && follows_rune() ? RUNE_UPSTREAM_BRANCH : LEGACY_UPSTREAM_BRANCH;
+    const char *branch = !rune_branch_missing() && follows_rune() ? RUNE_UPSTREAM_BRANCH : LEGACY_UPSTREAM_BRANCH;
     if (branch != logged) {
         LOG("upstream: following %s", branch);
         logged = branch;
@@ -3049,10 +3088,11 @@ static int missing_remote_branch(void) {
 /* Falls back to main after a fetch of rune found no rune branch; 0 when there is nothing to fall back to.
  * The failure is read before upstream_branch, whose checks run git. */
 static int fall_back_to_legacy_branch(void) {
-    if (!missing_remote_branch() || g_no_rune_branch || strcmp(upstream_branch(), LEGACY_UPSTREAM_BRANCH) == 0)
+    if (!missing_remote_branch() || rune_branch_missing() || strcmp(upstream_branch(), LEGACY_UPSTREAM_BRANCH) == 0)
         return 0;
-    LOG("upstream: no %s branch yet; following %s", RUNE_UPSTREAM_BRANCH, LEGACY_UPSTREAM_BRANCH);
-    g_no_rune_branch = 1;
+    LOG("upstream: no %s branch yet at %s; fetching %s (asks again in %.0f min)", RUNE_UPSTREAM_BRANCH, backend_url(),
+        LEGACY_UPSTREAM_BRANCH, RUNE_REPROBE_SECONDS / 60);
+    note_rune_branch_missing();
     return 1;
 }
 

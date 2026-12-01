@@ -119,6 +119,7 @@ final class Launcher {
         state = StateStore(LauncherState.load(paths))
         updater = LauncherUpdater(paths: paths, selfTest: options.selfTest)
         UpstreamChannel.runeHere = { [weak self] in self?.followsRune ?? true }
+        UpstreamChannel.backend = { [weak self] in self?.backend ?? Pins.defaultBackendURL }
     }
 
     func run() -> Int32 {
@@ -1065,7 +1066,8 @@ final class Launcher {
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
         // Stella follows the branch this launcher follows (app-source-channel.ts).
-        if options.source == nil { env[UpstreamChannel.env] = UpstreamChannel.followed }
+        // The branch Stella can follow here; Stella itself falls back to main while the remote has none yet.
+        if options.source == nil { env[UpstreamChannel.env] = UpstreamChannel.followable }
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_ID")
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_NAME")
         if options.backend == nil, let server = paths.server {

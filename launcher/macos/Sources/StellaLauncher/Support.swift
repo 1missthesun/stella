@@ -147,17 +147,38 @@ enum UpstreamChannel {
     static let rune = "rune"
     static let env = "STELLA_LAUNCHER_UPSTREAM_BRANCH"
 
+    /// The remote turned out to have no rune branch (a namespace before its first Rune release): main is
+    /// fetched instead. Only for the backend it was found missing on, and only for reprobeSeconds, after
+    /// which the next fetch asks for rune again, so a release published meanwhile is found without
+    /// restarting the launcher. It never changes what Stella is told it can follow (followable).
+    static let reprobeSeconds: TimeInterval = 600
     private static let lock = NSLock()
-    private static var noRuneBranch = false
+    private static var noRuneBranch: (backend: String, at: Date)?
     private static var logged: String?
     /// Whether a version without Electron starts here (Launcher.followsRune).
     static var runeHere: () -> Bool = { true }
+    /// The backend whose upstream is fetched now (it changes with a self-hosted server).
+    static var backend: () -> String = { Pins.defaultBackendURL }
 
-    /// The upstream branch followed now.
+    private static func runeMissing(on backend: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let missing = noRuneBranch else { return false }
+        if missing.backend == backend && Date().timeIntervalSince(missing.at) < reprobeSeconds { return true }
+        noRuneBranch = nil
+        return false
+    }
+
+    /// The branch this computer can follow: rune where a version without Electron starts here, else
+    /// main. What Stella is told (STELLA_LAUNCHER_UPSTREAM_BRANCH), whatever the last fetch found: it is
+    /// a capability, not the remote's state; Stella falls back to main on its own while rune is missing.
+    static var followable: String { runeHere() ? rune : legacy }
+
+    /// The upstream branch fetched now: the followable one, except main while the remote has no rune yet.
     static var followed: String {
         let here = runeHere()
+        let missing = runeMissing(on: backend())
         lock.lock(); defer { lock.unlock() }
-        let branch = !noRuneBranch && here ? rune : legacy
+        let branch = !missing && here ? rune : legacy
         if logged != branch {
             log("upstream: following \(branch)")
             logged = branch
@@ -172,8 +193,9 @@ enum UpstreamChannel {
             return try body(branch)
         } catch {
             guard branch != legacy, isMissingBranch(error) else { throw error }
-            log("upstream: no \(branch) branch yet; following \(legacy)")
-            lock.lock(); noRuneBranch = true; lock.unlock()
+            let on = backend()
+            log("upstream: no \(branch) branch yet at \(on); fetching \(legacy) (asks again in \(Int(reprobeSeconds / 60)) min)")
+            lock.lock(); noRuneBranch = (on, Date()); lock.unlock()
             return try body(legacy)
         }
     }

@@ -33,6 +33,7 @@ import { useChatStore } from "@/context/chat-store-context";
 import type { SendMessageArgs } from "@/features/chat/streaming/chat-types";
 import {
   addWaitingMessage,
+  isAccountScope,
   removeWaitingMessage,
   useWaitingMessages,
 } from "@/features/cloud/paused-account";
@@ -78,6 +79,8 @@ import { parseWelcomeMark } from "@stella/contracts/welcome-message";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 
 const composerOwner = viewAtom("composer.owner", "");
+const isSignedOutScope = (scope: string | undefined) =>
+  scope === "signed-out" || Boolean(scope?.startsWith("anonymous:"));
 const NO_NEWER_CLOUD_MESSAGES = () => false;
 const EMPTY_EVENTS: EventRecord[] = [];
 const NO_JOURNALED_TURNS: ReturnType<typeof journaledPiTurns> = new Map();
@@ -131,10 +134,20 @@ export function useFullShellChat({
   // Null at first, so the open chat's kept draft comes back when Stella starts.
   const previousComposerConversationIdRef = useRef<string | null>(null);
   const pendingAutoSendTextRef = useRef<string | null>(null);
+  const signedInFromSignedOutRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (sessionIsLoading) return;
     const scope = `${accountScope}\0${storageMode}`;
-    if (composerOwner.get() === scope) return;
+    const previousScope = composerOwner.get();
+    if (previousScope === scope) return;
+    // Signing in from a signed-out (or trial) chat is the same person: what they were typing stays,
+    // through the sign-in and the storage switch that follows it.
+    const previousAccountScope = previousScope.split("\0")[0];
+    const keepDraft =
+      isAccountScope(accountScope) &&
+      (isSignedOutScope(previousAccountScope) ||
+        (previousAccountScope === accountScope && signedInFromSignedOutRef.current === accountScope));
+    signedInFromSignedOutRef.current = keepDraft && previousAccountScope !== accountScope ? accountScope : null;
     discardViewState();
     composerOwner.set(scope);
     closeOpenItems();
@@ -146,6 +159,7 @@ export function useFullShellChat({
     }
     composerTabMemory.clear();
     previousComposerConversationIdRef.current = null;
+    if (keepDraft) return;
     setMessage("");
     setChatContext(null);
     setSelectedText(null);

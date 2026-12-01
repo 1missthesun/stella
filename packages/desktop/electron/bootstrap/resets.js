@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import { session } from "electron";
 import path from "path";
+import { closeHardResetParticipants, reopenHardResetParticipants } from "./hard-reset-participants.js";
 export const shutdownBootstrapRuntime = async (context, options = {}) => {
     const { lifecycle, state } = context;
     state.localChatUpdateUnsubscribe?.();
@@ -26,6 +27,7 @@ export const createBootstrapResetFlows = (context, options) => ({
         services.connectorCredentialService.cancelAll();
         await shutdownBootstrapRuntime(context, { stopRuntime: true });
         await services.localChatHistoryService.closeForReset();
+        await closeHardResetParticipants();
         services.authService.stopAuthRefreshLoop();
         state.appReady = false;
         services.uiStateService.state.isVoiceRtcActive = false;
@@ -47,6 +49,7 @@ export const createBootstrapResetFlows = (context, options) => ({
         }
         finally {
             await services.localChatHistoryService.reopen();
+            await reopenHardResetParticipants();
         }
         if (hadRunner) {
             await options.initializeStellaHostRunner();

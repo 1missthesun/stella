@@ -16,7 +16,10 @@ export type LocalSqlite = {
   prepare(sql: string): {
     all(...params: SqlValue[]): unknown[];
     run(...params: SqlValue[]): unknown;
+    /** bun:sqlite's; node:sqlite has none (its statements end with the database). */
+    finalize?(): void;
   };
+  close(): void;
 };
 
 export const LOCAL_OWNER_ID = "local";
@@ -89,6 +92,7 @@ export class LocalOwnerStore {
   private flushQueued = false;
   private clockTimer: ReturnType<typeof setInterval> | null = null;
   private depth = 0;
+  private closed = false;
 
   constructor(options: LocalOwnerStoreOptions) {
     this.sql = options.db;
@@ -245,6 +249,26 @@ export class LocalOwnerStore {
       this.watches.delete(watch);
       this.armClock();
     };
+  }
+
+  /**
+   * Ends the store: its live views stop (their owners subscribe again to whatever store follows)
+   * and the database file is let go, so its folder can be removed (Windows refuses an open file).
+   */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.watches.clear();
+    this.armClock();
+    for (const statement of this.statements.values()) {
+      try {
+        statement.finalize?.();
+      } catch {
+        // A statement that won't finalize ends with the database.
+      }
+    }
+    this.statements.clear();
+    this.sql.close();
   }
 
   private evaluate(watch: Watch, now: number): void {

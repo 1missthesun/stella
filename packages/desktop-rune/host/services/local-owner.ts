@@ -18,8 +18,10 @@ import { localOwnerDomains } from "@stella/owner-store/local-domains";
 import type { PagePreviewShape } from "@stella/contracts/page-preview";
 import { localDriveBlobs, type LocalDriveServer, type PageDrawer } from "./local-drive-blobs";
 import { localMemorySource } from "./local-memory-source";
+import { getLocalModelPreferences, type LocalModelPreferencesSnapshot } from "@stella/node-shared/preferences/local-preferences";
 import { localEngineSource, localModelOffer, selectionOf, watchLocalPreferences } from "./local-engine-source";
 import { onStellaRunner } from "./stella-runner";
+import { joinHardReset } from "../../../desktop/electron/bootstrap/hard-reset-participants";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -35,6 +37,8 @@ const dataDir = () => join(stellaDataDir(), LOCAL_OWNER_DIR);
 
 let store: LocalOwnerStore | null = null;
 let drive: LocalDriveServer | null = null;
+/** Set while Delete data removes the store's folder; calls and requests wait for it. */
+let resetting: { done: Promise<void>; finish: () => void } | null = null;
 
 /** The Drive's bytes, at URLs on the loopback server (started on first use, so they always resolve). */
 /** A Drive page's preview, drawn in the hidden page the chat's page cards are drawn in. */
@@ -45,21 +49,32 @@ const drawPage: PageDrawer = async (page, shape) => {
 
 const driveOf = (): LocalDriveServer => (drive ??= localDriveBlobs(join(dataDir(), "drive"), () => localOwnerBaseUrl(), drawPage));
 
+/** What this computer's preferences say reaches whichever store is open. */
+const observePreferences = (preferences: LocalModelPreferencesSnapshot): void => {
+  void store?.internal("memory.observe", { memoryEnabled: preferences.memoryEnabled });
+  void store?.internal("engines.observe", { selection: selectionOf(preferences) });
+};
+
+let listening = false;
+
 const storeOf = (): LocalOwnerStore => {
   if (store) return store;
   mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const db = new Database(join(dataDir(), "owner.sqlite"), { create: true, strict: false });
   const root = stellaDataDir();
   store = new LocalOwnerStore({ db, domains: localOwnerDomains({ drive: driveOf(), memory: localMemorySource(root), engines: localEngineSource(root) }) });
-  const owned = store;
-  watchLocalPreferences(
-    root,
-    (preferences) => {
-      void owned.internal("memory.observe", { memoryEnabled: preferences.memoryEnabled });
-      void owned.internal("engines.observe", { selection: selectionOf(preferences) });
-    },
-    () => refreshOffer(true),
-  );
+  if (listening) {
+    // A store opened again after Delete data: the watchers below are already there.
+    try {
+      observePreferences(getLocalModelPreferences(root));
+    } catch (error) {
+      console.error("[local-owner] couldn't read this computer's preferences:", error);
+    }
+    refreshOffer(true);
+    return store;
+  }
+  listening = true;
+  watchLocalPreferences(root, observePreferences, () => refreshOffer(true));
   onStellaRunner((runner) => {
     refreshOffer(true);
     runner.onModelCatalogUpdated?.(() => refreshOffer(true));
@@ -97,11 +112,61 @@ const refreshOffer = (force: boolean): void => {
     });
 };
 
+type Watcher = { view: string; args: unknown; send: (frame: LocalLiveFrame) => void; release: () => void };
+/** Every live view open on the store (the UI's, the runtime's, paired devices'), so a store opened again takes them along. */
+const watchers = new Set<Watcher>();
+
 /** A live view of the store; a model picker opening finds again what this computer can run. */
 const watchStore = (view: string, args: unknown, send: (frame: LocalLiveFrame) => void): (() => void) => {
-  const release = storeOf().watch(view, args, send);
+  const watcher: Watcher = { view, args, send, release: () => undefined };
+  watchers.add(watcher);
+  // During Delete data it waits for the store opened after it (reopenLocalOwnerAfterReset).
+  if (!resetting) watcher.release = storeOf().watch(view, args, send);
   if (MODEL_VIEWS.has(view)) refreshOffer(false);
-  return release;
+  return () => {
+    if (!watchers.delete(watcher)) return;
+    watcher.release();
+  };
+};
+
+/**
+ * Delete data (Electron main's hard reset, which removes the `local-owner` folder): the store lets
+ * go of its database and Drive before the folder goes. Calls wait for `reopenLocalOwnerAfterReset`.
+ */
+export const closeLocalOwnerForReset = (): void => {
+  if (!resetting) {
+    let finish = () => {};
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    resetting = { done, finish };
+  }
+  for (const watcher of watchers) watcher.release();
+  store?.close();
+  store = null;
+  drive = null;
+};
+
+/** After the reset: an empty store, the live views moved onto it, and the endpoint file written again. */
+export const reopenLocalOwnerAfterReset = (): void => {
+  const pending = resetting;
+  resetting = null;
+  try {
+    if (endpoint) {
+      mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
+      writeEndpoint(endpoint);
+    }
+    if (watchers.size > 0) {
+      const opened = storeOf();
+      for (const watcher of watchers) watcher.release = opened.watch(watcher.view, watcher.args, watcher.send);
+    }
+  } finally {
+    pending?.finish();
+  }
+};
+
+/** The store, once a Delete data under way has finished. */
+const settledStore = async (): Promise<LocalOwnerStore> => {
+  while (resetting) await resetting.done;
+  return storeOf();
 };
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -130,11 +195,11 @@ const answerRpc = async (name: string, bodyText: string): Promise<Response> => {
   } catch {
     return rpcResponse({ ok: false, error: { code: "BAD_REQUEST", message: "The request isn't JSON.", retryable: false } });
   }
-  return rpcResponse(await storeOf().call(name, args, Buffer.byteLength(bodyText)));
+  return rpcResponse(await (await settledStore()).call(name, args, Buffer.byteLength(bodyText)));
 };
 
 export const localOwnerApi = (): LocalOwnerApi => ({
-  call: (name, args) => storeOf().call(name, args),
+  call: async (name, args) => await (await settledStore()).call(name, args),
   watch: watchStore,
   async fetch(url, init) {
     const name = callNameOf(new URL(url).pathname);
@@ -164,7 +229,8 @@ export const localOwnerBaseUrl = (): string => {
 
 /** Where a file of this computer's own Drive is on disk, by its Drive path; with `preview`, that page's preview. */
 export const localDriveFile = async (path: string, preview?: PagePreviewShape): Promise<{ path: string; contentType: string } | null> => {
-  const answer = preview ? await storeOf().call("drive.pagePreview", { path, shape: preview }) : await storeOf().call("drive.fileUrl", { path });
+  const owned = await settledStore();
+  const answer = preview ? await owned.call("drive.pagePreview", { path, shape: preview }) : await owned.call("drive.fileUrl", { path });
   return answer.ok ? driveOf().fileOf((answer.value as { url: string }).url) : null;
 };
 
@@ -184,6 +250,7 @@ const writeEndpoint = (value: LocalOwnerEndpoint) => {
 /** Serves the store on loopback for this computer's runtime, and says where. */
 export function startLocalOwner(): void {
   if (endpoint) return;
+  joinHardReset({ closeForReset: closeLocalOwnerForReset, reopen: reopenLocalOwnerAfterReset });
   mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString("base64url");
   const sendFrame = (socket: ServerWebSocket<LiveSocket>, frame: LiveServerFrame) => {
@@ -194,6 +261,7 @@ export function startLocalOwner(): void {
     port: 0,
     maxRequestBodySize: MAX_UPLOAD_BYTES,
     async fetch(request, server) {
+      while (resetting) await resetting.done;
       const url = new URL(request.url);
       const driveAnswer = driveOf().handle(request, url);
       if (driveAnswer) return await driveAnswer;

@@ -17,9 +17,12 @@ const PREFIX = "stella:desktop-send-outbox:v1:";
 const MAX_ENTRY_CHARS = 1_000_000;
 const MAX_QUEUED = 64;
 const RETRY_MS = [1_000, 2_000, 4_000, 8_000];
+// A send the runtime hasn't taken by then (unreachable, restarting or not answering) shows as not sent.
+const GIVE_UP_MS = 30_000;
+const NOT_TAKEN = "Stella's runtime on this computer isn't responding.";
 
 const RUNTIME_GONE =
-  /Stella runtime not available|runtime client is not connected|Stella's runtime is (?:not available|restarting)|Stella runtime is restarting|The Stella runtime is not running|Runtime worker is not running|RPC peer is closed/i;
+  /Stella runtime not available|runtime client is not connected|Stella's runtime is (?:not available|restarting)|Stella runtime is restarting|The Stella runtime is not running|Runtime worker is not running|RPC peer is closed|read ECONNRESET|write EPIPE/i;
 
 export const runtimeUnavailable = (error: unknown): boolean =>
   RUNTIME_GONE.test(error instanceof Error ? error.message : String(error));
@@ -56,6 +59,7 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let attempt = 0;
 let active: string | null = null;
 const removed = new Set<string>();
+const deadlines = new Map<string, ReturnType<typeof setTimeout>>();
 
 const emit = (next: readonly QueuedSend[]) => {
   entries = next;
@@ -75,6 +79,7 @@ const load = () => {
     if (entry && key === PREFIX + entry.requestId) found.push(entry);
   }
   entries = found.sort(inSendOrder);
+  for (const entry of entries) if (!entry.failed) armDeadline(entry.requestId);
 };
 
 const inSendOrder = (a: QueuedSend, b: QueuedSend): number =>
@@ -96,7 +101,36 @@ const write = (entry: QueuedSend): boolean => {
   }
 };
 
+const disarmDeadline = (requestId: string) => {
+  clearTimeout(deadlines.get(requestId));
+  deadlines.delete(requestId);
+};
+
+const armDeadline = (requestId: string) => {
+  disarmDeadline(requestId);
+  deadlines.set(
+    requestId,
+    setTimeout(() => {
+      deadlines.delete(requestId);
+      if (isWaiting(requestId)) markFailed(requestId, NOT_TAKEN);
+    }, GIVE_UP_MS),
+  );
+};
+
+const isWaiting = (requestId: string) =>
+  entries.some((entry) => entry.requestId === requestId && !entry.failed);
+
+const markFailed = (requestId: string, reason: string) => {
+  disarmDeadline(requestId);
+  const entry = entries.find((queued) => queued.requestId === requestId);
+  if (!entry) return;
+  const failed = { ...entry, failed: reason.slice(0, 500) || "Not sent." };
+  write(failed);
+  emit(entries.map((queued) => (queued.requestId === requestId ? failed : queued)));
+};
+
 const erase = (requestId: string) => {
+  disarmDeadline(requestId);
   try {
     storage()?.removeItem(PREFIX + requestId);
   } catch {}
@@ -147,6 +181,7 @@ export const desktopSendOutbox = {
     if (entries.some((queued) => queued.requestId === send.requestId)) return true;
     const entry = { ...send, order: nextOrder() };
     if (entries.length >= MAX_QUEUED || !write(entry)) return false;
+    armDeadline(entry.requestId);
     emit([...entries, entry]);
     return true;
   },
@@ -158,6 +193,9 @@ export const desktopSendOutbox = {
     const queue = waiting(conversationId);
     const index = queue.findIndex((entry) => entry.requestId === requestId);
     return index > 0 || (index === -1 && queue.length > 0);
+  },
+  shownNotSent(requestId: string): boolean {
+    return entries.some((entry) => entry.requestId === requestId && entry.failed !== undefined);
   },
   isQueued(requestId: string): boolean {
     return entries.some((entry) => entry.requestId === requestId && !entry.failed);
@@ -171,6 +209,7 @@ export const desktopSendOutbox = {
     if (!entry) return;
     const { failed: _failed, ...rest } = entry;
     write(rest);
+    armDeadline(requestId);
     emit(entries.map((queued) => (queued.requestId === requestId ? rest : queued)));
     attempt = 0;
     void this.flush(entry.conversationId);
@@ -180,6 +219,7 @@ export const desktopSendOutbox = {
     const send = deliver;
     if (!send) return;
     for (const entry of waiting(conversationId)) {
+      if (!isWaiting(entry.requestId)) continue;
       if (delivering.has(entry.requestId)) return;
       delivering.add(entry.requestId);
       try {
@@ -191,12 +231,7 @@ export const desktopSendOutbox = {
           scheduleRetry();
           return;
         }
-        const failed = {
-          ...entry,
-          failed: (error instanceof Error ? error.message : String(error)).slice(0, 500) || "Not sent.",
-        };
-        write(failed);
-        emit(entries.map((queued) => (queued.requestId === entry.requestId ? failed : queued)));
+        markFailed(entry.requestId, error instanceof Error ? error.message : String(error));
       } finally {
         delivering.delete(entry.requestId);
       }

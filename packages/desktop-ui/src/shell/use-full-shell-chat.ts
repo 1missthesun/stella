@@ -348,15 +348,6 @@ export function useFullShellChat({
       noteChatHead(activeConversationId, newestRecordedSequence);
     }
   }, [activeConversationId, newestRecordedSequence]);
-  const awaitingLocalAdmission = useMemo(() => {
-    const persistedIds = acceptedUserMessageIds(persistedMessages);
-    return localOptimisticEvents.some(
-      (event) => event.type === "user_message" && !persistedIds.has(event._id),
-    );
-  }, [localOptimisticEvents, persistedMessages]);
-  const awaitingMessageAdmission = cloudChat.sendsThroughJournal
-    ? cloudChat.awaitingAdmission
-    : awaitingLocalAdmission;
   const piAgentEvents = useMemo(
     () => piAgentActivityEvents(threadActivityRecords),
     [threadActivityRecords],
@@ -391,6 +382,19 @@ export function useFullShellChat({
   const optimisticEvents = cloudChat.sendsThroughJournal
     ? cloudChat.optimisticEvents
     : desktopOptimisticEvents;
+  // A send marked not sent isn't being taken in, so it doesn't keep the chat working.
+  const awaitingLocalAdmission = useMemo(() => {
+    const persistedIds = acceptedUserMessageIds(persistedMessages);
+    return desktopOptimisticEvents.some(
+      (event) =>
+        event.type === "user_message" &&
+        !persistedIds.has(event._id) &&
+        event.payload?.sendFailed === undefined,
+    );
+  }, [desktopOptimisticEvents, persistedMessages]);
+  const awaitingMessageAdmission = cloudChat.sendsThroughJournal
+    ? cloudChat.awaitingAdmission
+    : awaitingLocalAdmission;
   const runtimeStatusText = piChat.runtimeStatusText;
   const isCompacting = piChat.isCompacting;
   const latestCompletedTool = piChat.latestCompletedTool;

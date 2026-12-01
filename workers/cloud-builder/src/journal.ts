@@ -114,6 +114,8 @@ const DDL = [
   `CREATE UNIQUE INDEX IF NOT EXISTS journal_writer_key ON journal(writer_key)`,
   `CREATE INDEX IF NOT EXISTS journal_turn ON journal(turn_id, seq)`,
   `CREATE INDEX IF NOT EXISTS journal_context ON journal(kind, model_skip, seq)`,
+  `CREATE INDEX IF NOT EXISTS journal_client_user ON journal(client_msg_id) WHERE kind = 'message' AND role = 'user'`,
+  `CREATE INDEX IF NOT EXISTS journal_preview ON journal(kind, hidden, seq) WHERE role IN ('user', 'assistant')`,
   transcriptSearchDdl(undefined, { contentless: true }),
   transcriptSearchTextDdl(),
   `CREATE TABLE IF NOT EXISTS turns (
@@ -208,6 +210,8 @@ const CURRENT_SCHEMA_OBJECT_NAMES = [
   "journal_writer_key",
   "journal_turn",
   "journal_context",
+  "journal_client_user",
+  "journal_preview",
   "journal_fts",
   "journal_fts_text",
   "turns",
@@ -1740,7 +1744,7 @@ export class Journal {
     const rows = this.sql
       .exec<WindowRow>(
         `SELECT seq, role, hidden, tool_call_id, payload_json, spill_key FROM journal
-          WHERE turn_id = ? AND kind = 'message' AND model_skip = 0
+          WHERE turn_id = ? AND +kind = 'message' AND model_skip = 0
           ORDER BY seq ASC`,
         turnId,
       )
@@ -1829,7 +1833,7 @@ export class Journal {
     let max = -1;
     for (const row of this.sql
       .exec<{ writer_key: string }>(
-        `SELECT writer_key FROM journal WHERE turn_id = ? AND kind = 'message'`,
+        `SELECT writer_key FROM journal WHERE turn_id = ? AND +kind = 'message'`,
         turnId,
       )
       .toArray()) {
@@ -2006,7 +2010,7 @@ export class Journal {
     const turnIds = this.sql
       .exec<{ turn_id: string }>(
         `SELECT turn_id, MIN(seq) AS first FROM journal
-          WHERE kind = 'message' AND seq >= ? AND seq <= ?
+          WHERE +kind = 'message' AND seq >= ? AND seq <= ?
           GROUP BY turn_id ORDER BY first DESC LIMIT ?`,
         fromSeq,
         toSeq,
@@ -2017,13 +2021,13 @@ export class Journal {
       .reverse();
     const seqs = this.sql
       .exec<{ seq: number }>(
-        `SELECT seq FROM journal WHERE kind = 'message' AND seq >= ? AND seq <= ?`,
+        `SELECT seq FROM journal WHERE +kind = 'message' AND seq >= ? AND seq <= ?`,
         fromSeq,
         toSeq,
       )
       .toArray();
     this.sql.exec(
-      `UPDATE journal SET model_skip = 1 WHERE kind = 'message' AND seq >= ? AND seq <= ?`,
+      `UPDATE journal SET model_skip = 1 WHERE +kind = 'message' AND seq >= ? AND seq <= ?`,
       fromSeq,
       toSeq,
     );

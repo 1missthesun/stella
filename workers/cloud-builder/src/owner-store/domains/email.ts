@@ -578,6 +578,15 @@ export const EMAIL_WRITE_FENCES_MIGRATION = {
   ],
 };
 
+/** The tick's retention delete finds only expired mail, and closing a wake finds only its own mail. */
+export const EMAIL_SWEEP_INDEXES_MIGRATION = {
+  id: "email.14-sweep-indexes",
+  statements: [
+    "CREATE INDEX IF NOT EXISTS email_mail_received ON email_mail (received_at)",
+    "CREATE INDEX IF NOT EXISTS email_mail_wake ON email_mail (wake_id) WHERE wake_id IS NOT NULL",
+  ],
+};
+
 type StateRow = {
   enabled: number;
   note: string;
@@ -3391,6 +3400,7 @@ const runningEmailDomain = {
     EMAIL_SEND_ENVELOPE_MIGRATION,
     EMAIL_SEND_APPROVAL_MIGRATION,
     EMAIL_WRITE_FENCES_MIGRATION,
+    EMAIL_SWEEP_INDEXES_MIGRATION,
   ],
   calls: {
     "email.setEnabled": {

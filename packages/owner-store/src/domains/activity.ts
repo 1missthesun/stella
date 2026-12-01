@@ -46,6 +46,12 @@ export const ACTIVITY_BOARD_IDS_MIGRATION = {
   statements: ["ALTER TABLE activity_boards ADD COLUMN id_high INTEGER NOT NULL DEFAULT 0"],
 };
 
+/** `activity.get` reads a chat's newest checklists in time order instead of every checklist the chat kept. */
+export const ACTIVITY_STEPS_RECENT_MIGRATION = {
+  id: "activity.3-steps-recent",
+  statements: ["CREATE INDEX IF NOT EXISTS activity_steps_recent ON activity_steps (conversation_id, updated_at DESC)"],
+};
+
 const CONVERSATION_PATTERN = /^[\w.:-]{1,160}$/u;
 const BOARD_RATE = { count: 120, windowMs: 60_000 };
 const STEPS_RATE = { count: 600, windowMs: 60_000 };
@@ -228,7 +234,7 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
 ) =>
   ({
     name: "activity",
-    migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION],
+    migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION, ACTIVITY_STEPS_RECENT_MIGRATION],
     calls: {
       "activity.board": {
         scope: "owner",

@@ -450,6 +450,14 @@ export const DRIVE_REVISION_FLOOR_MIGRATION = {
   ],
 };
 
+/** A staged upload's report finds the file it installed by upload id, or learns at once that none did. */
+export const DRIVE_UPLOAD_ID_MIGRATION = {
+  id: "drive.9-upload-id",
+  statements: [
+    "CREATE INDEX IF NOT EXISTS drive_files_upload ON drive_files (space, upload_id) WHERE upload_id IS NOT NULL",
+  ],
+};
+
 export const PERSONAL_DRIVE_SPACE = "";
 
 const spaceOf = (ctx: Pick<OwnerContext, "crew">): string => ctx.crew?.space ?? PERSONAL_DRIVE_SPACE;
@@ -2671,6 +2679,7 @@ export const driveDomain = {
     DRIVE_SINGLE_POOL_MIGRATION,
     DRIVE_WRITE_RECEIPTS_MIGRATION,
     DRIVE_REVISION_FLOOR_MIGRATION,
+    DRIVE_UPLOAD_ID_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {

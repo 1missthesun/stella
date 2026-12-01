@@ -9,6 +9,9 @@ const NOTED_MARKER_MS = 30 * 24 * 60 * 60_000;
 
 const jobId = (deviceId: string) => `device-offline:${deviceId}`;
 
+/** The computer a task runs on: its executor, or the computer it was placed on until one takes it. */
+const RUNS_ON_SQL = "COALESCE(executor_device_id, CASE WHEN placement = 'computer' THEN origin_device_id END)";
+
 type WaitingThread = {
   thread_id: string;
   description: string;
@@ -90,11 +93,9 @@ const noteLeads = async (
        FROM agent_threads
       WHERE status = 'running'
         AND parent_thread_id IS NOT NULL AND parent_thread_id <> thread_id
-        AND (executor_device_id = ?
-             OR (executor_device_id IS NULL AND placement = 'computer' AND origin_device_id = ?))
+        AND ${RUNS_ON_SQL} = ?
       ORDER BY updated_at ASC
       LIMIT 200`,
-    args.deviceId,
     args.deviceId,
   );
   const byLead = new Map<string, WaitingHelper[]>();
@@ -145,11 +146,9 @@ const check = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
        FROM agent_threads
       WHERE status = 'running'
         AND (parent_thread_id IS NULL OR parent_thread_id = thread_id)
-        AND (executor_device_id = ?
-             OR (executor_device_id IS NULL AND placement = 'computer' AND origin_device_id = ?))
+        AND ${RUNS_ON_SQL} = ?
       ORDER BY updated_at ASC
       LIMIT 200`,
-    deviceId,
     deviceId,
   );
   const byConversation = new Map<string, WaitingThread[]>();
@@ -181,6 +180,12 @@ const check = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
 
 export const deviceOfflineDomain: OwnerDomain = {
   name: "device-offline",
+  migrations: [
+    {
+      id: "deviceOffline.1-running-on",
+      statements: [`CREATE INDEX IF NOT EXISTS agent_threads_running_on ON agent_threads (${RUNS_ON_SQL}, updated_at) WHERE status = 'running'`],
+    },
+  ],
   internal: {
     "deviceOffline.lost": (ctx, raw) =>
       deviceLost(

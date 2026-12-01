@@ -146,6 +146,10 @@ export const WORLD_SCHEMA = [
   "CREATE INDEX IF NOT EXISTS world_blob_chunks_chunk ON world_blob_chunks(chunk_sha256)",
   "CREATE INDEX IF NOT EXISTS world_changes_revision ON world_changes(fork_id, revision)",
   "CREATE INDEX IF NOT EXISTS world_manifests_fork ON world_manifests(fork_id)",
+  "CREATE INDEX IF NOT EXISTS world_dirents_node ON world_dirents(node_id)",
+  "CREATE INDEX IF NOT EXISTS world_manifests_parent ON world_manifests(parent_manifest_id)",
+  "CREATE INDEX IF NOT EXISTS world_forks_head ON world_forks(head_manifest_id)",
+  "CREATE INDEX IF NOT EXISTS world_forks_base ON world_forks(base_manifest_id)",
 ] as const;
 
 const byteView = (value: ArrayBuffer | Uint8Array): Uint8Array =>

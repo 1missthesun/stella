@@ -6595,6 +6595,13 @@ export const agentThreadsDomain = {
         "CREATE INDEX agent_stop_fences_thread ON agent_stop_fences (thread_id, created_at)",
       ],
     },
+    {
+      // Input still on its way to an agent (`state IN ('pending', 'offered')`, as the subtree and idle checks ask).
+      id: "agent-threads.24-live-input",
+      statements: [
+        "CREATE INDEX IF NOT EXISTS agent_commands_live_input ON agent_commands (thread_id, kind) WHERE state IN ('pending', 'offered')",
+      ],
+    },
   ],
   calls: {
     "agentThreads.directory": {

@@ -132,10 +132,10 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     const prior = this.ctx.storage.sql
       .exec<{ seq: number | null }>(
         `SELECT MIN(seq) AS seq FROM journal
-          WHERE kind = 'message' AND role = 'user'
+          WHERE +kind = 'message' AND role = 'user'
             AND turn_id = (
               SELECT turn_id FROM journal
-               WHERE kind = 'message' AND role = 'user' AND seq < ?
+               WHERE +kind = 'message' AND role = 'user' AND seq < ?
                ORDER BY seq DESC LIMIT 1
             )`,
         promptSeq,

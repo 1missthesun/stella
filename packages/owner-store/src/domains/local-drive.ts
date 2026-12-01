@@ -148,6 +148,12 @@ export const LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION = {
   ],
 };
 
+/** Whether any file still names a blob is one lookup, not a pass over every file. */
+export const LOCAL_DRIVE_BLOB_INDEX_MIGRATION = {
+  id: "localDrive.5-blob-index",
+  statements: ["CREATE INDEX IF NOT EXISTS local_drive_files_blob ON local_drive_files (blob)"],
+};
+
 type FileRow = {
   path: string;
   blob: string;
@@ -284,6 +290,7 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     LOCAL_DRIVE_FILE_IDENTITY_MIGRATION,
     LOCAL_DRIVE_UPLOAD_RECEIPT_MIGRATION,
     LOCAL_DRIVE_RECEIPT_BLOB_MIGRATION,
+    LOCAL_DRIVE_BLOB_INDEX_MIGRATION,
   ],
   calls: {
     "drive.prepareUpload": {

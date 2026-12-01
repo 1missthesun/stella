@@ -18,6 +18,7 @@ import { buildInlineWorkingIndicatorProps } from "@/features/chat/working-indica
 import { useReadAloud } from "@/features/voice/services/read-aloud/use-read-aloud";
 import { canSubmitDraft, type ChatColumnProps, type ComposerSubmittable } from "@/features/chat/chat-column-types";
 import { useOverdueStop } from "@/features/chat/hooks/use-overdue-stop";
+import { useOptimisticStop } from "@/features/chat/hooks/use-optimistic-stop";
 import { useAssistantReplyPeek } from "@/features/chat/hooks/use-assistant-reply-peek";
 import { useDeferredChatMessages } from "@/features/chat/hooks/use-deferred-chat-messages";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
@@ -334,7 +335,14 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     if (chatReady) (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("chat.ready");
   }, [chatReady]);
 
-  const overdueStop = useOverdueStop({ working: Boolean(conversation.streaming.isStreaming), messageId: conversation.streaming.pendingUserMessageId, stop: composer.onStop });
+  // The desktop stops a turn with Escape from its first moment and adds the square beside the working
+  // mark only once a reply runs late. A phone has no Escape: that square is its only Stop, so it's
+  // there for as long as the turn runs (a cloud chat's or a paired computer's alike), and steps
+  // aside once pressed while the stop is on its way.
+  const working = Boolean(conversation.streaming.isStreaming);
+  const overdueStop = useOverdueStop({ working, messageId: conversation.streaming.pendingUserMessageId, stop: composer.onStop });
+  const phoneStop = useOptimisticStop(working, composer.onStop);
+  const turnStop = onPhone() ? (phoneStop.canStop ? phoneStop.requestStop : undefined) : overdueStop;
   const indicatorProps = useMemo(
     () =>
       buildInlineWorkingIndicatorProps({
@@ -346,7 +354,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         runtimeStatusText: conversation.streaming.runtimeStatusText,
         heldStatusText: conversation.streaming.heldStatusText,
         isCompacting: Boolean(conversation.streaming.isCompacting),
-        onStop: overdueStop,
+        onStop: turnStop,
       }),
     [
       conversation.streaming.isStreaming,
@@ -357,7 +365,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
       conversation.streaming.runtimeStatusText,
       conversation.streaming.heldStatusText,
       conversation.streaming.isCompacting,
-      overdueStop,
+      turnStop,
     ],
   );
   const composerArea = useComposerAreaReport();

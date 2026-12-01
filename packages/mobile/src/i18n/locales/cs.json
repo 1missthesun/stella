@@ -661,20 +661,6 @@
         "themes": "Motiv"
       }
     },
-    "p2p": {
-      "title": "Použít Stella na svém počítači",
-      "intro": "Na počítači otevřete Nastavení › Účet › Připojit zařízení a naskenujte zobrazený kód. Připojí se přímo k vašemu počítači bez účtu.",
-      "cameraDenied": "Stella nemůže používat fotoaparát. Povolte ho v Nastavení nebo místo toho vložte kód.",
-      "invalidCode": "To není párovací kód aplikace Stella.",
-      "confirmTitle": "Spárovat s {name}?",
-      "confirmTitleUnknown": "Spárovat s tímto počítačem?",
-      "confirmIntro": "Párujte jen se svým vlastním počítačem: tento telefon bude moci používat jeho Stellu.",
-      "confirmId": "ID počítače {id}",
-      "confirmPair": "Spárovat",
-      "checking": "Ověřuji počítač…",
-      "computers": "Vaše počítače",
-      "cloudChats": "{name} ukládá své chaty do vašeho účtu Stella. Přihlaste se tu tímto účtem a zobrazte je."
-    },
     "search": {
       "cancelLabel": "Zrušit hledání",
       "clearLabel": "Vymazat hledání",
@@ -916,6 +902,24 @@
       "makePrivate": "Nastavit jako soukromé",
       "shareFailed": "Odkaz se nepodařilo změnit",
       "missing": "Toto zobrazení už ve vašich aplikacích není."
+    },
+    "p2p": {
+      "title": "Použít Stella na svém počítači",
+      "scan": "Naskenovat kód",
+      "orType": "nebo zadejte kód",
+      "noCamera": "Tady není fotoaparát. Zadejte kód ručně.",
+      "leave": "Odejít",
+      "intro": "Na počítači otevřete Nastavení › Účet › Připojit zařízení a naskenujte zobrazený kód. Připojí se přímo k vašemu počítači bez účtu.",
+      "cameraDenied": "Stella nemůže použít fotoaparát. Povolte ho v Nastavení, nebo zadejte kód.",
+      "invalidCode": "To není párovací kód aplikace Stella.",
+      "confirmTitle": "Spárovat s {name}?",
+      "confirmTitleUnknown": "Spárovat s tímto počítačem?",
+      "confirmIntro": "Párujte jen se svým vlastním počítačem: tento telefon bude moci používat jeho Stellu.",
+      "confirmId": "ID počítače {id}",
+      "confirmPair": "Spárovat",
+      "checking": "Ověřuji počítač…",
+      "computers": "Vaše počítače",
+      "cloudChats": "{name} ukládá své chaty do vašeho účtu Stella. Přihlaste se tu tímto účtem a zobrazte je."
     }
   },
   "settings": {

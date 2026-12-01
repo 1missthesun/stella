@@ -659,20 +659,6 @@
         "themes": "Tema"
       }
     },
-    "p2p": {
-      "title": "Använd din dators Stella",
-      "intro": "Öppna Inställningar › Konto › Anslut en enhet på din dator och skanna koden som visas. Den ansluter direkt till din dator, utan konto.",
-      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar eller klistra in koden i stället.",
-      "invalidCode": "Det är inte en parkopplingskod från Stella.",
-      "confirmTitle": "Parkoppla med {name}?",
-      "confirmTitleUnknown": "Parkoppla med den här datorn?",
-      "confirmIntro": "Parkoppla bara med din egen dator: den här telefonen kommer att kunna använda dess Stella.",
-      "confirmId": "Dator-ID {id}",
-      "confirmPair": "Parkoppla",
-      "checking": "Kontrollerar datorn…",
-      "computers": "Dina datorer",
-      "cloudChats": "{name} sparar sina chattar i ditt Stella-konto. Logga in här med det kontot för att se dem."
-    },
     "search": {
       "cancelLabel": "Avbryt sökning",
       "clearLabel": "Rensa sökning",
@@ -914,6 +900,24 @@
       "makePrivate": "Gör privat",
       "shareFailed": "Det gick inte att ändra länken",
       "missing": "Den här vyn finns inte längre bland dina appar."
+    },
+    "p2p": {
+      "title": "Använd din dators Stella",
+      "scan": "Skanna kod",
+      "orType": "eller skriv koden",
+      "noCamera": "Det finns ingen kamera här. Skriv koden i stället.",
+      "leave": "Lämna",
+      "intro": "Öppna Inställningar › Konto › Anslut en enhet på din dator och skanna koden som visas. Den ansluter direkt till din dator, utan konto.",
+      "cameraDenied": "Stella kan inte använda kameran. Tillåt det i Inställningar, eller skriv koden.",
+      "invalidCode": "Det är inte en parkopplingskod från Stella.",
+      "confirmTitle": "Parkoppla med {name}?",
+      "confirmTitleUnknown": "Parkoppla med den här datorn?",
+      "confirmIntro": "Parkoppla bara med din egen dator: den här telefonen kommer att kunna använda dess Stella.",
+      "confirmId": "Dator-ID {id}",
+      "confirmPair": "Parkoppla",
+      "checking": "Kontrollerar datorn…",
+      "computers": "Dina datorer",
+      "cloudChats": "{name} sparar sina chattar i ditt Stella-konto. Logga in här med det kontot för att se dem."
     }
   },
   "settings": {

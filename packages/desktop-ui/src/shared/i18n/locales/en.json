@@ -1586,15 +1586,6 @@
         "themes": "Theme"
       }
     },
-    "p2p": {
-      "entry": "Use your computer's Stella",
-      "intro": "On your computer, open Stella's Settings › Account › Connect a device. Scan the code it shows, or type it here.",
-      "scan": "Scan code",
-      "orType": "or type the code",
-      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or type the code.",
-      "noCamera": "There's no camera here. Type the code instead.",
-      "leave": "Leave"
-    },
     "search": {
       "cancelLabel": "Cancel search",
       "clearLabel": "Clear search",
@@ -1839,8 +1830,12 @@
     },
     "p2p": {
       "title": "Use your computer's Stella",
+      "scan": "Scan code",
+      "orType": "or type the code",
+      "noCamera": "There's no camera here. Type the code instead.",
+      "leave": "Leave",
       "intro": "On your computer, open Settings › Account › Connect a device and scan the code it shows. It connects straight to your computer, with no account.",
-      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or paste the code instead.",
+      "cameraDenied": "Stella can't use the camera. Allow it in Settings, or type the code.",
       "invalidCode": "That isn't a pairing code from Stella.",
       "confirmTitle": "Pair with {name}?",
       "confirmTitleUnknown": "Pair with this computer?",

@@ -102,7 +102,7 @@ export function DevicesCard() {
           >
             <Plus size={18} {...s.serverListIcon} {...s.serverListMainAdd_serverListIcon} color={s.serverListMainAdd_serverListIcon.color} />
             <T {...tx(s.serverListMain)} {...s.serverListName} {...s.serverListMainAdd_serverListName}>
-              {t("mobile.p2p.entry")}
+              {t("mobile.p2p.title")}
             </T>
           </Press>
         </row>

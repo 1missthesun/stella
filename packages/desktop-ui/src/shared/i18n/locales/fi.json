@@ -1586,15 +1586,6 @@
         "themes": "Teema"
       }
     },
-    "p2p": {
-      "entry": "Käytä tietokoneesi Stellaa",
-      "intro": "Avaa tietokoneellasi Stellan Asetukset › Tili › Yhdistä laite. Skannaa näkyvä koodi tai kirjoita se tähän.",
-      "scan": "Skannaa koodi",
-      "orType": "tai kirjoita koodi",
-      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se Asetuksissa tai kirjoita koodi.",
-      "noCamera": "Täällä ei ole kameraa. Kirjoita koodi.",
-      "leave": "Poistu"
-    },
     "search": {
       "cancelLabel": "Peruuta haku",
       "clearLabel": "Tyhjennä haku",
@@ -1839,8 +1830,12 @@
     },
     "p2p": {
       "title": "Käytä tietokoneesi Stella-sovellusta",
+      "scan": "Skannaa koodi",
+      "orType": "tai kirjoita koodi",
+      "noCamera": "Täällä ei ole kameraa. Kirjoita koodi.",
+      "leave": "Poistu",
       "intro": "Avaa tietokoneellasi Asetukset › Tili › Yhdistä laite ja skannaa näkyvä koodi. Se yhdistää suoraan tietokoneeseesi ilman tiliä.",
-      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se asetuksissa tai liitä koodi sen sijaan.",
+      "cameraDenied": "Stella ei voi käyttää kameraa. Salli se Asetuksissa tai kirjoita koodi.",
       "invalidCode": "Tämä ei ole Stella-pariliitoskoodi.",
       "confirmTitle": "Muodostetaanko pari: {name}?",
       "confirmTitleUnknown": "Muodostetaanko pari tämän tietokoneen kanssa?",

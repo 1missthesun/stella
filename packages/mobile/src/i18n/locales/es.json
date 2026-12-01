@@ -660,20 +660,6 @@
         "themes": "Tema"
       }
     },
-    "p2p": {
-      "title": "Usar la Stella de tu ordenador",
-      "intro": "En tu ordenador, abre Ajustes › Cuenta › Conectar un dispositivo y escanea el código que aparece. Se conecta directamente a tu ordenador, sin cuenta.",
-      "cameraDenied": "Stella no puede usar la cámara. Permítelo en Ajustes o pega el código en su lugar.",
-      "invalidCode": "Ese no es un código de vinculación de Stella.",
-      "confirmTitle": "¿Vincular con {name}?",
-      "confirmTitleUnknown": "¿Vincular con este ordenador?",
-      "confirmIntro": "Vincula solo con tu propio ordenador: este teléfono podrá usar su Stella.",
-      "confirmId": "ID del ordenador {id}",
-      "confirmPair": "Vincular",
-      "checking": "Comprobando el ordenador…",
-      "computers": "Tus ordenadores",
-      "cloudChats": "{name} guarda sus chats en tu cuenta de Stella. Inicia sesión aquí con ella para verlos."
-    },
     "search": {
       "cancelLabel": "Cancelar búsqueda",
       "clearLabel": "Borrar búsqueda",
@@ -915,6 +901,24 @@
       "makePrivate": "Hacer privado",
       "shareFailed": "No se pudo cambiar el enlace",
       "missing": "Esta vista ya no está en tus apps."
+    },
+    "p2p": {
+      "title": "Usar la Stella de tu ordenador",
+      "scan": "Escanear código",
+      "orType": "o escribe el código",
+      "noCamera": "Aquí no hay cámara. Escribe el código.",
+      "leave": "Salir",
+      "intro": "En tu ordenador, abre Ajustes › Cuenta › Conectar un dispositivo y escanea el código que aparece. Se conecta directamente a tu ordenador, sin cuenta.",
+      "cameraDenied": "Stella no puede usar la cámara. Permítelo en Ajustes o escribe el código.",
+      "invalidCode": "Ese no es un código de vinculación de Stella.",
+      "confirmTitle": "¿Vincular con {name}?",
+      "confirmTitleUnknown": "¿Vincular con este ordenador?",
+      "confirmIntro": "Vincula solo con tu propio ordenador: este teléfono podrá usar su Stella.",
+      "confirmId": "ID del ordenador {id}",
+      "confirmPair": "Vincular",
+      "checking": "Comprobando el ordenador…",
+      "computers": "Tus ordenadores",
+      "cloudChats": "{name} guarda sus chats en tu cuenta de Stella. Inicia sesión aquí con ella para verlos."
     }
   },
   "settings": {

@@ -1596,15 +1596,6 @@
         "themes": "Thème"
       }
     },
-    "p2p": {
-      "entry": "Utiliser Stella sur votre ordinateur",
-      "intro": "Sur votre ordinateur, ouvrez Réglages › Compte › Connecter un appareil dans Stella. Scannez le code affiché ou saisissez-le ici.",
-      "scan": "Scanner le code",
-      "orType": "ou saisissez le code",
-      "cameraDenied": "Stella ne peut pas utiliser l'appareil photo. Autorisez-le dans Réglages ou saisissez le code.",
-      "noCamera": "Aucun appareil photo ici. Saisissez le code.",
-      "leave": "Quitter"
-    },
     "search": {
       "cancelLabel": "Annuler la recherche",
       "clearLabel": "Effacer la recherche",
@@ -1849,8 +1840,12 @@
     },
     "p2p": {
       "title": "Utiliser la Stella de votre ordinateur",
+      "scan": "Scanner le code",
+      "orType": "ou saisissez le code",
+      "noCamera": "Aucun appareil photo ici. Saisissez le code.",
+      "leave": "Quitter",
       "intro": "Sur votre ordinateur, ouvrez Paramètres › Compte › Connecter un appareil et scannez le code affiché. La connexion se fait directement à votre ordinateur, sans compte.",
-      "cameraDenied": "Stella ne peut pas utiliser la caméra. Autorisez-la dans les paramètres ou collez le code à la place.",
+      "cameraDenied": "Stella ne peut pas utiliser l'appareil photo. Autorisez-le dans Réglages ou saisissez le code.",
       "invalidCode": "Ce n’est pas un code d’association Stella.",
       "confirmTitle": "Associer à {name} ?",
       "confirmTitleUnknown": "Associer à cet ordinateur ?",

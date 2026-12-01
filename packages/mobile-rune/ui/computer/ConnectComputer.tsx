@@ -170,7 +170,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
       </row>
       <col w="full" grow={1} shrink minH={0} gap={14} pt={12} scrollY>
         <text role="heading" {...look(32, 600, { lh: 38 / 32, em: -1.6 / 32, family: font.display })} color={tokens.c.textStrong}>
-          {t("mobile.p2p.entry")}
+          {t("mobile.p2p.title")}
         </text>
         <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={tokens.c.mutedForeground}>
           {t("mobile.p2p.intro")}
@@ -253,10 +253,10 @@ export function UseComputerEntry() {
   const t = useT();
   const tokens = useTokens();
   return (
-    <row id="phone-p2p-entry" role="button" label={t("mobile.p2p.entry")} w="full" h={44} center gap={8} radius={CONTROL_RADIUS} pressFill={alpha(tokens.c.foreground, 0.06)} onPress={() => connectComputer.open()}>
+    <row id="phone-p2p-entry" role="button" label={t("mobile.p2p.title")} w="full" h={44} center gap={8} radius={CONTROL_RADIUS} pressFill={alpha(tokens.c.foreground, 0.06)} onPress={() => connectComputer.open()}>
       <Icon icon={Icons.stella.Monitor} size={18} color={tokens.c.foreground} />
       <text {...look(16, 600, { em: -0.2 / 16 })} color={tokens.c.foreground}>
-        {t("mobile.p2p.entry")}
+        {t("mobile.p2p.title")}
       </text>
     </row>
   );

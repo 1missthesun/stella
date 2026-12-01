@@ -660,20 +660,6 @@
         "themes": "Tema"
       }
     },
-    "p2p": {
-      "title": "Usa la Stella del tuo computer",
-      "intro": "Sul computer, apri Impostazioni › Account › Connetti un dispositivo e scansiona il codice visualizzato. Si connette direttamente al tuo computer, senza account.",
-      "cameraDenied": "Stella non può usare la fotocamera. Consenti l’accesso nelle Impostazioni o incolla il codice.",
-      "invalidCode": "Questo non è un codice di abbinamento di Stella.",
-      "confirmTitle": "Associare a {name}?",
-      "confirmTitleUnknown": "Associare a questo computer?",
-      "confirmIntro": "Associa solo il tuo computer: questo telefono potrà usare la sua Stella.",
-      "confirmId": "ID computer {id}",
-      "confirmPair": "Associa",
-      "checking": "Verifica del computer…",
-      "computers": "I tuoi computer",
-      "cloudChats": "{name} conserva le sue chat nel tuo account Stella. Accedi qui con quell’account per vederle."
-    },
     "search": {
       "cancelLabel": "Annulla ricerca",
       "clearLabel": "Cancella ricerca",
@@ -915,6 +901,24 @@
       "makePrivate": "Rendi privato",
       "shareFailed": "Impossibile modificare il link",
       "missing": "Questa vista non è più nelle tue app."
+    },
+    "p2p": {
+      "title": "Usa la Stella del tuo computer",
+      "scan": "Scansiona codice",
+      "orType": "o digita il codice",
+      "noCamera": "Qui non c'è una fotocamera. Digita il codice.",
+      "leave": "Esci",
+      "intro": "Sul computer, apri Impostazioni › Account › Connetti un dispositivo e scansiona il codice visualizzato. Si connette direttamente al tuo computer, senza account.",
+      "cameraDenied": "Stella non può usare la fotocamera. Consentilo in Impostazioni o digita il codice.",
+      "invalidCode": "Questo non è un codice di abbinamento di Stella.",
+      "confirmTitle": "Associare a {name}?",
+      "confirmTitleUnknown": "Associare a questo computer?",
+      "confirmIntro": "Associa solo il tuo computer: questo telefono potrà usare la sua Stella.",
+      "confirmId": "ID computer {id}",
+      "confirmPair": "Associa",
+      "checking": "Verifica del computer…",
+      "computers": "I tuoi computer",
+      "cloudChats": "{name} conserva le sue chat nel tuo account Stella. Accedi qui con quell’account per vederle."
     }
   },
   "settings": {

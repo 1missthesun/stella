@@ -660,20 +660,6 @@
         "themes": "Thème"
       }
     },
-    "p2p": {
-      "title": "Utiliser la Stella de votre ordinateur",
-      "intro": "Sur votre ordinateur, ouvrez Paramètres › Compte › Connecter un appareil et scannez le code affiché. La connexion se fait directement à votre ordinateur, sans compte.",
-      "cameraDenied": "Stella ne peut pas utiliser la caméra. Autorisez-la dans les paramètres ou collez le code à la place.",
-      "invalidCode": "Ce n’est pas un code d’association Stella.",
-      "confirmTitle": "Associer à {name} ?",
-      "confirmTitleUnknown": "Associer à cet ordinateur ?",
-      "confirmIntro": "N'associez que votre propre ordinateur : ce téléphone pourra utiliser son Stella.",
-      "confirmId": "ID de l'ordinateur {id}",
-      "confirmPair": "Associer",
-      "checking": "Vérification de l'ordinateur…",
-      "computers": "Vos ordinateurs",
-      "cloudChats": "{name} conserve ses discussions dans votre compte Stella. Connectez-vous ici avec ce compte pour les voir."
-    },
     "search": {
       "cancelLabel": "Annuler la recherche",
       "clearLabel": "Effacer la recherche",
@@ -915,6 +901,24 @@
       "makePrivate": "Rendre privé",
       "shareFailed": "Impossible de modifier le lien",
       "missing": "Cette vue n'est plus dans tes apps."
+    },
+    "p2p": {
+      "title": "Utiliser la Stella de votre ordinateur",
+      "scan": "Scanner le code",
+      "orType": "ou saisissez le code",
+      "noCamera": "Aucun appareil photo ici. Saisissez le code.",
+      "leave": "Quitter",
+      "intro": "Sur votre ordinateur, ouvrez Paramètres › Compte › Connecter un appareil et scannez le code affiché. La connexion se fait directement à votre ordinateur, sans compte.",
+      "cameraDenied": "Stella ne peut pas utiliser l'appareil photo. Autorisez-le dans Réglages ou saisissez le code.",
+      "invalidCode": "Ce n’est pas un code d’association Stella.",
+      "confirmTitle": "Associer à {name} ?",
+      "confirmTitleUnknown": "Associer à cet ordinateur ?",
+      "confirmIntro": "N'associez que votre propre ordinateur : ce téléphone pourra utiliser son Stella.",
+      "confirmId": "ID de l'ordinateur {id}",
+      "confirmPair": "Associer",
+      "checking": "Vérification de l'ordinateur…",
+      "computers": "Vos ordinateurs",
+      "cloudChats": "{name} conserve ses discussions dans votre compte Stella. Connectez-vous ici avec ce compte pour les voir."
     }
   },
   "settings": {

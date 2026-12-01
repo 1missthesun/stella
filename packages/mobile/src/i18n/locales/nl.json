@@ -659,20 +659,6 @@
         "themes": "Thema"
       }
     },
-    "p2p": {
-      "title": "Stella op je computer gebruiken",
-      "intro": "Open Instellingen › Account › Apparaat verbinden op je computer en scan de getoonde code. Er wordt rechtstreeks verbinding gemaakt met je computer, zonder account.",
-      "cameraDenied": "Stella kan de camera niet gebruiken. Sta dit toe in Instellingen of plak de code.",
-      "invalidCode": "Dat is geen koppelcode van Stella.",
-      "confirmTitle": "Koppelen met {name}?",
-      "confirmTitleUnknown": "Koppelen met deze computer?",
-      "confirmIntro": "Koppel alleen met je eigen computer: deze telefoon kan dan de Stella ervan gebruiken.",
-      "confirmId": "Computer-ID {id}",
-      "confirmPair": "Koppelen",
-      "checking": "Computer controleren…",
-      "computers": "Je computers",
-      "cloudChats": "{name} bewaart zijn chats in je Stella-account. Log hier met dat account in om ze te zien."
-    },
     "search": {
       "cancelLabel": "Zoeken annuleren",
       "clearLabel": "Zoekopdracht wissen",
@@ -914,6 +900,24 @@
       "makePrivate": "Privé maken",
       "shareFailed": "Kan de link niet wijzigen",
       "missing": "Deze weergave staat niet meer in je apps."
+    },
+    "p2p": {
+      "title": "Stella op je computer gebruiken",
+      "scan": "Code scannen",
+      "orType": "of typ de code",
+      "noCamera": "Hier is geen camera. Typ de code in plaats daarvan.",
+      "leave": "Verlaten",
+      "intro": "Open Instellingen › Account › Apparaat verbinden op je computer en scan de getoonde code. Er wordt rechtstreeks verbinding gemaakt met je computer, zonder account.",
+      "cameraDenied": "Stella kan de camera niet gebruiken. Sta het toe in Instellingen of typ de code.",
+      "invalidCode": "Dat is geen koppelcode van Stella.",
+      "confirmTitle": "Koppelen met {name}?",
+      "confirmTitleUnknown": "Koppelen met deze computer?",
+      "confirmIntro": "Koppel alleen met je eigen computer: deze telefoon kan dan de Stella ervan gebruiken.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppelen",
+      "checking": "Computer controleren…",
+      "computers": "Je computers",
+      "cloudChats": "{name} bewaart zijn chats in je Stella-account. Log hier met dat account in om ze te zien."
     }
   },
   "settings": {

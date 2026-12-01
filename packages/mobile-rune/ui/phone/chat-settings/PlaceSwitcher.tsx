@@ -156,7 +156,7 @@ export function PlaceSwitcher() {
     }),
     {
       id: "pair",
-      label: t("mobile.p2p.entry"),
+      label: t("mobile.p2p.title"),
       icon: "plus",
       separatorBefore: choices.length > 0,
       run: () => {
@@ -187,7 +187,7 @@ export function PlaceSwitcher() {
     tone = computer?.status === "online" ? "ok" : "warning";
     mark = "desktop";
   } else if (destination.kind === "none") {
-    title = t("mobile.p2p.entry");
+    title = t("mobile.p2p.title");
     mark = "laptop";
   }
 

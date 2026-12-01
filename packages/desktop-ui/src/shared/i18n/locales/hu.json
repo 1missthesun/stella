@@ -1586,15 +1586,6 @@
         "themes": "Téma"
       }
     },
-    "p2p": {
-      "entry": "A számítógéped Stellájának használata",
-      "intro": "A számítógépeden nyisd meg a Stellában a Beállítások › Fiók › Eszköz csatlakoztatása menüt. Olvasd be a megjelenő kódot, vagy írd be ide.",
-      "scan": "Kód beolvasása",
-      "orType": "vagy írd be a kódot",
-      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy írd be a kódot.",
-      "noCamera": "Itt nincs kamera. Írd be inkább a kódot.",
-      "leave": "Kilépés"
-    },
     "search": {
       "cancelLabel": "Keresés megszakítása",
       "clearLabel": "Keresés törlése",
@@ -1839,8 +1830,12 @@
     },
     "p2p": {
       "title": "A Stella használata a számítógépeden",
+      "scan": "Kód beolvasása",
+      "orType": "vagy írd be a kódot",
+      "noCamera": "Itt nincs kamera. Írd be inkább a kódot.",
+      "leave": "Kilépés",
       "intro": "A számítógépeden nyisd meg a Beállítások › Fiók › Eszköz csatlakoztatása menüt, és olvasd be a megjelenő kódot. Közvetlenül a számítógépedhez csatlakozik, fiók nélkül.",
-      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy illeszd be a kódot.",
+      "cameraDenied": "A Stella nem tudja használni a kamerát. Engedélyezd a Beállításokban, vagy írd be a kódot.",
       "invalidCode": "Ez nem Stella párosítási kód.",
       "confirmTitle": "Párosítás ezzel: {name}?",
       "confirmTitleUnknown": "Párosítás ezzel a számítógéppel?",

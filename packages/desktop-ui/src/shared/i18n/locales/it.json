@@ -1596,15 +1596,6 @@
         "themes": "Tema"
       }
     },
-    "p2p": {
-      "entry": "Usa Stella del tuo computer",
-      "intro": "Sul computer, apri Impostazioni › Account › Collega un dispositivo in Stella. Scansiona il codice che appare o digitalo qui.",
-      "scan": "Scansiona codice",
-      "orType": "o digita il codice",
-      "cameraDenied": "Stella non può usare la fotocamera. Consentilo in Impostazioni o digita il codice.",
-      "noCamera": "Qui non c'è una fotocamera. Digita il codice.",
-      "leave": "Esci"
-    },
     "search": {
       "cancelLabel": "Annulla ricerca",
       "clearLabel": "Cancella ricerca",
@@ -1849,8 +1840,12 @@
     },
     "p2p": {
       "title": "Usa la Stella del tuo computer",
+      "scan": "Scansiona codice",
+      "orType": "o digita il codice",
+      "noCamera": "Qui non c'è una fotocamera. Digita il codice.",
+      "leave": "Esci",
       "intro": "Sul computer, apri Impostazioni › Account › Connetti un dispositivo e scansiona il codice visualizzato. Si connette direttamente al tuo computer, senza account.",
-      "cameraDenied": "Stella non può usare la fotocamera. Consenti l’accesso nelle Impostazioni o incolla il codice.",
+      "cameraDenied": "Stella non può usare la fotocamera. Consentilo in Impostazioni o digita il codice.",
       "invalidCode": "Questo non è un codice di abbinamento di Stella.",
       "confirmTitle": "Associare a {name}?",
       "confirmTitleUnknown": "Associare a questo computer?",

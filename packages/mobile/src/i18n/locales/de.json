@@ -659,20 +659,6 @@
         "themes": "Theme"
       }
     },
-    "p2p": {
-      "title": "Stella auf deinem Computer nutzen",
-      "intro": "Öffne auf deinem Computer Einstellungen › Konto › Gerät verbinden und scanne den angezeigten Code. Die Verbindung geht direkt zu deinem Computer, ohne Konto.",
-      "cameraDenied": "Stella kann die Kamera nicht nutzen. Erlaube es in den Einstellungen oder füge stattdessen den Code ein.",
-      "invalidCode": "Das ist kein Kopplungscode von Stella.",
-      "confirmTitle": "Mit {name} koppeln?",
-      "confirmTitleUnknown": "Mit diesem Computer koppeln?",
-      "confirmIntro": "Kopple nur mit deinem eigenen Computer: Dieses Telefon kann dann dessen Stella nutzen.",
-      "confirmId": "Computer-ID {id}",
-      "confirmPair": "Koppeln",
-      "checking": "Computer wird geprüft…",
-      "computers": "Deine Computer",
-      "cloudChats": "{name} speichert seine Chats in deinem Stella-Konto. Melde dich hier damit an, um sie zu sehen."
-    },
     "search": {
       "cancelLabel": "Suche abbrechen",
       "clearLabel": "Suche löschen",
@@ -914,6 +900,24 @@
       "makePrivate": "Privat machen",
       "shareFailed": "Link konnte nicht geändert werden",
       "missing": "Diese Ansicht ist nicht mehr in deinen Apps."
+    },
+    "p2p": {
+      "title": "Stella auf deinem Computer nutzen",
+      "scan": "Code scannen",
+      "orType": "oder Code eingeben",
+      "noCamera": "Hier gibt es keine Kamera. Gib den Code stattdessen ein.",
+      "leave": "Verlassen",
+      "intro": "Öffne auf deinem Computer Einstellungen › Konto › Gerät verbinden und scanne den angezeigten Code. Die Verbindung geht direkt zu deinem Computer, ohne Konto.",
+      "cameraDenied": "Stella kann die Kamera nicht verwenden. Erlaube es in den Einstellungen oder gib den Code ein.",
+      "invalidCode": "Das ist kein Kopplungscode von Stella.",
+      "confirmTitle": "Mit {name} koppeln?",
+      "confirmTitleUnknown": "Mit diesem Computer koppeln?",
+      "confirmIntro": "Kopple nur mit deinem eigenen Computer: Dieses Telefon kann dann dessen Stella nutzen.",
+      "confirmId": "Computer-ID {id}",
+      "confirmPair": "Koppeln",
+      "checking": "Computer wird geprüft…",
+      "computers": "Deine Computer",
+      "cloudChats": "{name} speichert seine Chats in deinem Stella-Konto. Melde dich hier damit an, um sie zu sehen."
     }
   },
   "settings": {

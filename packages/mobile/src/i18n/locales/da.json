@@ -659,20 +659,6 @@
         "themes": "Tema"
       }
     },
-    "p2p": {
-      "title": "Brug din computers Stella",
-      "intro": "Åbn Indstillinger › Konto › Forbind en enhed på din computer, og scan den viste kode. Den forbinder direkte til din computer uden en konto.",
-      "cameraDenied": "Stella kan ikke bruge kameraet. Tillad det i Indstillinger, eller indsæt koden i stedet.",
-      "invalidCode": "Det er ikke en parringskode fra Stella.",
-      "confirmTitle": "Par med {name}?",
-      "confirmTitleUnknown": "Par med denne computer?",
-      "confirmIntro": "Par kun med din egen computer: denne telefon vil kunne bruge dens Stella.",
-      "confirmId": "Computer-id {id}",
-      "confirmPair": "Par",
-      "checking": "Tjekker computeren…",
-      "computers": "Dine computere",
-      "cloudChats": "{name} gemmer sine chats på din Stella-konto. Log ind her med den for at se dem."
-    },
     "search": {
       "cancelLabel": "Annuller søgning",
       "clearLabel": "Ryd søgning",
@@ -914,6 +900,24 @@
       "makePrivate": "Gør privat",
       "shareFailed": "Kunne ikke ændre linket",
       "missing": "Denne visning er ikke længere i dine apps."
+    },
+    "p2p": {
+      "title": "Brug din computers Stella",
+      "scan": "Scan kode",
+      "orType": "eller skriv koden",
+      "noCamera": "Der er intet kamera her. Skriv koden i stedet.",
+      "leave": "Forlad",
+      "intro": "Åbn Indstillinger › Konto › Forbind en enhed på din computer, og scan den viste kode. Den forbinder direkte til din computer uden en konto.",
+      "cameraDenied": "Stella kan ikke bruge kameraet. Tillad det i Indstillinger, eller skriv koden.",
+      "invalidCode": "Det er ikke en parringskode fra Stella.",
+      "confirmTitle": "Par med {name}?",
+      "confirmTitleUnknown": "Par med denne computer?",
+      "confirmIntro": "Par kun med din egen computer: denne telefon vil kunne bruge dens Stella.",
+      "confirmId": "Computer-id {id}",
+      "confirmPair": "Par",
+      "checking": "Tjekker computeren…",
+      "computers": "Dine computere",
+      "cloudChats": "{name} gemmer sine chats på din Stella-konto. Log ind her med den for at se dem."
     }
   },
   "settings": {

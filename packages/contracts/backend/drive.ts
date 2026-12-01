@@ -41,6 +41,15 @@ export type DriveFileVersions = Record<string, string | null>;
 
 export const DRIVE_VERSIONS_MAX_PATHS = 200;
 
+/**
+ * A produced-files batch key from a writer that keeps write receipts. Keys without it come from
+ * writers older than receipts, whose retry can't be told from a new batch once that batch's file was
+ * deleted, so the store never commits one it holds no receipt or legacy key for.
+ */
+export const driveBatchKey = (key: string): string => `r:${key}`;
+
+export const isReceiptBatchKey = (key: string): boolean => key.startsWith("r:");
+
 export type DeviceFileLocation = {
   sourcePath: string;
   deviceId: string;

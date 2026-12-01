@@ -2,6 +2,7 @@ import { formatStorageSize, nextPlanUp, PLAN_CATALOG, planLabel, type BillingPla
 import { createHash } from "node:crypto";
 import {
   DRIVE_VERSIONS_MAX_PATHS,
+  isReceiptBatchKey,
   type DeviceFileLocation,
   type DriveFile,
   type DriveFileRecord,
@@ -1636,9 +1637,10 @@ type ReceiptVerdict =
  * key, and the keys old workers left were kept at cutover (drive.8). The file still holding the key
  * at the reported path or its agent-copy path is that commit, replayed as it stands. A key from
  * before cutover with no such row is a batch whose file was deleted or replaced since: writing it
- * again would bring back or clobber what came after, so it isn't saved. Old workers can't commit new
- * batches once the owner's writer floor is raised, so every key without a receipt that isn't in
- * that set is a new batch.
+ * again would bring back or clobber what came after, so it isn't saved. A key whose file was deleted
+ * before cutover left nothing to keep, so a batch keyed outside the receipt namespace
+ * (`driveBatchKey`) that neither set knows is refused too: only writers from before receipts send
+ * one. Every receipt-namespace key with no receipt is a new batch.
  */
 const legacyVerdict = (
   db: OwnerDbReader,
@@ -1960,6 +1962,7 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
   if (!turnId) throw invalid("turnId is required.");
   const hydratesDrive = input.hydratesDrive === true;
   const writeKey = driveWriteKey(turnId, input.batchKey);
+  const preReceiptKey = writeKey !== undefined && !isReceiptBatchKey(String(input.batchKey).trim());
   const reported = optionalString(input.source, 200)?.trim().slice(0, 40) || "agent";
   const source = reported === "upload" ? "agent" : reported;
   const space = spaceOf(ctx);
@@ -1979,6 +1982,12 @@ const turnFiles = async (ctx: OwnerContext, raw: unknown): Promise<DriveTurnFile
       if (file.uploadId) unusedUploads.push(file.uploadId);
     } else if (receipt.kind === "conflict") {
       skipped.push(receipt.skipped);
+    } else if (preReceiptKey) {
+      skipped.push({
+        path: file.reportedPath,
+        reason: `${file.reportedPath} came from a write that started before an update, so it was not saved: it may be a repeat of a write whose file has since been deleted or replaced.`,
+      });
+      if (file.uploadId) unusedUploads.push(file.uploadId);
     } else {
       fresh.push(file);
     }

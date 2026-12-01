@@ -19,6 +19,7 @@ import {
 import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
+import { driveBatchKey } from "@stella/contracts/backend/drive";
 
 export const CLOUD_VIEW_DRIVE_DIR = "outputs/views";
 const SOURCE_CONTENT_TYPE = "text/plain; charset=utf-8";
@@ -100,7 +101,7 @@ async function updateCloudViewData(context: CloudViewToolContext, toolCallId: st
       turnId: context.turnId,
       hydratesDrive: false,
       source: "view",
-      batchKey: `${toolCallId}:data`,
+      batchKey: driveBatchKey(`${toolCallId}:data`),
       files: [{ path: dataPath, name: viewFileName(dataPath), sizeBytes: dataBytes.byteLength, contentType: DATA_CONTENT_TYPE, contentBase64: encodeBase64(dataBytes) }],
     });
   } catch {
@@ -253,7 +254,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         turnId: context.turnId,
         hydratesDrive: false,
         source: "view",
-        batchKey: toolCallId,
+        batchKey: driveBatchKey(toolCallId),
         files,
       })) as DriveTurnFilesResult;
       saved = result.files.some((file) => file.path === filePath && file.stored);

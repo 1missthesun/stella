@@ -14,6 +14,7 @@ import {
 import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
+import { driveBatchKey } from "@stella/contracts/backend/drive";
 
 export const CLOUD_HTML_DRIVE_DIR = "outputs/html";
 export const CLOUD_HTML_CONTENT_TYPE = "text/html; charset=utf-8";
@@ -91,7 +92,7 @@ export const createCloudHtmlTool = (
         turnId: context.turnId,
         hydratesDrive: false,
         source: "html",
-        batchKey: toolCallId,
+        batchKey: driveBatchKey(toolCallId),
         files: [
           {
             path,

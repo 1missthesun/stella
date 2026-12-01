@@ -6,6 +6,7 @@ import {
   readWorkspaceFileNoFollow,
   statWorkspaceFileNoFollow,
 } from "@stella/runtime/kernel/tools/workspace-file-boundary.js";
+import { driveBatchKey } from "@stella/contracts/backend/drive";
 
 export const PRODUCED_FILE_AUTHORIZED_BYTES = Symbol(
   "stella.produced-file.authorized-bytes",
@@ -327,7 +328,7 @@ export const reportProducedFiles = async (options: {
   };
 
   for (const [index, entries] of batches.entries()) {
-    const batchKey = `${options.batchPrefix ?? ""}${index}`;
+    const batchKey = driveBatchKey(`${options.batchPrefix ?? ""}${index}`);
     const response =
       (await send(entries, batchKey)) ?? (await send(entries, batchKey));
     if (!response) {

@@ -5,6 +5,7 @@ import { sha256BytesHex, sha256Hex, stableValueMarker } from "./hash.js";
 import { RpcError } from "./owner-store/errors.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
+import { driveBatchKey } from "@stella/contracts/backend/drive";
 
 export type CloudMediaDriveFile = {
   path: string;
@@ -190,7 +191,7 @@ export const saveGeneratedFiles = async (args: {
       turnId: context.turnId,
       hydratesDrive: false,
       source: args.source,
-      batchKey: args.toolCallId,
+      batchKey: driveBatchKey(args.toolCallId),
       files: report,
     })) as DriveTurnFilesResult;
   } catch (error) {

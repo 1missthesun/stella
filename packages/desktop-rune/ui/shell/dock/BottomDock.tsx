@@ -399,7 +399,7 @@ function BrowserPopoverBody({ browserState, onClose }: { browserState: BrowserVi
               active={isTabActive && isBrowserOpen}
               onPress={() => {
                 onClose();
-                void window.electronAPI?.browserView?.selectTab?.({ tabId: tab.id, ownerId: tab.ownerId, activate: true });
+                void window.desktop?.browserView?.selectTab?.({ tabId: tab.id, ownerId: tab.ownerId, activate: true });
                 minimizedTray.openSection("browser");
               }}
             />
@@ -456,7 +456,7 @@ export const DockActionButtons = memo(function DockActionButtons({
   const searchMaxH = useViewport((_, h) => Math.min(440, h - 140), openMenu === "search");
 
   useEffect(() => {
-    const api = window.electronAPI?.browserView;
+    const api = window.desktop?.browserView;
     if (!api) return;
     let live = true;
     void api

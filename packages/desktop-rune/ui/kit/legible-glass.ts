@@ -1,5 +1,5 @@
 import type { Effect, FxLayer } from "../../host/rune-jsx/props";
-import { alpha, derive, mix, type Shadow, type Tokens } from "../theme";
+import { derive, mix, type Shadow, type Tokens } from "../theme";
 
 /** A surface's material: Liquid Glass (`fx`), or the opaque `fill` it falls back to under Reduce Transparency, with its edge and shadows. */
 export type Material = { fx?: FxLayer; fill?: string; border?: string; shadows?: Shadow[] };

@@ -199,7 +199,7 @@ export function ShortcutsTab() {
         {capturingShortcut === action ? (
           <row {...shortcutRecorderProps(recordShortcut, () => setCapturingShortcut(null), {
             // A lone ⌥ tap is dictation's default on macOS; elsewhere the host turns it into Ctrl+M.
-            modifierTap: action === "dictation" && window.electronAPI?.platform === "darwin" ? "Alt" : undefined,
+            modifierTap: action === "dictation" && window.desktop?.platform === "darwin" ? "Alt" : undefined,
           })}>
             <Button variant="ghost" className="pill-btn" disabled>
               {t("settings.shortcuts.capturing")}

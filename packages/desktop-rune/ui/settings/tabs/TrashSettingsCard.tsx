@@ -8,10 +8,10 @@ import { useSettings } from "../settings.styles";
 export function TrashSettingsCard() {
   const s = useSettings();
   const [count, setCount] = useState<number | null>(null);
-  const available = Boolean(window.electronAPI?.display?.listTrash);
+  const available = Boolean(window.desktop?.display?.listTrash);
 
   useEffect(() => {
-    const api = window.electronAPI?.display?.listTrash;
+    const api = window.desktop?.display?.listTrash;
     if (!api) return;
     let live = true;
     void api()

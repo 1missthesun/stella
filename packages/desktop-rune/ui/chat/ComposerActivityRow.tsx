@@ -27,7 +27,7 @@ import { Icon, withStroke, type IconData } from "../kit";
 import { StellaCharacter } from "../kit/StellaCharacter";
 import { BODY_TEXT, TextScope } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
-import { mounted, Nothing } from "../app/mount";
+import { ActivityOverview } from "../shell/sidebar-sections/HomeSection";
 import { Panel } from "../shell/topbar/chrome";
 import { chromeGlass, GlassSheen } from "../shell/glass";
 import { useActivityBoard } from "../shell/workspace/ActivityBoard";
@@ -37,12 +37,6 @@ import { COMPOSER_CAPPED_PAD_X, COMPOSER_MAX_W, COMPOSER_NARROW_W } from "./Comp
 import { SwapText } from "./SwapText";
 import { CHAT_ACTIVITY_SHIMMER_GROUP } from "./TextShimmer";
 import { INDICATOR_STOP_ICON } from "./stop-icon";
-
-const ActivityOverview = mounted<{ onNavigate: () => void }>(
-  import.meta.glob("../shell/sidebar-sections/HomeSection.tsx", { eager: true }),
-  "ActivityOverview",
-  Nothing,
-);
 
 const CHEVRON_UP_ICON: IconData = {
   name: "composer-activity/chevron-up",

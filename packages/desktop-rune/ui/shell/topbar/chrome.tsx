@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
+import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
 import { DismissLayer } from "../../kit/dismiss-layer";

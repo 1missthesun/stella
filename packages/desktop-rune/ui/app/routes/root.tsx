@@ -366,6 +366,8 @@ export function RootLayout() {
     shellIsLive ||
     Boolean(authBootstrapError) ||
     showsMainConversationFailure ||
+    // A chat that couldn't open shows why, with Retry, rather than a splash that never lifts.
+    (isPrivate && Boolean(privateSelectionError)) ||
     authBootstrapStatus === "reauth_required" ||
     (authBootstrapStatus === "signed_out" && (signInReady || isPrivate)) ||
     authBootstrapStatus === "needs_pairing";

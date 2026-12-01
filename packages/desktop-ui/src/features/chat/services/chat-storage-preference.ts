@@ -40,6 +40,8 @@ export const createPrivateConversation = async () => {
   return id;
 };
 export const selectPrivateConversation = async (requested: string | null) => {
+  // Another computer's chat stays its own: opening one needs (and changes) nothing on this device.
+  if (requested && isPrivateConversationId(requested) && isRemoteConversation(requested)) return requested;
   const cached =
     await window.electronAPI!.localChat.getOrCreateDefaultConversationId();
   const id = isPrivateConversationId(requested)

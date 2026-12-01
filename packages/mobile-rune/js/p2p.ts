@@ -37,6 +37,9 @@ const deviceName = () => {
 
 let started: Promise<P2pStatus> | null = null;
 
+/** The engine's node is gone (or never came): the next command starts a new one. */
+const NOT_STARTED = /hasn't started/;
+
 const startLink = (): Promise<P2pStatus> =>
   (started ??= request<P2pStatus>("p2p.start", {
     dataDir,
@@ -53,8 +56,15 @@ const startLink = (): Promise<P2pStatus> =>
 
 const transport: P2pTransport = {
   command: async <T>(name: string, args: Record<string, unknown> = {}) => {
-    await startLink();
-    return await request<T>(`p2p.${name}`, args);
+    const node = startLink();
+    await node;
+    try {
+      return await request<T>(`p2p.${name}`, args);
+    } catch (error) {
+      // A node that went away takes its startup with it: the next one reads the peers and connects again.
+      if (error instanceof Error && NOT_STARTED.test(error.message)) nodeLost(node);
+      throw error;
+    }
   },
   on: (listener) => onEngineEvent("p2p", ({ t: _t, ...event }) => listener(event as P2pNodeEvent)),
 };
@@ -89,6 +99,9 @@ export const pairingCommand = (input: string): { name: "pair" | "pair.short"; co
 export const isPairingLink = (url: string): boolean => url.trim().toLowerCase().startsWith(P2P_URL_PREFIX);
 
 const waitFor = <T>(promise: Promise<T>, ms: number) => Promise.race([promise, new Promise<null>((done) => setTimeout(() => done(null), ms))]);
+
+/** How long a chat that hasn't been named yet waits for its computer before saying so. */
+const CONVERSATION_WAIT_MS = 10_000;
 
 const NO_PEERS: P2pPeers = { devices: [], computers: [] };
 
@@ -174,11 +187,113 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 let store: PeerStore | null = null;
 let chats: ComputerLink | null = null;
 let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe" | "drive">) | null = null;
-let markLoaded: () => void = () => {};
-/** Settles once the paired computers have loaded (or the link failed to start). */
-const loaded = new Promise<void>((done) => (markLoaded = done));
 /** Watchers of the paired computers, kept before the link starts and moved onto its store. */
 const watchers = new Set<() => void>();
+
+/**
+ * Starting the link is one step that either finishes or is tried again: the engine's node starts,
+ * the paired computers are read, and each is asked to connect. Only then is the link ready. A
+ * start that fails (no network yet, the engine busy) is tried again with a growing pause and
+ * whenever the app comes back to the front, and a status or send asked for meanwhile waits on that
+ * same start rather than starting the node without the rest. A node that goes away (the engine
+ * says it hasn't started) is started again the same way.
+ */
+const startup = {
+  /** The start being tried now; null when none is. */
+  running: null as Promise<void> | null,
+  /** The node this start brought up, once it has finished. */
+  readyOn: null as Promise<P2pStatus> | null,
+  failures: 0,
+  retry: null as ReturnType<typeof setTimeout> | null,
+  /** Sends and other waits that hold until the link is ready, however many tries that takes. */
+  waiters: new Set<{ done(): void }>(),
+};
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 60_000;
+
+class LinkStartError extends Error {
+  constructor(cause: unknown) {
+    super(`The link to your computer didn't start${cause instanceof Error && cause.message ? ` (${cause.message})` : ""}. Trying again.`);
+    this.name = "LinkStartError";
+  }
+}
+
+const isReady = () => startup.readyOn !== null && startup.readyOn === started;
+
+/** One try at starting the link; joins the one in flight. Fails (and schedules the next try) when this one does. */
+function startOnce(): Promise<void> {
+  if (isReady()) return Promise.resolve();
+  if (startup.running) return startup.running;
+  if (startup.retry) clearTimeout(startup.retry);
+  startup.retry = null;
+  const { store: s } = live();
+  const attempt = (async () => {
+    const node = startLink();
+    await node;
+    await s.refresh();
+    // The peers have to have been read: a refresh that couldn't read them leaves the start unfinished.
+    const read = await Promise.race([s.loaded().then(() => true), new Promise<false>((done) => setTimeout(() => done(false), 0))]);
+    if (!read) throw new Error("the paired computers couldn't be read");
+    if (started !== node) throw new Error("the device link restarted");
+    for (const computer of s.get().computers) void transport.command("computer.connect", { id: computer.id }).catch(() => undefined);
+    return { node };
+  })();
+  const running = attempt.then(
+    ({ node }) => {
+      startup.running = null;
+      startup.readyOn = node;
+      startup.failures = 0;
+      for (const waiter of [...startup.waiters]) waiter.done();
+    },
+    (error: unknown) => {
+      startup.running = null;
+      startup.failures += 1;
+      console.error("[p2p] the device link didn't start:", error);
+      const pause = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(startup.failures - 1, 6));
+      startup.retry = setTimeout(() => {
+        startup.retry = null;
+        void startOnce().catch(() => undefined);
+      }, pause);
+      throw new LinkStartError(error);
+    },
+  );
+  startup.running = running;
+  return running;
+}
+
+/** Settles once the link is ready, through as many tries as that takes; fails only when `signal` stops the wait. */
+function untilReady(signal?: AbortSignal): Promise<void> {
+  if (isReady()) return Promise.resolve();
+  return new Promise<void>((done, fail) => {
+    const waiter = {
+      done() {
+        startup.waiters.delete(waiter);
+        signal?.removeEventListener("abort", stop);
+        done();
+      },
+    };
+    const stop = () => {
+      startup.waiters.delete(waiter);
+      fail(new Error("The send was stopped."));
+    };
+    if (signal?.aborted) return stop();
+    startup.waiters.add(waiter);
+    signal?.addEventListener("abort", stop, { once: true });
+    void startOnce().catch(() => undefined);
+  });
+}
+
+/** The node `node` went away: what it finished counts no more, and the link starts again. */
+function nodeLost(node: Promise<P2pStatus>) {
+  if (started === node) started = null;
+  if (startup.readyOn === node) startup.readyOn = null;
+  if (store) void startOnce().catch(() => undefined);
+}
+
+// Back in front: a start that failed while away goes again now rather than after its pause.
+onEngineEvent("app.visible", ({ visible }: { visible?: boolean }) => {
+  if (visible && store && !isReady()) void startOnce().catch(() => undefined);
+});
 
 // Starting the link opens its network endpoint, which on iOS asks for Local Network access, so it
 // starts only once the phone has paired to a computer (this flag) or someone pairs one now.
@@ -205,7 +320,7 @@ const pairedOnDisk = (): boolean => {
   return paired;
 };
 
-/** Starts the link once: the paired computers load and each one connects. */
+/** Sets up the link's peers and chats once, and starts the link (`startOnce`). */
 function live() {
   if (store && chats) return { store, chats };
   store = createPeerStore(transport);
@@ -218,11 +333,11 @@ function live() {
     owns: (conversationId) => parseRemoteConversationId(conversationId) !== null,
     channel: (conversationId) => link.channel(conversationId),
     async startTurn(conversationId, turn, signal?: AbortSignal, offered?: () => void) {
-      await loaded;
+      await untilReady(signal);
       return await link.startTurn(conversationId, turn, signal, offered);
     },
     async cancelTurn(conversationId, stop, signal?: AbortSignal) {
-      await loaded;
+      await untilReady(signal);
       return await link.cancelTurn(conversationId, stop, signal);
     },
     localCopy: (conversationId, path) => localCopy(link, conversationId, path),
@@ -237,13 +352,7 @@ function live() {
   s.subscribe(() => {
     for (const watcher of watchers) watcher();
   });
-  void startLink()
-    .then(() => s.refresh())
-    .finally(markLoaded)
-    .then(() => {
-      for (const computer of s.get().computers) void transport.command("computer.connect", { id: computer.id }).catch(() => undefined);
-    })
-    .catch((error: unknown) => console.error("[p2p] the device link didn't start:", error));
+  void startOnce().catch(() => undefined);
   return { store, chats };
 }
 
@@ -258,11 +367,17 @@ export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promi
   resume: () => {
     if (pairedOnDisk()) live();
   },
+  /** Settles once the link is ready (it keeps trying until it is). */
   loaded: () => {
     live();
-    return loaded;
+    return untilReady();
   },
-  status: () => transport.command<P2pStatus>("status"),
+  // Joins the link's start: a status never starts the node without its computers reading and connecting.
+  status: async () => {
+    live();
+    await startOnce();
+    return await transport.command<P2pStatus>("status");
+  },
   peers: () => store?.get() ?? NO_PEERS,
   subscribe: (listener) => {
     watchers.add(listener);
@@ -316,12 +431,21 @@ export const phoneP2p: P2pApi & { start(): void; resume(): void; loaded(): Promi
       if (!store.get().computers.length) markPaired(false);
     }
   },
+  // The chat it said before comes back at once, even with the computer away: a relaunch opens it
+  // from what this phone remembers. Only a computer that never said asks again, once it's reached.
   async conversationFor(computerId) {
     const { store, chats } = live();
+    await chats.remembered;
     const known = chats.conversationFor(computerId);
     if (known) return known;
+    await waitFor(untilReady(), CONVERSATION_WAIT_MS);
     const computer = store.get().computers.find((c) => c.id === computerId);
-    if (computer?.link.state === "online") await chats.hello(computer).catch(() => null);
+    if (computer && !chats.online(computerId)) {
+      const giveUp = new AbortController();
+      await waitFor(chats.untilOnline(computerId, giveUp.signal).catch(() => undefined), CONVERSATION_WAIT_MS);
+      giveUp.abort();
+    }
+    if (computer && chats.online(computerId)) await chats.hello(computer).catch(() => null);
     return chats.conversationFor(computerId);
   },
   computerForConversation(conversationId) {

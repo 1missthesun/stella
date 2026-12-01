@@ -85,9 +85,11 @@ export function usePhoneHistoryBound({
     };
   }, [flags, list]);
 
+  // A reply ending, or older history finishing loading (a release skipped meanwhile has nothing
+  // else to look again), both mean the bound may apply now.
   useEffect(() => {
-    if (!streaming) scheduleRef.current?.();
-  }, [streaming]);
+    if (!streaming && !loadingOlder) scheduleRef.current?.();
+  }, [streaming, loadingOlder]);
 
   // Records that arrive while the chat already rests at its end (a task's report, a message from
   // another device) change no scroll flag and end no reply, so nothing else would look again.

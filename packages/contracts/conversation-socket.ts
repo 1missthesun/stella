@@ -689,6 +689,7 @@ export class ConversationSocket {
         this.handleBackfill(frame);
         return;
       case "gap":
+        this.deliverHeldRecords();
         this.options.onEvent({
           type: "gap",
           fromSeq: frame.fromSeq,
@@ -702,6 +703,9 @@ export class ConversationSocket {
       case "agents":
       case "brain":
       case "hold":
+        // These speak of a turn the records already here may start: those go first, in the order
+        // they came, so a turn's live state never arrives ahead of its own start.
+        this.deliverHeldRecords();
         this.options.onEvent(frame);
         return;
       case "auth.expiring":
@@ -1016,6 +1020,14 @@ export class ConversationSocket {
     this.catchUpRecords = [];
     this.options.onEvent({ type: "records", records, catchUp: true });
     this.armResumeGrace();
+  }
+
+  /**
+   * Records held back to gather a catch-up burst go out now, ahead of a frame that follows them on
+   * the wire. Later records still gather while the catch-up lasts.
+   */
+  private deliverHeldRecords(): void {
+    if (this.catchUpRecords.length) this.settleCatchUp();
   }
 
   private dropCatchUp(): void {

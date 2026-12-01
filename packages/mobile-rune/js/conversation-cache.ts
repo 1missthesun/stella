@@ -160,8 +160,14 @@ function onDisk(e: Entry): string {
   return `${JSON.stringify({ ...head, floorSeq }).slice(0, -1)},"records":[${texts.join(",")}]}`;
 }
 
-function flush(now = false) {
+/** The pending write, cancelled and forgotten as one step: a timer is either armed or null, never cancelled and still held. */
+function cancelWrite() {
+  if (writeTimer) clearTimeout(writeTimer);
   writeTimer = null;
+}
+
+function flush(now = false) {
+  cancelWrite();
   // Off this thread unless the app is going away, when the bytes must be down before it sleeps.
   // Both go through the same native queue, so a later write never lands before an earlier one.
   const write = (path: string, text: string) => (!now && __native.writeFileLater ? __native.writeFileLater(path, text) : __native.writeFile(path, text));
@@ -199,8 +205,7 @@ function pruneLeastRecent() {
  * `writeFileLater`, so no write queued before lands after them.
  */
 export function forgetConversationCache() {
-  if (writeTimer) clearTimeout(writeTimer);
-  writeTimer = null;
+  cancelWrite();
   dirty.clear();
   const files = new Set<string>();
   const stored = readJson<IndexRow[]>(INDEX());
@@ -288,7 +293,8 @@ export function phoneConversationCache() {
     },
     /** Writes what is waiting now (the app is going to the background). */
     flush() {
-      if (writeTimer) clearTimeout(writeTimer);
+      // With nothing waiting, the timer still goes: the next change arms a fresh one.
+      cancelWrite();
       if (dirty.size) flush(true);
     },
   };

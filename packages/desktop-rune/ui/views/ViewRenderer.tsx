@@ -6,6 +6,7 @@ import { Component, createContext, memo, useCallback, useContext, useEffect, use
 import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
+import { isContainedSource, markdownContained } from "@stella/views/call-policy";
 import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
@@ -23,8 +24,18 @@ import { AudioPlayer, VideoPlayer } from "../shell/display/media-tab/MediaContro
 import { useEngineWindowId } from "../host/engine-window";
 
 type Dispatch = (handler: number, value?: unknown) => void;
-type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas };
-const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view" });
+/**
+ * How a surface draws the view, on top of what the views session already removed:
+ * - `sealed`: an inline view (a ```view block in a reply). It loads nothing from outside the tree:
+ *   images, video and audio show only data: sources, a Map draws no tiles, Markdown shows no images.
+ * - `still`: a picture of the view (a chat card's thumbnail). Nothing in it takes the keyboard, focus
+ *   or the window: no Modal, no autofocus, no autoplay, no zoom.
+ */
+export type ViewRenderMode = { sealed?: boolean; still?: boolean };
+type Ctx = { dispatch: Dispatch; scope: string; icons?: boolean; subscribeCanvas?: SubscribeCanvas; sealed: boolean; still: boolean };
+const RenderCtx = createContext<Ctx>({ dispatch: () => {}, scope: "view", sealed: false, still: false });
+/** The source a sealed surface may load: data: URIs only (`""` for anything else). */
+const sealedSrc = (sealed: boolean, src: string): string => (!sealed || isContainedSource(src) ? src : "");
 /** Whether this surface is the one that moves the view's List windows (view-front.ts); its own context, so a change re-renders only Lists. */
 const ListFront = createContext(true);
 /** True for the direct children of a Row: there a field, slider or bar with no width shares the row instead of filling it. */
@@ -298,7 +309,7 @@ function Children({ nodes, path }: { nodes: ViewChild[] | undefined; path: strin
 export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: ViewChild; path: string }) {
   const t = useTokens();
   const paint = paintFor(t);
-  const { dispatch, scope, subscribeCanvas } = useContext(RenderCtx);
+  const { dispatch, scope, subscribeCanvas, sealed, still } = useContext(RenderCtx);
   const { variants, color: bodyColor } = useContext(TextScale);
   if (typeof node === "string") {
     return <text {...variants.body} color={bodyColor ?? t.c.foreground}>{node}</text>;
@@ -368,8 +379,10 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     }
     case "Text":
       return <ViewText node={node} paint={paint} t={t} />;
-    case "Markdown":
-      return <Markdown id={id} text={(node.c ?? []).filter((c) => typeof c === "string").join("")} onLink={openViewLink} />;
+    case "Markdown": {
+      const text = (node.c ?? []).filter((c) => typeof c === "string").join("");
+      return <Markdown id={id} text={sealed ? markdownContained(text) : text} onLink={openViewLink} />;
+    }
     case "Image":
       return <ViewImage id={id} p={p} t={t} />;
     case "Icon": {
@@ -407,7 +420,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       const submit = fire("onSubmit");
       return (
         <col {...(viewGrow(p.grow) ? boxProps({ width: p.width, grow: p.grow }, t, paint) : fillMain(p.width, inRow))}>
-          <TextField id={id} value={String(p.value ?? "")} {...(typeof p.placeholder === "string" ? { placeholder: p.placeholder } : {})} {...(typeof p.label === "string" ? { label: p.label } : {})} {...(typeof p.error === "string" ? { error: p.error } : {})} multiline={Boolean(p.multiline)} secure={Boolean(p.secure)} disabled={Boolean(p.disabled)} autoFocus={Boolean(p.autoFocus)} onValueChange={(v) => change?.(v)} onSubmit={(v) => submit?.(v)} />
+          <TextField id={id} value={String(p.value ?? "")} {...(typeof p.placeholder === "string" ? { placeholder: p.placeholder } : {})} {...(typeof p.label === "string" ? { label: p.label } : {})} {...(typeof p.error === "string" ? { error: p.error } : {})} multiline={Boolean(p.multiline)} secure={Boolean(p.secure)} disabled={Boolean(p.disabled)} autoFocus={!still && Boolean(p.autoFocus)} onValueChange={(v) => change?.(v)} onSubmit={(v) => submit?.(v)} />
         </col>
       );
     }
@@ -430,6 +443,8 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Disclosure":
       return <ViewDisclosure p={p} t={t} onToggle={fire("onToggle")}>{kids}</ViewDisclosure>;
     case "Modal": {
+      // A still never opens one: a dialog would take the keyboard from the page around the card.
+      if (still) return null;
       const close = fire("onClose");
       return (
         <Dialog id={id} open={Boolean(p.open)} onOpenChange={(open) => (!open ? close?.() : undefined)} size={p.size === "lg" ? "lg" : p.size === "xl" ? "xl" : "md"} fit label={typeof p.title === "string" ? p.title : "Dialog"}>
@@ -454,11 +469,11 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Sparkline":
       return <ViewSparkline p={p} paint={paint} />;
     case "Map":
-      return <ViewMap id={id} p={p} paint={paint} fire={fire} />;
+      return <ViewMap id={id} p={p} paint={paint} fire={fire} tiles={!sealed} />;
     case "DatePicker":
       return <ViewDatePicker id={id} p={p} onChange={fire("onChange")} fill={fillMain(p.width, inRow)} />;
     case "Canvas":
-      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} />;
+      return <ViewCanvas p={p} paint={paint} onPointer={fire("onPointer")} subscribeCanvas={subscribeCanvas} sealed={sealed} />;
     default:
       return kids;
   }
@@ -502,10 +517,11 @@ const PRELOAD_MAX = 16;
  */
 function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: Tokens }) {
   const [open, setOpen] = useState(false);
+  const { sealed, still } = useContext(RenderCtx);
   const inPressable = useContext(InPressable);
   const inRow = useContext(InRow);
-  const zoomable = typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable);
-  const given = String(p.src ?? "");
+  const given = sealedSrc(sealed, String(p.src ?? ""));
+  const zoomable = !still && given !== "" && (typeof p.zoomable === "boolean" ? p.zoomable : zoomsByDefault(p, inPressable));
   const src = useImageSrc(given);
   const known = imageSize(given);
   const [seen, setSeen] = useState<ImageSize | undefined>(known);
@@ -540,7 +556,7 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
     box.maxW = Number.isFinite(cap) ? cap : (maxW ?? "full");
   } else box.maxW = maxW ?? "full";
   if (maxH !== undefined) box.maxH = maxH;
-  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given))].slice(0, PRELOAD_MAX) : [];
+  const preload = Array.isArray(p.preload) ? [...new Set(p.preload.filter((s): s is string => typeof s === "string" && s !== "" && s !== given && (!sealed || isContainedSource(s))))].slice(0, PRELOAD_MAX) : [];
   return (
     <>
       <image
@@ -580,13 +596,14 @@ function PreloadImage({ given }: { given: string }) {
  * muted (the volume button unmutes); `controls={false}` is a bare picture for a decorative clip.
  */
 function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
-  const src = useImageSrc(String(p.src ?? ""));
+  const { sealed, still } = useContext(RenderCtx);
+  const src = useImageSrc(sealedSrc(sealed, String(p.src ?? "")));
   const windowId = useEngineWindowId();
   const [full, setFull] = useState(false);
   // Whether this player put the window into full screen, so leaving only undoes its own.
   const owned = useRef(false);
   const controls = p.controls !== false;
-  const autoplay = Boolean(p.autoplay);
+  const autoplay = !still && Boolean(p.autoplay);
   const r = typeof p.radius === "number" ? p.radius : typeof p.radius === "string" ? RADIUS[p.radius] : undefined;
   const leave = useCallback(() => {
     setFull(false);
@@ -640,6 +657,7 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
   const w = size(p.width);
   const h = size(p.height);
   const aspect = typeof p.aspect === "number" && p.aspect > 0 ? p.aspect : h === undefined ? 16 / 9 : undefined;
+  if (sealed && !src) return <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false} fill="#000000" {...(r !== undefined ? { radius: r } : {})} />;
   return (
     <box w={w ?? "full"} {...(h !== undefined ? { h } : {})} {...(aspect !== undefined ? { aspect } : {})} maxW="full" shrink={false}>
       <VideoPlayer
@@ -665,7 +683,9 @@ function ViewVideo({ id, p }: { id: string; p: Record<string, unknown> }) {
 
 /** `<Audio>`: play and pause, a timeline to scrub, time, volume and keys. It never starts by itself: sound waits for a press. */
 function ViewAudio({ id, p }: { id: string; p: Record<string, unknown> }) {
-  const src = useImageSrc(String(p.src ?? ""));
+  const { sealed } = useContext(RenderCtx);
+  const src = useImageSrc(sealedSrc(sealed, String(p.src ?? "")));
+  if (!src && sealed) return null;
   return <AudioPlayer key={src} id={`${id}-audio`} src={src} referrer="none" loop={Boolean(p.loop)} muted={Boolean(p.muted)} {...(typeof p.title === "string" && p.title ? { title: p.title } : {})} />;
 }
 
@@ -1067,11 +1087,13 @@ class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode 
 const ROOT_FADE = { top: { size: 20, linear: true }, bottom: { size: 40, linear: true } };
 
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas, bodyText }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas; /** The text the view sits among (a reply bubble's); its text variants scale to it. */ bodyText?: ViewBodyText }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas, bodyText, mode }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas; /** The text the view sits among (a reply bubble's); its text variants scale to it. */ bodyText?: ViewBodyText; mode?: ViewRenderMode }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
-  const ctx = useMemo(() => ({ dispatch, scope, icons, subscribeCanvas }), [dispatch, scope, icons, subscribeCanvas]);
+  const sealed = Boolean(mode?.sealed);
+  const still = Boolean(mode?.still);
+  const ctx = useMemo(() => ({ dispatch, scope, icons, subscribeCanvas, sealed, still }), [dispatch, scope, icons, subscribeCanvas, sealed, still]);
   const textScale = useMemo(() => (bodyText ? { variants: textVariantsFor(bodyText), color: bodyText.color } : { variants: TEXT_VARIANTS }), [bodyText]);
   // In the panel the view fills its room; elsewhere (a chat card) it is as tall as its content
   // up to maxHeight, then scrolls.

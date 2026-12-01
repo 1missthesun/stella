@@ -28,6 +28,7 @@
     "./share": "./src/share.ts",
     "./links": "./src/links.ts",
     "./network": "./src/network.ts",
+    "./call-policy": "./src/call-policy.ts",
     "./picked-files": "./src/picked-files.ts",
     "./sound": "./src/sound.ts",
     "./ask": "./src/ask.ts",

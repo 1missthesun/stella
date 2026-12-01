@@ -120,7 +120,10 @@ function inline(n: Md, c: Ctx, key: number): ReactNode {
       }, inlines(n.children, c));
     }
     case "image": {
-      const src = p.images?.[n.url ?? ""] ?? n.url ?? "";
+      // As the engine: a `<markdown>` given no `images` loads none (a View's Markdown, an inline view's
+      // above all), and shows the alt text where the picture would be.
+      if (!p.images) return createElement("span", { key, role: "img", "aria-label": n.alt || "Image" }, n.alt ?? "");
+      const src = p.images[n.url ?? ""] ?? n.url ?? "";
       // Its own line with the image margins, as the engine lifts it and Streamdown's `.markdown img` blocks it.
       return createElement("img", {
         key, src, alt: n.alt ?? "", loading: "lazy",

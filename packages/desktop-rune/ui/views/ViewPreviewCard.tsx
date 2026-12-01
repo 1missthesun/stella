@@ -25,6 +25,8 @@ const SETTLE_MS = 900;
 const STILLS_MAX = 96;
 const TITLE = look(fontSize.sm, 500, { lh: 1.35 });
 const NOOP = () => undefined;
+/** The still is a picture: nothing in it opens a dialog, takes focus or plays. */
+const STILL = { still: true } as const;
 
 /** Each view's still by version and theme: a card that scrolls back in draws it without a run. */
 const stills = new Map<string, ViewChild>();
@@ -97,7 +99,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
       <box w="full" aspect={ASPECT} radius={radius.lg} clip={radius.lg} fill={tk.c.background} onSize={(r) => setWidth((w) => (Math.abs(w - r.w) < 0.5 ? w : r.w))}>
         {still ? (
           <col absolute={{ left: 0, top: 0 }} w={DESIGN_W} h={DESIGN_H} pad={DESIGN_PAD} scale={scale} origin={[0, 0]} inert enter={{ opacity: 0, dur: 0.2, bounce: 0 }}>
-            <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} />
+            <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} front={false} mode={STILL} />
           </col>
         ) : (
           <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center>

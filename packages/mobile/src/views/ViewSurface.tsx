@@ -482,7 +482,7 @@ function InlineViewRun({ filePath, title, source, colors }: { filePath: string; 
     <KeyChords session={session} keys={snapshot.keys} autoFocus={false} fill={false}>
       <ViewScrollArea style={{ maxHeight: INLINE_MAX_H }} contentStyle={{ paddingVertical: 4 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" onLayout={report}>
         <ViewDrawBoundary tree={snapshot.tree} colors={colors}>
-          <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={theme.dark} />
+          <ViewRoot tree={snapshot.tree} dispatch={dispatch} colors={colors} dark={theme.dark} sealed />
         </ViewDrawBoundary>
       </ViewScrollArea>
       {problem ? <InlineViewChip title={title} colors={colors} note={t("app.chat.inlineView.failed")} onRetry={restart} /> : null}

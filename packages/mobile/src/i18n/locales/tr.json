@@ -1387,11 +1387,15 @@
       "online": "Çevrimiçi",
       "onlineRelay": "Bir aktarıcı üzerinden çevrimiçi",
       "offline": "Uykuda veya çevrimdışı",
+      "updateComputer": "Stella'nın güncellenmesi gerekiyor",
+      "updateDevice": "Bağlanmak için Stella'yı burada güncelleyin",
       "connecting": "Bağlanıyor…",
       "unpaired": "Artık eşli değil"
     },
     "chat": {
       "offline": "{name} uykuda veya çevrimdışı. Otomatik olarak yeniden bağlanır.",
+      "updateComputer": "Sohbetini kullanmaya devam etmek için {name} üzerinde Stella'yı güncelleyin.",
+      "updateDevice": "{name} daha yeni bir Stella kullanıyor. Sohbetini kullanmaya devam etmek için Stella'yı burada güncelleyin.",
       "held": "{name} uykuda veya çevrimdışı. Mesajın, geri geldiğinde gönderilir.",
       "connecting": "{name} cihazına bağlanıyor…",
       "unpaired": "{name} bu cihazın eşlemesini kaldırdı.",

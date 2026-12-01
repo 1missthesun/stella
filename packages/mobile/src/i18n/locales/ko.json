@@ -1366,11 +1366,15 @@
       "online": "온라인",
       "onlineRelay": "릴레이를 통해 온라인",
       "offline": "절전 중이거나 오프라인",
+      "updateComputer": "Stella 업데이트 필요",
+      "updateDevice": "연결하려면 여기서 Stella를 업데이트하세요",
       "connecting": "연결 중…",
       "unpaired": "더 이상 페어링되지 않음"
     },
     "chat": {
       "offline": "{name}이(가) 절전 중이거나 오프라인입니다. 자동으로 다시 연결됩니다.",
+      "updateComputer": "{name}의 채팅을 계속 사용하려면 {name}에서 Stella를 업데이트하세요.",
+      "updateDevice": "{name}에 더 새로운 Stella가 있습니다. 채팅을 계속 사용하려면 여기서 Stella를 업데이트하세요.",
       "held": "{name}이(가) 절전 중이거나 오프라인입니다. 다시 연결되면 메시지가 전송됩니다.",
       "connecting": "{name}에 연결 중…",
       "unpaired": "{name}에서 이 기기의 페어링을 해제했습니다.",

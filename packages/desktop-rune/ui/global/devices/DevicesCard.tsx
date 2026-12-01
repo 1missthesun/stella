@@ -62,6 +62,9 @@ export function DevicesCard() {
         : t("devices.status.notYet");
 
   const computerStatus = (computer: P2pComputer) => {
+    if (computer.update && computer.link.state === "online") {
+      return t(computer.update === "computer" ? "devices.status.updateComputer" : "devices.status.updateDevice");
+    }
     switch (computer.link.state) {
       case "online":
         return computer.link.path?.kind === "relay" ? t("devices.status.onlineRelay") : t("devices.status.online");

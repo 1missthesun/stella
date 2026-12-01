@@ -4048,11 +4048,15 @@
       "online": "在线",
       "onlineRelay": "通过中继在线",
       "offline": "睡眠或离线",
+      "updateComputer": "需要更新 Stella",
+      "updateDevice": "在此更新 Stella 以连接",
       "connecting": "正在连接…",
       "unpaired": "已不再配对"
     },
     "chat": {
       "offline": "{name} 处于睡眠或离线状态，会自动重新连接。",
+      "updateComputer": "请在 {name} 上更新 Stella，以继续使用它的对话。",
+      "updateDevice": "{name} 上的 Stella 版本更新。请在此更新 Stella，以继续使用它的对话。",
       "held": "{name} 处于睡眠或离线状态，恢复后会发送你的消息。",
       "dontSend": "不发送",
       "connecting": "正在连接到 {name}…",

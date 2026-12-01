@@ -59,7 +59,8 @@ function ComputerApps({ computerId }: { computerId: string }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const computer = useComputer(computerId);
   const link = computer?.link.state ?? "connecting";
-  const online = link === "online";
+  const update = link === "online" ? computer?.update : undefined;
+  const online = link === "online" && !update;
   const name = computer?.name ?? "";
   const [allViews, setAllViews] = useState<IndexedView[] | undefined>(
     undefined,
@@ -97,7 +98,9 @@ function ComputerApps({ computerId }: { computerId: string }) {
     ? null
     : link === "revoked" || link === "not_paired"
       ? t("devices.chat.unpaired", { name })
-      : link === "offline"
+      : update
+        ? t(update === "computer" ? "devices.chat.updateComputer" : "devices.chat.updateDevice", { name })
+        : link === "offline"
         ? t("devices.chat.offline", { name })
         : !online && allViews === undefined
           ? t("devices.chat.connecting", { name })

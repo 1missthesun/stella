@@ -1366,11 +1366,15 @@
       "online": "Trực tuyến",
       "onlineRelay": "Trực tuyến qua máy chuyển tiếp",
       "offline": "Đang ngủ hoặc ngoại tuyến",
+      "updateComputer": "Cần cập nhật Stella",
+      "updateDevice": "Cập nhật Stella tại đây để kết nối",
       "connecting": "Đang kết nối…",
       "unpaired": "Không còn ghép đôi"
     },
     "chat": {
       "offline": "{name} đang ngủ hoặc ngoại tuyến. Sẽ tự động kết nối lại.",
+      "updateComputer": "Cập nhật Stella trên {name} để tiếp tục dùng cuộc trò chuyện của máy đó.",
+      "updateDevice": "{name} có Stella mới hơn. Cập nhật Stella tại đây để tiếp tục dùng cuộc trò chuyện của máy đó.",
       "held": "{name} đang ngủ hoặc ngoại tuyến. Tin nhắn của bạn sẽ được gửi khi nó trở lại.",
       "connecting": "Đang kết nối tới {name}…",
       "unpaired": "{name} đã hủy ghép đôi thiết bị này.",

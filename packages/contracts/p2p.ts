@@ -52,7 +52,7 @@ export type P2pTurnStart = {
 export type P2pTurnStarted = { accepted: true; replayed: boolean };
 
 export type P2pRequest =
-  | { m: "hello" }
+  | { m: "hello"; v?: number }
   | { m: "conv.open"; ch: string; conversationId: string; since: number | null; epoch: number | null }
   | { m: "conv.send"; ch: string; data: string }
   | { m: "conv.close"; ch: string }
@@ -113,6 +113,11 @@ export type P2pComputer = {
   pairedAt: number;
   lastSeenAt?: number;
   link: P2pComputerState;
+  /**
+   * Set while this device and the computer speak different versions of the device link: which of
+   * the two needs Stella updated. The computer counts as away until then, so sends wait for it.
+   */
+  update?: "computer" | "device";
 };
 
 export type P2pPeers = { devices: P2pDevice[]; computers: P2pComputer[] };

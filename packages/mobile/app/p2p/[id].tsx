@@ -77,7 +77,9 @@ function ComputerChatView({ computerId }: { computerId: string }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const computer = useComputer(computerId);
   const link = computer?.link.state ?? "connecting";
-  const online = link === "online";
+  // On another version of the device link: reachable, but nothing goes until one side updates.
+  const update = link === "online" ? computer?.update : undefined;
+  const online = link === "online" && !update;
   const [chat, setChat] = useState<{ conversationId: string | null; signedIn: boolean } | null>(null);
   // The computer's running tasks take the title's place, as the account's chat shows its own.
   const working = useActivityHubSelector(hasRunningTasks);
@@ -139,7 +141,9 @@ function ComputerChatView({ computerId }: { computerId: string }) {
       ? null
       : link === "revoked" || link === "not_paired"
         ? t("devices.chat.unpaired", { name })
-        : held && !online
+        : update
+          ? t(update === "computer" ? "devices.chat.updateComputer" : "devices.chat.updateDevice", { name })
+          : held && !online
           ? t("devices.chat.held", { name })
           : link === "offline"
             ? t("devices.chat.offline", { name })

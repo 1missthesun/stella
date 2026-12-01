@@ -4335,11 +4335,15 @@
       "online": "متصل بالإنترنت",
       "onlineRelay": "متصل عبر مُرحِّل",
       "offline": "في وضع السكون أو غير متصل",
+      "updateComputer": "يحتاج إلى تحديث Stella",
+      "updateDevice": "حدّث Stella هنا للاتصال",
       "connecting": "جارٍ الاتصال…",
       "unpaired": "لم يعد مقترنًا"
     },
     "chat": {
       "offline": "{name} في وضع السكون أو غير متصل. يُعاد الاتصال تلقائيًا.",
+      "updateComputer": "حدّث Stella على {name} لمواصلة استخدام محادثته.",
+      "updateDevice": "لدى {name} إصدار أحدث من Stella. حدّث Stella هنا لمواصلة استخدام محادثته.",
       "held": "{name} في وضع السكون أو غير متصل. ستُرسل رسالتك عند عودته.",
       "dontSend": "لا ترسل",
       "connecting": "جارٍ الاتصال بـ {name}…",

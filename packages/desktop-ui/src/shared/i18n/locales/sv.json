@@ -4107,11 +4107,15 @@
       "online": "Online",
       "onlineRelay": "Online via ett relä",
       "offline": "I viloläge eller offline",
+      "updateComputer": "Stella behöver uppdateras",
+      "updateDevice": "Uppdatera Stella här för att ansluta",
       "connecting": "Ansluter…",
       "unpaired": "Inte längre parkopplad"
     },
     "chat": {
       "offline": "{name} är i viloläge eller offline. Ansluter igen automatiskt.",
+      "updateComputer": "Uppdatera Stella på {name} för att fortsätta använda dess chatt.",
+      "updateDevice": "{name} har en nyare Stella. Uppdatera Stella här för att fortsätta använda dess chatt.",
       "held": "{name} är i viloläge eller offline. Ditt meddelande skickas när den är tillbaka.",
       "dontSend": "Skicka inte",
       "connecting": "Ansluter till {name}…",

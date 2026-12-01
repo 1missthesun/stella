@@ -1408,11 +1408,15 @@
       "online": "Online",
       "onlineRelay": "Online tramite relay",
       "offline": "In stop o offline",
+      "updateComputer": "Stella va aggiornata",
+      "updateDevice": "Aggiorna Stella qui per collegarti",
       "connecting": "Collegamento…",
       "unpaired": "Non più abbinato"
     },
     "chat": {
       "offline": "{name} è in stop o offline. Si ricollega automaticamente.",
+      "updateComputer": "Aggiorna Stella su {name} per continuare a usare la sua chat.",
+      "updateDevice": "{name} ha una versione più recente di Stella. Aggiorna Stella qui per continuare a usare la sua chat.",
       "held": "{name} è in stop o offline. Il tuo messaggio partirà appena torna.",
       "connecting": "Collegamento a {name}…",
       "unpaired": "{name} ha scollegato questo dispositivo.",

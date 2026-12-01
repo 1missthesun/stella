@@ -1387,11 +1387,15 @@
       "online": "Online",
       "onlineRelay": "Online via et relæ",
       "offline": "I dvale eller offline",
+      "updateComputer": "Skal have Stella opdateret",
+      "updateDevice": "Opdater Stella her for at forbinde",
       "connecting": "Forbinder…",
       "unpaired": "Ikke længere parret"
     },
     "chat": {
       "offline": "{name} er i dvale eller offline. Forbinder automatisk igen.",
+      "updateComputer": "Opdater Stella på {name} for at blive ved med at bruge dens chat.",
+      "updateDevice": "{name} har en nyere Stella. Opdater Stella her for at blive ved med at bruge dens chat.",
       "held": "{name} er i dvale eller offline. Din besked sendes, når den er tilbage.",
       "connecting": "Forbinder til {name}…",
       "unpaired": "{name} fjernede parringen med denne enhed.",

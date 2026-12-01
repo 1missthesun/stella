@@ -1,8 +1,12 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   normalizeServerOrigin,
+  PAIRING_CLAIM_TRIES,
+  PAIRING_IN_PROGRESS_CODE,
+  pairingClaimRetryDelayMs,
   parsePairingLink,
   parseServerDiscovery,
   SELF_HOST_DISCOVERY_PATH,
@@ -219,8 +223,79 @@ export type SelfHostServiceOptions = {
   onPairingLink: (link: string) => void;
 };
 
+const CLAIM_PROOF_KEEP_MS = 15 * 60_000;
+
+type ClaimOutcome =
+  | { ok: true; sessionToken: string }
+  | { ok: false; error: string };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export class SelfHostService {
   private pendingLink: string | null = null;
+  // One proof per pairing code, kept across tries and across Connect clicks: the server gives the
+  // same session again only to the device that shows the proof it first claimed with.
+  private readonly claimProofs = new Map<string, { proof: string; at: number }>();
+
+  private claimProof(pairingId: string): string {
+    const now = Date.now();
+    for (const [id, entry] of this.claimProofs) {
+      if (now - entry.at > CLAIM_PROOF_KEEP_MS) this.claimProofs.delete(id);
+    }
+    const existing = this.claimProofs.get(pairingId);
+    if (existing) return existing.proof;
+    const proof = randomBytes(32).toString("base64url");
+    this.claimProofs.set(pairingId, { proof, at: now });
+    return proof;
+  }
+
+  private async claimPairing(link: PairingLink): Promise<ClaimOutcome> {
+    const claim: PairingClaimRequest = {
+      pairingId: link.pairingId,
+      secret: link.secret,
+      deviceName: deviceName(),
+      platform: devicePlatform(),
+      proof: this.claimProof(link.pairingId),
+    };
+    let lastError = "Couldn't reach the server. Check the address and your connection.";
+    for (let index = 0; index < PAIRING_CLAIM_TRIES; index += 1) {
+      if (index > 0) await sleep(pairingClaimRetryDelayMs(index - 1));
+      let response: Response;
+      try {
+        response = await withTimeout(`${link.server}/api/auth/device-pairing/claim`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(claim),
+        });
+      } catch (error) {
+        lastError = describeNetworkError(error);
+        continue;
+      }
+      if (response.ok) {
+        const body = (await response.json().catch(() => null)) as { sessionToken?: unknown } | null;
+        const sessionToken = typeof body?.sessionToken === "string" ? body.sessionToken.trim() : "";
+        return sessionToken ? { ok: true, sessionToken } : { ok: false, error: "The server didn't return a session." };
+      }
+      const body = (await response.json().catch(() => null)) as
+        | { code?: unknown; error?: unknown; message?: unknown }
+        | null;
+      const message =
+        typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : "";
+      if (response.status >= 500 || body?.code === PAIRING_IN_PROGRESS_CODE) {
+        lastError = message.trim() || "The server couldn't finish connecting. Try again.";
+        continue;
+      }
+      return {
+        ok: false,
+        error:
+          message.trim() ||
+          (response.status === 429
+            ? "Too many tries. Wait a minute and try again."
+            : "This pairing link has expired or was already used. Make a new one on the server."),
+      };
+    }
+    return { ok: false, error: lastError };
+  }
 
   constructor(private readonly options: SelfHostServiceOptions) {}
 
@@ -274,52 +349,39 @@ export class SelfHostService {
     } catch (error) {
       return { ok: false, error: (error as Error).message };
     }
-    const claim: PairingClaimRequest = {
-      pairingId: link.pairingId,
-      secret: link.secret,
-      deviceName: deviceName(),
-      platform: devicePlatform(),
-    };
-    let sessionToken: string;
-    try {
-      const response = await withTimeout(`${link.server}/api/auth/device-pairing/claim`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(claim),
-      });
-      if (!response.ok) {
-        return {
-          ok: false,
-          error: await readError(
-            response,
-            response.status === 429
-              ? "Too many tries. Wait a minute and try again."
-              : "This pairing link has expired or was already used. Make a new one on the server.",
-          ),
-        };
-      }
-      const body = (await response.json().catch(() => null)) as { sessionToken?: unknown } | null;
-      sessionToken = typeof body?.sessionToken === "string" ? body.sessionToken.trim() : "";
-    } catch (error) {
-      return { ok: false, error: describeNetworkError(error) };
-    }
-    if (!sessionToken) return { ok: false, error: "The server didn't return a session." };
+    const claimed = await this.claimPairing(link);
+    if (!claimed.ok) return claimed;
+    const { sessionToken } = claimed;
 
     if (launcherServerId() === discovery.serverId) {
-      await this.options.applySessionToken(sessionToken);
+      try {
+        await this.options.applySessionToken(sessionToken);
+      } catch (error) {
+        return { ok: false, error: `Couldn't sign in to the server: ${(error as Error).message}` };
+      }
+      this.claimProofs.delete(link.pairingId);
       try {
         rememberServer(serverFileFor(link.server, discovery));
       } catch {}
       return { ok: true, relaunching: false };
     }
     const server = serverFileFor(link.server, discovery);
+    const dir = serverDataDir(discovery.serverId);
+    const newServer = Boolean(dir) && !fs.existsSync(dir!);
     try {
       writeServerSession(discovery.serverId, link.server, sessionToken);
       rememberServer(server);
       this.writeServerFile(server);
     } catch (error) {
+      // Leave no half-saved server behind; the kept proof lets Connect fetch the same session again.
+      if (newServer) {
+        try {
+          forgetServerData(discovery.serverId);
+        } catch {}
+      }
       return { ok: false, error: `Couldn't save the connection: ${(error as Error).message}` };
     }
+    this.claimProofs.delete(link.pairingId);
     setTimeout(() => this.options.relaunch(), 400);
     return { ok: true, relaunching: true };
   }

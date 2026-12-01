@@ -1,6 +1,6 @@
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogTitle, Press, T, tx, VisuallyHidden } from "../../kit/compat";
 import { useAuthDialog } from "./AuthDialog.styles";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MagicLinkAuthFlow } from "./MagicLinkAuthFlow";
 import { authClient } from "@/global/auth/lib/auth-client";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
@@ -15,16 +15,25 @@ import {
 } from "@/global/auth/services/account-connection";
 import { refreshAuthSession } from "@/global/auth/services/auth-session";
 import {
-  claimSessionToken,
   generateClaimSecret,
   hashClaimSecret,
 } from "@/global/auth/lib/claim-secret";
+import {
+  createSignInAttemptId,
+  signInHandoffIo,
+} from "@/global/auth/lib/sign-in-handoff-io";
+import {
+  readSignInHandoffStart,
+  signInAttemptDeadline,
+  watchSignInAttempts,
+  type SignInAttempt,
+} from "@stella/contracts/auth-handoff";
+import { steadyNow } from "@stella/contracts/server-clock";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { requireBackendUrl } from "@/platform/backend/backend-url";
 import { useT } from "@/shared/i18n";
 import {
   fetchWithDeadline,
-  isTransientRequestError,
   REQUEST_BUDGET_MS,
 } from "@stella/contracts/request-deadline";
 
@@ -43,19 +52,12 @@ type SocialSignInResult = {
   } | null;
 };
 
-const SOCIAL_AUTH_POLL_INTERVAL_MS = 2500;
-const SOCIAL_AUTH_TIMEOUT_MS = 2 * 60_000;
-
-const wait = (ms: number) =>
-  new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-
 type Translate = ReturnType<typeof useT>;
 
 const startDesktopSocialAuth = async (t: Translate) => {
   const backendUrl = requireBackendUrl();
   const claimSecret = generateClaimSecret();
+  const attemptId = createSignInAttemptId();
   const response = await fetchWithDeadline(
     fetch,
     `${backendUrl}/api/auth/desktop-social/start`,
@@ -65,67 +67,59 @@ const startDesktopSocialAuth = async (t: Translate) => {
       body: JSON.stringify({
         provider: "google",
         claimHash: await hashClaimSecret(claimSecret),
+        attemptId,
       }),
     },
     { label: "sign-in", timeoutMs: REQUEST_BUDGET_MS.call },
   );
   const data = (await response.json().catch(() => null)) as {
-    requestId?: string;
     callbackURL?: string;
     error?: string;
   } | null;
-  if (!response.ok || !data?.requestId || !data.callbackURL) {
+  const started = readSignInHandoffStart(data);
+  if (!response.ok || !started || !data?.callbackURL) {
     throw new Error(data?.error || t("global.auth.googleStartFailed"));
   }
   return {
     backendUrl,
-    requestId: data.requestId,
     callbackURL: data.callbackURL,
-    claimSecret,
+    // Waits as long as the server keeps the request (its time left, not a fixed local limit).
+    attempt: {
+      requestId: started.requestId,
+      claimSecret,
+      deadline: signInAttemptDeadline(started, steadyNow()),
+    } satisfies SignInAttempt,
   };
 };
 
 const pollDesktopSocialAuth = async (
   backendUrl: string,
-  requestId: string,
-  claimSecret: string,
+  attempt: SignInAttempt,
+  signal: AbortSignal,
   t: Translate,
-) => {
-  const deadline = performance.now() + SOCIAL_AUTH_TIMEOUT_MS;
-  while (performance.now() < deadline) {
-    await wait(SOCIAL_AUTH_POLL_INTERVAL_MS);
-    const response = await fetchWithDeadline(
-      fetch,
-      `${backendUrl}/api/auth/link/status?requestId=${encodeURIComponent(requestId)}`,
-      {},
-      { label: "sign-in status", timeoutMs: REQUEST_BUDGET_MS.lookup },
-    ).catch((error: unknown) => {
-      if (isTransientRequestError(error)) return null;
-      throw error;
+): Promise<boolean> => {
+  let attempts = [attempt];
+  const { io, dispose } = signInHandoffIo();
+  try {
+    const outcome = await watchSignInAttempts({
+      io,
+      backendUrl,
+      attempts: () => attempts,
+      dropAttempt: () => {
+        attempts = [];
+      },
+      signal,
     });
-    if (!response?.ok) {
-      continue;
+    if (outcome.kind === "canceled") return false;
+    if (outcome.kind === "token") {
+      await applyAndVerifyAccountSessionToken(outcome.token);
+      return true;
     }
-    const data = (await response.json().catch(() => null)) as {
-      status?: string;
-    } | null;
-    if (data?.status === "completed") {
-      const token = await claimSessionToken(
-        backendUrl,
-        requestId,
-        claimSecret,
-      );
-      if (!token) {
-        throw new Error(t("global.auth.googleNoSession"));
-      }
-      await applyAndVerifyAccountSessionToken(token);
-      return;
-    }
-    if (data?.status === "expired") {
-      throw new Error(t("global.auth.googleExpired"));
-    }
+    if (outcome.kind === "expired") throw new Error(t("global.auth.googleExpired"));
+    throw new Error(t("global.auth.googleNoSession"));
+  } finally {
+    dispose();
   }
-  throw new Error(t("global.auth.googleTimedOut"));
 };
 
 export const AuthDialog = ({ open, onOpenChange }: AuthDialogProps) => {
@@ -209,10 +203,16 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
   const t = useT();
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The wait ends when this button goes away (dialog closed, signed in or out elsewhere).
+  const waitRef = useRef<AbortController | null>(null);
+  useEffect(() => () => waitRef.current?.abort(), []);
 
   const handleSignIn = useCallback(async () => {
     setError(null);
     setIsSigningIn(true);
+    waitRef.current?.abort();
+    const wait = new AbortController();
+    waitRef.current = wait;
 
     try {
       if (!window.desktop) {
@@ -238,7 +238,7 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
         return;
       }
 
-      const { backendUrl, requestId, callbackURL, claimSecret } =
+      const { backendUrl, callbackURL, attempt } =
         await startDesktopSocialAuth(t);
       const result = (await authClient.signIn.social({
         provider: "google",
@@ -258,13 +258,17 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
       }
 
       openExternalUrl(url);
-      await pollDesktopSocialAuth(backendUrl, requestId, claimSecret, t);
+      await pollDesktopSocialAuth(backendUrl, attempt, wait.signal, t);
     } catch (err) {
+      if (wait.signal.aborted) return;
       setError(
         err instanceof Error ? err.message : t("global.auth.googleStartFailed"),
       );
     } finally {
-      setIsSigningIn(false);
+      if (waitRef.current === wait) {
+        waitRef.current = null;
+        if (!wait.signal.aborted) setIsSigningIn(false);
+      }
     }
   }, [loginHint, t]);
 

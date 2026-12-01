@@ -16,15 +16,26 @@ import {
   buildMagicLinkSendRequest,
 } from "@/global/auth/services/account-connection";
 import {
-  claimSessionToken,
   generateClaimSecret,
   hashClaimSecret,
 } from "@/global/auth/lib/claim-secret";
+import {
+  createSignInAttemptId,
+  signInHandoffIo,
+} from "@/global/auth/lib/sign-in-handoff-io";
+import {
+  MAX_TRACKED_SIGN_IN_ATTEMPTS,
+  readSignInHandoffStart,
+  signInAttemptDeadline,
+  watchSignInAttempts,
+  type SignInAttempt,
+} from "@stella/contracts/auth-handoff";
 import { requireBackendUrl } from "@/platform/backend/backend-url";
 import { useT, useTPlural } from "@/shared/i18n";
 import { getPlatformChallengeToken } from "@/platform/auth/challenge-token";
 import {
   fetchWithDeadline,
+  isTransientRequestError,
   REQUEST_BUDGET_MS,
 } from "@stella/contracts/request-deadline";
 
@@ -49,7 +60,6 @@ const toMagicLinkError = (err: unknown): MagicLinkError => {
   return { kind: "key", key: "global.auth.magicLinkFailed" };
 };
 
-const POLL_INTERVAL_MS = 2500;
 const RESEND_COOLDOWN_MS = 30_000;
 
 interface UseMagicLinkAuthResult {
@@ -75,12 +85,30 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState<MagicLinkError | null>(null);
-  const [requestId, setRequestId] = useState<string | null>(null);
   const [sentToEmail, setSentToEmail] = useState<string | null>(null);
   const [cooldownUntil, setCooldownUntil] = useState<number>(0);
-  const claimSecretRef = useRef<string | null>(null);
   const [now, setNow] = useState(() => steadyNow());
   const [isResending, setIsResending] = useState(false);
+  // Every attempt this dialog still waits on. A resend adds one and keeps the earlier ones, so
+  // whichever emailed link the person opens signs the app in.
+  const attemptsRef = useRef<SignInAttempt[]>([]);
+  const [watchGeneration, setWatchGeneration] = useState(0);
+  const watchingRef = useRef(false);
+  const statusRef = useRef<Status>("idle");
+  statusRef.current = status;
+
+  const dropAttempt = (requestId: string) => {
+    attemptsRef.current = attemptsRef.current.filter(
+      (attempt) => attempt.requestId !== requestId,
+    );
+  };
+
+  const trackAttempt = (attempt: SignInAttempt) => {
+    attemptsRef.current = [...attemptsRef.current, attempt].slice(
+      -MAX_TRACKED_SIGN_IN_ATTEMPTS,
+    );
+    if (!watchingRef.current) setWatchGeneration((value) => value + 1);
+  };
 
   const sendMagicLink = async (
     targetEmail: string,
@@ -90,12 +118,23 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
     if (mode === "initial") setStatus("sending");
     else setIsResending(true);
 
+    let attempt: SignInAttempt | null = null;
     try {
       const backendUrl = requireBackendUrl();
       const turnstileToken = await getPlatformChallengeToken();
       const sendRequest = buildMagicLinkSendRequest(targetEmail, turnstileToken);
       const claimSecret = generateClaimSecret();
-      claimSecretRef.current = claimSecret;
+      const attemptId = createSignInAttemptId();
+      const claimHash = await hashClaimSecret(claimSecret);
+      // Watched from before the request goes out: if the reply is lost, the email may still
+      // arrive and its link still finishes here.
+      attempt = {
+        requestId: attemptId,
+        claimSecret,
+        deadline: signInAttemptDeadline({}, steadyNow()),
+        unconfirmed: true,
+      };
+      trackAttempt(attempt);
       const response = await fetchWithDeadline(
         fetch,
         `${backendUrl}/api/auth/link/send`,
@@ -104,13 +143,15 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
           headers: sendRequest.headers,
           body: JSON.stringify({
             ...sendRequest.body,
-            claimHash: await hashClaimSecret(claimSecret),
+            claimHash,
+            attemptId,
           }),
         },
         { label: "sign-in link", timeoutMs: REQUEST_BUDGET_MS.call },
       );
 
       if (response.status === 429) {
+        dropAttempt(attemptId);
         const retryAfterHeader = response.headers.get("Retry-After");
         const retryAfterSec = retryAfterHeader
           ? Math.max(1, parseInt(retryAfterHeader, 10) || 1)
@@ -125,20 +166,27 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
         return false;
       }
 
-      const data = (await response.json()) as {
-        requestId?: string;
+      const data = (await response.json().catch(() => null)) as {
         error?: string;
-      };
-      if (!response.ok || !data.requestId) {
-        if (data.error) throw new Error(data.error);
+      } | null;
+      const started = readSignInHandoffStart(data);
+      if (!response.ok || !started) {
+        dropAttempt(attemptId);
+        if (data?.error) throw new Error(data.error);
         throw new MagicLinkKeyError("global.auth.sendFailed");
       }
-      setRequestId(data.requestId);
+      const deadline = signInAttemptDeadline(started, steadyNow());
+      attemptsRef.current = attemptsRef.current.map((tracked) =>
+        tracked.requestId === attemptId
+          ? { requestId: started.requestId, claimSecret, deadline }
+          : tracked,
+      );
       setSentToEmail(targetEmail);
       setStatus("sent");
       setCooldownUntil(steadyNow() + RESEND_COOLDOWN_MS);
       return true;
     } catch (err) {
+      if (attempt && !isTransientRequestError(err)) dropAttempt(attempt.requestId);
       if (mode === "initial") setStatus("error");
       setError(toMagicLinkError(err));
       return false;
@@ -179,62 +227,56 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
   );
 
   useEffect(() => {
-    if (status !== "sent" || !requestId) return;
-    let cancelled = false;
-    const backendUrl = requireBackendUrl();
+    if (watchGeneration === 0 || attemptsRef.current.length === 0) return;
+    const controller = new AbortController();
+    const { io, dispose } = signInHandoffIo();
+    watchingRef.current = true;
 
-    const poll = async () => {
-      while (!cancelled) {
-        await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-        if (cancelled) return;
-
-        try {
-          const res = await fetchWithDeadline(
-            fetch,
-            `${backendUrl}/api/auth/link/status?requestId=${encodeURIComponent(requestId)}`,
-            {},
-            { label: "sign-in status", timeoutMs: REQUEST_BUDGET_MS.lookup },
+    const watch = async () => {
+      const outcome = await watchSignInAttempts({
+        io,
+        backendUrl: requireBackendUrl(),
+        attempts: () => attemptsRef.current,
+        dropAttempt: (requestId) => {
+          attemptsRef.current = attemptsRef.current.filter(
+            (attempt) => attempt.requestId !== requestId,
           );
-          if (!res.ok) continue;
-          const data = (await res.json()) as { status: string };
-
-          if (data.status === "completed") {
-            if (cancelled) return;
-            setStatus("verifying");
-            try {
-              const secret = claimSecretRef.current;
-              const token = secret
-                ? await claimSessionToken(backendUrl, requestId, secret)
-                : null;
-              if (!token) {
-                throw new Error("Handoff could not be claimed.");
-              }
-              claimSecretRef.current = null;
-              await applyAndVerifyAccountSessionToken(token);
-            } catch {
-              setStatus("error");
-              setError({ kind: "key", key: "global.auth.finishFailed" });
-              setRequestId(null);
-            }
-            return;
-          }
-
-          if (data.status === "expired") {
-            if (cancelled) return;
-            setStatus("error");
-            setError({ kind: "key", key: "global.auth.signInLinkExpired" });
-            setRequestId(null);
-            return;
-          }
-        } catch {}
+        },
+        signal: controller.signal,
+      });
+      watchingRef.current = false;
+      if (controller.signal.aborted || outcome.kind === "canceled") return;
+      attemptsRef.current = [];
+      if (outcome.kind === "token") {
+        setStatus("verifying");
+        try {
+          await applyAndVerifyAccountSessionToken(outcome.token);
+        } catch {
+          setStatus("error");
+          setError({ kind: "key", key: "global.auth.finishFailed" });
+        }
+        return;
       }
+      // Attempts can outlive what the dialog shows (a send that failed, an address edited
+      // since); only a dialog still waiting on them hears that they ended.
+      if (statusRef.current !== "sent") return;
+      setStatus("error");
+      setError({
+        kind: "key",
+        key:
+          outcome.kind === "expired"
+            ? "global.auth.signInLinkExpired"
+            : "global.auth.finishFailed",
+      });
     };
 
-    void poll();
+    void watch();
     return () => {
-      cancelled = true;
+      controller.abort();
+      watchingRef.current = false;
+      dispose();
     };
-  }, [status, requestId]);
+  }, [watchGeneration]);
 
   // An error belongs to the address it was about: editing the address clears it, so a new
   // attempt (or the dialog opened again later) never shows the last one's failure.
@@ -245,10 +287,11 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
   };
 
   const reset = () => {
+    attemptsRef.current = [];
+    setWatchGeneration(0);
     setEmail("");
     setStatus("idle");
     setError(null);
-    setRequestId(null);
     setSentToEmail(null);
     setCooldownUntil(0);
     setIsResending(false);

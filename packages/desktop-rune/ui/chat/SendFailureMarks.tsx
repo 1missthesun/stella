@@ -1,4 +1,3 @@
-import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import { browserAttachmentUploads, useBrowserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { cloudSendRecovery } from "@/features/cloud/cloud-send-recovery";
 import { APP_TRACKING } from "../kit/compat";
@@ -54,15 +53,11 @@ export function SendFailedMark({ clientMsgId, reason }: { clientMsgId: string; r
   const t = useTokens();
   return (
     <row justify="end" align="center" gap={6} mt={4} title={reason}>
-      {stellaUsageLimitOf(reason) ? (
-        <box w={6} h={6} radius={radius.full} fill={t.c.textMuted} opacity={0.6} />
-      ) : (
-        <box w={14} h={14} center radius={radius.full} fill={t.c.destructive}>
-          <text size={9} weight={600} lineHeight={9} color="#ffffff">
-            !
-          </text>
-        </box>
-      )}
+      <box w={14} h={14} center radius={radius.full} fill={t.c.destructive}>
+        <text size={9} weight={600} lineHeight={9} color="#ffffff">
+          !
+        </text>
+      </box>
       <text {...MARK_TEXT} color={t.c.textMuted}>
         Not sent
       </text>

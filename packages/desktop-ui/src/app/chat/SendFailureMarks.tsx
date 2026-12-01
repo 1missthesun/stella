@@ -1,4 +1,3 @@
-import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import {
   browserAttachmentUploads,
   useBrowserAttachmentUploads,
@@ -38,13 +37,9 @@ export function SendFailedMark({
 }) {
   return (
     <div className="send-failed-mark" title={reason}>
-      {stellaUsageLimitOf(reason) ? (
-        <span className="send-failed-mark__dot send-failed-mark__dot--quiet" aria-hidden="true" />
-      ) : (
-        <span className="send-failed-mark__dot" aria-hidden="true">
-          !
-        </span>
-      )}
+      <span className="send-failed-mark__dot" aria-hidden="true">
+        !
+      </span>
       <span>Not sent</span>
       <button
         type="button"

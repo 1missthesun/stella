@@ -695,6 +695,13 @@ impl Compositor<Win> for Comp {
         self.animating || (self.window.is_none() && self.swap.animating())
     }
 
+    /// Everything this paints goes through the renderer's `draw_with_backdrop`, and its hooks
+    /// keep inside Rune's scissor (rune-fx only moves the viewport): a steady frame vouches for
+    /// its glass (`set_effect_damage` in `render`) and redraws only what changed.
+    fn partial_frames(&self) -> bool {
+        true
+    }
+
     /// The blur atlas goes back to what the last frame's glass took: a popover's or a wider
     /// panel's had grown it, and it only ever grows by itself.
     fn trim(&mut self, device: &wgpu::Device) {

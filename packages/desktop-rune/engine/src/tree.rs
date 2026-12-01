@@ -133,6 +133,10 @@ impl Tree {
         // Immediately absorb the standalone glass triggers of unified `morphFrom` menus mounted in
         // this commit, so frame 0 starts crossfading with zero delay. Only those: whether a glass
         // that has been up a while absorbs its source is `fx::Comp`'s to say (`take_trigger_sync`).
+        // Asking again here on every later commit hid sources for good: the chat's scroll button
+        // grows out of the composer in their shared glass group, and while the composer sits on
+        // its own glass over a viewer, that button read as a menu absorbing it, which nothing
+        // ever released.
         let mut newly_absorbed: Vec<u32> = Vec::new();
         let mut unplaced: Vec<u32> = Vec::new();
         for id in std::mem::take(&mut self.fresh) {
@@ -140,6 +144,7 @@ impl Tree {
                 continue;
             }
             if self.window_of(id).is_none() {
+                // Not in a window yet: a later commit may place it.
                 unplaced.push(id);
                 continue;
             }
@@ -228,6 +233,7 @@ impl Tree {
     fn destroy(&mut self, id: u32) {
         if let Some(n) = self.nodes.remove(&id) {
             crate::view::forget_size(id);
+            crate::scroll_indicator::forget(id);
             self.closing.remove(&id);
             self.morph_absorbed.remove(&id);
             self.morph_releasing.remove(&id);

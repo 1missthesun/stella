@@ -87,6 +87,14 @@ export function instrumentReact(config: { scheduleMicrotask: (fn: () => void) =>
   }
   const micro = config.scheduleMicrotask;
   config.scheduleMicrotask = (fn) => micro(timed(fn, "react.sync"));
+  // Here, before the reconciler is made: its profiling build times components only when it finds the hook then.
+  (globalThis as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true,
+    inject: () => 1,
+    onCommitFiberRoot: (_id: number, root: { current: Fiber }) => countRenders(root.current.child),
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+  };
 }
 
 /** Host-element prop updates since the last reset, by element (`id`, else type): [commitUpdate calls, ones that changed what the engine draws]. */
@@ -101,7 +109,9 @@ export const traceUpdate = (label: string, changed: boolean) => {
 let renders = new Map<string, number>();
 /** The renders whose props were unchanged: the component's own state, store or context changed. Each starts a cascade. */
 let triggers = new Map<string, number>();
-type Fiber = { tag: number; type: any; flags: number; memoizedProps: unknown; alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null };
+/** Each component's own render time (its children's left out), where the reconciler is the profiling build. */
+let selfMs = new Map<string, number>();
+type Fiber = { tag: number; type: any; flags: number; memoizedProps: unknown; alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null; actualDuration?: number };
 const COMPONENT_TAGS = new Set([0, 1, 11, 14, 15]);
 const fiberName = (f: Fiber): string => {
   const t = f.type;
@@ -113,6 +123,11 @@ const countRenders = (fiber: Fiber | null) => {
     if (COMPONENT_TAGS.has(f.tag) && (fresh || (f.flags & 1) === 1)) {
       const name = fiberName(f);
       renders.set(name, (renders.get(name) ?? 0) + 1);
+      if (f.actualDuration !== undefined) {
+        let own = f.actualDuration;
+        for (let c = f.child; c; c = c.sibling) own -= c.actualDuration ?? 0;
+        if (own > 0) selfMs.set(name, (selfMs.get(name) ?? 0) + own);
+      }
       if (!fresh && f.memoizedProps === f.alternate!.memoizedProps) triggers.set(name, (triggers.get(name) ?? 0) + 1);
     }
     if (fresh || f.child !== f.alternate!.child) countRenders(f.child);
@@ -120,13 +135,6 @@ const countRenders = (fiber: Fiber | null) => {
 };
 export function traceRenders(reconciler: { injectIntoDevTools(...args: never[]): unknown }) {
   if (!TRACE) return;
-  (globalThis as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-    supportsFiber: true,
-    inject: () => 1,
-    onCommitFiberRoot: (_id: number, root: { current: Fiber }) => countRenders(root.current.child),
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-  };
   (reconciler.injectIntoDevTools as () => unknown)();
 }
 
@@ -137,7 +145,8 @@ export function traceRoute(q: URLSearchParams) {
   const top = [...updates].sort((a, b) => b[1][0] - a[1][0]).slice(0, Number(q.get("updates") ?? 40));
   const topRenders = [...renders].sort((a, b) => b[1] - a[1]).slice(0, Number(q.get("renders") ?? 40));
   const topTriggers = [...triggers].sort((a, b) => b[1] - a[1]).slice(0, 25);
-  const out = { enabled: true, rows, renders: Object.fromEntries(topRenders), triggers: Object.fromEntries(topTriggers), renderCount: [...renders.values()].reduce((a, n) => a + n, 0), updates: Object.fromEntries(top), updateCalls: [...updates.values()].reduce((a, u) => a + u[0], 0), updateChanged: [...updates.values()].reduce((a, u) => a + u[1], 0) };
+  const topSelf = [...selfMs].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => [k, Math.round(v * 10) / 10]);
+  const out = { enabled: true, rows, renders: Object.fromEntries(topRenders), triggers: Object.fromEntries(topTriggers), selfMs: Object.fromEntries(topSelf), renderCount: [...renders.values()].reduce((a, n) => a + n, 0), updates: Object.fromEntries(top), updateCalls: [...updates.values()].reduce((a, u) => a + u[0], 0), updateChanged: [...updates.values()].reduce((a, u) => a + u[1], 0) };
   if (q.get("watch") !== null) setWatch(q.get("watch")!.split(","));
   else if (q.get("reset") === "1") setWatch(DEFAULT_WATCH_ALL);
   if (q.get("reset") === "1") {
@@ -146,6 +155,7 @@ export function traceRoute(q: URLSearchParams) {
     updates = new Map();
     renders = new Map();
     triggers = new Map();
+    selfMs = new Map();
   }
   return out;
 }

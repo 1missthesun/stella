@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{El, Spring};
 use rune::compose::{Compositor, DeviceKey, Frame};
-use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT};
+use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT, KIND_LAYER, KIND_LAYER_END};
 use rune_fx::{Fx, FxBlend, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, GlassUnion, LensParams, ParamKind, Rgb, Shape, Stops, Value};
 use rune_light::{Light, LightRenderer, Prim, Scene, Settings};
 use serde::Deserialize;
@@ -20,6 +20,9 @@ use serde_json::Value as J;
 
 use crate::props::{C, Props};
 use crate::windows::Win;
+
+/// A drawn glass slot's look: its layer (time zeroed unless it animates), slot and read reach.
+type Look = (FxLayer, FxSlot, Option<[f32; 4]>);
 
 const LAYER: f32 = 1.0;
 const LIGHT: f32 = 2.0;
@@ -30,6 +33,11 @@ const CONTENT_LENS: f32 = 4.0;
 
 /// How far a lens's shadow and rim may paint past its shape, in points.
 const GLASS_BLEED: f32 = 28.0;
+/// How far past its shape a lens reads, before its frost: its bleed and rim bend.
+const GLASS_REACH: f32 = GLASS_BLEED + 16.0;
+/// How far a group's union bulges past its members' shapes where they bridge (rune-fx
+/// prepares a union's bounds 28 pt out).
+const UNION_BRIDGE: f32 = 28.0;
 
 /// Built-in brightness multiplier for the Liquid Glass pointer-press specular flash
 /// (40% of Apple's full white bloom; jelly squish/swell stays unchanged).
@@ -500,8 +508,13 @@ fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
     if s.backdrop() {
         e = e.effect_backdrop(true);
     }
-    if matches!(s.effect, Effect::Glass { .. }) {
+    if let Effect::Glass { lens, morph, .. } = &s.effect {
         e = e.effect_bleed(GLASS_BLEED);
+        // A lens reads the page only around itself (its rim bend and frost); a morphing one is
+        // drawn between two rects, so it keeps the whole copy.
+        if morph.is_none() && lens.magnification >= 1.0 {
+            e = crate::windows::backdrop_reach(e, GLASS_REACH + 4.0 * lens.frost_blur_pt());
+        }
     }
     // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
     // its entrance.
@@ -523,6 +536,25 @@ fn window_has_fx(window: Option<u32>) -> Option<bool> {
 
 fn effect_mark(i: &Instance) -> u32 {
     (i.border[0] as u32 & 0xFFFF) | ((i.border[1] as u32 & 0xFFFF) << 16)
+}
+
+/// Where a lens reads below it, in points: its drawn shapes' bounds and how far past them.
+struct Reach {
+    bounds: [f32; 4],
+    pt: f32,
+    scale: f32,
+}
+
+impl Reach {
+    fn cover(&mut self, r: rune_fx::Rect, by: f32) {
+        let b = &mut self.bounds;
+        *b = [b[0].min(r.x - by), b[1].min(r.y - by), b[2].max(r.x + r.w + by), b[3].max(r.y + r.h + by)];
+    }
+
+    fn px(&self) -> [f32; 4] {
+        let (b, e, k) = (self.bounds, self.pt, self.scale);
+        [(b[0] - e) * k, (b[1] - e) * k, (b[2] + e) * k, (b[3] + e) * k]
+    }
 }
 
 /// One `fx` layer on screen this frame: its index among the frame's instances and the FxRenderer layer.
@@ -662,6 +694,8 @@ pub struct Comp {
     morphs: HashMap<u32, Morph>,
     /// The main window's hot swap transition (`swapfx`).
     swap: crate::swapfx::Swap,
+    /// A renderer being built with all its pipelines on another thread (`Comp::prewarmed`).
+    warming: Option<std::sync::mpsc::Receiver<(wgpu::Device, wgpu::TextureFormat, FxRenderer)>>,
     /// Sliding glass velocity tracker, by element key/node (for matched pill liquid inertia).
     slides: HashMap<String, SlideTrack>,
     /// Interactive pointer-press jelly ripple states, by effect node.
@@ -670,6 +704,10 @@ pub struct Comp {
     active_press: Option<u32>,
     /// Previous frame's primary-button-down state (for rising-edge detection).
     was_down: bool,
+    /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
+    /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
+    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+    looks: HashMap<(u32, u32), Look>,
 }
 
 impl Comp {
@@ -684,8 +722,52 @@ impl Comp {
             presses: HashMap::new(),
             active_press: None,
             was_down: false,
+            looks: HashMap::new(),
             swap: Default::default(),
+            warming: None,
         }
+    }
+
+    /// Like `new`, compiling the pipelines `effects` (each in its slot) draw with for `format`
+    /// on `device` on another thread meanwhile. On a cold Metal shader cache (the first launch
+    /// after an update) the first frame would otherwise compile them on the drawing thread.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn prewarmed(window: Option<u32>, device: wgpu::Device, format: wgpu::TextureFormat, effects: Vec<(Fx, FxSlot)>) -> Comp {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let built = std::thread::Builder::new().name("fx-prewarm".into()).spawn(move || {
+            let mut fx = FxRenderer::new(&device, format, FxOptions { dither: true });
+            fx.add_format(&device, wgpu::TextureFormat::Rgba16Float);
+            fx.warm(&effects);
+            tx.send((device, format, fx)).ok();
+        });
+        Comp { warming: built.is_ok().then_some(rx), ..Comp::new(window) }
+    }
+
+    /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills
+    /// draw it: the effect to prewarm.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn frosted_glass() -> (Fx, FxSlot) {
+        (Fx::lens(LensParams { frost: 1.0, ..LensParams::default() }), FxSlot::default().measure(true))
+    }
+
+    /// The prewarmed renderer when it was built for `device` and `format`, waiting for it when
+    /// `wait`; `Err` while it is still being built otherwise.
+    fn take_warmed(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, wait: bool) -> Result<Option<FxRenderer>, ()> {
+        let Some(rx) = self.warming.take() else { return Ok(None) };
+        let built = if wait {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Ok(built) => Some(built),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.warming = Some(rx);
+                    return Err(());
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        // Taken before any `release_gpu`, so `device` is still the one it was warmed on.
+        Ok(built.and_then(|(d, f, fx)| (d == *device && f == format).then_some(fx)))
     }
 }
 
@@ -1228,6 +1310,7 @@ impl Compositor<Win> for Comp {
 
     fn release_gpu(&mut self) {
         self.gpu = None;
+        self.warming = None;
         self.swap.release_gpu();
     }
 
@@ -1255,6 +1338,7 @@ impl Compositor<Win> for Comp {
         let mut closed: Vec<u32> = Vec::new();
         let mut moving = false;
         let mut grouped: Vec<(String, usize, Shape)> = Vec::new();
+        let mut reaches: Vec<Option<Reach>> = Vec::new();
         let mut glass_layer_nodes: Vec<(usize, u32)> = Vec::new();
         let mut absorbed_glass_nodes: HashSet<u32> = HashSet::new();
         let mut want_hidden_triggers: HashSet<u32> = HashSet::new();
@@ -1304,7 +1388,16 @@ impl Compositor<Win> for Comp {
                     }
                 }
             }
+            // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
+            // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
+            // then is no reading of its backdrop for the `backdrop` event.
+            let mut isolated = 0u32;
             for (n, i) in f.rt.instances.iter().enumerate() {
+                if i.params[1] == KIND_LAYER {
+                    isolated += 1;
+                } else if i.params[1] == KIND_LAYER_END {
+                    isolated = isolated.saturating_sub(1);
+                }
                 if i.params[1] != KIND_EFFECT {
                     continue;
                 }
@@ -1316,9 +1409,10 @@ impl Compositor<Win> for Comp {
                 match i.uv[1] {
                     LAYER => {
                         let Some(s) = p.fx.as_ref().and_then(|l| l.0.get(i.uv[0] as usize)) else { continue };
-                        let watch = matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
+                        let watch = isolated == 0 && matches!(s.effect, Effect::Glass { .. }) && p.on.iter().any(|h| h == "backdrop") && !watched.iter().any(|w| w.1 == node);
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
+                        let mut reach = None;
                         let mut is_glass = false;
                         let fx = match &s.effect {
                             Effect::Glass { lens, merge, group, morph, interactive } => {
@@ -1562,11 +1656,22 @@ impl Compositor<Win> for Comp {
                                 if let Some(g) = group {
                                     grouped.push((g.clone(), layers.len(), shape));
                                 }
+                                // A minifying lens reads past its edges, so it keeps its element's copy.
+                                if lens.magnification >= 1.0 {
+                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: GLASS_REACH + 4.0 * lens.frost_blur_pt(), scale: k };
+                                    r.cover(shape.rect, 0.0);
+                                    if let Some(second) = lens.second {
+                                        r.cover(second.rect, 0.0);
+                                    }
+                                    reach = Some(r);
+                                }
                                 Fx::lens(lens)
                             }
                             Effect::Fill(fill) => Fx::fill(*fill),
                         };
-                        let mut l = fx.on(shape).at(t).seed(s.seed).reduced(reduced).opacity(s.opacity * alpha);
+                        // A backdrop slot under a fading ancestor (`fade_through`) carries that fade in its record's
+                        // `fill[3]` (`Instance::effect_opacity`) rather than a layer, which would hide the scene it reads.
+                        let mut l = fx.on(shape).at(t).seed(s.seed).reduced(reduced).opacity(s.opacity * alpha * i.fill[3].clamp(0.0, 1.0));
                         l.place = rune_fx::Place::Over;
                         if is_glass {
                             glass_layer_nodes.push((layers.len(), node));
@@ -1575,6 +1680,7 @@ impl Compositor<Win> for Comp {
                             watched.push((layers.len(), node));
                         }
                         shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        reaches.push(reach);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
                     }
@@ -1583,6 +1689,7 @@ impl Compositor<Win> for Comp {
                         let mut l = Fx::lens(content_lens(bulge)).on(shape).at(t).reduced(reduced);
                         l.place = rune_fx::Place::Over;
                         shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        reaches.push(None);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade));
                     }
@@ -1698,8 +1805,11 @@ impl Compositor<Win> for Comp {
             let body = run.iter().map(|m| m.1).find(|&l| l != lead && layers[l].opacity > 0.0 && grown_from(l));
             let mut members: Vec<(usize, Shape)> = run.iter().map(|m| (m.1, m.2)).collect();
             if let Some(body) = body {
+                // The body's layer moves to the lead's place and the lead's to the body's, which
+                // joins the union below; what each measures is reported for the node it shows.
                 layers.swap(lead, body);
                 slots.swap(lead, body);
+                reaches.swap(lead, body);
                 for w in watched.iter_mut() {
                     w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
                 }
@@ -1715,6 +1825,9 @@ impl Compositor<Win> for Comp {
                 if l != lead && layers[l].opacity > 0.0 {
                     union.push(shape);
                     layers[l].opacity = 0.0;
+                    if let Some(r) = reaches[lead].as_mut() {
+                        r.cover(shape.rect, UNION_BRIDGE);
+                    }
                 }
             }
             if !union.is_empty() {
@@ -1725,7 +1838,14 @@ impl Compositor<Win> for Comp {
         let key = f.device_key();
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
-            let mut fx = FxRenderer::new(device, f.format, FxOptions { dither: true });
+            let draws_fx = !layers.is_empty() || !lights.is_empty() || (self.window.is_none() && (crate::swapfx::active() || crate::swapfx::warm_wanted()));
+            let Ok(warmed) = self.take_warmed(device, f.format, draws_fx) else {
+                let clear = f.rt.clear_color();
+                f.prepare_ui();
+                f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |_, _| {});
+                return;
+            };
+            let mut fx = warmed.unwrap_or_else(|| FxRenderer::new(device, f.format, FxOptions { dither: true }));
             fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
             let clear = device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -1744,7 +1864,7 @@ impl Compositor<Win> for Comp {
         let Some(gpu) = self.gpu.as_mut() else { return };
         gpu.fx.set_srgb_blend(f.srgb_blend());
         gpu.fx.set_fade_stops(f.fade_stops());
-        gpu.fx.prepare_with_slots(device, queue, &FxFrame { viewport: [size.0, size.1], scale: 1.0, layers: &layers, backdrop: None, sources: &[] }, &slots);
+        gpu.fx.prepare_with_encoder(device, queue, f.encoder, &FxFrame { viewport: [size.0, size.1], scale: 1.0, layers: &layers, backdrop: None, sources: &[] }, &slots);
         for lit in gpu.lights.values_mut() {
             lit.seen = false;
         }
@@ -1757,11 +1877,92 @@ impl Compositor<Win> for Comp {
         if self.window.is_none() && crate::swapfx::warm_wanted() {
             self.swap.warm(f);
         }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
+        // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
+        // reads only around what it draws: the union of its group and the path of its morph.
+        let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
+            (false, _) => Some((o.instance, None)),
+            (true, Some(r)) => Some((o.instance, Some(r.px()))),
+            (true, None) => None,
+        });
+        crate::windows::backdrop_reads(f.ui, reads);
+        // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
+        // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let mut rim: Vec<[f32; 4]> = Vec::new();
+            let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
+            for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
+                rim.clear();
+                if gpu.fx.sharp_reads(o.layer, &mut rim) {
+                    sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                }
+            }
+            f.ui.set_backdrop_sharp(sharp);
+        }
+        // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
+        // the glass it reaches with what that glass reads: say which slots look different from
+        // the last frame for reasons their instances don't show. Moving, morphing, pressed or
+        // swapping glass and lit surfaces draw whole frames. Phones only: a desktop window draws
+        // whole whenever its compositor draws.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
+            let mut changed: Vec<u32> = Vec::new();
+            for o in &shown {
+                let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
+                let key = (effect_mark(i), i.uv[0].to_bits());
+                let mut layer = layers[o.layer].clone();
+                if !layer.is_animating() {
+                    layer.time = 0.0;
+                }
+                let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
+                if self.looks.get(&key) != Some(&look) {
+                    changed.push(o.instance);
+                }
+                looks.insert(key, look);
+            }
+            self.looks = looks;
+            let steady = !self.animating && !swapping && !swap_busy && lights.is_empty();
+            if steady {
+                f.ui.set_effect_damage(changed);
+                // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
+                // where nothing below it changed, so a mark animating over it redraws only itself.
+                f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
+            }
+        }
         f.prepare_ui();
+        // What this frame has to draw, for the phone's lag recorder (mobile/trace.rs).
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let ls = f.ui.layer_stats();
+            crate::trace::render(crate::trace::Render {
+                effects: shown.len() as u32,
+                effect_layers: layers.len() as u32,
+                instances: f.rt.instances.len() as u32,
+                layer_targets: ls.targets as u32,
+                layer_passes: ls.extra_passes as u32,
+                layer_mb: (ls.bytes >> 20) as u32,
+                fx_animating: self.animating,
+                areas: if crate::trace::on() { crate::trace::areas(&f.rt.instances, size) } else { [0.0; crate::trace::AREAS] },
+            });
+        }
         let Gpu { fx, lights: lits, blit, clear: clear_tex, .. } = gpu;
         f.ui.draw_with_backdrop(f.encoder, f.target, clear, &mut |phase, s: &EffectSite<'_>| {
+            // On the phone each frosted layer only stages its lane at `Backdrop`; the layers that
+            // share one backdrop copy are blurred together here, one pass per pyramid level
+            // rather than one per level per layer (most of a frame's passes with several glasses).
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let phase = match phase {
+                EffectPhase::BackdropsDone(enc) => {
+                    fx.blur_staged(enc);
+                    return;
+                }
+                other => other,
+            };
             if s.mark == crate::swapfx::MARK {
                 if swapping {
                     swap.hook(device, phase, s);
@@ -1772,10 +1973,25 @@ impl Compositor<Win> for Comp {
                 match phase {
                     EffectPhase::Backdrop(enc) => {
                         if let Some(bd) = s.backdrop {
+                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                            fx.stage_blur(device, queue, enc, bd, s.frame, on.layer);
+                            #[cfg(not(any(target_os = "ios", target_os = "android")))]
                             fx.blur_backdrop(device, queue, enc, bd, on.layer);
                         }
                     }
-                    EffectPhase::Draw(pass) => fx.draw_layer_in(pass, s.format, s.origin, on.layer),
+                    EffectPhase::Draw(pass) => {
+                        // Held: no backdrop phase this frame, so it binds the backdrop its last one copied.
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            if s.held
+                                && let Some(bd) = s.backdrop
+                            {
+                                fx.set_layer_backdrop(device, bd, on.layer);
+                            }
+                        }
+                        fx.draw_layer_in(pass, s.format, s.origin, on.layer)
+                    }
+                    EffectPhase::BackdropsDone(_) => {}
                 }
                 return;
             }
@@ -1807,8 +2023,11 @@ impl Compositor<Win> for Comp {
                         blit.draw(device, pass, s.format, bind);
                     }
                 }
+                EffectPhase::BackdropsDone(_) => {}
             }
         });
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        gpu.fx.end_frame();
         gpu.lights.retain(|_, l| l.seen);
         crate::metrics::Metrics::runtime_compiles(device);
         if !watched.is_empty() {

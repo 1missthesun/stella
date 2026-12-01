@@ -22,7 +22,10 @@ its own process group (Linux: it also dies with the engine); SIGTERM, SIGINT or 
 engine ends that whole group.
 
 Host → engine ops: `1 create(id, kind)`, `2 props(id, json)`, `4 append`, `5 insert`, `6 remove`,
-`9 commit(gen, ack, t0, kind)`, `10 cmd(json)`, `11 blob(id, bytes)`, `12 freeBlob(id)`.
+`9 commit(gen, ack, t0, kind)`, `10 cmd(json)`, `11 blob(id, bytes)`, `12 freeBlob(id)`,
+`13 text(id, utf8)`, `14 freeText(id)`. A long string prop (a `<vector>`'s `svg`, a long markdown
+source) goes once as a text and then as `{"$text": id}` in every props object that shows it; a
+large style object (`mdStyle`) goes the same way as JSON text, referred to as `{"$json": id}`.
 The reconciler (`host/reconciler.ts`) emits these; app code never does.
 
 Engine → host lines (`onEngineEvent(t, fn)` in `bridge.ts`):
@@ -186,6 +189,10 @@ dumps. An element with an `id` is memoized: it rebuilds only when it or somethin
 - `farFromBottom` (default 180) with `onFarFromBottom(far)`: fires when the viewport crosses that
   distance from its end.
 - `sticky` (`"top"` | `"bottom"`) with `stickyInset`.
+- `scrollIndicator={{of, top, bottom, width, min, squeezed, hold, fade, fill}}`: a scroll
+  indicator for the scroll box with id `of`, drawn at this box's left edge in a track `top`/`bottom`
+  in from its ends. The engine moves and fades it from that box's scroll in the frame it draws,
+  without scroll events or commits.
 - `selectionGroup`: one selection across the texts inside. Read it with `engine.selection.get()`.
 
 **Accessibility (AccessKit).** `role`, `label`, `checked`, `expanded`, `selected`. A `text` is
@@ -365,7 +372,10 @@ Text inside is lit with the surface it sits on.
   life of the process, so use `vector` for anything that changes per frame.
 - `vector`: `viewBox` (`[w, h]`, stretched to the element's size) and `paths`, each
   `{d, fill?, stroke?, strokeWidth?, cap?, opacity?, evenOdd?}`. Paths are rebuilt on each change
-  and nothing is cached. Gradients and `transform` aren't drawn here: bake transforms into `d`.
+  and nothing is cached, unless `cache` is set: the paths are then drawn once into a texture that
+  is shown until they change (for a drawing that holds still; a fill costs an instance per
+  triangle on every frame otherwise; it stays kept through a scroll only on Rune 09cdf430 or
+  later, which the phone's engine pins). Gradients and `transform` aren't drawn here: bake transforms into `d`.
   Or pass `svg`, a whole `<svg>` document with gradients, `clipPath` and transforms. It is
   rasterized at 2x into the element's own pixels on each change and replaced in place. A
   72 pt rig at 60 Hz costs about 2 ms of frame CPU at p95.
@@ -592,7 +602,7 @@ page's process when WebKit plays video through GStreamer's GL sink.
 - `shortcut.*`: register, unregister, unregisterAll. These are global and take Electron
   accelerators.
 - `screen.displays()`, `screen.primary()`
-- `appearance.get()`
+- `appearance.get()`: the `appearance` event's fields
 - `shell.*`: openExternal, openPath, showItemInFolder
 - `fonts({files, sans, mono})`, `background(color, window?)`, `colorMotion(dur)`
 - `scroll.*`: to (`"end"` or y), intoView, page, stop, toKey (`viewport, key, at`),

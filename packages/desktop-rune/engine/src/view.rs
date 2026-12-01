@@ -280,8 +280,18 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     let p = if closing {
         held = closing_props(id, &n.props);
         &held
-    } else if absorbed {
-        held = absorbed_props(&n.props);
+    } else if absorbed || n.props.keyboard.is_some() || n.props.stage.is_some() {
+        let mut p = if absorbed { std::borrow::Cow::Owned(absorbed_props(&n.props)) } else { std::borrow::Cow::Borrowed(&*n.props) };
+        if let Some(st) = &n.props.stage {
+            crate::windows::note_stage_rider(id);
+            let (v, sign) = crate::windows::stage_live();
+            p = std::borrow::Cow::Owned(st.apply(&p, v, sign));
+        }
+        if let Some(k) = n.props.keyboard {
+            crate::windows::note_keyboard_rider(id);
+            p = std::borrow::Cow::Owned(k.apply(&p, crate::windows::keyboard_live()));
+        }
+        held = p.into_owned();
         &held
     } else {
         &*n.props
@@ -315,6 +325,13 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         style::apply(e, p)
     };
     let mut e = handlers(e, id, p, false);
+    if let Some(indicator) = &p.scroll_indicator {
+        e = crate::scroll_indicator::attach(e, id, indicator);
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if marks {
+        e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]));
+    }
     #[cfg(feature = "webview")]
     if eng.tree.clippers.contains(&id) {
         e = crate::webview::clipper(e, id, if p.scroll_x || p.scroll_y { 0.0 } else { p.clip.unwrap_or(0.0) });
@@ -354,7 +371,9 @@ fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
         Kind::Markdown => media::markdown(id, p),
         #[cfg(feature = "webview")]
         Kind::Webview => crate::webview::slot(id),
-        #[cfg(not(feature = "webview"))]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        Kind::Webview => crate::webview::slot(s, id, p),
+        #[cfg(not(any(feature = "webview", target_os = "ios", target_os = "android")))]
         Kind::Webview => el(),
         Kind::List => list(id, n),
     }
@@ -430,7 +449,11 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 let keys = tx.by_keys();
                 element_event(n, "press", json!({ "keys": keys }), Some(tx))
             }).press_on_return(),
-            "doublePress" => e.on_double_press_tx(move |_s: &mut Win, tx: &mut Tx| element_event(n, "doublePress", json!({}), Some(tx))),
+            "doublePress" => e.on_double_press_tx(move |_s: &mut Win, tx: &mut Tx| {
+                // Where the second press landed, in the element's own points (a double tap zooms there).
+                let at = tx.press_point().map(|p| json!({ "x": p.x, "y": p.y })).unwrap_or_else(|| json!({}));
+                element_event(n, "doublePress", at, Some(tx))
+            }),
             "contextMenu" => e.on_secondary_press(move |_s: &mut Win, at: rune::PointerPress, tx: &mut Tx| {
                 element_event(n, "contextMenu", json!({ "x": at.x, "y": at.y }), Some(tx))
             }),
@@ -443,10 +466,13 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
             }),
             // On a webview this takes the place of its slot's own layout handler (`webview::slot`).
             // One layout handler per element serves both `layout` (every rect change) and `size`
-            // (size changes only): a second `on_layout` would replace the first.
+            // (size changes only): a second `on_layout` would replace the first. A report only
+            // tells TS, whose answer comes back as ops (`live_only`): inside a scroll viewport
+            // it comes every frame, and the view would otherwise be built again each time.
             "layout" => {
                 let sized = p.on.iter().any(|h| h == "size");
-                e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+                e.on_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut Tx| {
+                    tx.live_only();
                     #[cfg(feature = "webview")]
                     crate::webview::laid_out(n, s.node, r);
                     #[cfg(not(feature = "webview"))]
@@ -458,7 +484,8 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 })
             }
             "size" if p.on.iter().any(|h| h == "layout") => e,
-            "size" => e.on_layout(move |s: &mut Win, r: [f32; 4]| {
+            "size" => e.on_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut Tx| {
+                tx.live_only();
                 #[cfg(feature = "webview")]
                 crate::webview::laid_out(n, s.node, r);
                 #[cfg(not(feature = "webview"))]
@@ -477,6 +504,40 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
             }),
             "dropHover" => e.on_drop_hover(move |_s: &mut Win, over: bool, tx: &mut Tx| element_event(n, "dropHover", json!({ "over": over }), Some(tx))),
             "link" => e.on_link(move |_s: &mut Win, href: &str, tx: &mut Tx| element_event(n, "link", json!({ "href": href }), Some(tx))),
+            "edgeDrag" => {
+                let zones = p.edge_drag.unwrap_or_default();
+                let mut e = e;
+                for (edge, width, side) in [(rune::SwipeEdge::Left, zones.left, "left"), (rune::SwipeEdge::Right, zones.right, "right")] {
+                    let Some(width) = width else { continue };
+                    let stage = p.stage_drag.clone();
+                    e = e.on_edge_drag(edge, width, move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
+                        match stage.as_deref() {
+                            Some("open") => return crate::windows::stage_open_drag(d.phase, d.dx, if side == "left" { 1.0 } else { -1.0 }, d.cancelled()),
+                            Some("close") => return crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled()),
+                            _ => {}
+                        }
+                        let phase = match d.phase {
+                            rune::Phase::Down => "start",
+                            rune::Phase::Move => "move",
+                            rune::Phase::Up => "end",
+                        };
+                        element_event(n, "edgeDrag", json!({ "phase": phase, "dx": d.dx, "dy": d.dy, "x": d.x, "y": d.y, "edge": side, "cancelled": d.cancelled() }), Some(tx))
+                    });
+                }
+                e
+            }
+            "magnify" => e.on_magnify(move |_s: &mut Win, m: rune::MagnifyEvent, tx: &mut Tx| {
+                let phase = match m.phase {
+                    rune::GesturePhase::Began => "start",
+                    rune::GesturePhase::Moved => "move",
+                    rune::GesturePhase::Ended => "end",
+                };
+                element_event(n, "magnify", json!({ "phase": phase, "delta": m.delta, "x": m.x, "y": m.y, "wheel": m.wheel }), Some(tx));
+                true
+            }),
+            "drag" if p.stage_drag.as_deref() == Some("close") => {
+                e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, _tx: &mut Tx| crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled()))
+            }
             "drag" => e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
                 let phase = match d.phase {
                     rune::Phase::Down => "start",
@@ -500,16 +561,19 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
         let listens = p.listens("scroll");
         let key = rune_key(n, p);
         let last = std::cell::Cell::new([f32::NAN; 4]);
+        let follow = p.stick_bottom;
         e = e.on_scroll_offset(move |pos: rune::ScrollPos| {
+            crate::scroll_indicator::scrolled(&key, &pos, follow);
             let now = [pos.offset[0], pos.offset[1], pos.max[0], pos.max[1]];
             if now == last.get() {
                 return;
             }
             last.set(now);
-            crate::swap_view::scrolled(n, now, matches!(pos.source, rune::ScrollSource::Direct));
+            let by_hand = matches!(pos.source, rune::ScrollSource::Direct);
+            crate::swap_view::scrolled(n, now, by_hand);
             crate::control::note_scroll_max(&key, pos.max[1]);
             if listens {
-                element_event(n, "scroll", json!({ "x": pos.offset[0], "y": pos.offset[1], "maxX": pos.max[0], "maxY": pos.max[1], "viewport": pos.viewport }), None);
+                element_event(n, "scroll", json!({ "x": pos.offset[0], "y": pos.offset[1], "maxX": pos.max[0], "maxY": pos.max[1], "viewport": pos.viewport, "byHand": by_hand }), None);
             }
         });
     }

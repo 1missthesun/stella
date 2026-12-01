@@ -48,7 +48,7 @@ export const isBuiltInStellaModel = (provider: string, modelId: string): boolean
   provider === STELLA_PROVIDER_ID && (parseStellaModelId(modelId)?.alias ?? modelId).startsWith("stella/");
 
 export const BUILT_IN_MODEL_TEXT = [
-  "This conversation runs on Muse Ember, Stella's free built-in AI. It does everyday and concrete work well: downloads, files, conversions, and setups with known steps and tools.",
+  "This conversation runs on Stella's built-in AI, which Stella chooses for the user's plan. It does everyday and concrete work well: downloads, files, conversions, and setups with known steps and tools.",
   "Claude, ChatGPT and Gemini do better at open-ended technical work: research where the facts are recent or murky, long debugging, reverse engineering, game ports and mods, emulator and sideloading chains.",
   "The user can connect a Claude, ChatGPT or Gemini plan they already pay for (about $20 a month, no extra cost from Stella) through `connect_plan`, which puts connect buttons under your reply; once they connect, the request continues on that AI by itself.",
   "When a request is genuinely beyond you, or an attempt is going badly, the user is better served hearing that and seeing the buttons before more of their time goes in. Work you can do, you just do.",

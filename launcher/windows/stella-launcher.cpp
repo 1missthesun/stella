@@ -518,6 +518,11 @@ struct Options {
     bool show = false;
     bool recovery = false;
     DWORD after = 0;
+    // Started on trial by the installed launcher (trialRun): the lock and ready-pipe handles it
+    // passes on, and its pid.
+    bool trial = false;
+    unsigned long long trialLock = 0, trialPipe = 0;
+    DWORD trialParent = 0;
     bool backendArg = false;
     bool backendOverride = false;
     string source;
@@ -536,6 +541,12 @@ struct Options {
 };
 
 static Options O;
+
+static std::mutex gTrialLock;
+static std::atomic<bool> gTrialRunning{false};
+static HANDLE gLockHandle = INVALID_HANDLE_VALUE;
+static HANDLE gTrialPipe = nullptr;   // in a launcher on trial: where it reports ready
+static HANDLE gTrialParent = nullptr; // in a launcher on trial: the installed launcher that started it
 
 static wstring backendURL() {
     if (O.backendOverride) return O.backend;
@@ -639,6 +650,19 @@ static void parseOptions() {
         else if (a == L"--show") O.show = true;
         else if (a == L"--recovery") O.recovery = true;
         else if (a == L"--after") O.after = wcstoul(value().c_str(), nullptr, 10);
+        else if (a == L"--trial") {
+            wstring v = value();
+            unsigned long long lock = 0, pipe = 0;
+            unsigned long parent = 0;
+            if (swscanf(v.c_str(), L"%llu:%llu:%lu", &lock, &pipe, &parent) == 3 && lock && pipe && parent) {
+                O.trial = true;
+                O.trialLock = lock;
+                O.trialPipe = pipe;
+                O.trialParent = (DWORD)parent;
+            } else {
+                LOG("launcher: ignoring --trial %s", utf8(v).c_str());
+            }
+        }
         else if (a == L"--bun") O.localBun = value();
         else if (a == L"--engine") O.engine = value();
         else if (a == L"--engine-bin") O.engineBin = value();
@@ -1452,6 +1476,9 @@ public:
     virtual void installInfo(const string &version, bool hasKnownGood) {}
     // The launcher's own window (a reopen Stella didn't answer).
     virtual void reveal() {}
+    // While a launcher on trial runs Stella: this launcher's window hides and doesn't answer a
+    // reopen (the one on trial does).
+    virtual void standBy(bool on) {}
 };
 
 static Ui *gUi = nullptr;
@@ -1631,6 +1658,9 @@ public:
         if (show) gProgress.show(status);
     }
     void running() override { gProgress.hide(); }
+    void standBy(bool on) override {
+        if (on) gProgress.hide();
+    }
     Choice failed(const Recovery &recovery) override {
         gProgress.hide();
         RecoveryDialog dialog{recovery};
@@ -2030,6 +2060,15 @@ public:
     }
 
     void reveal() override { PostMessageW(hwnd_, WM_UI_ACTIVATE, 0, 0); }
+
+    void standBy(bool on) override {
+        if (on) {
+            RemovePropW(hwnd_, kRootProperty);
+            setVisible(false);
+        } else {
+            SetPropW(hwnd_, kRootProperty, (HANDLE)rootTag());
+        }
+    }
 
 private:
     enum { kFrameTimer = 1 };
@@ -3378,7 +3417,9 @@ static void installSelf() {
     wstring self = modulePath();
     mkdirs(dir);
     unsigned long long installed = 0;
-    if (_wcsicmp(self.c_str(), target.c_str()) != 0 && exists(target) &&
+    if (gTrialPipe) {
+        // On trial: Stella.exe stays the launcher that last got Stella ready until this one did.
+    } else if (_wcsicmp(self.c_str(), target.c_str()) != 0 && exists(target) &&
         (installed = launcherVersionOf(target)) > kLauncherVersion) {
         LOG("install: %s is %llu, newer than this %llu; leaving it", utf8(target).c_str(), installed, kLauncherVersion);
     } else if (_wcsicmp(self.c_str(), target.c_str()) != 0) {
@@ -3558,6 +3599,56 @@ static void verifySigner(const wstring &path) {
 // the update is in place left no launcher at the installed path when the process stopped in between.
 static wstring stagedUpdatePath() { return installedLauncher() + L".update"; }
 
+// The staged update is only a candidate: Stella.exe stays the launcher that last got Stella to
+// ready. The installed launcher starts the candidate on trial (trialRun), handing it the
+// single-instance lock and staying alive; the candidate puts itself at Stella.exe only after
+// Stella reported ready under it and that launcher has exited (trialConfirm). A candidate that
+// exits, crashes or hangs before ready is refused: launcher-trial.json keeps its version, so it
+// is neither staged nor tried again, and the installed launcher starts Stella itself. A distinct
+// newer version, or opening the launcher's window (--recovery), clears the refusal.
+struct TrialRecord {
+    unsigned long long candidate = 0; // the version on trial (or about to be)
+    unsigned long long attempts = 0;  // trials of it that never reported back (the trying launcher was stopped)
+    unsigned long long refused = 0;   // a version that failed its trial
+};
+
+
+static wstring trialFile() { return P.root + L"\\launcher-trial.json"; }
+
+static TrialRecord trialRead() {
+    TrialRecord t;
+    string text;
+    if (!readFile(trialFile(), text)) return t;
+    mj_value *json = mj_parse(text.data(), text.size());
+    double v = 0;
+    if (json && mj_get_number(json, "candidate", &v) && v > 0 && v < 1e15) t.candidate = (unsigned long long)v;
+    if (json && mj_get_number(json, "attempts", &v) && v > 0 && v < 1e15) t.attempts = (unsigned long long)v;
+    if (json && mj_get_number(json, "refused", &v) && v > 0 && v < 1e15) t.refused = (unsigned long long)v;
+    mj_free(json);
+    return t;
+}
+
+static void trialWrite(const TrialRecord &t) {
+    string text = format("{\"candidate\":%llu,\"attempts\":%llu,\"refused\":%llu}\n", t.candidate, t.attempts, t.refused);
+    wstring path = trialFile(), tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool ok = h != INVALID_HANDLE_VALUE;
+    if (ok) {
+        DWORD written = 0;
+        ok = WriteFile(h, text.data(), (DWORD)text.size(), &written, nullptr) && written == text.size() && FlushFileBuffers(h);
+        CloseHandle(h);
+    }
+    if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        LOG("update: could not write %s (error %lu)", utf8(path).c_str(), GetLastError());
+        DeleteFileW(tmp.c_str());
+    }
+}
+
+static unsigned long long trialRefusedVersion() {
+    std::lock_guard<std::mutex> lock(gTrialLock);
+    return trialRead().refused;
+}
+
 static void stageUpdate(const wstring &download, unsigned long long version) {
     std::lock_guard<std::mutex> lock(gUpdateLock);
     wstring staged = stagedUpdatePath();
@@ -3601,6 +3692,11 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
         LOG("update: up to date (available %llu%s)", available, staged ? format(", staged %llu", staged).c_str() : "");
         return CheckResult::Current;
     }
+    if (available == trialRefusedVersion()) {
+        LOG("update: %llu failed its trial here; waiting for a newer launcher", available);
+        return CheckResult::Current;
+    }
+    if (gTrialRunning) fail("a launcher is on trial; checking again later");
     LOG("update: %llu available", available);
     reportUpdate("Downloading update…", 0.05, 0.7);
     r = http(base + L"/SHA256SUMS", L"GET", string(), L"");
@@ -3629,6 +3725,7 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
                         probe.timedOut ? ", timed out" : "", available));
         LOG("update: verified %llu (sha256 %s%s, --version %s)", available, short12(actual).c_str(),
             skipSignature ? "" : ", signed by " STELLA_UPDATE_SIGNER, said.c_str());
+        if (gTrialRunning) fail("a launcher went on trial meanwhile; staging later");
         stageUpdate(update, available);
     } catch (...) {
         DeleteFileW(update.c_str());
@@ -3638,6 +3735,9 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
 }
 
 static void startUpdateChecks() {
+    // On trial this launcher runs from Stella.exe.update, which a check must not replace; it checks
+    // once Stella was ready under it (trialConfirm).
+    if (gTrialPipe || gUpdatesOn) return;
     wstring base = wide(trim(utf8(envVar(L"STELLA_LAUNCHER_UPDATE_URL"))));
     bool overridden = !base.empty();
     if (!overridden && (kLauncherVersion == 0 || O.selfTest || P.isolated)) {
@@ -3801,6 +3901,10 @@ static unsigned long long stagedLauncherVersion(wstring *where) {
     wstring installed = installedLauncher(), staged = stagedUpdatePath();
     unsigned long long atInstalled = newerLauncherAt(installed, installedProbe);
     unsigned long long atStaged = newerLauncherAt(staged, stagedProbe);
+    if (atStaged && atStaged == trialRefusedVersion()) {
+        if (DeleteFileW(staged.c_str())) LOG("update: removed %s: %llu failed its trial here", utf8(staged).c_str(), atStaged);
+        atStaged = 0;
+    }
     if (!atInstalled && !atStaged) return 0;
     if (where) *where = atStaged > atInstalled ? staged : installed;
     return atStaged > atInstalled ? atStaged : atInstalled;
@@ -3808,15 +3912,178 @@ static unsigned long long stagedLauncherVersion(wstring *where) {
 
 static unsigned long long stagedLauncherVersion() { return stagedLauncherVersion(nullptr); }
 
+// Starts the staged candidate on trial and waits. It gets this launcher's lock handle (the same
+// open file, so the lock never passes through a moment where a third launcher could take it) and a
+// pipe to report ready on; it runs in a job, so whatever it started can be stopped if it fails.
+// True once Stella was ready under the candidate (this launcher exits; the candidate puts itself
+// at Stella.exe once it has); false when it failed (it is refused) or couldn't be started.
+static bool trialRun(const wstring &exe, unsigned long long version, bool show) {
+    if (gLockHandle == INVALID_HANDLE_VALUE) return false;
+    FileIdentity staged = fileIdentity(exe);
+    {
+        std::lock_guard<std::mutex> lock(gTrialLock);
+        TrialRecord t = trialRead();
+        t.attempts = t.candidate == version ? t.attempts + 1 : 1;
+        t.candidate = version;
+        if (t.attempts > 2) {
+            // Started twice before without ever reporting back: the launcher trying it was stopped
+            // each time (the candidate took the session down, or the computer with it).
+            LOG("update: %llu was tried twice without an answer; refusing it", version);
+            t.candidate = t.attempts = 0;
+            t.refused = version;
+            trialWrite(t);
+            DeleteFileW(exe.c_str());
+            std::lock_guard<std::mutex> update(gUpdateLock);
+            if (gStagedVersion == version) gStagedVersion = 0;
+            return false;
+        }
+        trialWrite(t);
+    }
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
+    HANDLE readEnd = nullptr, writeEnd = nullptr, lockForChild = nullptr;
+    if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
+    SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    if (!DuplicateHandle(GetCurrentProcess(), gLockHandle, GetCurrentProcess(), &lockForChild, 0, TRUE,
+                         DUPLICATE_SAME_ACCESS)) {
+        CloseHandle(readEnd);
+        CloseHandle(writeEnd);
+        return false;
+    }
+    vector<wstring> argv = {exe, L"--start", L"--trial",
+                            std::to_wstring((unsigned long long)(ULONG_PTR)lockForChild) + L":" +
+                                std::to_wstring((unsigned long long)(ULONG_PTR)writeEnd) + L":" +
+                                std::to_wstring(GetCurrentProcessId())};
+    if (show) argv.push_back(L"--show");
+    if (O.backendArg) {
+        argv.push_back(L"--backend");
+        argv.push_back(O.backend);
+    }
+    HANDLE handles[2] = {lockForChild, writeEnd};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    vector<char> attrBuf(size);
+    auto attrs = (LPPROC_THREAD_ATTRIBUTE_LIST)attrBuf.data();
+    InitializeProcThreadAttributeList(attrs, 1, 0, &size);
+    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr);
+    STARTUPINFOEXW si;
+    ZeroMemory(&si, sizeof(si));
+    si.StartupInfo.cb = sizeof(si);
+    si.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&pi, sizeof(pi));
+    wstring cmdline = commandLine(argv), cwd = installDir();
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        // Stella's own detached helpers may still leave the job (libuv breaks away for them).
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+        ZeroMemory(&limits, sizeof(limits));
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    gTrialRunning = true;
+    BOOL started = CreateProcessW(exe.c_str(), &cmdline[0], nullptr, nullptr, TRUE,
+                                  CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, cwd.c_str(), &si.StartupInfo, &pi);
+    DWORD startError = GetLastError();
+    DeleteProcThreadAttributeList(attrs);
+    CloseHandle(lockForChild);
+    CloseHandle(writeEnd);
+    if (!started) {
+        LOG("update: could not start %s (error %lu); starting Stella here", utf8(exe).c_str(), startError);
+        CloseHandle(readEnd);
+        if (job) CloseHandle(job);
+        gTrialRunning = false;
+        return false;
+    }
+    if (job && !AssignProcessToJobObject(job, pi.hProcess)) {
+        CloseHandle(job);
+        job = nullptr;
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    LOG("update: %llu is on trial (pid %lu); it becomes the installed launcher once Stella is ready under it", version,
+        pi.dwProcessId);
+    AllowSetForegroundWindow(pi.dwProcessId);
+    gUi->standBy(true);
+    double timeout = envSeconds(L"STELLA_LAUNCHER_TRIAL_TIMEOUT_SECONDS", 20 * 60);
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(timeout * 1000);
+    string got;
+    bool promoted = false, exited = false;
+    for (;;) {
+        DWORD available = 0;
+        if (PeekNamedPipe(readEnd, nullptr, 0, nullptr, &available, nullptr)) {
+            if (available > 0) {
+                char buf[64];
+                DWORD n = 0;
+                if (ReadFile(readEnd, buf, sizeof(buf), &n, nullptr) && n > 0) got.append(buf, n);
+                if (got.find("ready\n") != string::npos) {
+                    promoted = true;
+                    break;
+                }
+                if (got.size() > 256) got.clear();
+                continue;
+            }
+        } else {
+            break; // the candidate's end closed: it exited without ready
+        }
+        if (exited) break;
+        if (WaitForSingleObject(pi.hProcess, 250) == WAIT_OBJECT_0) exited = true; // read what it wrote, then stop
+        if (GetTickCount64() >= deadline) {
+            LOG("update: %llu didn't get Stella ready in %ds; stopping it", version, (int)timeout);
+            break;
+        }
+    }
+    CloseHandle(readEnd);
+    if (promoted) {
+        LOG("update: Stella is ready under %llu; this launcher (%llu) exits so it can take Stella.exe", version,
+            kLauncherVersion);
+        CloseHandle(pi.hProcess);
+        if (job) CloseHandle(job);
+        return true;
+    }
+    // Whatever the candidate left running (Stella among it) goes: Stella must not run twice.
+    if (job) TerminateJobObject(job, 1);
+    else TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, 10000);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
+    {
+        std::lock_guard<std::mutex> lock(gTrialLock);
+        TrialRecord t = trialRead();
+        t.candidate = t.attempts = 0;
+        t.refused = version;
+        trialWrite(t);
+    }
+    if (fileIdentity(exe).sameFile(staged) && DeleteFileW(exe.c_str())) LOG("update: removed %s", utf8(exe).c_str());
+    {
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        if (gStagedVersion == version) gStagedVersion = 0;
+    }
+    LOG("update: %llu stopped before Stella was ready (exit %lu); refused, staying on %llu", version, code, kLauncherVersion);
+    gTrialRunning = false;
+    gUi->standBy(false);
+    return false;
+}
+
+// Hands over to a newer launcher on disk: the staged candidate on trial (trialRun), or one at
+// Stella.exe that something else put there (the installer, an earlier launcher's update), which
+// takes over once this launcher has exited (--after). True when the other launcher took over.
 static bool handOverToUpdate(bool show = false) {
     wstring exe = installedLauncher();
     unsigned long long version = stagedLauncherVersion(&exe);
-    std::lock_guard<std::mutex> lock(gUpdateLock);
-    if (gStagedVersion > version) {
-        version = gStagedVersion;
-        exe = stagedUpdatePath();
+    {
+        std::lock_guard<std::mutex> lock(gUpdateLock);
+        if (gStagedVersion > version) {
+            version = gStagedVersion;
+            exe = stagedUpdatePath();
+        }
     }
     if (version <= kLauncherVersion) return false;
+    if (_wcsicmp(exe.c_str(), stagedUpdatePath().c_str()) == 0) {
+        LOG("update: trying %llu", version);
+        return trialRun(exe, version, show);
+    }
     vector<wstring> argv = {exe, L"--start", L"--after", std::to_wstring(GetCurrentProcessId())};
     if (show) argv.push_back(L"--show");
     if (O.backendArg) {
@@ -3839,6 +4106,46 @@ static bool handOverToUpdate(bool show = false) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+
+// In a launcher on trial: Stella is ready. The launcher that started it hears so and exits; then
+// this launcher puts itself at Stella.exe (finishSelfUpdate: Stella.exe can't be replaced while
+// that launcher runs from it) and starts checking for updates.
+
+static void trialConfirm() {
+    if (!gTrialPipe) return;
+    DWORD n = 0;
+    if (!WriteFile(gTrialPipe, "ready\n", 6, &n, nullptr) || n != 6) LOG("update: the launcher that started this one is gone");
+    CloseHandle(gTrialPipe);
+    gTrialPipe = nullptr;
+    HANDLE parent = gTrialParent;
+    gTrialParent = nullptr;
+    std::thread([parent]() {
+        if (parent) {
+            if (WaitForSingleObject(parent, 60000) == WAIT_TIMEOUT) LOG("update: the previous launcher is still running after 60s");
+            CloseHandle(parent);
+        }
+        finishSelfUpdate();
+        {
+            std::lock_guard<std::mutex> lock(gTrialLock);
+            TrialRecord t = trialRead();
+            t.candidate = t.attempts = 0;
+            if (t.refused == kLauncherVersion) t.refused = 0;
+            trialWrite(t);
+        }
+        startUpdateChecks();
+    }).detach();
+}
+
+// In a launcher on trial, before Stella was ready: it doesn't recover or ask anything; it stops,
+// and the installed launcher starts Stella and recovers if it must.
+static void setupCountsFlush();
+
+static void trialGiveUp(const string &why) {
+    if (!gTrialPipe) return;
+    LOG("update: on trial, Stella didn't get ready (%s); leaving it to the installed launcher", why.c_str());
+    setupCountsFlush();
+    ExitProcess(3);
 }
 
 static bool hasStagedUpdate() {
@@ -5018,6 +5325,7 @@ static Outcome supervise(const wstring &electron) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
+                    trialConfirm();
                     // Not a ready after the ready timeout gave up on it: that install failed.
                     if (!pending && setupActive(0)) {
                         setupEnd(0, "done", string());
@@ -6749,6 +7057,9 @@ static int run() {
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
+            if (outcome.kind != OutcomeKind::Relaunch)
+                trialGiveUp(!outcome.reason.empty() ? outcome.reason
+                            : outcome.kind == OutcomeKind::Crashed ? "Stella crashed" : "Stella quit");
             string ranEngine = isEngine(electron) ? gEngineVersion : string();
             switch (outcome.kind) {
             case OutcomeKind::Quit:
@@ -6825,6 +7136,7 @@ static int run() {
                 break;
             }
         } catch (const OutsideChangesFound &) {
+            trialGiveUp("Stella's files were changed outside Stella");
             refreshInstallInfo();
             next = gUi->changed(gOutside, hasKnownGood());
             LOG("outside: chose %s", choiceName(next));
@@ -6832,6 +7144,7 @@ static int run() {
             checkUpdate = false;
             continue;
         } catch (const LauncherError &e) {
+            trialGiveUp(e.message);
             failed = true;
             vector<string> lines = splitLines(e.message);
             reason = lines.empty() ? e.message : lines[0];
@@ -6863,6 +7176,26 @@ static int run() {
     }
 }
 
+// A launcher started on trial (trialRun) is handed the installed launcher's open lock (the same
+// file object, held by both) and the pipe to report ready on. Neither is passed on to anything
+// this launcher starts. The lock, or INVALID_HANDLE_VALUE when it isn't the lock file.
+static HANDLE trialAdopt() {
+    HANDLE lock = (HANDLE)(ULONG_PTR)O.trialLock, pipe = (HANDLE)(ULONG_PTR)O.trialPipe;
+    SetHandleInformation(lock, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0);
+    gTrialPipe = pipe;
+    gTrialParent = OpenProcess(SYNCHRONIZE, FALSE, O.trialParent);
+    BY_HANDLE_FILE_INFORMATION held;
+    FileIdentity file = fileIdentity(P.lockFile());
+    if (!GetFileInformationByHandle(lock, &held) || !file.known || held.dwVolumeSerialNumber != file.volume ||
+        held.nFileIndexHigh != file.indexHigh || held.nFileIndexLow != file.indexLow) {
+        LOG("launcher: the handle handed over isn't %s; not using it", utf8(P.lockFile()).c_str());
+        return INVALID_HANDLE_VALUE;
+    }
+    LOG("launcher: started on trial (version %llu); holding the lock handed over", kLauncherVersion);
+    return lock;
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (printVersion()) return 0;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -6879,12 +7212,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     parseOptions();
     // Holding Shift while opening Stella opens the launcher's own window instead of starting it.
     if (!O.selfTest && !O.start && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) O.recovery = true;
-    if (O.after) waitForPreviousLauncher(O.after);
-    finishSelfUpdate();
-    removeOldLauncher();
-
     HANDLE lock = INVALID_HANDLE_VALUE;
-    for (int attempt = 0;; attempt++) {
+    if (O.trial) {
+        lock = trialAdopt();
+    } else {
+        if (O.after) waitForPreviousLauncher(O.after);
+        finishSelfUpdate();
+        removeOldLauncher();
+    }
+    for (int attempt = 0; lock == INVALID_HANDLE_VALUE; attempt++) {
         lock = CreateFileW(P.lockFile().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                            nullptr);
         if (lock != INVALID_HANDLE_VALUE || !O.after || attempt >= 40) break;
@@ -6897,6 +7233,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         LOG("launcher: another launcher owns %s; exiting", utf8(P.root).c_str());
         return O.selfTest ? 1 : 0;
+    }
+    gLockHandle = lock;
+    if (O.recovery && !O.trial) {
+        // Opening the launcher's window is the way to try a refused launcher version again.
+        std::lock_guard<std::mutex> guard(gTrialLock);
+        TrialRecord t = trialRead();
+        if (t.refused) {
+            LOG("update: --recovery: launcher %llu may be tried again", t.refused);
+            t.refused = 0;
+            trialWrite(t);
+        }
     }
     S = State::load();
     if (!O.openUrl.empty()) queueOpenUrl(O.openUrl);

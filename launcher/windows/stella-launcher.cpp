@@ -5829,6 +5829,15 @@ static wstring prepareForLaunch() {
     for (auto &dir : {P.root, P.logs(), P.runtimes()}) mkdirs(dir);
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
     followServerFile();
+    // Opening Stella again (or a restart) while hydration still installs the packages waits
+    // for it, rather than installing them a second time beside it in the same folder. First:
+    // until hydration places .git the app folder still reads as the bundle, and Stella started
+    // from it then finds the half-installed packages and fails.
+    if (hydrationRunning()) {
+        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
+        progress("Finishing setup…", 0.40, 0.90);
+        while (hydrationRunning()) Sleep(250);
+    }
     {
         // Hydration moves its checkout into place, then signs it and only then forgets the
         // bundle's commit: a launcher stopped in between (killed, signed out, shut down)
@@ -5902,13 +5911,6 @@ static wstring prepareForLaunch() {
         hydrate(false);
     }
     gBundleStage = false;
-    // Opening Stella again (or a restart) while hydration still installs the packages waits
-    // for it, rather than installing them a second time beside it in the same folder.
-    if (hydrationRunning()) {
-        LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
-        progress("Finishing setup…", 0.40, 0.90);
-        while (hydrationRunning()) Sleep(250);
-    }
     setupStep("git");
     ensureTools();
     if (!exists(P.app() + L"\\.git")) {

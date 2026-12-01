@@ -86,14 +86,17 @@ var options = parseOptions()
 // Holding Option while opening Stella opens the launcher's own window instead of starting it.
 if !options.selfTest, !options.startNow, NSEvent.modifierFlags.contains(.option) { options.recovery = true }
 
+LauncherTrial.adopt(lockFile: paths.lockFile)
 if !InstanceLock.acquire(paths.lockFile, wait: options.startNow ? 10 : 0) {
     log("launcher: another launcher owns \(paths.root.path); exiting")
     exit(options.selfTest ? 1 : 0)
 }
+if options.recovery, !LauncherTrial.pending { TrialRecord.clearRefused(paths.root) }
 
 DownloadSource.handOver(root: paths.root)
 
 let launcher = Launcher(options: options, paths: paths)
+LauncherTrial.onReopen = { launcher.reopened() }
 
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGTERM, SIGINT, SIGHUP] {

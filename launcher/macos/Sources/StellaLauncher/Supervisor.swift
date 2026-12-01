@@ -214,7 +214,7 @@ final class ElectronProcess {
         }
     }
 
-    private static func disclaimResponsibility(_ attr: inout posix_spawnattr_t?) {
+    static func disclaimResponsibility(_ attr: inout posix_spawnattr_t?) {
         typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else {
             log("supervisor: responsibility_spawnattrs_setdisclaim unavailable")

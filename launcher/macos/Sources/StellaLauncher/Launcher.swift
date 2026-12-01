@@ -122,6 +122,7 @@ final class Launcher {
         ui = LauncherWindow(logs: paths.logs, captureDir: options.captureDir)
         state = StateStore(LauncherState.load(paths))
         updater = LauncherUpdater(paths: paths, selfTest: options.selfTest)
+        updater.standBy = { [ui] in ui.update(show: .hide) { _ in } }
         UpstreamChannel.runeHere = { [weak self] in self?.followsRune ?? true }
         UpstreamChannel.backend = { [weak self] in self?.backend ?? Pins.defaultBackendURL }
     }
@@ -161,6 +162,7 @@ final class Launcher {
         while let command = commands.next(until: nil) {
             switch command {
             case .close:
+                giveUpTrial("its window was closed before Stella was ready")
                 if setup.active(.install) { setup.end(.install, "abandoned") }
                 setup.flush()
                 return closeCode
@@ -186,6 +188,7 @@ final class Launcher {
                 do { try reinstall() } catch { log("recovery: reinstall failed: \(error)") }
             }
             guard var failure = launch() else {
+                giveUpTrial("Stella quit before it was ready")
                 if finishSetupBeforeExit() {
                     firstStart = true
                     commands.post(.start)
@@ -196,6 +199,7 @@ final class Launcher {
                 setup.flush()
                 return 0
             }
+            giveUpTrial(failure.reason)
             // A version that can't start can't update itself: a newer published version is
             // tried before anything is asked.
             var quit = false
@@ -239,7 +243,20 @@ final class Launcher {
     /// isn't enough when its window was closed (Stella keeps running in the menu bar), so it is
     /// also asked to open its window, as Linux and Windows do; a Stella that doesn't answer
     /// within 1.5s gets this window instead.
+    /// A launcher on trial that didn't get Stella ready leaves Stella to the installed launcher
+    /// that started it, which refuses this version.
+    private func giveUpTrial(_ why: String) {
+        guard LauncherTrial.pending else { return }
+        log("launcher: on trial, \(why); leaving Stella to the installed launcher")
+        setup.flush()
+        exit(3)
+    }
+
     func reopened() {
+        if updater.forwardReopen() {
+            log("launcher: reopened while a launcher is on trial; passing it on")
+            return
+        }
         finishLock.lock()
         if finishingSetup {
             reopenedDuringSetup = true
@@ -407,7 +424,9 @@ final class Launcher {
                     $0.progress = 0.94
                     $0.progressTo = 1
                 }
-                switch supervise(electronApp: electronApp.app) {
+                let ended = supervise(electronApp: electronApp.app)
+                if case .relaunch = ended {} else { giveUpTrial("Stella stopped before it was ready") }
+                switch ended {
                 case .quit:
                     return nil
                 case let .quitBeforeReady(output):
@@ -1193,6 +1212,7 @@ final class Launcher {
                         $0.version = String(spawnedHead.prefix(7))
                     }
                     process.after(options.stableSeconds, "stable")
+                    updater.confirmTrial()
                     updater.startedSuccessfully()
                     if options.selfTest {
                         if options.captureDir != nil { ui.captureRunning() }

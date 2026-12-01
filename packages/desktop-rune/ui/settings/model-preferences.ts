@@ -53,10 +53,13 @@ export const modelPreferences = {
     if (!target) return (await system()?.setLocalModelPreferences?.(patch)) ?? null;
     const device = await system()?.getLocalModelPreferences?.();
     if (!device) throw new Error("This computer's model settings didn't load.");
-    const execution = cloudExecutionFromLocal({ ...withComputerModel(device, target.selection), ...patch }, EVERY_PROVIDER);
-    if (!execution) throw new Error("That model can't run on the other computer.");
+    // This computer's own keys (images, voice) are saved first, whatever the chat model does.
     const own = Object.fromEntries(Object.entries(patch).filter(([key]) => !CHAT_MODEL_KEYS.has(key as keyof LocalModelPreferences)));
     const saved = Object.keys(own).length > 0 ? ((await system()?.setLocalModelPreferences?.(own)) ?? device) : device;
+    // Only a pick of the chat's model or effort goes to the other computer.
+    if (Object.keys(patch).length === Object.keys(own).length) return withComputerModel(saved, target.selection);
+    const execution = cloudExecutionFromLocal({ ...withComputerModel(saved, target.selection), ...patch }, EVERY_PROVIDER);
+    if (!execution) throw new Error("That model can't run on the other computer.");
     if (!sameCloudExecution(execution, target.selection)) {
       if (!target.client) throw new Error("The other computer isn't reachable.");
       await target.client.call("engines.setExecution", { execution });

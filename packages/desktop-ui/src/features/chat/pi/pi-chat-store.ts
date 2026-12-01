@@ -256,9 +256,12 @@ export const submitPiChat = async (
     ...(sentAfterSequence !== undefined ? { sentAfterSequence } : {}),
     createdAtMs: serverNow(),
   });
-  if (kept && desktopSendOutbox.behind(conversationId, requestId)) {
+  if (desktopSendOutbox.behind(conversationId, requestId)) {
     void desktopSendOutbox.flush(conversationId);
-    return undefined;
+    if (kept) return undefined;
+    // An earlier message to this chat is still waiting, and this one couldn't be saved to wait
+    // behind it (storage full, say): sending it now would put it first. It stays in the composer.
+    throw new Error("Couldn't hold this message behind the one before it. Send it again in a moment.");
   }
   desktopSendOutbox.claim(requestId);
   try {

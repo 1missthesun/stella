@@ -620,16 +620,30 @@ export async function journalMirror(args: {
       return Number.isSafeInteger(entryId) ? [entryId as EntryId] : [];
     });
 
-  const finishTurn = async (localTurnId: string) => {
+  /** A finish this computer's own journal couldn't write yet: tried again, later each time. */
+  let finishRetries = 0;
+  let finishRetry: ReturnType<typeof setTimeout> | undefined;
+  const retryFinish = () => {
+    if (finishRetry || stopped) return;
+    const delay = Math.min(60_000, 1_000 * 2 ** finishRetries);
+    finishRetries += 1;
+    finishRetry = setTimeout(() => {
+      finishRetry = undefined;
+      void sync();
+    }, delay);
+  };
+
+  /** Writes a held turn's answer and end to the journal; false while that couldn't happen yet. */
+  const finishTurn = async (localTurnId: string): Promise<boolean> => {
     const open = known.get(localTurnId);
-    if (open?.s !== "held" || open.holder !== holder) return;
+    if (open?.s !== "held" || open.holder !== holder) return true;
     try {
       const entries: EntryRecord[] = [];
       for (const id of open.entries) {
         const entry = await harness.commit(async (tx) => tx.entry(id as EntryId), context);
         if (entry?.model?.[0]) entries.push(entry);
       }
-      if (known.get(localTurnId)?.s !== "held") return;
+      if (known.get(localTurnId)?.s !== "held") return true;
       const messages = entries.map((entry) => {
         const message = entry.model![0]!;
         return message.role === "assistant" ? withPiEntry(message, entry.id) : message;
@@ -651,9 +665,19 @@ export async function journalMirror(args: {
         onDeliveryFailure: () => sync(),
       });
       await apply([[open.localTurnId, { e: "ending" }]]);
+      finishRetries = 0;
+      return true;
     } catch (error) {
       report(error);
+      if (journal.soleWriter) {
+        // This computer's own journal: nothing refuses a finish, so this was a write that failed
+        // (a full disk, say). The turn stays held with its entries, which is everything the finish
+        // needs: it is written again later, or after a restart, rather than given up as lost.
+        retryFinish();
+        return false;
+      }
       await apply([[open.localTurnId, { e: "finish_failed", reason: `${FINISH_FAILED}rejected` }]]).catch(report);
+      return true;
     }
   };
 
@@ -824,7 +848,14 @@ export async function journalMirror(args: {
             } else if (entry.kind === "pi.user" && message.role === "user") {
               if (open) {
                 await apply(events.splice(0));
-                await finishTurn(open.localTurnId);
+                // The turn before goes into the journal whole before the next one starts after it.
+                if (!(await finishTurn(open.localTurnId))) {
+                  await apply([], (current) => {
+                    current.syncId = syncId;
+                    current.mirrored = mirrored;
+                  });
+                  return;
+                }
               }
               const journaled = piJournalUserMessage(message as PiUserMessage);
               const localTurnId = `pi:${syncId}:${entry.id}`;
@@ -998,6 +1029,7 @@ export async function journalMirror(args: {
     async stop() {
       stopped = true;
       clearTimeout(unsentRetry);
+      clearTimeout(finishRetry);
       await stream.stop().catch(() => undefined);
     },
   };

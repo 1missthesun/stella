@@ -27,6 +27,8 @@ const HEIGHT = 44;
 const INSET = 7;
 const MARK = HEIGHT - INSET * 2;
 const LABEL = rt(15, 600, -0.2);
+/** When the menu has grown to its size: its glass morph (`MORPH_SPRING` in desktop-rune/engine/src/fx.rs) has settled. */
+const MENU_OPENED_MS = 450;
 
 export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: number }) {
   const t = useT();
@@ -115,7 +117,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth }: { maxWidth: num
         <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
           <TextScope base={APP_TEXT}>
             <ActivityScaleScope scale={ACTIVITY_SCALE.phone}>
-              <ActivityOverview onNavigate={() => setOpen(false)} />
+              <ActivityOverview onNavigate={() => setOpen(false)} firstFill={{ height: menuMaxH, restAfterMs: MENU_OPENED_MS }} />
             </ActivityScaleScope>
           </TextScope>
         </col>

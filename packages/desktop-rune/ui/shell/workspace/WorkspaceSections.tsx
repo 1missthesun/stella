@@ -59,6 +59,8 @@ const TERMINAL_ROW_AUTOHIDE_MS = 30 * 60 * 1000;
 const FILE_CHIP_PREVIEW = 2;
 const ROW_ENTER = { opacity: 0, dur: 0.32 } as const;
 const ROW_EXIT = { opacity: 0, dur: 0.14 } as const;
+/** Between the batches of a long list mounting after its first screenful (`firstFill`). */
+const REST_BATCH_MS = 50;
 
 function WorkspaceSection({ title, sectionId, hideHeader = false, children }: { title: string; sectionId: string; hideHeader?: boolean; children?: ReactNode }) {
   const t = useTokens();
@@ -449,12 +451,15 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   searchMode = "complete",
   renderEmpty,
   onNavigate,
+  firstFill,
 }: {
   query?: string;
   variant?: "strip" | "overview";
   searchMode?: "complete" | "quick";
   renderEmpty?: () => ReactNode;
   onNavigate?: () => void;
+  /** Mount only the rows that fill this height at first, and the rest `restAfterMs` later. */
+  firstFill?: { height: number; restAfterMs: number };
 } = {}) {
   const t = useT();
   const tk = useTokens();
@@ -660,6 +665,32 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   );
 
   const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
+  const screenful = firstFill ? Math.ceil(firstFill.height / (2 * (s.rowPy - 1) + text.row.lineHeight)) + 1 : Number.POSITIVE_INFINITY;
+  const [mountedRows, setMountedRows] = useState(screenful);
+  const rowCount = boardNeedsYou.length + boardWorking.length + runningRows.length + boardParked.length + boardParkedOlder.length + boardDone.length + visibleDoneRows.length + boardEarlierDone.length;
+  const restAfterMs = firstFill?.restAfterMs;
+  useEffect(() => {
+    if (mountedRows >= rowCount || restAfterMs === undefined) return;
+    const id = window.setTimeout(() => setMountedRows((n) => n + screenful), mountedRows === screenful ? restAfterMs : REST_BATCH_MS);
+    return () => window.clearTimeout(id);
+  }, [mountedRows, rowCount, restAfterMs, screenful]);
+  let room = mountedRows;
+  const fit = <T,>(items: readonly T[]): readonly T[] => {
+    const taken = room >= items.length ? items : items.slice(0, Math.max(0, room));
+    room -= taken.length;
+    return taken;
+  };
+  const shown = {
+    needsYou: fit(boardNeedsYou),
+    working: fit(boardWorking),
+    active: fit(visibleActivity.active),
+    paused: visibleActivity.paused.map((group) => ({ ...group, rows: fit(group.rows) })).filter((group) => group.rows.length > 0),
+    parked: fit(boardParked),
+    parkedOlder: fit(boardParkedOlder),
+    done: fit(boardDone),
+    activeDone: fit(visibleActivity.done),
+    earlierDone: fit(boardEarlierDone),
+  };
   if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule && !showBoard) return renderEmpty ? <>{renderEmpty()}</> : null;
 
   const list = (rows: readonly ActivityRow[]) => (
@@ -713,15 +744,15 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               <col role="list" label="Needs you" gap={2}>
                 {head("Needs you")}
                 {visibleBrowserInteractions.length > 0 ? <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} /> : null}
-                {boardNeedsYou.map((item) => boardRow(item, true))}
+                {shown.needsYou.map((item) => boardRow(item, true))}
               </col>
             ) : null}
             {workingCount > 0 ? (
               <col role="list" label="Working" gap={2}>
                 {head("Working")}
-                {boardWorking.map((item) => boardRow(item))}
-                {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
-                {visibleActivity.paused.map((group) => (
+                {shown.working.map((item) => boardRow(item))}
+                {shown.active.length > 0 ? list(shown.active) : null}
+                {shown.paused.map((group) => (
                   <col key={group.key} mt={6}>
                     <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                       {agentPauseLabel(group.pause)}
@@ -734,10 +765,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             {hasParked ? (
               <col role="list" label="Parked" gap={2}>
                 {head("Parked")}
-                {boardParked.map((item) => boardRow(item))}
+                {shown.parked.map((item) => boardRow(item))}
                 {boardParkedOlder.length > 0 ? (
                   <BoardFold label={`Older · ${boardParkedOlder.length}`} open={openFolds.older} onToggle={() => setOpenFolds((prev) => ({ ...prev, older: !prev.older }))}>
-                    {boardParkedOlder.map((item) => boardRow(item))}
+                    {shown.parkedOlder.map((item) => boardRow(item))}
                   </BoardFold>
                 ) : null}
               </col>
@@ -745,11 +776,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             {hasDone ? (
               <col role="list" label="Done" gap={2}>
                 {head("Done")}
-                {boardDone.map((item) => boardRow(item))}
-                {visibleActivity.done.length > 0 ? list(visibleActivity.done) : null}
+                {shown.done.map((item) => boardRow(item))}
+                {shown.activeDone.length > 0 ? list(shown.activeDone) : null}
                 {boardEarlierDone.length > 0 ? (
                   <BoardFold label={`Earlier · ${boardEarlierDone.length}`} open={openFolds.earlier} onToggle={() => setOpenFolds((prev) => ({ ...prev, earlier: !prev.earlier }))}>
-                    {boardEarlierDone.map((item) => boardRow(item))}
+                    {shown.earlierDone.map((item) => boardRow(item))}
                   </BoardFold>
                 ) : null}
               </col>
@@ -793,8 +824,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         ) : null}
         {hasActivity ? (
           <WorkspaceSection title="Activity" sectionId="activity" hideHeader>
-            {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
-            {visibleActivity.paused.map((group, index) => (
+            {shown.active.length > 0 ? list(shown.active) : null}
+            {shown.paused.map((group, index) => (
               <col key={group.key} mt={index > 0 || visibleActivity.active.length > 0 ? 12 : 0}>
                 <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                   {agentPauseLabel(group.pause)}
@@ -802,8 +833,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {list(group.rows)}
               </col>
             ))}
-            {visibleActivity.done.length > 0 ? (
-              <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>{list(visibleActivity.done)}</col>
+            {shown.activeDone.length > 0 ? (
+              <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>{list(shown.activeDone)}</col>
             ) : null}
           </WorkspaceSection>
         ) : null}

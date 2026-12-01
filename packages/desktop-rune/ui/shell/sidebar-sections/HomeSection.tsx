@@ -17,7 +17,7 @@ function EmptyActivityOverview() {
  * Each level shrinks to what holds it (Rune columns keep their content's height unless told to), so a
  * long list stops at the popover's height and scrolls inside `#workspace-sections` instead of being cut off.
  */
-export function ActivityOverview({ onNavigate }: { onNavigate?: () => void } = {}) {
+export function ActivityOverview({ onNavigate, firstFill }: { onNavigate?: () => void; firstFill?: { height: number; restAfterMs: number } } = {}) {
   return (
     <col id="sidebar-search" grow={1} shrink minH={0}>
       <col id="sidebar-search-body" shrink minH={0} px={8} pb={10}>
@@ -25,6 +25,7 @@ export function ActivityOverview({ onNavigate }: { onNavigate?: () => void } = {
           variant="overview"
           searchMode="quick"
           onNavigate={onNavigate}
+          firstFill={firstFill}
           renderEmpty={() => <EmptyActivityOverview />}
         />
       </col>

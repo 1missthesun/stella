@@ -5,6 +5,9 @@
 //!
 //! - `views.start {id, program, input, sliceMs?, heapBytes?}` compiles and starts a run (replies
 //!   once it is running; a syntax error is the reply's error). Starting an id that runs replaces it.
+//!   Compiling takes milliseconds of CPU, so it happens on a thread of its own rather than the UI
+//!   thread that hands the command over, and a program started before (a view opened again) reuses
+//!   what it compiled to (`Compiled`).
 //! - `views.deliver {id, messages}` queues messages (JSON values) for the program's `receive`.
 //! - `views.stop {id}`, `views.pause {id}`, `views.resume {id}`.
 //! - `views.frame {}` asks for the next display frame: the window draws it (or finds nothing
@@ -22,10 +25,14 @@
 //! thread hands `views.deliver`, `views.frame`, `views.pause`, `views.resume` and `views.stop` over
 //! as they arrive (`take_fast`, in their order), and a run's events go to the host from its own
 //! thread, held only until `views.start` has replied so none overtakes that reply.
+//!
+//! A run's posts are JSON the VM wrote. They go into the event line as they are, checked to be one
+//! JSON value each rather than parsed into values and written out again.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use psychoscript_mobile::{GpuCanvasState, LiveExit, LiveHandler, LiveOptions, LiveRun, Program, PsychoScriptError};
 use serde_json::{Value, json};
@@ -44,9 +51,9 @@ fn with_runs<R>(f: impl FnOnce(&mut HashMap<String, Run>) -> R) -> R {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
-/// A run's events before its `views.start` reply has gone out (`Some`), then `None`: they go
+/// A run's event lines before its `views.start` reply has gone out (`Some`), then `None`: they go
 /// straight to the host.
-type Gate = Arc<Mutex<Option<Vec<Value>>>>;
+type Gate = Arc<Mutex<Option<Vec<Vec<u8>>>>>;
 
 struct Handler {
     id: String,
@@ -59,19 +66,65 @@ impl Handler {
         event["t"] = "views".into();
         event["id"] = self.id.clone().into();
         event["gen"] = self.generation.into();
+        self.emit_line(line_of(&event));
+    }
+
+    fn emit_line(&self, line: Vec<u8>) {
         let mut held = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         match held.as_mut() {
-            Some(waiting) => waiting.push(event),
-            None => send_now(&event),
+            Some(waiting) => waiting.push(line),
+            None => send_line(line),
         }
     }
+
+    /// `{"kind":"posts","posts":[...],"t":"views","id":...,"gen":...}`, each post as the VM wrote it.
+    /// A post that isn't one JSON value is left out (as parsing it used to); one with a line break
+    /// between its tokens is written out again on one line.
+    fn posts_line(&self, posts: &[String]) -> Vec<u8> {
+        let size = posts.iter().map(|p| p.len() + 1).sum::<usize>();
+        let mut line = Vec::with_capacity(size + self.id.len() + 80);
+        line.extend_from_slice(b"{\"kind\":\"posts\",\"posts\":[");
+        let mut first = true;
+        for post in posts {
+            if serde_json::from_str::<serde::de::IgnoredAny>(post).is_err() {
+                continue;
+            }
+            if !first {
+                line.push(b',');
+            }
+            first = false;
+            if post.bytes().any(|b| b == b'\n' || b == b'\r') {
+                match serde_json::from_str::<Value>(post) {
+                    Ok(value) => {
+                        let _ = serde_json::to_writer(&mut line, &value);
+                    }
+                    Err(_) => line.extend_from_slice(b"null"),
+                }
+            } else {
+                line.extend_from_slice(post.as_bytes());
+            }
+        }
+        line.extend_from_slice(b"],\"t\":\"views\",\"id\":");
+        let _ = serde_json::to_writer(&mut line, &self.id);
+        let _ = writeln!(line, ",\"gen\":{}}}", self.generation);
+        line
+    }
+}
+
+fn line_of(event: &Value) -> Vec<u8> {
+    let mut line = event.to_string().into_bytes();
+    line.push(b'\n');
+    line
+}
+
+/// Writes one event line to the host from any thread, in the order of the calls.
+fn send_line(line: Vec<u8>) {
+    crate::to_host::push(line, None);
 }
 
 /// Writes one event to the host from any thread, in the order of the calls.
 fn send_now(event: &Value) {
-    let mut line = event.to_string().into_bytes();
-    line.push(b'\n');
-    crate::to_host::push(line, None);
+    send_line(line_of(event));
 }
 
 fn reply_now(rid: Option<u64>, result: Result<Value, String>) {
@@ -86,8 +139,8 @@ fn reply_now(rid: Option<u64>, result: Result<Value, String>) {
 /// Lets a started run's events through: what it emitted before the reply first, in order.
 fn open(gate: &Gate) {
     let mut held = gate.lock().unwrap_or_else(|e| e.into_inner());
-    for event in held.take().unwrap_or_default() {
-        send_now(&event);
+    for line in held.take().unwrap_or_default() {
+        send_line(line);
     }
 }
 
@@ -115,8 +168,7 @@ pub fn take_fast(ops: &mut Vec<crate::protocol::Op>) {
 
 impl LiveHandler for Handler {
     fn on_posts(&self, messages_json: Vec<String>) {
-        let posts: Vec<Value> = messages_json.iter().filter_map(|m| serde_json::from_str(m).ok()).collect();
-        self.emit(json!({ "kind": "posts", "posts": posts }));
+        self.emit_line(self.posts_line(&messages_json));
     }
     fn on_posts_bytes(&self, _messages: Vec<Vec<u8>>) {}
     fn on_warning(&self, message: String) {
@@ -158,11 +210,8 @@ fn id_of(v: &Value) -> Result<String, String> {
 
 pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
     if cmd == "views.start" {
-        match start(v) {
-            Ok((value, gate)) => {
-                reply_now(rid, Ok(value));
-                open(&gate);
-            }
+        match start_request(v) {
+            Ok(request) => starter(Start { rid, ..request }),
             Err(error) => reply_now(rid, Err(error)),
         }
         return;
@@ -174,6 +223,7 @@ fn run_command(cmd: &str, v: &Value) -> Result<Value, String> {
     match cmd {
         "views.deliver" => deliver(v),
         "views.stop" => id_of(v).map(|id| {
+            forget_start(&id);
             if let Some(run) = with_runs(|runs| runs.remove(&id)) {
                 run.live.stop();
                 crate::trim::schedule();
@@ -190,11 +240,33 @@ fn run_command(cmd: &str, v: &Value) -> Result<Value, String> {
     }
 }
 
-fn start(v: &Value) -> Result<(Value, Gate), String> {
+/// A `views.start` on its way: its generation is taken when it comes in, so a later start of the
+/// same id (or a stop) wins over it however long it compiles.
+struct Start {
+    rid: Option<u64>,
+    id: String,
+    program: String,
+    input: String,
+    options: LiveOptions,
+    generation: u64,
+}
+
+/// The newest `views.start` by id that hasn't started yet; `views.stop` takes it out.
+static STARTING: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+fn with_starting<R>(f: impl FnOnce(&mut HashMap<String, u64>) -> R) -> R {
+    let mut guard = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(HashMap::new))
+}
+
+fn forget_start(id: &str) {
+    with_starting(|starting| starting.remove(id));
+}
+
+fn start_request(v: &Value) -> Result<Start, String> {
     let id = id_of(v)?;
-    let program = v.get("program").and_then(|x| x.as_str()).ok_or("views.start: missing program")?;
+    let program = v.get("program").and_then(|x| x.as_str()).ok_or("views.start: missing program")?.to_owned();
     let input = v.get("input").cloned().unwrap_or(Value::Null).to_string();
-    let compiled = Program::new(program.to_owned(), "__input".to_owned()).map_err(|e| message(&e))?;
     let options = LiveOptions {
         slice_budget_ms: v.get("sliceMs").and_then(|x| x.as_u64()).unwrap_or(100),
         https_hosts: None,
@@ -203,13 +275,110 @@ fn start(v: &Value) -> Result<(Value, Gate), String> {
         ..LiveOptions::default()
     };
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let gate: Gate = Arc::new(Mutex::new(Some(Vec::new())));
-    let handler = Handler { id: id.clone(), generation, gate: gate.clone() };
-    let live = compiled.start_live(input, Box::new(handler), options, None, None).map_err(|e| message(&e))?;
-    if let Some(previous) = with_runs(|runs| runs.insert(id, Run { live, generation })) {
-        previous.live.stop();
+    with_starting(|starting| starting.insert(id.clone(), generation));
+    Ok(Start { rid: None, id, program, input, options, generation })
+}
+
+/// Hands a start to the views' compile thread, which starts runs in the order they were asked for.
+fn starter(start: Start) {
+    static QUEUE: Mutex<Option<mpsc::Sender<Start>>> = Mutex::new(None);
+    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let start = match queue.as_ref() {
+        Some(tx) => match tx.send(start) {
+            Ok(()) => return,
+            Err(mpsc::SendError(start)) => start,
+        },
+        None => start,
+    };
+    let (tx, rx) = mpsc::channel::<Start>();
+    let spawned = std::thread::Builder::new().name("views-start".into()).spawn(move || {
+        for start in rx {
+            finish_start(start);
+        }
+    });
+    match spawned {
+        Ok(_) => {
+            let _ = tx.send(start);
+            *queue = Some(tx);
+        }
+        // No thread to be had: start it here, as before.
+        Err(_) => {
+            drop(queue);
+            finish_start(start);
+        }
     }
-    Ok((json!({ "gen": generation }), gate))
+}
+
+fn finish_start(start: Start) {
+    let Start { rid, id, program, input, options, generation } = start;
+    let result = compiled(program).and_then(|compiled| {
+        let gate: Gate = Arc::new(Mutex::new(Some(Vec::new())));
+        let handler = Handler { id: id.clone(), generation, gate: gate.clone() };
+        let live = compiled.start_live(input, Box::new(handler), options, None, None).map_err(|e| message(&e))?;
+        // Still the newest start of this id, and not stopped while it compiled: it runs. Checked
+        // and put in under the runs' lock, so a `views.stop` comes wholly before or after.
+        let live_too = live.clone();
+        let (current, previous) = with_runs(|runs| {
+            let current = with_starting(|starting| {
+                let newest = starting.get(&id) == Some(&generation);
+                if newest {
+                    starting.remove(&id);
+                }
+                newest
+            });
+            (current, if current { runs.insert(id.clone(), Run { live, generation }) } else { None })
+        });
+        if let Some(previous) = previous {
+            previous.live.stop();
+        }
+        if !current {
+            // Replaced or stopped before it ran: it stops at once, as it would have right after starting.
+            live_too.stop();
+        }
+        Ok((json!({ "gen": generation }), gate))
+    });
+    match result {
+        Ok((value, gate)) => {
+            reply_now(rid, Ok(value));
+            open(&gate);
+        }
+        Err(error) => {
+            with_starting(|starting| {
+                if starting.get(&id) == Some(&generation) {
+                    starting.remove(&id);
+                }
+            });
+            reply_now(rid, Err(error));
+        }
+    }
+}
+
+/// Programs compiled lately, newest last: opening a view again starts from what its program
+/// compiled to. Keyed by the program's whole text; only what compiled is kept.
+static COMPILED: Mutex<Vec<(String, Arc<Program>)>> = Mutex::new(Vec::new());
+const COMPILED_KEPT: usize = 4;
+const COMPILED_KEPT_BYTES: usize = 6 * 1024 * 1024;
+
+fn compiled(program: String) -> Result<Arc<Program>, String> {
+    {
+        let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = kept.iter().position(|(text, _)| *text == program) {
+            let hit = kept.remove(at);
+            let compiled = hit.1.clone();
+            kept.push(hit);
+            return Ok(compiled);
+        }
+    }
+    let compiled = Arc::new(Program::new(program.clone(), "__input".to_owned()).map_err(|e| message(&e))?);
+    let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
+    if !kept.iter().any(|(text, _)| *text == program) {
+        kept.push((program, compiled.clone()));
+        let mut bytes: usize = kept.iter().map(|(text, _)| text.len()).sum();
+        while kept.len() > COMPILED_KEPT || (bytes > COMPILED_KEPT_BYTES && kept.len() > 1) {
+            bytes -= kept.remove(0).0.len();
+        }
+    }
+    Ok(compiled)
 }
 
 fn deliver(v: &Value) -> Result<Value, String> {
@@ -229,6 +398,7 @@ fn message_of(error: &PsychoScriptError) -> String {
 /// Stops every run (the host went away).
 #[allow(dead_code)]
 pub fn stop_all() {
+    with_starting(|starting| starting.clear());
     let runs: Vec<Run> = with_runs(|runs| runs.drain().map(|(_, r)| r).collect());
     for run in runs {
         run.live.stop();

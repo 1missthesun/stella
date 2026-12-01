@@ -519,8 +519,10 @@ struct Options {
     bool recovery = false;
     DWORD after = 0;
     // Started on trial by the installed launcher (trialRun): the lock and ready-pipe handles it
-    // passes on, and its pid.
+    // passes on, and its pid. trialLinks: that launcher takes back the stella:// links this one
+    // receives, for a trial that fails before Stella delivered them.
     bool trial = false;
+    bool trialLinks = false;
     unsigned long long trialLock = 0, trialPipe = 0;
     DWORD trialParent = 0;
     bool backendArg = false;
@@ -534,8 +536,9 @@ struct Options {
     double hold = 0;
     Choice recoveryChoice = Choice::None;
     wstring captureDir;
-    // A stella:// link the system opened Stella with (sign-in, pairing and connect links).
-    wstring openUrl;
+    // The stella:// links the system opened Stella with (sign-in, pairing and connect links), or
+    // that the launcher handing over had waiting.
+    vector<wstring> openUrls;
     double readyTimeout = envSeconds(L"STELLA_LAUNCHER_READY_TIMEOUT_SECONDS", 90);
     double stableSeconds = envSeconds(L"STELLA_LAUNCHER_STABLE_SECONDS", 60);
 };
@@ -609,22 +612,55 @@ static bool isStellaLink(const wstring &arg) {
     return true;
 }
 
-// The link waiting for Stella: this launch's own, or one a later launch handed over (WM_COPYDATA).
-// It goes with the next "focus" while Stella runs, else with the next start.
+// The links waiting for Stella, oldest first: this launch's own, ones later launches handed over
+// (WM_COPYDATA), or ones the launcher before this one had. The first goes with the next start;
+// the rest, and any that arrive before Stella is ready, go one "focus" each once it is.
 static std::mutex gOpenUrlLock;
-static wstring gOpenUrl;
+static std::deque<wstring> gOpenUrls;
+static const size_t kOpenUrlLimit = 16;
 
-static void queueOpenUrl(const wstring &url) {
+static void reportTrialLink(const wstring &url);
+
+// report: a link this launcher received itself (not one on its command line) while on trial.
+static void queueOpenUrl(const wstring &url, bool report = true) {
     if (!isStellaLink(url)) return;
+    {
+        std::lock_guard<std::mutex> lock(gOpenUrlLock);
+        if (gOpenUrls.size() >= kOpenUrlLimit) {
+            LOG("launcher: %zu stella:// links are waiting; dropping the oldest", gOpenUrls.size());
+            gOpenUrls.pop_front();
+        }
+        gOpenUrls.push_back(url);
+    }
+    if (report) reportTrialLink(url);
+}
+
+// Back at the front, in order: links handed to a launcher on trial that failed before Stella got them.
+static void requeueOpenUrls(const vector<wstring> &urls) {
     std::lock_guard<std::mutex> lock(gOpenUrlLock);
-    gOpenUrl = url;
+    for (auto it = urls.rbegin(); it != urls.rend(); ++it)
+        if (isStellaLink(*it)) gOpenUrls.push_front(*it);
+    while (gOpenUrls.size() > kOpenUrlLimit) gOpenUrls.pop_front();
 }
 
 static wstring takeOpenUrl() {
     std::lock_guard<std::mutex> lock(gOpenUrlLock);
-    wstring url;
-    url.swap(gOpenUrl);
+    if (gOpenUrls.empty()) return wstring();
+    wstring url = std::move(gOpenUrls.front());
+    gOpenUrls.pop_front();
     return url;
+}
+
+static vector<wstring> takeOpenUrls() {
+    std::lock_guard<std::mutex> lock(gOpenUrlLock);
+    vector<wstring> urls(gOpenUrls.begin(), gOpenUrls.end());
+    gOpenUrls.clear();
+    return urls;
+}
+
+static bool openUrlWaiting() {
+    std::lock_guard<std::mutex> lock(gOpenUrlLock);
+    return !gOpenUrls.empty();
 }
 
 static void parseOptions() {
@@ -653,9 +689,11 @@ static void parseOptions() {
         else if (a == L"--trial") {
             wstring v = value();
             unsigned long long lock = 0, pipe = 0;
-            unsigned long parent = 0;
-            if (swscanf(v.c_str(), L"%llu:%llu:%lu", &lock, &pipe, &parent) == 3 && lock && pipe && parent) {
+            unsigned long parent = 0, links = 0;
+            int fields = swscanf(v.c_str(), L"%llu:%llu:%lu:%lu", &lock, &pipe, &parent, &links);
+            if (fields >= 3 && lock && pipe && parent) {
                 O.trial = true;
+                O.trialLinks = fields == 4 && links == 1;
                 O.trialLock = lock;
                 O.trialPipe = pipe;
                 O.trialParent = (DWORD)parent;
@@ -680,7 +718,7 @@ static void parseOptions() {
             ExitProcess(0);
         } else if (isStellaLink(a)) {
             LOG("launcher: opened with a stella:// link");
-            O.openUrl = a;
+            O.openUrls.push_back(a);
         } else {
             LOG("launcher: ignoring argument %s", utf8(a).c_str());
         }
@@ -2733,9 +2771,9 @@ private:
     }
 };
 
-// focus: Stella itself comes forward (a plain reopen); else the launcher's window. url: the
-// stella:// link this launch was opened with, handed over first so it goes with the focus.
-static bool showRunningLauncher(bool focus, const wstring &url) {
+// focus: Stella itself comes forward (a plain reopen); else the launcher's window. urls: the
+// stella:// links this launch was opened with, handed over first so they go with the focus.
+static bool showRunningLauncher(bool focus, const vector<wstring> &urls) {
     struct Search {
         ULONG_PTR tag;
         HWND found;
@@ -2752,7 +2790,7 @@ static bool showRunningLauncher(bool focus, const wstring &url) {
         },
         (LPARAM)&search);
     if (!search.found) return false;
-    if (!url.empty()) {
+    for (const wstring &url : urls) {
         COPYDATASTRUCT data = {kOpenUrlCopyData, (DWORD)(url.size() * sizeof(wchar_t)), (PVOID)url.c_str()};
         DWORD_PTR taken = 0;
         // A launcher from before links answers FALSE: the link is lost there, the focus still goes.
@@ -3952,12 +3990,15 @@ static bool trialRun(const wstring &exe, unsigned long long version, bool show) 
     vector<wstring> argv = {exe, L"--start", L"--trial",
                             std::to_wstring((unsigned long long)(ULONG_PTR)lockForChild) + L":" +
                                 std::to_wstring((unsigned long long)(ULONG_PTR)writeEnd) + L":" +
-                                std::to_wstring(GetCurrentProcessId())};
+                                std::to_wstring(GetCurrentProcessId()) + L":1"};
     if (show) argv.push_back(L"--show");
     if (O.backendArg) {
         argv.push_back(L"--backend");
         argv.push_back(O.backend);
     }
+    // The links waiting here go with the candidate, which starts Stella; they come back if it fails.
+    vector<wstring> links = takeOpenUrls();
+    argv.insert(argv.end(), links.begin(), links.end());
     HANDLE handles[2] = {lockForChild, writeEnd};
     SIZE_T size = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
@@ -3991,6 +4032,7 @@ static bool trialRun(const wstring &exe, unsigned long long version, bool show) 
         LOG("update: could not start %s (error %lu); starting Stella here", utf8(exe).c_str(), startError);
         CloseHandle(readEnd);
         if (job) CloseHandle(job);
+        requeueOpenUrls(links);
         gTrialRunning = false;
         return false;
     }
@@ -4012,14 +4054,18 @@ static bool trialRun(const wstring &exe, unsigned long long version, bool show) 
         DWORD available = 0;
         if (PeekNamedPipe(readEnd, nullptr, 0, nullptr, &available, nullptr)) {
             if (available > 0) {
-                char buf[64];
+                char buf[4096];
                 DWORD n = 0;
                 if (ReadFile(readEnd, buf, sizeof(buf), &n, nullptr) && n > 0) got.append(buf, n);
-                if (got.find("ready\n") != string::npos) {
-                    promoted = true;
-                    break;
+                size_t newline;
+                while (!promoted && (newline = got.find('\n')) != string::npos) {
+                    string line = got.substr(0, newline);
+                    got.erase(0, newline + 1);
+                    if (line == "ready") promoted = true;
+                    else if (line.compare(0, 5, "link ") == 0) links.push_back(wide(line.substr(5)));
                 }
-                if (got.size() > 256) got.clear();
+                if (promoted) break;
+                if (got.size() > 32768) got.clear();
                 continue;
             }
         } else {
@@ -4032,18 +4078,28 @@ static bool trialRun(const wstring &exe, unsigned long long version, bool show) 
             break;
         }
     }
-    CloseHandle(readEnd);
     if (promoted) {
+        CloseHandle(readEnd);
         LOG("update: Stella is ready under %llu; this launcher (%llu) exits so it can take Stella.exe", version,
             kLauncherVersion);
+        // Links that reached this window while the candidate's was coming up.
+        vector<wstring> late = takeOpenUrls();
+        if (!late.empty() && !showRunningLauncher(true, late))
+            LOG("update: %zu stella:// link(s) couldn't be passed to %llu", late.size(), version);
         CloseHandle(pi.hProcess);
         if (job) CloseHandle(job);
         return true;
     }
-    // Whatever the candidate left running (Stella among it) goes: Stella must not run twice.
+    // Whatever the candidate left running (Stella among it) goes: Stella must not run twice. It
+    // takes Stella.exe only once this launcher has exited (trialConfirm), which a refusal never does.
     if (job) TerminateJobObject(job, 1);
     else TerminateProcess(pi.hProcess, 1);
     WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(readEnd);
+    if (!links.empty()) {
+        LOG("update: %zu stella:// link(s) the candidate had wait for Stella here", links.size());
+        requeueOpenUrls(links);
+    }
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
@@ -4090,6 +4146,8 @@ static bool handOverToUpdate(bool show = false) {
         argv.push_back(L"--backend");
         argv.push_back(O.backend);
     }
+    vector<wstring> links = takeOpenUrls();
+    argv.insert(argv.end(), links.begin(), links.end());
     wstring cmdline = commandLine(argv);
     wstring cwd = installDir();
     STARTUPINFOW si;
@@ -4099,6 +4157,7 @@ static bool handOverToUpdate(bool show = false) {
     ZeroMemory(&pi, sizeof(pi));
     if (!CreateProcessW(exe.c_str(), &cmdline[0], nullptr, nullptr, FALSE, 0, nullptr, cwd.c_str(), &si, &pi)) {
         LOG("update: could not start %s (error %lu); relaunching Stella here", utf8(exe).c_str(), GetLastError());
+        requeueOpenUrls(links);
         return false;
     }
     LOG("update: handing over to %llu (pid %lu)", version, pi.dwProcessId);
@@ -4112,17 +4171,39 @@ static bool handOverToUpdate(bool show = false) {
 // this launcher puts itself at Stella.exe (finishSelfUpdate: Stella.exe can't be replaced while
 // that launcher runs from it) and starts checking for updates.
 
-static void trialConfirm() {
-    if (!gTrialPipe) return;
+static std::mutex gTrialPipeLock;
+
+// In a launcher on trial: a link it was handed, which the launcher that started it takes back if
+// this trial fails before Stella got it.
+static void reportTrialLink(const wstring &url) {
+    std::lock_guard<std::mutex> lock(gTrialPipeLock);
+    if (!gTrialPipe || !O.trialLinks) return;
+    string line = "link " + utf8(url) + "\n";
     DWORD n = 0;
-    if (!WriteFile(gTrialPipe, "ready\n", 6, &n, nullptr) || n != 6) LOG("update: the launcher that started this one is gone");
-    CloseHandle(gTrialPipe);
-    gTrialPipe = nullptr;
+    WriteFile(gTrialPipe, line.data(), (DWORD)line.size(), &n, nullptr);
+}
+
+static void trialConfirm() {
+    HANDLE pipe;
+    {
+        std::lock_guard<std::mutex> lock(gTrialPipeLock);
+        pipe = gTrialPipe;
+        gTrialPipe = nullptr;
+    }
+    if (!pipe) return;
+    DWORD n = 0;
+    if (!WriteFile(pipe, "ready\n", 6, &n, nullptr) || n != 6) LOG("update: the launcher that started this one is gone");
+    CloseHandle(pipe);
     HANDLE parent = gTrialParent;
     gTrialParent = nullptr;
+    // That launcher exits once it accepts the ready within its trial time; one that refuses the
+    // trial stops this one instead, so its exit is what promotes this launcher.
     std::thread([parent]() {
         if (parent) {
-            if (WaitForSingleObject(parent, 60000) == WAIT_TIMEOUT) LOG("update: the previous launcher is still running after 60s");
+            if (WaitForSingleObject(parent, 60000) == WAIT_TIMEOUT) {
+                LOG("update: the previous launcher is still running after 60s; taking Stella.exe once it exits");
+                WaitForSingleObject(parent, INFINITE);
+            }
             CloseHandle(parent);
         }
         finishSelfUpdate();
@@ -4142,7 +4223,10 @@ static void trialConfirm() {
 static void setupCountsFlush();
 
 static void trialGiveUp(const string &why) {
-    if (!gTrialPipe) return;
+    {
+        std::lock_guard<std::mutex> lock(gTrialPipeLock);
+        if (!gTrialPipe) return;
+    }
     LOG("update: on trial, Stella didn't get ready (%s); leaving it to the installed launcher", why.c_str());
     setupCountsFlush();
     ExitProcess(3);
@@ -5321,13 +5405,18 @@ static Outcome supervise(const wstring &electron) {
             if (!message) {
                 LOG("channel: ignored malformed line %s", event.text.substr(0, 200).c_str());
             } else if (op && !strcmp(op, "ready")) {
-                if (!ready) {
+                if (pending || announced) {
+                    // Already given up on (the ready timeout, a reported failure) or on its way out:
+                    // this run failed or is ending, however its ready arrives.
+                    if (!ready) LOG("supervisor: %s reported ready after this run was ended; ignored", child);
+                } else if (!ready) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
                     trialConfirm();
-                    // Not a ready after the ready timeout gave up on it: that install failed.
-                    if (!pending && setupActive(0)) {
+                    // Links that arrived while Stella started.
+                    if (openUrlWaiting()) process->events.post({Event::Timer, "focus"});
+                    if (setupActive(0)) {
                         setupEnd(0, "done", string());
                         setupCountsFlushLater();
                     }
@@ -5403,7 +5492,7 @@ static Outcome supervise(const wstring &electron) {
                 shutdownRequested = name == "shutdown";
                 process->send("{\"op\":\"quit\"}");
                 process->events.after(30, "quit-timeout");
-            } else if (name == "focus") {
+            } else if (name == "focus" && ready && !pending) {
                 focusPending = true;
                 wstring url = takeOpenUrl();
                 if (url.empty()) {
@@ -5412,8 +5501,12 @@ static Outcome supervise(const wstring &electron) {
                     char *q = mj_quote(utf8(url).c_str());
                     process->send(format("{\"op\":\"focus\",\"url\":%s}", q));
                     free(q);
+                    if (openUrlWaiting()) process->events.post({Event::Timer, "focus"});
                 }
                 process->events.after(1.5, "focus-timeout");
+            } else if (name == "focus") {
+                // Opened again while this run ends: its links wait for the next start.
+                gUi->reveal();
             } else if (name == "focus-timeout" && focusPending) {
                 // A Stella from before "focus" doesn't answer: the window shows instead.
                 focusPending = false;
@@ -7226,13 +7319,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (lock != INVALID_HANDLE_VALUE || !O.after || attempt >= 40) break;
         Sleep(250);
     }
-    if (lock == INVALID_HANDLE_VALUE) {
-        if (showRunningLauncher(!O.recovery, O.openUrl)) {
+    // A launcher handing over to another (an update, a trial) has a moment with no window to find:
+    // this launch waits for the next one's window, or for the lock if nothing takes over.
+    for (ULONGLONG until = GetTickCount64() + 10000; lock == INVALID_HANDLE_VALUE;) {
+        if (showRunningLauncher(!O.recovery, O.openUrls)) {
             LOG("launcher: another launcher owns %s; showed its window", utf8(P.root).c_str());
             return 0;
         }
-        LOG("launcher: another launcher owns %s; exiting", utf8(P.root).c_str());
-        return O.selfTest ? 1 : 0;
+        if (GetTickCount64() >= until) {
+            LOG("launcher: another launcher owns %s and shows no window; exiting", utf8(P.root).c_str());
+            return O.selfTest ? 1 : 0;
+        }
+        Sleep(200);
+        lock = CreateFileW(P.lockFile().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
     }
     gLockHandle = lock;
     if (O.recovery && !O.trial) {
@@ -7246,7 +7346,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
     }
     S = State::load();
-    if (!O.openUrl.empty()) queueOpenUrl(O.openUrl);
+    for (const wstring &url : O.openUrls) queueOpenUrl(url, false);
     followServerFile();
     setupNoteAbandoned();
     handOverDownloadSource();

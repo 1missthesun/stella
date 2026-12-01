@@ -13,8 +13,7 @@ export type PendingStop = {
   dispatchId: string | null;
 };
 
-const STORAGE_KEY = "stella:cloud-pending-stops:v1";
-const MAX_STOPS = 64;
+const KEY_PREFIX = "stella:pending-stop:v1:";
 const MAX_FIELD_CHARS = 512;
 
 const field = (value: unknown): value is string =>
@@ -46,49 +45,66 @@ const storage = (): Storage | null => {
   }
 };
 
-const readAll = (): PendingStop[] => {
-  try {
-    const raw = storage()?.getItem(STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.flatMap((item) => parse(item) ?? []) : [];
-  } catch {
-    return [];
-  }
-};
+// One key per Stop, so tabs never write over each other's and none is ever pushed out to make room.
+const keyOf = (stop: Pick<PendingStop, "accountScope" | "ownerGeneration" | "clientMsgId">): string =>
+  KEY_PREFIX + [stop.accountScope, stop.ownerGeneration, stop.clientMsgId].map(encodeURIComponent).join(":");
 
 const listeners = new Set<() => void>();
-
-const writeAll = (stops: readonly PendingStop[]): void => {
-  const store = storage();
-  if (!store) return;
-  if (stops.length) store.setItem(STORAGE_KEY, JSON.stringify(stops.slice(-MAX_STOPS)));
-  else store.removeItem(STORAGE_KEY);
+const notify = () => {
   for (const listener of listeners) listener();
 };
 
-const sameStop = (a: PendingStop, b: Pick<PendingStop, "accountScope" | "ownerGeneration" | "clientMsgId">) =>
-  a.accountScope === b.accountScope && a.ownerGeneration === b.ownerGeneration && a.clientMsgId === b.clientMsgId;
-
 export const pendingStops = {
-  add(stop: PendingStop): void {
+  /** Whether the Stop is now saved: only then may the send carrying it be let go. */
+  add(stop: PendingStop): boolean {
+    const store = storage();
+    if (!store || !parse(stop)) return false;
     try {
-      writeAll([...readAll().filter((existing) => !sameStop(existing, stop)), stop]);
-    } catch {}
+      store.setItem(keyOf(stop), JSON.stringify(stop));
+    } catch {
+      return false;
+    }
+    notify();
+    return true;
   },
   remove(authority: CloudConversationOutboxAuthority, clientMsgId: string): void {
     try {
-      const all = readAll();
-      const next = all.filter((existing) => !sameStop(existing, { ...authority, clientMsgId }));
-      if (next.length !== all.length) writeAll(next);
+      storage()?.removeItem(keyOf({ ...authority, clientMsgId }));
     } catch {}
   },
   list(authority: CloudConversationOutboxAuthority): PendingStop[] {
-    return readAll().filter(
-      (stop) => stop.accountScope === authority.accountScope && stop.ownerGeneration === authority.ownerGeneration,
-    );
+    const store = storage();
+    if (!store) return [];
+    const stops: PendingStop[] = [];
+    try {
+      for (let index = 0; index < store.length; index += 1) {
+        const key = store.key(index);
+        if (!key?.startsWith(KEY_PREFIX)) continue;
+        let stop: PendingStop | null = null;
+        try {
+          stop = parse(JSON.parse(store.getItem(key) ?? "null"));
+        } catch {}
+        if (
+          stop &&
+          keyOf(stop) === key &&
+          stop.accountScope === authority.accountScope &&
+          stop.ownerGeneration === authority.ownerGeneration
+        ) {
+          stops.push(stop);
+        }
+      }
+    } catch {}
+    return stops;
   },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    const fromOtherTab = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(KEY_PREFIX)) listener();
+    };
+    if (typeof window !== "undefined") window.addEventListener("storage", fromOtherTab);
+    return () => {
+      listeners.delete(listener);
+      if (typeof window !== "undefined") window.removeEventListener("storage", fromOtherTab);
+    };
   },
 };

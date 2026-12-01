@@ -536,8 +536,11 @@ export const cloudConversationOutbox =
 const createPendingPrompts = (
   outbox: ReturnType<typeof createCloudConversationOutbox>,
   durableHere: () => boolean,
-  /** Called before a send with a Stop the server hasn't confirmed is retired, to keep that Stop. */
-  keepUnconfirmedStop?: (entry: PendingPrompt) => void,
+  /**
+   * Called before a send with a Stop the server hasn't confirmed is retired, to keep that Stop; when it
+   * can't (false), the send stays, Stop and all, for its own withdraw to carry out.
+   */
+  keepUnconfirmedStop?: (entry: PendingPrompt) => boolean,
 ) => {
   const pendingListeners = new Set<() => void>();
   let pending: readonly PendingPrompt[] = [];
@@ -676,7 +679,9 @@ const createPendingPrompts = (
       if (!send) return null;
       const settled = send.kind === "settled";
       let next: PendingPrompt = { ...found, ...bindings, send };
-      if (settled && stopPendingIn(found.send)) keepUnconfirmedStop?.(next);
+      if (settled && stopPendingIn(found.send) && keepUnconfirmedStop && !keepUnconfirmedStop(next)) {
+        return null;
+      }
       if (found.durable) {
         try {
           if (settled) {
@@ -783,7 +788,7 @@ const createPendingPrompts = (
       if (!acknowledged.length) return;
       const removed = new Set<string>();
       for (const entry of acknowledged) {
-        if (stopPendingIn(entry.send)) keepUnconfirmedStop?.(entry);
+        if (stopPendingIn(entry.send) && keepUnconfirmedStop && !keepUnconfirmedStop(entry)) continue;
         if (record.kind === "message" && record.role === "user") {
           rememberSentMessageId(record, entry.clientMsgId);
         }

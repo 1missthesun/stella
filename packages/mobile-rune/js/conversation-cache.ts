@@ -118,7 +118,10 @@ function dropWhere(keep: (r: IndexRow) => boolean): number {
   return gone.length;
 }
 
-/** Each stored record's JSON, made once: records are immutable, so the text never goes stale. */
+/**
+ * Each record's JSON while it is in what goes to disk, made once: records are immutable, so the text
+ * never goes stale. A record older than the disk window has its text dropped; it never goes back in.
+ */
 const jsonOf = new WeakMap<object, string>();
 function recordJson(record: { seq: number }): string {
   let text = jsonOf.get(record);
@@ -142,6 +145,7 @@ function onDisk(e: Entry): string {
     from -= 1;
   }
   texts.reverse();
+  for (let older = from - 1; older >= 0 && jsonOf.delete(e.records[older]!); older -= 1);
   const { records: _records, ...head } = e;
   const floorSeq = from === 0 ? e.floorSeq : (e.records[from]?.seq ?? e.headSeq + 1);
   // `records` last, as a plain join: the head is a few short fields.

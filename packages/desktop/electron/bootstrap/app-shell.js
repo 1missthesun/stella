@@ -16,6 +16,7 @@ import { startDeferredStartup } from "./deferred-startup.js";
 import { getMainLogger } from "../observability/main-logger.js";
 import { noteStartupAppPainted, onceAppPainted } from "../observability/app-paint.js";
 import { heldFirstPage, pendingHold, takeRelaunchWindow } from "../services/app-source/update-transition.js";
+import { reportReadyWhileHidden } from "../launcher-client.js";
 import { pruneRendererCache } from "../source/cache-prune.js";
 const STARTUP_APP_PAINT_FALLBACK_MS = 4_000;
 const RENDERER_CACHE_PRUNE_DELAY_MS = 5 * 60_000;
@@ -34,6 +35,8 @@ const presentWindow = (context) => {
     context.state.relaunchWindow = null;
     if (shown && shown !== "focused") {
         getMainLogger()?.process("startup.window-kept-back", { shown });
+        if (shown === "hidden")
+            reportReadyWhileHidden();
         context.state.windowManager.showWindowQuietly(shown);
         return;
     }

@@ -3,7 +3,7 @@ import type { AppSourceCommit, AppSourceWaiting } from "@stella/contracts/deskto
 import { useLocale, useT } from "@/shared/i18n";
 import { appSourceApi, useAppSourceState, useAutoUpdate } from "@/features/app-source/app-source-store";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
-import { addOffer, ago, describeChange, deviceLabel, useAppSourceAction, useNow } from "@/features/app-source/AppSourceCards";
+import { addOffer, ago, describeChange, useAppSourceAction, useNow } from "@/features/app-source/AppSourceCards";
 import { EmptyState, Icon, Icons, Switch } from "../../kit";
 import { fontSize, look, mixOklch, useTokens } from "../../theme";
 
@@ -75,17 +75,10 @@ function Item({ id, title, titleTooltip, detail, detailTooltip, bordered = false
 
 function WaitingItem({ offer, pending, blocked, bordered, quiet, onAdd, onSkip }: { offer: AppSourceWaiting; pending: boolean; blocked: boolean; bordered: boolean; quiet: boolean; onAdd: () => void; onSkip?: () => void }) {
   const t = useT();
-  const title =
-    offer.kind === "version"
-      ? t("shell.appSource.updates.newVersion")
-      : offer.kind === "other-computer"
-        ? offer.device
-          ? t("shell.appSource.updates.fromDevice", { device: deviceLabel(offer.device) })
-          : t("shell.appSource.updates.fromOtherComputer")
-        : t("shell.appSource.updates.readyChange");
+  const title = offer.kind === "version" ? t("shell.appSource.updates.newVersion") : t("shell.appSource.updates.readyChange");
   const detail = offer.kind === "version" ? t("shell.appSource.updates.newVersionDetail") : describeChange(t, offer.summary);
   const adding = offer.adding || pending;
-  const addLabel = offer.kind === "version" ? t("shell.appSource.update") : offer.kind === "other-computer" ? t("shell.appSource.updates.get") : t("shell.appSource.updates.add");
+  const addLabel = offer.kind === "version" ? t("shell.appSource.update") : t("shell.appSource.updates.add");
   return (
     <Item
       id={`updates-item-${offer.key}`}
@@ -215,7 +208,7 @@ export function UpdatesSection() {
           ) : (
             <col id="updates-waiting" role="list" gap={2}>
               {state.waiting.map((offer) => (
-                <WaitingItem key={offer.key} offer={offer} pending={pending === offer.key} blocked={blocked} bordered quiet={false} onAdd={() => void run(offer.key, () => addOffer(offer))} onSkip={() => void run(`skip:${offer.key}`, () => api.skip(offer.key))} />
+                <WaitingItem key={offer.key} offer={offer} pending={pending === offer.key} blocked={blocked} bordered quiet={false} onAdd={() => void run(offer.key, () => addOffer(offer))} onSkip={offer.kind === "draft" ? () => void run(`skip:${offer.key}`, () => api.skip(offer.key)) : undefined} />
               ))}
             </col>
           )}

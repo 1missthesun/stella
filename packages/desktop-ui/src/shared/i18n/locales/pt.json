@@ -2817,7 +2817,6 @@
         "fromDevice": "Uma alteração que você fez em {device}",
         "fromOtherComputer": "Uma alteração que você fez no seu outro computador",
         "fromOtherComputers": "Alterações do seu outro computador",
-        "get": "Obter",
         "history": "Histórico",
         "justNow": "Agora mesmo",
         "newVersion": "Nova versão do Stella",
@@ -2831,8 +2830,8 @@
         "waiting": "Aguardando",
         "upToDateTitle": "Tudo atualizado",
         "upToDateBody": "Novas versões da Stella aparecem aqui.",
-        "notSharedConflict": "As alterações feitas aqui não estão chegando aos seus outros computadores: elas entram em conflito com uma alteração de outro computador. Obtenha essa alteração para compartilhá-las.",
-        "notSharedBuild": "As alterações feitas aqui não estão chegando aos seus outros computadores: junto com uma alteração de outro computador, o Stella não seria compilado. Obtenha essa alteração para compartilhá-las.",
+        "notSharedConflict": "As alterações feitas aqui ainda não chegaram aos seus outros computadores: elas entram em conflito com uma alteração feita em outro. Elas serão enviadas assim que a Stella juntar as duas.",
+        "notSharedBuild": "As alterações feitas aqui ainda não chegaram aos seus outros computadores: junto com uma alteração feita em outro, a Stella não compilaria. Elas serão enviadas assim que a Stella juntar as duas.",
         "developerCheckout": "O Stella está sendo executado aqui a partir de uma cópia de desenvolvimento: as atualizações não a alteram e nada é compartilhado com seus outros computadores."
       },
       "updating": "Atualizando…",
@@ -2840,24 +2839,14 @@
       "downloadingUpdate": "Baixando a atualização…",
       "afterRecording": "Depois da sua gravação",
       "afterReply": "Quando a Stella terminar de responder",
-      "devices": {
-        "thisComputer": "Este computador",
-        "offline": "Vai recebê-la quando ligar de novo",
-        "updateThisOnly": "Atualizar só este computador",
-        "updateAll": "Atualizar todos os seus computadores"
-      },
       "conflicts": {
         "title": "Esta atualização se sobrepõe às suas mudanças",
         "unsure": "Uma tarefa as combina quando você atualizar",
         "allowance": "Combinar usa parte do seu saldo gratuito"
       },
-      "arrived": {
-        "fromJustNow": "Atualizado a partir de {device} agora mesmo",
-        "fromAgo": "Atualizado a partir de {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Atualizações automáticas",
-        "detail": "A Stella instala as novas versões sozinha. As que reiniciam a Stella esperam até você mudar para outro app."
+        "detail": "A Stella instala novas versões sozinha em todos os seus computadores. As que reiniciam a Stella esperam até você mudar para outro app."
       }
     },
     "audioPlayer": {

@@ -2795,7 +2795,6 @@
         "fromDevice": "Perubahan yang Anda buat di {device}",
         "fromOtherComputer": "Perubahan yang Anda buat di komputer Anda yang lain",
         "fromOtherComputers": "Perubahan dari komputer Anda yang lain",
-        "get": "Ambil",
         "history": "Riwayat",
         "justNow": "Baru saja",
         "newVersion": "Versi baru Stella",
@@ -2809,8 +2808,8 @@
         "waiting": "Menunggu",
         "upToDateTitle": "Semua sudah terbaru",
         "upToDateBody": "Versi baru Stella muncul di sini.",
-        "notSharedConflict": "Perubahan yang dibuat di sini tidak sampai ke komputer Anda yang lain: perubahan itu bentrok dengan perubahan dari komputer lain. Ambil perubahan itu untuk membagikannya.",
-        "notSharedBuild": "Perubahan yang dibuat di sini tidak sampai ke komputer Anda yang lain: bersama perubahan dari komputer lain, Stella tidak akan bisa dibangun. Ambil perubahan itu untuk membagikannya.",
+        "notSharedConflict": "Perubahan yang dibuat di sini belum sampai ke komputer lainmu: perubahan itu bentrok dengan perubahan dari komputer lain. Perubahan dikirim setelah Stella menggabungkan keduanya.",
+        "notSharedBuild": "Perubahan yang dibuat di sini belum sampai ke komputer lainmu: bersama perubahan dari komputer lain, Stella tidak bisa di-build. Perubahan dikirim setelah Stella menggabungkan keduanya.",
         "developerCheckout": "Stella berjalan dari checkout developer di sini: pembaruan tidak mengubahnya, dan tidak ada yang dibagikan ke komputer Anda yang lain."
       },
       "updating": "Memperbarui…",
@@ -2818,24 +2817,14 @@
       "downloadingUpdate": "Mengunduh pembaruan…",
       "afterRecording": "Setelah rekaman Anda",
       "afterReply": "Setelah Stella selesai membalas",
-      "devices": {
-        "thisComputer": "Komputer ini",
-        "offline": "Akan mendapatkannya saat menyala lagi",
-        "updateThisOnly": "Perbarui komputer ini saja",
-        "updateAll": "Perbarui semua komputermu"
-      },
       "conflicts": {
         "title": "Pembaruan ini bertumpang tindih dengan perubahanmu",
         "unsure": "Sebuah tugas menggabungkannya saat kamu memperbarui",
         "allowance": "Penggabungan memakai sebagian kuota gratismu"
       },
-      "arrived": {
-        "fromJustNow": "Diperbarui dari {device} baru saja",
-        "fromAgo": "Diperbarui dari {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Pembaruan otomatis",
-        "detail": "Stella memasang versi baru dengan sendirinya. Pembaruan yang memulai ulang Stella menunggu sampai Anda beralih ke aplikasi lain."
+        "detail": "Stella memasang versi baru sendiri di semua komputermu. Versi yang memulai ulang Stella menunggu sampai kamu beralih ke aplikasi lain."
       }
     },
     "audioPlayer": {

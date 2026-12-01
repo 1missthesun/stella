@@ -21,15 +21,6 @@ export type AppSourceWaiting =
       conflicts?: AppSourceConflicts;
     }
   | {
-      kind: "other-computer";
-      key: string;
-      adding: boolean;
-      device: string;
-      summary: string;
-      draft?: string;
-      agentId?: string;
-    }
-  | {
       kind: "draft";
       key: string;
       adding: boolean;
@@ -74,6 +65,10 @@ export const preparingProgress = (preparing: AppSourcePreparing, now: number) =>
   return Math.min(1, Math.max(0, preparing.from + (preparing.to - preparing.from) * share));
 };
 
+/**
+ * One account is one Stella on every computer. `remote` is the account's own Stella (the fork every computer
+ * shares) when it holds changes this computer hasn't taken yet: they come in by themselves, never offered.
+ */
 export type AppSourceState = {
   remote: { status: "none" | "ahead" | "diverged"; count: number };
   upstream: {
@@ -88,14 +83,18 @@ export type AppSourceState = {
   developerCheckout: boolean;
   notShared?: "conflict" | "build";
   waiting: AppSourceWaiting[];
+  /** Drafts dismissed here (only a draft can be skipped: versions and the account's changes reach every computer). */
   skipped: AppSourceWaiting[];
   busy: boolean;
+  /** The account's choice (every computer follows it), or this computer's while signed out. */
   autoUpdate: boolean;
   heldForRecording?: boolean;
   heldForReply?: boolean;
   arrived?: {
     sha: string;
     from: string | null;
+    /** A change made on another of the account's computers (its subject), rather than a new version. */
+    change?: string;
     date: number;
     undone: boolean;
     flip: string;

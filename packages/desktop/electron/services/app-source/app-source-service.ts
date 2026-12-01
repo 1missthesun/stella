@@ -38,6 +38,7 @@ import type {
   AppSourceWaiting,
 } from "@stella/contracts/desktop/app-source";
 import {
+  isRemoteMergeDraft,
   isStellaDraft,
   isUpdateDraft,
 } from "@stella/contracts/desktop/app-source";
@@ -203,7 +204,8 @@ const SKIPPED_FILE = "stella-updates-skipped.json";
 const UPSTREAM_MERGE_SUBJECT = "Merge the published Stella update";
 const REMOTE_MERGE_SUBJECT = "Merge the changes from another computer";
 const CATCH_UP_SUBJECT = "Catch up with Stella on your other computers";
-const SKIP_KEY = /^(version|other|draft):[0-9a-f]{40}([0-9a-f]{24})?$/;
+/** Only a draft made here can be skipped: a version or a change from the account reaches every computer. */
+const SKIP_KEY = /^draft:[0-9a-f]{40}([0-9a-f]{24})?$/;
 const FORK_REF_PREFIX = "refs/remotes/stella-fork/";
 const UPSTREAM_REF = "refs/remotes/stella-upstream/main";
 const COMMIT_AGENTS_DIR = "stella-commits";
@@ -393,6 +395,19 @@ export class AppSourceService {
   private stopAccountWatch: (() => void) | null = null;
   private merge: MergeRecord | null | undefined;
   private offers = new Map<string, Offer>();
+  /**
+   * What the account's own Stella (the fork every computer shares) holds that this checkout doesn't, once it is
+   * prepared: one account is one Stella on every computer, so it comes in by itself (`considerAccountChange`).
+   */
+  private accountChange: { head: string; tip: string; summary: string; device: string } | null = null;
+  /** Each `head:tip` is tried once by itself; a merge task or a newer change starts the next try. */
+  private readonly accountTried = new Set<string>();
+  private accountTimer: NodeJS.Timeout | null = null;
+  /** Ready merges of this checkout with the account's Stella (`merge-<sha12>` drafts its merge tasks finished). */
+  private readyMergeDrafts = new Set<string>();
+  /** The account's automatic-updates choice from `appSource.update`: null while nobody set it, undefined unheard. */
+  private accountAutoUpdate: boolean | null | undefined = undefined;
+  private autoUpdateSeeded = false;
   private catchingUp = false;
   private caughtUp = new Set<string>();
   private skipped: Set<string> | null = null;
@@ -561,6 +576,8 @@ export class AppSourceService {
     this.autoTimer = null;
     if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
     this.autoUpdateTimer = null;
+    if (this.accountTimer) clearTimeout(this.accountTimer);
+    this.accountTimer = null;
     if (this.wantTimer) clearTimeout(this.wantTimer);
     this.wantTimer = null;
     this.updateWatch?.stop();
@@ -758,37 +775,42 @@ export class AppSourceService {
     });
   }
 
-  applyRemote() {
-    return this.exclusive(async (cwd) => {
-      if (!this.forkBranch)
-        throw new PlainFailure("nothing", "No changes from your other computers.");
-      const ref = `${FORK_REF_PREFIX}${this.forkBranch}`;
-      const tip = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
-      return await this.take(cwd, {
-        wanted: { kind: "draft", name: remoteMergeDraftName(tip), at: Date.now() },
-        kind: "remote",
-        ref,
-        emptyMessage: "No changes from your other computers.",
-        subject: `Merge the changes from another computer ${tip.slice(0, 12)}`,
-        trustIdenticalTree: false,
-        brief: (plan, head, gateOutput) =>
-          remoteMergeBrief(plan, head, ref, gateOutput),
-        pendingDraft: remoteMergeDraftName(tip),
-        pendingDraftExists: false,
-      });
+  /**
+   * Takes the account's own Stella (the fork every computer shares) into this checkout. One account is one
+   * Stella on every computer, so nobody asks for this: `considerAccountChange` does it at a quiet moment. A
+   * clash with changes made here (or a merge that doesn't build) goes to a merge task, whose result goes in
+   * by itself and then reaches every computer like any change.
+   */
+  private async takeAccount(cwd: string, change: { summary: string; device: string }) {
+    if (!this.forkBranch) throw new PlainFailure("nothing", "Nothing new from your other computers.");
+    const ref = `${FORK_REF_PREFIX}${this.forkBranch}`;
+    const tip = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    return await this.take(cwd, {
+      wanted: { kind: "draft", name: remoteMergeDraftName(tip), at: Date.now() },
+      kind: "remote",
+      ref,
+      emptyMessage: "Nothing new from your other computers.",
+      subject: `${REMOTE_MERGE_SUBJECT} ${tip.slice(0, 12)}`,
+      trustIdenticalTree: false,
+      brief: (plan, head, gateOutput) =>
+        remoteMergeBrief(plan, head, ref, gateOutput),
+      pendingDraft: remoteMergeDraftName(tip),
+      pendingDraftExists: false,
+      settle: (to) => this.noteChangeArrived(to, change),
     });
   }
 
-  applyUpstream(targets: string[] | null = null) {
-    return this.exclusive((cwd) => this.startUpstream(cwd, targets, false));
+  /** Update pressed here: this version goes onto every computer on the account. */
+  applyUpstream() {
+    return this.exclusive((cwd) => this.startUpstream(cwd, false));
   }
 
-  private async startUpstream(cwd: string, targets: string[] | null, auto: boolean) {
+  private async startUpstream(cwd: string, auto: boolean) {
     if (!this.upstreamTracked) throw new PlainFailure("nothing", "No update is available.");
     const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (await isAncestor(cwd, version, head)) throw new PlainFailure("nothing", "No update is available.");
-    if (!auto) await this.announceApply(version, targets);
+    if (!auto) await this.announceApply(version);
     const target = await this.updateTarget(cwd, head, version);
     const prepared = await this.preparer.recordFor(head, target.tip);
     const found = prepared ?? (await this.preparer.peek(head, target.tip));
@@ -1585,6 +1607,7 @@ export class AppSourceService {
           this.considerAutoApply(this.state);
           this.considerWanted(this.state);
           this.considerAutoUpdate(this.state);
+          this.considerAccountChange(this.state);
         } catch (error) {
           this.options.log("app-source.refresh-failed", {
             message: errorMessage(error),
@@ -1723,11 +1746,9 @@ export class AppSourceService {
     const wantedVersion =
       version !== null &&
       intent.wanted.some((entry) => entry.kind === "version" && entry.version === version);
-    const forkChange =
-      forkRef && forkOffer?.real ? await this.forkChange(cwd, head, forkOffer.tip) : null;
-    const forkKey = forkChange ? `other:${forkChange.sha}` : null;
-    const forkShown =
-      forkRef && forkOffer?.real && forkKey
+    // The account's own Stella is never offered or skipped: once prepared, it comes in by itself.
+    const forkReady =
+      forkRef && forkOffer?.real
         ? await preparedFor(
             {
               tip: forkOffer.tip,
@@ -1735,12 +1756,12 @@ export class AppSourceService {
               subject: `${REMOTE_MERGE_SUBJECT} ${forkOffer.tip.slice(0, 12)}`,
               trustIdenticalTree: false,
             },
-            [forkKey],
+            [],
           )
         : false;
     void this.preparer.want(jobs);
     const [remote, upstream] = await Promise.all([
-      forkRef && forkShown ? this.compareRef(cwd, head, forkRef) : null,
+      forkRef && forkReady ? this.compareRef(cwd, head, forkRef) : null,
       upstreamShown ? this.compareRef(cwd, head, UPSTREAM_REF) : null,
     ]);
     const merge = await this.mergeStatus(
@@ -1775,27 +1796,18 @@ export class AppSourceService {
         ...(conflicts && !updateDraft && merging !== "upstream" && !wantedVersion ? { conflicts } : {}),
       });
     }
-    if (forkRef && forkOffer?.real && forkShown && forkChange && forkKey) {
-      const summary = forkChange.subject;
-      const device = await this.forkDevice(cwd);
-      const forkDraft = readyShown.find(
-        (draft) => draft.name === remoteMergeDraftName(forkOffer.tip),
-      );
-      const agentId =
-        forkDraft?.agentId ?? (pending?.from === "remote" ? pending.agent?.threadId : undefined);
-      offered.push({
-        kind: "other-computer",
-        key: forkKey,
-        adding:
-          merging === "remote" ||
-          (forkDraft !== undefined &&
-            intent.wanted.some((entry) => entry.kind === "draft" && entry.name === forkDraft.name)),
-        device,
-        summary,
-        ...(forkDraft ? { draft: forkDraft.name } : {}),
-        ...(agentId ? { agentId } : {}),
-      });
-    }
+    this.readyMergeDrafts = new Set(
+      readyShown.filter((draft) => isRemoteMergeDraft(draft.name)).map((draft) => draft.name),
+    );
+    this.accountChange =
+      forkRef && forkOffer?.real && forkReady
+        ? {
+            head,
+            tip: forkOffer.tip,
+            summary: (await this.forkChange(cwd, head, forkOffer.tip)).subject,
+            device: await this.forkDevice(cwd),
+          }
+        : null;
     for (const draft of shown) {
       if (isStellaDraft(draft.name)) continue;
       const { subject, ...rest } = draft;
@@ -1845,6 +1857,7 @@ export class AppSourceService {
             arrived: {
               sha: arrived.sha,
               from: arrived.from,
+              ...(arrived.change ? { change: arrived.change } : {}),
               date: arrived.at,
               undone: Boolean(arrived.revert),
               flip: arrived.revert ?? arrived.sha,
@@ -1857,7 +1870,7 @@ export class AppSourceService {
       upstream: upstream ?? NO_UPSTREAM,
       recent,
       developerCheckout: false,
-      autoUpdate: intent.autoUpdate,
+      autoUpdate: this.autoUpdateOn(),
       ...(this.notShared ? { notShared: this.notShared } : {}),
       waiting: offered.filter((offer) => offer.adding || !skipped.has(offer.key)),
       skipped: offered.filter((offer) => !offer.adding && skipped.has(offer.key)),
@@ -2190,7 +2203,9 @@ export class AppSourceService {
     await Promise.race([this.publishResult(version, base, to), delay(6_000)]);
   }
 
-  private onUpdate(update: AppSourceUpdate | null) {
+  private onUpdate(update: AppSourceUpdate | null, autoUpdate: boolean | null | undefined) {
+    // A backend from before automatic updates were the account's sends no `autoUpdate`: this computer's own holds.
+    if (autoUpdate !== undefined) this.onAccountAutoUpdate(autoUpdate);
     const before = JSON.stringify(this.update);
     this.update = update;
     void this.takeIncoming(update).catch((error: unknown) =>
@@ -2202,8 +2217,8 @@ export class AppSourceService {
   private async takeIncoming(update: AppSourceUpdate | null) {
     const apply = update?.apply;
     const me = this.options.getDeviceId?.();
+    // Update pressed on any computer of the account is for all of them (older desktops sent a choice; it's ignored).
     if (!update || !apply || !me || apply.deviceId === me) return;
-    if (apply.targets && !apply.targets.includes(me)) return;
     const key = `${update.version}:${apply.at}`;
     const intent = await this.loadIntent();
     if (intent.handled.includes(key)) return;
@@ -2235,8 +2250,7 @@ export class AppSourceService {
     }
   }
 
-  private async announceApply(version: string, targets: string[] | null) {
-    if (targets && targets.length === 0) return;
+  private async announceApply(version: string) {
     const me = this.options.getDeviceId?.();
     const baseUrl = this.backendUrl();
     if (!me || !baseUrl || !this.options.hasConnectedAccount()) return;
@@ -2245,7 +2259,7 @@ export class AppSourceService {
         version,
         deviceId: me,
         device: accountDeviceName(),
-        targets,
+        targets: null,
       });
       const { update } = await Promise.race([
         call,
@@ -2254,10 +2268,7 @@ export class AppSourceService {
         }),
       ]);
       this.update = update;
-      this.options.log("app-source.update-announced", {
-        version: version.slice(0, 12),
-        targets: targets === null ? "all" : targets.length,
-      });
+      this.options.log("app-source.update-announced", { version: version.slice(0, 12) });
     } catch (error) {
       this.options.log("app-source.update-announce-failed", { message: errorMessage(error) });
     }
@@ -2270,8 +2281,14 @@ export class AppSourceService {
     let action: (() => Promise<AppSourceActionResult>) | null = null;
     let applies: (() => Promise<string | null>) | null = null;
     let auto = false;
+    // Nobody on this computer asked for it (Update pressed on another one, or a merge with the account's Stella):
+    // it goes in at the moment an automatic update would.
+    let unasked = false;
     let label = "";
     for (const entry of intent.wanted) {
+      auto = false;
+      unasked = false;
+      applies = null;
       if (entry.kind === "version") {
         const offer = state.waiting.find(
           (candidate): candidate is Extract<AppSourceWaiting, { kind: "version" }> =>
@@ -2279,6 +2296,7 @@ export class AppSourceService {
         );
         if (!offer) continue;
         auto = entry.auto === true;
+        unasked = entry.from !== null;
         if (offer.draft) {
           const name = offer.draft;
           action = () => this.applyDraftFor(name, entry);
@@ -2295,23 +2313,31 @@ export class AppSourceService {
         }
         label = `version:${entry.version.slice(0, 12)}`;
       } else {
-        const ready = state.waiting.some(
-          (offer) =>
-            (offer.kind === "draft" && offer.name === entry.name && !offer.stale) ||
-            (offer.kind === "other-computer" && offer.draft === entry.name),
-        );
-        if (ready) action = () => this.applyDraftFor(entry.name, entry);
+        const merge = this.readyMergeDrafts.has(entry.name);
+        const ready =
+          merge ||
+          state.waiting.some(
+            (offer) => offer.kind === "draft" && offer.name === entry.name && !offer.stale,
+          );
+        if (ready) {
+          const name = entry.name;
+          action = () => this.applyDraftFor(name, entry);
+          if (merge) {
+            unasked = true;
+            applies = () => this.draftTip(name);
+          }
+        }
         label = `draft:${entry.name}`;
       }
       if (action) break;
     }
     if (!action) return;
     const run = action;
-    const lands = auto ? applies : null;
+    const lands = auto || unasked ? applies : null;
     const attempt = async () => {
       this.wantTimer = null;
       if (this.disposed || this.state.merging) return;
-      if (auto && !this.intent?.autoUpdate) return;
+      if (auto && !this.autoUpdateOn()) return;
       if (lands) {
         const to = await lands().catch(() => null);
         const restart = to ? await this.disrupts(to).catch(() => true) : true;
@@ -2381,7 +2407,7 @@ export class AppSourceService {
     if (!version || this.autoUpdateTimer || this.disposed || state.busy || state.merging) return;
     if (!this.autoOffer(version)) return;
     const intent = this.intent;
-    if (!intent?.autoUpdate || intent.wanted.length > 0 || intent.autoTried.includes(version)) return;
+    if (!intent || !this.autoUpdateOn() || intent.wanted.length > 0 || intent.autoTried.includes(version)) return;
     this.autoUpdateTimer = setTimeout(() => void this.attemptAutoUpdate(version), 0);
     this.autoUpdateTimer.unref?.();
   }
@@ -2401,7 +2427,8 @@ export class AppSourceService {
     if (
       this.busy ||
       this.state.merging ||
-      !intent?.autoUpdate ||
+      !intent ||
+      !this.autoUpdateOn() ||
       intent.wanted.length > 0 ||
       intent.autoTried.includes(version)
     ) {
@@ -2443,7 +2470,7 @@ export class AppSourceService {
       void this.refresh();
       return;
     }
-    const result = await this.exclusive((cwd) => this.startUpstream(cwd, null, true));
+    const result = await this.exclusive((cwd) => this.startUpstream(cwd, true));
     this.options.log("app-source.auto-merge-started", {
       version: version.slice(0, 12),
       ok: result.ok,
@@ -2465,18 +2492,121 @@ export class AppSourceService {
     this.options.log("app-source.auto-merge-dropped", {});
   }
 
+  /**
+   * Automatic updates are the account's choice: every computer on it follows the same switch. Signed out, this
+   * computer keeps its own; signed in, it keeps the account's last value so it holds while offline.
+   */
   async setAutoUpdate(on: boolean): Promise<AppSourceActionResult> {
-    await this.saveIntent((intent) => {
-      intent.autoUpdate = on;
-    });
+    const baseUrl = this.backendUrl();
+    if (baseUrl && this.options.hasConnectedAccount()) {
+      try {
+        await this.backendClient(baseUrl).call("appSource.setAutoUpdate", { on });
+        this.accountAutoUpdate = on;
+      } catch (error) {
+        // A backend from before the switch was the account's keeps it on this computer, as before.
+        const older =
+          error instanceof BackendRequestError &&
+          error.code === "NOT_FOUND" &&
+          error.message.startsWith("Unknown function");
+        if (!older) {
+          this.options.log("app-source.auto-update-set-failed", { message: errorMessage(error) });
+          return { ok: false, error: errorMessage(error), reason: "unexpected", detail: errorMessage(error) };
+        }
+      }
+    }
+    await this.followAutoUpdate(on);
+    this.options.log("app-source.auto-update-set", { on, account: Boolean(baseUrl && this.options.hasConnectedAccount()) });
+    return { ok: true };
+  }
+
+  private autoUpdateOn() {
+    return this.accountAutoUpdate ?? this.intent?.autoUpdate ?? true;
+  }
+
+  /** Keeps this computer's copy of the switch and stops what automatic updates had started once it is off. */
+  private async followAutoUpdate(on: boolean) {
+    if ((await this.loadIntent()).autoUpdate !== on) {
+      await this.saveIntent((intent) => {
+        intent.autoUpdate = on;
+      });
+    }
     if (!on) {
       await this.dropAutoWanted();
       if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
       this.autoUpdateTimer = null;
     }
-    this.options.log("app-source.auto-update-set", { on });
     void this.refresh();
-    return { ok: true };
+  }
+
+  private onAccountAutoUpdate(value: boolean | null) {
+    const before = this.accountAutoUpdate;
+    this.accountAutoUpdate = value;
+    if (value !== null) {
+      if (value !== before) void this.followAutoUpdate(value);
+      return;
+    }
+    // Nobody on the account has chosen yet. A computer whose user turned automatic updates off before they were
+    // the account's carries that choice to the account once; an untouched default is no choice and isn't sent.
+    if (this.autoUpdateSeeded) return;
+    this.autoUpdateSeeded = true;
+    void this.loadIntent()
+      .then((intent) => (intent.autoUpdate === false ? this.setAutoUpdate(false) : null))
+      .catch((error: unknown) =>
+        this.options.log("app-source.auto-update-seed-failed", { message: errorMessage(error) }),
+      );
+  }
+
+  private considerAccountChange(state: AppSourceState) {
+    const change = this.accountChange;
+    if (!change || this.accountTimer || this.disposed || state.busy || state.merging) return;
+    if (this.accountTried.has(`${change.head}:${change.tip}`)) return;
+    this.accountTimer = setTimeout(() => void this.attemptAccountChange(change), 0);
+    this.accountTimer.unref?.();
+  }
+
+  /**
+   * Brings in the account's Stella on the automatic-update rule: a change that only swaps the interface after a
+   * quiet moment, one that restarts or reloads Stella only while no Stella window is in front. A merge that needs
+   * a task starts at once (it changes nothing here until its result goes in, on the same rule).
+   */
+  private async attemptAccountChange(change: NonNullable<AppSourceService["accountChange"]>) {
+    this.accountTimer = null;
+    const current = this.accountChange;
+    if (this.disposed || current?.tip !== change.tip || current.head !== change.head) return;
+    if (this.busy || this.state.merging) return;
+    const key = `${change.head}:${change.tip}`;
+    if (this.accountTried.has(key)) return;
+    const record = await this.preparer.peek(change.head, change.tip);
+    const installs = installsItself(record);
+    let restart: boolean | null = null;
+    let moment: Awaited<ReturnType<AppSourceService["quietMoment"]>> = null;
+    if (installs) {
+      restart = await this.disrupts(record.to).catch(() => true);
+      moment = await this.quietMoment(restart);
+      if (!moment) {
+        this.accountTimer = setTimeout(() => void this.attemptAccountChange(change), AUTO_UPDATE_POLL_MS);
+        this.accountTimer.unref?.();
+        return;
+      }
+    }
+    if (this.accountTried.size > 64) this.accountTried.clear();
+    this.accountTried.add(key);
+    this.options.log("app-source.account-change", {
+      tip: change.tip.slice(0, 12),
+      ...(installs ? { restart, moment } : { merge: true }),
+    });
+    const result = await this.exclusive((cwd) => this.takeAccount(cwd, change));
+    this.options.log("app-source.account-change-done", {
+      tip: change.tip.slice(0, 12),
+      ok: result.ok,
+      ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
+    });
+  }
+
+  private async noteChangeArrived(to: string, change: { summary: string; device: string }) {
+    await this.saveIntent((intent) => {
+      intent.arrived = { sha: to, from: change.device || null, change: change.summary, at: Date.now() };
+    });
   }
 
   private async draftTip(name: string) {
@@ -2885,9 +3015,10 @@ export class AppSourceService {
           });
         }
       }
+      // Versions and changes from other computers skipped before one account was one Stella everywhere aren't kept.
       this.skipped = new Set(
         Array.isArray(saved)
-          ? saved.filter((key): key is string => typeof key === "string")
+          ? saved.filter((key): key is string => typeof key === "string" && SKIP_KEY.test(key))
           : [],
       );
     }
@@ -2958,11 +3089,13 @@ export class AppSourceService {
     this.updateWatch?.stop();
     this.updateWatch = null;
     this.update = null;
+    this.accountAutoUpdate = undefined;
+    this.autoUpdateSeeded = false;
     if (!baseUrl) return;
     const stop = this.backendClient(baseUrl).watch(
       "appSource.update",
       {},
-      (value) => this.onUpdate(value.update),
+      (value) => this.onUpdate(value.update, value.autoUpdate),
       (error) =>
         this.options.log("app-source.update-watch-failed", {
           message: errorMessage(error),

@@ -2795,7 +2795,6 @@
         "fromDevice": "Thay đổi bạn đã thực hiện trên {device}",
         "fromOtherComputer": "Thay đổi bạn đã thực hiện trên máy tính khác",
         "fromOtherComputers": "Thay đổi từ máy tính khác của bạn",
-        "get": "Lấy",
         "history": "Lịch sử",
         "justNow": "Vừa xong",
         "newVersion": "Phiên bản Stella mới",
@@ -2809,8 +2808,8 @@
         "waiting": "Đang chờ",
         "upToDateTitle": "Bạn đang dùng bản mới nhất",
         "upToDateBody": "Các phiên bản mới của Stella sẽ hiện ở đây.",
-        "notSharedConflict": "Các thay đổi thực hiện ở đây không đến được các máy tính khác của bạn: chúng xung đột với một thay đổi từ máy tính khác. Hãy lấy thay đổi đó để chia sẻ chúng.",
-        "notSharedBuild": "Các thay đổi thực hiện ở đây không đến được các máy tính khác của bạn: cùng với một thay đổi từ máy tính khác, Stella sẽ không build được. Hãy lấy thay đổi đó để chia sẻ chúng.",
+        "notSharedConflict": "Các thay đổi thực hiện ở đây chưa đến được các máy tính khác của bạn: chúng xung đột với một thay đổi thực hiện trên máy khác. Chúng sẽ được gửi đi khi Stella đã hợp nhất cả hai.",
+        "notSharedBuild": "Các thay đổi thực hiện ở đây chưa đến được các máy tính khác của bạn: cùng với một thay đổi trên máy khác, Stella sẽ không build được. Chúng sẽ được gửi đi khi Stella đã hợp nhất cả hai.",
         "developerCheckout": "Stella đang chạy từ bản checkout của nhà phát triển tại đây: các bản cập nhật không thay đổi nó và không có gì được chia sẻ với các máy tính khác của bạn."
       },
       "updating": "Đang cập nhật…",
@@ -2818,24 +2817,14 @@
       "downloadingUpdate": "Đang tải bản cập nhật…",
       "afterRecording": "Sau khi ghi xong",
       "afterReply": "Sau khi Stella trả lời xong",
-      "devices": {
-        "thisComputer": "Máy tính này",
-        "offline": "Sẽ nhận khi bật lại",
-        "updateThisOnly": "Chỉ cập nhật máy tính này",
-        "updateAll": "Cập nhật tất cả máy tính của bạn"
-      },
       "conflicts": {
         "title": "Bản cập nhật này trùng với thay đổi của bạn",
         "unsure": "Một tác vụ sẽ hợp nhất khi bạn cập nhật",
         "allowance": "Việc hợp nhất dùng một phần hạn mức miễn phí của bạn"
       },
-      "arrived": {
-        "fromJustNow": "Đã cập nhật từ {device} vừa xong",
-        "fromAgo": "Đã cập nhật từ {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Tự động cập nhật",
-        "detail": "Stella tự cài đặt các phiên bản mới. Những bản cần khởi động lại Stella sẽ chờ đến khi bạn chuyển sang ứng dụng khác."
+        "detail": "Stella tự cài đặt phiên bản mới trên tất cả máy tính của bạn. Những bản cần khởi động lại Stella sẽ chờ đến khi bạn chuyển sang ứng dụng khác."
       }
     },
     "audioPlayer": {

@@ -2817,7 +2817,6 @@
         "fromDevice": "O modificare făcută pe {device}",
         "fromOtherComputer": "O modificare făcută pe celălalt computer",
         "fromOtherComputers": "Modificări de pe celălalt computer",
-        "get": "Preia",
         "history": "Istoric",
         "justNow": "Chiar acum",
         "newVersion": "Versiune nouă de Stella",
@@ -2831,8 +2830,8 @@
         "waiting": "În așteptare",
         "upToDateTitle": "Ești la zi",
         "upToDateBody": "Versiunile noi ale Stella apar aici.",
-        "notSharedConflict": "Modificările făcute aici nu ajung pe celelalte computere ale tale: intră în conflict cu o modificare de pe alt computer. Obține acea modificare ca să le partajezi.",
-        "notSharedBuild": "Modificările făcute aici nu ajung pe celelalte computere ale tale: împreună cu o modificare de pe alt computer, Stella nu s-ar compila. Obține acea modificare ca să le partajezi.",
+        "notSharedConflict": "Modificările făcute aici nu au ajuns încă pe celelalte computere ale tale: intră în conflict cu o modificare făcută pe alt computer. Vor pleca după ce Stella le îmbină pe cele două.",
+        "notSharedBuild": "Modificările făcute aici nu au ajuns încă pe celelalte computere ale tale: împreună cu o modificare de pe alt computer, Stella nu s-ar compila. Vor pleca după ce Stella le îmbină pe cele două.",
         "developerCheckout": "Stella rulează aici dintr-o copie de dezvoltator: actualizările nu o modifică și nimic nu este partajat cu celelalte computere ale tale."
       },
       "updating": "Se actualizează…",
@@ -2840,24 +2839,14 @@
       "downloadingUpdate": "Se descarcă actualizarea…",
       "afterRecording": "După înregistrare",
       "afterReply": "După ce Stella termină răspunsul",
-      "devices": {
-        "thisComputer": "Acest computer",
-        "offline": "O primește când pornește din nou",
-        "updateThisOnly": "Actualizează doar acest computer",
-        "updateAll": "Actualizează toate computerele tale"
-      },
       "conflicts": {
         "title": "Această actualizare se suprapune cu modificările tale",
         "unsure": "O sarcină le îmbină când actualizezi",
         "allowance": "Îmbinarea folosește o parte din alocarea ta gratuită"
       },
-      "arrived": {
-        "fromJustNow": "Actualizat de pe {device} chiar acum",
-        "fromAgo": "Actualizat de pe {device} {ago}"
-      },
       "autoUpdate": {
         "label": "Actualizări automate",
-        "detail": "Stella instalează singură versiunile noi. Cele care repornesc Stella așteaptă până treci la altă aplicație."
+        "detail": "Stella instalează singură versiunile noi pe toate computerele tale. Cele care repornesc Stella așteaptă până treci în altă aplicație."
       }
     },
     "audioPlayer": {

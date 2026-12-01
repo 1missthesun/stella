@@ -2806,7 +2806,6 @@
         "fromDevice": "{device} üzerinde yaptığınız bir değişiklik",
         "fromOtherComputer": "Diğer bilgisayarınızda yaptığınız bir değişiklik",
         "fromOtherComputers": "Diğer bilgisayarınızdan değişiklikler",
-        "get": "Al",
         "history": "Geçmiş",
         "justNow": "Az önce",
         "newVersion": "Stella'nın yeni sürümü",
@@ -2820,8 +2819,8 @@
         "waiting": "Bekliyor",
         "upToDateTitle": "Her şey güncel",
         "upToDateBody": "Stella'nın yeni sürümleri burada görünür.",
-        "notSharedConflict": "Burada yapılan değişiklikler diğer bilgisayarlarınıza ulaşmıyor: başka bir bilgisayardaki bir değişiklikle çakışıyorlar. Paylaşmak için o değişikliği alın.",
-        "notSharedBuild": "Burada yapılan değişiklikler diğer bilgisayarlarınıza ulaşmıyor: başka bir bilgisayardaki bir değişiklikle birlikte Stella derlenmiyor. Paylaşmak için o değişikliği alın.",
+        "notSharedConflict": "Burada yapılan değişiklikler henüz diğer bilgisayarlarına ulaşmadı: başka bir bilgisayarda yapılan bir değişiklikle çakışıyorlar. Stella ikisini birleştirdiğinde gönderilecekler.",
+        "notSharedBuild": "Burada yapılan değişiklikler henüz diğer bilgisayarlarına ulaşmadı: başka bir bilgisayardaki bir değişiklikle birlikte Stella derlenmiyor. Stella ikisini birleştirdiğinde gönderilecekler.",
         "developerCheckout": "Stella burada bir geliştirici kopyasından çalışıyor: güncellemeler onu değiştirmez ve diğer bilgisayarlarınızla hiçbir şey paylaşılmaz."
       },
       "updating": "Güncelleniyor…",
@@ -2829,24 +2828,14 @@
       "downloadingUpdate": "Güncelleme indiriliyor…",
       "afterRecording": "Kaydınızdan sonra",
       "afterReply": "Stella yanıtını bitirince",
-      "devices": {
-        "thisComputer": "Bu bilgisayar",
-        "offline": "Yeniden açıldığında alacak",
-        "updateThisOnly": "Yalnızca bu bilgisayarı güncelle",
-        "updateAll": "Tüm bilgisayarlarını güncelle"
-      },
       "conflicts": {
         "title": "Bu güncelleme değişikliklerinle çakışıyor",
         "unsure": "Güncellediğinde bir görev bunları birleştirir",
         "allowance": "Birleştirme ücretsiz kotanın bir kısmını kullanır"
       },
-      "arrived": {
-        "fromJustNow": "Az önce {device} üzerinden güncellendi",
-        "fromAgo": "{ago} {device} üzerinden güncellendi"
-      },
       "autoUpdate": {
         "label": "Otomatik güncellemeler",
-        "detail": "Stella yeni sürümleri kendisi yükler. Stella'yı yeniden başlatanlar, başka bir uygulamaya geçene kadar bekler."
+        "detail": "Stella yeni sürümleri tüm bilgisayarlarına kendisi yükler. Stella'yı yeniden başlatanlar, başka bir uygulamaya geçene kadar bekler."
       }
     },
     "audioPlayer": {

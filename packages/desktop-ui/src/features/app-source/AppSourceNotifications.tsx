@@ -47,7 +47,8 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
   const relayed = useRelayedAgents(conversationId);
   const pending = usePendingAppSourceAction();
   const api = appSourceApi();
-  const arrivedSha = state?.arrived?.sha ?? null;
+  // A change from another of the account's computers isn't a release: it has no What's new.
+  const arrivedSha = state?.arrived && !state.arrived.change ? state.arrived.sha : null;
   const news = useMemo(() => (arrivedSha ? releaseNewIn(arrivedSha) : null), [arrivedSha]);
   const items: NotificationInput[] = [];
 
@@ -66,22 +67,34 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
       )
     ) {
       const key = `arrived:${arrived.flip}`;
+      const change = arrived.change;
       items.push({
         id: `app-source:arrived:${arrived.sha}`,
-        kind: "update",
-        title: t("shell.notifications.stellaUpdated"),
+        kind: change !== undefined ? "device-change" : "update",
+        title:
+          change === undefined
+            ? t("shell.notifications.stellaUpdated")
+            : arrived.from
+              ? t("shell.appSource.updates.fromDevice", { device: deviceLabel(arrived.from) })
+              : t("shell.appSource.updates.fromOtherComputer"),
         detail: arrived.undone
           ? t("shell.notifications.undone")
-          : news
-            ? releaseSummary(news)
-            : arrived.from
-              ? t("shell.notifications.updatedFrom", { device: deviceLabel(arrived.from) })
-              : t("shell.appSource.updates.newVersionDetail"),
-        more: {
-          label: t("shell.notifications.more"),
-          lasting: news ? { open: "whats-new", release: releaseKey(news) } : { open: "whats-new" },
-          run: () => whatsNewDialog.open(news ? releaseKey(news) : undefined),
-        },
+          : change !== undefined
+            ? describeChange(t, change)
+            : news
+              ? releaseSummary(news)
+              : arrived.from
+                ? t("shell.notifications.updatedFrom", { device: deviceLabel(arrived.from) })
+                : t("shell.appSource.updates.newVersionDetail"),
+        ...(change === undefined
+          ? {
+              more: {
+                label: t("shell.notifications.more"),
+                lasting: news ? { open: "whats-new" as const, release: releaseKey(news) } : { open: "whats-new" as const },
+                run: () => whatsNewDialog.open(news ? releaseKey(news) : undefined),
+              },
+            }
+          : {}),
         createdAt: arrived.date,
         busy: pending === key,
         busyLabel: arrived.undone ? t("shell.appSource.updating") : t("shell.appSource.updates.undoing"),
@@ -126,28 +139,6 @@ export const AppSourceNotifications = memo(function AppSourceNotifications({
       if (offer.kind === "version") continue;
       if (merging && !offer.adding) continue;
       const adding = offer.adding || pending === offer.key;
-      if (offer.kind === "other-computer") {
-        items.push({
-          id: `app-source:remote:${offer.key}`,
-          kind: "device-change",
-          title: offer.device
-            ? t("shell.appSource.updates.fromDevice", { device: deviceLabel(offer.device) })
-            : t("shell.appSource.updates.fromOtherComputer"),
-          detail: describeChange(t, offer.summary),
-          busy: adding,
-          busyLabel: t("shell.appSource.updates.adding"),
-          actions: [
-            {
-              label: t("shell.appSource.updates.get"),
-              primary: true,
-              keep: true,
-              disabled: blocked && !adding,
-              run: act(offer.key, () => addOffer(offer)),
-            },
-          ],
-        });
-        continue;
-      }
       if (offer.agentId && relayed.has(offer.agentId)) continue;
       const shape = offer.restart
         ? t("shell.appSource.restarts")

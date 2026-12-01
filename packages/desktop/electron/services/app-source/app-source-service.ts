@@ -790,6 +790,12 @@ export class AppSourceService {
     if (!this.forkBranch) throw new PlainFailure("nothing", "Nothing new from your other computers.");
     const ref = `${FORK_REF_PREFIX}${this.forkBranch}`;
     const tip = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    if (await this.bringsReturnedFrom(cwd, await git(cwd, ["rev-parse", "HEAD"]), ref, tip)) {
+      throw new PlainFailure(
+        "nothing",
+        "The changes from your other computers include the version Stella went back from. They'll come with the next version.",
+      );
+    }
     return await this.take(cwd, {
       wanted: { kind: "draft", name: remoteMergeDraftName(tip), at: Date.now() },
       kind: "remote",
@@ -815,6 +821,9 @@ export class AppSourceService {
     const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (await isAncestor(cwd, version, head)) throw new PlainFailure("nothing", "No update is available.");
+    if (await this.bringsReturnedFrom(cwd, head, UPSTREAM_REF, version)) {
+      throw new PlainFailure("nothing", "No update is available.");
+    }
     if (!auto) await this.announceApply(version);
     const target = await this.updateTarget(cwd, head, version);
     const prepared = await this.preparer.recordFor(head, target.tip);
@@ -2844,13 +2853,9 @@ export class AppSourceService {
     ).stdout.trim();
     if (!tip || tip === head || (await isAncestor(cwd, tip, head))) return null;
     // The launcher went back from this version because it couldn't start here: not offered
-    // or taken again until a newer one is published, as the launcher itself does.
-    if (ref === UPSTREAM_REF) {
-      const fled = (
-        await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`])
-      ).stdout.trim();
-      if (fled && (await isAncestor(cwd, tip, fled))) return null;
-    }
+    // or taken again until a newer one is published, as the launcher itself does, whether it
+    // comes as the published version or inside the account's fork.
+    if (await this.bringsReturnedFrom(cwd, head, ref, tip)) return null;
     const tipOf = async (name: string) =>
       (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]))
         .stdout.trim();
@@ -2885,6 +2890,34 @@ export class AppSourceService {
     if (this.offers.size > 16) this.offers.clear();
     this.offers.set(key, offer);
     return offer;
+  }
+
+  /**
+   * Whether taking `tip` (from `ref`) would bring back the published version the launcher went
+   * back from (RETURNED_FROM_REF) because it couldn't start here. What decides is the published
+   * baseline `tip` brings, not the ref it comes by: the upstream tip itself, or for the fork the
+   * newest published version it holds. A fork whose own changes sit on that version is held
+   * until it carries a later published version (or this install has the version by other means).
+   */
+  private async bringsReturnedFrom(cwd: string, head: string, ref: string, tip: string) {
+    const fled = (
+      await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${RETURNED_FROM_REF}^{commit}`])
+    ).stdout.trim();
+    if (!fled) return false;
+    const upstream =
+      ref === UPSTREAM_REF
+        ? tip
+        : this.upstreamTracked
+          ? (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim()
+          : "";
+    // Without the published history to tell versions from changes, anything the fork shares with
+    // the version gone back from (and this install doesn't have) counts as that version.
+    const baseline =
+      ref === UPSTREAM_REF
+        ? tip
+        : (await gitRaw(cwd, ["merge-base", tip, upstream || fled])).stdout.trim();
+    if (!baseline || (await isAncestor(cwd, baseline, head))) return false;
+    return await isAncestor(cwd, baseline, fled);
   }
 
   private async bringsChange(

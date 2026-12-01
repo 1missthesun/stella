@@ -122,20 +122,22 @@ export function CloudHomeSettings({
           </View>
         </View>
 
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowCopy}>
-            <Text style={settingsStyles.rowLabel}>{t("settings.emotes.title")}</Text>
-            <Text style={settingsStyles.rowSub}>{t("settings.emotes.description")}</Text>
+        {emotes.available ? (
+          <View style={settingsStyles.row}>
+            <View style={settingsStyles.rowCopy}>
+              <Text style={settingsStyles.rowLabel}>{t("settings.emotes.title")}</Text>
+              <Text style={settingsStyles.rowSub}>{t("settings.emotes.description")}</Text>
+            </View>
+            <View style={styles.controlWrap}>
+              <GlassToggle
+                value={emotes.enabled}
+                disabled={emotes.loading}
+                onValueChange={emotes.setEmotesEnabled}
+                accessibilityLabel={t("settings.emotes.title")}
+              />
+            </View>
           </View>
-          <View style={styles.controlWrap}>
-            <GlassToggle
-              value={emotes.enabled}
-              disabled={emotes.loading}
-              onValueChange={emotes.setEmotesEnabled}
-              accessibilityLabel={t("settings.emotes.title")}
-            />
-          </View>
-        </View>
+        ) : null}
       </View>
 
       {memoryPreference.issue ? (

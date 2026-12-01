@@ -87,6 +87,7 @@ export function useEmotesPreference(identity: CloudConversationIdentity | null) 
 
   return {
     enabled: pending ?? accountEnabled,
+    available: live.value?.emotesAvailable === true,
     loading: live.value === undefined && live.error === undefined,
     setEmotesEnabled,
   };

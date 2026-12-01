@@ -10,10 +10,11 @@ import { SettingsToggleCard } from "./settings-toggle-card";
 export function EmotesSettingsCard() {
   const t = useT();
   const { isCloudConversationReady } = useCloudConversationSession();
-  const saved = useBackendValue("preferences.get", isCloudConversationReady ? {} : "skip")?.emotesEnabled;
+  const prefs = useBackendValue("preferences.get", isCloudConversationReady ? {} : "skip");
+  const saved = prefs?.emotesEnabled;
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (!isCloudConversationReady) return null;
+  if (!isCloudConversationReady || prefs?.emotesAvailable !== true) return null;
   const change = (next: boolean) => {
     setPending(next);
     setError(null);

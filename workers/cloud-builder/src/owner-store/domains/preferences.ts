@@ -18,6 +18,19 @@ const TELEMETRY_ENABLED_KEY = "telemetry_enabled";
 const EMOTES_ENABLED_KEY = "emotes_enabled";
 const SUPPORT_UNTIL_KEY = "support_access_until";
 const SUPPORT_LOG_KEY = "support_access_log";
+/**
+ * Emotes rollout gate (personal-only testing, DMCA-1087934): only accounts whose owner id
+ * appears in the EMOTES_ALLOWLIST worker var may turn Emotes on; "*" allows any signed-in
+ * account (dev/preview only). Unset/empty allows nobody. The stored preference is inert for
+ * everyone else: reads report it off and writes are ignored.
+ */
+const emotesAvailableFor = (env: Cloudflare.Env, ownerId: string): boolean => {
+  const allowlist = env.EMOTES_ALLOWLIST;
+  if (typeof allowlist !== "string" || allowlist.trim() === "") return false;
+  const ids = allowlist.split(",").map((id) => id.trim()).filter(Boolean);
+  return ids.includes("*") || ids.includes(ownerId);
+};
+
 const SUPPORT_GRANT_MS = 24 * 60 * 60 * 1000;
 const SUPPORT_LOG_MAX = 50;
 
@@ -38,7 +51,7 @@ const isLocale = (value: string | null | undefined): value is PreferenceLocale =
 const isBrowser = (value: string | null | undefined): value is PreferredBrowser =>
   typeof value === "string" && (PREFERRED_BROWSERS as readonly string[]).includes(value);
 
-const readPreferences = (db: OwnerDbReader): Preferences => {
+const readPreferences = (db: OwnerDbReader, emotesAvailable = false): Preferences => {
   const values = new Map(
     db
       .all<{ key: string; value: string }>("SELECT key, value FROM preferences")
@@ -68,7 +81,8 @@ const readPreferences = (db: OwnerDbReader): Preferences => {
     locale: isLocale(locale) ? locale : null,
     preferredBrowser: isBrowser(browser) ? browser : null,
     telemetryEnabled: values.get(TELEMETRY_ENABLED_KEY) !== "0",
-    emotesEnabled: values.get(EMOTES_ENABLED_KEY) === "1",
+    emotesEnabled: emotesAvailable && values.get(EMOTES_ENABLED_KEY) === "1",
+    emotesAvailable,
     supportAccessUntil:
       Number.isSafeInteger(untilRaw) && untilRaw > Date.now() ? untilRaw : null,
     supportAccessLog,
@@ -113,7 +127,7 @@ const setSupportAccess = (ctx: OwnerContext, grant: boolean): Preferences => {
     at: ctx.now,
     action: grant ? "granted" : "revoked",
   });
-  return readPreferences(ctx.db);
+  return readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId));
 };
 
 const setPreferences = (
@@ -139,8 +153,9 @@ const setPreferences = (
   if (args.preferredBrowser !== undefined) write(PREFERRED_BROWSER_KEY, args.preferredBrowser);
   if (args.telemetryEnabled !== undefined)
     write(TELEMETRY_ENABLED_KEY, args.telemetryEnabled ? "1" : "0");
-  if (args.emotesEnabled !== undefined) write(EMOTES_ENABLED_KEY, args.emotesEnabled ? "1" : "0");
-  return readPreferences(ctx.db);
+  if (args.emotesEnabled !== undefined && emotesAvailableFor(ctx.env, ctx.ownerId))
+    write(EMOTES_ENABLED_KEY, args.emotesEnabled ? "1" : "0");
+  return readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId));
 };
 
 export const preferencesDomain = {
@@ -149,7 +164,7 @@ export const preferencesDomain = {
   views: {
     "preferences.get": {
       parse: empty(),
-      read: (ctx) => readPreferences(ctx.db),
+      read: (ctx) => readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)),
     },
   },
   calls: {
@@ -177,14 +192,15 @@ export const preferencesDomain = {
   },
   internal: {
     "preferences.telemetryEnabled": (ctx) =>
-      readPreferences(ctx.db).telemetryEnabled,
-    "preferences.emotesEnabled": (ctx) => readPreferences(ctx.db).emotesEnabled,
+      readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)).telemetryEnabled,
+    "preferences.emotesEnabled": (ctx) =>
+      readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId)).emotesEnabled,
     "support.recordAccess": (ctx, args) => {
       const tool =
         typeof (args as { tool?: unknown } | null)?.tool === "string"
           ? ((args as { tool: string }).tool.slice(0, 64) || "unknown")
           : "unknown";
-      const preferences = readPreferences(ctx.db);
+      const preferences = readPreferences(ctx.db, emotesAvailableFor(ctx.env, ctx.ownerId));
       if (!preferences.supportAccessUntil) {
         throw new RpcError(
           "FORBIDDEN",

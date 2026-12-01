@@ -52,6 +52,8 @@ export type Preferences = {
   telemetryEnabled: boolean;
   /** Stella uses 7TV and BetterTTV emotes in place of emoji. Off unless turned on. */
   emotesEnabled: boolean;
+  /** Whether this account may turn Emotes on at all (allowlisted accounts only; the toggle hides when false). */
+  emotesAvailable: boolean;
   supportAccessUntil: number | null;
   supportAccessLog: SupportAccessEntry[];
 };

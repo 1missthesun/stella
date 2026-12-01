@@ -103,6 +103,7 @@ import {
   teammateWaker,
   resultWaitingFor,
   resultWakers,
+  WAKER_MAX_CHARS,
   WAKERS_MAX,
 } from "@stella/contracts/agent-waiting";
 import { resolveCurrentDeviceId } from "./devices.js";
@@ -5959,7 +5960,7 @@ export const agentThreadsDomain = {
         result: optional(string({ max: AGENT_REPORT_MAX_CHARS + AGENT_REPORT_NOTE_MAX_CHARS })),
         error: optional(string({ max: AGENT_REPORT_MAX_CHARS + AGENT_REPORT_NOTE_MAX_CHARS })),
         waitingFor: optional(string({ max: 1_000 })),
-        wakers: optional(array(string({ max: 300 }), { max: WAKERS_MAX })),
+        wakers: optional(array(string({ max: WAKER_MAX_CHARS }), { max: WAKERS_MAX })),
         done: optional(literal(true)),
         finished: optional(literal(true)),
       }),

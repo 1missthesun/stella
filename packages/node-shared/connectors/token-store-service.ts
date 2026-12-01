@@ -9,6 +9,7 @@ import {
   removeConnectorAndUnreferencedTokens,
   writeStoredConnectorToken,
   type ConnectorCredentialProcess,
+  type ConnectorTokenCommit,
   type ConnectorTokenPayload,
 } from "./token-store.js";
 
@@ -18,6 +19,12 @@ import {
  * successful answer carries `authority`; a writer that predates it omits it,
  * and requesters refuse such a writer for anything that needs a revision,
  * a pending reference or a combined removal.
+ *
+ * Saves and deletes name what they are: a save is a new sign-in
+ * (`commit: "sign-in"`) or a refresh fenced by its lease and revision, and a
+ * delete is an explicit `intent: "forget"`. A writer that predates these
+ * sends neither and is refused, since its saves can't be told apart from an
+ * unfenced refresh commit.
  */
 export type ConnectorTokenStoreRequest =
   | { operation: "load"; tokenKey: string }
@@ -25,10 +32,11 @@ export type ConnectorTokenStoreRequest =
       operation: "save";
       tokenKey: string;
       payload: ConnectorTokenPayload;
+      commit?: "sign-in" | "refresh";
       expectedRevision?: number;
       refreshLease?: string;
     }
-  | { operation: "delete"; tokenKeys: string[] }
+  | { operation: "delete"; tokenKeys: string[]; intent?: "forget" }
   | { operation: "claim"; tokenKey: string; owner: ConnectorCredentialProcess }
   | { operation: "release-claim"; claimId: string }
   | { operation: "refresh-begin"; tokenKey: string; owner: ConnectorCredentialProcess }
@@ -66,6 +74,17 @@ const owner = (value: unknown): ConnectorCredentialProcess | null => {
 
 const INVALID = { ok: false as const, reason: "invalid_request" };
 
+const OUTDATED_CLIENT = { ok: false as const, reason: "credential_client_outdated" };
+
+const commitOf = (request: Record<string, unknown>): ConnectorTokenCommit | null => {
+  const lease = text(request.refreshLease);
+  if (typeof request.expectedRevision === "number" && lease) {
+    return { kind: "refresh", expectedRevision: request.expectedRevision, lease };
+  }
+  if (request.commit === "sign-in") return { kind: "sign-in" };
+  return null;
+};
+
 export const serveConnectorTokenStoreRequest = async (
   stellaDataDir: string,
   raw: unknown,
@@ -84,12 +103,9 @@ export const serveConnectorTokenStoreRequest = async (
       if (!tokenKey || !payload || typeof payload !== "object" || !text(payload.accessToken)) {
         return INVALID;
       }
-      const saved = await writeStoredConnectorToken(stellaDataDir, tokenKey, payload, {
-        ...(typeof request.expectedRevision === "number"
-          ? { expectedRevision: request.expectedRevision }
-          : {}),
-        ...(text(request.refreshLease) ? { refreshLease: text(request.refreshLease)! } : {}),
-      });
+      const commit = commitOf(request);
+      if (!commit) return request.commit === "refresh" ? INVALID : OUTDATED_CLIENT;
+      const saved = await writeStoredConnectorToken(stellaDataDir, tokenKey, payload, commit);
       return {
         ok: true,
         authority,
@@ -100,6 +116,7 @@ export const serveConnectorTokenStoreRequest = async (
     }
     case "delete": {
       if (!Array.isArray(request.tokenKeys)) return INVALID;
+      if (request.intent !== "forget") return OUTDATED_CLIENT;
       await deleteStoredConnectorTokens(
         stellaDataDir,
         request.tokenKeys.filter((key): key is string => typeof key === "string"),

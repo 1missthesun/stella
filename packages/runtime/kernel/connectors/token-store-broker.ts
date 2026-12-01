@@ -1,6 +1,7 @@
 import type {
   ConnectorCredentialProcess,
   ConnectorRemoval,
+  ConnectorTokenCommit,
   ConnectorTokenPayload,
 } from "@stella/node-shared/connectors/token-store.js";
 import { CONNECTOR_CREDENTIAL_AUTHORITY } from "@stella/node-shared/connectors/token-store.js";
@@ -28,8 +29,9 @@ export type ConnectorTokenStoreBroker = {
   save: (
     tokenKey: string,
     payload: ConnectorTokenPayload,
-    options?: { expectedRevision?: number; refreshLease?: string },
+    commit: ConnectorTokenCommit,
   ) => Promise<BrokeredConnectorTokenSave>;
+  /** Forgets these keys outright (a sign-out or a discarded pending sign-in). */
   delete: (tokenKeys: string[]) => Promise<void>;
   /** Registers a pending reference for a connector being added; returns the claim id. */
   claim: (tokenKey: string, owner: ConnectorCredentialProcess) => Promise<string>;
@@ -111,21 +113,23 @@ export const createConnectorTokenStoreBroker = (
       const result = await call({ operation: "load", tokenKey });
       return { payload: result.payload ?? null, revision: revisionOf(result) };
     },
-    save: async (tokenKey, payload, options) => {
-      const conditional =
-        options?.expectedRevision !== undefined || options?.refreshLease !== undefined;
+    save: async (tokenKey, payload, commit) => {
+      const conditional = commit.kind === "refresh";
       if (conditional && !(await writerHasAuthority())) {
         throw new ConnectorCredentialUpgradeRequiredError("commit a refreshed sign-in");
       }
-      const result = await call({
-        operation: "save",
-        tokenKey,
-        payload,
-        ...(options?.expectedRevision !== undefined
-          ? { expectedRevision: options.expectedRevision }
-          : {}),
-        ...(options?.refreshLease !== undefined ? { refreshLease: options.refreshLease } : {}),
-      });
+      const result = await call(
+        commit.kind === "refresh"
+          ? {
+              operation: "save",
+              tokenKey,
+              payload,
+              commit: "refresh",
+              expectedRevision: commit.expectedRevision,
+              refreshLease: commit.lease,
+            }
+          : { operation: "save", tokenKey, payload, commit: "sign-in" },
+      );
       if (conditional && (!hasAuthority(result) || typeof result.committed !== "boolean")) {
         throw new ConnectorCredentialUpgradeRequiredError("commit a refreshed sign-in");
       }
@@ -137,7 +141,7 @@ export const createConnectorTokenStoreBroker = (
       };
     },
     delete: async (tokenKeys) => {
-      await call({ operation: "delete", tokenKeys });
+      await call({ operation: "delete", tokenKeys, intent: "forget" });
     },
     claim: async (tokenKey, owner) => {
       const result = await callWithAuthority(

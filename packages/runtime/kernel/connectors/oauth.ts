@@ -96,7 +96,7 @@ export const saveConnectorTokenPayload = async (
   tokenKey: string,
   payload: ConnectorTokenPayload,
 ) => {
-  await connectorCredentialStore(stellaAppDir).save(tokenKey, payload);
+  await connectorCredentialStore(stellaAppDir).save(tokenKey, payload, { kind: "sign-in" });
 };
 
 const loadConnectorTokenEntry = (
@@ -149,7 +149,7 @@ const needsRefresh = (payload: ConnectorTokenPayload) =>
   Boolean(payload.expiresAt && payload.expiresAt <= serverNow() + 30_000);
 
 const REFRESH_WAIT_POLL_MS = 250;
-/** A holder's lease lasts 120s; waiting past it means the holder is stuck, so give up retryably. */
+/** A holder's exchange times out at 60s; waiting well past it means the holder is stuck, so give up retryably. */
 const REFRESH_WAIT_LIMIT_MS = 130_000;
 
 /** Another process is still exchanging this key's refresh grant; a later attempt reuses its result. */
@@ -173,14 +173,17 @@ export class ConnectorRefreshBusyError extends Error {
 const refreshFromCurrentRow = async (
   stellaAppDir: string,
   tokenKey: string,
+  replacing?: string,
 ): Promise<ConnectorTokenPayload | null> => {
   const store = connectorCredentialStore(stellaAppDir);
   const startedAt = steadyNow();
+  const stale = (payload: ConnectorTokenPayload) =>
+    needsRefresh(payload) || (replacing !== undefined && payload.accessToken === replacing);
   for (;;) {
     const turn = await store.beginRefresh(tokenKey, thisConnectorCredentialProcess());
     const payload = usablePayload(turn.payload);
     if (!turn.admitted) {
-      if (!payload || !needsRefresh(payload)) return payload;
+      if (!payload || !stale(payload)) return payload;
       if (steadyNow() - startedAt > REFRESH_WAIT_LIMIT_MS) {
         throw new ConnectorRefreshBusyError(tokenKey);
       }
@@ -193,7 +196,7 @@ const refreshFromCurrentRow = async (
     }
     let committed = false;
     try {
-      if (!payload || !needsRefresh(payload)) return payload;
+      if (!payload || !stale(payload)) return payload;
       let next: ConnectorTokenPayload | null;
       try {
         next = await exchangeRefreshGrant(payload);
@@ -208,8 +211,9 @@ const refreshFromCurrentRow = async (
       }
       if (!next) return null;
       const saved = await store.save(tokenKey, next, {
+        kind: "refresh",
         expectedRevision: turn.revision,
-        refreshLease: turn.lease,
+        lease: turn.lease,
       });
       committed = saved.committed;
       return saved.committed ? next : usablePayload(saved.payload);
@@ -227,6 +231,7 @@ const connectorRefreshLatches = new Map<
 const refreshConnectorAccessTokenDeduped = (
   stellaAppDir: string,
   tokenKey: string,
+  replacing?: string,
 ): Effect.Effect<ConnectorTokenPayload | null, unknown> =>
   Effect.gen(function* () {
     const latchKey = `${stellaAppDir}\0${tokenKey}`;
@@ -237,7 +242,7 @@ const refreshConnectorAccessTokenDeduped = (
     const latch = Deferred.makeUnsafe<ConnectorTokenPayload | null, unknown>();
     connectorRefreshLatches.set(latchKey, latch);
     const exit = yield* Effect.exit(
-      tryConnectorOp(() => refreshFromCurrentRow(stellaAppDir, tokenKey)),
+      tryConnectorOp(() => refreshFromCurrentRow(stellaAppDir, tokenKey, replacing)),
     );
     if (connectorRefreshLatches.get(latchKey) === latch) {
       connectorRefreshLatches.delete(latchKey);
@@ -245,6 +250,18 @@ const refreshConnectorAccessTokenDeduped = (
     yield* Deferred.done(latch, exit);
     return yield* exit;
   });
+
+/**
+ * Replaces `replacing`, an access token the caller found expired or refused,
+ * through the credential authority's refresh turn; a key that already holds
+ * a newer token returns it without another exchange.
+ */
+export const refreshConnectorAccessToken = (
+  stellaAppDir: string,
+  tokenKey: string,
+  replacing: string,
+): Promise<ConnectorTokenPayload | null> =>
+  runConnectorEffect(refreshConnectorAccessTokenDeduped(stellaAppDir, tokenKey, replacing));
 
 /**
  * With `owner`, a refused refresh grant surfaces as that connector's

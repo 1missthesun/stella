@@ -6,7 +6,6 @@ import {
   protectValue,
   unprotectValue,
 } from "../shared/protected-storage.js";
-import { savedAgeMs } from "@stella/contracts/server-clock";
 import { withFileMutex } from "../shared/file-mutex.js";
 import { writePrivateFile } from "../shared/private-fs.js";
 import {
@@ -49,10 +48,7 @@ type PendingReference = ConnectorCredentialProcess & { tokenKey: string };
 type RefreshLease = ConnectorCredentialProcess & { lease: string; startedAt: number };
 
 /** Bumped only when a requester must refuse a writer without it; responses carry it as `authority`. */
-export const CONNECTOR_CREDENTIAL_AUTHORITY = 2;
-
-/** Longer than a refresh exchange may take (its request times out at 60s). */
-const REFRESH_LEASE_MS = 120_000;
+export const CONNECTOR_CREDENTIAL_AUTHORITY = 3;
 
 let ownIdentity: string | null | undefined;
 
@@ -192,7 +188,11 @@ const updateTokenStore = <T>(
     return result;
   });
 
-/** Drops claims and refresh leases whose process is gone or whose lease ran out. */
+/**
+ * Drops claims and refresh leases whose process is gone. A live holder keeps
+ * its lease however long it has held it: its provider exchange may have
+ * been accepted, so only its own commit or end releases the key.
+ */
 const pruneDeadHolders = (store: TokenStore): boolean => {
   let changed = false;
   for (const [id, claim] of Object.entries(store.claims ?? {})) {
@@ -202,7 +202,7 @@ const pruneDeadHolders = (store: TokenStore): boolean => {
     }
   }
   for (const [tokenKey, lease] of Object.entries(store.refreshing ?? {})) {
-    if (!processIsLive(lease) || savedAgeMs(lease.startedAt) > REFRESH_LEASE_MS) {
+    if (!processIsLive(lease)) {
       delete store.refreshing![tokenKey];
       changed = true;
     }
@@ -259,15 +259,23 @@ export const readStoredConnectorToken = async (
   (await readStoredConnectorTokenEntry(stellaAppDir, tokenKey)).payload;
 
 /**
- * Stores `payload` under `tokenKey`. With `expectedRevision`, it commits only
- * while the key still holds that revision and a row, and otherwise returns
- * what the key holds now without writing.
+ * How a save may replace what a key holds: a new sign-in replaces it
+ * outright; a refresh commits only while its lease is the key's live lease
+ * and the key still holds the revision the refresh started from.
+ */
+export type ConnectorTokenCommit =
+  | { kind: "sign-in" }
+  | { kind: "refresh"; expectedRevision: number; lease: string };
+
+/**
+ * Stores `payload` under `tokenKey` as `commit` allows; a refresh that may
+ * not commit returns what the key holds now without writing.
  */
 export const writeStoredConnectorToken = async (
   stellaAppDir: string,
   tokenKey: string,
   payload: ConnectorTokenPayload,
-  options: { expectedRevision?: number; refreshLease?: string } = {},
+  commit: ConnectorTokenCommit,
 ): Promise<ConnectorTokenSaveResult> => {
   const valueProtected = protectValue(credentialScope(tokenKey), JSON.stringify(payload));
   const outcome = await updateTokenStore<{
@@ -276,8 +284,10 @@ export const writeStoredConnectorToken = async (
   }>(stellaAppDir, (store) => {
     const existing = store.tokens[tokenKey];
     if (
-      options.expectedRevision !== undefined &&
-      (!existing || revisionOf(store, tokenKey) !== options.expectedRevision)
+      commit.kind === "refresh" &&
+      (!existing ||
+        revisionOf(store, tokenKey) !== commit.expectedRevision ||
+        store.refreshing?.[tokenKey]?.lease !== commit.lease)
     ) {
       return {
         result: { saved: { committed: false, ...entryOf(store, tokenKey) } },
@@ -293,9 +303,7 @@ export const writeStoredConnectorToken = async (
       ...(payload.scopes?.length ? { scopes: payload.scopes } : {}),
     };
     const revision = advanceRevision(store, tokenKey);
-    if (options.refreshLease && store.refreshing?.[tokenKey]?.lease === options.refreshLease) {
-      delete store.refreshing[tokenKey];
-    }
+    if (commit.kind === "refresh") delete store.refreshing![tokenKey];
     return {
       result: {
         saved: { committed: true, payload, revision },
@@ -368,8 +376,10 @@ export type ConnectorRefreshTurn = StoredConnectorToken &
  * Admits one process at a time to exchange `tokenKey`'s refresh grant. The
  * returned entry is read under the same lock, so an admitted caller decides
  * from the newest row; one not admitted waits for the holder's commit (a new
- * revision) or for its lease to end. The admitted caller commits with
- * `expectedRevision` and `refreshLease`, or ends the lease.
+ * revision) or for its lease to end. The admitted caller commits with a
+ * refresh commit naming its lease, or ends the lease. A process asking again
+ * has finished its earlier turn (it runs one per key at a time), so its own
+ * leftover lease is replaced and can no longer commit.
  */
 export const beginConnectorTokenRefresh = (
   stellaAppDir: string,
@@ -380,7 +390,10 @@ export const beginConnectorTokenRefresh = (
     const pruned = pruneDeadHolders(store);
     const entry = entryOf(store, tokenKey);
     if (!store.tokens[tokenKey]) return { result: { ...entry, admitted: false }, changed: pruned };
-    if (store.refreshing?.[tokenKey]) return { result: { ...entry, admitted: false }, changed: pruned };
+    const holder = store.refreshing?.[tokenKey];
+    if (holder && !(holder.pid === owner.pid && holder.identity === owner.identity)) {
+      return { result: { ...entry, admitted: false }, changed: pruned };
+    }
     const lease = newId();
     (store.refreshing ??= {})[tokenKey] = {
       lease,
@@ -467,9 +480,10 @@ export const removeConnectorAndUnreferencedTokens = (
     return { removedCommands, removedApis, deletedTokenKeys: [...candidates] };
   });
 
+/** The owner pasted an API key: a sign-in, so it replaces whatever is stored and ends any refresh under way. */
 export const saveConnectorAccessToken = (
   stellaAppDir: string,
   tokenKey: string,
   accessToken: string,
   expiresAt?: number,
-) => writeStoredConnectorToken(stellaAppDir, tokenKey, { accessToken, expiresAt });
+) => writeStoredConnectorToken(stellaAppDir, tokenKey, { accessToken, expiresAt }, { kind: "sign-in" });

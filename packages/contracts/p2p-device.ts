@@ -159,6 +159,8 @@ export const createPeerStore = (transport: P2pTransport) => {
     loaded: () => loaded,
     /** Nothing is paired and the link isn't running: the empty list is the real one. */
     noneToLoad: () => markLoaded(),
+    /** What subscribers derive from the peers changed without the peers changing (a computer answered on this link's version). */
+    changed: () => emit(),
     /** Marks (or clears) a computer as being on another version of the device link. */
     setUpdate(id: string, update: P2pComputer["update"] | null) {
       if ((updates.get(id) ?? null) === (update ?? null)) return;
@@ -311,6 +313,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   const usable = (id: string) => {
     if (compatible.has(id)) return;
     compatible.add(id);
+    store.changed();
     // A computer back on the link takes this device's live views again; their values stay meanwhile.
     for (const live of lives.values()) if (live.computerId === id) subscribeLive(live);
     const waiters = onlineWaiters.get(id);

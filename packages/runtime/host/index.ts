@@ -637,10 +637,15 @@ export class StellaRuntimeHost {
     } catch (error) {
       const code = error instanceof BackendRequestError ? error.code : null;
       if (code !== "CONFLICT" && code !== "BAD_REQUEST") {
-        console.warn(
-          "[device-identity] Failed to claim device identity succession; will retry.",
-          error,
-        );
+        if (
+          !(error instanceof BackendRequestError) ||
+          error.reason !== "successor_unregistered"
+        ) {
+          console.warn(
+            "[device-identity] Failed to claim device identity succession; will retry.",
+            error,
+          );
+        }
         return;
       }
     }
@@ -737,6 +742,9 @@ export class StellaRuntimeHost {
       deviceName: hostname().trim().slice(0, 96) || undefined,
       platform: process.platform,
       getAuthToken: () => this.getConfiguredHostAuthToken(),
+      onRegistered: () => {
+        void this.claimDeviceIdentitySuccession();
+      },
       onRemoteExecutionRequest: (request) => {
         void Promise.resolve(
           this.options.hostHandlers.notifyRemoteExecutionRequest?.(request),
@@ -1166,7 +1174,7 @@ export class StellaRuntimeHost {
       Boolean(authToken && backendUrl) &&
       Boolean(this.configCache.hasConnectedAccount);
     const key = signedIn ? `${backendUrl}\n${authToken}` : null;
-    if (signedIn) {
+    if (signedIn && this.hostExecutionPlacementBridge?.isRegistered) {
       void this.claimDeviceIdentitySuccession();
     }
     if (key === this.hostAccountServicesKey) return;

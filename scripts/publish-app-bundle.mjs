@@ -76,9 +76,11 @@ const backend = (option("backend") || NAMESPACE_BACKENDS[namespace] || fail(`No 
 const prefix = `app-bundles/${namespace}`;
 // Production: a write to the namespace's R2 manifests (with --out everything stays local).
 const production = PRODUCTION_NAMESPACES.has(namespace) && !has("out");
-// Production names its branch: defaulting to main once moved main's manifest, which every launcher
-// from before the channel split reads, to a rune-only rollback.
-if (production && !option("branch")) fail(`Pass --branch rune|main for ${namespace}.`);
+// Production names its branch wherever the branch decides something: build (which tip it builds)
+// and assemble (which manifest moves; defaulting to main once moved main's manifest, which every
+// launcher from before the channel split reads, to a rune-only rollback). upload only copies a
+// build's immutable, per-commit files and reads no branch.
+if (production && mode !== "upload" && !option("branch")) fail(`Pass --branch rune|main for ${namespace} ${mode}.`);
 const branch = option("branch", "main");
 if (!/^[a-z][a-z0-9-]*$/.test(branch)) fail(`Bad --branch ${branch}.`);
 const MANIFEST = branch === "main" ? "app-bundle.json" : `app-bundle-${branch}.json`;

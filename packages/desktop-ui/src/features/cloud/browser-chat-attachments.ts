@@ -60,13 +60,21 @@ export type AttachmentFileSource = {
 let fileSource: AttachmentFileSource | null = null;
 let restored = false;
 let currentOwner = "";
+/**
+ * The account whose confirmed session the backend client is using now, or null while none is (signed
+ * out, reauthenticating, switching). An upload talks to the Drive only under its own account: one
+ * picked under another waits, untouched, until that account is back.
+ */
+let liveAccount: string | null = null;
+const running = new Set<string>();
 let uploads: readonly BrowserAttachmentUpload[] = [];
 const listeners = new Set<() => void>();
 const ownerListeners = new Set<() => void>();
 const activeRequests = new Map<string, XMLHttpRequest>();
 
 const STORAGE_KEY = "stella-chat-attachments.v1";
-const MAX_STORED = 64;
+/** Sent uploads kept for a send still settling; every unsent one is kept whatever the count. */
+const MAX_STORED_SENT = 64;
 
 type StoredUpload = {
   id: string;
@@ -105,9 +113,11 @@ const isStoredUpload = (value: unknown): value is StoredUpload => {
 
 let lastStored = "";
 const persist = (): void => {
-  const records: StoredUpload[] = uploads
-    .filter((entry) => entry.localPath !== null || entry.status === "ready")
-    .slice(-MAX_STORED)
+  const kept = uploads.filter((entry) => entry.localPath !== null || entry.status === "ready");
+  const sent = kept.filter((entry) => entry.sentWith !== null);
+  const droppedSent = new Set(sent.slice(0, Math.max(0, sent.length - MAX_STORED_SENT)).map((entry) => entry.id));
+  const records: StoredUpload[] = kept
+    .filter((entry) => !droppedSent.has(entry.id))
     .map((entry) => ({
       id: entry.id,
       owner: entry.owner,
@@ -260,6 +270,10 @@ const putOnceWithProgress = (
       reject(uploadCanceled());
       return;
     }
+    if (!stillMine(upload.id)) {
+      reject(new AccountChangedError());
+      return;
+    }
     const request = new XMLHttpRequest();
     const timeoutMs = transferBudgetMs(upload.file.size);
     activeRequests.set(upload.id, request);
@@ -398,20 +412,55 @@ const withUploadSlot = async (run: () => Promise<void>): Promise<void> => {
   }
 };
 
-const uploadOne = (upload: BrowserAttachmentUpload): Promise<void> =>
-  withUploadSlot(() =>
-    uploads.some((entry) => entry.id === upload.id)
-      ? uploadAttempt(upload)
-      : Promise.resolve(),
-  );
+const ownedByLiveAccount = (upload: Pick<BrowserAttachmentUpload, "owner">): boolean =>
+  liveAccount !== null && ownerAccountScope(upload.owner) === liveAccount;
+
+/** Whether this upload may still talk to the Drive: it's still wanted and its account is the live one. */
+const stillMine = (id: string): boolean => {
+  const entry = uploads.find((upload) => upload.id === id);
+  return Boolean(entry && ownedByLiveAccount(entry));
+};
+
+class AccountChangedError extends Error {
+  constructor() {
+    super("The account changed during the upload.");
+    this.name = "AccountChangedError";
+  }
+}
+
+/** Puts an upload back to waiting for its own account, as if it hadn't started. */
+const park = (id: string): void => {
+  if (!uploads.some((entry) => entry.id === id)) return;
+  replace(id, { status: "pending", progress: 0, error: null, path: null });
+};
+
+const uploadOne = (upload: BrowserAttachmentUpload): Promise<void> => {
+  if (running.has(upload.id)) return Promise.resolve();
+  if (!ownedByLiveAccount(upload)) return Promise.resolve();
+  running.add(upload.id);
+  return withUploadSlot(() =>
+    stillMine(upload.id) ? uploadAttempt(upload) : Promise.resolve(),
+  ).finally(() => running.delete(upload.id));
+};
+
+/** Starts every waiting upload that belongs to the live account (after a restart or an account switch). */
+const resumeWaiting = (): void => {
+  for (const entry of uploads) {
+    if (entry.status === "pending" && entry.file && ownedByLiveAccount(entry)) void uploadOne(entry);
+  }
+};
 
 const uploadAttempt = async (
   upload: BrowserAttachmentUpload,
   attempt = 0,
 ): Promise<void> => {
   if (!upload.file) return;
+  const mine = () => {
+    if (!stillMine(upload.id)) throw new AccountChangedError();
+  };
   try {
     const file = await fitBrowserChatImage(upload.file);
+    mine();
     const path = browserAttachmentDrivePath(file, upload.id);
     const contentType = attachmentContentType({
       declared: file.type,
@@ -428,6 +477,7 @@ const uploadAttempt = async (
       error: null,
       path,
     });
+    mine();
     const prepared = await backendClient.call("drive.prepareUpload", {
       path,
       sizeBytes: file.size,
@@ -439,6 +489,7 @@ const uploadAttempt = async (
       prepared.uploadUrl,
       prepared.contentType,
     );
+    mine();
     replace(upload.id, { status: "finalizing", progress: 0.99 });
     const finalized = await backendClient.call("drive.finalizeUpload", {
       path: prepared.path,
@@ -446,6 +497,7 @@ const uploadAttempt = async (
       contentType,
       source: "web-chat",
     });
+    mine();
     replace(upload.id, {
       status: "ready",
       path: finalized.path,
@@ -454,6 +506,10 @@ const uploadAttempt = async (
     });
   } catch (error) {
     if (!uploads.some((entry) => entry.id === upload.id)) return;
+    if (error instanceof AccountChangedError || !stillMine(upload.id)) {
+      park(upload.id);
+      return;
+    }
     const retryable = isRetryableUploadError(error);
     if (retryable && attempt + 1 < AUTOMATIC_UPLOAD_ATTEMPTS) {
       await untilOnline();
@@ -461,6 +517,10 @@ const uploadAttempt = async (
         setTimeout(resolve, 1_000 * 2 ** attempt),
       );
       if (!uploads.some((entry) => entry.id === upload.id)) return;
+      if (!stillMine(upload.id)) {
+        park(upload.id);
+        return;
+      }
       return uploadAttempt(upload, attempt + 1);
     }
     replace(upload.id, {
@@ -491,7 +551,8 @@ export const untilOnline = (): Promise<void> =>
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
     for (const entry of uploads) {
-      if (entry.status === "error" && entry.retryable) {
+      if (entry.status === "error" && entry.retryable && ownedByLiveAccount(entry)) {
+        replace(entry.id, { status: "pending", error: null });
         void uploadOne(entry);
       }
     }
@@ -583,8 +644,9 @@ const restore = (): void => {
     notify();
     for (const entry of revived) {
       if (entry.file) posterFor(entry.id, entry.file);
-      if (entry.status === "pending") void uploadOne(entry);
     }
+    // Each waits for its own account's session: started now it would go up under whoever is signed in.
+    resumeWaiting();
   });
 };
 
@@ -598,6 +660,23 @@ export const setBrowserAttachmentOwner = (owner: string | null): void => {
   if ((owner ?? "") === currentOwner) return;
   currentOwner = owner ?? "";
   ownerListeners.forEach((listener) => listener());
+};
+
+/** The chat that owns what's picked now: a picker captures it when it opens, before the person can switch chats. */
+export const currentBrowserAttachmentOwner = (): string => currentOwner;
+
+/**
+ * The account the backend client's confirmed session belongs to now (null while none is). Uploads
+ * from another account stop and wait; this account's waiting ones start.
+ */
+export const setBrowserAttachmentAccount = (accountScope: string | null): void => {
+  if (accountScope === liveAccount) return;
+  liveAccount = accountScope;
+  restore();
+  for (const [id, request] of activeRequests) {
+    if (!stillMine(id)) request.abort();
+  }
+  resumeWaiting();
 };
 
 const subscribeOwner = (listener: () => void) => {

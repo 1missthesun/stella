@@ -6,6 +6,7 @@ import { alpha, layer, useTokens } from "../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
 import { attachPathsToContext } from "../../../desktop-rune/ui/chat/attach-paths";
+import { currentBrowserAttachmentOwner } from "@/features/cloud/browser-chat-attachments";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
 import { glyph } from "./icons";
 import { phoneGlass, rt, useRn } from "./rn";
@@ -45,8 +46,11 @@ export const PhoneAddMenu = memo(function PhoneAddMenu({
 
   const attach = useCallback(
     async (source: Source) => {
+      // The chat this is picked for is the one open now: switching chats while the picker is up
+      // doesn't move the picks into the other chat.
+      const owner = currentBrowserAttachmentOwner();
       const paths = await rune().dialog.openFile({ multi: source !== "camera", source });
-      if (paths?.length) await attachPathsToContext(paths, setChatContext, { conversationId });
+      if (paths?.length) await attachPathsToContext(paths, setChatContext, { conversationId, owner });
     },
     [setChatContext, conversationId],
   );

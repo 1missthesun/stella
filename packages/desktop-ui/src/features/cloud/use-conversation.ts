@@ -76,6 +76,7 @@ import {
   attachmentOwnerKey,
   browserAttachmentUploads,
   hasUnsentBrowserAttachments,
+  setBrowserAttachmentAccount,
   setBrowserAttachmentOwner,
   untilOnline,
   waitForAttachmentUploads,
@@ -378,6 +379,11 @@ export const useConversation = (
   useEffect(() => {
     setBrowserAttachmentOwner(attachmentOwner);
   }, [attachmentOwner]);
+  // Uploads go to the Drive only under the account whose session is confirmed live now.
+  const liveAttachmentAccount = webShell && isCloudConversationReady ? accountScope : null;
+  useEffect(() => {
+    setBrowserAttachmentAccount(liveAttachmentAccount);
+  }, [liveAttachmentAccount]);
   useEffect(() => {
     if (!webShell || remote || !authority) return;
     const releaseSent = () => {

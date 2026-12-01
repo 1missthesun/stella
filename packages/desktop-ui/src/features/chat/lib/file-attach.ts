@@ -223,9 +223,11 @@ export function applyProcessedAttachments(
 export async function attachFilesToContext(
   files: readonly File[],
   setChatContext: SetChatContext,
+  /** The chat they were picked for, captured when the picker opened (defaults to the current one). */
+  owner?: string,
 ): Promise<ProcessedAttachments> {
   if (platformCapabilities.browserUploads) {
-    browserAttachmentUploads.add(files);
+    browserAttachmentUploads.add(files, owner);
     return { screenshots: [], files: [] };
   }
   const processed = await processInputFiles(files);

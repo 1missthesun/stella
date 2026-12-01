@@ -61,7 +61,7 @@ type Screenshot = { dataUrl: string; width: number; height: number; previewUrl?:
 export async function attachPathsToContext(
   paths: readonly string[],
   setChatContext: SetChatContext,
-  options?: { inline?: readonly string[]; conversationId?: string | null },
+  options?: { inline?: readonly string[]; conversationId?: string | null; owner?: string },
 ): Promise<void> {
   const preview = globalThis.stella.host?.imagePreview;
   // A chat on another computer takes this device's files by path: they go over the device link
@@ -71,7 +71,7 @@ export async function attachPathsToContext(
     return;
   }
   if (platformCapabilities.browserUploads || !preview) {
-    await attachFilesToContext(paths.map(fileFromPath), setChatContext);
+    await attachFilesToContext(paths.map(fileFromPath), setChatContext, options?.owner);
     return;
   }
   const inline = new Set(options?.inline ?? []);

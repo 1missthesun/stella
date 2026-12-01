@@ -19,8 +19,7 @@ export const ORCHESTRATOR_CODE_ONLY_TOOLS: ReadonlySet<string> = new Set([
  * harness's own (messages, agents, moves) and ones needing explicit approval is called there as `tools.<name>(...)`.
  * Coding tools (Bash, Read, Edit, Write, Grep, Glob, web) move there too, and a CLI engine keeps none of its own tools
  * but Claude's step checklist. The 2026-12-01 A/B (5 models, 360 runs) found it cut input tokens and round trips for
- * every model; Claude Opus and Sonnet and Gemini Neon gain most. It is held off for every model until it ships:
- * `STELLA_CODE_ALL_TOOLS=1` turns it on for every model, `models` for the models above only.
+ * every model; Claude Opus and Sonnet and Gemini Neon gain most. `STELLA_CODE_ALL_TOOLS=1` or `0` forces it on or off.
  */
 const ALL_TOOLS_MODEL = /(?:^|[/:._-])(?:opus|sonnet|gemini-4-neon)(?:$|[/:._[-])/i;
 
@@ -28,7 +27,7 @@ export const codeAllToolsFor = (model: { provider?: string; modelId?: string } |
   const forced = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
     ?.STELLA_CODE_ALL_TOOLS;
   if (forced === "1") return true;
-  if (forced !== "models") return false;
+  if (forced === "0") return false;
   const id = typeof model === "string" ? model : model?.modelId;
   return typeof id === "string" && ALL_TOOLS_MODEL.test(id);
 };

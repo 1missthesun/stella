@@ -23,6 +23,7 @@ import {
 } from "@stella/contracts/backend/shared-client";
 import {
   UPDATE_PREPARER_STALE_MS,
+  updateResultObjectTag,
   updateResultTag,
   type AppSourceRemote,
   type AppSourceUpdate,
@@ -177,6 +178,27 @@ type TakeSource = {
   wanted?: Wanted;
   /** The saved wanted entry this try is for: `wanted` (with `task`) replaces it only while it is still the one pending. */
   wantedFrom?: Wanted;
+  /**
+   * Nobody pressed anything for this try: it was judged to go in at a quiet moment, so that moment is judged again
+   * right before the checkout moves (a build or a held reply can take minutes). "moment" is the automatic-update rule
+   * (`quietMoment`), "quiet" the interface draft's own (no input for a moment, or no Stella window in front).
+   */
+  recheck?: Recheck;
+};
+
+type Recheck = "moment" | "quiet";
+
+/**
+ * An apply that moved (or was about to move) the checkout and hasn't been kept or put back yet, saved before git
+ * runs. Until it is cleared nothing is published from this checkout, and a torn or unfinished move is put back.
+ * `dirty` holds the paths the change touches that had edits of their own here before git ran: never put back.
+ */
+type ApplyJournal = {
+  from: string;
+  to: string;
+  phase: "moving" | "moved" | "taking-back";
+  dirty: string[];
+  at: number;
 };
 
 type ForkAccess = {
@@ -216,6 +238,7 @@ type Share =
   | { kind: "conflict" }
   | { kind: "build" };
 const SKIPPED_FILE = "stella-updates-skipped.json";
+const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
 const UPSTREAM_MERGE_SUBJECT = "Merge the published Stella update";
 const REMOTE_MERGE_SUBJECT = "Merge the changes from another computer";
 const CATCH_UP_SUBJECT = "Catch up with Stella on your other computers";
@@ -418,6 +441,8 @@ export class AppSourceService {
   private syncWanted = false;
   private syncNotBefore = 0;
   private syncFailures = 0;
+  /** Syncs in a row whose fetch from (or push to) the account's existing fork failed; spaces out the next try. */
+  private forkFailures = 0;
   /** Syncs that found the account's fork still being made; spaces out the next look. */
   private forkWaits = 0;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -459,7 +484,14 @@ export class AppSourceService {
    * What the account's own Stella (the fork every computer shares) holds that this checkout doesn't, once it is
    * prepared: one account is one Stella on every computer, so it comes in by itself (`considerAccountChange`).
    */
-  private accountChange: { head: string; tip: string; summary: string; device: string } | null = null;
+  private accountChange: {
+    head: string;
+    tip: string;
+    /** The change the arrival names (`summary` is its subject): its own commit, which Undo takes back, and nothing else. */
+    named: string;
+    summary: string;
+    device: string;
+  } | null = null;
   /**
    * `head:tip`s that went in, went to a merge task, or were refused for good: not tried again by themselves (a merge
    * task or a newer change starts the next try). A temporary failure is retried with backoff (`accountRetry`).
@@ -510,6 +542,14 @@ export class AppSourceService {
   private readonly claimTried = new Map<string, number>();
   private readonly reported = new Set<string>();
   private fetchingResult: string | null = null;
+  /** Recorded merge results (by SHA) whose commit couldn't be fetched yet, and when to look again. */
+  private readonly resultWait = new Map<string, { failures: number; at: number }>();
+  /**
+   * The apply in flight or left unfinished (saved in APPLY_JOURNAL_FILE before git moves anything); undefined until
+   * read. `applyGen` changes whenever one starts or ends, so a publication that read HEAD around one can tell.
+   */
+  private applyJournal: ApplyJournal | null | undefined = undefined;
+  private applyGen = 0;
   private resultUnusable: string | null = null;
   private wantTimer: NodeJS.Timeout | null = null;
   /** Temporary failures in a row of each wanted entry (`version:`/`draft:` label), for its backoff. */
@@ -558,6 +598,14 @@ export class AppSourceService {
       }, TIDY_PACKAGES_DELAY_MS);
       tidy.unref?.();
       this.timers.push(tidy);
+    }
+    // An apply the last run left unfinished is settled before anything else moves or publishes this checkout.
+    if (this.options.installed) {
+      this.queue = this.queue.then(() =>
+        this.settleApply(this.options.stellaAppDir, true).catch((error: unknown) =>
+          this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
+        ),
+      );
     }
     this.syncNotBefore = steadyNow() + LAUNCH_SYNC_DELAY_MS;
     this.wantSync("launch");
@@ -680,15 +728,30 @@ export class AppSourceService {
     );
   }
 
-  /** `checked` is the draft's tip as judged for an automatic install: that commit is taken, never the branch's tip now. */
-  private async takeDraft(cwd: string, name: string, after?: (to: string) => Promise<void>, checked?: string) {
+  /**
+   * `checked` is the draft's tip as judged for an automatic install: that commit is taken, never the branch's tip now.
+   * `recheck` (an automatic install) judges its moment again right before the checkout moves.
+   */
+  private async takeDraft(
+    cwd: string,
+    name: string,
+    after?: (to: string) => Promise<void>,
+    checked?: string,
+    recheck?: Recheck,
+  ) {
     if (!isDraftName(name)) throw new PlainFailure("gone", "Unknown draft.");
     const ref = `${DRAFT_REF_PREFIX}${name}`;
     const worktrees = await listWorktrees(cwd);
     if (worktrees.some((tree) => tree.branch === ref)) {
       throw new PlainFailure("in-progress", `The draft "${name}" is still being worked on.`);
     }
-    const tip = checked ?? (await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]));
+    const now = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    // The draft moved on since it was judged for an automatic install (its task finished it again): its newer tip is
+    // judged on its own moment rather than an old commit going in by itself.
+    if (checked !== undefined && checked !== now) {
+      throw new PlainFailure("in-progress", `The draft "${name}" changed while it was being checked.`);
+    }
+    const tip = checked ?? now;
     const subject = await git(cwd, ["log", "-1", "--format=%s", tip]);
     return await this.take(cwd, {
       kind: "draft",
@@ -701,6 +764,7 @@ export class AppSourceService {
         staleDraftBrief(plan, head, name, gateOutput),
       pendingDraft: name,
       pendingDraftExists: true,
+      ...(recheck ? { recheck } : {}),
       settle: async (to) => {
         const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
         // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
@@ -844,6 +908,16 @@ export class AppSourceService {
       }
       const tree = merge.stdout.split("\n")[0]!.trim();
       this.mark("plan");
+      // Taking it back changes nothing: it is already undone (an Undo pressed again from the history, say), which is
+      // what was asked. No commit is made, published or put in the arrival's place, so that one's Redo still brings
+      // the change back.
+      if (tree === (await git(cwd, ["rev-parse", `${head}^{tree}`]))) {
+        this.options.log("app-source.undo-already-done", { sha: sha.slice(0, 12) });
+        return;
+      }
+      // The arrival this Undo or Redo flips, as it is now: it is flipped only if it is still exactly this one.
+      const seen = (await this.loadIntent()).arrived;
+      const receipt = seen ? { at: seen.at, sha: seen.sha, revert: seen.revert } : null;
       const revert = await git(
         cwd,
         ["commit-tree", tree, "-p", head, "-m", `Revert "${subject}"`],
@@ -871,8 +945,17 @@ export class AppSourceService {
         if (change) await this.writeChange(cwd, revert, change.agentId, !change.undone);
         await this.saveIntent((intent) => {
           const arrived = intent.arrived;
-          if (arrived?.sha === sha) arrived.revert = revert;
-          else if (arrived?.revert === sha) {
+          if (
+            !arrived ||
+            !receipt ||
+            arrived.at !== receipt.at ||
+            arrived.sha !== receipt.sha ||
+            arrived.revert !== receipt.revert
+          ) {
+            return;
+          }
+          if (arrived.sha === sha && arrived.revert === undefined) arrived.revert = revert;
+          else if (arrived.revert === sha) {
             arrived.sha = revert;
             delete arrived.revert;
           }
@@ -912,6 +995,7 @@ export class AppSourceService {
       ref,
       tip,
       approved,
+      recheck: "moment",
       emptyMessage: "Nothing new from your other computers.",
       subject: `${REMOTE_MERGE_SUBJECT} ${tip.slice(0, 12)}`,
       trustIdenticalTree: false,
@@ -1027,6 +1111,7 @@ export class AppSourceService {
         to,
         source.settle && (() => source.settle!(to)),
         prepared,
+        source.recheck,
       );
       this.rejected.delete(tip);
     } catch (error) {
@@ -1051,7 +1136,11 @@ export class AppSourceService {
    * so computers at the same HEAD start one task between them however close
    * together their updates arrive: the backend grants the claim to one.
    */
-  private async claimMergeTask(cwd: string, version: string, head: string) {
+  private async claimMergeTask(
+    cwd: string,
+    version: string,
+    head: string,
+  ): Promise<ReturnType<AppSourceService["mergeFor"]> | "waiting"> {
     const known = this.mergeFor(version, head);
     // A claim of its own whose model merge gave up has passed on: it is taken again (or found taken) like anyone's.
     if (known === "own" || (known === "mine" && this.ownsMerge(version))) return known;
@@ -1068,14 +1157,24 @@ export class AppSourceService {
       this.noteUpdate(update);
     } catch (error) {
       this.options.log("app-source.merge-claim-failed", { message: errorMessage(error) });
-      return "none";
+      // A claim that couldn't be asked for is nobody's, this computer's included: tried again with backoff. Only a
+      // backend from before claims merges here as before.
+      const older =
+        error instanceof BackendRequestError && error.code === "NOT_FOUND" && error.message.startsWith("Unknown function");
+      if (older) return "none";
+      throw new PlainFailure("not-ready", "Couldn't reach your account to start merging this update.");
     }
-    let owner = this.mergeFor(version, head);
+    let owner: ReturnType<AppSourceService["mergeFor"]> | "waiting" = this.mergeFor(version, head);
     const result = this.updates.get(version)?.result ?? null;
     if (owner === "shared" && result) {
       const fetched = (await gitRaw(cwd, ["cat-file", "-e", `${result.sha}^{commit}`])).code === 0;
       if (fetched) owner = "none";
-      else void this.fetchResult(version, result.sha);
+      else {
+        // Merged on another computer and recorded, but its commit isn't here yet: wait for it (the fetch backs off),
+        // never start a task of its own for a merge that is the account's.
+        owner = "waiting";
+        void this.fetchResult(version, result.sha);
+      }
     }
     this.options.log("app-source.merge-task-claim", { version: version.slice(0, 12), owner });
     return owner;
@@ -1116,6 +1215,10 @@ export class AppSourceService {
       if (source.kind === "upstream") {
         const head = await git(cwd, ["rev-parse", "HEAD"]);
         const owner = await this.claimMergeTask(cwd, source.version ?? source.tip, head);
+        if (owner === "waiting") {
+          // A temporary failure: the try backs off, and the result's fetch brings it back as soon as it lands.
+          throw new PlainFailure("not-ready", "Another of your computers merged this update; it goes in once it arrives here.");
+        }
         if (owner === "shared") {
           if (source.wanted?.kind === "version") {
             const { task: _task, ...entry } = source.wanted;
@@ -1259,6 +1362,10 @@ export class AppSourceService {
       this.setBusy(true);
       this.preparer.pause();
       try {
+        // A move left torn or unfinished is put back first: nothing goes in on top of it.
+        if (!(await this.settleApply(this.options.stellaAppDir, false))) {
+          throw new PlainFailure("in-progress", "The last change is still being put back. It's tried again shortly.");
+        }
         await this.options.beforeAction?.(this.options.stellaAppDir);
         this.mark("verify");
         const outcome = await task(this.options.stellaAppDir);
@@ -1307,6 +1414,7 @@ export class AppSourceService {
     to: string,
     settle?: () => Promise<void>,
     prepared?: PreparedUpdate | null,
+    recheck?: Recheck,
   ) {
     const paths = (await git(cwd, ["diff", "--name-only", from, to]))
       .split("\n")
@@ -1342,6 +1450,12 @@ export class AppSourceService {
     let holding: Promise<RelaunchHold | null> | null = null;
     if (restart && (install || restartsRuntime(paths)) && (await this.waitForReply())) this.mark("reply");
     try {
+      // The last point before anything changes: an automatic try goes in only if its moment still holds (the user
+      // may have come back to Stella while it was built or held), and is judged again later otherwise.
+      if (recheck && !(await this.momentHolds(recheck, restart || restartsRuntime(paths) || reloadsWindow(paths)))) {
+        this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck });
+        throw new PlainFailure("in-progress", "Stella came back into use before this could go in. It goes in at the next quiet moment.");
+      }
       await this.moveHead(cwd, from, to);
       phase = "moved";
       this.mark("sign");
@@ -1363,6 +1477,7 @@ export class AppSourceService {
                 .digest("hex")
             : undefined;
         phase = "kept";
+        await this.endApply(cwd);
         this.options.log("app-source.applied", { files: paths.length });
         const settling = settled();
         const [, setUp] = await Promise.all([
@@ -1416,6 +1531,7 @@ export class AppSourceService {
         );
       }
       phase = "kept";
+      await this.endApply(cwd);
       this.options.log("app-source.applied", {
         files: paths.length,
         renderer: outcome.mode,
@@ -1452,6 +1568,9 @@ export class AppSourceService {
     paths: string[],
   ) {
     const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+    // Put back: nothing of it is left to publish or settle. Otherwise the journal stays and the next action (or
+    // launch) puts it back before anything else.
+    if (!left) await this.endApply(cwd);
     let reinstalled: boolean | undefined;
     if (phase === "installing" && !left) {
       reinstalled = await this.install(cwd).then(
@@ -1528,6 +1647,7 @@ export class AppSourceService {
     // Taken back only once the checkout is `from` again: a failed restore (a ref lock held for a
     // moment, say) is tried again a few times, and if it still doesn't hold, nothing is signed and
     // the caller hears that the change is still there rather than that it was taken back.
+    await this.journalPhase(cwd, "taking-back");
     let left: string | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await delay(250 * attempt);
@@ -1535,6 +1655,7 @@ export class AppSourceService {
       if (!left) break;
       this.options.log("app-source.take-back-retry", { to: to.slice(0, 12), attempt, message: left });
     }
+    if (!left) await this.endApply(cwd);
     if (left) {
       this.options.log("app-source.take-back-incomplete", {
         from: from.slice(0, 12),
@@ -1617,7 +1738,17 @@ export class AppSourceService {
         this.autoTimer.unref?.();
         return;
       }
-      const result = await this.applyDraft(offer.name);
+      // The draft as it was judged (its tip then), at a moment judged again right before it goes in.
+      const name = offer.name;
+      const result = await this.exclusive((cwd) =>
+        this.takeDraft(
+          cwd,
+          name,
+          isUpdateDraft(name) ? (to) => this.noteVersionIn(cwd, to) : undefined,
+          offer.sha,
+          "quiet",
+        ),
+      );
       this.options.log("app-source.auto-applied", {
         draft: offer.name,
         ok: result.ok,
@@ -1639,14 +1770,35 @@ export class AppSourceService {
     this.autoTimer = setTimeout(() => void attempt(), wait);
   }
 
+  /**
+   * Moves the checkout from `from` to `to`, saved in the apply journal first. Git can fail after it has written the
+   * index and files but before it moves the branch (another process holding the ref's lock for a moment): the
+   * checkout is then put back to `from` at once (paths with edits of their own are left alone), or by the next
+   * action or launch if it can't be yet. Either way the try fails as temporary and is tried again.
+   */
   private async moveHead(cwd: string, from: string, to: string) {
     this.refuseInCheckout();
-    await git(cwd, ["merge", "--ff-only", to]);
+    const dirty = await this.dirtyPaths(cwd, from, to);
+    await this.beginApply(cwd, { from, to, phase: "moving", dirty: [...dirty], at: Date.now() });
+    const moved = await gitRaw(cwd, ["merge", "--ff-only", to]);
+    if (moved.code !== 0) {
+      const message = moved.stderr.trim() || moved.stdout.trim() || "git merge failed";
+      const left = await this.putBackMove(cwd, from, to, dirty);
+      this.options.log("app-source.move-failed", {
+        to: to.slice(0, 12),
+        message: message.slice(-400),
+        restored: !left,
+        ...(left ? { left } : {}),
+      });
+      throw new Error(message);
+    }
+    await this.journalPhase(cwd, "moved");
     this.mark("merge");
     try {
       await this.options.afterApply?.(cwd);
     } catch (error) {
       const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      if (!left) await this.endApply(cwd);
       this.options.log("app-source.apply-rolled-back", {
         to: to.slice(0, 12),
         phase: "sign",
@@ -1655,6 +1807,274 @@ export class AppSourceService {
       });
       throw error;
     }
+  }
+
+  /** The paths `from`→`to` touches that already differ from `from` here (staged, unstaged or untracked). */
+  private async dirtyPaths(cwd: string, from: string, to: string) {
+    const changed = new Set(
+      (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean),
+    );
+    // Untrimmed: an entry starts with its two status letters, the first a space for an unstaged edit.
+    const status = await gitRaw(cwd, [
+      "--no-optional-locks",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+    ]);
+    if (status.code !== 0) throw new Error(status.stderr.trim() || "Could not read the checkout's status.");
+    return new Set(
+      status.stdout
+        .split("\0")
+        .map((entry) => entry.slice(3))
+        .filter((file) => changed.has(file)),
+    );
+  }
+
+  /**
+   * Puts a move that git didn't finish back to `from`: HEAD, the index and the files of every path the change touches,
+   * except paths that had edits of their own before (`dirty`, never touched by git) and files whose content is neither
+   * `from`'s nor `to`'s (someone else's edit: kept, only its index entry goes back). Clears the journal once the
+   * checkout is `from` again; returns what is still off otherwise.
+   */
+  private async putBackMove(cwd: string, from: string, to: string, dirty: Set<string>, tries = 3) {
+    let left: string | null = null;
+    for (let attempt = 0; attempt < tries; attempt++) {
+      if (attempt > 0) await delay(250 * attempt);
+      left = await this.restoreTornMove(cwd, from, to, dirty).catch(errorMessage);
+      if (!left) break;
+    }
+    if (!left) await this.endApply(cwd);
+    return left;
+  }
+
+  private async restoreTornMove(cwd: string, from: string, to: string, dirty: Set<string>): Promise<string | null> {
+    // `:<mode> <mode> <from blob> <to blob> <status>\0<path>\0` per touched path.
+    const raw = (await git(cwd, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", from, to])).split("\0");
+    const entries: { path: string; fromBlob: string | null; toBlob: string | null }[] = [];
+    const blob = (sha: string) => (/^0+$/.test(sha) ? null : sha);
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      const [, , fromBlob = "", toBlob = ""] = raw[index]!.slice(1).split(" ");
+      const file = raw[index + 1]!;
+      if (dirty.has(file)) continue;
+      entries.push({ path: file, fromBlob: blob(fromBlob), toBlob: blob(toBlob) });
+    }
+    const inFrom = new Set(entries.filter((entry) => entry.fromBlob !== null).map((entry) => entry.path));
+    const touched = new Set(entries.map((entry) => entry.path));
+    if ((await git(cwd, ["rev-parse", "HEAD"])) !== from) {
+      const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
+      if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
+    }
+    if (entries.length === 0) return null;
+    const indexed = new Set(
+      (await git(cwd, ["ls-files", "-z", "--cached"])).split("\0").filter(Boolean),
+    );
+    // What each touched file holds now: `from`'s or `to`'s content is git's own doing; anything else isn't.
+    // A symlink is hashed as git stores it (its target), never followed.
+    const present: string[] = [];
+    const hashes = new Map<string, string>();
+    for (const entry of entries) {
+      const full = path.join(cwd, entry.path);
+      const stat = await fs.lstat(full).catch(() => null);
+      if (!stat) continue;
+      if (stat.isSymbolicLink()) {
+        const target = await fs.readlink(full);
+        hashes.set(entry.path, await git(cwd, ["hash-object", "-t", "blob", "--stdin"], { input: target }));
+      } else if (stat.isFile()) present.push(entry.path);
+    }
+    if (present.length > 0) {
+      const out = await git(cwd, ["hash-object", "--stdin-paths"], { input: `${present.join("\n")}\n` });
+      out.split("\n").forEach((sha, index) => hashes.set(present[index]!, sha.trim()));
+    }
+    const ours: string[] = [];
+    const theirs: string[] = [];
+    for (const entry of entries) {
+      if (entry.fromBlob === null && !indexed.has(entry.path) && !hashes.has(entry.path)) continue;
+      const now = hashes.get(entry.path) ?? null;
+      const owned = now === entry.fromBlob || now === entry.toBlob;
+      if (entry.fromBlob === null && !indexed.has(entry.path)) {
+        // Only a file `to` adds, never indexed: git didn't get to it, so whatever is there isn't its doing.
+        if (now !== null) theirs.push(entry.path);
+        continue;
+      }
+      (owned ? ours : theirs).push(entry.path);
+    }
+    const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
+    const restore = async (files: string[], worktree: boolean) => {
+      const restorable = files.filter((file) => indexed.has(file) || inFrom.has(file));
+      if (restorable.length === 0) return null;
+      const result = await gitRaw(
+        cwd,
+        [
+          "restore",
+          `--source=${from}`,
+          "--staged",
+          ...(worktree ? ["--worktree"] : []),
+          "--pathspec-from-file=-",
+          "--pathspec-file-nul",
+        ],
+        { ...literal, input: `${restorable.join("\0")}\0` },
+      );
+      return result.code === 0 ? null : result.stderr.trim() || "Could not restore the changed files.";
+    };
+    const failed = (await restore(ours, true)) ?? (await restore(theirs, false));
+    if (failed) return failed;
+    if (theirs.length > 0) {
+      this.options.log("app-source.move-kept-edits", { files: theirs.slice(0, 10), count: theirs.length });
+    }
+    // Every touched path's index entry is `from`'s again, and every file git wrote is too.
+    const mine = new Set(ours);
+    const staged = (await git(cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames", from]))
+      .split("\0")
+      .filter((file) => touched.has(file));
+    const unstaged = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames"]))
+      .split("\0")
+      .filter((file) => mine.has(file));
+    const off = [...new Set([...staged, ...unstaged])];
+    return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
+  }
+
+  private journalFile(commonDir: string) {
+    return path.join(commonDir, APPLY_JOURNAL_FILE);
+  }
+
+  private async readApplyJournal(cwd: string): Promise<ApplyJournal | null> {
+    if (this.applyJournal !== undefined) return this.applyJournal;
+    const file = this.journalFile(await this.commonDir(cwd));
+    let saved: Partial<ApplyJournal> | null = null;
+    try {
+      saved = JSON.parse(await fs.readFile(file, "utf8")) as Partial<ApplyJournal>;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
+      }
+    }
+    const sha = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+    this.applyJournal =
+      saved &&
+      typeof saved.from === "string" &&
+      sha.test(saved.from) &&
+      typeof saved.to === "string" &&
+      sha.test(saved.to) &&
+      (saved.phase === "moving" || saved.phase === "moved" || saved.phase === "taking-back")
+        ? {
+            from: saved.from,
+            to: saved.to,
+            phase: saved.phase,
+            dirty: Array.isArray(saved.dirty) ? saved.dirty.filter((file) => typeof file === "string") : [],
+            at: typeof saved.at === "number" ? saved.at : 0,
+          }
+        : null;
+    return this.applyJournal;
+  }
+
+  private async writeApplyJournal(cwd: string, journal: ApplyJournal | null) {
+    const file = this.journalFile(await this.commonDir(cwd));
+    this.applyGen += 1;
+    this.applyJournal = journal;
+    if (!journal) {
+      await fs.rm(file, { force: true });
+      return;
+    }
+    const staging = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(staging, JSON.stringify(journal));
+    await fs.rename(staging, file);
+  }
+
+  /** Saved before git moves anything: if it can't be saved, nothing moves. */
+  private async beginApply(cwd: string, journal: ApplyJournal) {
+    await this.writeApplyJournal(cwd, journal);
+  }
+
+  private async journalPhase(cwd: string, phase: ApplyJournal["phase"]) {
+    const journal = await this.readApplyJournal(cwd);
+    if (journal && journal.phase !== phase) await this.writeApplyJournal(cwd, { ...journal, phase });
+  }
+
+  /** The move was kept or put back: its journal goes (a failure to delete it is logged; it is settled again later). */
+  private async endApply(cwd: string) {
+    if ((await this.readApplyJournal(cwd)) === null) return;
+    await this.writeApplyJournal(cwd, null).catch((error: unknown) =>
+      this.options.log("app-source.apply-journal-failed", { message: errorMessage(error) }),
+    );
+  }
+
+  /**
+   * Settles an apply that was left unfinished: a torn or unfinished move, or one whose take-back didn't finish, goes
+   * back to `from`. At launch, a move that went in and that Stella was started on (it was being kept, or relaunched
+   * before the journal went) is kept: this launch is running it, and the launcher handles one that can't start.
+   * True once nothing is left to settle.
+   */
+  private async settleApply(cwd: string, launch: boolean) {
+    const journal = await this.readApplyJournal(cwd);
+    if (!journal) return true;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    const { from, to, phase } = journal;
+    let left: string | null;
+    if (head === from) {
+      // Torn (git wrote files but not the branch) or partly put back: the rest goes back too.
+      left = await this.putBackMove(cwd, from, to, new Set(journal.dirty), 1);
+    } else if (head === to && launch && phase !== "taking-back") {
+      left = null;
+      await this.endApply(cwd);
+    } else if (head === to) {
+      left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      if (!left) {
+        await this.endApply(cwd);
+        const paths = (await git(cwd, ["diff", "--name-only", from, to])).split("\n").filter(Boolean);
+        // The window may still show what was taken back: it is loaded again from `from`.
+        if (!launch && paths.length > 0) {
+          await Promise.resolve()
+            .then(() => this.options.applyRendererChanges(paths, { reload: true }))
+            .catch((error: unknown) =>
+              this.options.log("app-source.renderer-refresh-failed", { message: errorMessage(error) }),
+            );
+        }
+      }
+    } else {
+      // HEAD went somewhere else since (the launcher went back from a version, say): nothing of this move to settle.
+      left = null;
+      await this.endApply(cwd);
+    }
+    this.options.log("app-source.apply-settled", {
+      from: from.slice(0, 12),
+      to: to.slice(0, 12),
+      head: head.slice(0, 12),
+      phase,
+      launch,
+      settled: !left,
+      ...(left ? { left } : {}),
+    });
+    return !left;
+  }
+
+  /**
+   * Whether an automatic try's moment still holds, judged as it was chosen but ignoring that this action itself is
+   * running: never during a recording or reply; any time no Stella window is in front; otherwise only after a quiet
+   * moment, and (for the update rule) only for a change that neither restarts nor reloads Stella.
+   */
+  private async momentHolds(recheck: Recheck, disruptive: boolean) {
+    if (recheck === "moment") {
+      if (this.options.recordingOpen?.()) return false;
+      if (await this.options.replying?.().catch(() => true)) return false;
+    }
+    if (!this.stellaInFront()) return true;
+    if (recheck === "moment" && disruptive) return false;
+    const quiet = (await this.options.userQuietFor?.().catch(() => 0)) ?? Infinity;
+    return quiet >= AUTO_APPLY_QUIET_MS;
+  }
+
+  /**
+   * HEAD as it may be published: an accepted commit. Null while an apply is in flight or left unfinished (its commit
+   * may still be refused and taken back), or if one started or ended while HEAD was read.
+   */
+  private async acceptedHead(cwd: string) {
+    const gen = this.applyGen;
+    if (await this.readApplyJournal(cwd)) return null;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (gen !== this.applyGen || this.applyJournal) return null;
+    return head;
   }
 
   private async tidyPackages() {
@@ -1979,12 +2399,14 @@ export class AppSourceService {
     this.readyMergeDrafts = new Set(
       readyShown.filter((draft) => isRemoteMergeDraft(draft.name)).map((draft) => draft.name),
     );
+    const named = forkRef && forkOffer?.real && forkReady ? await this.forkChange(cwd, head, forkOffer.tip) : null;
     this.accountChange =
-      forkRef && forkOffer?.real && forkReady
+      forkRef && forkOffer && named
         ? {
             head,
             tip: forkOffer.tip,
-            summary: (await this.forkChange(cwd, head, forkOffer.tip)).subject,
+            named: named.sha,
+            summary: named.subject,
             device: await this.forkDevice(cwd),
           }
         : null;
@@ -2237,10 +2659,10 @@ export class AppSourceService {
       }
     }
     const ref = (await this.mergedElsewhere(cwd, version)) ?? UPSTREAM_REF;
-    return {
-      ref,
-      tip: ref === UPSTREAM_REF ? version : await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]),
-    };
+    const tip = ref === UPSTREAM_REF ? version : await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    // The account's fork holding exactly the published version (another computer took it and pushed it on) is the
+    // version itself, not a merge made elsewhere: it is taken as published, automatic updates included.
+    return { ref: tip === version ? UPSTREAM_REF : ref, tip };
   }
 
   private async usableResult(cwd: string, head: string, merged: string, version: string) {
@@ -2257,32 +2679,50 @@ export class AppSourceService {
     return extra.code === 0 && extra.stdout.trim() === "";
   }
 
+  /**
+   * Fetches the merge another computer recorded for `version`: its own tag first (pushed before the result was
+   * recorded), then the version's tag (all an older desktop pushes). One that isn't there yet is looked for again with
+   * backoff, and at once when the account's record of it changes.
+   */
   private async fetchResult(version: string, sha: string) {
     if (this.fetchingResult === sha || this.disposed) return;
+    const wait = this.resultWait.get(sha);
+    if (wait && steadyNow() < wait.at) return;
     this.fetchingResult = sha;
     const cwd = this.options.stellaAppDir;
+    let found = false;
     try {
       const fork = (await this.sourceAccess({ lookForFork: true }))?.fork;
       if (!fork) return;
-      await git(
-        cwd,
-        [
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          "--no-write-fetch-head",
-          fork.remote,
-          `+refs/tags/${updateResultTag(version)}:${RESULT_REF}`,
-        ],
-        { env: fetchEnv(fork.token), timeoutMs: 5 * 60_000 },
-      );
-      this.options.log("app-source.update-result-fetched", { version: version.slice(0, 12) });
-      void this.refresh();
+      for (const tag of [updateResultObjectTag(sha), updateResultTag(version)]) {
+        const fetched = await gitRaw(
+          cwd,
+          ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", fork.remote, `+refs/tags/${tag}:${RESULT_REF}`],
+          { env: fetchEnv(fork.token), timeoutMs: 5 * 60_000 },
+        );
+        if (fetched.code !== 0) {
+          this.options.log("app-source.update-result-fetch-failed", { tag: tag.split("/")[0], message: fetched.stderr.trim().slice(-300) });
+          continue;
+        }
+        if ((await gitRaw(cwd, ["cat-file", "-e", `${sha}^{commit}`])).code === 0) {
+          found = true;
+          break;
+        }
+      }
     } catch (error) {
       this.options.log("app-source.update-result-fetch-failed", { message: errorMessage(error) });
     } finally {
       this.fetchingResult = null;
     }
+    if (found) {
+      this.resultWait.delete(sha);
+      this.options.log("app-source.update-result-fetched", { version: version.slice(0, 12) });
+      void this.refresh();
+      return;
+    }
+    const failures = (this.resultWait.get(sha)?.failures ?? 0) + 1;
+    if (this.resultWait.size > 16) this.resultWait.clear();
+    this.resultWait.set(sha, { failures, at: steadyNow() + retryInMs(failures) });
   }
 
   private async resolveLevel(head: string, version: string, tip: string): Promise<ResolveLevel> {
@@ -2433,18 +2873,27 @@ export class AppSourceService {
           result: to,
           ...(to ? {} : { unresolved: (unresolved ?? []).slice(0, 200) }),
         });
+      // The merge itself goes up first, under a tag only it can have: a result is recorded only once its commit can
+      // be fetched, so no computer is ever told to use a merge that isn't there (and waits on it, or claims it again).
+      const fork = to ? await this.forkAccess() : null;
+      if (to) {
+        if (!fork) throw new Error("No fork to share the merged version through.");
+        await git(
+          this.options.stellaAppDir,
+          ["push", "--quiet", fork.remote, `+${to}:refs/tags/${updateResultObjectTag(to)}`],
+          { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
+        );
+      }
       const { update: next } = await record();
       this.noteUpdate(next);
-      if (to) {
-        // The backend records one result, for the claim's holder: only a merge it took as the account's is published,
-        // so a computer whose claim passed on (it went quiet past the claim's limit) never replaces the tag of the
-        // merge that is recorded. Recording first, then pushing, keeps the tag and the record the same merge.
+      if (to && fork) {
+        // The backend records one result, for the claim's holder: only a merge it took as the account's moves the
+        // version's tag (what older desktops fetch), so a computer whose claim passed on (it went quiet past the
+        // claim's limit) never replaces the tag of the merge that is recorded.
         if (next.result?.sha !== to || next.result.deviceId !== me) {
           this.options.log("app-source.update-share-superseded", { version: version.slice(0, 12) });
           return true;
         }
-        const fork = await this.forkAccess();
-        if (!fork) throw new Error("No fork to share the merged version through.");
         await git(
           this.options.stellaAppDir,
           ["push", "--quiet", fork.remote, `+${to}:refs/tags/${updateResultTag(version)}`],
@@ -2490,7 +2939,11 @@ export class AppSourceService {
     for (const update of updates) this.noteUpdate(update);
     this.requests = requests;
     void this.takeIncoming(requests);
-    if (before !== JSON.stringify([...this.updates.values()])) void this.refresh();
+    if (before !== JSON.stringify([...this.updates.values()])) {
+      // A result recorded (or recorded again) since: looked for at once, whatever its backoff.
+      this.resultWait.clear();
+      void this.refresh();
+    }
   }
 
   /**
@@ -3021,9 +3474,15 @@ export class AppSourceService {
     if (retry) this.considerAccountChange(this.state);
   }
 
-  private async noteChangeArrived(to: string, change: { summary: string; device: string }) {
+  /**
+   * The arrival is the change it names, not the commit that brought it in: several changes made while this computer
+   * was away come in one move (or one merge), and Undo on the arrival takes back the named one and nothing else.
+   */
+  private async noteChangeArrived(to: string, change: { named: string; summary: string; device: string }) {
+    const cwd = this.options.stellaAppDir;
+    const sha = change.named !== to && (await isAncestor(cwd, change.named, to)) ? change.named : to;
     await this.saveIntent((intent) => {
-      intent.arrived = { sha: to, from: change.device || null, change: change.summary, at: Date.now() };
+      intent.arrived = { sha, from: change.device || null, change: change.summary, at: Date.now() };
     });
   }
 
@@ -3071,10 +3530,19 @@ export class AppSourceService {
     return quiet >= AUTO_APPLY_QUIET_MS ? "quiet" : null;
   }
 
-  /** `checked` is the draft tip an automatic moment was judged on: that commit goes in, or nothing does. */
+  /**
+   * `checked` is the draft tip an automatic moment was judged on (left out: asked for here): that commit goes in, or
+   * nothing does, and only if the moment still holds when the checkout moves.
+   */
   private applyDraftFor(name: string, entry: Wanted, checked?: string | null) {
     return this.exclusive((cwd) =>
-      this.takeDraft(cwd, name, (to) => this.noteArrived(entry, to), checked ?? undefined),
+      this.takeDraft(
+        cwd,
+        name,
+        (to) => this.noteArrived(entry, to),
+        checked ?? undefined,
+        checked === undefined ? undefined : "moment",
+      ),
     );
   }
 
@@ -3103,6 +3571,8 @@ export class AppSourceService {
       tip: target.tip,
       version,
       approved: options.approved,
+      // Judged for an automatic moment: judged again right before the checkout moves.
+      ...(options.approved !== undefined && options.approved !== false ? { recheck: "moment" as const } : {}),
       emptyMessage: "No update is available.",
       subject: `Merge the published Stella update ${version.slice(0, 12)}`,
       trustIdenticalTree: true,
@@ -3191,8 +3661,11 @@ export class AppSourceService {
             ? "version"
             : "change";
       const previous = rows.at(-1);
+      // A version (or a merge from another computer) that came in with one move is one row. A change is always its
+      // own row with its own parent as base, even when several came in with one move (made on another computer while
+      // this one was away): Undo on it takes back exactly the change it names.
       const joins = move
-        ? move.row?.commit.kind === kind
+        ? kind !== "change" && move.row?.commit.kind === kind
           ? move.row
           : null
         : kind === "version" &&
@@ -3225,7 +3698,7 @@ export class AppSourceService {
       if (move) move.row = row;
       else unmoved.add(row);
     }
-    if (exhausted && move?.from && move.row) move.row.base = move.from;
+    if (exhausted && move?.from && move.row && move.row.commit.kind !== "change") move.row.base = move.from;
     return rows;
   }
 
@@ -3271,15 +3744,16 @@ export class AppSourceService {
     const merged = await this.mergedTree(cwd, head, tip);
     let offer: Offer;
     if (merged === headTree) {
+      // Only history to catch up with: taking it changes nothing here.
       offer = { tip, real: false, catchUp: true };
-    } else if (fork && !(await this.bringsChange(cwd, head, tip, upstreamTip || null))) {
-      offer = {
-        tip,
-        real: false,
-        catchUp:
-          !(await isAncestor(cwd, head, tip)) &&
-          !(await this.bringsChange(cwd, head, tip, null)),
-      };
+    } else if (
+      fork &&
+      !(await this.bringsChange(cwd, head, tip, upstreamTip || null)) &&
+      (await this.bringsOnlyPublished(cwd, head, tip, upstreamTip, merged))
+    ) {
+      // The fork is ahead only by a published version (another computer took it): that comes as the version, on the
+      // update rule, never as a change from the account.
+      offer = { tip, real: false, catchUp: false };
     } else if (
       merged !== null &&
       publishedTip &&
@@ -3320,6 +3794,28 @@ export class AppSourceService {
         : (await gitRaw(cwd, ["merge-base", tip, upstream || fled])).stdout.trim();
     if (!baseline || (await isAncestor(cwd, baseline, head))) return false;
     return await isAncestor(cwd, baseline, fled);
+  }
+
+  /**
+   * Whether all `tip` would change here is the published version it holds. Judged by what the trees become, not by
+   * which commits are merges: two computers can resolve the same clash differently, and a merge-only difference is then
+   * a real change. With the published version merging cleanly here, `tip` must give exactly the same tree. With it
+   * clashing here, `tip` is that version merged by another computer only if HEAD is an ancestor of it (taken through
+   * the version's own path, `mergedElsewhere`); against a HEAD with a merge of its own it is a real change.
+   */
+  private async bringsOnlyPublished(
+    cwd: string,
+    head: string,
+    tip: string,
+    upstreamTip: string,
+    merged: string | null,
+  ) {
+    if (!upstreamTip) return false;
+    const published = (await gitRaw(cwd, ["merge-base", tip, upstreamTip])).stdout.trim();
+    if (!published || (await isAncestor(cwd, published, head))) return false;
+    const withPublished = await this.mergedTree(cwd, head, published);
+    if (withPublished === null) return await isAncestor(cwd, head, tip);
+    return merged !== null && withPublished === merged;
   }
 
   private async bringsChange(
@@ -3443,12 +3939,10 @@ export class AppSourceService {
     if (await isAncestor(cwd, tip, head)) return true;
     const tree = await git(cwd, ["rev-parse", `${head}^{tree}`]);
     const ahead = await isAncestor(cwd, head, tip);
-    if (
-      (await this.mergedTree(cwd, head, tip)) !== tree &&
-      (ref === UPSTREAM_REF || ahead || (await this.bringsChange(cwd, head, tip, null)))
-    ) {
-      return true;
-    }
+    // Catching up only ever adds history: the merge must succeed and give exactly the tree here. Anything else (a
+    // clash, or a merge that changes files, such as another computer's resolution of the same clash) is a real change
+    // and goes through the account's change and its merge task instead.
+    if ((await this.mergedTree(cwd, head, tip)) !== tree) return true;
     const to = ahead
       ? tip
       : await git(
@@ -3457,6 +3951,8 @@ export class AppSourceService {
           { env: await this.identityEnv(cwd) },
         );
     await this.moveHead(cwd, head, to);
+    // Same tree as before: nothing for the window to accept or refuse, so it is kept as it lands.
+    await this.endApply(cwd);
     this.options.log("app-source.caught-up", {
       from: ref === UPSTREAM_REF ? "upstream" : "remote",
     });
@@ -3661,6 +4157,9 @@ export class AppSourceService {
     const target = this.published;
     let outcome: "done" | "deferred" | "failed" = "failed";
     let forkWait: number | null = null;
+    // The existing fork's fetch (or push) failed: what another computer pushed is still owed, so it is tried again
+    // with its own backoff even though published Stella was fetched.
+    let forkFailed = false;
     try {
       const worktrees = await listWorktrees(cwd);
       if (worktrees.some((tree) => tree.branch?.startsWith(DRAFT_REF_PREFIX))) {
@@ -3697,7 +4196,9 @@ export class AppSourceService {
         if (!fork) return;
         this.forkWaits = 0;
         await this.syncWithFork(cwd, fork);
+        this.forkFailures = 0;
       })().catch((error) => {
+        forkFailed = forkWait === null;
         this.options.log("app-source.fork-sync-failed", {
           message: errorMessage(error),
           ...(forkWait === null ? {} : { retryInMs: forkWait }),
@@ -3718,6 +4219,11 @@ export class AppSourceService {
           this.syncWanted = true;
           this.syncReason = "fork-preparing";
           this.syncNotBefore = steadyNow() + forkWait;
+        } else if (forkFailed && !this.syncWanted) {
+          this.syncWanted = true;
+          this.syncReason = "fork-retry";
+          this.syncNotBefore = steadyNow() + Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_MS * 2 ** this.forkFailures);
+          this.forkFailures += 1;
         }
       } else if (outcome === "failed") {
         this.syncWanted = true;
@@ -3827,9 +4333,18 @@ export class AppSourceService {
       .finally(() => void this.refresh());
   }
 
+  /**
+   * Publishes this checkout to the account's fork. Only an accepted commit goes up, by its SHA: while an apply is in
+   * flight (or left unfinished) HEAD may still be refused and taken back, so nothing is pushed until it is kept, and the
+   * action that kept it pushes then.
+   */
   private async pushIfAhead(cwd: string, fork: ForkAccess) {
     const ref = `${FORK_REF_PREFIX}${fork.branch}`;
-    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    const head = await this.acceptedHead(cwd);
+    if (!head) {
+      this.options.log("app-source.fork-push-held", { reason: "applying" });
+      return;
+    }
     const forkTip = await git(cwd, ["rev-parse", "--verify", ref]);
     let pushed = false;
     if (forkTip === head || (await isAncestor(cwd, head, forkTip))) {
@@ -3848,7 +4363,7 @@ export class AppSourceService {
             "--quiet",
             `--force-with-lease=refs/heads/${fork.branch}:${forkTip}`,
             fork.remote,
-            `HEAD:refs/heads/${fork.branch}`,
+            `${head}:refs/heads/${fork.branch}`,
           ],
           { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
         );
@@ -3862,7 +4377,7 @@ export class AppSourceService {
       this.notShared = null;
       await git(
         cwd,
-        ["push", "--quiet", fork.remote, `HEAD:refs/heads/${fork.branch}`],
+        ["push", "--quiet", fork.remote, `${head}:refs/heads/${fork.branch}`],
         { env: pushEnv(fork.token), timeoutMs: 5 * 60_000 },
       );
       await git(cwd, ["update-ref", ref, head]);
@@ -3910,10 +4425,12 @@ export class AppSourceService {
 
   private async shareMerge(cwd: string, fork: ForkAccess) {
     const ref = `${FORK_REF_PREFIX}${fork.branch}`;
+    // Only an accepted HEAD is merged and shared (see pushIfAhead).
     const [head, forkTip] = await Promise.all([
-      git(cwd, ["rev-parse", "HEAD"]),
+      this.acceptedHead(cwd),
       git(cwd, ["rev-parse", "--verify", ref]),
     ]);
+    if (!head) return;
     if (
       forkTip === head ||
       (await isAncestor(cwd, head, forkTip)) ||

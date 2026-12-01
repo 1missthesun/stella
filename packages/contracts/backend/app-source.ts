@@ -37,6 +37,12 @@ export const UPDATE_RESULT_TAG_PREFIX = "stella-update/";
 export const updateResultTag = (version: string) =>
   `${UPDATE_RESULT_TAG_PREFIX}${version}`;
 
+/**
+ * The merged commit itself, under a name only it can have: pushed before the result is recorded, so a recorded result
+ * is always there to fetch, whatever happens to the computer that made it before it moves the version's tag.
+ */
+export const updateResultObjectTag = (sha: string) => `stella-update-object/${sha}`;
+
 export const UPDATE_PREPARER_STALE_MS = 90 * 60_000;
 
 export type AppSourceForkRemote = AppSourceRemote & { name: string; defaultBranch: string };

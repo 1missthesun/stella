@@ -72,8 +72,11 @@ const withHelperSteps = (
     let newest: ActivitySnapshot["steps"][string] | undefined;
     while (queue.length > 0 && seen.size < HELPER_SEARCH_MAX) {
       const parent = queue.shift()!;
+      // `+conversation_id` keeps SQLite on the parent index: on the conversation index (which also
+      // matches the ORDER BY) a parent with fewer than 8 helpers reads every task the chat ever had,
+      // on every live-view flush.
       for (const row of db.all<{ thread_id: string }>(
-        "SELECT thread_id FROM agent_threads WHERE conversation_id = ? AND parent_thread_id = ? ORDER BY updated_at DESC LIMIT 8",
+        "SELECT thread_id FROM agent_threads WHERE +conversation_id = ? AND parent_thread_id = ? ORDER BY updated_at DESC LIMIT 8",
         conversationId,
         parent,
       )) {

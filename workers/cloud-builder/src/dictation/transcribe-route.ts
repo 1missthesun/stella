@@ -151,16 +151,23 @@ export const handleDictationTranscribeRoute = async (
   if (pcm.byteLength < PCM_BYTES_PER_SECOND / 10) return json({ text: "", seconds: 0 });
 
   const ownerId = verified.caller.ownerId;
-  const generation = await ownerGeneration(env, ownerId);
-  const call = <T>(name: string, args: unknown) => voiceInternal<T>(env, ownerId, generation, name, args);
   const sessionId = `muse_${crypto.randomUUID()}`;
+  let call: <T>(name: string, args: unknown) => Promise<T>;
   try {
+    const generation = await ownerGeneration(env, ownerId);
+    call = <T>(name: string, args: unknown) => voiceInternal<T>(env, ownerId, generation, name, args);
     await call("dictation.reserveClip", { sessionId, audioBytes: pcm.byteLength });
   } catch (error) {
     if (error instanceof RpcError && (error.code === "FORBIDDEN" || error.code === "RATE_LIMITED")) {
       return fail(error.code === "RATE_LIMITED" ? 429 : 403, error.message, { code: "usage_limit_reached" });
     }
-    throw error;
+    // The account's store was busy or unreachable: a retryable 503 the app can read, not a crashed request.
+    console.error(JSON.stringify({ event: "dictation_reserve_failed", message: String((error as Error)?.message ?? error).slice(0, 300) }));
+    return failRpcError(
+      error instanceof RpcError && error.code !== "INTERNAL"
+        ? error
+        : { code: "UNAVAILABLE", message: "Account state is unavailable. Try again." },
+    );
   }
 
   const model = env.STELLA_DICTATION_MODEL?.trim() || DEFAULT_MODEL;

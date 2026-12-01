@@ -144,7 +144,7 @@ export const undoBrief = (args: {
       : "work that came after it builds on it."
   }
 
-Follow the "Rebase, merge, or undo for the user" section of the modify-stella skill, the "undo that conflicts or doesn't build" case: start a draft, \`git revert --no-edit ${args.base}..${args.sha}\`, resolve, check, finish. Finish it the normal way and tell the user it is ready — this one they apply themselves, because what to keep of the later work is a judgement and they should see it first.
+Follow the "Rebase, merge, or undo for the user" section of the modify-stella skill, the "undo that conflicts or doesn't build" case: start a draft named \`undo-${args.sha.slice(0, 12)}\`, \`git revert --no-edit ${args.base}..${args.sha}\`, resolve, check, finish. Finish it the normal way and tell the user it is ready — this one they apply themselves, because what to keep of the later work is a judgement and they should see it first.
 
 State the app established, so you do not have to:
 

@@ -33,6 +33,8 @@ export type AppSourceWaiting =
       restart: boolean;
       interfaceOnly: boolean;
       problem?: string;
+      /** Made for an Undo the user asked for: it goes in only when they press Update, never by itself. */
+      userApplies?: boolean;
     };
 
 export type AppSourceDraftOffer = Extract<AppSourceWaiting, { kind: "draft" }>;
@@ -40,6 +42,9 @@ export type AppSourceDraftOffer = Extract<AppSourceWaiting, { kind: "draft" }>;
 export const isUpdateDraft = (name: string) => /^update-[0-9a-f]{12}$/.test(name);
 
 export const isRemoteMergeDraft = (name: string) => /^merge-[0-9a-f]{12}$/.test(name);
+
+/** The draft an Undo task makes when the change can't be taken out mechanically (`undo-<sha12>` of the change). */
+export const isUndoDraft = (name: string) => /^undo-[0-9a-f]{12}$/.test(name);
 
 export const isStellaDraft = (name: string) =>
   isUpdateDraft(name) || isRemoteMergeDraft(name);

@@ -44,6 +44,7 @@ import type {
 import {
   isRemoteMergeDraft,
   isStellaDraft,
+  isUndoDraft,
   isUpdateDraft,
 } from "@stella/contracts/desktop/app-source";
 import {
@@ -192,6 +193,11 @@ type TakeSource = {
    */
   recheck?: Recheck;
   /**
+   * Taken only as a fast-forward of HEAD now: an interface draft adding itself goes in exactly as it was made, and one
+   * that no longer fits waits for Update instead of becoming a merge (or a merge task) nobody asked for.
+   */
+  fastForwardOnly?: boolean;
+  /**
    * The change from another computer this try brings (`takeAccount`): kept with its merge task if it needs one, so
    * the merge's result, whenever and however it goes in, names that change for Undo and nothing else.
    */
@@ -329,6 +335,10 @@ const RETRY_MAX_MS = 30 * 60_000;
  * it for good (nothing to bring in, the window refused it, it wouldn't start).
  */
 const RETRYABLE = new Set<AppSourceFailure>(["not-ready", "in-progress", "unexpected"]);
+/** `<git common dir>/<this>/<sha>`: a draft tip the window refused, with why, kept across launches. */
+const REJECTED_DIR = "stella-rejected";
+/** `<git common dir>/<this>/<agent id>`: tasks started for an Undo, whose drafts the user applies themselves. */
+const UNDO_AGENTS_DIR = "stella-undo-agents";
 const retryInMs = (failures: number) => Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS);
 const ACCESS_ATTEMPTS = 5;
 
@@ -845,6 +855,16 @@ export class AppSourceService {
       throw new PlainFailure("in-progress", `The draft "${name}" changed while it was being checked.`);
     }
     const tip = checked ?? now;
+    // Adding itself (no one pressed Update on it): only as it was made, and never an Undo's or a refused one.
+    const unasked = recheck === "quiet";
+    if (unasked) {
+      if (await this.userApplies(cwd, name)) {
+        throw new PlainFailure("nothing", `The draft "${name}" is an Undo the user applies themselves.`);
+      }
+      if (await this.rejectionOf(cwd, tip)) {
+        throw new PlainFailure("nothing", `The window refused the draft "${name}" at this commit; it waits for a fix or Update.`);
+      }
+    }
     const subject = await git(cwd, ["log", "-1", "--format=%s", tip]);
     // A merge task's draft for another computer's change: the change it names goes in the apply's journal itself, read
     // before anything moves (a read that fails stops the try as temporary; it is never taken as "none").
@@ -861,6 +881,7 @@ export class AppSourceService {
       pendingDraft: name,
       pendingDraftExists: true,
       ...(recheck ? { recheck } : {}),
+      ...(unasked ? { fastForwardOnly: true } : {}),
       // The draft's own records (its named change, then its branch and agent) are the receipt: replayed after a crash.
       receipt: { draft: name, draftTip: tip, ...(named ? { change: named } : {}) },
       settle: async (to) => {
@@ -896,11 +917,12 @@ export class AppSourceService {
   }
 
   /** `retire` false keeps the draft's agent file: the branch moved on and its newer commits are still that agent's. */
-  private async rememberAgent(cwd: string, name: string, sha: string, retire = true) {
+  /** `base`: HEAD before the draft went in, so Undo takes back everything it brought, however many commits. */
+  private async rememberAgent(cwd: string, name: string, sha: string, retire = true, base?: string) {
     const from = path.join(await this.commonDir(cwd), DRAFT_AGENTS_DIR, name);
     const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
     if (!agentId) return;
-    await this.writeChange(cwd, sha, agentId, false);
+    await this.writeChange(cwd, sha, agentId, false, base);
     if (retire) await fs.rm(from, { force: true });
     const tag = await gitRaw(
       cwd,
@@ -919,18 +941,72 @@ export class AppSourceService {
     }
   }
 
-  private async writeChange(cwd: string, sha: string, agentId: string, undone: boolean) {
+  private async writeChange(cwd: string, sha: string, agentId: string, undone: boolean, base?: string) {
     const dir = path.join(await this.commonDir(cwd), COMMIT_AGENTS_DIR);
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, sha), `${agentId}\n${undone ? "undone\n" : ""}`);
+    await fs.writeFile(
+      path.join(dir, sha),
+      `${agentId}\n${undone ? "undone\n" : ""}${base ? `base ${base}\n` : ""}`,
+    );
   }
 
   private async changeOf(cwd: string, sha: string) {
     const file = path.join(await this.commonDir(cwd), COMMIT_AGENTS_DIR, sha);
-    const [agentId = "", flag = ""] = (await fs.readFile(file, "utf8").catch(() => ""))
+    const [agentId = "", ...rest] = (await fs.readFile(file, "utf8").catch(() => ""))
       .split("\n")
       .map((line) => line.trim());
-    return agentId ? { agentId, undone: flag === "undone" } : null;
+    const base = rest.find((line) => /^base [0-9a-f]{40,64}$/.test(line))?.slice("base ".length);
+    return agentId
+      ? { agentId, undone: rest.includes("undone"), ...(base && base !== sha ? { base } : {}) }
+      : null;
+  }
+
+  /** The draft tip's refusal by the window, kept on disk so neither a later automatic try nor a relaunch forces it in again. */
+  private async rejectionOf(cwd: string, sha: string): Promise<string | null> {
+    const cached = this.rejected.get(sha);
+    if (cached !== undefined) return cached;
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) return null;
+    const text = await fs
+      .readFile(path.join(await this.commonDir(cwd), REJECTED_DIR, sha), "utf8")
+      .catch(() => null);
+    const [message = ""] = (text ?? "").split("\n");
+    if (text !== null) this.rejected.set(sha, message || "The window could not show this change.");
+    return text === null ? null : this.rejected.get(sha)!;
+  }
+
+  private async rememberRejection(cwd: string, sha: string, message: string) {
+    this.rejected.set(sha, message);
+    const dir = path.join(await this.commonDir(cwd), REJECTED_DIR);
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, sha);
+    const told = (await fs.readFile(file, "utf8").catch(() => "")).includes("\ntold");
+    await fs.writeFile(file, `${message.replace(/\n/g, " ")}${told ? "\ntold" : ""}\n`);
+  }
+
+  private async forgetRejection(cwd: string, sha: string) {
+    this.rejected.delete(sha);
+    await fs.rm(path.join(await this.commonDir(cwd), REJECTED_DIR, sha), { force: true });
+  }
+
+  /** Drops refusals no draft points at any more (the draft went in, was fixed or was deleted). */
+  private async pruneRejections(cwd: string, tips: Set<string>) {
+    const dir = path.join(await this.commonDir(cwd), REJECTED_DIR);
+    for (const sha of await fs.readdir(dir).catch(() => [] as string[])) {
+      if (tips.has(sha)) continue;
+      this.rejected.delete(sha);
+      await fs.rm(path.join(dir, sha), { force: true }).catch(() => undefined);
+    }
+  }
+
+  /** An Undo's draft (by its name, or made by a task started for an Undo): the user applies it, never by itself. */
+  private async userApplies(cwd: string, name: string, agentId?: string) {
+    if (isUndoDraft(name)) return true;
+    const agent = agentId ?? (await this.agentOf(cwd, DRAFT_AGENTS_DIR, name));
+    if (!agent || !/^[A-Za-z0-9._:-]{1,200}$/.test(agent)) return false;
+    return await fs
+      .stat(path.join(await this.commonDir(cwd), UNDO_AGENTS_DIR, agent))
+      .then(() => true)
+      .catch(() => false);
   }
 
   private commonDirPath: string | null = null;
@@ -953,7 +1029,7 @@ export class AppSourceService {
     const paths = (await git(cwd, ["diff", "--name-only", `${head}...${sha}`]))
       .split("\n")
       .filter(Boolean);
-    const rejected = this.rejected.get(sha);
+    const rejected = await this.rejectionOf(cwd, sha);
     return {
       files: paths.length,
       restart: relaunches(paths) || (await changesMainBundle(cwd, paths)),
@@ -974,9 +1050,12 @@ export class AppSourceService {
       const row = (await this.readRecent(cwd, await this.recentLog(cwd))).find(
         (entry) => entry.commit.sha === sha,
       );
+      const recorded = row ? undefined : (await this.changeOf(cwd, sha))?.base;
       const base = row
         ? row.base
-        : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
+        : recorded && (await isAncestor(cwd, recorded, sha))
+          ? recorded
+          : (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${sha}^1^{commit}`])).stdout.trim();
       if (!base) {
         throw new PlainFailure("nothing", "There is no earlier version to go back to.");
       }
@@ -1151,6 +1230,9 @@ export class AppSourceService {
       ...(plan.kind === "conflict" ? { conflicts: plan.conflicts.length } : {}),
     });
     if (plan.kind === "none") throw new PlainFailure("nothing", source.emptyMessage);
+    if (source.fastForwardOnly && plan.kind !== "fast-forward") {
+      throw new PlainFailure("nothing", "It no longer fits the current version, so it waits for Update.");
+    }
     let to = plan.kind === "fast-forward" ? plan.tip : "";
     const handOff = (brief: AgentBrief) => this.dispatchMerge(cwd, source, brief);
     if (plan.kind === "conflict" && !prepared?.to) {
@@ -1207,10 +1289,10 @@ export class AppSourceService {
         source.recheck,
         source.receipt,
       );
-      this.rejected.delete(tip);
+      await this.forgetRejection(cwd, tip);
     } catch (error) {
       if (error instanceof RendererRejected) {
-        this.rejected.set(tip, error.message);
+        await this.rememberRejection(cwd, tip, error.message);
         if (source.kind === "draft") await this.tellItsTask(cwd, source.pendingDraft, tip, error.detail);
       }
       throw error;
@@ -1432,7 +1514,12 @@ export class AppSourceService {
     if (!dispatch) {
       throw new PlainFailure("not-ready", "Stella isn't ready to undo that yet.");
     }
-    await dispatch(undoBrief(args));
+    const { threadId } = await dispatch(undoBrief(args));
+    if (/^[A-Za-z0-9._:-]{1,200}$/.test(threadId)) {
+      const dir = path.join(await this.commonDir(cwd), UNDO_AGENTS_DIR);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, threadId), `${args.sha}\n`);
+    }
     this.options.log("app-source.brief-dispatched", {
       from: "undo",
       sha: args.sha,
@@ -1558,7 +1645,7 @@ export class AppSourceService {
       // The receipt first; the journal (kept until then) goes only once it is written, so a crash in between is
       // settled again at the next launch or action.
       const settled = async () => {
-        const written = await this.settleReceipt(cwd, to, receipt);
+        const written = await this.settleReceipt(cwd, from, to, receipt);
         await (settle?.() ?? Promise.resolve()).catch((error: unknown) =>
           this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
         );
@@ -1776,6 +1863,10 @@ export class AppSourceService {
   private async tellItsTask(cwd: string, name: string, tip: string, detail: string) {
     if (isStellaDraft(name) || this.toldTasks.has(tip)) return;
     this.toldTasks.add(tip);
+    const file = path.join(await this.commonDir(cwd), REJECTED_DIR, tip);
+    const kept = await fs.readFile(file, "utf8").catch(() => null);
+    if (kept?.includes("\ntold")) return;
+    if (kept !== null) await fs.appendFile(file, "told\n").catch(() => undefined);
     const agentId = await this.agentOf(cwd, DRAFT_AGENTS_DIR, name);
     const told = agentId
       ? await this.options
@@ -1814,6 +1905,8 @@ export class AppSourceService {
         entry.interfaceOnly &&
         !entry.stale &&
         !entry.adding &&
+        !entry.problem &&
+        !entry.userApplies &&
         !this.autoApplied.has(entry.sha),
     );
     if (!offer) return;
@@ -1822,7 +1915,14 @@ export class AppSourceService {
       this.autoTimer = null;
       if (this.disposed) return;
       const current = this.state.waiting.find(
-        (entry) => entry.kind === "draft" && entry.sha === offer.sha && !entry.adding,
+        (entry) =>
+          entry.kind === "draft" &&
+          entry.sha === offer.sha &&
+          !entry.adding &&
+          entry.interfaceOnly &&
+          !entry.stale &&
+          !entry.problem &&
+          !entry.userApplies,
       );
       if (!current || this.state.merging) return;
       const quiet = this.busy ? 0 : ((await this.options.userQuietFor?.()) ?? Infinity);
@@ -2122,7 +2222,7 @@ export class AppSourceService {
       // Kept (or started on at launch): it stays. Only its receipt may be owed, written again here; the journal goes
       // once it is. Until then nothing else moves the checkout (a new apply would replace this journal): the next
       // action, launch or safety poll writes it again.
-      const written = head === to ? await this.settleReceipt(cwd, to, journal.receipt) : true;
+      const written = head === to ? await this.settleReceipt(cwd, from, to, journal.receipt) : true;
       if (written) await this.endApply(cwd);
       this.options.log("app-source.apply-settled", {
         from: from.slice(0, 12),
@@ -2364,9 +2464,11 @@ export class AppSourceService {
     }
     const inProgress = new Set(worktrees.map((tree) => tree.branch));
     const drafts: FoundDraft[] = [];
+    const tips = new Set<string>();
     for (const line of refs.split("\n").filter(Boolean)) {
       const [refname = "", sha = "", subject = ""] = line.split("\0");
       const name = refname.slice(DRAFT_REF_PREFIX.length);
+      tips.add(sha);
       if (!isDraftName(name) || inProgress.has(refname) || sha === head)
         continue;
       const ahead = await isAncestor(cwd, head, sha);
@@ -2378,9 +2480,11 @@ export class AppSourceService {
         sha,
         stale: !ahead,
         ...(agentId ? { agentId } : {}),
+        ...((await this.userApplies(cwd, name, agentId ?? undefined)) ? { userApplies: true } : {}),
         ...(await this.draftShape(cwd, head, sha)),
       });
     }
+    await this.pruneRejections(cwd, tips);
     const recent = (await this.readRecent(cwd, log)).map((row) => row.commit);
     const forkRef = this.forkBranch ? `${FORK_REF_PREFIX}${this.forkBranch}` : null;
     const upstreamOffer = this.upstreamTracked
@@ -3677,7 +3781,7 @@ export class AppSourceService {
    * only once that is on disk the merge task's saved change and then the draft branch (at the commit taken) with its
    * agent. Each step is safe to run again, so it is replayed until it finishes. True once everything is written.
    */
-  private async settleReceipt(cwd: string, to: string, receipt: Receipt | undefined) {
+  private async settleReceipt(cwd: string, from: string, to: string, receipt: Receipt | undefined) {
     if (!receipt) return true;
     try {
       // The journal holds the named change itself: nothing here depends on reading the merge task's file.
@@ -3690,7 +3794,7 @@ export class AppSourceService {
         // Only the commit that went in retires the branch: one that moved on meanwhile stays, with its agent, as a
         // draft still to take.
         const dropped = await this.dropDraftBranch(cwd, draft, draftTip);
-        if (!isStellaDraft(draft)) await this.rememberAgent(cwd, draft, to, dropped);
+        if (!isStellaDraft(draft)) await this.rememberAgent(cwd, draft, to, dropped, from);
         else if (agentId) await this.writeChange(cwd, to, agentId, false);
       }
       return true;
@@ -3848,6 +3952,7 @@ export class AppSourceService {
     let arrival: number | undefined;
     let move: { last: number; row: RecentRow | null; from: string | null } | null = null;
     let exhausted = true;
+    let within: number | null = null;
     for (const [index, line] of lines.entries()) {
       const [sha = "", subject = "", seconds = "0", tree = "", parents = ""] = line;
       const [firstParent = "", ...others] = parents.split(" ").filter(Boolean);
@@ -3864,6 +3969,9 @@ export class AppSourceService {
       } else if (move && index > move.last) {
         move = null;
       }
+      // The earlier commits of a draft that went in as one (they are its row, and its Undo takes all of them back).
+      if (within !== null && index < within) continue;
+      within = null;
       const parentTree = lines[index + 1]?.[3];
       if (parentTree !== undefined && parentTree === tree) continue;
       const kind: AppSourceCommit["kind"] =
@@ -3908,6 +4016,10 @@ export class AppSourceService {
         },
         base: firstParent,
       };
+      if (change?.base && change.base !== firstParent && (await isAncestor(cwd, change.base, sha))) {
+        row.base = change.base;
+        within = position.get(change.base) ?? lines.length;
+      }
       rows.push(row);
       if (move) move.row = row;
       else unmoved.add(row);

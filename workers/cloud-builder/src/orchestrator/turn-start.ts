@@ -69,7 +69,9 @@ import {
 } from "./support.js";
 import { OrchestratorLocalTurn } from "./local-turn.js";
 
-const PI_PLACED_KEY = "piPlacedChats";
+const PI_PLACED_LEGACY_KEY = "piPlacedChats";
+const PI_PLACED_PREFIX = "piPlacedChat:";
+const piPlacedKey = (clientMsgId: string) => `${PI_PLACED_PREFIX}${clientMsgId}`;
 const PI_PLACED_CHECK_MS = 15_000;
 const PI_PLACED_GIVE_UP_MS = 3 * 60_000;
 
@@ -90,19 +92,35 @@ function unplacedCancelRequestId(clientMsgId: string): string {
 
 export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
   private async followPlacedChat(placed: PiPlacedChat): Promise<void> {
-    const pending =
-      (await this.ctx.storage.get<PiPlacedChat[]>(PI_PLACED_KEY)) ?? [];
-    if (!pending.some((entry) => entry.clientMsgId === placed.clientMsgId)) {
-      await this.ctx.storage.put(PI_PLACED_KEY, [...pending, placed]);
-    }
+    await this.ctx.storage.put(piPlacedKey(placed.clientMsgId), placed);
     await this.armAlarmNoLaterThan(Date.now() + PI_PLACED_CHECK_MS);
   }
 
+  /** Stops following a placed chat, unless a newer placement of the same message has replaced it since. */
+  private async unfollowPlacedChat(placed: PiPlacedChat): Promise<void> {
+    const key = piPlacedKey(placed.clientMsgId);
+    const current = await this.ctx.storage.get<PiPlacedChat>(key);
+    if (current?.dispatchId === placed.dispatchId) await this.ctx.storage.delete(key);
+  }
+
+  private async placedChats(): Promise<PiPlacedChat[]> {
+    const legacy = await this.ctx.storage.get<PiPlacedChat[]>(PI_PLACED_LEGACY_KEY);
+    if (legacy) {
+      const existing = await this.ctx.storage.get<PiPlacedChat>(legacy.map((placed) => piPlacedKey(placed.clientMsgId)));
+      const moved: Record<string, PiPlacedChat> = {};
+      for (const placed of legacy) {
+        const key = piPlacedKey(placed.clientMsgId);
+        if (!existing.has(key)) moved[key] = placed;
+      }
+      if (Object.keys(moved).length > 0) await this.ctx.storage.put(moved);
+      await this.ctx.storage.delete(PI_PLACED_LEGACY_KEY);
+    }
+    return [...(await this.ctx.storage.list<PiPlacedChat>({ prefix: PI_PLACED_PREFIX })).values()];
+  }
+
   protected async checkPlacedChats(): Promise<void> {
-    const pending =
-      (await this.ctx.storage.get<PiPlacedChat[]>(PI_PLACED_KEY)) ?? [];
+    const pending = await this.placedChats();
     if (pending.length === 0) return;
-    const still: PiPlacedChat[] = [];
     for (const placed of pending) {
       const journaled = this.ctx.storage.sql
         .exec<{ found: number }>(
@@ -110,7 +128,10 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
           placed.clientMsgId,
         )
         .toArray()[0];
-      if (journaled) continue;
+      if (journaled) {
+        await this.unfollowPlacedChat(placed);
+        continue;
+      }
       const status = await this.ownerGate(placed.ownerId)
         .dispatchStatus(placed.dispatchId)
         .catch(() => undefined);
@@ -123,17 +144,18 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         dispatch.cancelRequestId &&
         dispatch.cancelRequestId !== ownCancelRequestId
       ) {
+        await this.unfollowPlacedChat(placed);
         continue;
       }
-      if (dispatch?.state === "completed") continue;
+      if (dispatch?.state === "completed") {
+        await this.unfollowPlacedChat(placed);
+        continue;
+      }
       const stuck =
         dispatch?.state === "blocked" ||
         dispatch?.state === "reconciliation_required";
       const late = Date.now() - placed.placedAt >= PI_PLACED_GIVE_UP_MS;
-      if (!terminal && !stuck && !late) {
-        still.push(placed);
-        continue;
-      }
+      if (!terminal && !stuck && !late) continue;
       if (!terminal) {
         await this.ownerGate(placed.ownerId)
           .cancelDispatch({
@@ -157,10 +179,9 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         state: dispatch?.state ?? "unknown",
         answered,
       });
-      if (!answered) still.push(placed);
+      if (answered) await this.unfollowPlacedChat(placed);
     }
-    await this.ctx.storage.put(PI_PLACED_KEY, still);
-    if (still.length > 0) {
+    if ((await this.ctx.storage.list({ prefix: PI_PLACED_PREFIX, limit: 1 })).size > 0) {
       await this.armAlarmNoLaterThan(Date.now() + PI_PLACED_CHECK_MS);
     }
   }
@@ -838,8 +859,10 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         if (turn.agentThreadControl) {
           await this.rememberCloudAgentControlReceipt(turn.agentThreadControl);
         }
+        const localLease =
+          await this.ctx.storage.get<LocalTurnLease>(LOCAL_TURN_LEASE_KEY);
         if (
-          (this.current || this.turnExecutions.size > 0) &&
+          (this.current || this.turnExecutions.size > 0 || localLease) &&
           !turn.hiddenMessage &&
           sharesUserChat(turn)
         ) {
@@ -859,8 +882,6 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
             ? { [CONVERSATION_EXECUTION_KEY]: execution }
             : {}),
         });
-        const localLease =
-          await this.ctx.storage.get<LocalTurnLease>(LOCAL_TURN_LEASE_KEY);
         heldForLocalTurn = localLease !== undefined;
         if (localLease) {
           const retirementAt = localTurnRetirementDeadline(localLease);

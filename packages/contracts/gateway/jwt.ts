@@ -214,9 +214,6 @@ export const validateCapabilityClaims = (
   if (value.usageLimit !== undefined && !isStellaUsageLimitReason(value.usageLimit)) {
     return false;
   }
-  if (value.lighterUntil !== undefined && !isFiniteNumber(value.lighterUntil)) {
-    return false;
-  }
   if (value.kind === "turn") {
     const turn = value.turn;
     if (!isRecord(turn)) return false;

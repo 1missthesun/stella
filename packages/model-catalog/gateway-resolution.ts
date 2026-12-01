@@ -1,12 +1,7 @@
 import type { GatewayModelResolution } from "@stella/contracts/gateway/api";
 import type { ManagedModelAudience } from "@stella/contracts/gateway/capability";
 import { resolveManagedGatewayProvider } from "./managed-gateway";
-import { STELLA_DEFAULT_MODEL } from "./aliases";
-import {
-  getModeConfig,
-  LIGHTER_MODEL_MODE,
-  MANAGED_MODEL_CONTEXT_WINDOWS,
-} from "./model";
+import { MANAGED_MODEL_CONTEXT_WINDOWS } from "./model";
 import {
   managedModelSupportsImageInput,
   resolveRequestedStellaModel,
@@ -47,15 +42,7 @@ export const managedModelDescriptor = (
     config: { maxOutputTokens?: number };
   },
 ): GatewayModelResolution => {
-  const own = MANAGED_MODEL_CONTEXT_WINDOWS[route.resolvedModel];
-  // stella/default can move a new conversation to the lighter model near a
-  // limit, so it compacts within the lighter model's window too.
-  const lighter =
-    route.requestedModel === STELLA_DEFAULT_MODEL
-      ? MANAGED_MODEL_CONTEXT_WINDOWS[getModeConfig(LIGHTER_MODEL_MODE).model]
-      : undefined;
-  const contextWindow =
-    own !== undefined && lighter !== undefined ? Math.min(own, lighter) : own;
+  const contextWindow = MANAGED_MODEL_CONTEXT_WINDOWS[route.resolvedModel];
   return {
     requestedModel: route.requestedModel,
     resolvedModel: route.resolvedModel,

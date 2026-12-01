@@ -236,7 +236,6 @@ export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type
 export type AnonymousCountRequest =
   | { type: "engine_chosen" }
   | { type: "first_reply" }
-  | { type: "found_via"; answer: FoundViaChoice }
   | { type: "setup_step"; step: SetupStep }
   | { type: "message_sent" }
   | { type: "turn_error"; kind: TurnErrorKind; cause?: string }

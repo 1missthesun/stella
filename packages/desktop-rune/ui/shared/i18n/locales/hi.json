@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "आपको Stella के बारे में कैसे पता चला?",
-      "body": "वैकल्पिक। आपका जवाब सिर्फ़ एक गुमनाम गिनती के रूप में भेजा जाता है, ऐसी किसी चीज़ के बिना जो आपकी पहचान करे।",
-      "skip": "छोड़ें",
-      "answers": {
-        "google": "Google खोज",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok या Instagram",
-        "reddit": "Reddit",
-        "friend": "किसी दोस्त से",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT या किसी दूसरे AI ने सुझाया",
-        "other": "अन्य"
-      }
-    },
     "phoneApp": {
       "title": "Stella आपके फ़ोन पर भी है",
       "detail": "ऐप पाएं ताकि इस कंप्यूटर से दूर होने पर भी Stella को संदेश भेज सकें और अपने काम देख सकें।"

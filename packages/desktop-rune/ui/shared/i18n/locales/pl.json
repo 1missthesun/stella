@@ -4152,21 +4152,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Jak znalazłeś Stellę?",
-      "body": "Opcjonalne. Twoja odpowiedź jest wysyłana tylko jako anonimowe zliczenie, bez niczego, co by cię identyfikowało.",
-      "skip": "Pomiń",
-      "answers": {
-        "google": "Wyszukiwarka Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok lub Instagram",
-        "reddit": "Reddit",
-        "friend": "Znajomy",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT lub inna AI to poleciła",
-        "other": "Inne"
-      }
-    },
     "phoneApp": {
       "title": "Stella jest też na Twoim telefonie",
       "detail": "Pobierz aplikację, aby pisać do Stelli i śledzić swoje zadania, gdy nie siedzisz przy tym komputerze."

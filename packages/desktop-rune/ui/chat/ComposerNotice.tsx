@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FOUND_VIA_ANSWERS, type FoundViaChoice } from "@stella/contracts/telemetry/anonymous-counts";
 import { useT } from "@/shared/i18n";
 import {
   dismissComposerNotice,
@@ -19,9 +18,6 @@ import { AntigravitySignInPrompt } from "@/features/antigravity/AntigravitySignI
 import { ClaudeLoginPrompt } from "@/features/claude/ClaudeLoginPrompt";
 import { ClaudeCliInstallStatus } from "@/features/claude/ClaudeCliInstallStatus";
 import { EngineConnectPrompt } from "@/features/cloud/EngineConnectPrompt";
-import { uiState } from "@/platform/ui-state";
-import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
-import { FOUND_VIA_CHOICE_KEY, finishNudge } from "@/features/nudges/usage-nudges-store";
 import { APP_TRACKING, BrandIcon, Button } from "../kit/compat";
 import { Icon, Icons, type IconData } from "../kit";
 import { derive, mixOklch, radius, useTokens } from "../theme";
@@ -165,7 +161,6 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
     return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} />;
   }
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
-  if (notice.foundVia) return <FoundViaNotice key={notice.id} compact={compact} onClose={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
 
   const run = (action: ComposerNoticeAction) => {
@@ -214,51 +209,6 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
     </NoticeFrame>
   );
 };
-
-const answerFoundVia = (choice: FoundViaChoice, close: () => void) => {
-  uiState.setItem(FOUND_VIA_CHOICE_KEY, choice);
-  recordAnonymousCount({ type: "found_via", answer: choice });
-  finishNudge("foundVia");
-  close();
-};
-
-export function FoundViaNotice({ compact, onClose }: { compact: boolean; onClose: () => void }) {
-  const t = useT();
-  const tokens = useTokens();
-  const l = useNoticeLook();
-  return (
-    <NoticeFrame compact={compact} alignStart role="group" label={t("nudges.foundVia.title")} dismiss={{ label: t("nudges.foundVia.skip"), onPress: () => answerFoundVia("skipped", onClose), inset: compact ? 6 : 8 }}>
-      <NoticeTile icon={Icons.stella.Search} compact={compact} />
-      <col grow={1} minW={0}>
-        <NoticeTitle compact={compact}>{t("nudges.foundVia.title")}</NoticeTitle>
-        <NoticeSub compact={compact}>{t("nudges.foundVia.body")}</NoticeSub>
-        <row wrap gap={6} mt={10}>
-          {FOUND_VIA_ANSWERS.map((choice) => (
-            <box
-              key={choice}
-              role="button"
-              focusable
-              focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-              py={5 + 1}
-              px={11 + 1}
-              radius={radius.full}
-              border={l.pill}
-              hoverBorder={l.pillHover}
-              hoverFill={l.pillHoverFill}
-              pressScale={0.97}
-              motion={{ dur: 0.16, bounce: 0 }}
-              onPress={() => answerFoundVia(choice, onClose)}
-            >
-              <text size={12.5} lineHeight={15} tracking={APP_TRACKING} color={tokens.c.textBase}>
-                {t(`nudges.foundVia.answers.${choice}`)}
-              </text>
-            </box>
-          ))}
-        </row>
-      </col>
-    </NoticeFrame>
-  );
-}
 
 export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: ComposerNoticeRecord; compact: boolean; onDismiss: () => void }) {
   const tokens = useTokens();

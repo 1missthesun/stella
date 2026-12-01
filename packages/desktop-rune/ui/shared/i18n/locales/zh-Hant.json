@@ -3979,21 +3979,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "你是怎麼知道 Stella 的？",
-      "body": "選填。你的回答只會以匿名計數傳送，不含任何能識別你的資訊。",
-      "skip": "略過",
-      "answers": {
-        "google": "Google 搜尋",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok 或 Instagram",
-        "reddit": "Reddit",
-        "friend": "朋友推薦",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT 或其他 AI 推薦的",
-        "other": "其他"
-      }
-    },
     "phoneApp": {
       "title": "Stella 也在你的手機上",
       "detail": "取得 App，離開這台電腦時也能傳訊息給 Stella、查看任務進度。"

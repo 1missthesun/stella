@@ -3979,21 +3979,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Stella をどこで知りましたか？",
-      "body": "任意です。回答は匿名のカウントとしてのみ送信され、あなたを特定できる情報は含まれません。",
-      "skip": "スキップ",
-      "answers": {
-        "google": "Google 検索",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok または Instagram",
-        "reddit": "Reddit",
-        "friend": "友人から",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT などの AI に勧められた",
-        "other": "その他"
-      }
-    },
     "phoneApp": {
       "title": "Stella はスマートフォンでも使えます",
       "detail": "アプリを入手すると、このコンピュータから離れているときも Stella にメッセージを送ったり、タスクを確認したりできます。"

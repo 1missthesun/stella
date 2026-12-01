@@ -3979,21 +3979,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Bạn biết đến Stella bằng cách nào?",
-      "body": "Không bắt buộc. Câu trả lời chỉ được gửi dưới dạng một lượt đếm ẩn danh, không có gì nhận diện bạn.",
-      "skip": "Bỏ qua",
-      "answers": {
-        "google": "Tìm kiếm Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok hoặc Instagram",
-        "reddit": "Reddit",
-        "friend": "Bạn bè",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT hoặc một AI khác gợi ý",
-        "other": "Khác"
-      }
-    },
     "phoneApp": {
       "title": "Stella cũng có trên điện thoại của bạn",
       "detail": "Tải ứng dụng để nhắn tin cho Stella và theo dõi công việc khi bạn không ở bên máy tính này."

@@ -3979,21 +3979,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Bagaimana kamu menemukan Stella?",
-      "body": "Opsional. Jawabanmu hanya dikirim sebagai hitungan anonim, tanpa apa pun yang mengidentifikasi kamu.",
-      "skip": "Lewati",
-      "answers": {
-        "google": "Pencarian Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok atau Instagram",
-        "reddit": "Reddit",
-        "friend": "Teman",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT atau AI lain menyarankannya",
-        "other": "Lainnya"
-      }
-    },
     "phoneApp": {
       "title": "Stella juga ada di ponselmu",
       "detail": "Dapatkan aplikasinya untuk mengirim pesan ke Stella dan memantau tugasmu saat kamu jauh dari komputer ini."

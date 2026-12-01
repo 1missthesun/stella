@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Stella'yı nasıl buldun?",
-      "body": "İsteğe bağlı. Cevabın yalnızca anonim bir sayım olarak gönderilir, seni tanımlayan hiçbir şey olmadan.",
-      "skip": "Atla",
-      "answers": {
-        "google": "Google araması",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok veya Instagram",
-        "reddit": "Reddit",
-        "friend": "Bir arkadaş",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT veya başka bir yapay zekâ önerdi",
-        "other": "Diğer"
-      }
-    },
     "phoneApp": {
       "title": "Stella telefonunda da var",
       "detail": "Bu bilgisayardan uzaktayken Stella'ya mesaj atmak ve görevlerini takip etmek için uygulamayı indir."

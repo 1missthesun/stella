@@ -19,7 +19,6 @@ export type ComposerNotice = {
   secondaryAction?: ComposerNoticeAction;
   claudeSignIn?: { email?: string; place?: "cloud"; continues?: boolean; dismissKey?: string };
   connectPlan?: ConnectPlanNoticeState;
-  foundVia?: true;
   /**
    * Standing state with an action of its own (a paused turn's Resume): a newer notice in the
    * conversation shows over it instead of replacing it, and closing that one shows it again. It

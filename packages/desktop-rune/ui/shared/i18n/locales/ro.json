@@ -4095,21 +4095,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Cum ai găsit Stella?",
-      "body": "Opțional. Răspunsul tău este trimis doar ca o numărătoare anonimă, fără nimic care să te identifice.",
-      "skip": "Sari peste",
-      "answers": {
-        "google": "Căutare Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok sau Instagram",
-        "reddit": "Reddit",
-        "friend": "Un prieten",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT sau alt AI a sugerat-o",
-        "other": "Altceva"
-      }
-    },
     "phoneApp": {
       "title": "Stella este și pe telefonul tău",
       "detail": "Descarcă aplicația ca să-i scrii Stellei și să-ți urmărești sarcinile când nu ești la acest computer."

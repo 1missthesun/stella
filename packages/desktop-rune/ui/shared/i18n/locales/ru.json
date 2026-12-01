@@ -4152,21 +4152,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Как вы узнали о Stella?",
-      "body": "Необязательно. Ответ отправляется только как анонимный подсчёт, без чего-либо, что вас идентифицирует.",
-      "skip": "Пропустить",
-      "answers": {
-        "google": "Поиск Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok или Instagram",
-        "reddit": "Reddit",
-        "friend": "От друга",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "Посоветовал ChatGPT или другой ИИ",
-        "other": "Другое"
-      }
-    },
     "phoneApp": {
       "title": "Stella есть и на вашем телефоне",
       "detail": "Скачайте приложение, чтобы писать Stella и следить за задачами, когда вы не за этим компьютером."

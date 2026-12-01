@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Πώς βρήκες τη Stella;",
-      "body": "Προαιρετικό. Η απάντησή σου στέλνεται μόνο ως ανώνυμη καταμέτρηση, χωρίς τίποτα που να σε ταυτοποιεί.",
-      "skip": "Παράλειψη",
-      "answers": {
-        "google": "Αναζήτηση Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok ή Instagram",
-        "reddit": "Reddit",
-        "friend": "Ένας φίλος",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "Το πρότεινε το ChatGPT ή άλλη ΤΝ",
-        "other": "Άλλο"
-      }
-    },
     "phoneApp": {
       "title": "Η Stella είναι και στο τηλέφωνό σας",
       "detail": "Αποκτήστε την εφαρμογή για να στέλνετε μηνύματα στη Stella και να βλέπετε τις εργασίες σας όταν είστε μακριά από αυτόν τον υπολογιστή."

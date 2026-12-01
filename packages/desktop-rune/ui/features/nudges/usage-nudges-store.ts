@@ -2,11 +2,7 @@ import { useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
 
 const STORAGE_KEY = "stella:usage-nudges";
-export const FOUND_VIA_CHOICE_KEY = "stella-onboarding-found-via";
-
-export const FOUND_VIA_NOTICE_ID = "found-via-nudge";
-
-export type NudgeId = "foundVia" | "phoneApp";
+export type NudgeId = "phoneApp";
 type NudgeStatus = "pending" | "done";
 
 export type UsageNudgesState = {
@@ -15,7 +11,6 @@ export type UsageNudgesState = {
   nudges: Record<NudgeId, NudgeStatus>;
 };
 
-export const FOUND_VIA_AFTER_REPLIES = 3;
 export const PHONE_APP_AFTER_REPLIES = 6;
 
 const CHANGE_EVENT = "stella:usage-nudges-changed";
@@ -37,7 +32,6 @@ const parse = (raw: string | null): UsageNudgesState | null => {
         ? parsed.days.filter((day): day is string => typeof day === "string").slice(0, 2)
         : [],
       nudges: {
-        foundVia: isStatus(nudges.foundVia) ? nudges.foundVia : "done",
         phoneApp: isStatus(nudges.phoneApp) ? nudges.phoneApp : "done",
       },
     };
@@ -73,7 +67,6 @@ export const startUsageNudges = (onboardingAlreadyDone: boolean): void => {
     replies: 0,
     days: [],
     nudges: {
-      foundVia: uiState.getItem(FOUND_VIA_CHOICE_KEY) ? "done" : status,
       phoneApp: status,
     },
   });
@@ -100,7 +93,6 @@ export const finishNudge = (id: NudgeId): void => {
 
 export const nudgeDue = (state: UsageNudgesState | null, id: NudgeId): boolean => {
   if (!state || state.nudges[id] !== "pending") return false;
-  if (id === "foundVia") return state.replies >= FOUND_VIA_AFTER_REPLIES;
   return (state.days.length >= 2 && state.replies >= 1) || state.replies >= PHONE_APP_AFTER_REPLIES;
 };
 

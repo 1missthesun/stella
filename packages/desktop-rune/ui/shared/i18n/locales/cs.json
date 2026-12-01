@@ -4152,21 +4152,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Jak jste našli Stellu?",
-      "body": "Nepovinné. Vaše odpověď se odešle jen jako anonymní počet, bez čehokoli, co by vás identifikovalo.",
-      "skip": "Přeskočit",
-      "answers": {
-        "google": "Vyhledávání Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok nebo Instagram",
-        "reddit": "Reddit",
-        "friend": "Od přítele",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "Doporučil to ChatGPT nebo jiná AI",
-        "other": "Jiné"
-      }
-    },
     "phoneApp": {
       "title": "Stella je i ve vašem telefonu",
       "detail": "Stáhněte si aplikaci a pište Stelle a sledujte své úkoly, i když nejste u tohoto počítače."

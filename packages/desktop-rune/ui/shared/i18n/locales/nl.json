@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Hoe heb je Stella gevonden?",
-      "body": "Optioneel. Je antwoord wordt alleen als anonieme telling verstuurd, zonder iets dat jou identificeert.",
-      "skip": "Overslaan",
-      "answers": {
-        "google": "Google zoeken",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok of Instagram",
-        "reddit": "Reddit",
-        "friend": "Via een vriend",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT of een andere AI raadde het aan",
-        "other": "Anders"
-      }
-    },
     "phoneApp": {
       "title": "Stella staat ook op je telefoon",
       "detail": "Download de app om Stella berichten te sturen en je taken te volgen als je niet achter deze computer zit."

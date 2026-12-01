@@ -4095,21 +4095,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Comment avez-vous découvert Stella ?",
-      "body": "Facultatif. Votre réponse est envoyée uniquement comme un comptage anonyme, sans rien qui vous identifie.",
-      "skip": "Passer",
-      "answers": {
-        "google": "Recherche Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok ou Instagram",
-        "reddit": "Reddit",
-        "friend": "Un ami",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT ou une autre IA l’a suggéré",
-        "other": "Autre"
-      }
-    },
     "phoneApp": {
       "title": "Stella est aussi sur votre téléphone",
       "detail": "Téléchargez l’app pour écrire à Stella et suivre vos tâches quand vous n’êtes pas devant cet ordinateur."

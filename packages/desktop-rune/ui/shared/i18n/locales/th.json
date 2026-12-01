@@ -3979,21 +3979,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "คุณรู้จัก Stella ได้อย่างไร?",
-      "body": "ไม่บังคับ คำตอบของคุณจะถูกส่งเป็นการนับแบบไม่ระบุตัวตนเท่านั้น ไม่มีข้อมูลใดที่ระบุตัวคุณ",
-      "skip": "ข้าม",
-      "answers": {
-        "google": "ค้นหาใน Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok หรือ Instagram",
-        "reddit": "Reddit",
-        "friend": "เพื่อนแนะนำ",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT หรือ AI อื่นแนะนำ",
-        "other": "อื่น ๆ"
-      }
-    },
     "phoneApp": {
       "title": "Stella อยู่บนโทรศัพท์ของคุณด้วย",
       "detail": "ดาวน์โหลดแอปเพื่อส่งข้อความถึง Stella และติดตามงานของคุณเมื่ออยู่ห่างจากคอมพิวเตอร์เครื่องนี้"

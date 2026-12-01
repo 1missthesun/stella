@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Hogyan találtál rá a Stellára?",
-      "body": "Nem kötelező. A válaszod csak névtelen számlálásként kerül elküldésre, semmi olyannal, ami azonosítana.",
-      "skip": "Kihagyás",
-      "answers": {
-        "google": "Google-keresés",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok vagy Instagram",
-        "reddit": "Reddit",
-        "friend": "Egy barát",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "A ChatGPT vagy egy másik MI ajánlotta",
-        "other": "Egyéb"
-      }
-    },
     "phoneApp": {
       "title": "Stella a telefonodon is ott van",
       "detail": "Töltsd le az appot, hogy írhass Stellának és követhesd a feladataidat, amikor nem ennél a számítógépnél vagy."

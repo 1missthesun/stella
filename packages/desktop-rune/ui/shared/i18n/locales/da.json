@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Hvordan fandt du Stella?",
-      "body": "Frivilligt. Dit svar sendes kun som en anonym optælling uden noget, der identificerer dig.",
-      "skip": "Spring over",
-      "answers": {
-        "google": "Google-søgning",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok eller Instagram",
-        "reddit": "Reddit",
-        "friend": "En ven",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT eller en anden AI foreslog det",
-        "other": "Andet"
-      }
-    },
     "phoneApp": {
       "title": "Stella er også på din telefon",
       "detail": "Hent appen for at skrive til Stella og følge dine opgaver, når du er væk fra denne computer."

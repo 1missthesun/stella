@@ -4095,21 +4095,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Como você conheceu a Stella?",
-      "body": "Opcional. Sua resposta é enviada apenas como uma contagem anônima, sem nada que identifique você.",
-      "skip": "Pular",
-      "answers": {
-        "google": "Pesquisa no Google",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok ou Instagram",
-        "reddit": "Reddit",
-        "friend": "Um amigo",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "O ChatGPT ou outra IA sugeriu",
-        "other": "Outro"
-      }
-    },
     "phoneApp": {
       "title": "A Stella também está no seu celular",
       "detail": "Baixe o app para mandar mensagens à Stella e acompanhar suas tarefas quando estiver longe deste computador."

@@ -20,7 +20,7 @@ import {
 } from "@/features/chat/streaming/stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import { noteChatEvents, noteSendAccepted } from "@/features/anonymous-counts/answered-sends";
-import { FOUND_VIA_NOTICE_ID, noteStellaReply } from "@/features/nudges/usage-nudges-store";
+import { noteStellaReply } from "@/features/nudges/usage-nudges-store";
 import { isSafeguardBlock, type SafeguardAction } from "@stella/contracts/safeguard-block";
 import {
   clearComposerNotices,
@@ -105,7 +105,6 @@ const clearStaleNotices = (
     conversationId,
     (notice) =>
       notice.id === usageLimit ||
-      notice.id === FOUND_VIA_NOTICE_ID ||
       (options.keepVoiceFailure === true &&
         notice.id === VOICE_FAILURE_NOTICE_ID),
   );

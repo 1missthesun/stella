@@ -13,7 +13,6 @@ import {
   LINUX_SESSION_TYPES,
   TURN_ERRORS_PER_DAY,
   isAnonymousCountsInstallId,
-  isFoundViaChoice,
   isInstallSourcePlan,
   isSetupStep,
   isTurnErrorCause,
@@ -356,10 +355,6 @@ export class AnonymousCounts {
       case "engine_chosen":
       case "first_reply":
         return await this.enqueueOnce({ type: request.type, engine: await this.engine() });
-      case "found_via":
-        return isFoundViaChoice(request.answer)
-          ? await this.enqueueOnce({ type: "found_via", answer: request.answer })
-          : false;
       case "setup_step":
         return isSetupStep(request.step)
           ? await this.enqueueOnce({ type: "setup_step", step: request.step })

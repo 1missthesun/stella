@@ -4038,21 +4038,6 @@
     }
   },
   "nudges": {
-    "foundVia": {
-      "title": "Miten löysit Stellan?",
-      "body": "Vapaaehtoinen. Vastauksesi lähetetään vain anonyyminä laskurina ilman mitään, mikä tunnistaisi sinut.",
-      "skip": "Ohita",
-      "answers": {
-        "google": "Google-haku",
-        "youtube": "YouTube",
-        "tiktok_instagram": "TikTok tai Instagram",
-        "reddit": "Reddit",
-        "friend": "Kaveri",
-        "app_store": "App Store / Google Play",
-        "ai_suggested": "ChatGPT tai muu tekoäly ehdotti sitä",
-        "other": "Muu"
-      }
-    },
     "phoneApp": {
       "title": "Stella on myös puhelimessasi",
       "detail": "Hanki sovellus, niin voit viestiä Stellalle ja seurata tehtäviäsi, kun olet poissa tämän tietokoneen ääreltä."

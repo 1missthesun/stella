@@ -30,3 +30,14 @@ export const rememberForHandoff = (key: string, value: unknown): void => {
     window.localStorage.setItem(`${PREFIX}${key}`, JSON.stringify(value));
   } catch {}
 };
+
+/** Drops every kept value, so a data reset doesn't start the next launch from the old account's state. */
+export const forgetHandoffs = (): void => {
+  remembered.clear();
+  try {
+    for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith(PREFIX)) window.localStorage.removeItem(key);
+    }
+  } catch {}
+};

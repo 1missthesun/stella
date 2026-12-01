@@ -3,9 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AUTH_CHALLENGE_DEEP_LINK_HOST,
+  AUTH_CHALLENGE_EMBED_PARAM,
   AUTH_CHALLENGE_STATE_PARAM,
+  AUTH_CHALLENGE_THEME_PARAM,
   AUTH_CHALLENGE_TOKEN_PARAM,
   type AuthChallengeClient,
+  type AuthChallengeEmbedMessage,
+  type AuthChallengeEmbedPhase,
 } from "@stella/contracts/auth-challenge";
 import styles from "./challenge.module.css";
 
@@ -21,6 +25,8 @@ type TurnstileApi = {
     options: {
       sitekey: string;
       appearance: "interaction-only";
+      theme?: "light" | "dark" | "auto";
+      "before-interactive-callback"?: () => void;
       callback: (token: string) => void;
       "error-callback": () => void;
       "expired-callback": () => void;
@@ -106,9 +112,18 @@ const handTokenBack = (args: {
   window.location.href = `${args.protocol}://${AUTH_CHALLENGE_DEEP_LINK_HOST}?${query.toString()}`;
 };
 
+const readTheme = (value: string | null): "light" | "dark" | "auto" =>
+  value === "light" || value === "dark" ? value : "auto";
+
+const tellEmbedder = (phase: AuthChallengeEmbedPhase) => {
+  const message: AuthChallengeEmbedMessage = { type: "stella-challenge", phase };
+  window.parent.postMessage(message, "*");
+};
+
 export default function ChallengePage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [embedded, setEmbedded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +135,16 @@ export default function ChallengePage() {
       const client = readClient(query.get("client"));
       const protocol = query.get("protocol")?.trim().toLowerCase() ?? null;
       const state = query.get(AUTH_CHALLENGE_STATE_PARAM)?.trim() ?? "";
+      const embed = query.get(AUTH_CHALLENGE_EMBED_PARAM) === "1";
+      const theme = readTheme(query.get(AUTH_CHALLENGE_THEME_PARAM));
+      const tell = (phase: AuthChallengeEmbedPhase) => {
+        if (embed) tellEmbedder(phase);
+      };
+      if (embed) {
+        setEmbedded(true);
+        document.documentElement.style.background = "transparent";
+        document.body.style.background = "transparent";
+      }
       if (
         !client ||
         !state ||
@@ -141,8 +166,11 @@ export default function ChallengePage() {
         const widgetId = turnstile.render(containerRef.current, {
           sitekey: SITE_KEY,
           appearance: "interaction-only",
+          theme,
+          "before-interactive-callback": () => tell("interactive"),
           callback: (token) => {
             if (cancelled) return;
+            tell("solved");
             try {
               handTokenBack({ client, protocol, state, token });
             } catch (cause) {
@@ -155,14 +183,17 @@ export default function ChallengePage() {
           },
           // Turnstile retries on its own (every 8 s) after either; there's nothing to click.
           "error-callback": () => {
+            tell("retrying");
             if (!cancelled)
               setError("That check didn't go through. Trying again…");
           },
           "expired-callback": () => {
+            tell("retrying");
             if (!cancelled) setError("That check expired. Trying again…");
           },
         });
         widget = { api: turnstile, id: widgetId };
+        tell("ready");
       } catch (cause) {
         if (!cancelled) {
           setError(
@@ -181,11 +212,15 @@ export default function ChallengePage() {
   }, []);
 
   return (
-    <main className={styles.page}>
-      <section className={styles.card}>
-        <h1>One quick check</h1>
-        <p>{error ?? "Stella is checking that you're human."}</p>
-        <div ref={containerRef} className={styles.widget} />
+    <main className={embedded ? styles.embed : styles.page}>
+      <section className={embedded ? undefined : styles.card}>
+        {embedded ? null : (
+          <>
+            <h1>One quick check</h1>
+            <p>{error ?? "Stella is checking that you're human."}</p>
+          </>
+        )}
+        <div ref={containerRef} className={embedded ? undefined : styles.widget} />
       </section>
     </main>
   );

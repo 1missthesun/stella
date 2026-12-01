@@ -3,6 +3,7 @@ import type { Style } from "../../theme";
 import type { FormEvent, ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import { useMagicLinkAuth } from "@/global/auth/useMagicLinkAuth";
+import { InlineHumanCheck } from "./InlineHumanCheck";
 import {
   detectEmailProvider,
   openEmailProvider,
@@ -137,6 +138,8 @@ export function MagicLinkAuthFlow({
           {submitText}
         </Button>
       </Form>
+
+      <InlineHumanCheck />
 
       <col w="full" h={showExtras ? undefined : 0} clip={0} layout={0.28} {...styles.extras} {...(showExtras ? styles.extrasOpen : null)} inert={!showExtras}>
         <col w="full" {...styles.extrasInner}>

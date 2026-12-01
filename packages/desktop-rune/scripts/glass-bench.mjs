@@ -284,6 +284,9 @@ const chatScroll = async () => (await find((e) => /^chat-scroll/.test(e.key ?? "
 const PROMPT = "Write a detailed markdown guide (about 700 words) to brewing pour-over coffee: an intro paragraph, a table of 6 grind sizes, three fenced code blocks of pseudo-code timers, bulleted tips and a numbered recipe. Answer directly in the chat, with no tools and no files.";
 
 async function popover(name, key) {
+  // A build without this control (the composer's activity row and the top bar's schedule button belong to the
+  // Liquid Glass dock) has nothing to open: say so rather than record a wait for it as a scenario.
+  if (!(await find((e) => e.key === key).catch(() => undefined))) { results.skipped = [...(results.skipped ?? []), name]; console.log(`[${name}] skipped: no ${key} in this build`); return; }
   await scenario(`${name}_open`, async () => { await tapKey(key); await sleep(1200); });
   await scenario(`${name}_rest`, async () => { await sleep(4000); });
   await scenario(`${name}_close`, async () => { await input([{ type: "key", name: "Escape" }]); await sleep(1200); });

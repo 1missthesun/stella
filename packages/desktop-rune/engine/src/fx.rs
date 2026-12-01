@@ -1861,7 +1861,7 @@ impl Compositor<Win> for Comp {
         let Some(gpu) = self.gpu.as_mut() else { return };
         gpu.fx.set_srgb_blend(f.srgb_blend());
         gpu.fx.set_fade_stops(f.fade_stops());
-        gpu.fx.prepare_with_slots(device, queue, &FxFrame { viewport: [size.0, size.1], scale: 1.0, layers: &layers, backdrop: None, sources: &[] }, &slots);
+        gpu.fx.prepare_with_encoder(device, queue, f.encoder, &FxFrame { viewport: [size.0, size.1], scale: 1.0, layers: &layers, backdrop: None, sources: &[] }, &slots);
         for lit in gpu.lights.values_mut() {
             lit.seen = false;
         }

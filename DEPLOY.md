@@ -668,6 +668,20 @@ after the app-source publish; stella.sh after the website deploy.
    (pill within seconds); desktops don't poll, so if the notice fails, rerun
    the publish (it re-sends) or they see it at their next launch/reconnect.
    For a Preview bound to a test namespace, pass `--backend <preview URL>`.
+   **Upstream branches** (`packages/contracts/app-source-channel.ts`): the
+   upstream repo's `main` carries only trees with the Electron app
+   (`packages/desktop/electron/start.mjs`) and stops at the last one; every
+   tree without it goes to `rune`, which starts from main's tip. The
+   publish picks the branch from the tree (`--branch` overrides, but never
+   puts a tree without Electron on `main`). Every launcher and Stella from
+   before the split fetches `main`, so each of them only ever gets a
+   version it can run. Launchers from the split on clone and fetch `rune`
+   (`main` in a namespace without one) and tell Stella so in
+   `STELLA_LAUNCHER_UPSTREAM_BRANCH=rune`; Stella under an older launcher
+   stays on `main`, refuses a version without Electron ("needs a newer
+   Stella launcher") and moves to a newer launcher through `launcher.json`'s
+   `minimumLauncher` and the launcher handover. The release channel reports
+   each branch in `versions`.
    **Order:** deploy the environment's backend (cloud-builder) before, or
    together with, publishing desktop code. Desktops learn of updates only
    through the backend's release channel (`/api/app-source/releases`, added
@@ -692,8 +706,13 @@ after the app-source publish; stella.sh after the website deploy.
    and installs the packages behind the open window. Without one it clones
    and installs before the window, as before. The backend offers
    `APP_BUNDLE_MANIFEST_URL` (wrangler vars:
-   `https://dl.stella.sh/app-bundles/<namespace>/app-bundle.json`); a missing
-   manifest or platform just means the clone path. Each bundle is built from
+   `https://dl.stella.sh/app-bundles/<namespace>/app-bundle.json`, main's) and
+   `APP_BUNDLE_MANIFEST_URL_RUNE` (`app-bundle-rune.json`, as
+   `channels.rune.bundle`, which launchers from the channel split read
+   first); a missing manifest or platform just means the clone path. Pass
+   `--branch rune` to `build` and `assemble` for rune's bundles (the
+   workflow's `branch` input defaults to rune); `main`'s manifest stays on
+   the last Electron release for the older launchers that read it. Each bundle is built from
    the namespace's upstream commit on its own platform, with the Bun
    `launcher.json` pins there (`scripts/publish-app-bundle.mjs` downloads and
    checks it; the runtime bytecode is only taken by that exact Bun binary):

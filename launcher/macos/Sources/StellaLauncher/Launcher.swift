@@ -752,7 +752,6 @@ final class Launcher {
         let app = paths.app
         let hydrateDir = app.appendingPathComponent(".git-hydrate")
         let finalDir = app.appendingPathComponent(".git")
-        let branch = options.sourceRef ?? Pins.upstreamBranch
         let main = Pins.upstreamBranch
         let upstream = Pins.upstreamRemoteName
         var placed = false
@@ -810,13 +809,21 @@ final class Launcher {
         _ = try hgit(["init", "-q"])
         _ = try hgit(["symbolic-ref", "HEAD", "refs/heads/\(main)"])
         _ = try hgit(["remote", "add", upstream, remote])
+        // The upstream's branch lands on the local name the published version is read from, unless
+        // a source ref was named.
+        let named = options.sourceRef
+        let localRef = { (branch: String) in "refs/remotes/\(upstream)/\(named == nil ? main : branch)" }
         if hydrateHistory(git: git, gitDir: hydrateDir, commit: commit) {
             // The upstream's branch as of the bundle; Stella fetches what came after.
-            _ = try hgit(["update-ref", "refs/remotes/\(upstream)/\(branch)", commit])
+            _ = try hgit(["update-ref", localRef(options.sourceRef ?? main), commit])
         } else {
             let fetchStarted = Date()
-            try git.run(gd + ["fetch", "-q", "--no-tags", upstream, "+refs/heads/\(branch):refs/remotes/\(upstream)/\(branch)"],
-                        cwd: app, extraEnv: auth)
+            let fetchBranch = { (branch: String) throws -> String in
+                try git.run(gd + ["fetch", "-q", "--no-tags", upstream, "+refs/heads/\(branch):\(localRef(branch))"],
+                            cwd: app, extraEnv: auth)
+                return branch
+            }
+            let branch = try options.sourceRef.map(fetchBranch) ?? UpstreamChannel.withFallback(fetchBranch)
             log("hydrate: fetched \(branch) in \(String(format: "%.1f", Date().timeIntervalSince(fetchStarted)))s")
         }
         if try git.raw(gd + ["cat-file", "-e", "\(commit)^{commit}"], cwd: app).code != 0 {
@@ -1013,6 +1020,8 @@ final class Launcher {
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
+        // Stella follows the branch this launcher follows (app-source-channel.ts).
+        env[UpstreamChannel.env] = UpstreamChannel.rune
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_ID")
         env.removeValue(forKey: "STELLA_LAUNCHER_SERVER_NAME")
         if options.backend == nil, let server = paths.server {
@@ -1678,8 +1687,8 @@ final class Launcher {
             try git.run(["fetch", "--quiet", "--no-tags", location, "+\(ref ?? "HEAD"):\(upstream)"], cwd: app)
         case let .upstream(backend):
             let access = try Install.bootstrapAccess(backend: backend)
-            try git.run(
-                ["fetch", "--quiet", "--no-tags", access.remote, "+refs/heads/\(Pins.upstreamBranch):\(upstream)"],
+            _ = try UpstreamChannel.withFallback { branch in try git.run(
+                ["fetch", "--quiet", "--no-tags", access.remote, "+refs/heads/\(branch):\(upstream)"],
                 cwd: app,
                 extraEnv: [
                     "GIT_CONFIG_COUNT": "2",
@@ -1687,7 +1696,7 @@ final class Launcher {
                     "GIT_CONFIG_VALUE_0": "Authorization: Bearer \(access.token)",
                     "GIT_CONFIG_KEY_1": "protocol.version",
                     "GIT_CONFIG_VALUE_1": "1",
-                ])
+                ]) }
         }
         return try git.run(["rev-parse", "--verify", "\(upstream)^{commit}"], cwd: app)
     }

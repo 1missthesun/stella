@@ -429,6 +429,7 @@ enum Install {
         var args = ["clone", "--origin", Pins.upstreamRemoteName]
         var env: [String: String] = [:]
         let remote: String
+        var followsUpstream = false
         switch source {
         case let .explicit(location, ref):
             remote = location
@@ -436,7 +437,7 @@ enum Install {
         case let .upstream(backend):
             let access = try bootstrapAccess(backend: backend)
             remote = access.remote
-            args += ["--branch", Pins.upstreamBranch]
+            followsUpstream = true
             env = [
                 "GIT_CONFIG_COUNT": "2",
                 "GIT_CONFIG_KEY_0": "http.extraHeader",
@@ -446,12 +447,30 @@ enum Install {
             ]
         }
         log("install: cloning \(remote)")
-        try git.run(args + [remote, staging.path], cwd: paths.root, extraEnv: env)
+        if followsUpstream {
+            let branch = try UpstreamChannel.withFallback { branch -> String in
+                try? FileManager.default.removeItem(at: staging)
+                try git.run(args + ["--branch", branch, remote, staging.path], cwd: paths.root, extraEnv: env)
+                return branch
+            }
+            if branch != Pins.upstreamBranch {
+                // The clone names the branch it took; Stella and recovery read the published version
+                // from the local names.
+                let gd = ["--git-dir", staging.appendingPathComponent(".git").path]
+                let remoteRef = "refs/remotes/\(Pins.upstreamRemoteName)"
+                _ = try git.run(gd + ["update-ref", "\(remoteRef)/\(Pins.upstreamBranch)", "\(remoteRef)/\(branch)"],
+                                cwd: paths.root)
+                _ = try git.run(gd + ["branch", "-q", "-M", branch, Pins.upstreamBranch], cwd: paths.root)
+            }
+        } else {
+            try git.run(args + [remote, staging.path], cwd: paths.root, extraEnv: env)
+        }
         try FileManager.default.moveItem(at: staging, to: paths.app)
         log("install: source at \(try git.run(["rev-parse", "HEAD"], cwd: paths.app))")
     }
 
-    /// The upstream's remote and token, and the app bundle offered to a first install ("bundle").
+    /// The upstream's remote and token, and the app bundle offered to a first install: the rune
+    /// channel's ("channels.rune.bundle"), else main's ("bundle").
     static func bootstrapAccess(backend: String) throws -> (remote: String, token: String, bundleManifest: String?) {
         let trimmed = backend.hasSuffix("/") ? String(backend.dropLast()) : backend
         guard let url = URL(string: "\(trimmed)/api/app-source/bootstrap") else {
@@ -469,7 +488,12 @@ enum Install {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw LauncherError("The app source bootstrap returned an unexpected body.")
         }
-        let manifest = ((json["bundle"] as? [String: Any])?["manifest"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let bundleManifest = { (offer: Any?) in
+            ((offer as? [String: Any])?["bundle"] as? [String: Any])?["manifest"] as? String
+        }
+        let runeOffer = (json["channels"] as? [String: Any])?[UpstreamChannel.rune]
+        let manifest = (bundleManifest(runeOffer).flatMap { $0.isEmpty ? nil : $0 })
+            ?? (bundleManifest(json).flatMap { $0.isEmpty ? nil : $0 })
         let body = (json["upstream"] as? [String: Any]) ?? json
         guard let remote = body["remote"] as? String, let token = body["token"] as? String else {
             throw LauncherError("The app source bootstrap response has no remote and token.")

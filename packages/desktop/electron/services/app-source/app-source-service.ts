@@ -1,5 +1,11 @@
 import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { friendlyDeviceName } from "@stella/contracts/device-files";
+import {
+  LEGACY_UPSTREAM_BRANCH,
+  isMissingRemoteBranch,
+  upstreamBranchFromEnv,
+  type UpstreamBranch,
+} from "@stella/contracts/app-source-channel";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { hostname } from "node:os";
@@ -355,6 +361,12 @@ export class AppSourceService {
   private syncTimer: NodeJS.Timeout | null = null;
   private published: string | null = null;
   private syncedFor: string | null = null;
+  /**
+   * The upstream branch this install follows (app-source-channel.ts): the one the launcher names, else
+   * main. A namespace without that branch yet is followed on main until it has one.
+   */
+  private readonly upstreamBranch: UpstreamBranch = upstreamBranchFromEnv(process.env, LEGACY_UPSTREAM_BRANCH);
+  private followedBranch: UpstreamBranch = this.upstreamBranch;
   private readonly releases: ReleaseChannel;
   private forkWatch: { baseUrl: string; stop: () => void } | null = null;
   private forkPushSeen: number | null = null;
@@ -424,7 +436,14 @@ export class AppSourceService {
       model: () => options.modelResolve ?? null,
     });
     this.releases = new ReleaseChannel({
-      onPublished: (version) => this.onPublished(version),
+      onPublished: (version, versions) =>
+        this.onPublished(
+          versions
+            ? (versions[this.upstreamBranch] ?? versions[this.followedBranch] ?? null)
+            : this.followedBranch === LEGACY_UPSTREAM_BRANCH
+              ? version
+              : null,
+        ),
       log: (event, data) => options.log(event, data ?? {}),
     });
   }
@@ -3142,18 +3161,33 @@ export class AppSourceService {
   }
 
   private async fetchUpstream(cwd: string, upstream: AppSourceRemote) {
-    await git(
-      cwd,
-      [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        upstream.remote,
-        `+refs/heads/main:${INCOMING_REF}`,
-      ],
-      { env: fetchEnv(upstream.token), timeoutMs: 5 * 60_000 },
-    );
+    const fetchBranch = (branch: UpstreamBranch) =>
+      git(
+        cwd,
+        [
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          upstream.remote,
+          `+refs/heads/${branch}:${INCOMING_REF}`,
+        ],
+        { env: fetchEnv(upstream.token), timeoutMs: 5 * 60_000 },
+      );
+    let branch = this.upstreamBranch;
+    try {
+      await fetchBranch(branch);
+    } catch (error) {
+      if (branch === LEGACY_UPSTREAM_BRANCH || !isMissingRemoteBranch(error instanceof Error ? error.message : String(error))) {
+        throw error;
+      }
+      branch = LEGACY_UPSTREAM_BRANCH;
+      await fetchBranch(branch);
+    }
+    if (branch !== this.followedBranch) {
+      this.options.log("app-source.upstream-branch", { wanted: this.upstreamBranch, following: branch });
+      this.followedBranch = branch;
+    }
     if (!(await this.adoptFetched(cwd, UPSTREAM_REF))) {
       this.upstreamTracked = false;
       this.options.log("app-source.upstream-unrelated", {});

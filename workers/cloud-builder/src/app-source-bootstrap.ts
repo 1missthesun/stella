@@ -85,9 +85,16 @@ const bundleOffer = (manifest: string | undefined) => {
   return url?.startsWith("https://") ? { bundle: { manifest: url } } : {};
 };
 
+// The app bundle of each branch after main (app-source-channel.ts): launchers that follow `rune` take
+// `channels.rune.bundle`, and older ones only ever see `bundle`, main's.
+const channelOffers = (runeManifest: string | undefined) => {
+  const rune = bundleOffer(runeManifest);
+  return "bundle" in rune ? { channels: { rune } } : {};
+};
+
 export const handleAppSourceBootstrap = async (
   request: Request,
-  env: { ARTIFACTS: Artifacts; APP_BUNDLE_MANIFEST_URL?: string },
+  env: { ARTIFACTS: Artifacts; APP_BUNDLE_MANIFEST_URL?: string; APP_BUNDLE_MANIFEST_URL_RUNE?: string },
 ): Promise<Response | null> => {
   const url = new URL(request.url);
   if (url.pathname !== APP_SOURCE_BOOTSTRAP_PATH) return null;
@@ -97,7 +104,7 @@ export const handleAppSourceBootstrap = async (
   try {
     const upstream = await upstreamAccess(env.ARTIFACTS, url.host);
     return Response.json(
-      { upstream, ...bundleOffer(env.APP_BUNDLE_MANIFEST_URL) },
+      { upstream, ...bundleOffer(env.APP_BUNDLE_MANIFEST_URL), ...channelOffers(env.APP_BUNDLE_MANIFEST_URL_RUNE) },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {

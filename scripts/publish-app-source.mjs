@@ -49,6 +49,10 @@ const depsSeed = args.includes("--deps-seed");
 const releaseNumber = option("release", "");
 if (releaseNumber && !/^\d{1,6}$/.test(releaseNumber)) throw new Error(`--release must be a number, got ${releaseNumber}`);
 const depsSeedBaseUrl = option("deps-seed-base-url", "");
+// The upstream branch (packages/contracts/app-source-channel.ts): a tree with Electron goes to main,
+// one without goes to rune, which starts from main's tip the first time. --branch overrides, but a
+// tree without Electron never goes to main: every older launcher and Stella fetches main.
+let branch = option("branch", "");
 
 const NAMESPACE_BACKENDS = {
   "stella-app-dev": "https://stella-v2-cloud-builder-dev.fromyou.workers.dev",
@@ -99,7 +103,8 @@ const announce = async (expected) => {
         signal: AbortSignal.timeout(30_000),
       });
       if (response.ok) {
-        const { version } = await response.json();
+        const body = await response.json();
+        const version = branch === "main" ? body.version : body.versions?.[branch];
         if (version === expected) {
           console.log(`Told ${backend}'s desktops about ${String(version).slice(0, 12)}.`);
           return;
@@ -269,18 +274,36 @@ try {
       },
     });
 
+  const hasElectron = existsSync(path.join(workDir, "packages", "desktop", "electron", "start.mjs"));
+  branch ||= hasElectron ? "main" : "rune";
+  if (!/^[a-z][a-z0-9-]*$/.test(branch)) throw new Error(`Bad --branch ${branch}`);
+  if (branch === "main" && !hasElectron) {
+    throw new Error("This tree has no Electron app: it goes to the rune branch, never main (launchers before the channel split fetch main).");
+  }
+  const fetchBranch = (name) =>
+    spawnSync(
+      "git",
+      ["-c", `http.extraHeader=Authorization: Bearer ${token}`, "fetch", "-q", remote, `refs/heads/${name}`],
+      { cwd: workDir, encoding: "utf8" },
+    ).status === 0;
   git(["init", "-q", "-b", "main"]);
-  const fetched = spawnSync(
-    "git",
-    ["-c", `http.extraHeader=Authorization: Bearer ${token}`, "fetch", "-q", remote, "main"],
-    { cwd: workDir, encoding: "utf8" },
-  ).status === 0;
+  let fetched = fetchBranch(branch);
+  const branchExists = fetched;
+  if (!fetched && branch !== "main") {
+    fetched = fetchBranch("main");
+    if (fetched) console.log(`${namespace}/${UPSTREAM_REPO} has no ${branch} branch yet; it starts from main's tip.`);
+  }
   if (fetched) git(["reset", "-q", "--soft", "FETCH_HEAD"]);
   git(["add", "-A"]);
   git(["add", "-f", "AGENTS.md"]);
   if (fetched && spawnSync("git", ["diff", "--cached", "--quiet", "FETCH_HEAD"], { cwd: workDir }).status === 0) {
-    console.log(`Upstream already matches ${sourceSha.slice(0, 12)}; nothing to publish.`);
     publishedTip = git(["rev-parse", "HEAD"]);
+    if (branchExists) {
+      console.log(`Upstream ${branch} already matches ${sourceSha.slice(0, 12)}; nothing to publish.`);
+    } else {
+      git(["push", "-q", remote, `HEAD:refs/heads/${branch}`]);
+      console.log(`Started ${namespace}/${UPSTREAM_REPO} ${branch} at main's tip ${publishedTip}.`);
+    }
   } else {
     git([
       "commit",
@@ -290,9 +313,9 @@ try {
       "-m",
       [`Stella-Source: ${sourceSha}`, ...(releaseNumber ? [`Stella-Release: ${releaseNumber}`] : [])].join("\n"),
     ]);
-    git(["push", "-q", remote, "HEAD:refs/heads/main"]);
+    git(["push", "-q", remote, `HEAD:refs/heads/${branch}`]);
     publishedTip = git(["rev-parse", "HEAD"]);
-    console.log(`Published ${sourceSha.slice(0, 12)} to ${namespace}/${UPSTREAM_REPO} as ${publishedTip}.`);
+    console.log(`Published ${sourceSha.slice(0, 12)} to ${namespace}/${UPSTREAM_REPO} ${branch} as ${publishedTip}.`);
   }
 } finally {
   rmSync(workDir, { recursive: true, force: true });

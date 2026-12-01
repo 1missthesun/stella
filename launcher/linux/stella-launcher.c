@@ -64,14 +64,21 @@ extern char **environ;
 #ifndef UPDATE_PUBLIC_KEY
 #define UPDATE_PUBLIC_KEY ""
 #endif
-#define UPSTREAM_BRANCH "main"
+/* The published source has two branches (packages/contracts/app-source-channel.ts): main stops at the
+ * last release with Electron in it, every release since goes to rune. This launcher follows rune, and
+ * main in a namespace that has no rune branch yet. Locally both land on the same names, so Stella and
+ * recovery see one published version whichever branch it came from. */
+#define LEGACY_UPSTREAM_BRANCH "main"
+#define RUNE_UPSTREAM_BRANCH "rune"
+#define UPSTREAM_BRANCH_ENV "STELLA_LAUNCHER_UPSTREAM_BRANCH"
+#define LOCAL_BRANCH "main"
 #define UPSTREAM_REMOTE_NAME "stella-upstream"
 #define KNOWN_GOOD_REF "refs/stella/known-good"
 /* What going back to the last working version left (the version that broke). */
 #define RETURNED_FROM_REF "refs/stella/returned-from"
 /* The newest "Return to the last working version" commit already brought back. */
 #define HEALED_RETURN_REF "refs/stella/healed-return"
-#define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" UPSTREAM_BRANCH
+#define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" LOCAL_BRANCH
 #define RETURN_SUBJECT "Return to the last working version"
 #define NOTES_REF "stella-signed"
 #define RELAUNCH_EXIT_CODE 75
@@ -2381,6 +2388,8 @@ static StrList electron_environment(void) {
     /* Moves onto a staged launcher itself before every start (update_before_restart):
      * Stella hands over for launchers without this (launcher-handover.ts). */
     env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
+    /* Stella follows the branch this launcher follows (app-source-channel.ts). */
+    env_set(&env, UPSTREAM_BRANCH_ENV, RUNE_UPSTREAM_BRANCH);
     env_unset(&env, "STELLA_LAUNCHER_SERVER_ID");
     env_unset(&env, "STELLA_LAUNCHER_SERVER_NAME");
     if (!O.backend && g_server) {
@@ -2979,8 +2988,27 @@ static int ensure_engine(void) {
     return install_engine(1);
 }
 
-/* The app bundle the backend offers a first install (bootstrap's "bundle"). */
+/* The app bundle the backend offers a first install: bootstrap's "channels.rune.bundle", else its
+ * "bundle" (main's). */
 static char *g_bundle_manifest;
+
+/* The upstream branch followed: rune until the remote turns out not to have one. */
+static const char *g_upstream_branch = RUNE_UPSTREAM_BRANCH;
+
+/* Whether the last git failure was the remote not having the branch asked for. */
+static int missing_remote_branch(void) {
+    const char *e = last_error();
+    return strstr(e, "couldn't find remote ref") || strstr(e, "not found in upstream") ||
+           strstr(e, "Could not find remote branch") || strstr(e, "no such ref was fetched");
+}
+
+/* Falls back to main after a fetch of rune found no rune branch; 0 when there is nothing to fall back to. */
+static int fall_back_to_legacy_branch(void) {
+    if (strcmp(g_upstream_branch, LEGACY_UPSTREAM_BRANCH) == 0 || !missing_remote_branch()) return 0;
+    LOG("upstream: no %s branch yet; following %s", g_upstream_branch, LEGACY_UPSTREAM_BRANCH);
+    g_upstream_branch = LEGACY_UPSTREAM_BRANCH;
+    return 1;
+}
 
 static int bootstrap_access(char **remote, char **token) {
     char *base = xstrdup(backend_url()), *url;
@@ -3011,7 +3039,9 @@ static int bootstrap_access(char **remote, char **token) {
     cmd_free(&r);
     if (!json) { set_error("The app source bootstrap returned an unexpected body."); return -1; }
     {
-        const char *manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
+        const char *manifest =
+            mj_get_string(mj_get(mj_get(mj_get(json, "channels"), RUNE_UPSTREAM_BRANCH), "bundle"), "manifest");
+        if (!manifest || !*manifest) manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
         free(g_bundle_manifest);
         g_bundle_manifest = manifest && *manifest ? xstrdup(manifest) : NULL;
     }
@@ -3045,7 +3075,7 @@ static int clone_source(void) {
         char *header;
         if (bootstrap_access(&remote, &token) != 0) goto out;
         sl_push(&args, "--branch");
-        sl_push(&args, UPSTREAM_BRANCH);
+        sl_push(&args, g_upstream_branch);
         header = xasprintf("GIT_CONFIG_VALUE_0=Authorization: Bearer %s", token);
         sl_push(&extra, "GIT_CONFIG_COUNT=2");
         sl_push(&extra, "GIT_CONFIG_KEY_0=http.extraHeader");
@@ -3059,8 +3089,33 @@ static int clone_source(void) {
     LOG("install: cloning %s", remote);
     mkdirs(P.install_root, 0755);
     out = git_run((const char *const *)args.items, P.install_root, extra.items ? (const char *const *)extra.items : NULL);
+    if (!out && !O.source && fall_back_to_legacy_branch()) {
+        /* --branch's value is the one before the remote and the staging folder. */
+        free(args.items[args.count - 3]);
+        args.items[args.count - 3] = xstrdup(g_upstream_branch);
+        remove_tree(staging);
+        out = git_run((const char *const *)args.items, P.install_root,
+                      extra.items ? (const char *const *)extra.items : NULL);
+    }
     if (!out) goto out;
     free(out);
+    if (!O.source) {
+        /* The clone names the branch it took; Stella and recovery read it as the published version. */
+        if (strcmp(g_upstream_branch, LOCAL_BRANCH) != 0) {
+            char *git_dir = xasprintf("%s/.git", staging);
+            char *src = xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, g_upstream_branch);
+            char *moved;
+            moved = git_run((const char *const[]){"--git-dir", git_dir, "update-ref", PUBLISHED_REF, src, NULL},
+                            P.install_root, NULL);
+            if (moved) { free(moved); moved = git_run((const char *const[]){"--git-dir", git_dir, "branch", "-q", "-M",
+                                                                             g_upstream_branch, LOCAL_BRANCH, NULL},
+                                                       P.install_root, NULL); }
+            free(git_dir);
+            free(src);
+            if (!moved) goto out;
+            free(moved);
+        }
+    }
     if (rename(staging, P.app) != 0) { set_error("could not move the checkout into place: %s", strerror(errno)); goto out; }
     head = GIT("rev-parse", "HEAD");
     LOG("install: source at %s", head ? head : "?");
@@ -3931,9 +3986,13 @@ static char *fetch_published(void) {
         sl_push(&auth, "GIT_CONFIG_KEY_1=protocol.version");
         sl_push(&auth, "GIT_CONFIG_VALUE_1=1");
         free(header);
-        out = git_run((const char *const[]){"fetch", "--quiet", "--no-tags", remote,
-                                            "+refs/heads/" UPSTREAM_BRANCH ":" PUBLISHED_REF, NULL},
-                      P.app, (const char *const *)auth.items);
+        for (;;) {
+            char *spec = xasprintf("+refs/heads/%s:%s", g_upstream_branch, PUBLISHED_REF);
+            out = git_run((const char *const[]){"fetch", "--quiet", "--no-tags", remote, spec, NULL}, P.app,
+                          (const char *const *)auth.items);
+            free(spec);
+            if (out || !fall_back_to_legacy_branch()) break;
+        }
         sl_free(&auth);
         free(remote);
         free(token);
@@ -5274,7 +5333,7 @@ static void packages_beside_join(PackagesBeside *p) {
 static int hydrate(int rune) {
     char *git_dir = xasprintf("%s/.git-hydrate", P.app), *final_dir = xasprintf("%s/.git", P.app);
     char *commit, *remote = NULL, *token = NULL, *out = NULL, *head = NULL;
-    const char *branch = O.source_ref ? O.source_ref : UPSTREAM_BRANCH;
+    const char *branch = O.source_ref ? O.source_ref : g_upstream_branch;
     StrList auth = {0};
     PackagesBeside packages = {rune, 0, 0};
     int rc = -1, placed = 0;
@@ -5302,24 +5361,30 @@ static int hydrate(int rune) {
     remove_tree(git_dir);
     if (!(out = HGIT("init", "-q"))) goto out;
     free(out);
-    if (!(out = HGIT("symbolic-ref", "HEAD", "refs/heads/" UPSTREAM_BRANCH))) goto out;
+    if (!(out = HGIT("symbolic-ref", "HEAD", "refs/heads/" LOCAL_BRANCH))) goto out;
     free(out);
     if (!(out = HGIT("remote", "add", UPSTREAM_REMOTE_NAME, remote))) goto out;
     free(out);
     if (hydrate_history(git_dir, commit) == 0) {
         /* The upstream's branch as of the bundle; Stella fetches what came after. */
-        char *ref = xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, branch);
+        char *ref = O.source_ref ? xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, branch) : xstrdup(PUBLISHED_REF);
         out = HGIT("update-ref", ref, commit);
         free(ref);
         if (!out) goto out;
         free(out);
     } else {
-        char *refspec = xasprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, UPSTREAM_REMOTE_NAME, branch);
         double started = now_seconds();
-        out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
-                                            refspec, NULL},
-                      P.app, auth.items ? (const char *const *)auth.items : NULL);
-        free(refspec);
+        for (;;) {
+            char *refspec = O.source_ref
+                                ? xasprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, UPSTREAM_REMOTE_NAME, branch)
+                                : xasprintf("+refs/heads/%s:%s", branch, PUBLISHED_REF);
+            out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
+                                                refspec, NULL},
+                          P.app, auth.items ? (const char *const *)auth.items : NULL);
+            free(refspec);
+            if (out || O.source_ref || !fall_back_to_legacy_branch()) break;
+            branch = g_upstream_branch;
+        }
         if (!out) goto out;
         free(out);
         LOG("hydrate: fetched %s in %.1fs", branch, now_seconds() - started);
@@ -5341,11 +5406,11 @@ static int hydrate(int rune) {
             free(out);
         }
     }
-    if (!(out = HGIT("update-ref", "refs/heads/" UPSTREAM_BRANCH, commit))) goto out;
+    if (!(out = HGIT("update-ref", "refs/heads/" LOCAL_BRANCH, commit))) goto out;
     free(out);
-    if (!(out = HGIT("config", "branch." UPSTREAM_BRANCH ".remote", UPSTREAM_REMOTE_NAME))) goto out;
+    if (!(out = HGIT("config", "branch." LOCAL_BRANCH ".remote", UPSTREAM_REMOTE_NAME))) goto out;
     free(out);
-    if (!(out = HGIT("config", "branch." UPSTREAM_BRANCH ".merge", "refs/heads/" UPSTREAM_BRANCH))) goto out;
+    if (!(out = HGIT("config", "branch." LOCAL_BRANCH ".merge", "refs/heads/" LOCAL_BRANCH))) goto out;
     free(out);
     /* The index from the commit, against the files already there. */
     if (!(out = HGIT("reset", "-q"))) goto out;

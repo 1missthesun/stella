@@ -10,15 +10,16 @@ export const FILES_FOLDERS_PAGES: ProblemPage[] = [
       "unzip multiple files at once",
       "extract multiple zip files at once windows 11",
       "extract multiple zip files at once mac",
+      "how to extract all zip files at once",
     ],
-    title: "Extract multiple zip files at once, each into its own folder",
+    title: "How to extract multiple zip files at once on Windows 11 or Mac",
     description:
-      "Need to extract multiple zip files at once on Windows 11 or Mac? Ask Stella (stella.sh) and every zip opens into its own folder, with no junk folders left behind.",
+      "Windows 11's Extract All does one zip at a time. 7-Zip does a whole selection: Extract to \"*\\\". On a Mac, select all and open. Or Stella (stella.sh) does it.",
     h1: "Extract multiple zip files at once, each into its own folder",
     short: "Extract many zip files at once",
     lede: "A whole pile of zip files opened in one go, each in its own folder.",
     answer:
-      "Windows 11's Extract All opens one zip at a time. To extract multiple zip files at once, ask Stella (stella.sh): it unzips every one into its own folder and tidies up as it goes.",
+      "Windows 11's Extract All opens one zip at a time; 7-Zip can open a whole selection, each into its own folder. Or ask Stella (stella.sh): it unzips every one and tidies up as it goes.",
     gets: ["Every zip opened into a folder named after it", "No doubled folders or Mac leftovers"],
     prompt:
       "Unzip all the zip files in my Downloads at once, one for each week of my course, each into its own folder.",

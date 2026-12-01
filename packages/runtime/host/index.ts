@@ -118,6 +118,7 @@ import type {
 import type {
   PiChatBrainResult,
   PiChatRequest,
+  PiJournalRequest,
   PiChatSend,
 } from "@stella/contracts/pi-chat";
 import type { InprocWorkerAttach } from "./inproc-connection.js";
@@ -1868,7 +1869,7 @@ export class StellaRuntimeHost {
       },
     );
   }
-  async piChat(request: PiChatRequest) {
+  async piChat(request: PiChatRequest | PiJournalRequest) {
     const target =
       request?.op === "submit"
         ? await this.brainTarget(
@@ -1925,13 +1926,16 @@ export class StellaRuntimeHost {
         request.conversationId,
         request.dispatchIds,
       );
+    // A paired device's message (journal.turn) prepares its attachments before its turn shows as
+    // busy, exactly as a submit does, so both hold off a planned restart until they're taken.
+    const admitsTurn = request?.op === "submit" || request?.op === "journal.turn";
     return await this.requestWorker(
       METHOD_NAMES.INTERNAL_WORKER_PI_CHAT,
       request,
       {
         ensureWorker: true,
-        recordActivity: request?.op === "submit",
-        admitsTurn: request?.op === "submit",
+        recordActivity: admitsTurn,
+        admitsTurn,
       },
     );
   }

@@ -235,11 +235,7 @@ const bootAgentSpare = async (
     });
     return;
   }
-  // The warm-up refreshes Claude Code's CLI on the container's disk (~300 MB), which the owner's next container
-  // snapshot then carries: every later start restores it (~15 s measured on dev). Pi agents never run that CLI.
-  if (!alreadyRunning && !PI_AGENT_SPARE_SOURCES.includes(source)) {
-    await spare.exec(SANDBOX_PAGE_CACHE_WARM_COMMAND).catch(() => undefined);
-  }
+  if (!alreadyRunning) await spare.exec(SANDBOX_PAGE_CACHE_WARM_COMMAND).catch(() => undefined);
   log("info", "agent_spare_prepared", {
     sandbox: sandboxId.slice(0, 16),
     source,

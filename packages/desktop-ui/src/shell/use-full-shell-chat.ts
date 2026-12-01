@@ -41,10 +41,13 @@ import { showToast } from "@/ui/toast";
 import { useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import {
+  cancelHeldSend,
   dismissHeldSendNotice,
+  heldSendDraftChanged,
   holdSend,
   presentHeldSendNotice,
   retryHeldSend,
+  takeStagedSend,
 } from "@/features/chat/held-send";
 import { useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
 import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
@@ -485,16 +488,45 @@ export function useFullShellChat({
   sendWhenSignedInRef.current = sendWhenSignedIn;
   const signedOutWebsite =
     platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
+  // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
+  // the composer empties only if it still holds that message, and gets it back if it didn't go.
+  const sendAfterSignIn = useCallback(
+    async (message: { text: string; selectedText: string | null; chatContext: SendMessageArgs["chatContext"] }) =>
+      await sendWhenSignedInRef.current({
+        ...message,
+        onClear: () => {
+          if (composerMessageStore.getSnapshot().trim() !== message.text.trim()) return;
+          setMessage("");
+          setSelectedText(null);
+          setChatContext(null);
+        },
+        onRestore: () => {
+          if (!composerMessageStore.getSnapshot().trim()) setMessage(message.text);
+        },
+      }),
+    [composerMessageStore, setChatContext, setMessage, setSelectedText],
+  );
   const holdSignedOutWebsiteSend = useCallback(
     async (args: SendMessageArgs) => {
+      const message = { text: args.text, selectedText: args.selectedText, chatContext: args.chatContext };
       holdSend({
         conversationId: null,
-        retry: async () => await sendWhenSignedInRef.current(args),
+        draft: args.text,
+        message: { text: args.text, selectedText: args.selectedText },
+        retry: async () => await sendAfterSignIn(message),
       });
       presentHeldSendNotice(null);
       return false;
     },
-    [],
+    [sendAfterSignIn],
+  );
+  // A held message is the draft as it was sent: editing or clearing the draft lets it go.
+  useEffect(
+    () =>
+      composerMessageStore.subscribe(() => {
+        if (heldSendDraftChanged(activeConversationIdRef.current, composerMessageStore.getSnapshot())) cancelHeldSend();
+      }),
+    [composerMessageStore],
   );
   const sendMessage = cloudChatPaused
     ? queueWhilePaused
@@ -506,8 +538,21 @@ export function useFullShellChat({
   useEffect(() => {
     if (!platformCapabilities.website || !cloudFeaturesEnabled || !activeConversationId) return;
     dismissHeldSendNotice();
+    // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
+    const staged = takeStagedSend();
+    if (staged) {
+      void sendAfterSignIn({ ...staged, chatContext: null });
+      return;
+    }
     void retryHeldSend();
-  }, [activeConversationId, cloudFeaturesEnabled]);
+  }, [activeConversationId, cloudFeaturesEnabled, sendAfterSignIn]);
+  // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
+  // to send again, never waiting unseen for a later sign-in.
+  useEffect(() => {
+    if (!signedOutWebsite || sessionIsLoading) return;
+    const staged = takeStagedSend();
+    if (staged && !composerMessageStore.getSnapshot().trim()) setMessage(staged.text);
+  }, [composerMessageStore, sessionIsLoading, setMessage, signedOutWebsite]);
   const waitingMessages = useWaitingMessages(accountScope);
   const flushingWaitingRef = useRef<string | null>(null);
   const flushedWaitingCountRef = useRef(0);

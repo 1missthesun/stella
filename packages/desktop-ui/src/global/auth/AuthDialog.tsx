@@ -15,6 +15,7 @@ import { accountLabel, useAccountHint } from "./hooks/use-account-hint";
 import { useAuthBootstrapState } from "./BackendAuthProvider";
 import { RememberedAccountSignIn } from "./RememberedAccountSignIn";
 import { dropAfterSignIn } from "./sign-in-then";
+import { stageHeldSendForRedirect } from "@/features/chat/held-send";
 import {
   applyAndVerifyAccountSessionToken,
   startBrowserGoogleSignIn,
@@ -245,6 +246,8 @@ function GoogleAuthButton({ loginHint }: { loginHint?: string | null }) {
     try {
       if (!window.electronAPI) {
         let result: SocialSignInResult | undefined;
+        // Google's page replaces this one: a waiting message goes with the tab (held-send.ts).
+        stageHeldSendForRedirect();
         try {
           result = (await startBrowserGoogleSignIn()) as
             | SocialSignInResult

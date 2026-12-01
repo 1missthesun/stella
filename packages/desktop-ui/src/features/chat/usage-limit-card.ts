@@ -67,6 +67,7 @@ export const presentUsageLimitPaused = (
       id,
       conversationId,
       kind: "limit",
+      sticky: true,
       title: "Resuming…",
     });
     void resume().catch((error: unknown) => {
@@ -74,6 +75,7 @@ export const presentUsageLimitPaused = (
         id,
         conversationId,
         kind: "limit",
+        sticky: true,
         title: notice.title,
         description: `Resume didn't go through: ${error instanceof Error ? error.message : String(error)}`,
         action: { label: "Resume", onClick: press },
@@ -84,6 +86,7 @@ export const presentUsageLimitPaused = (
     id,
     conversationId,
     kind: "limit",
+    sticky: true,
     title: notice.title,
     ...(notice.description ? { description: notice.description } : {}),
     action: { label: "Resume", onClick: press },
@@ -97,6 +100,7 @@ export const presentUsageLimitResumed = (conversationId: string) => {
     id,
     conversationId,
     kind: "limit",
+    sticky: true,
     title: usageLimitNotice("resumed", resetTime).title,
   });
   resumedTimers.set(

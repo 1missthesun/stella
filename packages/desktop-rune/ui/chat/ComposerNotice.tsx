@@ -193,7 +193,14 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
     <NoticeFrame
       compact={compact}
       label={notice.title}
-      dismiss={{ label: t("common.close"), onPress: () => dismissComposerNotice(notice.id), inset: compact ? 6 : 8 }}
+      dismiss={{
+        label: t("common.close"),
+        onPress: () => {
+          dismissComposerNotice(notice.id);
+          notice.onClose?.();
+        },
+        inset: compact ? 6 : 8,
+      }}
     >
       <NoticeTile icon={KIND_ICON[notice.kind]} compact={compact} />
       <col grow={1} basis={180} minW={0}>

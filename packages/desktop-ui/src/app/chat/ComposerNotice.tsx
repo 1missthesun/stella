@@ -144,7 +144,10 @@ export const ComposerNotice = ({
         type="button"
         className="composer-notice__dismiss"
         aria-label={t("common.close")}
-        onClick={() => dismissComposerNotice(notice.id)}
+        onClick={() => {
+          dismissComposerNotice(notice.id);
+          notice.onClose?.();
+        }}
       >
         <X size={14} />
       </button>

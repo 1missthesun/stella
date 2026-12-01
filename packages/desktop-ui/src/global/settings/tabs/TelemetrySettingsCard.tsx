@@ -39,7 +39,7 @@ export function TelemetrySettingsCard() {
     const accountEnabled = account?.telemetryEnabled;
     if (
       typeof accountEnabled !== "boolean" ||
-      account?.telemetrySet === false ||
+      (accountEnabled && account?.telemetrySet !== true) ||
       reconciledAccount.current === accountEnabled
     ) {
       return;

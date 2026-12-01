@@ -24,7 +24,7 @@ export function Root() {
   const chrome = useCallback(
     (w: WindowSnapshot) =>
       w.mode === "full"
-        ? { titlebar: SHELL_TOPBAR_HEIGHT, trafficLights: isMac ? ([18, 20] as [number, number]) : undefined, dark, fontSmoothing, ...windowKeys }
+        ? { titlebar: SHELL_TOPBAR_HEIGHT, trafficLights: isMac ? ([16, 11] as [number, number]) : undefined, dark, fontSmoothing, ...windowKeys }
         : { dark, fontSmoothing, ...auxKeys(w.id) },
     [auxKeys, dark, fontSmoothing, windowKeys],
   );

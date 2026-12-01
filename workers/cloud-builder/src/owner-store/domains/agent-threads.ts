@@ -3584,12 +3584,15 @@ const coveredScheduleFire = async (
 ): Promise<Routed | null> => {
   if (input.kind !== "message" || !input.source.startsWith("schedule:")) return null;
   const thread = input.thread;
+  // Only a fire carrying the same message is covered by an earlier one (a task's repeated tick); a watch's new
+  // finding or a different failure is its own obligation and is held on its own, never marked delivered here.
   const heldEarlier = ctx.db.one<{ command_id: string }>(
     `SELECT command_id FROM agent_commands
-      WHERE thread_id = ? AND source = ? AND command_id <> ? AND state = 'pending' LIMIT 1`,
+      WHERE thread_id = ? AND source = ? AND command_id <> ? AND state = 'pending' AND text = ? LIMIT 1`,
     thread.thread_id,
     input.source,
     input.commandId,
+    input.text,
   );
   let waiting = Boolean(heldEarlier);
   if (!waiting && ACTIVE_STATUSES.has(thread.status)) {
@@ -3600,11 +3603,12 @@ const coveredScheduleFire = async (
         ctx.db.one<{ command_id: string }>(
           `SELECT command_id FROM agent_commands
             WHERE thread_id = ? AND source = ? AND command_id <> ? AND created_at >= ?
-              AND state IN ('pending', 'offered', 'delivered') LIMIT 1`,
+              AND state IN ('pending', 'offered', 'delivered') AND text = ? LIMIT 1`,
           thread.thread_id,
           input.source,
           input.commandId,
           turn.created_at,
+          input.text,
         ),
     );
   }
@@ -3618,6 +3622,10 @@ const coveredScheduleFire = async (
 
 const RETRY_REASONS = new Set(["thread_changed", "thread_starting", "thread_busy", "device_unreachable"]);
 
+/** A schedule's fire for a thread, from Stella's cloud (`schedule:<fireId>`) or a computer's scheduler (`schedule:<id>:<n>`). */
+const isScheduledFireCommand = (row: Pick<CommandRow, "kind" | "command_id" | "source">): boolean =>
+  row.kind === "message" && (row.source.startsWith("schedule:") || row.command_id.startsWith("schedule:"));
+
 const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): Promise<void> => {
   if (typeof payload?.messageId !== "string") return;
   const row = ctx.db.one<CommandRow>(
@@ -3626,9 +3634,10 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
   );
   if (!row) return;
   // A report or note for an agent never expires: it reaches the agent whenever its computer is back, however long
-  // that takes, or is dropped with its report only when the agent itself is gone.
-  const carriesReport = row.source === REPORT_OUTBOX_SOURCE;
-  if (!carriesReport && ctx.now - row.created_at >= COMMAND_WAIT_MS[row.kind]) {
+  // that takes, or is dropped with its report only when the agent itself is gone. A schedule's fire is the same:
+  // its schedule counted it as handed over (a one-shot is already done), so it stays owed while the thread exists.
+  const neverExpires = row.source === REPORT_OUTBOX_SOURCE || isScheduledFireCommand(row);
+  if (!neverExpires && ctx.now - row.created_at >= COMMAND_WAIT_MS[row.kind]) {
     dropCommand(ctx, row, "expired");
     return;
   }

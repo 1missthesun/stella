@@ -1266,7 +1266,7 @@ export class LocalSchedulerService {
 
   /** The folder holding a watch's check attempts, beside its script. */
   private watchChecksDir(jobId: string, scriptPath: string) {
-    return scriptAttemptsDir(scriptPath, jobId)
+    return scriptAttemptsDir(scriptPath, this.scriptsDir, jobId)
   }
 
   private watchCheckDir(jobId: string, check: LocalWatchCheck) {
@@ -1275,7 +1275,7 @@ export class LocalSchedulerService {
 
   /** The attempt's copy of the script, which is what runs; its baseline copy is `<that>.state.json`. */
   private watchCheckScriptPath(jobId: string, check: LocalWatchCheck) {
-    return stagedScriptPath(this.watchCheckDir(jobId, check), check.scriptPath)
+    return stagedScriptPath(this.watchCheckDir(jobId, check), check.scriptPath, this.scriptsDir)
   }
 
   /** Removes a check's attempt folder: only ever one Stella marked as its own (see schedule-scripts.ts). */
@@ -1302,7 +1302,7 @@ export class LocalSchedulerService {
       baseline: null,
     }
     try {
-      check.baseline = stageScheduleScript(scriptPath, this.watchCheckDir(active.id, check), 'check').baseline
+      check.baseline = stageScheduleScript(scriptPath, this.scriptsDir, this.watchCheckDir(active.id, check), 'check').baseline
       active.watchCheck = check
       this.persistState()
     } catch (error) {
@@ -1366,7 +1366,12 @@ export class LocalSchedulerService {
    * stays. Doing it again leaves the same baseline.
    */
   private promoteWatchCheck(jobId: string, check: LocalWatchCheck) {
-    const result = promoteStagedBaseline(check.scriptPath, this.watchCheckDir(jobId, check), check.baseline)
+    const result = promoteStagedBaseline(
+      check.scriptPath,
+      this.scriptsDir,
+      this.watchCheckDir(jobId, check),
+      check.baseline,
+    )
     if (result === 'gone') {
       // Its folder goes only after the attempt is cleared, so it was put in place already.
       console.warn('[local-scheduler] a committed watch check has no folder left', jobId)
@@ -1392,6 +1397,8 @@ export class LocalSchedulerService {
       if (!scriptPath) continue
       const jobDir = this.watchChecksDir(job.id, scriptPath)
       roots.add(path.dirname(jobDir))
+      // Where the previous version made attempt folders, beside a script in a subfolder.
+      roots.add(path.join(path.dirname(scriptPath), WATCH_CHECKS_DIRNAME))
       if (job.watchCheck) kept.add(path.join(jobDir, job.watchCheck.id))
     }
     for (const root of roots) {

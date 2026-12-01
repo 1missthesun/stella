@@ -73,7 +73,7 @@ export const createScriptDraftTool = (
       code: {
         type: "string",
         description:
-          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. Files and folders beside the script resolve by relative path as usual (`./lib/x.ts`). 30 s per run.",
+          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. Other files in the scripts folder resolve by relative path as usual (`./lib/x.ts`, `../lib/x.ts` from a subfolder). 30 s per run.",
       },
     },
     required: ["code"],
@@ -93,21 +93,21 @@ export const createScriptDraftTool = (
       options.getStellaSiteAuth?.() ?? null,
       options.getCloudBackendAuth?.()?.baseUrl ?? null,
     );
-    // The dry run runs from an attempt folder like a watch's check, so the script resolves what is beside it
+    // The dry run runs from an attempt folder like a watch's check, so the script resolves what is around it
     // (`./lib/x.ts`, a file it reads) the same way; the baseline it leaves becomes the script's first one.
     const attemptDir = path.join(
-      scriptAttemptsDir(scriptPath, `draft:${scriptPath}`),
+      scriptAttemptsDir(scriptPath, dir, `draft:${scriptPath}`),
       crypto.randomUUID(),
     );
     let runResult;
     try {
-      const staged = stageScheduleScript(scriptPath, attemptDir, "draft");
+      const staged = stageScheduleScript(scriptPath, dir, attemptDir, "draft");
       try {
         runResult = await runScheduleScript(staged.stagedPath, {
           ...(authEnv ? { env: authEnv } : {}),
           cwd: dir,
         });
-        promoteStagedBaseline(scriptPath, attemptDir, staged.baseline);
+        promoteStagedBaseline(scriptPath, dir, attemptDir, staged.baseline);
       } finally {
         try {
           removeScriptAttemptAndEmptyParents(attemptDir);

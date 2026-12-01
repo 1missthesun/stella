@@ -236,6 +236,14 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
     };
   }, [status, requestId]);
 
+  // An error belongs to the address it was about: editing the address clears it, so a new
+  // attempt (or the dialog opened again later) never shows the last one's failure.
+  const updateEmail: Dispatch<SetStateAction<string>> = (next) => {
+    setEmail(next);
+    setError(null);
+    setStatus((current) => (current === "error" ? "idle" : current));
+  };
+
   const reset = () => {
     setEmail("");
     setStatus("idle");
@@ -248,7 +256,7 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
 
   return {
     email,
-    setEmail,
+    setEmail: updateEmail,
     status,
     sentToEmail,
     errorState: error,

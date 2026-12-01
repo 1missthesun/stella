@@ -2518,6 +2518,13 @@ const controlAgent = async (
   if (prior?.result_json && prior.state !== "failed") {
     return { result: JSON.parse(prior.result_json) as AgentControlResult, waitingForDevice: false };
   }
+  if (prior?.state === "delivered") {
+    // Taken in after the call that sent it reported a failure: sending it again would repeat it.
+    return {
+      result: { threadId: prior.thread_id, command: prior.kind, outcome: (prior.outcome as AgentControlOutcome | null) ?? "steered" },
+      waitingForDevice: false,
+    };
+  }
   const executor = threadExecutor(input.thread);
   const deviceId = executorDevice(ctx, executor);
   if (input.refuseOffline && input.kind !== "stop" && deviceId) {
@@ -2545,17 +2552,56 @@ const controlAgent = async (
   try {
     routed = (await coveredScheduleFire(ctx, input, deviceId)) ?? (await routeCommand(ctx, input, executor, deviceId));
   } catch (error) {
-    settleCommand(ctx, input.commandId, "failed", errorReason(error));
-    logCommand(ctx, input.thread.thread_id, "command_routed", `command_routed:${input.commandId}:${prior ? prior.attempts + 1 : 0}`, input.source, {
-      commandId: input.commandId,
-      command: input.kind,
-      executor: executor.kind,
-      ...(deviceId ? { deviceId } : {}),
-      outcome: "failed",
-      reason: errorReason(error),
-    });
-    throw error;
+    const standing = readCommand(ctx.db, input.commandId);
+    if (standing?.state === "delivered") {
+      // Its attempt took it in while the call that failed was on its way.
+      routed = { outcome: (standing.outcome as AgentControlOutcome | null) ?? "steered" };
+    } else if (
+      standing?.state === "pending" &&
+      (outboxRetries(ctx.db, input.commandId) ||
+        (executor.kind === "cloud" &&
+          (RETRY_REASONS.has(errorReason(error)) || (error instanceof RpcError && error.code === "UNAVAILABLE"))))
+    ) {
+      // The outbox owns it (an attempt's end put it back, or the failure is one that passes): it retries, never fails.
+      routed = { hold: "between_runs" };
+    } else {
+      failRouting(ctx, input, executor.kind, deviceId, prior, error);
+      throw error;
+    }
   }
+  return await finishRouting(ctx, input, executor, deviceId, prior, routed);
+};
+
+const outboxRetries = (db: OwnerDbReader, commandId: string): boolean =>
+  db.one<{ id: string }>("SELECT id FROM owner_jobs WHERE id = ?", commandJobId(commandId)) !== null;
+
+const failRouting = (
+  ctx: OwnerContext,
+  input: ControlInput,
+  executorKind: AgentControlExecutor,
+  deviceId: string | null,
+  prior: CommandRow | null,
+  error: unknown,
+): void => {
+  settleCommand(ctx, input.commandId, "failed", errorReason(error));
+  logCommand(ctx, input.thread.thread_id, "command_routed", `command_routed:${input.commandId}:${prior ? prior.attempts + 1 : 0}`, input.source, {
+    commandId: input.commandId,
+    command: input.kind,
+    executor: executorKind,
+    ...(deviceId ? { deviceId } : {}),
+    outcome: "failed",
+    reason: errorReason(error),
+  });
+};
+
+const finishRouting = async (
+  ctx: OwnerContext,
+  input: ControlInput,
+  executor: ReturnType<typeof threadExecutor>,
+  deviceId: string | null,
+  prior: CommandRow | null,
+  routed: Routed,
+): Promise<{ result: AgentControlResult; waitingForDevice: boolean }> => {
   // A stop that an input superseded while it was on its way (that input runs now) holds nothing after it, and stays
   // recorded as superseded.
   if (input.kind === "stop" && !stopSuperseded(ctx.db, input.commandId)) holdInputsForStop(ctx, input.thread.thread_id, input.commandId);
@@ -2718,12 +2764,14 @@ const admitCommands = (ctx: OwnerContext, raw: unknown): { admitted: number } =>
   })(raw);
   let admitted = 0;
   for (const messageId of new Set(args.messageIds)) {
+    // Taken in by any attempt of this thread is delivered: also one a retry left pending (its steer had no clear
+    // answer) or offered to a later attempt, since the inbox takes each message id in only once.
     const row = ctx.db.one<CommandRow>(
-      "SELECT * FROM agent_commands WHERE command_id = ? AND thread_id = ? AND state = 'offered'",
+      "SELECT * FROM agent_commands WHERE command_id = ? AND thread_id = ? AND state IN ('pending', 'offered', 'failed')",
       messageId,
       args.threadId,
     );
-    if (!row || (row.offered_attempt !== null && row.offered_attempt !== args.attemptGeneration)) continue;
+    if (!row) continue;
     settleCommand(ctx, row.command_id, "delivered", row.outcome ?? "steered");
     logCommand(ctx, row.thread_id, "command_delivered", `command_delivered:${row.command_id}`, "owner:command-outbox", {
       commandId: row.command_id,
@@ -2833,16 +2881,18 @@ const settleCommand = (
   state: Exclude<CommandRow["state"], "pending">,
   outcome: string,
 ): void => {
+  // A message its recipient took in stays delivered: a failure or drop that arrives after that never overwrites it.
   ctx.db.run(
     `UPDATE agent_commands SET state = ?, outcome = ?, updated_at = ?,
        delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
-     WHERE command_id = ?`,
+     WHERE command_id = ? AND (state <> 'delivered' OR ? = 'delivered')`,
     state,
     outcome,
     ctx.now,
     state,
     ctx.now,
     commandId,
+    state,
   );
   commandSettled(ctx, commandId);
 };
@@ -3158,8 +3208,14 @@ const routeInput = async (
             ...(turn ? { expected: { turnId: turn.turn_id, attemptGeneration: offeredAttempt } } : {}),
           });
         } catch (error) {
+          // No clear answer (the container was busy, timed out, or the call failed on its way): the message may or may
+          // not be in that attempt's inbox. It stays owed and is steered again shortly under the same id, which the
+          // attempt's inbox takes in only once; a receipt for it settles it whatever state the retry left it in.
           withdrawOffer(ctx, input.commandId, offeredAttempt);
-          throw error;
+          console.log(
+            JSON.stringify({ event: "agent_steer_unconfirmed", threadId: thread.thread_id, commandId: input.commandId, reason: errorReason(error) }),
+          );
+          return { hold: "between_runs" };
         }
         if (!steered) withdrawOffer(ctx, input.commandId, offeredAttempt);
         if (steered) {
@@ -3555,6 +3611,7 @@ const runCommand = async (ctx: OwnerContext, payload: { messageId?: unknown }): 
 };
 
 const dropCommand = (ctx: OwnerContext, row: CommandRow, reason: string): void => {
+  if (readCommand(ctx.db, row.command_id)?.state === "delivered") return;
   settleCommand(ctx, row.command_id, "dropped", reason);
   logCommand(ctx, row.thread_id, "command_dropped", `command_dropped:${row.command_id}`, "owner:command-outbox", {
     commandId: row.command_id,

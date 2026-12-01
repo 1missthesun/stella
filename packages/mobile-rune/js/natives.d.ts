@@ -56,10 +56,12 @@ declare const __native: {
   /**
    * The lag recorder (LagRecorder.swift), iOS. `lagBusy` is this thread's work since it was last
    * asked, timed around every call the app makes into JS: milliseconds busy, the longest call,
-   * what that call was, and socket messages in. `lagJs` hands over the two-second report;
-   * `lagRev` counts the lines the log has had.
+   * what that call was, socket messages in, and the longest a task waited past its time for this
+   * thread (a stall). `lagStallReset` forgets the stall so far. `lagJs` hands over the two-second
+   * report; `lagRev` counts the lines the log has had.
    */
-  lagBusy?(): [busyMs: number, longestMs: number, longest: string, socketMessages: number];
+  lagBusy?(): [busyMs: number, longestMs: number, longest: string, socketMessages: number, stallMs?: number];
+  lagStallReset?(): void;
   lagJs?(json: string): void;
   lagRev?(): number;
   /** Something the user did, for the lag recorder to measure apart for `seconds` from now. */

@@ -72,8 +72,10 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// ("Maximum update depth exceeded").
   func perform(_ block: @escaping () -> Void) {
     guard let rl = runLoop, !stopped else { return }
+    let queued = CACurrentMediaTime()
     CFRunLoopPerformBlock(rl, CFRunLoopMode.defaultMode.rawValue) { [weak self] in
       guard let self, !self.stopped else { return }
+      self.waited(since: queued)
       self.fireDueTimers()
       block()
     }
@@ -107,6 +109,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     while budget > 0 {
       let now = Date()
       guard let (id, t) = timers.filter({ $0.value.isValid && !repeating.contains($0.key) && $0.value.fireDate <= now }).min(by: { $0.value.fireDate < $1.value.fireDate }) else { return }
+      stallMs = max(stallMs, -t.fireDate.timeIntervalSinceNow * 1000)
       t.invalidate()
       timers.removeValue(forKey: id)
       call("__timerFire", [id])
@@ -199,6 +202,13 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// This thread's work since `lagBusy` last asked, for the lag recorder: every call into JS is
   /// timed here, and a call returns only once the microtasks it queued have run.
   private var busyMs = 0.0, longestMs = 0.0, longestWhat = "", socketMessages = 0
+  /// The longest a task (an event from outside, a timer) waited for this thread past its time:
+  /// a stall, whatever kept the thread, measured without waking it.
+  private var stallMs = 0.0
+
+  private func waited(since t: CFTimeInterval) {
+    stallMs = max(stallMs, (CACurrentMediaTime() - t) * 1000)
+  }
 
   private func call(_ name: String, _ args: [Any]) {
     if stopped { return }
@@ -246,8 +256,16 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     set("epochNow", { Date().timeIntervalSince1970 * 1000 } as @convention(block) () -> Double)
     set("setTimer", { [weak self] (id: Int, ms: Double, repeats: Bool) in
       guard let self else { return }
-      let t = Timer(timeInterval: max(0, ms) / 1000, repeats: repeats) { [weak self] _ in
+      let interval = max(0, ms) / 1000
+      var due = CACurrentMediaTime() + interval
+      let t = Timer(timeInterval: interval, repeats: repeats) { [weak self] _ in
         guard let self else { return }
+        let now = CACurrentMediaTime()
+        self.waited(since: due)
+        if repeats {
+          let step = max(interval, 0.0001)
+          due += step * max(1, ((now - due) / step).rounded(.up))
+        }
         if !repeats { self.timers.removeValue(forKey: id) }
         self.call("__timerFire", [id])
       }
@@ -265,10 +283,11 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     set("storageSet", { [weak self] (k: String, v: String) in self?.storage.set(v, forKey: k) } as @convention(block) (String, String) -> Void)
     set("storageRemove", { [weak self] (k: String) in self?.storage.removeObject(forKey: k) } as @convention(block) (String) -> Void)
     set("lagBusy", { [weak self] () -> [Any] in
-      guard let self else { return [0, 0, "", 0] }
-      defer { (self.busyMs, self.longestMs, self.longestWhat, self.socketMessages) = (0, 0, "", 0) }
-      return [self.busyMs, self.longestMs, self.longestWhat, self.socketMessages]
+      guard let self else { return [0, 0, "", 0, 0] }
+      defer { (self.busyMs, self.longestMs, self.longestWhat, self.socketMessages, self.stallMs) = (0, 0, "", 0, 0) }
+      return [self.busyMs, self.longestMs, self.longestWhat, self.socketMessages, self.stallMs]
     } as @convention(block) () -> [Any])
+    set("lagStallReset", { [weak self] in self?.stallMs = 0 } as @convention(block) () -> Void)
     set("lagJs", { (json: String) in
       DispatchQueue.main.async { LagRecorder.shared.jsReport(json) }
     } as @convention(block) (String) -> Void)

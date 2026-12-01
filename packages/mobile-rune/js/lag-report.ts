@@ -3,9 +3,9 @@
 // The recorder watches frames from the main thread and cannot see this one, so every two seconds
 // this thread says how it has been: how long it was busy and its longest single task (both timed
 // natively around each call into JS, so the promise work a call leaves behind counts), the
-// longest it went without answering a 250 ms heartbeat (a stall, whatever the cause), what it
-// sent the engine, and how much it holds (elements, timers). An episode's `js` block is made of
-// these.
+// longest a task waited past its time for it (a stall, whatever the cause, timed natively so an
+// idle thread isn't woken to check), what it sent the engine, and how much it holds (elements,
+// timers). An episode's `js` block is made of these.
 //
 // It also carries the recorder's file off the phone: when `lag-log.jsonl` has new lines it goes to
 // the signed-in user's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most
@@ -15,7 +15,6 @@ import { liveInstances } from "../../desktop-rune/host/reconciler";
 import { installId, uploadFileToDrive } from "./diagnostics";
 
 const REPORT_MS = 2_000;
-const BEAT_MS = 250;
 const UPLOAD_CHECK_MS = 60_000;
 const UPLOAD_GAP_MS = 120_000;
 const UPLOADED_KEY = "stella.lag.uploadedRev";
@@ -26,18 +25,10 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
   if (!N.lagJs || !N.lagRev || !N.lagBusy) return { leaving() {}, setVisible() {} };
 
   let visible = true;
-  let beatDue = N.now() + BEAT_MS;
-  let stall = 0;
-  setInterval(() => {
-    const now = N.now();
-    // Timers stop while the app is away; only a late beat on screen is a stall.
-    if (visible) stall = Math.max(stall, now - beatDue);
-    beatDue = now + BEAT_MS;
-  }, BEAT_MS);
 
   let last = { ...stats };
   setInterval(() => {
-    const [busyMs, longestMs, longest, ws] = N.lagBusy!();
+    const [busyMs, longestMs, longest, ws, stall = 0] = N.lagBusy!();
     if (visible) {
       const [timers, repeating] = (g.__timerCounts?.() as [number, number] | undefined) ?? [0, 0];
       N.lagJs!(
@@ -58,7 +49,6 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
       );
     }
     last = { ...stats };
-    stall = 0;
   }, REPORT_MS);
 
   let uploading = false;
@@ -91,7 +81,8 @@ export function installLagReport(): { leaving(): void; setVisible(v: boolean): v
     },
     setVisible(v: boolean) {
       visible = v;
-      beatDue = N.now() + BEAT_MS;
+      // Tasks wait while the app is away; only a wait on screen is a stall.
+      N.lagStallReset?.();
     },
   };
 }

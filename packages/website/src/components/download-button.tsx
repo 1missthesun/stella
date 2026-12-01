@@ -180,27 +180,15 @@ export function SendToComputer({ className, guide }: { className?: string; guide
 }
 
 /**
- * A /how guide read on a phone: the task runs on a computer, so the first offer is to send this
- * guide there (the phone's own share sheet, or a copied link; nothing is collected). The phone app
- * stays one tap away.
+ * A /how guide read on a phone: the task runs on a computer, so it says so plainly and offers to
+ * copy this guide's link for later. No phone-app offer here: the phone app can't do a PC task.
  */
 function GuideToComputer({ guide }: { guide: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  const platform = usePlatform();
-  const ios = platform === "ios";
 
-  async function send() {
-    const url = `${window.location.origin}${window.location.pathname}`;
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share({ title: document.title.replace(/ \| Stella$/, ""), url });
-        return;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-      }
-    }
+  async function copy() {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}`);
       setState("copied");
     } catch {
       setState("failed");
@@ -210,20 +198,10 @@ function GuideToComputer({ guide }: { guide: string }) {
 
   return (
     <>
-      <button type="button" className="button button--primary button--download" onClick={send} data-guide={guide}>
-        {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send to my computer"}
+      <p className="guide-handoff">Open stella.sh on your computer: Windows, Mac or Linux.</p>
+      <button type="button" className="button button--primary button--download" onClick={copy} data-guide={guide}>
+        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy link"}
       </button>
-      <p className="download-handoff">
-        <span>Stella does this on your computer.</span>
-        <a
-          className="download-handoff__send"
-          href={ios ? APP_STORE_URL : PLAY_STORE_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Get the phone app
-        </a>
-      </p>
     </>
   );
 }

@@ -321,7 +321,12 @@ static wstring knownFolder(REFKNOWNFOLDERID id) {
     return out;
 }
 
+// Where this launcher's image is now: the path it started from, unless finishSelfUpdate renamed it
+// into the installed path since (Windows keeps reporting the path it was loaded from).
+static wstring gSelfPath;
+
 static wstring modulePath() {
+    if (!gSelfPath.empty()) return gSelfPath;
     wchar_t buf[MAX_PATH * 4];
     DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
     return wstring(buf, n);
@@ -3415,22 +3420,36 @@ static void verifySigner(const wstring &path) {
     if (signer.empty() || publisherKey(signer) != publisherKey(kUpdateSigner)) fail("it is signed by \"" + utf8(signer) + "\", not " + utf8(kUpdateSigner));
 }
 
-static void stageUpdate(const wstring &update, unsigned long long version) {
+// A verified update waits, complete, beside the installed launcher (Stella.exe.update) until the
+// launcher it replaces has exited; then the update, started from there, renames itself over the
+// installed path in one move (finishSelfUpdate). The installed Stella.exe is never moved aside or
+// deleted first: a running launcher's image can't be replaced in place, and moving it aside before
+// the update is in place left no launcher at the installed path when the process stopped in between.
+static wstring stagedUpdatePath() { return installedLauncher() + L".update"; }
+
+static void stageUpdate(const wstring &download, unsigned long long version) {
     std::lock_guard<std::mutex> lock(gUpdateLock);
-    wstring installed = installedLauncher(), old = installed + L".old";
-    bool movedAside = false;
-    if (exists(installed)) {
-        movedAside = MoveFileExW(installed.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-        if (!movedAside && !DeleteFileW(installed.c_str()))
-            fail(format("could not move %s aside (error %lu)", utf8(installed).c_str(), GetLastError()));
-    }
-    if (!MoveFileExW(update.c_str(), installed.c_str(), MOVEFILE_WRITE_THROUGH)) {
-        DWORD error = GetLastError();
-        if (movedAside) MoveFileExW(old.c_str(), installed.c_str(), 0);
-        fail(format("could not move the update into place (error %lu)", error));
-    }
+    wstring staged = stagedUpdatePath();
+    if (!MoveFileExW(download.c_str(), staged.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        fail(format("could not stage the update at %s (error %lu)", utf8(staged).c_str(), GetLastError()));
     gStagedVersion = version;
-    LOG("update: staged %llu at %s", version, utf8(installed).c_str());
+    LOG("update: staged %llu at %s", version, utf8(staged).c_str());
+}
+
+// Started from the staged update after the launcher it replaces exited (--after): one rename puts
+// this launcher at the installed path, which holds the old or the new launcher at every moment. If
+// the installed launcher is still in use, it is left as it is and this runs from the staged copy;
+// the next start hands over and tries again.
+static void finishSelfUpdate() {
+    wstring self = modulePath(), installed = installedLauncher();
+    if (_wcsicmp(self.c_str(), stagedUpdatePath().c_str()) != 0) return;
+    if (MoveFileExW(self.c_str(), installed.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        gSelfPath = installed;
+        LOG("update: %llu is now the installed launcher %s", kLauncherVersion, utf8(installed).c_str());
+    } else {
+        LOG("update: could not put %llu in place of %s (error %lu); running from %s until the next start",
+            kLauncherVersion, utf8(installed).c_str(), GetLastError(), utf8(self).c_str());
+    }
 }
 
 static unsigned long long stagedLauncherVersion();
@@ -3460,7 +3479,8 @@ static CheckResult checkForUpdate(const wstring &base, bool skipSignature) {
 
     wstring dir = installDir();
     mkdirs(dir);
-    wstring update = installedLauncher() + L".update";
+    // Downloaded and checked beside the staged update, which only ever holds a complete, verified one.
+    wstring update = installedLauncher() + L".download";
     DeleteFileW(update.c_str());
     try {
         r = http(base + L"/Stella.exe", L"GET", string(), update);
@@ -3615,38 +3635,57 @@ static void rememberOwnImage() {
     if (n > 0 && n < sizeof(self) / sizeof(self[0])) gOwnImage = fileIdentity(self);
 }
 
-// The launcher at the installed path when it is newer than this one, whoever put it
-// there (this launcher's update thread, an earlier one, the installer); 0 if none. A
-// file probed before isn't run again.
-static unsigned long long stagedLauncherVersion() {
-    static std::mutex probeLock;
-    static FileIdentity probed;
-    static unsigned long long probedVersion = 0;
-    if (kLauncherVersion == 0 || O.selfTest) return 0;
-    wstring installed = installedLauncher();
-    FileIdentity id = fileIdentity(installed);
+// The version of the launcher at `path` when it is newer than this one and isn't this one's own
+// image; 0 if not. A file probed before isn't run again.
+struct LauncherProbe {
+    std::mutex lock;
+    FileIdentity probed;
+    unsigned long long version = 0;
+};
+
+static unsigned long long newerLauncherAt(const wstring &path, LauncherProbe &cache) {
+    FileIdentity id = fileIdentity(path);
     if (!id.known || id.sameFile(gOwnImage)) return 0;
-    std::lock_guard<std::mutex> lock(probeLock);
-    if (!id.sameContent(probed)) {
+    std::lock_guard<std::mutex> lock(cache.lock);
+    if (!id.sameContent(cache.probed)) {
         unsigned long long version = 0;
         try {
-            CmdResult probe = runCmd({installed, L"--version"}, installDir(), currentEnvironment(), L"", 30);
+            CmdResult probe = runCmd({path, L"--version"}, installDir(), currentEnvironment(), L"", 30);
             if (!probe.timedOut && probe.code == 0 && !parseVersion(probe.out, version)) version = 0;
         } catch (const LauncherError &e) {
-            LOG("update: could not ask %s its version: %s", utf8(installed).c_str(), e.message.c_str());
+            LOG("update: could not ask %s its version: %s", utf8(path).c_str(), e.message.c_str());
         }
-        probed = id;
-        probedVersion = version;
+        cache.probed = id;
+        cache.version = version;
     }
-    return probedVersion > kLauncherVersion ? probedVersion : 0;
+    return cache.version > kLauncherVersion ? cache.version : 0;
 }
 
+// The newest launcher newer than this one, whoever put it there: at the installed path (the
+// installer, or an update an earlier launcher finished) or staged beside it (this launcher's update
+// thread, or an earlier one's); its path in `where`. 0 if none.
+static unsigned long long stagedLauncherVersion(wstring *where) {
+    static LauncherProbe installedProbe, stagedProbe;
+    if (kLauncherVersion == 0 || O.selfTest) return 0;
+    wstring installed = installedLauncher(), staged = stagedUpdatePath();
+    unsigned long long atInstalled = newerLauncherAt(installed, installedProbe);
+    unsigned long long atStaged = newerLauncherAt(staged, stagedProbe);
+    if (!atInstalled && !atStaged) return 0;
+    if (where) *where = atStaged > atInstalled ? staged : installed;
+    return atStaged > atInstalled ? atStaged : atInstalled;
+}
+
+static unsigned long long stagedLauncherVersion() { return stagedLauncherVersion(nullptr); }
+
 static bool handOverToUpdate(bool show = false) {
-    unsigned long long version = stagedLauncherVersion();
-    std::lock_guard<std::mutex> lock(gUpdateLock);
-    if (gStagedVersion > version) version = gStagedVersion;
-    if (version <= kLauncherVersion) return false;
     wstring exe = installedLauncher();
+    unsigned long long version = stagedLauncherVersion(&exe);
+    std::lock_guard<std::mutex> lock(gUpdateLock);
+    if (gStagedVersion > version) {
+        version = gStagedVersion;
+        exe = stagedUpdatePath();
+    }
+    if (version <= kLauncherVersion) return false;
     vector<wstring> argv = {exe, L"--start", L"--after", std::to_wstring(GetCurrentProcessId())};
     if (show) argv.push_back(L"--show");
     if (O.backendArg) {
@@ -3819,6 +3858,13 @@ static void waitForPreviousLauncher(DWORD pid) {
 static void removeOldLauncher() {
     wstring old = installedLauncher() + L".old";
     if (exists(old) && DeleteFileW(old.c_str())) LOG("update: removed %s", utf8(old).c_str());
+    // A staged update that is no longer the newest launcher (the installer or a finished update
+    // put a newer or the same one at the installed path) is never run: it goes. One still newer
+    // stays for the handover, and so does the one this launcher runs from.
+    wstring staged = stagedUpdatePath(), newest;
+    if (!exists(staged) || _wcsicmp(modulePath().c_str(), staged.c_str()) == 0) return;
+    if (stagedLauncherVersion(&newest) && _wcsicmp(newest.c_str(), staged.c_str()) == 0) return;
+    if (DeleteFileW(staged.c_str())) LOG("update: removed %s, older than the installed launcher", utf8(staged).c_str());
 }
 
 static vector<string> changedFiles() {
@@ -6320,6 +6366,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Holding Shift while opening Stella opens the launcher's own window instead of starting it.
     if (!O.selfTest && !O.start && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) O.recovery = true;
     if (O.after) waitForPreviousLauncher(O.after);
+    finishSelfUpdate();
     removeOldLauncher();
 
     HANDLE lock = INVALID_HANDLE_VALUE;

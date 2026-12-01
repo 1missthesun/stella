@@ -188,6 +188,23 @@ export const BILLING_GRANT_HOLDER_MIGRATION = {
   ],
 };
 
+const SUBSCRIPTION_REFRESH_JOB = "billing.subscription-refresh";
+
+/**
+ * Before every Stripe import took turns, an older read could land after a newer one and put a
+ * subscription back on its previous plan; each account with a subscription reads it once more.
+ */
+export const BILLING_SUBSCRIPTION_REFRESH_MIGRATION = {
+  id: "billing.6-subscription-refresh",
+  statements: [
+    `INSERT INTO owner_jobs (id, kind, run_at, payload, attempts)
+       SELECT '${SUBSCRIPTION_REFRESH_JOB}', '${SUBSCRIPTION_REFRESH_JOB}', 0, 'null', 0
+         FROM billing_account
+        WHERE stripe_subscription_id IS NOT NULL AND subscription_status != 'complimentary'
+     ON CONFLICT (id) DO NOTHING`,
+  ],
+};
+
 type AccountRow = {
   plan: string;
   usage_mode: string;
@@ -1183,9 +1200,12 @@ const checkout = async (
   refuseSecondSubscription(ensureAccount(ctx.db, ctx.now));
   try {
     const customer = await ensureCustomer(ctx);
-    const live = await liveStripeSubscription(ctx, customer);
+    const live = await inStripeOrder(ctx, async () => {
+      const found = await liveStripeSubscription(ctx, customer);
+      if (found) syncSubscription(ctx, found);
+      return found;
+    });
     if (live) {
-      syncSubscription(ctx, live);
       refuseSecondSubscription(ensureAccount(ctx.db, ctx.now));
       throw new RpcError("CONFLICT", ALREADY_SUBSCRIBED);
     }
@@ -1362,19 +1382,42 @@ const subscriptionIdOf = (object: Record<string, unknown>): string | null => {
   return typeof nested === "string" ? nested : null;
 };
 
-const stripeEventChains = new Map<string, Promise<void>>();
+const stripeOrder = new Map<string, Promise<unknown>>();
 
-export const applyStripeEvent = (ctx: OwnerContext, event: StripeEvent): Promise<void> => {
-  const previous = stripeEventChains.get(ctx.ownerId) ?? Promise.resolve();
-  const run = previous.catch(() => undefined).then(() => applyStripeEventInOrder(ctx, event));
-  stripeEventChains.set(ctx.ownerId, run);
+/**
+ * Every import of a Stripe subscription into the account runs here, one at a time per account,
+ * from before its read of Stripe until its write. A Stripe read dates only the moment it was
+ * sampled, so two imports that overlap could otherwise write an older plan over a newer one.
+ */
+const inStripeOrder = <T>(ctx: OwnerContext, work: () => Promise<T>): Promise<T> => {
+  const previous = stripeOrder.get(ctx.ownerId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(work);
+  stripeOrder.set(ctx.ownerId, run);
   void run
     .catch(() => undefined)
     .finally(() => {
-      if (stripeEventChains.get(ctx.ownerId) === run) stripeEventChains.delete(ctx.ownerId);
+      if (stripeOrder.get(ctx.ownerId) === run) stripeOrder.delete(ctx.ownerId);
     });
   return run;
 };
+
+export const applyStripeEvent = (ctx: OwnerContext, event: StripeEvent): Promise<void> =>
+  inStripeOrder(ctx, () => applyStripeEventInOrder(ctx, event));
+
+const refreshSubscription = (ctx: OwnerContext): Promise<void> =>
+  inStripeOrder(ctx, async () => {
+    const id = readAccount(ctx.db, ctx.now).stripe_subscription_id;
+    if (!id) return;
+    const { StripeError } = await loadStripe();
+    let subscription: StripeSubscription;
+    try {
+      subscription = await fetchSubscription(ctx, id);
+    } catch (error) {
+      if (error instanceof StripeError && error.status === 404) return;
+      throw error;
+    }
+    syncSubscription(ctx, subscription);
+  });
 
 const applyStripeEventInOrder = async (ctx: OwnerContext, event: StripeEvent): Promise<void> => {
   if (ctx.db.one("SELECT 1 AS seen FROM billing_stripe_events WHERE id = ?", event.id)) return;
@@ -1540,6 +1583,7 @@ export const billingDomain = {
     BILLING_CREDIT_NOTE_MIGRATION,
     BILLING_COST_CREDIT_MIGRATION,
     BILLING_GRANT_HOLDER_MIGRATION,
+    BILLING_SUBSCRIPTION_REFRESH_MIGRATION,
   ],
   calls: {
     "billing.checkout": {
@@ -1573,6 +1617,9 @@ export const billingDomain = {
       read: (ctx) => status(ctx),
     },
   },
-  jobs: costExportJobs,
+  jobs: {
+    ...costExportJobs,
+    [SUBSCRIPTION_REFRESH_JOB]: { run: (ctx: OwnerContext) => refreshSubscription(ctx), maxAttempts: 8 },
+  },
   purge: purgeCostExport,
 } satisfies OwnerDomain;

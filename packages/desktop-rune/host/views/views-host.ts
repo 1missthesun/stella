@@ -48,10 +48,11 @@ import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
 import { scheduleHostShrink } from "../services/memory-trim";
-import { VIEW_ASK_IMAGE_LIMITS, VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
+import { VIEW_ASK_IMAGE_LIMITS, VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, viewDrivePath } from "@stella/contracts/backend/views";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "../../../desktop-ui/src/shared/lib/stella-send-message";
 import { LLM_ROUTE_FAILURE_MARKERS } from "@stella/contracts/llm-route-failure";
 import { isRemoteConversationId } from "@stella/contracts/p2p";
+import { isInlineViewPath } from "@stella/contracts/inline-views";
 
 type Engine = typeof BridgeEngine;
 type On = typeof BridgeOn;
@@ -320,8 +321,9 @@ async function desktopAskImage(image: AskImage, drive: ViewDriveClient | null): 
   let bytes: Uint8Array;
   let declared: string | undefined;
   if (image.kind === "drive") {
-    const path = driveImagePath(image.src);
-    if (!path) throw new Error("ask can't read that Drive image");
+    const linked = driveImagePath(image.src);
+    const path = linked ? viewDrivePath(linked) : null;
+    if (!path) throw new Error("ask reads Drive images views kept (in Views/), not other Drive files");
     if (!drive) throw new Error("ask reads kept images only while you're signed in to Stella");
     const { url, contentType } = await drive.call("drive.fileUrl", { path });
     const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
@@ -828,6 +830,8 @@ export function createViewsHost(engine: Engine, on: On) {
       features: FEATURES,
       storage,
       capabilities: caps,
+      // A reply's ```view block only draws and answers presses (@stella/views/call-policy).
+      inline: isInlineViewPath(filePath),
       theme,
       data,
       ...(viewport ? { viewport } : {}),

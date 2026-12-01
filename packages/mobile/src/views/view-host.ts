@@ -19,6 +19,7 @@ import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, typ
 import { getBackendClient } from "../lib/backend";
 import { computerLink } from "../lib/p2p/link";
 import { isRemoteConversationId } from "@stella/contracts/p2p";
+import { isInlineViewPath } from "@stella/contracts/inline-views";
 import { routeViewOwners } from "@stella/views/owner-route";
 import type { ChatMessage, ChatViewRef } from "../types";
 import { nativeViewVm } from "./native-vm";
@@ -342,6 +343,8 @@ class Entry {
       vm: nativeViewVm,
       storage: this.storage,
       capabilities: viewCapabilities,
+      // A reply's ```view block only draws and answers presses (@stella/views/call-policy).
+      inline: isInlineViewPath(file),
       // ViewRenderer windows Lists: it draws the rows around what's on screen and says where that is.
       features: [...VIEW_HOST_FEATURES],
       theme,

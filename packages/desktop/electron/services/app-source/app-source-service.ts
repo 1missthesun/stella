@@ -222,6 +222,15 @@ const RETURNED_FROM_REF = "refs/stella/returned-from";
 const CLAIM_RETRY_MS = 5 * 60_000;
 const PLAN_TTL_MS = 10 * 60_000;
 const APPLY_ANNOUNCE_TIMEOUT_MS = 8_000;
+const RETRY_MIN_MS = 30_000;
+const RETRY_MAX_MS = 30 * 60_000;
+/**
+ * Failures of an update or the account's change that can pass (Stella not ready, another action running or a newer
+ * version just in, a network or git error): what was asked for stays and is tried again with backoff. The rest refuse
+ * it for good (nothing to bring in, the window refused it, it wouldn't start).
+ */
+const RETRYABLE = new Set<AppSourceFailure>(["not-ready", "in-progress", "unexpected"]);
+const retryInMs = (failures: number) => Math.min(RETRY_MIN_MS * 2 ** (failures - 1), RETRY_MAX_MS);
 const ACCESS_ATTEMPTS = 5;
 
 const requestKey = (request: AppSourceUpdateRequest) => `${request.version}:${request.at}`;
@@ -421,9 +430,14 @@ export class AppSourceService {
    * prepared: one account is one Stella on every computer, so it comes in by itself (`considerAccountChange`).
    */
   private accountChange: { head: string; tip: string; summary: string; device: string } | null = null;
-  /** Each `head:tip` is tried once by itself; a merge task or a newer change starts the next try. */
-  private readonly accountTried = new Set<string>();
-  private accountTimer: NodeJS.Timeout | null = null;
+  /**
+   * `head:tip`s that went in, went to a merge task, or were refused for good: not tried again by themselves (a merge
+   * task or a newer change starts the next try). A temporary failure is retried with backoff (`accountRetry`).
+   */
+  private readonly accountDone = new Set<string>();
+  private readonly accountRetry = new Map<string, { failures: number; at: number }>();
+  private accountTimer: { key: string; timer: NodeJS.Timeout } | null = null;
+  private accountTaking: string | null = null;
   /** Ready merges of this checkout with the account's Stella (`merge-<sha12>` drafts its merge tasks finished). */
   private readyMergeDrafts = new Set<string>();
   /** The account's automatic-updates choice from `appSource.update`: null while nobody set it, undefined unheard. */
@@ -448,6 +462,10 @@ export class AppSourceService {
   private readonly preparer: UpdatePreparer;
   /** The account's preparation of each version still being prepared, and its live Update request. */
   private readonly updates = new Map<string, AppSourceUpdate>();
+  /** The account's live Update requests, as last read; `unfetchedRequests` are ones whose version isn't here yet. */
+  private requests: AppSourceUpdateRequest[] = [];
+  private readonly unfetchedRequests = new Set<string>();
+  private incoming: Promise<void> = Promise.resolve();
   private knownHead: string | null = null;
   private updateWatch: { baseUrl: string; stop: () => void } | null = null;
   private intent: UpdateIntent | null = null;
@@ -458,6 +476,8 @@ export class AppSourceService {
   private fetchingResult: string | null = null;
   private resultUnusable: string | null = null;
   private wantTimer: NodeJS.Timeout | null = null;
+  /** Temporary failures in a row of each wanted entry (`version:`/`draft:` label), for its backoff. */
+  private readonly wantRetry = new Map<string, number>();
   private versionReady: string | null = null;
   private versionConflicts: AppSourceConflicts | null = null;
 
@@ -598,7 +618,7 @@ export class AppSourceService {
     this.autoTimer = null;
     if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
     this.autoUpdateTimer = null;
-    if (this.accountTimer) clearTimeout(this.accountTimer);
+    if (this.accountTimer) clearTimeout(this.accountTimer.timer);
     this.accountTimer = null;
     if (this.wantTimer) clearTimeout(this.wantTimer);
     this.wantTimer = null;
@@ -804,7 +824,7 @@ export class AppSourceService {
    * by itself and then reaches every computer like any change.
    */
   private async takeAccount(cwd: string, change: { summary: string; device: string }) {
-    if (!this.forkBranch) throw new PlainFailure("nothing", "Nothing new from your other computers.");
+    if (!this.forkBranch) throw new PlainFailure("not-ready", "Your other computers' changes aren't fetched yet.");
     const ref = `${FORK_REF_PREFIX}${this.forkBranch}`;
     const tip = await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
     if (await this.bringsReturnedFrom(cwd, await git(cwd, ["rev-parse", "HEAD"]), ref, tip)) {
@@ -1759,6 +1779,8 @@ export class AppSourceService {
       if (prepared) shown.push(draft);
     }
     const readyShown = shown.filter((draft) => !draft.stale);
+    await this.takeIncoming(this.requests);
+    if (this.upstreamTracked) await this.followRequested(cwd, await this.loadIntent());
     const intent = await this.loadIntent();
     let upstreamShown = false;
     let conflicts: AppSourceConflicts | undefined;
@@ -1949,8 +1971,10 @@ export class AppSourceService {
     await write;
   }
 
-  private want(entry: Wanted) {
-    return this.saveIntent((intent) => {
+  /** A version entry only moves forward: asking for an ancestor of the version already wanted changes nothing. */
+  private async want(entry: Wanted) {
+    if (entry.kind === "version" && (await this.movesBack(entry.version))) return;
+    await this.saveIntent((intent) => {
       intent.wanted = [
         ...intent.wanted.filter((other) =>
           entry.kind === "version"
@@ -1958,6 +1982,60 @@ export class AppSourceService {
             : !(other.kind === "draft" && other.name === entry.name),
         ),
         entry,
+      ];
+    });
+  }
+
+  private async movesBack(version: string) {
+    const pending = (await this.loadIntent()).wanted.find((entry) => entry.kind === "version");
+    return Boolean(
+      pending &&
+        pending.version !== version &&
+        (await isAncestor(this.options.stellaAppDir, version, pending.version)),
+    );
+  }
+
+  /**
+   * A version entry asks for that version or anything newer: each published version holds the ones before it, and
+   * this computer only ever prepares and offers the tip it follows. So an entry whose version that tip holds moves
+   * to the tip (and is prepared, applied and retired as the tip), and one that can never be offered is retired rather
+   * than left waiting: the tip moved on without it, or it brings the version the launcher went back from (not taken
+   * again until a newer one is published). An entry for a version published after the tip this computer has fetched
+   * waits for that fetch; one already here is left for `pruneWanted` to retire as arrived.
+   */
+  private async followRequested(cwd: string, intent: UpdateIntent) {
+    const entry = intent.wanted.find(
+      (wanted): wanted is Extract<Wanted, { kind: "version" }> => wanted.kind === "version",
+    );
+    if (!entry) return;
+    const tip = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
+    if (!tip) return;
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (await isAncestor(cwd, entry.version, head)) return;
+    let next: Extract<Wanted, { kind: "version" }> | null = entry;
+    if (tip !== entry.version && (await isAncestor(cwd, entry.version, tip))) {
+      const { task: _task, ...rest } = entry;
+      next = { ...rest, version: tip, upstream: tip };
+    } else if (tip !== entry.version) {
+      const known = (await gitRaw(cwd, ["cat-file", "-e", `${entry.version}^{commit}`])).code === 0;
+      const notFetchedYet = known
+        ? await isAncestor(cwd, tip, entry.version)
+        : entry.upstream === undefined || entry.upstream === tip;
+      if (!notFetchedYet) next = null;
+    }
+    const returnedFrom = Boolean(next && (await this.bringsReturnedFrom(cwd, head, UPSTREAM_REF, next.version)));
+    if (returnedFrom) next = null;
+    if (next === entry) return;
+    this.options.log(next ? "app-source.update-request-moved" : "app-source.update-request-retired", {
+      version: entry.version.slice(0, 12),
+      tip: tip.slice(0, 12),
+      from: entry.from ? "elsewhere" : "here",
+      ...(returnedFrom ? { reason: "returned-from" } : {}),
+    });
+    await this.saveIntent((current) => {
+      current.wanted = [
+        ...current.wanted.filter((other) => other.kind !== "version"),
+        ...(next ? [next] : []),
       ];
     });
   }
@@ -2268,26 +2346,47 @@ export class AppSourceService {
       (view.update?.apply ? [{ version: view.update.version, ...view.update.apply }] : []);
     this.updates.clear();
     for (const update of updates) this.noteUpdate(update);
-    void this.takeIncoming(requests).catch((error: unknown) =>
-      this.options.log("app-source.incoming-failed", { message: errorMessage(error) }),
-    );
+    this.requests = requests;
+    void this.takeIncoming(requests);
     if (before !== JSON.stringify([...this.updates.values()])) void this.refresh();
   }
 
   /**
    * Update pressed on any computer of the account is for all of them (older desktops sent a choice; it's ignored).
-   * Each request (`version` at `at`) is acted on once here, and every one still live is seen, so a computer that was
-   * offline takes what was asked while it was away, whatever else was claimed or asked for since.
+   * Each request (`version` at `at`) is acknowledged once here, and every one still live is seen, so a computer that
+   * was offline takes what was asked while it was away, whatever else was claimed or asked for since. A request for a
+   * version this computer hasn't fetched yet waits, unacknowledged, until a later pass has it: only then can it be
+   * ordered against what is already wanted, which never moves back to an older version.
    */
-  private async takeIncoming(requests: AppSourceUpdateRequest[]) {
+  private takeIncoming(requests: AppSourceUpdateRequest[]) {
+    const next = this.incoming.then(() => this.takeRequests(requests));
+    this.incoming = next.catch((error: unknown) =>
+      this.options.log("app-source.incoming-failed", { message: errorMessage(error) }),
+    );
+    return this.incoming;
+  }
+
+  private async takeRequests(requests: AppSourceUpdateRequest[]) {
     const me = this.options.getDeviceId?.();
     if (!me) return;
     const intent = await this.loadIntent();
-    const fresh = requests.filter(
-      (request) => request.deviceId !== me && !intent.handled.includes(requestKey(request)),
-    );
-    if (fresh.length === 0) return;
     const cwd = this.options.stellaAppDir;
+    const fresh: AppSourceUpdateRequest[] = [];
+    for (const request of requests) {
+      if (request.deviceId === me || intent.handled.includes(requestKey(request))) continue;
+      const live = serverNow() - request.at < WANTED_MAX_AGE_MS;
+      const known = (await gitRaw(cwd, ["cat-file", "-e", `${request.version}^{commit}`])).code === 0;
+      if (live && !known) {
+        if (!this.unfetchedRequests.has(requestKey(request))) {
+          if (this.unfetchedRequests.size > 64) this.unfetchedRequests.clear();
+          this.unfetchedRequests.add(requestKey(request));
+          this.options.log("app-source.update-request-unfetched", { version: request.version.slice(0, 12) });
+        }
+        continue;
+      }
+      fresh.push(request);
+    }
+    if (fresh.length === 0) return;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     let take: AppSourceUpdateRequest | null = null;
     for (const request of [...fresh].sort((a, b) => a.at - b.at)) {
@@ -2298,7 +2397,8 @@ export class AppSourceService {
       // Each published version holds the ones before it, so the newest asked for stands for them all.
       if (!take || !(await isAncestor(cwd, request.version, take.version))) take = request;
     }
-    const wanted = take;
+    const wanted = take && !(await this.movesBack(take.version)) ? take : null;
+    const upstream = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     await this.saveIntent((current) => {
       current.handled = [...current.handled.filter((key) => !fresh.some((r) => requestKey(r) === key)), ...fresh.map(requestKey)];
       const pending = current.wanted.find(
@@ -2312,6 +2412,7 @@ export class AppSourceService {
           version: wanted.version,
           from: { deviceId: wanted.deviceId, device: wanted.device },
           at: Date.now(),
+          upstream: upstream || null,
         },
       ];
     });
@@ -2433,7 +2534,21 @@ export class AppSourceService {
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
       });
-      if (!result.ok) {
+      if (result.ok) {
+        this.wantRetry.delete(label);
+      } else if (RETRYABLE.has(result.reason ?? "unexpected")) {
+        const failures = (this.wantRetry.get(label) ?? 0) + 1;
+        const inMs = retryInMs(failures);
+        if (this.wantRetry.size > 64) this.wantRetry.clear();
+        this.wantRetry.set(label, failures);
+        this.options.log("app-source.wanted-retry", { what: label, failures, inMs });
+        this.wantTimer = setTimeout(() => {
+          this.wantTimer = null;
+          void this.refresh();
+        }, inMs);
+        this.wantTimer.unref?.();
+      } else {
+        this.wantRetry.delete(label);
         await this.saveIntent((intent) => {
           intent.wanted = intent.wanted.filter((entry) =>
             label.startsWith("version:") ? entry.kind !== "version" : !(entry.kind === "draft" && label === `draft:${entry.name}`),
@@ -2629,10 +2744,18 @@ export class AppSourceService {
 
   private considerAccountChange(state: AppSourceState) {
     const change = this.accountChange;
-    if (!change || this.accountTimer || this.disposed || state.busy || state.merging) return;
-    if (this.accountTried.has(`${change.head}:${change.tip}`)) return;
-    this.accountTimer = setTimeout(() => void this.attemptAccountChange(change), 0);
-    this.accountTimer.unref?.();
+    if (!change || this.disposed || state.busy || state.merging) return;
+    const key = `${change.head}:${change.tip}`;
+    if (this.accountTimer?.key === key || this.accountTaking === key || this.accountDone.has(key)) return;
+    if (this.accountTimer) clearTimeout(this.accountTimer.timer);
+    const wait = Math.max(0, (this.accountRetry.get(key)?.at ?? 0) - steadyNow());
+    this.scheduleAccountChange(change, wait);
+  }
+
+  private scheduleAccountChange(change: NonNullable<AppSourceService["accountChange"]>, wait: number) {
+    const timer = setTimeout(() => void this.attemptAccountChange(change), wait);
+    timer.unref?.();
+    this.accountTimer = { key: `${change.head}:${change.tip}`, timer };
   }
 
   /**
@@ -2646,7 +2769,7 @@ export class AppSourceService {
     if (this.disposed || current?.tip !== change.tip || current.head !== change.head) return;
     if (this.busy || this.state.merging) return;
     const key = `${change.head}:${change.tip}`;
-    if (this.accountTried.has(key)) return;
+    if (this.accountDone.has(key)) return;
     const record = await this.preparer.peek(change.head, change.tip);
     const installs = installsItself(record);
     let restart: boolean | null = null;
@@ -2655,23 +2778,35 @@ export class AppSourceService {
       restart = await this.disrupts(record.to).catch(() => true);
       moment = await this.quietMoment(restart);
       if (!moment) {
-        this.accountTimer = setTimeout(() => void this.attemptAccountChange(change), AUTO_UPDATE_POLL_MS);
-        this.accountTimer.unref?.();
+        this.scheduleAccountChange(change, AUTO_UPDATE_POLL_MS);
         return;
       }
     }
-    if (this.accountTried.size > 64) this.accountTried.clear();
-    this.accountTried.add(key);
     this.options.log("app-source.account-change", {
       tip: change.tip.slice(0, 12),
       ...(installs ? { restart, moment } : { merge: true }),
     });
+    this.accountTaking = key;
     const result = await this.exclusive((cwd) => this.takeAccount(cwd, change));
+    const retry = !result.ok && RETRYABLE.has(result.reason ?? "unexpected");
+    if (retry) {
+      const failures = (this.accountRetry.get(key)?.failures ?? 0) + 1;
+      const inMs = retryInMs(failures);
+      this.accountRetry.set(key, { failures, at: steadyNow() + inMs });
+      this.options.log("app-source.account-change-retry", { tip: change.tip.slice(0, 12), failures, inMs });
+    } else {
+      if (this.accountDone.size > 64) this.accountDone.clear();
+      this.accountDone.add(key);
+      this.accountRetry.delete(key);
+    }
+    if (this.accountRetry.size > 64) this.accountRetry.clear();
+    this.accountTaking = null;
     this.options.log("app-source.account-change-done", {
       tip: change.tip.slice(0, 12),
       ok: result.ok,
       ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
     });
+    if (retry) this.considerAccountChange(this.state);
   }
 
   private async noteChangeArrived(to: string, change: { summary: string; device: string }) {
@@ -2728,9 +2863,17 @@ export class AppSourceService {
     return this.exclusive((cwd) => this.takeDraft(cwd, name, (to) => this.noteArrived(entry, to)));
   }
 
+  /**
+   * Applies the version a wanted entry pins (the published tip it was prepared as), never another: when the tip has
+   * moved on since, this try fails as temporary and the next pass moves the entry to the new tip and prepares that.
+   */
   private async takeUpstream(cwd: string, wanted?: Wanted) {
     if (!this.upstreamTracked) throw new PlainFailure("nothing", "No update is available.");
-    const version = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
+    const tip = await git(cwd, ["rev-parse", "--verify", `${UPSTREAM_REF}^{commit}`]);
+    const version = wanted?.kind === "version" ? wanted.version : tip;
+    if (version !== tip) {
+      throw new PlainFailure("in-progress", "A newer version of Stella just came in.");
+    }
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const target = await this.updateTarget(cwd, head, version);
     const entry: Extract<Wanted, { kind: "version" }> =
@@ -3184,6 +3327,7 @@ export class AppSourceService {
     this.updateWatch?.stop();
     this.updateWatch = null;
     this.updates.clear();
+    this.requests = [];
     this.accountAutoUpdate = undefined;
     this.autoUpdateSeeded = false;
     if (!baseUrl) return;
@@ -3229,6 +3373,7 @@ export class AppSourceService {
     this.updateWatch?.stop();
     this.updateWatch = null;
     this.updates.clear();
+    this.requests = [];
     this.followBackend();
   }
 

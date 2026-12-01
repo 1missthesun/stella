@@ -19,6 +19,7 @@ import {
   turnErrorCause,
 } from "@/features/chat/streaming/stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
+import { noteChatEvents, noteSendAccepted } from "@/features/anonymous-counts/answered-sends";
 import { FOUND_VIA_NOTICE_ID, noteStellaReply } from "@/features/nudges/usage-nudges-store";
 import { isSafeguardBlock, type SafeguardAction } from "@stella/contracts/safeguard-block";
 import {
@@ -224,9 +225,11 @@ const listen = () => {
     presentEvents(conversationId, events);
     if (entry.held) {
       entry.held.push(events);
+      noteChatEvents(conversationId, events, entry.state.entries);
       return;
     }
     entry.state = reducePiChat(entry.state, events);
+    noteChatEvents(conversationId, events, entry.state.entries);
     if (events.some(changesWhatShows)) publish(entry);
   });
   window.desktop?.agent?.onAvailability?.((snapshot) => {
@@ -299,6 +302,7 @@ export const submitPiChat = async (
   desktopSendOutbox.claim(requestId);
   try {
     const result = await chat.request({ op: "submit", conversationId, requestId, text, ...(send ? { send } : {}) });
+    noteSendAccepted(requestId);
     desktopSendOutbox.taken(requestId);
     queueMicrotask(() => void desktopSendOutbox.flush(conversationId));
     return (result as Partial<PiChatPlacedResult> | undefined)?.placed;
@@ -326,6 +330,7 @@ desktopSendOutbox.setDeliver(async (entry) => {
     text: entry.text,
     ...(entry.send ? { send: entry.send } : {}),
   });
+  noteSendAccepted(entry.requestId);
 });
 
 export const importLocalPiChat = async (conversationId: string, fromConversationId: string): Promise<number> => {

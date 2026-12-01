@@ -2,9 +2,7 @@ import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/s
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
-import { FirstReplyCounter } from "@/features/anonymous-counts/FirstReplyCounter";
 import { UsageNudges } from "@/features/nudges/UsageNudges";
-import { ANONYMOUS_COUNTS_ENABLED } from "@stella/contracts/telemetry/anonymous-counts";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { OPEN_CONNECT_DIALOG_EVENT } from "@/global/integrations/connect-action";
@@ -412,9 +410,6 @@ export function RootLayout() {
       >
         {platformCapabilities.nativeBridges ? (
           <ChatMessageAlerts conversationId={conversationId} isOnChatRoute={isOnChatRoute} />
-        ) : null}
-        {platformCapabilities.nativeBridges && ANONYMOUS_COUNTS_ENABLED ? (
-          <FirstReplyCounter />
         ) : null}
         {platformCapabilities.nativeBridges && platformCapabilities.onboarding ? (
           <UsageNudges />

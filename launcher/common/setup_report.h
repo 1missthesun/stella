@@ -51,6 +51,11 @@ static const char *setup_failure_cause(const char *message) {
     return "other";
 }
 
+/* What marks an install's `started` in a queued line: it is sent in a batch of
+ * its own, since an older telemetry worker refuses it and a refused batch is
+ * not sent again. */
+#define SETUP_STARTED_MARK "\"outcome\":\"started\""
+
 /* A step name from SETUP_OUTCOME_STEPS, or "other". */
 static const char *setup_step_name(const char *step) {
     static const char *const known[] = {"bootstrap", "bundle", "bun",      "engine", "git",

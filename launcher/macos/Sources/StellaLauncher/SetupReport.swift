@@ -6,7 +6,8 @@ import Foundation
 /// `install` runs from a first install's start to Stella's ready, `hydrate` is the background
 /// setup behind it. Each running stage keeps <root>/setup-<stage>.json (its step and start); a
 /// launcher that finds one at start knows the last one stopped mid-stage (killed, logged out,
-/// shut down) and counts it abandoned. Events wait in <root>/setup-counts.jsonl until the
+/// shut down) and counts it abandoned. An install stage is also counted `started` as it begins, so
+/// one that never says how it ended still shows; it is sent in a batch of its own. Events wait in <root>/setup-counts.jsonl until the
 /// telemetry worker takes them. They go under the install id Stella's own counts use (creating
 /// it on a first install), honour its opt-out, count as development for test roots and
 /// unpublished launchers as Stella does, and are never sent for a self-hosted server. The Linux
@@ -109,14 +110,23 @@ final class SetupReport {
 
     func begin(_ stage: Stage, step: String) {
         lock.lock()
-        defer { lock.unlock() }
-        guard runs[stage] == nil else { return }
+        guard runs[stage] == nil else {
+            lock.unlock()
+            return
+        }
         let run = Run(step: Self.stepName(step), startedMs: Self.nowMs())
         runs[stage] = run
         save(stage, run)
         // The install id Stella will count under, from the start.
         if stage == .install && enabled { _ = installId(create: true) }
+        lock.unlock()
+        // Counted as it starts, so an install that never says how it ended still shows.
+        guard stage == .install else { return }
+        count(stage.rawValue, "started", step: nil, cause: nil, ms: 0)
+        flushLater()
     }
+
+    private static func isStarted(_ line: String) -> Bool { line.contains("\"outcome\":\"started\"") }
 
     /// The step the running stage is on: hydration's own steps run in the install stage for an
     /// Electron first install, which hydrates before the window.
@@ -193,17 +203,28 @@ final class SetupReport {
         sendLock.unlock()
     }
 
-    /// Sends what waits in the queue; keeps it when the worker can't be reached.
+    /// Sends what waits in the queue, a few batches at most.
     func flush() {
+        for _ in 0..<4 {
+            if !flushBatch() { return }
+        }
+    }
+
+    /// Sends one batch of what waits in the queue; keeps it when the worker can't be reached.
+    /// True when the batch was taken and more wait.
+    private func flushBatch() -> Bool {
         sendLock.lock()
         defer { sendLock.unlock() }
-        let lines = Array(queuedLines().prefix(20))
-        guard !lines.isEmpty else { return }
+        // An install's `started` goes in a batch of its own: an older worker refuses it, and a
+        // refused batch isn't sent again.
+        let queued = Array(queuedLines().prefix(20))
+        guard let first = queued.first else { return false }
+        let lines = Array(queued.prefix { Self.isStarted($0) == Self.isStarted(first) })
         guard enabled else {
             writeQueue([])
-            return
+            return false
         }
-        guard let id = installId(create: false) else { return }
+        guard let id = installId(create: false) else { return false }
         let payload = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
             + "\"events\":[\(lines.joined(separator: ","))]}"
@@ -212,7 +233,7 @@ final class SetupReport {
         let endpoint = configured.flatMap { $0.isEmpty ? nil : $0 } ?? (production
             ? "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
             : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts")
-        guard let url = URL(string: endpoint) else { return }
+        guard let url = URL(string: endpoint) else { return false }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -226,9 +247,10 @@ final class SetupReport {
         _ = done.wait(timeout: .now() + 12)
         log("counts: \(lines.count) setup event(s) to \(endpoint): HTTP \(status)")
         // Sent, or refused for good (an older worker): either way not again.
-        if (200..<300).contains(status) || ((400..<500).contains(status) && status != 429) {
-            writeQueue(Array(queuedLines().dropFirst(lines.count)))
-        }
+        guard (200..<300).contains(status) || ((400..<500).contains(status) && status != 429) else { return false }
+        let rest = Array(queuedLines().dropFirst(lines.count))
+        writeQueue(rest)
+        return !rest.isEmpty
     }
 
     /// Flushes behind whatever comes next.

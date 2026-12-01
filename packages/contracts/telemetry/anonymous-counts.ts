@@ -50,9 +50,13 @@ export type SetupOutcomeStage = (typeof SETUP_OUTCOME_STAGES)[number];
 
 /**
  * `abandoned`: the launcher stopped mid-stage (quit, killed, the computer shut
- * down), counted by the next launch.
+ * down), counted by the next launch. `started`: an `install` stage began (a
+ * first install, or trying one again after it failed), sent as it starts, so
+ * an install that never reports how it ended still shows as started. Launchers
+ * send `started` in a batch of its own, so an older worker that refuses it
+ * never takes an outcome down with it.
  */
-export const SETUP_OUTCOMES = ["done", "failed", "abandoned"] as const;
+export const SETUP_OUTCOMES = ["done", "failed", "abandoned", "started"] as const;
 export type SetupOutcome = (typeof SETUP_OUTCOMES)[number];
 
 /** The step a setup stage was on when it failed or was abandoned. */
@@ -205,6 +209,11 @@ export type AnonymousCountEvent =
   | { type: "install_source"; guide: string }
   /** A Claude, ChatGPT or Gemini plan connected inside Stella, once per plan. */
   | { type: "plan_connected"; plan: InstallSourcePlan }
+  /**
+   * A new install's first sign-in to a Stella account (not a signed-out
+   * trial), once: no account, email or user ID goes with it.
+   */
+  | { type: "signed_in" }
   /** How a launcher's setup stage ended and how long it ran (launchers send it, not the app). */
   | {
       type: "setup_outcome";
@@ -221,6 +230,7 @@ export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type
   "plan_connected",
   "turn_error_cause",
   "setup_outcome",
+  "signed_in",
 ]);
 
 export type AnonymousCountRequest =
@@ -333,12 +343,14 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       return hasOnlyKeys(value, ["type", "guide"]) && isInstallGuideId(value.guide);
     case "plan_connected":
       return hasOnlyKeys(value, ["type", "plan"]) && isInstallSourcePlan(value.plan);
+    case "signed_in":
+      return hasOnlyKeys(value, ["type"]);
     case "setup_outcome":
       return (
         hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds"]) &&
         isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
         isOneOf(value.outcome, SETUP_OUTCOMES) &&
-        (value.step === undefined || isOneOf(value.step, SETUP_OUTCOME_STEPS)) &&
+        (value.step === undefined || (value.outcome !== "started" && isOneOf(value.step, SETUP_OUTCOME_STEPS))) &&
         (value.cause === undefined ||
           (value.outcome === "failed" && isOneOf(value.cause, SETUP_FAILURE_CAUSES))) &&
         typeof value.seconds === "number" &&
@@ -406,6 +418,8 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return event.guide;
     case "plan_connected":
       return event.plan;
+    case "signed_in":
+      return "";
     case "setup_outcome":
       return [event.stage, event.outcome, event.step, event.cause].filter(Boolean).join(":");
   }

@@ -3,7 +3,8 @@
 import { usePathname } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
-import { INSTALL_COMMAND } from "@/lib/downloads";
+import { isInstallGuideId } from "@stella/contracts/install-source";
+import { installCommand } from "@/lib/downloads";
 
 function AppleIcon({ size = 18 }: { size?: number }) {
   return (
@@ -110,12 +111,11 @@ export function isPhonePlatform(platform: Platform): platform is "ios" | "androi
   return platform === "ios" || platform === "android";
 }
 
-const GUIDE_PATTERN = /^[a-z0-9-]{1,80}\/[a-z0-9-]{1,120}$/;
-const GUIDE_PATH = /^\/how\/([a-z0-9-]{1,80})\/([a-z0-9-]{1,120})\/?$/;
+const GUIDE_PATH = /^\/how\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,100})\/?$/;
 
 const readGuideParam = (): string | null => {
-  const from = new URLSearchParams(window.location.search).get("from");
-  return from && GUIDE_PATTERN.test(from) ? from : null;
+  const from = new URLSearchParams(window.location.search).get("from")?.trim().toLowerCase();
+  return isInstallGuideId(from) ? from : null;
 };
 
 /**
@@ -190,10 +190,11 @@ export function LinuxInstallOptions({
   guide?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const command = installCommand(guide);
 
   async function copyCommand() {
     try {
-      await navigator.clipboard.writeText(INSTALL_COMMAND);
+      await navigator.clipboard.writeText(command);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -205,7 +206,7 @@ export function LinuxInstallOptions({
       <div className="download-menu__install">
         <strong>One-line install</strong>
         <span>Installs the launcher and adds Stella to your app menu.</span>
-        <code data-testid="linux-install-command">{INSTALL_COMMAND}</code>
+        <code data-testid="linux-install-command">{command}</code>
         <button
           type="button"
           className="button button--compact"

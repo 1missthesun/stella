@@ -3,6 +3,7 @@ import { useChatStorageMode } from "@/features/chat/services/chat-storage-prefer
 import { journalWorkingActivity } from "@stella/contracts/journal-working-activity";
 import { journalAgents } from "@stella/contracts/agent-titles";
 import { publishJournalAgents } from "./journal-agent-store";
+import { noteJournalRecords } from "@/features/anonymous-counts/answered-sends";
 import {
   presentLatestTurnUsageLimit,
   presentSafeguardBlocks,
@@ -353,10 +354,11 @@ export function useCloudChatBridge({
   useEffect(() => {
     if (!enabled || !journalConversationId) return;
     publishJournalAgents(journalConversationId, journalAgents(completeRecords));
+    if (remote) noteJournalRecords(completeRecords);
     presentLatestTurnUsageLimit(journalConversationId, completeRecords);
     if (webShell) presentUsageLimitPauses(journalConversationId, completeRecords);
     if (webShell) presentSafeguardBlocks(journalConversationId, completeRecords);
-  }, [completeRecords, enabled, journalConversationId, webShell]);
+  }, [completeRecords, enabled, journalConversationId, remote, webShell]);
   const activeUserIds = useMemo(
     () => activeCloudUserMessageIds(completeRecords),
     [completeRecords],

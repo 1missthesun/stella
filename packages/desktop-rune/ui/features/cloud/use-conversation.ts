@@ -1,4 +1,5 @@
 import { isSafeguardBlockText } from "@stella/contracts/safeguard-block";
+import { notePairedSendAccepted } from "@/features/anonymous-counts/answered-sends";
 import { useChatStorageMode } from "@/features/chat/services/chat-storage-preference";
 
 import type { CloudTurnContext } from "@stella/contracts/turn-plane/turn-start";
@@ -1083,6 +1084,7 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }, stop.signal);
+    notePairedSendAccepted(clientMsgId);
     remotePendingPrompts.transition(
       sendAuthority,
       clientMsgId,

@@ -5589,9 +5589,11 @@ static char *setup_install_id(int create) {
     return id;
 }
 
-/* Sends what waits in the queue; keeps it when the worker can't be reached. */
-static void setup_counts_flush(void) {
+/* Sends one batch of what waits in the queue; keeps it when the worker can't be
+ * reached. 1 when the batch was taken and more wait. */
+static int setup_counts_flush_batch(void) {
     char *queue, *text, *id = NULL, *payload = NULL, *endpoint;
+    int more = 0;
     const char *env_endpoint = getenv("STELLA_ANONYMOUS_COUNTS_ENDPOINT");
     int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated;
     GString *events;
@@ -5605,9 +5607,16 @@ static void setup_counts_flush(void) {
     }
     events = g_string_new("");
     {
+        /* An install's `started` goes in a batch of its own: an older worker
+         * refuses it, and a refused batch isn't sent again. */
         char *line, *save = NULL;
+        int started = -1;
         for (line = strtok_r(text, "\n", &save); line && lines < 20; line = strtok_r(NULL, "\n", &save)) {
+            int is_started;
             if (!*line) continue;
+            is_started = strstr(line, SETUP_STARTED_MARK) != NULL;
+            if (started >= 0 && is_started != started) break;
+            started = is_started;
             g_string_append_printf(events, "%s%s", lines ? "," : "", line);
             lines++;
         }
@@ -5639,8 +5648,12 @@ static void setup_counts_flush(void) {
                     if (p != nl) skipped++;
                     p = nl ? nl + 1 : p + strlen(p);
                 }
-                if (p && *p) write_file_atomic(queue, p, strlen(p), 0600);
-                else unlink(queue);
+                if (p && *p) {
+                    write_file_atomic(queue, p, strlen(p), 0600);
+                    more = 1;
+                } else {
+                    unlink(queue);
+                }
                 free(rest);
             }
             cmd_free(&r);
@@ -5653,6 +5666,13 @@ static void setup_counts_flush(void) {
 out:
     free(payload); free(id); free(text); free(queue);
     pthread_mutex_unlock(&setup_send_lock);
+    return more;
+}
+
+/* Sends what waits in the queue, a few batches at most. */
+static void setup_counts_flush(void) {
+    int batches;
+    for (batches = 0; batches < 4 && setup_counts_flush_batch(); batches++) {}
 }
 
 static void *setup_flush_main(void *arg) {
@@ -5709,6 +5729,7 @@ static void setup_stage_save(int stage) {
 }
 
 static void setup_begin(int stage, const char *step) {
+    int began = 0;
     pthread_mutex_lock(&setup_lock);
     if (!g_setup[stage].active) {
         g_setup[stage].active = 1;
@@ -5719,9 +5740,15 @@ static void setup_begin(int stage, const char *step) {
             /* The install id Stella will count under, from the start. */
             char *id = setup_counts_enabled() ? setup_install_id(1) : NULL;
             free(id);
+            began = 1;
         }
     }
     pthread_mutex_unlock(&setup_lock);
+    /* Counted as it starts, so an install that never says how it ended still shows. */
+    if (began) {
+        setup_count(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0);
+        setup_counts_flush_later();
+    }
 }
 
 /* The step the running stage is on: hydration's own steps run in the install

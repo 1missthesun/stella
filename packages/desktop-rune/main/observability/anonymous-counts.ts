@@ -149,6 +149,7 @@ const onceKey = (event: AnonymousCountEvent): string | null => {
     case "first_reply":
     case "found_via":
     case "install_source":
+    case "signed_in":
       return event.type;
     case "setup_step":
       return `setup_step:${event.step}`;
@@ -165,6 +166,8 @@ type AnonymousCountsOptions = {
   stellaDataDirPath: string;
   environment: "development" | "production";
   isSignedIn: () => Promise<boolean>;
+  /** Signed in to a Stella account (not a signed-out trial). */
+  hasAccount: () => boolean;
   isSelfHosted: () => boolean;
   getStellaAppDir?: () => string | null | undefined;
 };
@@ -291,8 +294,9 @@ export class AnonymousCounts {
     if (!this.active()) return;
     await this.ensureFirstRun();
     const planQueued = await this.notePlan();
+    const signInQueued = await this.noteSignedIn();
     const queued = await this.resolve(request);
-    if (!queued && !planQueued) return;
+    if (!queued && !planQueued && !signInQueued) return;
     void this.flush();
   }
 
@@ -310,6 +314,27 @@ export class AnonymousCounts {
       state.recorded[key] = true;
       return { type: "plan_connected", plan };
     });
+  }
+
+  /**
+   * A new install's first sign-in to a Stella account, once. Counted for
+   * installs whose first run was counted, so updating installs that were
+   * already signed in don't show up.
+   */
+  private noteSignedIn(): Promise<boolean> {
+    if (!this.options.hasAccount()) return Promise.resolve(false);
+    return this.enqueueWhen((state) => {
+      if (state.firstRunAtMs === undefined || state.recorded.signed_in) return null;
+      state.recorded.signed_in = true;
+      return { type: "signed_in" };
+    });
+  }
+
+  /** The account changed: count a new install's first sign-in as it happens. */
+  async accountChanged(): Promise<void> {
+    if (!this.active()) return;
+    await this.ensureFirstRun();
+    if (await this.noteSignedIn()) void this.flush();
   }
 
   /** The stella.sh guide this install was downloaded from, once. */
@@ -386,6 +411,7 @@ export class AnonymousCounts {
     if (!this.active()) return;
     await this.ensureFirstRun();
     await this.notePlan();
+    await this.noteSignedIn();
     const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
     const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
     await this.enqueueWhen((state) => {

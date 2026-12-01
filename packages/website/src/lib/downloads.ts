@@ -1,3 +1,4 @@
+import { isInstallGuideId } from "@stella/contracts/install-source";
 import { PUBLIC_SITE } from "./site-url";
 
 const RELEASES_URL = (
@@ -22,3 +23,11 @@ export const RELEASE_ASSETS = {
 export const MAC_APP_ZIP = `${LAUNCHER_STABLE_BASE}/Stella-macos.zip`;
 
 export const INSTALL_COMMAND = `curl -fsSL ${SITE_ORIGIN}/install.sh | sh`;
+
+/**
+ * The one-line install, carrying the stella.sh guide (`niche/slug`) the visitor came from: the
+ * script hands it to the launcher the way a browser download's address would be, so the first
+ * run still knows the guide.
+ */
+export const installCommand = (guide?: string | null): string =>
+  guide && isInstallGuideId(guide) ? `${INSTALL_COMMAND} -s -- --from ${guide}` : INSTALL_COMMAND;

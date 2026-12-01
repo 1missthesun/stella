@@ -8,12 +8,13 @@ import {
   isPhonePlatform,
   PLAY_STORE_URL,
   useDownloadHref,
+  usePageGuide,
   usePlatform,
   type Platform,
 } from "@/components/download-button";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import pg from "@/components/landing/page.module.css";
-import { INSTALL_COMMAND } from "@/lib/downloads";
+import { installCommand } from "@/lib/downloads";
 import d from "./download.module.css";
 
 type Row = {
@@ -44,15 +45,16 @@ function DesktopLink({ href: path, label, phone }: { href: string; label: string
 
 function CopyCommand() {
   const [copied, setCopied] = useState(false);
+  const command = installCommand(usePageGuide());
   return (
     <div className={d.command}>
-      <code>{INSTALL_COMMAND}</code>
+      <code>{command}</code>
       <button
         type="button"
         className={d.action}
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(INSTALL_COMMAND);
+            await navigator.clipboard.writeText(command);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
           } catch {

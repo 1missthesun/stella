@@ -143,7 +143,6 @@ export function useLocalAgentStream({
               : current,
           );
         }
-        recordAnonymousCount({ type: "message_sent" });
         return true;
       } catch (error) {
         const message = (error as Error).message;

@@ -5719,19 +5719,28 @@ static vector<string> setupQueuedLines(const string &text) {
     return lines;
 }
 
-// Sends what waits in the queue; keeps it when the worker can't be reached.
-static void setupCountsFlush() {
+// Sends one batch of what waits in the queue; keeps it when the worker can't be
+// reached. True when the batch was taken and more wait.
+static bool setupCountsFlushBatch() {
     std::lock_guard<std::mutex> lock(gSetupSendLock);
     string text;
-    if (!readFile(setupQueueFile(), text) || trim(text).empty()) return;
+    if (!readFile(setupQueueFile(), text) || trim(text).empty()) return false;
     if (!setupCountsEnabled()) {
         DeleteFileW(setupQueueFile().c_str());
-        return;
+        return false;
     }
     string id = setupInstallId(false);
-    if (id.empty()) return;
+    if (id.empty()) return false;
     vector<string> lines = setupQueuedLines(text);
     if (lines.size() > 20) lines.resize(20);
+    // An install's `started` goes in a batch of its own: an older worker
+    // refuses it, and a refused batch isn't sent again.
+    {
+        auto started = [](const string &line) { return line.find(SETUP_STARTED_MARK) != string::npos; };
+        size_t same = 1;
+        while (same < lines.size() && started(lines[same]) == started(lines[0])) same++;
+        lines.resize(std::min(lines.size(), same));
+    }
     string events;
     for (size_t i = 0; i < lines.size(); i++) events += (i ? "," : "") + lines[i];
     bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
@@ -5754,7 +5763,14 @@ static void setupCountsFlush() {
         for (auto &line : rest) kept += line + "\n";
         if (kept.empty()) DeleteFileW(setupQueueFile().c_str());
         else writeFileAtomic(setupQueueFile(), kept);
+        return !kept.empty();
     }
+    return false;
+}
+
+// Sends what waits in the queue, a few batches at most.
+static void setupCountsFlush() {
+    for (int batches = 0; batches < 4 && setupCountsFlushBatch(); batches++) {}
 }
 
 // Flushes behind whatever comes next.
@@ -5793,14 +5809,21 @@ static void setupStageSave(int stage) {
 }
 
 static void setupBegin(int stage, const char *step) {
-    std::lock_guard<std::mutex> lock(gSetupLock);
-    if (gSetup[stage].active) return;
-    gSetup[stage].active = true;
-    gSetup[stage].startedMs = wallMs();
-    gSetup[stage].step = setup_step_name(step);
-    setupStageSave(stage);
-    // The install id Stella will count under, from the start.
-    if (stage == SetupInstall && setupCountsEnabled()) setupInstallId(true);
+    {
+        std::lock_guard<std::mutex> lock(gSetupLock);
+        if (gSetup[stage].active) return;
+        gSetup[stage].active = true;
+        gSetup[stage].startedMs = wallMs();
+        gSetup[stage].step = setup_step_name(step);
+        setupStageSave(stage);
+        // The install id Stella will count under, from the start.
+        if (stage == SetupInstall && setupCountsEnabled()) setupInstallId(true);
+    }
+    // Counted as it starts, so an install that never says how it ended still shows.
+    if (stage == SetupInstall) {
+        setupCount(kSetupStageNames[SetupInstall], "started", string(), nullptr, 0);
+        setupCountsFlushLater();
+    }
 }
 
 // The step the running stage is on: hydration's own steps run in the install

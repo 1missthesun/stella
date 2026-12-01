@@ -118,10 +118,12 @@ export const createBootstrapServices = (options) => {
         stellaDataDirPath: config.stellaDataDirPath,
         environment: config.telemetryEnvironment,
         isSignedIn: async () => Boolean((await authService.getAuthToken())?.trim()),
+        hasAccount: () => authService.getHostHasConnectedAccount(),
         isSelfHosted: () => Boolean(launcherServerId()),
         getStellaAppDir: () => state.stellaAppDir ?? config.stellaAppDir,
     });
     anonymousCounts.start();
+    authService.onAccountChange(() => void anonymousCounts.accountChanged());
     // The stella.sh guide a new install was downloaded from, read once at its
     // first run (before setup finishes) for the welcome and the counts.
     const installSource = new InstallSource({

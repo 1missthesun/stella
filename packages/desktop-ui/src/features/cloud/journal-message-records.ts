@@ -42,16 +42,15 @@ import {
   journalUserReactions,
   resolveJournalReplyRefs,
 } from "@stella/contracts/conversation-journal-projection";
-import { splitMessageReplyRefs, type ReplyRef } from "@stella/contracts/reply-refs";
+import {
+  splitMessageReplyRefs,
+  type MessageReaction,
+  type ReplyRef,
+} from "@stella/contracts/reply-refs";
 import { stellaUsageLimitOf } from "@stella/contracts/stella-usage-limit";
 import { freeAllowanceNoticeText } from "@/features/chat/connect-plan/free-allowance-notice-text";
 
 const userEventId = userMessageEventId;
-
-const messageEventId = (record: JournalMessageRecord): string =>
-  record.role === "user"
-    ? userEventId(record)
-    : `cloud:${record.turnId}:message:${record.seq}`;
 
 const lifecycleAgentIdsOnTurn = (
   turnRecords: readonly JournalRecord[],
@@ -96,9 +95,9 @@ const spawnResultThreadId = (
 const mirroredLifecycleEvents = (
   turnId: string,
   turnRecords: readonly JournalRecord[],
-  startCarded: ReadonlySet<string>,
+  startCarded: (agentId: string) => boolean,
 ): { spawns: Map<number, EventRecord>; wake: EventRecord | null } => {
-  const carded = new Set([...lifecycleAgentIdsOnTurn(turnRecords), ...startCarded]);
+  const cardedOnTurn = lifecycleAgentIdsOnTurn(turnRecords);
   const descriptionsByCall = new Map<string, string>();
   for (const record of turnRecords) {
     if (record.kind !== "message" || record.role !== "assistant") continue;
@@ -147,7 +146,7 @@ const mirroredLifecycleEvents = (
     const timestamp = journalMessageTimestamp(record, prompt);
     if (record.role === "user" && record.hidden) continue;
     const threadId = spawnResultThreadId(record);
-    if (!threadId || carded.has(threadId)) continue;
+    if (!threadId || cardedOnTurn.has(threadId) || startCarded(threadId)) continue;
     const callId =
       typeof record.payload.toolCallId === "string" ? record.payload.toolCallId : "";
     const description =
@@ -284,6 +283,7 @@ const terminalNoticeEvent = (
   turnId: string,
   turnRecords: readonly JournalRecord[],
   userMessageId: string | undefined,
+  noticeText: (notice: string) => string,
 ): EventRecord | null => {
   const terminal = journalTerminalNotice(turnRecords);
   if (!terminal) return null;
@@ -294,260 +294,407 @@ const terminalNoticeEvent = (
     sequence: terminal.seq,
     type: "assistant_message",
     payload: {
-      text: freeAllowanceNoticeText(terminal.notice),
+      text: noticeText(terminal.notice),
       ...(userMessageId ? { userMessageId } : {}),
       source: "cloud-turn-notice",
     },
   };
 };
 
-export const journalRecordsToMessageRecords = (
-  journaled: readonly JournalRecord[],
+/** What a turn's messages read from the rest of the conversation. */
+type JournalTurnContext = {
+  userMessageId: (record: JournalMessageRecord) => string;
+  startCarded: (agentId: string) => boolean;
+  reaction: (seq: number) => MessageReaction | undefined;
+  recordsBySeq: Pick<ReadonlyMap<number, JournalRecord>, "get">;
+  agentTitles: Pick<ReadonlyMap<string, string>, "get">;
+  noticeText: (notice: string) => string;
+};
+
+type JournalTurnRead =
+  | { from: "userMessageId"; record: JournalMessageRecord; value: string }
+  | { from: "startCarded"; key: string; value: boolean }
+  | { from: "reaction"; key: number; value: MessageReaction | undefined }
+  | { from: "record"; key: number; value: JournalRecord | undefined }
+  | { from: "title"; key: string; value: string | undefined }
+  | { from: "noticeText"; key: string; value: string };
+
+/** The context, noting each answer it gives, so a turn's messages can be kept while every answer still holds. */
+const recordingContext = (
+  context: JournalTurnContext,
+  reads: JournalTurnRead[],
+): JournalTurnContext => ({
+  userMessageId: (record) => {
+    const value = context.userMessageId(record);
+    reads.push({ from: "userMessageId", record, value });
+    return value;
+  },
+  startCarded: (key) => {
+    const value = context.startCarded(key);
+    reads.push({ from: "startCarded", key, value });
+    return value;
+  },
+  reaction: (key) => {
+    const value = context.reaction(key);
+    reads.push({ from: "reaction", key, value });
+    return value;
+  },
+  recordsBySeq: {
+    get: (key) => {
+      const value = context.recordsBySeq.get(key);
+      reads.push({ from: "record", key, value });
+      return value;
+    },
+  },
+  agentTitles: {
+    get: (key) => {
+      const value = context.agentTitles.get(key);
+      reads.push({ from: "title", key, value });
+      return value;
+    },
+  },
+  noticeText: (key) => {
+    const value = context.noticeText(key);
+    reads.push({ from: "noticeText", key, value });
+    return value;
+  },
+});
+
+const projectJournalTurn = (
+  turnId: string,
+  turnRecords: readonly JournalRecord[],
+  context: JournalTurnContext,
 ): MessageRecord[] => {
-  const records = withCodeShownCalls(withoutSafeguardRemoved(journaled));
-  const byTurn = new Map<string, JournalRecord[]>();
-  const recordsBySeq = new Map<number, JournalMessageRecord>();
-  const agentTitles = journalAgentTitles(records);
-  const reactions = journalUserReactions(records);
-  for (const record of records) {
-    const turn = byTurn.get(record.turnId);
-    if (turn) turn.push(record);
-    else byTurn.set(record.turnId, [record]);
-    if (record.kind === "message") recordsBySeq.set(record.seq, record);
-  }
-  const startCarded = startCardedAgentIds(byTurn);
-
-  const messages: MessageRecord[] = [];
-  const turnsInOrder = [...byTurn].sort(
-    ([, left], [, right]) => journalTurnSeq(left) - journalTurnSeq(right),
+  const messageEventId = (record: JournalMessageRecord): string =>
+    record.role === "user"
+      ? context.userMessageId(record)
+      : `cloud:${record.turnId}:message:${record.seq}`;
+  const events: EventRecord[] = [];
+  let userMessageId: string | undefined;
+  let turnUserRecord: JournalMessageRecord | undefined;
+  let quiet = false;
+  const mirrored = mirroredLifecycleEvents(turnId, turnRecords, context.startCarded);
+  const promptAhead = turnRecords.some(
+    (record) => record.kind === "message" && record.role === "user",
   );
-  for (const [turnId, turnRecords] of turnsInOrder) {
-    const events: EventRecord[] = [];
-    let userMessageId: string | undefined;
-    let turnUserRecord: JournalMessageRecord | undefined;
-    let quiet = false;
-    const mirrored = mirroredLifecycleEvents(turnId, turnRecords, startCarded);
-    const promptAhead = turnRecords.some(
-      (record) => record.kind === "message" && record.role === "user",
-    );
-    const beforePrompt: EventRecord[] = [];
-    let viewRowOpened = false;
+  const beforePrompt: EventRecord[] = [];
+  let viewRowOpened = false;
 
-    for (const record of turnRecords) {
-      const lifecycle = journalLifecycleEvent(record);
-      if (lifecycle) {
-        if (promptAhead && !turnUserRecord) beforePrompt.push(lifecycle);
-        else events.push(lifecycle);
-        continue;
-      }
-      const reminder = record.kind === "card" ? parseReminderCard(record.card) : null;
-      if (reminder) {
-        events.push({
-          _id: `cloud:${turnId}:reminder:${record.seq}`,
-          timestamp: record.createdAtMs,
-          sequence: record.seq,
-          type: "assistant_message",
-          payload: {
-            text: reminder.text,
-            metadata: { reminder: reminderMarkOf(reminder) },
-          },
-        });
-        continue;
-      }
-      const welcome = record.kind === "card" ? parseWelcomeCard(record.card) : null;
-      if (welcome) {
-        events.push({
-          _id: `cloud:${turnId}:welcome:${record.seq}`,
-          timestamp: record.createdAtMs,
-          sequence: record.seq,
-          type: "assistant_message",
-          payload: { text: welcomeText(welcomeMarkOf(welcome)), metadata: { welcome: welcomeMarkOf(welcome) } },
-        });
-        continue;
-      }
-      const scheduleNotice = record.kind === "card" ? parseScheduleNoticeCard(record.card) : null;
-      if (scheduleNotice) {
-        events.push({
-          _id: `cloud:${turnId}:schedule-notice:${record.seq}`,
-          timestamp: record.createdAtMs,
-          sequence: record.seq,
-          type: "assistant_message",
-          payload: { text: "", metadata: { scheduleNotice } },
-        });
-        continue;
-      }
-      if (record.kind === "card" && parseEmailCard(record.card)) continue;
-      // A view card carries each version as the `view` call and result Stella's own views make, so
-      // every surface reads it the same way. A task's versions sit in a hidden message (views and their
-      // history still read it): the chat shows the view only where Stella shows it in a reply. A
-      // restore is a row of its own, where it happened.
-      const viewCard = record.kind === "card" ? parseViewCard(record.card) : null;
-      if (viewCard) {
-        if (!viewRowOpened) {
-          viewRowOpened = true;
-          events.push({
-            _id: `cloud:${turnId}:view:${record.seq}`,
-            timestamp: record.createdAtMs,
-            sequence: record.seq,
-            type: "assistant_message",
-            payload: {
-              text: "",
-              source: "view-card",
-              ...(viewCardQuiet(viewCard) ? { metadata: { ui: { visibility: "hidden" } } } : {}),
-            },
-          });
-        }
-        const requestId = `cloud:${turnId}:view-call:${record.seq}`;
-        const { call, result } = viewCardToolEvents(viewCard);
-        events.push({
-          _id: `cloud:${turnId}:view-request:${record.seq}`,
-          timestamp: record.createdAtMs,
-          type: "tool_request",
-          requestId,
-          payload: call,
-        });
-        events.push({
-          _id: `cloud:${turnId}:view-result:${record.seq}`,
-          timestamp: record.createdAtMs,
-          type: "tool_result",
-          requestId,
-          payload: { ...result, result: result.details, ...result.details },
-        });
-        continue;
-      }
-      const safeguard = record.kind === "card" ? parseSafeguardCard(record.card) : null;
-      const safeguardLabel = safeguard ? safeguardCardLabel(safeguard) : null;
-      if (safeguardLabel) {
-        events.push({
-          _id: `cloud:${turnId}:safeguard:${record.seq}`,
-          timestamp: record.createdAtMs,
-          sequence: record.seq,
-          type: "assistant_message",
-          payload: { text: safeguardLabel, source: "cloud-turn-notice" },
-        });
-        continue;
-      }
-      if (record.kind !== "message") continue;
-      const timestamp = journalMessageTimestamp(record, turnUserRecord);
-      if (record.role === "user") {
-        turnUserRecord = record;
-        userMessageId = userEventId(record);
-        const message = journalUserMessage(record.payload);
-        const userText = message.text;
-        const attachments = userAttachments(message);
-        const blank = message.blank;
-        const unshown = blank || isPiAgentText(userText);
-        quiet = isPiAskFirstText(userText);
-        const reaction = reactions.get(record.seq);
-        events.push({
-          _id: userMessageId,
-          timestamp,
-          sequence: record.seq,
-          type: "user_message",
-          payload: {
-            ...textPayload(
-              unshown && !record.hidden ? { ...record, hidden: true } : record,
-              userText,
-            ),
-            ...(attachments.length > 0 ? { attachments } : {}),
-            ...(reaction ? { reaction } : {}),
-          },
-        });
-        if (mirrored.wake) events.push(mirrored.wake);
-        events.push(...beforePrompt.splice(0));
-        continue;
-      }
-      if (quiet) continue;
-
-      if (record.role === "assistant") {
-        const { text, refs } = splitMessageReplyRefs(record.payload);
-        const followedByToolCall =
-          record.payload.followedByToolCall === true ||
-          contentBlocks(record.payload).some((block) => block.type === "toolCall");
-        if (text) {
-          events.push({
-            _id: `cloud:${turnId}:message:${record.seq}`,
-            timestamp,
-            sequence: record.seq,
-            type: "assistant_message",
-            payload: textPayload(
-              record,
-              text,
-              userMessageId,
-              resolveJournalReplyRefs({
-                raw: refs,
-                recordsBySeq,
-                turnUserRecord,
-                agentTitles,
-                messageId: messageEventId,
-              }),
-              followedByToolCall,
-            ),
-          });
-        }
-        for (const [index, block] of contentBlocks(record.payload).entries()) {
-          if (block.type !== "toolCall") continue;
-          const toolCallId =
-            typeof block.id === "string" && block.id
-              ? block.id
-              : `cloud:${turnId}:tool:${record.seq}:${index}`;
-          const toolName =
-            typeof block.name === "string" && block.name ? block.name : "tool";
-          events.push({
-            _id: `cloud:${turnId}:tool-request:${record.seq}:${index}`,
-            timestamp: timestamp + index + 1,
-            type: "tool_request",
-            requestId: toolCallId,
-            payload: {
-              toolName,
-              ...(asRecord(block.arguments)
-                ? { args: block.arguments as Record<string, unknown> }
-                : {}),
-            },
-          });
-        }
-        continue;
-      }
-
-      const toolCallId =
-        typeof record.payload.toolCallId === "string"
-          ? record.payload.toolCallId
-          : `cloud:${turnId}:tool-result:${record.seq}`;
-      const toolName =
-        typeof record.payload.toolName === "string"
-          ? record.payload.toolName
-          : "tool";
-      const resultText = messageText(record.payload);
-      const details = asRecord(record.payload.details);
-      const shownIn = record.payload.shownIn;
+  for (const record of turnRecords) {
+    const lifecycle = journalLifecycleEvent(record);
+    if (lifecycle) {
+      if (promptAhead && !turnUserRecord) beforePrompt.push(lifecycle);
+      else events.push(lifecycle);
+      continue;
+    }
+    const reminder = record.kind === "card" ? parseReminderCard(record.card) : null;
+    if (reminder) {
       events.push({
-        _id:
-          typeof shownIn === "string"
-            ? `cloud:${turnId}:tool-result:${record.seq}:${toolCallId}`
-            : `cloud:${turnId}:tool-result:${record.seq}`,
-        timestamp,
-        type: "tool_result",
-        requestId: toolCallId,
+        _id: `cloud:${turnId}:reminder:${record.seq}`,
+        timestamp: record.createdAtMs,
+        sequence: record.seq,
+        type: "assistant_message",
         payload: {
-          toolName,
-          agentType: "orchestrator",
-          result: details ?? resultText,
-          resultPreview: resultText,
-          ...(details ?? {}),
-          ...(record.payload.isError === true
-            ? { error: resultText || "Tool failed." }
-            : {}),
+          text: reminder.text,
+          metadata: { reminder: reminderMarkOf(reminder) },
         },
       });
-      const spawn = mirrored.spawns.get(record.seq);
-      if (spawn) events.push(spawn);
+      continue;
     }
-    const notice = terminalNoticeEvent(turnId, turnRecords, userMessageId);
-    if (notice) events.push(notice);
-    messages.push(...groupEventsIntoMessages(events));
+    const welcome = record.kind === "card" ? parseWelcomeCard(record.card) : null;
+    if (welcome) {
+      events.push({
+        _id: `cloud:${turnId}:welcome:${record.seq}`,
+        timestamp: record.createdAtMs,
+        sequence: record.seq,
+        type: "assistant_message",
+        payload: { text: welcomeText(welcomeMarkOf(welcome)), metadata: { welcome: welcomeMarkOf(welcome) } },
+      });
+      continue;
+    }
+    const scheduleNotice = record.kind === "card" ? parseScheduleNoticeCard(record.card) : null;
+    if (scheduleNotice) {
+      events.push({
+        _id: `cloud:${turnId}:schedule-notice:${record.seq}`,
+        timestamp: record.createdAtMs,
+        sequence: record.seq,
+        type: "assistant_message",
+        payload: { text: "", metadata: { scheduleNotice } },
+      });
+      continue;
+    }
+    if (record.kind === "card" && parseEmailCard(record.card)) continue;
+    // A view card carries each version as the `view` call and result Stella's own views make, so
+    // every surface reads it the same way. A task's versions sit in a hidden message (views and their
+    // history still read it): the chat shows the view only where Stella shows it in a reply. A
+    // restore is a row of its own, where it happened.
+    const viewCard = record.kind === "card" ? parseViewCard(record.card) : null;
+    if (viewCard) {
+      if (!viewRowOpened) {
+        viewRowOpened = true;
+        events.push({
+          _id: `cloud:${turnId}:view:${record.seq}`,
+          timestamp: record.createdAtMs,
+          sequence: record.seq,
+          type: "assistant_message",
+          payload: {
+            text: "",
+            source: "view-card",
+            ...(viewCardQuiet(viewCard) ? { metadata: { ui: { visibility: "hidden" } } } : {}),
+          },
+        });
+      }
+      const requestId = `cloud:${turnId}:view-call:${record.seq}`;
+      const { call, result } = viewCardToolEvents(viewCard);
+      events.push({
+        _id: `cloud:${turnId}:view-request:${record.seq}`,
+        timestamp: record.createdAtMs,
+        type: "tool_request",
+        requestId,
+        payload: call,
+      });
+      events.push({
+        _id: `cloud:${turnId}:view-result:${record.seq}`,
+        timestamp: record.createdAtMs,
+        type: "tool_result",
+        requestId,
+        payload: { ...result, result: result.details, ...result.details },
+      });
+      continue;
+    }
+    const safeguard = record.kind === "card" ? parseSafeguardCard(record.card) : null;
+    const safeguardLabel = safeguard ? safeguardCardLabel(safeguard) : null;
+    if (safeguardLabel) {
+      events.push({
+        _id: `cloud:${turnId}:safeguard:${record.seq}`,
+        timestamp: record.createdAtMs,
+        sequence: record.seq,
+        type: "assistant_message",
+        payload: { text: safeguardLabel, source: "cloud-turn-notice" },
+      });
+      continue;
+    }
+    if (record.kind !== "message") continue;
+    const timestamp = journalMessageTimestamp(record, turnUserRecord);
+    if (record.role === "user") {
+      turnUserRecord = record;
+      userMessageId = context.userMessageId(record);
+      const message = journalUserMessage(record.payload);
+      const userText = message.text;
+      const attachments = userAttachments(message);
+      const blank = message.blank;
+      const unshown = blank || isPiAgentText(userText);
+      quiet = isPiAskFirstText(userText);
+      const reaction = context.reaction(record.seq);
+      events.push({
+        _id: userMessageId,
+        timestamp,
+        sequence: record.seq,
+        type: "user_message",
+        payload: {
+          ...textPayload(
+            unshown && !record.hidden ? { ...record, hidden: true } : record,
+            userText,
+          ),
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(reaction ? { reaction } : {}),
+        },
+      });
+      if (mirrored.wake) events.push(mirrored.wake);
+      events.push(...beforePrompt.splice(0));
+      continue;
+    }
+    if (quiet) continue;
+
+    if (record.role === "assistant") {
+      const { text, refs } = splitMessageReplyRefs(record.payload);
+      const followedByToolCall =
+        record.payload.followedByToolCall === true ||
+        contentBlocks(record.payload).some((block) => block.type === "toolCall");
+      if (text) {
+        events.push({
+          _id: `cloud:${turnId}:message:${record.seq}`,
+          timestamp,
+          sequence: record.seq,
+          type: "assistant_message",
+          payload: textPayload(
+            record,
+            text,
+            userMessageId,
+            resolveJournalReplyRefs({
+              raw: refs,
+              recordsBySeq: context.recordsBySeq,
+              turnUserRecord,
+              agentTitles: context.agentTitles,
+              messageId: messageEventId,
+            }),
+            followedByToolCall,
+          ),
+        });
+      }
+      for (const [index, block] of contentBlocks(record.payload).entries()) {
+        if (block.type !== "toolCall") continue;
+        const toolCallId =
+          typeof block.id === "string" && block.id
+            ? block.id
+            : `cloud:${turnId}:tool:${record.seq}:${index}`;
+        const toolName =
+          typeof block.name === "string" && block.name ? block.name : "tool";
+        events.push({
+          _id: `cloud:${turnId}:tool-request:${record.seq}:${index}`,
+          timestamp: timestamp + index + 1,
+          type: "tool_request",
+          requestId: toolCallId,
+          payload: {
+            toolName,
+            ...(asRecord(block.arguments)
+              ? { args: block.arguments as Record<string, unknown> }
+              : {}),
+          },
+        });
+      }
+      continue;
+    }
+
+    const toolCallId =
+      typeof record.payload.toolCallId === "string"
+        ? record.payload.toolCallId
+        : `cloud:${turnId}:tool-result:${record.seq}`;
+    const toolName =
+      typeof record.payload.toolName === "string"
+        ? record.payload.toolName
+        : "tool";
+    const resultText = messageText(record.payload);
+    const details = asRecord(record.payload.details);
+    const shownIn = record.payload.shownIn;
+    events.push({
+      _id:
+        typeof shownIn === "string"
+          ? `cloud:${turnId}:tool-result:${record.seq}:${toolCallId}`
+          : `cloud:${turnId}:tool-result:${record.seq}`,
+      timestamp,
+      type: "tool_result",
+      requestId: toolCallId,
+      payload: {
+        toolName,
+        agentType: "orchestrator",
+        result: details ?? resultText,
+        resultPreview: resultText,
+        ...(details ?? {}),
+        ...(record.payload.isError === true
+          ? { error: resultText || "Tool failed." }
+          : {}),
+      },
+    });
+    const spawn = mirrored.spawns.get(record.seq);
+    if (spawn) events.push(spawn);
   }
-  return messages;
+  const notice = terminalNoticeEvent(turnId, turnRecords, userMessageId, context.noticeText);
+  if (notice) events.push(notice);
+  return groupEventsIntoMessages(events);
 };
+
+const sameReaction = (
+  left: MessageReaction | undefined,
+  right: MessageReaction | undefined,
+): boolean =>
+  left === right ||
+  (left !== undefined && right !== undefined && left.emoji === right.emoji && left.at === right.at);
+
+const readsHold = (
+  reads: readonly JournalTurnRead[],
+  context: JournalTurnContext,
+): boolean =>
+  reads.every((read) => {
+    switch (read.from) {
+      case "userMessageId":
+        return context.userMessageId(read.record) === read.value;
+      case "startCarded":
+        return context.startCarded(read.key) === read.value;
+      case "reaction":
+        return sameReaction(context.reaction(read.key), read.value);
+      case "record":
+        return context.recordsBySeq.get(read.key) === read.value;
+      case "title":
+        return context.agentTitles.get(read.key) === read.value;
+      case "noticeText":
+        return context.noticeText(read.key) === read.value;
+    }
+  });
+
+const sameRecords = (
+  left: readonly JournalRecord[],
+  right: readonly JournalRecord[],
+): boolean =>
+  left.length === right.length && left.every((record, index) => record === right[index]);
+
+type ProjectedJournalTurn = {
+  records: readonly JournalRecord[];
+  reads: readonly JournalTurnRead[];
+  messages: readonly MessageRecord[];
+};
+
+/**
+ * Journal records to chat messages, turn by turn. A projection keeps each turn's messages, the same objects,
+ * while the turn's records and everything it read from the rest of the conversation stay the same, so a new
+ * record costs the turns it changes rather than the whole conversation.
+ */
+export const createJournalMessageProjection = (): ((
+  journaled: readonly JournalRecord[],
+) => MessageRecord[]) => {
+  let projected = new Map<string, ProjectedJournalTurn>();
+  return (journaled) => {
+    const records = withCodeShownCalls(withoutSafeguardRemoved(journaled));
+    const byTurn = new Map<string, JournalRecord[]>();
+    const recordsBySeq = new Map<number, JournalMessageRecord>();
+    for (const record of records) {
+      const turn = byTurn.get(record.turnId);
+      if (turn) turn.push(record);
+      else byTurn.set(record.turnId, [record]);
+      if (record.kind === "message") recordsBySeq.set(record.seq, record);
+    }
+    let startCarded: ReadonlySet<string> | undefined;
+    let reactions: ReadonlyMap<number, MessageReaction> | undefined;
+    let agentTitles: ReadonlyMap<string, string> | undefined;
+    const context: JournalTurnContext = {
+      userMessageId: userEventId,
+      startCarded: (agentId) => (startCarded ??= startCardedAgentIds(byTurn)).has(agentId),
+      reaction: (seq) => (reactions ??= journalUserReactions(records)).get(seq),
+      recordsBySeq,
+      agentTitles: { get: (threadId) => (agentTitles ??= journalAgentTitles(records)).get(threadId) },
+      noticeText: freeAllowanceNoticeText,
+    };
+
+    const messages: MessageRecord[] = [];
+    const next = new Map<string, ProjectedJournalTurn>();
+    const turnsInOrder = [...byTurn].sort(
+      ([, left], [, right]) => journalTurnSeq(left) - journalTurnSeq(right),
+    );
+    for (const [turnId, turnRecords] of turnsInOrder) {
+      const prior = projected.get(turnId);
+      let turn =
+        prior && sameRecords(prior.records, turnRecords) && readsHold(prior.reads, context)
+          ? prior
+          : undefined;
+      if (!turn) {
+        const reads: JournalTurnRead[] = [];
+        turn = {
+          records: turnRecords,
+          reads,
+          messages: projectJournalTurn(turnId, turnRecords, recordingContext(context, reads)),
+        };
+      }
+      next.set(turnId, turn);
+      for (const message of turn.messages) messages.push(message);
+    }
+    projected = next;
+    return messages;
+  };
+};
+
+export const journalRecordsToMessageRecords = (
+  journaled: readonly JournalRecord[],
+): MessageRecord[] => createJournalMessageProjection()(journaled);
 
 export const withoutSequence = ({
   sequence: _otherLogSequence,

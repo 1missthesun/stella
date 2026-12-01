@@ -153,12 +153,13 @@ export default function ChallengePage() {
               );
             }
           },
+          // Turnstile retries on its own (every 8 s) after either; there's nothing to click.
           "error-callback": () => {
             if (!cancelled)
-              setError("Human verification failed. Please retry.");
+              setError("That check didn't go through. Trying again…");
           },
           "expired-callback": () => {
-            if (!cancelled) setError("Verification expired. Please retry.");
+            if (!cancelled) setError("That check expired. Trying again…");
           },
         });
         widget = { api: turnstile, id: widgetId };

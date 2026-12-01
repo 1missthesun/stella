@@ -88,7 +88,9 @@ const ARGS: Record<string, (e: ElementEvent) => unknown[]> = {
   hover: (e) => [e.inside], focus: (e) => [e.focused, e.visible], focusWithin: (e) => [e.within],
   input: (e) => [e.value], submit: (e) => [e.value], link: (e) => [e.href], dropFiles: (e) => [e.paths],
   dropHover: (e) => [e.over], atBottom: (e) => [e.atBottom], farFromBottom: (e) => [e.far], title: (e) => [e.title], error: (e) => [e.error],
-  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }], load: (e) => [{ src: e.src, w: e.w, h: e.h }],
+  layout: (e) => [{ x: e.x, y: e.y, w: e.w, h: e.h }], size: (e) => [{ w: e.w, h: e.h }],
+  // An image's source landed (`tellLoaded`), or a `<webview>`'s page load started or finished.
+  load: (e) => [e.phase === undefined ? { src: e.src, w: e.w, h: e.h } : { phase: e.phase, url: e.url, kept: e.kept }],
 };
 
 function payload(e: ElementEvent): unknown[] {

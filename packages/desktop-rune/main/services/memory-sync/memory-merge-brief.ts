@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import { memoryFileMaxChars } from "@stella/node-shared/memory/memory-client.js";
 import {
   MAIN_MEMORY_RELATIVE_PATH,
@@ -13,31 +11,33 @@ const limitNote = (relative: string): string =>
     ? ` (at most ${memoryFileMaxChars(relative).toLocaleString("en-US")} characters)`
     : "";
 
+/** `base` is the account's version the merge starts from; `output` is where the agent writes the merged file. */
 export const memoryMergeBrief = (
-  stellaDataDir: string,
-  merges: readonly MemoryMerge[],
+  merges: ReadonlyArray<MemoryMerge & { base: string; output: string }>,
 ): { description: string; prompt: string } => {
   const files = merges
-    .map((merge) => {
-      const target = path.join(stellaDataDir, ...merge.path.split("/"));
-      return `- \`${target}\`${limitNote(merge.path)}. This computer's version: \`${merge.copy}\``;
-    })
+    .map(
+      (merge) =>
+        `- ${merge.path}${limitNote(merge.path)}
+  - The account's version: \`${merge.base}\`
+  - This computer's version: \`${merge.copy}\`
+  - Write the merged file to: \`${merge.output}\``,
+    )
     .join("\n");
   return {
     description:
       merges.length === 1
         ? `Merge memory edits to ${merges[0]!.path}`
         : `Merge memory edits to ${merges.length} files`,
-    prompt: `Stella's memory changed on this computer and in the cloud at the same time, and the two versions below differ. The app kept the cloud's version in place and saved this computer's version beside it. Nobody is waiting on a question: merge them.
+    prompt: `Stella's memory changed on this computer and in the cloud at the same time, and the two versions below differ. Nobody is waiting on a question: merge them.
 
 ${files}
 
 For each file:
-- If the file or this computer's saved version no longer exists, leave it: the memory was erased or already merged. Never recreate the file or bring back what either version held.
-- Edit the file in place with your file tools so it holds everything true from both versions: keep what either side added, drop duplicates, and where they contradict keep the one that reads as newer.
-- Keep its layout, and keep a file with a character limit under it; tighten wording rather than drop facts.
-- When the file is merged, delete this computer's saved version.
+- If this computer's version no longer exists, skip it: it was erased or already merged. Never bring back what it held anywhere.
+- Write one file at its "merged file" path that holds everything true from both versions: keep what either side added, drop duplicates, and where they contradict keep the one that reads as newer. Keep the layout, and keep a file with a character limit under it; tighten wording rather than drop facts.
+- Once the merged file is written in full, delete this computer's version.
 
-Touch no other file. The app copies the merged file to the cloud and your other computers by itself; never upload anything yourself. Report in one or two lines what you merged.`,
+Don't change Stella's memory files themselves or any other file: the app puts each merged file in place and copies it to the cloud and your other computers. Report in one or two lines what you merged.`,
   };
 };

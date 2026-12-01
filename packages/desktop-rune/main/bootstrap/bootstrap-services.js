@@ -188,6 +188,7 @@ export const createBootstrapServices = (options) => {
             }
             const { threadId } = await runner.createBackgroundAgent({
                 conversationId,
+                threadId: brief.threadId,
                 description: brief.description,
                 prompt: brief.prompt,
                 agentType: "general",

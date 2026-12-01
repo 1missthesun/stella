@@ -322,6 +322,7 @@ export const runsHandlers: WorkerRpcHandlers = {
       payload.conversationId,
       {
         key: payload.threadId || crypto.randomUUID(),
+        ...(payload.threadId ? { threadId: payload.threadId } : {}),
         description: payload.description,
         prompt: payload.prompt,
         ...(payload.ownPlan ? { ownPlan: true as const } : {}),

@@ -4,9 +4,13 @@ import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { ensurePrivateDir, writePrivateFile } from "@stella/node-shared/shared/private-fs.js";
 import {
   createScheduleScriptAuthEnv,
+  promoteStagedBaseline,
+  removeScriptAttemptAndEmptyParents,
   runScheduleScript,
   scheduleScriptsDir,
+  scriptAttemptsDir,
   SCRIPT_RUN_TIMEOUT_MS,
+  stageScheduleScript,
 } from "../../shared/schedule-scripts.js";
 import type { ToolDefinition } from "../types.js";
 
@@ -69,7 +73,7 @@ export const createScriptDraftTool = (
       code: {
         type: "string",
         description:
-          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. 30 s per run.",
+          "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. Files and folders beside the script resolve by relative path as usual (`./lib/x.ts`). 30 s per run.",
       },
     },
     required: ["code"],
@@ -89,10 +93,33 @@ export const createScriptDraftTool = (
       options.getStellaSiteAuth?.() ?? null,
       options.getCloudBackendAuth?.()?.baseUrl ?? null,
     );
-    const runResult = await runScheduleScript(
-      scriptPath,
-      authEnv ? { env: authEnv } : undefined,
+    // The dry run runs from an attempt folder like a watch's check, so the script resolves what is beside it
+    // (`./lib/x.ts`, a file it reads) the same way; the baseline it leaves becomes the script's first one.
+    const attemptDir = path.join(
+      scriptAttemptsDir(scriptPath, `draft:${scriptPath}`),
+      crypto.randomUUID(),
     );
+    let runResult;
+    try {
+      const staged = stageScheduleScript(scriptPath, attemptDir, "draft");
+      try {
+        runResult = await runScheduleScript(staged.stagedPath, {
+          ...(authEnv ? { env: authEnv } : {}),
+          cwd: dir,
+        });
+        promoteStagedBaseline(scriptPath, attemptDir, staged.baseline);
+      } finally {
+        try {
+          removeScriptAttemptAndEmptyParents(attemptDir);
+        } catch {
+          // The scheduler's startup sweep removes it later.
+        }
+      }
+    } catch (error) {
+      return {
+        error: `Could not run the script: ${(error as Error).message}`,
+      };
+    }
     return {
       result: formatResult({
         scriptPath,

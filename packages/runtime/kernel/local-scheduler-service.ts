@@ -19,8 +19,16 @@ import {
   writePrivateFileSync,
 } from '@stella/node-shared/shared/private-fs.js'
 import {
+  promoteStagedBaseline,
+  removeScriptAttemptAndEmptyParents,
+  removeScriptAttempts,
   runScheduleScript,
   scheduleScriptsDir,
+  scriptAttemptsDir,
+  stagedScriptPath,
+  stageScheduleScript,
+  sweepScriptAttempts,
+  WATCH_CHECKS_DIRNAME,
 } from './shared/schedule-scripts.js'
 import type { StellaHostRunnerTarget } from '@stella/node-shared/lifecycle-targets.js'
 import type { RuntimeAutomationTurnResult } from '@stella/contracts/protocol'
@@ -74,54 +82,11 @@ const retryDelayMs = (attempts: number) =>
 // calls, the chat's submissions, a host-started agent, a note to Stella) recognises the retry.
 const occurrenceRequestId = (jobId: string, key: number) => `schedule:${jobId}:${key}`
 
-// Each check of a watch runs from a folder of its own, `<script's folder>/.watch-checks/<job>/<attempt>/`: a copy
-// of the script and of its baseline, with the other files beside the script linked in. Being under the script's
-// folder, the copy resolves packages (node_modules, package.json, tsconfig) through the same folders.
-const WATCH_CHECKS_DIRNAME = '.watch-checks'
-// Where earlier versions kept baseline copies, in the data folder.
+// Where earlier versions kept baseline copies, in the data folder: Stella's own names, removed whole.
 const LEGACY_WATCH_CHECK_DIRNAMES = ['local-scheduler-checks', 'local-scheduler-checkpoints']
 const WATCH_CHECK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
-const sha256 = (body: Buffer) => crypto.createHash('sha256').update(body).digest('hex')
-
-const readFileIfPresent = (filePath: string): Buffer | null => {
-  try {
-    return fs.readFileSync(filePath)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
-    throw error
-  }
-}
-
-/**
- * Links the other files beside a script into its attempt's folder (best effort: a symlink, else a hard link), so
- * the copy finds what the original would by a path relative to itself: a module it imports, a file it reads.
- */
-const linkScriptNeighbours = (scriptPath: string, attemptDir: string) => {
-  const own = path.basename(scriptPath)
-  let entries: fs.Dirent[]
-  try {
-    entries = fs.readdirSync(path.dirname(scriptPath), { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.name === own || entry.name === `${own}.state.json`) continue
-    const target = path.join(path.dirname(scriptPath), entry.name)
-    const link = path.join(attemptDir, entry.name)
-    try {
-      fs.symlinkSync(target, link, 'file')
-    } catch {
-      try {
-        fs.linkSync(target, link)
-      } catch {
-      }
-    }
-  }
-}
-
-const watchBaselinePath = (scriptPath: string) => `${scriptPath}.state.json`
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -999,7 +964,7 @@ export class LocalSchedulerService {
     this.state.cronJobs.splice(index, 1)
     const removedScript = payloadScriptPath(removed.payload)
     // A check still running for it writes only its own folder, which nothing keeps now.
-    if (removedScript) this.removeDirQuietly(this.watchChecksDir(removed.id, removedScript))
+    if (removedScript) removeScriptAttempts(this.watchChecksDir(removed.id, removedScript))
     if (
       removedScript &&
       !this.isScriptPathReferenced(removedScript, removed.id)
@@ -1301,8 +1266,7 @@ export class LocalSchedulerService {
 
   /** The folder holding a watch's check attempts, beside its script. */
   private watchChecksDir(jobId: string, scriptPath: string) {
-    const name = crypto.createHash('sha256').update(jobId).digest('hex').slice(0, 16)
-    return path.join(path.dirname(scriptPath), WATCH_CHECKS_DIRNAME, name)
+    return scriptAttemptsDir(scriptPath, jobId)
   }
 
   private watchCheckDir(jobId: string, check: LocalWatchCheck) {
@@ -1311,14 +1275,15 @@ export class LocalSchedulerService {
 
   /** The attempt's copy of the script, which is what runs; its baseline copy is `<that>.state.json`. */
   private watchCheckScriptPath(jobId: string, check: LocalWatchCheck) {
-    return path.join(this.watchCheckDir(jobId, check), path.basename(check.scriptPath))
+    return stagedScriptPath(this.watchCheckDir(jobId, check), check.scriptPath)
   }
 
-  private removeDirQuietly(dir: string) {
+  /** Removes a check's attempt folder: only ever one Stella marked as its own (see schedule-scripts.ts). */
+  private removeWatchCheckDir(jobId: string, check: LocalWatchCheck) {
     try {
-      fs.rmSync(dir, { recursive: true, force: true })
+      removeScriptAttemptAndEmptyParents(this.watchCheckDir(jobId, check))
     } catch (error) {
-      console.warn('[local-scheduler] could not remove', dir, error)
+      console.warn('[local-scheduler] could not remove a watch check folder', jobId, error)
     }
   }
 
@@ -1336,22 +1301,13 @@ export class LocalSchedulerService {
       startedAtMs: Date.now(),
       baseline: null,
     }
-    const dir = this.watchCheckDir(active.id, check)
     try {
-      ensurePrivateDirSync(dir)
-      const staged = this.watchCheckScriptPath(active.id, check)
-      writePrivateFileSync(staged, fs.readFileSync(scriptPath))
-      linkScriptNeighbours(scriptPath, dir)
-      const baseline = readFileIfPresent(watchBaselinePath(scriptPath))
-      if (baseline) {
-        check.baseline = sha256(baseline)
-        writePrivateFileSync(watchBaselinePath(staged), baseline)
-      }
+      check.baseline = stageScheduleScript(scriptPath, this.watchCheckDir(active.id, check), 'check').baseline
       active.watchCheck = check
       this.persistState()
     } catch (error) {
       if (active.watchCheck === check) active.watchCheck = undefined
-      this.removeDirQuietly(dir)
+      this.removeWatchCheckDir(active.id, check)
       throw new Error(`Could not prepare this check's copy of the watch: ${errorText(error)}`)
     }
     return check
@@ -1391,7 +1347,7 @@ export class LocalSchedulerService {
     }
     job.watchCheck = undefined
     this.persistState()
-    this.removeDirQuietly(this.watchCheckDir(job.id, check))
+    this.removeWatchCheckDir(job.id, check)
   }
 
   private settleWatchCheckQuietly(job: LocalCronJobRecord): boolean {
@@ -1410,67 +1366,44 @@ export class LocalSchedulerService {
    * stays. Doing it again leaves the same baseline.
    */
   private promoteWatchCheck(jobId: string, check: LocalWatchCheck) {
-    if (!fs.existsSync(this.watchCheckDir(jobId, check))) {
+    const result = promoteStagedBaseline(check.scriptPath, this.watchCheckDir(jobId, check), check.baseline)
+    if (result === 'gone') {
       // Its folder goes only after the attempt is cleared, so it was put in place already.
       console.warn('[local-scheduler] a committed watch check has no folder left', jobId)
-      return
-    }
-    const baselinePath = watchBaselinePath(check.scriptPath)
-    const current = readFileIfPresent(baselinePath)
-    if ((current ? sha256(current) : null) !== check.baseline) {
+    } else if (result === 'kept-newer') {
       console.warn('[local-scheduler] a watch baseline changed during its check; keeping it', jobId)
-      return
-    }
-    const copy = readFileIfPresent(watchBaselinePath(this.watchCheckScriptPath(jobId, check)))
-    if (copy) {
-      writePrivateFileSync(baselinePath, copy)
-    } else {
-      // The script removed its baseline.
-      fs.rmSync(baselinePath, { force: true })
     }
   }
 
   /**
    * Settles the check attempts a stopped host left behind (a committed one is put in place, any other dropped)
-   * and removes every attempt folder no job refers to. A script such an attempt started may still be running:
-   * it can only ever write its own attempt's folder, which nothing keeps, so there is nothing to wait for.
+   * and removes every attempt folder Stella made that no job refers to. A script such an attempt started may
+   * still be running: it can only ever write its own attempt's folder, which nothing keeps, so there is nothing
+   * to wait for. Anything under `.watch-checks` without Stella's marker is left alone.
    */
   private recoverWatchChecks() {
     for (const job of this.state.cronJobs) {
       if (job.watchCheck) this.settleWatchCheckQuietly(job)
     }
-    const kept = new Map<string, string>()
+    const kept = new Set<string>()
     const roots = new Set<string>([path.join(this.scriptsDir, WATCH_CHECKS_DIRNAME)])
     for (const job of this.state.cronJobs) {
       const scriptPath = payloadScriptPath(job.payload)
       if (!scriptPath) continue
       const jobDir = this.watchChecksDir(job.id, scriptPath)
       roots.add(path.dirname(jobDir))
-      if (job.watchCheck) kept.set(jobDir, job.watchCheck.id)
+      if (job.watchCheck) kept.add(path.join(jobDir, job.watchCheck.id))
     }
     for (const root of roots) {
-      let jobDirs: string[] = []
-      try {
-        jobDirs = fs.readdirSync(root)
-      } catch {
-      }
-      for (const name of jobDirs) {
-        const jobDir = path.join(root, name)
-        const keep = kept.get(jobDir)
-        if (keep === undefined) {
-          this.removeDirQuietly(jobDir)
-          continue
-        }
-        try {
-          for (const attempt of fs.readdirSync(jobDir)) {
-            if (attempt !== keep) this.removeDirQuietly(path.join(jobDir, attempt))
-          }
-        } catch {
-        }
-      }
+      sweepScriptAttempts(root, (jobAttempt) => kept.has(path.join(root, jobAttempt)))
     }
     for (const name of LEGACY_WATCH_CHECK_DIRNAMES) {
-      this.removeDirQuietly(path.join(this.options.stellaDataDir, name))
+      const dir = path.join(this.options.stellaDataDir, name)
+      try {
+        fs.rmSync(dir, { recursive: true, force: true })
+      } catch (error) {
+        console.warn('[local-scheduler] could not remove', dir, error)
+      }
     }
   }
 
@@ -2334,7 +2267,7 @@ export class LocalSchedulerService {
         this.persistState()
       }
       this.settleWatchCheckQuietly(active)
-      if (!active.watchCheck) this.removeDirQuietly(this.watchCheckDir(active.id, check))
+      if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
       this.emitChange()
     }
 

@@ -787,6 +787,9 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
   const subagentThreads = new Set<string>();
   const heldThreads = new Set<string>();
+  // The replies this computer's engines are holding right now. Only these make a running reply
+  // show as paused: a hold from the cloud or another computer is that reply's own notice, not this one.
+  const heldRepliesHere = new Map<string, { until?: number; monthly?: true }>();
   const noteUsageLimit = (
     conversationId: string,
     threadId: string | undefined,
@@ -796,6 +799,13 @@ export function desktopChats(options: DesktopChatsOptions) {
       if (status.state === "usage-limit") heldThreads.add(threadId);
       else heldThreads.delete(threadId);
       if (subagentThreads.has(threadId)) return;
+    } else if (status.state === "usage-limit") {
+      heldRepliesHere.set(conversationId, {
+        ...(status.until !== undefined ? { until: status.until } : {}),
+        ...(status.monthly ? { monthly: true as const } : {}),
+      });
+    } else if (heldRepliesHere.delete(conversationId)) {
+      publishReplyHold(conversationId);
     }
     const pauses = pausesOf(conversationId);
     const key = threadId ?? "";
@@ -1000,8 +1010,8 @@ export function desktopChats(options: DesktopChatsOptions) {
     const computer = options.computerName?.trim() ? { computer: options.computerName.trim() } : {};
     const signIn = [...(loginHolds.get(conversationId)?.values() ?? [])].find((hold) => hold.reply);
     if (signIn) return { reason: "sign-in", provider: "claude", ...computer, ...(signIn.cause ? { cause: signIn.cause } : {}) };
-    const paused = usageLimitPauses.get(conversationId)?.held.get("");
-    if (paused && (!paused.deviceId || paused.deviceId === options.deviceId)) {
+    const paused = heldRepliesHere.get(conversationId);
+    if (paused) {
       return {
         reason: "usage-limit",
         ...(paused.until !== undefined ? { until: paused.until } : {}),

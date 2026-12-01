@@ -1,4 +1,8 @@
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
+import {
+  parseClaudeUsageLimitCard,
+  type ClaudeUsageLimitCard,
+} from "@stella/contracts/claude-usage-limit";
 import type { OwnerHomeContext } from "../owner-home-context.js";
 import {
   OWNER_EVENT_VERSION,
@@ -46,6 +50,8 @@ import {
   ownerFenceClient,
   type OwnerFenceClient,
 } from "../owner-fence-client.js";
+
+const USAGE_LIMIT_HOLD_SCAN = 200;
 
 export abstract class OrchestratorOwner extends OrchestratorSessionCore {
   protected ownerFence(ownerId: string): OwnerFenceClient {
@@ -714,6 +720,90 @@ export abstract class OrchestratorOwner extends OrchestratorSessionCore {
       skillCatalog: metadata.skills,
       timings,
     };
+  }
+
+  /** The newest usage-limit card for each hold (the reply under "", a task under its thread), back to the last Resume. */
+  protected usageLimitCards(): Map<string, { card: ClaudeUsageLimitCard; createdAtMs: number; turnId: string }> {
+    // Card payloads are encrypted at rest, so they are found by writer key: every usage-limit
+    // card's key ends in ":usage-limit" (`turn:<id>:usage-limit`, `card:<source>:usage-limit`).
+    const rows = this.ctx.storage.sql
+      .exec<{ turn_id: string; created_at: number; payload_json: string }>(
+        `SELECT turn_id, created_at, payload_json FROM journal
+          WHERE kind = 'card' AND writer_key LIKE '%:usage-limit'
+          ORDER BY seq DESC LIMIT ?`,
+        USAGE_LIMIT_HOLD_SCAN,
+      )
+      .toArray();
+    const latest = new Map<string, { card: ClaudeUsageLimitCard; createdAtMs: number; turnId: string }>();
+    for (const row of rows) {
+      let card: ClaudeUsageLimitCard | null = null;
+      try {
+        card = parseClaudeUsageLimitCard(JSON.parse(this.journal.decodePayload(row.payload_json)));
+      } catch {
+        card = null;
+      }
+      if (!card) continue;
+      if (card.resume) break;
+      const key = card.threadId ?? "";
+      if (!latest.has(key)) latest.set(key, { card, createdAtMs: row.created_at, turnId: row.turn_id });
+    }
+    return latest;
+  }
+
+  protected usageLimitHolds(): Array<{
+    threadId?: string;
+    until?: number;
+    deviceId?: string;
+    monthly?: true;
+    createdAtMs: number;
+  }> {
+    return [...this.usageLimitCards().values()]
+      .filter(({ card }) => card.state === "held")
+      .map(({ card, createdAtMs }) => ({
+        ...(card.threadId ? { threadId: card.threadId } : {}),
+        ...(card.until !== undefined ? { until: card.until } : {}),
+        ...(card.deviceId ? { deviceId: card.deviceId } : {}),
+        ...(card.monthly ? { monthly: true as const } : {}),
+        createdAtMs,
+      }));
+  }
+
+  /**
+   * A reply of this chat just finished: a usage-limit hold an earlier reply left on the chat is
+   * over, whatever model answered. Ends the cloud's hold (and its resume at the reset) and posts the
+   * "resumed" card every device folds, so none keeps showing the chat as paused. A hold the finishing
+   * turn placed itself, or another computer's hold on its own running reply, stays.
+   */
+  protected async releaseSupersededReplyHold(
+    turn: Pick<ChatTurnRequest, "ownerId" | "ownerGeneration" | "turnId">,
+    finishedOn: { deviceId: string } | null,
+  ): Promise<void> {
+    try {
+      const reply = this.usageLimitCards().get("");
+      if (!reply || reply.card.state !== "held" || reply.turnId === turn.turnId) return;
+      const heldBy = reply.card.deviceId;
+      if (heldBy && heldBy !== finishedOn?.deviceId) return;
+      const conversationId = this.conversationId();
+      if (!heldBy) await this.releaseClaudeUsageLimitHold({ ...turn, conversationId });
+      const appended = this.journal.appendCard({
+        turnId: turn.turnId,
+        card: { type: "usage-limit", state: "resumed" } satisfies ClaudeUsageLimitCard,
+        writer: "orchestrator",
+        writerKey: `turn:${turn.turnId}:reply-finished:usage-limit`,
+      });
+      if (appended.inserted) this.publish(appended.record);
+      log("info", "claude_usage_limit_superseded", {
+        turnId: turn.turnId,
+        conversationId,
+        heldByTurnId: reply.turnId,
+        ...(heldBy ? { heldByDevice: heldBy } : {}),
+      });
+    } catch (error) {
+      log("error", "claude_usage_limit_supersede_failed", {
+        turnId: turn.turnId,
+        message: errorMessage(error),
+      });
+    }
   }
 
   protected async releaseClaudeUsageLimitHold(turn: Pick<ChatTurnRequest, "ownerId" | "ownerGeneration" | "conversationId" | "turnId">): Promise<void> {

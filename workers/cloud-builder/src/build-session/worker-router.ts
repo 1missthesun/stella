@@ -672,7 +672,7 @@ const handleDispatchControlRoute = async (
   request: Request,
   env: Env,
   dispatchId: string,
-  action: "status" | "cancel",
+  action: "status" | "cancel" | "withdraw",
   requestId: string,
 ): Promise<Response> => {
   let ownerId: string;
@@ -719,7 +719,7 @@ const handleDispatchControlRoute = async (
             status.error.retryable,
           );
     }
-    let raw: { cancelRequestId?: unknown; reason?: unknown } | null = null;
+    let raw: { cancelRequestId?: unknown; reason?: unknown; conversationId?: unknown } | null = null;
     try {
       raw = JSON.parse(
         await readBoundedRequestText(
@@ -727,7 +727,7 @@ const handleDispatchControlRoute = async (
           CLOUD_BUILDER_BODY_LIMITS.tinyControl,
           { requireBody: true },
         ),
-      ) as { cancelRequestId?: unknown; reason?: unknown };
+      ) as { cancelRequestId?: unknown; reason?: unknown; conversationId?: unknown };
     } catch (error) {
       const status = boundedBodyStatus(error);
       return dispatchErrorResponse(
@@ -737,6 +737,16 @@ const handleDispatchControlRoute = async (
           : "Malformed JSON request.",
         false,
       );
+    }
+    if (action === "withdraw") {
+      const conversationId = typeof raw?.conversationId === "string" ? raw.conversationId.trim() : "";
+      if (!conversationId) {
+        return dispatchErrorResponse("bad_request", "conversationId is required.", false);
+      }
+      const withdrawn = await gate.withdrawDispatchKey({ idempotencyKey: dispatchId, conversationId });
+      return withdrawn.ok
+        ? Response.json(withdrawn.response, { headers: { "cache-control": "no-store" } })
+        : dispatchErrorResponse(withdrawn.error.code, withdrawn.error.message, withdrawn.error.retryable);
     }
     const cancelRequestId =
       typeof raw?.cancelRequestId === "string"
@@ -1271,6 +1281,10 @@ app.get(`${DISPATCH_SUBMIT_PATH}/:dispatchId{${DISPATCH_ID}}`, (c) =>
 app.post(`${DISPATCH_SUBMIT_PATH}/:dispatchId{${DISPATCH_ID}}/cancel`, (c) =>
   handleDispatchControlRoute(c.req.raw, c.env, c.req.param("dispatchId"), "cancel", c.var.requestId),
 );
+app.post(`${DISPATCH_SUBMIT_PATH}/keys/:key{${DISPATCH_ID}}/withdraw`, (c) =>
+  handleDispatchControlRoute(c.req.raw, c.env, c.req.param("key"), "withdraw", c.var.requestId),
+);
+app.all(`${DISPATCH_SUBMIT_PATH}/keys/:key{${DISPATCH_ID}}/withdraw`, methodNotAllowed());
 app.all(`${DISPATCH_SUBMIT_PATH}/:dispatchId{${DISPATCH_ID}}`, methodNotAllowed());
 app.all(`${DISPATCH_SUBMIT_PATH}/:dispatchId{${DISPATCH_ID}}/cancel`, methodNotAllowed());
 

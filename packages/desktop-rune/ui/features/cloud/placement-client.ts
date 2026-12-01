@@ -4,9 +4,11 @@ import {
   DISPATCH_SUBMIT_PATH,
   PLACEMENT_PROTOCOL,
   dispatchCancelPath,
+  dispatchKeyWithdrawPath,
   dispatchPath,
   type DevicesResponse,
   type DispatchCancelRequest,
+  type DispatchKeyWithdrawRequest,
   type DispatchError,
   type DispatchErrorCode,
   type DispatchStatusResponse,
@@ -310,6 +312,24 @@ export const cancelDispatch = async (
   const response = await placementRequest({
     ...args,
     path: dispatchCancelPath(args.dispatchId),
+    method: "POST",
+    body,
+  });
+  if (!response.ok) throw await toClientError(response);
+  return await readDispatch(response);
+};
+
+/** The dispatch a send's key already made, or a canceled record that keeps it from ever running. */
+export const withdrawDispatchKey = async (
+  args: PlacementRequestBase & { idempotencyKey: string; conversationId: string },
+): Promise<DispatchSummary> => {
+  const body: DispatchKeyWithdrawRequest = {
+    protocol: PLACEMENT_PROTOCOL,
+    conversationId: args.conversationId,
+  };
+  const response = await placementRequest({
+    ...args,
+    path: dispatchKeyWithdrawPath(args.idempotencyKey),
     method: "POST",
     body,
   });

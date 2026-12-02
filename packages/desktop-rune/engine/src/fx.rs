@@ -939,6 +939,10 @@ struct Ride {
     /// How much of the morph's border and shadows shows next frame: they only fit its own
     /// shape, so they come in as the glass nears it.
     chrome: f32,
+    /// Its content shrinks whole into the glass rather than riding near full size clipped by it
+    /// (a non-unified popover): a frame where the clip trails the glass shows it smaller, never
+    /// sliced.
+    fit: bool,
 }
 
 /// The chrome's opacity `tau` seconds into an opening morph on `spring`.
@@ -1023,7 +1027,13 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
             };
             let b_ref = [pose.shape.rect.x + ax * pose.shape.rect.w, pose.shape.rect.y + ay * pose.shape.rect.h];
             let fit = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.0, 1.0);
-            let k = if r.closing { 0.84 + 0.16 * fit } else { 0.86 + 0.14 * fit };
+            let k = if r.fit {
+                fit.max(0.05)
+            } else if r.closing {
+                0.84 + 0.16 * fit
+            } else {
+                0.86 + 0.14 * fit
+            };
             let offset = [
                 b_ref[0] - p_ref[0] + (k - 1.0) * (home[0] - p_ref[0]) - shift[0],
                 b_ref[1] - p_ref[1] + (k - 1.0) * (home[1] - p_ref[1]) - shift[1],
@@ -1575,7 +1585,7 @@ impl Compositor<Win> for Comp {
                                         // (it would otherwise wait hidden for a ride that never comes).
                                         None => {
                                             if !is_kin_morph(eng, p) {
-                                                rides.push(Ride { node, to: shape, next: None, closing: false, chrome: 1.0 });
+                                                rides.push(Ride { node, to: shape, next: None, closing: false, chrome: 1.0, fit: true });
                                             }
                                         }
                                         Some(m) => {
@@ -1651,7 +1661,7 @@ impl Compositor<Win> for Comp {
                                                     Some(n) => chrome_shown(m.open, n.tau),
                                                     None => 1.0,
                                                 };
-                                                rides.push(Ride { node, to: m.to, next, closing, chrome });
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome, fit: !m.unified });
                                             } else if !kin {
                                                 alpha = morph_alpha(at);
                                             }
@@ -1682,7 +1692,7 @@ impl Compositor<Win> for Comp {
                                                     Some(n) => chrome_shown(m.open, n.tau),
                                                     None => 1.0,
                                                 };
-                                                rides.push(Ride { node, to: m.to, next, closing, chrome });
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome, fit: !m.unified });
                                             }
                                             let mut morphed = mix_shape(from, shape, if closing { at.max(0.0) } else { at });
                                             if closing && !kin && !settled {

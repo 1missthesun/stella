@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   boardTaskFinished,
   currentStepText,
@@ -20,10 +20,11 @@ import { deriveRunningActivityIndicatorEntries, type TaskItem } from "@/features
 import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
 import { Icon, Icons, type IconData } from "../../kit";
-import { mixOklch, useTokens } from "../../theme";
+import { alpha, mixOklch, useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { boardItemLeaving, hiddenTaskIds, settleLeaving, useBoardDismissals } from "./board-dismissals";
 import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
+import { usePanelOpening } from "../topbar/chrome";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
 const NOW_TICK_MS = 60_000;
@@ -178,13 +179,25 @@ const REVEAL_S = 0.24;
  */
 export function Reveal({ open, children }: { open: boolean; children?: ReactNode }) {
   const [mounted, setMounted] = useState(open);
+  // Only animate height/opacity after the open state actually changes post-mount: a row that
+  // mounts already open inside an opening panel must not spawn a per-row isolated opacity layer.
+  const initialOpen = useRef(open);
+  const [toggled, setToggled] = useState(false);
   useEffect(() => {
+    if (open !== initialOpen.current) setToggled(true);
     if (open) setMounted(true);
   }, [open]);
+  const animate = toggled || open !== initialOpen.current;
   return (
-    <col w="full" minW={0} h={open ? undefined : 0} clip={0} layout={REVEAL_S} inert={!open}>
+    <col w="full" minW={0} h={open ? undefined : 0} clip={animate || !open ? 0 : undefined} layout={animate ? REVEAL_S : undefined} inert={!open}>
       {mounted || open ? (
-        <col w="full" minW={0} opacity={open ? 1 : 0} motion={{ dur: open ? REVEAL_S : REVEAL_S * 0.6 }} enter={{ opacity: 0, dur: REVEAL_S }}>
+        <col
+          w="full"
+          minW={0}
+          opacity={animate ? (open ? 1 : 0) : undefined}
+          motion={animate ? { dur: open ? REVEAL_S : REVEAL_S * 0.6 } : undefined}
+          enter={animate ? { opacity: 0, dur: REVEAL_S } : undefined}
+        >
           {children}
         </col>
       ) : null}
@@ -197,6 +210,7 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
   const t = useTokens();
   const s = useActivityScale();
   const text = useActivityText();
+  const opening = usePanelOpening();
   const rowText = text.step;
   return (
     <col role="list" label="Steps" gap={s.stepGap} minW={0}>
@@ -210,9 +224,8 @@ export const StepChecklist = memo(function StepChecklist({ steps }: { steps: rea
               <Icon
                 icon={STEP_ICON[step.status]}
                 size={running ? s.stepIcon + 1 : step.status === "done" ? s.stepIcon + 0.5 : s.stepIcon}
-                color={running ? t.c.interactive : t.c.textWeak}
-                opacity={quiet ? 0.38 : step.status === "done" ? 0.78 : undefined}
-                spin={running ? 1.4 : undefined}
+                color={running ? t.c.interactive : quiet ? alpha(t.c.textWeak, 0.38) : step.status === "done" ? alpha(t.c.textWeak, 0.78) : t.c.textWeak}
+                spin={running && !opening ? 1.4 : undefined}
               />
             </box>
             <col grow={1} minW={0} gap={1}>
@@ -256,6 +269,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   onDismiss,
   dot = false,
   taskLine = true,
+  animateEnter = true,
   onNavigate,
 }: {
   item: PresentedBoardItem;
@@ -269,12 +283,15 @@ export const BoardItemRow = memo(function BoardItemRow({
   dot?: boolean;
   /** Whether a working row shows its task's live line (another topic on the same task may carry it). */
   taskLine?: boolean;
+  /** Skip per-row opacity fade on initial panel mount (the panel morph already reveals its rows). */
+  animateEnter?: boolean;
   onNavigate?: () => void;
 }) {
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
   const text = useActivityText();
+  const opening = usePanelOpening();
   const rowText = text.row;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -317,13 +334,13 @@ export const BoardItemRow = memo(function BoardItemRow({
   const keyboardFocus = (on: boolean, visible: boolean) => setFocused(on && visible);
   const active = working || dot;
   const icon: ReactNode = working ? (
-    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={1.4} />
+    <Icon icon={STATUS_GLYPHS.working} size={s.icon} color={t.c.textStrong} spin={opening ? undefined : 1.4} />
   ) : finished ? (
-    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={t.c.textWeak} opacity={0.8} />
+    <Icon icon={STATUS_GLYPHS.done} size={s.icon} color={alpha(t.c.textWeak, 0.8)} />
   ) : dot ? (
     <box w={s.dot} h={s.dot} radius={s.dot / 2} fill={t.c.interactive} />
   ) : (
-    <Icon icon={STATUS_GLYPHS.parked} size={s.icon} color={t.c.textWeak} opacity={0.55} />
+    <Icon icon={STATUS_GLYPHS.parked} size={s.icon} color={alpha(t.c.textWeak, 0.55)} />
   );
   const lineH = Math.round(s.title * 1.35);
   const openLabel = openLabelFor(target);
@@ -338,7 +355,7 @@ export const BoardItemRow = memo(function BoardItemRow({
     top: Math.max(2, Math.round(s.rowPy + lineH / 2 - s.chevron / 2)),
   });
   return (
-    <col minW={0} enter={ROW_ENTER} exit={ROW_EXIT}>
+    <col minW={0} enter={animateEnter ? ROW_ENTER : undefined} exit={ROW_EXIT}>
       <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
         <row
           role={primary ? "button" : undefined}
@@ -364,11 +381,17 @@ export const BoardItemRow = memo(function BoardItemRow({
             <text {...rowText} weight={active ? 500 : 400} color={lit || active ? t.c.textStrong : t.c.textBase} nowrap truncate minW={0}>
               {item.title}
             </text>
-            <Reveal open={lineShown}>
+            {expandable ? (
+              <Reveal open={lineShown}>
+                <text {...text.meta} color={t.c.textWeak} pt={2} nowrap truncate minW={0}>
+                  {line}
+                </text>
+              </Reveal>
+            ) : lineShown ? (
               <text {...text.meta} color={t.c.textWeak} pt={2} nowrap truncate minW={0}>
                 {line}
               </text>
-            </Reveal>
+            ) : null}
           </col>
         </row>
         {controls.node}
@@ -403,6 +426,12 @@ export function OpenAction({ label, onPress }: { label: string; onPress: () => v
   );
 }
 
+const CHEVRON_UP: IconData = {
+  name: "stella/ChevronUp",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 14.75 5.5-5.5 5.5 5.5"/></g>`,
+};
+
 /** One of a row's square controls at its end. */
 function RowControl({
   label,
@@ -426,7 +455,21 @@ function RowControl({
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
-  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textWeak} hoverColor={t.c.textStrong} />;
+  // A non-zero `<box rotate>` allocates an isolated offscreen layer every frame; when a chevron
+  // starts expanded (e.g. Working with 1–3 tasks), draw the unrotated upward glyph until toggled.
+  const initialRotate = useRef(rotate);
+  const [rotated, setRotated] = useState(false);
+  useEffect(() => {
+    if (rotate !== initialRotate.current) setRotated(true);
+  }, [rotate]);
+  const useRotationBox = rotate !== undefined && (rotated || rotate !== initialRotate.current || (rotate !== 0 && icon !== Icons.stella.ChevronDown));
+  const shownIcon = !useRotationBox && rotate !== undefined && rotate !== 0 && icon === Icons.stella.ChevronDown ? CHEVRON_UP : icon;
+  // Fold partial opacity into the icon tint instead of putting `opacity < 1` on the `<box>`,
+  // which would allocate an isolated offscreen render pass per button on every visible row.
+  const hidden = opacity <= 0;
+  const tint = hidden ? t.c.textWeak : opacity < 1 ? alpha(t.c.textWeak, opacity) : t.c.textWeak;
+  const hoverTint = hidden ? t.c.textStrong : opacity < 1 ? alpha(t.c.textStrong, opacity) : t.c.textStrong;
+  const glyph = <Icon icon={shownIcon} size={iconSize} strokeWidth={1.5} color={tint} hoverColor={hoverTint} />;
   return (
     <box
       role="button"
@@ -438,14 +481,14 @@ function RowControl({
       shrink={false}
       radius={s.radius - 1}
       center
-      opacity={opacity}
+      opacity={hidden ? 0 : undefined}
       hoverFill={l.hover}
       hoverGroup
       motion={{ dur: 0.12 }}
       onFocus={onFocus}
       onPress={onPress}
     >
-      {rotate === undefined ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
+      {!useRotationBox ? glyph : <box rotate={rotate} motion={{ dur: REVEAL_S }}>{glyph}</box>}
     </box>
   );
 }

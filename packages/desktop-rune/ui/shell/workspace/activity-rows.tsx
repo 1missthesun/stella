@@ -5,8 +5,9 @@ import type { TaskLifecycleStatus } from "@stella/contracts/agent-runtime";
 import { useT } from "@/shared/i18n";
 import { Icon, type IconData } from "../../kit";
 import { useTextBase } from "../../kit/compat";
-import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { alpha, derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { TextShimmer } from "../../chat/TextShimmer";
+import { usePanelOpening } from "../topbar/chrome";
 import { STATUS_GLYPHS } from "./status-glyphs";
 
 
@@ -178,14 +179,16 @@ const LIFECYCLE_ICON: Record<TaskLifecycleStatus, IconData> = {
 };
 
 /** desktop-ui's `AgentLifecycleStatusIcon`. */
-export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number }) {
-  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={color} opacity={opacity} spin={status === "running" ? 1.4 : undefined} />;
+export function AgentLifecycleStatusIcon({ status, size, strokeWidth, color, opacity, paused = false }: { status: TaskLifecycleStatus; size: number; strokeWidth?: number; color: string; opacity?: number; paused?: boolean }) {
+  const tint = opacity !== undefined && opacity < 1 ? alpha(color, opacity) : color;
+  return <Icon icon={LIFECYCLE_ICON[status]} size={size} strokeWidth={strokeWidth} color={tint} spin={status === "running" && !paused ? 1.4 : undefined} />;
 }
 
 /** `.chat-workspace-strip__task-icon` in its row: paused, waiting, or the task's lifecycle. */
 export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["status"]; waiting?: boolean; paused?: boolean }) {
   const t = useTokens();
   const s = useActivityScale();
+  const opening = usePanelOpening();
   const box = (child: React.ReactNode) => (
     <box w={s.iconBox} h={Math.round(s.title * 1.4)} center shrink={false} inert>
       {child}
@@ -194,17 +197,18 @@ export function TaskStatusIcon({ status, waiting, paused }: { status: TaskItem["
   if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={s.icon} color={t.c.textWeak} />);
   if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={s.icon} color={t.c.textBase} />);
   const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
-  return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);
+  return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} paused={opening} />);
 }
 
 /** desktop-ui's `ActivityTaskShimmer`: a top-level task still working shimmers its label. */
 export function ActivityTaskLabel({ task, text, isTopLevel, color }: { task: TaskItem; text: string; isTopLevel: boolean; color: string }) {
   const rowText = useActivityText().row;
+  const opening = usePanelOpening();
   // The shimmer is as wide as its parent at most: a box of its own in the row keeps it from running past the menu's edge.
   if (isTopLevel && isActivityTaskWorking(task))
     return (
       <box grow={1} shrink minW={0}>
-        <TextShimmer text={text} look={rowText} durationMs={2000} color={color} />
+        <TextShimmer text={text} look={rowText} durationMs={2000} color={color} active={!opening} />
       </box>
     );
   return (

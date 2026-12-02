@@ -18,12 +18,12 @@ const newRequestId = (): string =>
     ? crypto.randomUUID()
     : `browser-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-export function usePendingCloudBrowserInteractions(): readonly CloudBrowserInteractionSummary[] {
+export function usePendingCloudBrowserInteractions(enabled = true): readonly CloudBrowserInteractionSummary[] {
   const { isAuthenticated } = useAuthState();
   const { hasConnectedAccount } = useAuthSessionState();
   const interactions = useBackendValue(
     "browser.pending",
-    isAuthenticated && hasConnectedAccount ? {} : "skip",
+    enabled && isAuthenticated && hasConnectedAccount ? {} : "skip",
   );
   return interactions ?? EMPTY_INTERACTIONS;
 }

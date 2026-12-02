@@ -4,7 +4,7 @@ import { NOTHING_IN_PROGRESS, WorkspaceSections } from "../workspace/WorkspaceSe
 function EmptyActivityOverview({ label = "No active tasks" }: { label?: string }) {
   const tk = useTokens();
   return (
-    <row w="full" px={8} pt={14} pb={6} align="center">
+    <row w="full" px={16} pt={14} pb={16} align="center">
       <text {...look(fontSize.sm, 400, { lh: 1.4 })} color={tk.c.textWeak}>
         {label}
       </text>
@@ -24,7 +24,7 @@ export function ActivityOverview({
 }: { onNavigate?: () => void; firstFill?: { height: number; restAfterMs: number }; focus?: "inbox" | "progress" } = {}) {
   return (
     <col id="sidebar-search" grow={1} shrink minH={0}>
-      <col id="sidebar-search-body" shrink minH={0} px={8} pb={10}>
+      <col id="sidebar-search-body" shrink minH={0}>
         <WorkspaceSections
           variant="overview"
           searchMode="quick"

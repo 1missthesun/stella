@@ -28,7 +28,9 @@ const INSET = 7;
 const MARK = HEIGHT - INSET * 2;
 const LABEL = rt(15, 600, -0.2);
 /** When the menu has grown to its size: its glass morph (`MORPH_SPRING` in desktop-rune/engine/src/fx.rs) has settled. */
-const MENU_OPENED_MS = 450;
+const MENU_OPENED_MS = 520;
+/** How long the pill stays covered while its panel morphs back into it on close. */
+const MENU_CLOSE_MS = 450;
 
 export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }: { maxWidth: number; paused?: boolean }) {
   const t = useT();
@@ -45,6 +47,21 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
   const [pop, setPop] = useState(0);
   const previous = useRef(count);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const wasOpen = useRef(false);
+
+  useEffect(() => {
+    const prev = wasOpen.current;
+    wasOpen.current = open;
+    if (open) {
+      setClosing(false);
+      return undefined;
+    }
+    if (!prev) return undefined;
+    setClosing(true);
+    const timer = window.setTimeout(() => setClosing(false), MENU_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   useEffect(() => {
     const before = previous.current;
@@ -94,16 +111,16 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
       >
         <GlassSheen radius={HEIGHT / 2} />
         <box key={`pop-${pop}`} w={MARK} h={MARK} center shrink={false} enter={pop > 0 ? { scale: 1.18, dur: 0.38, bounce: 0.35 } : undefined}>
-          <StellaCharacter size={MARK} state={markState} eyeColor={tk.c.background} paused={paused} />
+          <StellaCharacter size={MARK} state={markState} eyeColor={tk.c.background} paused={paused || open || closing} />
         </box>
         {showLabel ? (
           <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
-            <TextShimmer text={label!} look={LABEL} active={!paused} durationMs={1900} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />
+            <TextShimmer text={label!} look={LABEL} active={!paused && !open && !closing} durationMs={1900} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />
           </box>
         ) : null}
       </row>
       <Panel id="phone-status-pill-menu" anchor="phone-status-pill" open={open} onClose={() => setOpen(false)} align="center" gap={-HEIGHT} w={menuW} maxH={menuMaxH}>
-        <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
+        <col w="full" maxH={menuMaxH} shrink minH={0}>
           <TextScope base={APP_TEXT}>
             <ActivityScaleScope scale={ACTIVITY_SCALE.phone}>
               <ActivityOverview onNavigate={() => setOpen(false)} focus="progress" firstFill={{ height: menuMaxH, restAfterMs: MENU_OPENED_MS }} />

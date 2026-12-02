@@ -1,4 +1,4 @@
-import { useLayoutEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
@@ -86,6 +86,10 @@ export type PanelProps = {
   children: ReactNode;
 };
 
+/** True while an enclosing `<Panel>` is running its opening morph animation (~320 ms). */
+const PanelOpeningContext = createContext(false);
+export const usePanelOpening = (): boolean => useContext(PanelOpeningContext);
+
 /** desktop-ui's `PopoverContent` as Liquid Glass (`menuGlass`), in the app's own mode even when its trigger's capsule took the other; grows out of its anchor and back into it. */
 export function Panel(props: PanelProps) {
   if (!props.open) return null;
@@ -96,9 +100,21 @@ export function Panel(props: PanelProps) {
   );
 }
 
+/** How long a panel's opening morph runs before its content switches from its cached raster to live drawing. */
+const PANEL_MORPH_CACHE_MS = 420;
+
 function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap = 8, w, h, maxH, label, onHover, modal = true, focusSelf = false, replace = false, radius: r = POPOVER_GLASS_RADIUS, children }: PanelProps) {
   const g = menuGlass(useTokens());
   const fx = replace ? g.morphReplace : g.morph;
+  // While the glass morphs open, rasterizing the panel's contents once into a node cache turns
+  // 400–700 moving glyph instances into 1 quad, keeping Rune's partial-damage & held-glass fast
+  // path active across the whole bloom. Once settled, live drawing resumes and the raster frees.
+  const [opening, setOpening] = useState(Boolean(fx));
+  useEffect(() => {
+    if (!fx) return;
+    const timer = window.setTimeout(() => setOpening(false), PANEL_MORPH_CACHE_MS);
+    return () => window.clearTimeout(timer);
+  }, [fx]);
   // Mounted while open: its opening and its closing are sheet moments on the phone's lag recorder.
   useLayoutEffect(() => {
     notePhoneMoment("sheet", 0.6);
@@ -132,8 +148,10 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
-        <col w="full" grow={1} minH={0} shrink clip={r - 1}>
-          <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
+        <col w="full" grow={1} minH={0} shrink clip={fx && opening ? undefined : r - 1}>
+          <PanelOpeningContext.Provider value={opening}>
+            <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
+          </PanelOpeningContext.Provider>
         </col>
       </col>
     </MenuCloseProvider>

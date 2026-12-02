@@ -28,10 +28,10 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function useEmailPageView() {
+export function useEmailPageView(enabled = true) {
   const { hasConnectedAccount } = useAuthSessionState();
   const on = useEmailFeature();
-  return useBackendView("email.page", hasConnectedAccount && on ? {} : "skip");
+  return useBackendView("email.page", enabled && hasConnectedAccount && on ? {} : "skip");
 }
 
 export const useEmailSeenAt = (): number => useSyncExternalStore(subscribe, () => seenAt);

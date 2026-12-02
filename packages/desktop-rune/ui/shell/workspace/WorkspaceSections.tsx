@@ -46,6 +46,7 @@ import { useChatMessages } from "@/context/use-chat-messages";
 import { BoardFold, BoardItemRow, BoardSectionHead, OpenAction, Reveal, StepChecklist, useActivityBoard, useRowControls } from "./ActivityBoard";
 import { dismissFromBoard, hiddenTaskIds, useBoardDismissals } from "./board-dismissals";
 import { InboxEmailRows, InboxNeedsYouHead, useInboxEmailItems } from "./InboxEmailRows";
+import { usePanelOpening } from "../topbar/chrome";
 
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
@@ -120,6 +121,7 @@ const TaskRow = memo(function TaskRow({
   compactFailurePriority = false,
   isTopLevel,
   steps,
+  animateEnter = true,
 }: {
   task: TaskItem;
   expanded: boolean;
@@ -136,6 +138,7 @@ const TaskRow = memo(function TaskRow({
   isTopLevel: boolean;
   /** The task's step checklist, when it keeps one. */
   steps?: readonly TaskStep[];
+  animateEnter?: boolean;
 }) {
   const tPlural = useTPlural();
   const t = useTokens();
@@ -217,7 +220,7 @@ const TaskRow = memo(function TaskRow({
     </>
   );
   return (
-    <col minW={0} title={title} enter={ROW_ENTER} exit={ROW_EXIT}>
+    <col minW={0} title={title} enter={animateEnter ? ROW_ENTER : undefined} exit={ROW_EXIT}>
       <row align="start" minW={0} mx={-s.rowPx} radius={s.radius - 2} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
         <row
           role="button"
@@ -328,6 +331,7 @@ const TasksList = memo(function TasksList({
   onOpenFile,
   nested = false,
   steps,
+  animateEnter = true,
 }: {
   rows: ReadonlyArray<ActivityRow>;
   isTaskExpanded: (task: TaskItem) => boolean;
@@ -339,6 +343,7 @@ const TasksList = memo(function TasksList({
   onOpenFile: (entry: ConversationFileEntry) => void;
   nested?: boolean;
   steps?: Readonly<Record<string, readonly TaskStep[]>>;
+  animateEnter?: boolean;
 }) {
   const t = useT();
   const s = useActivityScale();
@@ -356,6 +361,7 @@ const TasksList = memo(function TasksList({
             files={agentFiles.get(row.task.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
+            animateEnter={animateEnter}
             {...(steps?.[row.task.id] ? { steps: steps[row.task.id] } : {})}
             metaText={
               row.task.waitingFor && !getActivityRowPause(row)
@@ -376,6 +382,7 @@ const TasksList = memo(function TasksList({
             files={agentFiles.get(row.hierarchy.owner.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
+            animateEnter={animateEnter}
             compactChildren={row.hierarchy.children}
             compactFailurePriority={row.hierarchy.owner.status === "running"}
             childContent={
@@ -388,6 +395,7 @@ const TasksList = memo(function TasksList({
                 agentFiles={agentFiles}
                 onOpenFile={onOpenFile}
                 nested
+                animateEnter={animateEnter}
                 {...(steps ? { steps } : {})}
               />
             }
@@ -546,7 +554,8 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   firstFill?: { height: number; restAfterMs: number };
 } = {}) {
   const inboxEmails = focus === "inbox";
-  const emailItems = useInboxEmailItems();
+  const needActivity = focus !== "inbox";
+  const emailItems = useInboxEmailItems(inboxEmails);
   const t = useT();
   const tk = useTokens();
   const s = useActivityScale();
@@ -559,10 +568,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const activity = chat.conversation.activity;
   const allTasks = chat.conversation.tasks;
   const filesFeed = chat.conversation.files;
-  const pendingBrowserInteractions = usePendingCloudBrowserInteractions();
+  const pendingBrowserInteractions = usePendingCloudBrowserInteractions(focus !== "progress");
   const { hasOlder: activityHasOlder, isLoadingOlder: activityIsLoadingOlder, loadOlder: loadOlderActivity } = activity;
   const { hasOlder: filesHaveOlder, isLoadingOlder: filesAreLoadingOlder, loadOlder: loadOlderFiles } = filesFeed;
-  const schedules = useConversationSchedules(conversationId);
+  const schedules = useConversationSchedules(focus === undefined ? conversationId : null);
 
   const normalizedQuery = query.trim().toLowerCase();
   const searching = normalizedQuery.length > 0;
@@ -628,13 +637,14 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   // Task rows the user cleared off the board on this computer.
   const hiddenTasks = useMemo(() => (conversationId ? hiddenTaskIds(conversationId) : new Set<string>()), [conversationId, dismissals]);
   const groupedRows = useMemo(() => {
+    if (!needActivity) return [] as ActivityRow[];
     const rows = groupActivityTasks(deriveTopLevelActivityTasks(allTasks)).filter(
       (row) => !hiddenTasks.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id),
     );
     // A task a shown topic links to is that topic's row; its own row would repeat it.
     if (!showBoard || board.linkedTaskIds.size === 0) return rows;
     return rows.filter((row) => !board.linkedTaskIds.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id));
-  }, [allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
+  }, [needActivity, allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
 
   const matchingActivityKeys = useMemo(() => {
     if (!searching) return null;
@@ -671,18 +681,25 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     [activityRows],
   );
 
-  const agentFileEvents = useMemo(() => mergeAgentFileEvents(activity.activities, filesFeed.files), [activity.activities, filesFeed.files]);
+  const agentFileEvents = useMemo(
+    () => (needActivity || searching ? mergeAgentFileEvents(activity.activities, filesFeed.files) : []),
+    [needActivity, searching, activity.activities, filesFeed.files],
+  );
   const agentFilesCacheRef = useRef<{ signature: string; result: Map<string, ConversationFileEntry[]> } | null>(null);
   const agentFiles = useMemo(() => {
+    if (!needActivity) return new Map<string, ConversationFileEntry[]>();
     const signature = agentFilesSignature(agentFileEvents);
     const cached = agentFilesCacheRef.current;
     if (cached && cached.signature === signature) return cached.result;
     const result = deriveAgentFilesMap(agentFileEvents);
     agentFilesCacheRef.current = { signature, result };
     return result;
-  }, [agentFileEvents]);
+  }, [needActivity, agentFileEvents]);
 
-  const searchableFiles = useMemo(() => deriveConversationFiles(agentFileEvents).map((entry) => ({ entry, searchText: entry.path.toLowerCase() })), [agentFileEvents]);
+  const searchableFiles = useMemo(
+    () => (searching ? deriveConversationFiles(agentFileEvents).map((entry) => ({ entry, searchText: entry.path.toLowerCase() })) : []),
+    [searching, agentFileEvents],
+  );
   const filteredFiles = useMemo(() => {
     if (!searching) return EMPTY_FILES;
     return searchableFiles.filter(({ searchText }) => searchText.includes(normalizedQuery)).map(({ entry }) => entry);
@@ -777,9 +794,25 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const clearDoneAction = { label: "Clear done", onPress: clearDone };
 
   const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
-  const screenful = firstFill ? Math.ceil(firstFill.height / (2 * (s.rowPy - 1) + text.row.lineHeight)) + 1 : Number.POSITIVE_INFINITY;
+  const panelOpening = usePanelOpening();
+  // Two-line board/email rows are ~56 pt tall; mounting just enough to cover the visible window keeps
+  // the panel's opening commit small and mounts any offscreen tail once the morph settles.
+  const estRowH = 2 * s.rowPy + text.row.lineHeight + text.meta.lineHeight + 4;
+  const screenful = firstFill ? Math.max(4, Math.ceil(firstFill.height / estRowH) + 1) : Number.POSITIVE_INFINITY;
   const [mountedRows, setMountedRows] = useState(screenful);
-  const rowCount = boardNeedsYou.length + boardWorking.length + runningRows.length + boardParked.length + boardParkedOlder.length + boardDone.length + visibleDoneRows.length + boardEarlierDone.length;
+  const activeEmailItems = inboxEmails ? emailItems : [];
+  const rowCount =
+    (focus !== "progress" ? boardNeedsYou.length + activeEmailItems.length : 0) +
+    (focus !== "inbox" ? boardWorking.length + runningRows.length + boardDone.length + visibleDoneRows.length + boardEarlierDone.length : 0) +
+    (focus === undefined ? boardParked.length + boardParkedOlder.length : 0);
+  // Rows already present on initial mount (including deferred `firstFill` batches) skip per-row
+  // enter opacity fades so they don't spawn extra offscreen isolated layers when the panel opens.
+  const initialMountComplete = mountedRows >= rowCount;
+  const settledMountRef = useRef(false);
+  useEffect(() => {
+    if (initialMountComplete) settledMountRef.current = true;
+  }, [initialMountComplete]);
+  const animateRowEnter = settledMountRef.current;
   const restAfterMs = firstFill?.restAfterMs;
   useEffect(() => {
     if (mountedRows >= rowCount || restAfterMs === undefined) return;
@@ -793,15 +826,16 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     return taken;
   };
   const shown = {
-    needsYou: fit(boardNeedsYou),
-    working: fit(boardWorking),
-    active: fit(visibleActivity.active),
-    paused: visibleActivity.paused.map((group) => ({ ...group, rows: fit(group.rows) })).filter((group) => group.rows.length > 0),
-    parked: fit(boardParked),
-    parkedOlder: fit(boardParkedOlder),
-    done: fit(boardDone),
-    activeDone: fit(visibleActivity.done),
-    earlierDone: fit(boardEarlierDone),
+    needsYou: focus !== "progress" ? fit(boardNeedsYou) : [],
+    emails: inboxEmails ? fit(activeEmailItems) : [],
+    working: focus !== "inbox" ? fit(boardWorking) : [],
+    active: focus !== "inbox" ? fit(visibleActivity.active) : [],
+    paused: focus !== "inbox" ? visibleActivity.paused.map((group) => ({ ...group, rows: fit(group.rows) })).filter((group) => group.rows.length > 0) : [],
+    parked: focus === undefined ? fit(boardParked) : [],
+    parkedOlder: focus === undefined ? fit(boardParkedOlder) : [],
+    done: focus !== "inbox" ? fit(boardDone) : [],
+    activeDone: focus !== "inbox" ? fit(visibleActivity.done) : [],
+    earlierDone: focus !== "inbox" ? fit(boardEarlierDone) : [],
   };
   if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule && !showBoard) return renderEmpty ? <>{renderEmpty()}</> : null;
 
@@ -816,6 +850,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       agentFiles={agentFiles}
       onOpenFile={handleOpenFile}
       steps={board.steps}
+      animateEnter={animateRowEnter}
     />
   );
   const boardRow = (item: (typeof boardWorking)[number], dot = false, openByDefault = false) =>
@@ -832,6 +867,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         {...(boardConversationId === conversationId ? { onDismiss: dismissBoardItem } : {})}
         dot={dot}
         taskLine={item.shownState !== "working" || board.taskLineItems.has(item.id)}
+        animateEnter={animateRowEnter}
         onNavigate={onNavigate}
       />
     ) : null;
@@ -864,17 +900,19 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       heads.push(label);
       return <BoardSectionHead label={label} first={first} {...(action ? { action } : {})} />;
     };
+    const overviewPadX = variant === "overview" ? 8 : 0;
+    const overviewPadBottom = variant === "overview" ? 10 : 0;
     return (
       <>
         {/* Each edge fades in as rows run past it, so a long board reads as scrolling rather than cut off. */}
-        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE}>
-          <col shrink={false} pt={s.pad.top} px={s.pad.x} pb={s.pad.bottom} layout={0.18} gap={2}>
+        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE} cache={panelOpening}>
+          <col shrink={false} pt={s.pad.top} px={s.pad.x + overviewPadX} pb={s.pad.bottom + overviewPadBottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
                 {inboxEmails ? (heads.push("Needs you"), <InboxNeedsYouHead first onNavigate={onNavigate} />) : head("Needs you")}
                 {visibleBrowserInteractions.length > 0 ? <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} /> : null}
                 {shown.needsYou.map((item) => boardRow(item, true))}
-                {inboxEmails ? <InboxEmailRows items={emailItems} onNavigate={onNavigate} /> : null}
+                {inboxEmails && shown.emails.length > 0 ? <InboxEmailRows items={shown.emails} onNavigate={onNavigate} /> : null}
               </col>
             ) : null}
             {foldProgress && workingCount === 0 ? (
@@ -980,7 +1018,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
 
   return (
     <>
-      <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY>
+      <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY px={variant === "overview" ? 8 : 0} pb={variant === "overview" ? 10 : 0}>
         {hasNeedsYou ? (
           <WorkspaceSection title={t("cloudBrowser.needsYou.title")} sectionId="needs-you">
             <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} />

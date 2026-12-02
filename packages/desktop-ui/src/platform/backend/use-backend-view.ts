@@ -43,24 +43,46 @@ export function useBackendView<K extends ViewName>(
       argsJson === null ? "skip" : (JSON.parse(argsJson) as ViewArgs<K>),
     [argsJson],
   );
-  const [state, setState] = useState<BackendViewState<ViewResult<K>>>(LOADING);
+  const [state, setState] = useState<BackendViewState<ViewResult<K>>>(() => {
+    if (stableArgs === "skip") return LOADING;
+    const cached = backendClient.peek(view, stableArgs);
+    return cached.hasValue
+      ? { status: "ready", value: cached.value, error: undefined, valueFor: argsJson! }
+      : LOADING;
+  });
   const subscribedEpoch = useRef(epoch);
   const keepPreviousValue = options.keepPreviousValue === true;
 
   useEffect(() => {
     const sameAccount = subscribedEpoch.current === epoch;
     subscribedEpoch.current = epoch;
-    setState((previous) =>
-      keepPreviousValue && sameAccount && stableArgs !== "skip"
-        ? { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) }
-        : LOADING,
-    );
-    if (stableArgs === "skip") return;
+    if (stableArgs === "skip") {
+      setState((previous) => (previous === LOADING ? previous : LOADING));
+      return;
+    }
     const valueFor = stableStringify(stableArgs);
+    const cached = backendClient.peek(view, stableArgs);
+    setState((previous) => {
+      if (cached.hasValue) {
+        if (previous.status === "ready" && previous.value === cached.value && previous.valueFor === valueFor) {
+          return previous;
+        }
+        return { status: "ready", value: cached.value, error: undefined, valueFor };
+      }
+      if (keepPreviousValue && sameAccount) {
+        return { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) };
+      }
+      return previous === LOADING ? previous : LOADING;
+    });
     return backendClient.watch(
       view,
       stableArgs,
-      (value) => setState({ status: "ready", value, error: undefined, valueFor }),
+      (value) =>
+        setState((previous) =>
+          previous.status === "ready" && previous.value === value && previous.valueFor === valueFor
+            ? previous
+            : { status: "ready", value, error: undefined, valueFor },
+        ),
       (error) =>
         setState((previous) => ({
           status: "error",

@@ -13,9 +13,9 @@ import { openEmail } from "./open-email";
 const NO_ITEMS: readonly EmailPageItem[] = [];
 
 /** The connected Email page's `Needs you` items (none while Email is off or not connected), newest first. */
-export function useInboxEmailItems(): readonly EmailPageItem[] {
-  const items = useEmailPageView().value?.page.items;
-  return useMemo(() => (items ? items.filter((item) => item.section === "needs_you").sort((a, b) => (b.mailAt ?? b.at) - (a.mailAt ?? a.at)) : NO_ITEMS), [items]);
+export function useInboxEmailItems(enabled = true): readonly EmailPageItem[] {
+  const items = useEmailPageView(enabled).value?.page.items;
+  return useMemo(() => (enabled && items ? items.filter((item) => item.section === "needs_you").sort((a, b) => (b.mailAt ?? b.at) - (a.mailAt ?? a.at)) : NO_ITEMS), [enabled, items]);
 }
 
 const MAIL_ICON = Icons.stella.Mail;

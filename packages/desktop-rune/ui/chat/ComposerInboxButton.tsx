@@ -135,10 +135,10 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "com
         maxH={menuMaxH}
         label="Inbox"
       >
-        <col w="full" maxH={menuMaxH} shrink minH={0} clip={0}>
+        <col w="full" maxH={menuMaxH} shrink minH={0}>
           <TextScope base={phone ? APP_TEXT : BODY_TEXT}>
             <ActivityScaleScope scale={scale}>
-              <ActivityOverview onNavigate={closeMenu} focus="inbox" />
+              <ActivityOverview onNavigate={closeMenu} focus="inbox" firstFill={phone ? { height: menuMaxH, restAfterMs: 520 } : undefined} />
             </ActivityScaleScope>
           </TextScope>
         </col>

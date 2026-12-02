@@ -9,7 +9,7 @@ import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataR
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
-import { checkViewHelper, readViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
+import { checkViewHelper, readViewHelper, tryViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
 import { VIEW_TOOL_DESCRIPTION, VIEW_TOOL_NAME, VIEW_TOOL_PARAMETERS } from "./view-def.js";
 
 /** One version of a task's view, for the user's chat (`@stella/contracts/view-card`). */
@@ -419,6 +419,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
 
       // A desktop App's local helper goes beside it, checked first, so a broken one saves nothing.
       let helper: ViewHelperArgs | null = null;
+      let helperAnswered: number | null = null;
       if (args.helper !== undefined && args.helper !== null) {
         const parsed = viewHelperOf(args.helper);
         if ("error" in parsed) return { error: `View "${title}" wasn't saved: ${parsed.error}` };
@@ -427,6 +428,12 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         // One written by hand is already on disk; the App reports its errors when it runs.
         const broken = carried ? null : await checkViewHelper(parsed);
         if (broken) return { error: `View "${title}" wasn't saved: ${broken.setup ? "" : "its helper has problems.\n"}${broken.message}` };
+        // It is started once, as the App will start it, and must answer on its port before anything is saved.
+        if (!carried) {
+          const tried = await tryViewHelper(filePath, parsed, stellaDataDir);
+          if (!tried.ok) return { error: `View "${title}" wasn't saved: its helper didn't start. ${tried.message}\nFix the helper and call view again; nothing was saved.` };
+          helperAnswered = tried.ms;
+        }
         helper = parsed;
       }
 
@@ -499,7 +506,9 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
               ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
               : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) +
         moved +
-        (helper ? ` Its helper (${helperBefore?.name}) runs while the App is open; \`await stella.helper()\` gives its URL.` : "") +
+        (helper
+          ? ` Its helper (${helperBefore?.name})${helperAnswered !== null ? ` started and answered on 127.0.0.1 in ${(helperAnswered / 1000).toFixed(1)} s, then stopped; it` : ""} runs while the App is open; \`await stella.helper()\` gives its URL.`
+          : "") +
         (edited ? viewEditsSummary(edited) : "") +
         viewPropsNotice(misused);
       // Other devices (the phone, the web chat) run the newest version of each slug from this

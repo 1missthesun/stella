@@ -1,10 +1,16 @@
 // The `view` tool's `helper`: a desktop App's local companion script, saved beside the App's file as
 // `<slug>.helper.py` (Python 3) or `<slug>.helper.ts` (Bun). The Rune desktop's views host runs it on
 // 127.0.0.1 while the App is open (packages/desktop-rune/host/views/view-helpers.ts).
-import { execFile } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
 import path from "node:path";
-import { VIEW_FILE_RE } from "@stella/views/paths";
+import { VIEW_FILE_RE, viewKey } from "@stella/views/paths";
+import * as Effect from "effect/Effect";
+import { bunExecutable } from "../../shared/bun-executable.js";
+import { runToolEffect } from "../effect-runtime.js";
 
 export type ViewHelperArgs = { language: "python" | "bun"; source: string };
 
@@ -98,4 +104,196 @@ export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs):
       for (const [file, text] of before) await fs.writeFile(file, text, "utf8");
     },
   };
+}
+
+/** How long a helper may take to listen on its port when it is tried at save, as when the App opens. */
+const TRY_START_MS = 20_000;
+/** How long it may take to answer its first HTTP request. */
+const TRY_ANSWER_MS = 5_000;
+/** How long it must stay up after answering. */
+const TRY_SETTLE_MS = 300;
+/** How long its process group has after SIGTERM before SIGKILL. */
+const TRY_TERM_MS = 2_000;
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", reject);
+    server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, () => {
+      const port = (server.address() as net.AddressInfo).port;
+      server.close(() => resolve(port));
+    });
+  });
+
+const accepts = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port, timeout: 500 });
+    const done = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.once("timeout", () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+
+/** One HTTP GET to the helper's root; any status is an answer. */
+const answers = (port: number, token: string): Promise<{ status: number } | { error: string }> =>
+  new Promise((resolve) => {
+    const request = http.get({ host: "127.0.0.1", port, path: "/", headers: { "X-Stella-Helper-Token": token }, timeout: TRY_ANSWER_MS }, (response) => {
+      response.resume();
+      resolve({ status: response.statusCode ?? 0 });
+    });
+    request.once("timeout", () => request.destroy(new Error(`no answer within ${TRY_ANSWER_MS / 1000} s`)));
+    request.once("error", (error) => resolve({ error: error.message }));
+  });
+
+const groupAlive = (pid: number): boolean => {
+  try {
+    process.kill(process.platform === "win32" ? pid : -pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const signalGroup = (pid: number, signal: NodeJS.Signals) => {
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000 });
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // Already gone.
+  }
+};
+
+const pause = (ms: number): Promise<void> => runToolEffect(Effect.sleep(ms));
+
+const until = async (done: () => boolean, ms: number) => {
+  const end = Date.now() + ms;
+  while (!done() && Date.now() < end) await pause(50);
+  return done();
+};
+
+const startTimeOf = (pid: number): string | null => {
+  if (process.platform === "win32") return null;
+  const out = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+  return (out.status === 0 && out.stdout.trim()) || null;
+};
+
+/** Whether the App's own helper is running now (the App is open), by the desktop host's records. */
+const appHelperRunning = async (pidDir: string, viewFile: string): Promise<boolean> => {
+  const base = `${viewFile.replace(VIEW_FILE_RE, "")}.helper.`;
+  for (const name of await fs.readdir(pidDir).catch(() => [] as string[])) {
+    const record = await fs.readFile(path.join(pidDir, name), "utf8").then((t) => JSON.parse(t) as { pid?: number; file?: string }, () => null);
+    if (record?.file?.startsWith(base) && Number.isInteger(record.pid) && groupAlive(record.pid!)) return true;
+  }
+  return false;
+};
+
+/**
+ * Starts the helper once, as the App will when it opens (same command, env, data folder), checks it
+ * listens on its PORT and answers an HTTP request there, then stops it with everything it started.
+ * It runs from a copy beside the App's file, so an open App's helper isn't restarted by it.
+ * Returns why it didn't work, with the helper's own output, or how long it took to answer.
+ */
+export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, stellaDataDir: string): Promise<{ ok: true; ms: number } | { ok: false; message: string }> {
+  const ext = extensionOf(helper.language);
+  const tryFile = `${viewFile.replace(VIEW_FILE_RE, "")}.helper-check.${ext}`;
+  const name = path.basename(helperPath(viewFile, ext));
+  const data = path.join(stellaDataDir, "views", "helper-data", viewKey(viewFile));
+  const pidDir = path.join(stellaDataDir, "views", "helper-pids");
+  await fs.mkdir(path.dirname(viewFile), { recursive: true });
+  await fs.mkdir(data, { recursive: true });
+  await fs.writeFile(tryFile, helper.source, "utf8");
+  const port = await freePort();
+  const token = randomUUID().replace(/-/gu, "");
+  const run =
+    helper.language === "python"
+      ? process.platform === "win32"
+        ? { command: "py", args: ["-3", "-u", tryFile], env: {} }
+        : { command: "python3", args: ["-u", tryFile], env: {} }
+      : { command: bunExecutable(), args: ["run", tryFile], env: { BUN_BE_BUN: "1" } };
+  const log: string[] = [];
+  const note = (text: string) => {
+    for (const line of text.split(/\r?\n/u)) {
+      if (!line.trim()) continue;
+      log.push(line.length > 400 ? `${line.slice(0, 400)}…` : line);
+      if (log.length > 40) log.shift();
+    }
+  };
+  const started = Date.now();
+  const child = spawn(run.command, run.args, {
+    cwd: data,
+    env: {
+      ...process.env,
+      ...run.env,
+      PORT: String(port),
+      STELLA_HELPER_PORT: String(port),
+      STELLA_HELPER_TOKEN: token,
+      STELLA_HELPER_DATA: data,
+      PYTHONUNBUFFERED: "1",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+    windowsHide: true,
+  });
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", note);
+  child.stderr?.on("data", note);
+  let exit: string | null = null;
+  child.once("error", (error) => {
+    note(error.message);
+    exit ??= "couldn't start";
+  });
+  child.once("exit", (code, signal) => {
+    exit ??= signal ? `stopped (${signal})` : `exited with code ${code}`;
+  });
+  const pid = child.pid;
+  const record = pid ? path.join(pidDir, `${pid}.json`) : null;
+  // Stella's desktop host stops it at its next start if this process dies before it does.
+  if (record && pid) {
+    await fs.mkdir(pidDir, { recursive: true });
+    await fs.writeFile(record, JSON.stringify({ pid, started: startTimeOf(pid), host: process.pid, file: tryFile })).catch(() => undefined);
+  }
+  const stopOnExit = () => pid && signalGroup(pid, "SIGKILL");
+  process.once("exit", stopOnExit);
+
+  const failed = async (why: string) => {
+    const open = (await appHelperRunning(pidDir, viewFile))
+      ? "\nThe App is open with its running helper, which may hold what this one needs (a fixed port, a lock): close the App's tab and call view again."
+      : "";
+    const tail = log.slice(-12).join("\n");
+    return { ok: false as const, message: `${name} ${why}${tail ? `. Its output:\n${tail}` : " (it printed nothing)."}${open}` };
+  };
+  try {
+    const deadline = Date.now() + TRY_START_MS;
+    for (;;) {
+      if (exit) return await failed(`${exit} before it listened on its PORT (${port})`);
+      if (await accepts(port)) break;
+      if (Date.now() > deadline) return await failed(`didn't listen on its PORT (${port}) within ${TRY_START_MS / 1000} s; it must serve HTTP on 127.0.0.1 at the port in env PORT`);
+      await pause(100);
+    }
+    const answer = await answers(port, token);
+    if ("error" in answer) return await failed(`listened on its PORT (${port}) but didn't answer an HTTP GET / (${answer.error})`);
+    const ms = Date.now() - started;
+    await pause(TRY_SETTLE_MS);
+    if (exit) return await failed(`answered once, then ${exit}`);
+    return { ok: true, ms };
+  } finally {
+    process.off("exit", stopOnExit);
+    if (pid) {
+      signalGroup(pid, "SIGTERM");
+      if (!(await until(() => !groupAlive(pid), TRY_TERM_MS))) {
+        signalGroup(pid, "SIGKILL");
+        await until(() => !groupAlive(pid), 1_000);
+      }
+    }
+    if (record) await fs.rm(record, { force: true });
+    await fs.rm(tryFile, { force: true });
+  }
 }

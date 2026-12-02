@@ -3310,10 +3310,11 @@ export class AppSourceService {
       .then((loaded) => {
         const cutShort = loaded.autoTaking;
         if (cutShort) {
-          // The try that saved this ended Stella before its outcome was recorded: it counts as done, on disk too.
+          // The try that saved this was settled by no one: it ended Stella, or swapped this generation in (kept, or
+          // taken back). Either way it is done, on disk too.
           loaded.autoDone = [...loaded.autoDone.filter((done) => done !== cutShort), cutShort];
           loaded.autoTaking = null;
-          this.options.log("app-source.auto-update-cut-short", { version: cutShort.slice(0, 12) });
+          this.options.log("app-source.auto-update-settled-at-start", { version: cutShort.slice(0, 12) });
         }
         this.intent ??= loaded;
         if (cutShort) void this.saveIntent(() => {});
@@ -4283,6 +4284,12 @@ export class AppSourceService {
    * refused for good) marks it done, on disk; a temporary failure is tried again with backoff.
    */
   private async settleAuto(version: string, result: AppSourceActionResult) {
+    if (this.disposed) {
+      // This generation was swapped out (kept, taken back, or an emergency relaunch is under way): the generation or
+      // start that follows finds `autoTaking` saved and settles it. Settling here would clear it on a failure that only
+      // looks temporary from a torn-down generation, and Stella would take the same broken update again.
+      return;
+    }
     if (!result.ok && RETRYABLE.has(result.reason ?? "unexpected")) {
       const failures = (this.autoRetry.get(version)?.failures ?? 0) + 1;
       const inMs = retryInMs(failures);

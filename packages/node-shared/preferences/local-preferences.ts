@@ -461,6 +461,46 @@ const writeAtomicSync = (filePath: string, prefs: LocalPreferences) => {
 let cachedPrefs: CacheEntry | null = null;
 let lastGoodPrefs: LocalPreferences | null = null;
 
+/**
+ * Preferences one process (and the processes it starts) runs on instead of the saved ones, as a JSON object of
+ * top-level keys, e.g. the headless CLI's --run-model for a single turn on Stella's own models. They are applied
+ * where preferences are read and never written: updateLocalPreferences keeps the saved value of every key the
+ * overlay sets, so a change made from a value read through the overlay can't land in preferences.json.
+ */
+export const PREFERENCES_OVERLAY_ENV = "STELLA_PREFERENCES_OVERLAY";
+
+let overlayCache: { raw: string; overlay: Partial<LocalPreferences> | null } | null = null;
+const preferencesOverlay = (): Partial<LocalPreferences> | null => {
+  const raw = process.env[PREFERENCES_OVERLAY_ENV]?.trim() ?? "";
+  if (overlayCache?.raw === raw) return overlayCache.overlay;
+  let overlay: Partial<LocalPreferences> | null = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const known = Object.entries(parsed).filter(([key]) => Object.hasOwn(DEFAULT_PREFERENCES, key));
+        if (known.length > 0) overlay = Object.fromEntries(known) as Partial<LocalPreferences>;
+      }
+    } catch {
+      console.warn(`[preferences] ${PREFERENCES_OVERLAY_ENV} isn't a JSON object; it's ignored.`);
+    }
+  }
+  overlayCache = { raw, overlay };
+  return overlay;
+};
+
+const overlaid = new WeakMap<LocalPreferences, LocalPreferences>();
+const withOverlay = (prefs: LocalPreferences): LocalPreferences => {
+  const overlay = preferencesOverlay();
+  if (!overlay) return prefs;
+  let result = overlaid.get(prefs);
+  if (!result) {
+    result = normalizeStoredPreferences({ ...prefs, ...overlay });
+    overlaid.set(prefs, result);
+  }
+  return result;
+};
+
 export const loadLocalPreferences = (
   stellaDataDir: string,
 ): LocalPreferences => {
@@ -480,16 +520,16 @@ export const loadLocalPreferences = (
         : "unreadable";
   }
   if (loaded === "unreadable") {
-    return lastGoodPrefs ? { ...lastGoodPrefs } : { ...DEFAULT_PREFERENCES };
+    return withOverlay(lastGoodPrefs ? { ...lastGoodPrefs } : { ...DEFAULT_PREFERENCES });
   }
   if (loaded === null) {
-    return { ...DEFAULT_PREFERENCES };
+    return withOverlay({ ...DEFAULT_PREFERENCES });
   }
   if (loaded !== cachedPrefs) {
     cachedPrefs = loaded;
     lastGoodPrefs = loaded.prefs;
   }
-  return loaded.prefs;
+  return withOverlay(loaded.prefs);
 };
 
 export const updateLocalPreferences = (
@@ -521,7 +561,12 @@ export const updateLocalPreferences = (
     }
     const patch = typeof change === "function" ? change(current) : change;
     if (patch === null) return null;
-    const prefs = normalizeStoredPreferences({ ...current, ...patch });
+    const merged: Partial<LocalPreferences> = { ...current, ...patch };
+    const saved: Partial<LocalPreferences> = current;
+    for (const key of Object.keys(preferencesOverlay() ?? {}) as (keyof LocalPreferences)[]) {
+      (merged as Record<string, unknown>)[key] = saved[key];
+    }
+    const prefs = normalizeStoredPreferences(merged);
     writeAtomicSync(filePath, prefs);
     return {
       prefs,
@@ -532,7 +577,7 @@ export const updateLocalPreferences = (
   if (written === null) return loadLocalPreferences(stellaDataDir);
   cachedPrefs = written;
   lastGoodPrefs = written.prefs;
-  return written.prefs;
+  return withOverlay(written.prefs);
 };
 
 export const getModelOverride = (

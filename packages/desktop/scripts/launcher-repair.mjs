@@ -6,13 +6,19 @@
 // else HEAD) and runs it with its Bun, so a change that broke Stella can't break its repair. It
 // must stay one file with no imports beyond Node's own modules.
 //
-// Routes, from the user's saved model choice (<data dir>/preferences.json):
-// - Claude Code (claude_code_local): `claude -p` in the checkout, on the signed-in login;
-// - Antigravity (antigravity/<model>): `agy -p`;
-// - Codex CLI (codex_cli): `codex exec`;
-// - anything else (Stella's models, ChatGPT, API keys): Stella's headless runtime
+// Routes, each on the account Stella has chosen for that provider (never another of the user's):
+// - Claude Code: `claude -p` in the checkout, on the login Stella's turns use;
+// - Antigravity (Gemini): `agy -p`;
+// - Codex CLI (ChatGPT): `codex exec`;
+// - Stella's own models, and a model on the user's API key: Stella's headless runtime
 //   (packages/runtime/headless/cli.ts) from an export of the last version that started, with
-//   the desktop's own sign-in and saved keys (--desktop-user-data).
+//   the desktop's own sign-in and saved keys (--desktop-user-data). A model other than the saved
+//   one goes to it with --run-model, which overlays the preferences for that run only.
+// The saved choice (<data dir>/preferences.json) goes first. When a route can't run (not set up,
+// offline, signed out, or the run ends at once with nothing changed, like a usage limit), the
+// next gets its turn while there's time: the subscription CLIs by when each was last used here,
+// then Stella's own models, then the API key. The result names why each one couldn't run, from
+// what it printed (Claude Code prints its errors on stdout).
 // The prompt goes to the model in a file or on stdin, never as one command-line argument (Windows
 // caps a whole command line at 32K characters, Linux one argument at 128K).
 // Only a run that finished in time, exited cleanly and left code that still parses is kept: the
@@ -193,6 +199,8 @@ const prompt = `Stella, the desktop app whose source checkout is ${app}, fails t
 
 The person using Stella changed it on purpose (their own customizations live in this checkout), so keep what the change is for: fix the mistake that stops Stella from starting, don't revert or drop the change. Only if the change can't work at all, take out the part that breaks the start and keep the rest.
 
+If nothing changed since the last version that started (see below), the cause isn't a code change: it's something Stella opens or restores as it starts, its data, or this computer (the log says what failed). Then change the code so Stella starts anyway, for example by guarding or turning off the part that fails, and say what you turned off.
+
 Work only inside ${app}. Don't run git commands that change history or the index (commit, reset, checkout, stash, rebase): the launcher commits your fix and starts Stella once you finish. Don't start Stella yourself. Check what you changed compiles: \`bun build --no-bundle <file> > /dev/null\` for a single file, and \`bun packages/desktop-rune/host/services/host-bundle-build.ts\` (run in ${app}) when anything under packages/desktop-rune/main or packages/desktop-rune/host changed. You have about ${Math.round(timeoutSeconds / 60)} minutes. When you are done, reply with one short sentence saying what you fixed.
 
 ## Why Stella didn't start
@@ -212,6 +220,23 @@ fs.writeFileSync(promptFile, prompt);
 const pointerPrompt = `Read the file ${promptFile} in full: it explains why Stella, the app checked out at ${app}, fails to start, and what to do. Then do what it asks, working in ${app}.`;
 
 // ---- Running a route, bounded ----
+
+// The run left nothing behind: HEAD where it was and every path as it was before the repair.
+function changedNothing() {
+  if (git(["rev-parse", "HEAD"]).out !== headBefore) return false;
+  for (const relative of new Set([...before.keys(), ...dirtyPaths()])) {
+    const was = before.get(relative);
+    if (!was || fingerprint(relative) !== was.print) return false;
+  }
+  return true;
+}
+
+// A route that couldn't run: skipped, or it ended on its own, unsuccessfully, with nothing changed.
+// (A run that ran out of time, finished cleanly or changed files is the repair's result.)
+function failedAtOnce(result) {
+  if (result.skip) return true;
+  return !result.timedOut && result.code !== 0 && changedNothing();
+}
 
 const remainingMs = () => Math.max(5_000, deadline - Date.now());
 
@@ -236,6 +261,10 @@ const runBounded = (command, commandArgs, { env = process.env, cwd = app, input,
     let err = "";
     let timedOut = false;
     let child;
+    // The model checks its edits with `bun build`, so this Bun goes first on its PATH (the
+    // launcher's own environment often has none).
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    env = { ...env, [pathKey]: [path.dirname(process.execPath), env[pathKey]].filter(Boolean).join(path.delimiter) };
     try {
       child = spawn(command, commandArgs, {
         cwd,
@@ -270,9 +299,22 @@ const runBounded = (command, commandArgs, { env = process.env, cwd = app, input,
       clearTimeout(timer);
       resolve({ code: -1, out, err: `${err}\n${error.message}`, timedOut });
     });
+    let closed = false;
     child.on("close", (code) => {
+      closed = true;
       clearTimeout(timer);
       resolve({ code: code ?? -1, out, err, timedOut });
+    });
+    // A process it started can hold its output open after it exits (the headless runtime's worker
+    // shares its stderr), which would hold the run until the deadline: once it has exited, what's
+    // left of its group is stopped after a moment to finish its output.
+    child.on("exit", (code) => {
+      setTimeout(() => {
+        if (closed) return;
+        clearTimeout(timer);
+        stopTree(child);
+        resolve({ code: code ?? -1, out, err, timedOut });
+      }, 3_000);
     });
   });
 
@@ -319,6 +361,15 @@ const summaryOf = (text) =>
     .filter(Boolean)
     .pop() ?? "";
 
+// Why a run failed, in one line: its stderr, else its stdout (where Claude Code and Codex print
+// errors like a usage limit), else its exit code.
+const reasonOf = (result) =>
+  result.skip ?? (summaryOf(result.err).replace(/^repair: /, "") || summaryOf(result.out) || `exit ${result.code}`);
+
+// A route that can't run here says why, so the next one is tried.
+// `absent`: the route isn't set up here at all (not installed, no key), not a failure of it.
+const skip = (reason, { absent = false } = {}) => ({ skip: reason, absent, code: -1, out: "", err: "", timedOut: false });
+
 const prefs = readJson(path.join(dataDir, "preferences.json")) ?? {};
 const chosenModel = prefs.modelOverrides?.general || prefs.modelOverrides?.orchestrator || "";
 const home = os.homedir();
@@ -329,8 +380,8 @@ const claudeRoute = async () => {
     path.join(home, ".claude", "local"),
     path.join(home, ".claude", "bin"),
   ]);
-  if (!cli) finish(false, "claude-code", "Claude Code isn't installed on this computer.");
-  if (!(await online("https://api.anthropic.com"))) finish(false, "claude-code", "Repair needs the internet, and this computer is offline.");
+  if (!cli) return skip("Claude Code isn't installed on this computer.", { absent: true });
+  if (!(await online("https://api.anthropic.com"))) return skip("Repair needs the internet, and this computer is offline.");
   // The login Stella's turns use, by the rules of claude-local-accounts.ts (activeConfig and
   // readStatus): the account chosen in Stella's settings, else Claude Code's own login, else the
   // first one Stella added; a claude.ai login only, past its time limit or refused by Anthropic
@@ -507,8 +558,9 @@ const claudeRoute = async () => {
     (wanted && signedIn.find((config) => config.email === wanted)) ||
     signedIn.find((config) => config.dir === null) ||
     signedIn[0];
-  if (!chosen) finish(false, "claude-code", "Claude Code isn't signed in.");
-  if (wanted && chosen.email !== wanted) say(`the Claude account chosen in Stella (${wanted}) isn't signed in here`);
+  if (!chosen) return skip("Claude Code isn't signed in.");
+  // Only the account chosen in Stella: never another of the user's Claude accounts.
+  if (wanted && chosen.email !== wanted) return skip(`the account chosen in Stella (${wanted}) isn't signed in`);
   const env = cliEnv(chosen.dir);
   for (const key of ["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_401_WAIT_MS", "CLAUDE_CODE_SUBSCRIPTION_TYPE", "CLAUDE_CODE_RATE_LIMIT_TIER"]) delete env[key];
   // On macOS the login is handed to Claude Code on a private pipe (fd 3), as Stella's turns do
@@ -657,8 +709,8 @@ const antigravityRoute = async (model) => {
     path.join(home, ".local", "bin"),
     ...(isWindows && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "agy", "bin")] : []),
   ]);
-  if (!cli) finish(false, "antigravity", "Gemini isn't installed on this computer.");
-  if (!(await online("https://generativelanguage.googleapis.com"))) finish(false, "antigravity", "Repair needs the internet, and this computer is offline.");
+  if (!cli) return skip("Gemini isn't installed on this computer.", { absent: true });
+  if (!(await online("https://generativelanguage.googleapis.com"))) return skip("Repair needs the internet, and this computer is offline.");
   say(`antigravity (${model}) in ${app}`);
   // agy's text mode takes its prompt only as an argument, so it gets the brief as a file.
   const cliArgs = ["-p", pointerPrompt, "--add-dir", work, "--dangerously-skip-permissions", "--print-timeout", `${Math.round(remainingMs() / 1000)}s`];
@@ -668,8 +720,8 @@ const antigravityRoute = async (model) => {
 
 const codexRoute = async () => {
   const cli = findCli("codex", ["STELLA_CODEX_CLI_PATH"], [path.join(home, ".local", "bin")]);
-  if (!cli) finish(false, "codex", "The Codex CLI isn't installed on this computer.");
-  if (!(await online("https://chatgpt.com"))) finish(false, "codex", "Repair needs the internet, and this computer is offline.");
+  if (!cli) return skip("The Codex CLI isn't installed on this computer.", { absent: true });
+  if (!(await online("https://chatgpt.com"))) return skip("Repair needs the internet, and this computer is offline.");
   const cliArgs = ["exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", app];
   if (prefs.codexModel) cliArgs.push("-m", prefs.codexModel);
   cliArgs.push("-");
@@ -679,7 +731,7 @@ const codexRoute = async () => {
 
 // ---- Stella's headless runtime, from the last version that started ----
 
-const RUNNER_PACKAGES = ["runtime", "agent", "contracts", "node-shared", "views", "model-catalog", "theme", "home-seed"];
+const RUNNER_PACKAGES = ["runtime", "agent", "contracts", "node-shared", "views", "model-catalog", "theme", "home-seed", "mcp-server"];
 const isLink = (file) => {
   try {
     return fs.lstatSync(file).isSymbolicLink();
@@ -789,17 +841,25 @@ const prepareRunner = (commit) => {
   return runner;
 };
 
-const runtimeRoute = async () => {
-  if (!userData) finish(false, "stella", "Repair couldn't find Stella's sign-in on this computer.");
+// Stella's headless runtime on `runModel` ("stella" for Stella's default, "stella/<model>",
+// "<provider>/<model>" on a saved API key), or on the saved preferences when `runModel` is null.
+// A run on a model other than the saved one needs --run-model, which overlays the preferences for
+// that run only (preferences.json is never written); a runner from before it can't do that.
+const runtimeRoute = async (runModel) => {
+  if (!userData) return skip("Repair couldn't find Stella's sign-in on this computer.", { absent: true });
   const commit = knownGood || (upstream && git(["rev-parse", upstream]).out) || headBefore;
   let runner;
   try {
     runner = prepareRunner(commit);
   } catch (error) {
-    finish(false, "stella", `Repair couldn't set itself up: ${error.message}`);
+    return skip(`Repair couldn't set itself up: ${error.message}`);
   }
   const cli = path.join(runner, "packages", "runtime", "headless", "cli.ts");
-  if (!fs.existsSync(cli)) finish(false, "stella", "This version of Stella can't repair itself.");
+  if (!fs.existsSync(cli)) return skip("This version of Stella can't repair itself.", { absent: true });
+  const source = readText(cli, 1_000_000);
+  if (runModel && !source.includes('"--run-model"')) {
+    return skip(`the last version that started (${commit.slice(0, 12)}) can't switch models`);
+  }
   const cliArgs = [
     cli,
     "--mode", "chat",
@@ -807,15 +867,18 @@ const runtimeRoute = async () => {
     "--app-dir", runner,
     "--data-dir", dataDir,
     "--desktop-user-data", userData,
-    "--conversation", `launcher-repair-${Date.now().toString(36)}`,
+    // "local_": a conversation of this computer only, with no cloud transcript and no brain
+    // placement, so the repair runs here whichever computer the account's Stella is on.
+    "--conversation", `local_launcher-repair-${Date.now().toString(36)}`,
     "--timeout", String(Math.round(remainingMs() / 1000)),
+    ...(runModel ? ["--run-model", runModel] : []),
     // A runtime from before --prompt-file gets a short prompt that points at the brief.
-    ...(readText(cli, 1_000_000).includes('"--prompt-file"') ? ["--prompt-file", promptFile] : ["--prompt", pointerPrompt]),
+    ...(source.includes('"--prompt-file"') ? ["--prompt-file", promptFile] : ["--prompt", pointerPrompt]),
   ];
   if (backend) cliArgs.push("--backend-url", backend);
-  say(`stella runtime from ${commit.slice(0, 12)} (${chosenModel || "default model"})`);
+  say(`stella runtime from ${commit.slice(0, 12)} (${runModel ?? (chosenModel || "default model")})`);
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith("STELLA_DEV_") || key === "STELLA_APP_DIR") delete env[key];
+  for (const key of Object.keys(env)) if (key.startsWith("STELLA_DEV_") || key === "STELLA_APP_DIR" || key === "STELLA_PREFERENCES_OVERLAY") delete env[key];
   const result = await runBounded(process.execPath, cliArgs, { env, cwd: runner });
   let last = null;
   for (const line of result.out.split("\n")) {
@@ -828,7 +891,7 @@ const runtimeRoute = async () => {
     result.code = result.code || 1;
   } else if (!last.ok) {
     const reason = String(last.error ?? last.status ?? "");
-    if (/sign|auth|401|403/i.test(reason)) finish(false, "stella", "Repair needs you to be signed in to Stella.");
+    if (/sign|auth|401|403/i.test(reason)) return skip("Repair needs you to be signed in to Stella.");
     if (/timeout/i.test(reason)) result.timedOut = true;
     else result.code = result.code || 1;
     result.err = `${result.err}\n${reason}`;
@@ -838,23 +901,135 @@ const runtimeRoute = async () => {
 
 // ---- Run, then keep what changed ----
 
-const route =
+// The saved choice first. When a route can't run (not set up, offline, signed out, or it ends at
+// once with nothing changed, like a usage limit), the next: the subscription CLIs (Claude Code,
+// Codex for ChatGPT, Antigravity for Gemini) by when each was last used on this computer, then
+// Stella's own models, then the user's API key. Each provider runs only on the account Stella
+// has chosen for it, never on another of the user's accounts.
+
+// When a provider was last used here, from the files its CLI (and Stella's own use of it) writes
+// as it runs: Stella records no per-provider use itself.
+const newestMtime = (files) => {
+  let newest = 0;
+  for (const file of files) {
+    try {
+      newest = Math.max(newest, fs.statSync(file).mtimeMs);
+    } catch {}
+  }
+  return newest;
+};
+const childrenOf = (dir, filter = () => true) => {
+  try {
+    return fs.readdirSync(dir).filter(filter).map((name) => path.join(dir, name));
+  } catch {
+    return [];
+  }
+};
+// The newest dated folder of a YYYY/MM/DD tree (Codex's sessions), with what's in it.
+const newestLeaf = (dir) => {
+  let at = dir;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const next = childrenOf(at, (name) => /^\d+$/.test(name)).sort().pop();
+    if (!next) break;
+    at = next;
+  }
+  return at === dir ? [] : [at, ...childrenOf(at)];
+};
+const lastUsed = {
+  "claude-code": () =>
+    newestMtime([
+      path.join(home, ".claude.json"),
+      ...[process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, ".claude"), ...childrenOf(path.join(dataDir, "claude-accounts"), (name) => /^[a-f0-9]{6,64}$/.test(name))]
+        .flatMap((dir) => [".claude.json", "projects", "sessions"].map((name) => path.join(dir, name))),
+    ]),
+  codex: () => {
+    const codexHome = process.env.CODEX_HOME?.trim() || path.join(home, ".codex");
+    return newestMtime([...newestLeaf(path.join(codexHome, "sessions")), path.join(codexHome, "history.jsonl"), path.join(codexHome, "auth.json")]);
+  },
+  antigravity: () =>
+    newestMtime([
+      ...["conversations", "history.jsonl"].map((name) => path.join(home, ".gemini", "antigravity-cli", name)),
+      ...childrenOf(path.join(dataDir, "antigravity-cli")).map((profile) => path.join(profile, "antigravity-acp", "conversations")),
+    ]),
+};
+
+// The API key route: the model the user picked on a saved key, else a strong coding model of the
+// first provider with a saved key. Only provider names are read here; keys stay encrypted.
+const KEY_MODELS = {
+  anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
+  google: "gemini-4-neon",
+  openrouter: "~anthropic/claude-opus-latest",
+  xai: "grok-4.7",
+  deepseek: "deepseek-v4-pro",
+  mistral: "mistral-large-latest",
+};
+const keyProviders = Object.keys(readJson(path.join(dataDir, "llm_credentials.json"))?.credentials ?? {}).map((p) => p.toLowerCase());
+const keyModel = (() => {
+  const picks = [
+    ...Object.values(prefs.modelOverrides ?? {}),
+    ...Object.values(prefs.stellaConversationModelOverrides ?? {}),
+  ].filter((pick) => typeof pick === "string");
+  const picked = picks.find((pick) => keyProviders.includes(pick.split("/")[0].toLowerCase()) && pick.includes("/"));
+  if (picked) return picked;
+  const provider = Object.keys(KEY_MODELS).find((p) => keyProviders.includes(p));
+  return provider ? `${provider}/${KEY_MODELS[provider]}` : keyProviders.length ? `${keyProviders[0]}/` : "";
+})();
+const keyRoute = () => {
+  if (!keyModel) return Promise.resolve(skip("no API key is connected", { absent: true }));
+  if (keyModel.endsWith("/")) return Promise.resolve(skip(`Repair doesn't know which ${keyModel.slice(0, -1)} model to use`, { absent: true }));
+  return runtimeRoute(keyModel);
+};
+
+const SUBSCRIPTIONS = ["claude-code", "codex", "antigravity"];
+const savedRoute =
   prefs.agentRuntimeEngine === "claude_code_local"
     ? "claude-code"
     : chosenModel.startsWith("antigravity/")
       ? "antigravity"
       : prefs.agentRuntimeEngine === "codex_cli"
         ? "codex"
-        : "stella";
-say(`route ${route}; base ${base ? base.slice(0, 12) : "none"}; timeout ${timeoutSeconds}s`);
-const result =
-  route === "claude-code"
-    ? await claudeRoute()
-    : route === "antigravity"
-      ? await antigravityRoute(chosenModel.slice("antigravity/".length))
-      : route === "codex"
-        ? await codexRoute()
-        : await runtimeRoute();
+        : !chosenModel || chosenModel === "stella" || chosenModel.startsWith("stella/")
+          ? "stella"
+          : keyModel && chosenModel === keyModel
+            ? "api-key"
+            : "saved";
+const ROUTES = {
+  "claude-code": { label: "Claude Code", run: () => claudeRoute() },
+  codex: { label: "Codex", run: () => codexRoute() },
+  antigravity: {
+    label: "Gemini",
+    run: () => antigravityRoute(chosenModel.startsWith("antigravity/") ? chosenModel.slice("antigravity/".length) : ""),
+  },
+  // Stella's own models: the saved one when that's where Stella is, else Stella's default.
+  stella: { label: "Stella", run: () => runtimeRoute(savedRoute === "stella" && prefs.agentRuntimeEngine === "default" ? null : chosenModel.startsWith("stella/") ? chosenModel : "stella") },
+  "api-key": { label: `API key${keyModel ? ` (${keyModel.split("/")[0]})` : ""}`, run: keyRoute },
+  // Any other saved choice (ChatGPT in Stella, a model on the user's Stella account): as saved.
+  saved: { label: chosenModel, run: () => runtimeRoute(null) },
+};
+const byLastUsed = SUBSCRIPTIONS.map((name) => ({ name, at: lastUsed[name]() })).sort((a, b) => b.at - a.at);
+const order = [...new Set([savedRoute, ...byLastUsed.map(({ name }) => name), "stella", "api-key"])];
+say(`routes ${order.join(" > ")} (last used: ${byLastUsed.map(({ name, at }) => `${name} ${at ? new Date(at).toISOString() : "never"}`).join(", ")}); base ${base ? base.slice(0, 12) : "none"}; timeout ${timeoutSeconds}s`);
+
+let route = savedRoute;
+let result = null;
+const failed = [];
+for (const name of order) {
+  if (result && remainingMs() < 60_000) {
+    say(`no time left to try ${ROUTES[name].label}`);
+    break;
+  }
+  if (result) say(`trying ${ROUTES[name].label} instead`);
+  route = name;
+  result = await ROUTES[name].run();
+  if (!failedAtOnce(result)) break;
+  const reason = reasonOf(result);
+  say(`${name} couldn't run: ${reason}`);
+  failed.push({ label: ROUTES[name].label, reason, absent: Boolean(result.absent) });
+}
+// Routes that aren't set up here are only named when no route could run at all.
+const named = failed.some((f) => !f.absent) ? failed.filter((f) => !f.absent) : failed;
+const couldntRun = named.map(({ label, reason }) => `${label}: ${reason.length > 110 ? `${reason.slice(0, 109)}…` : reason}`).join("; ");
 
 if (result.timedOut) say(`the model ran out of time after ${timeoutSeconds}s`);
 const headAfter = git(["rev-parse", "HEAD"]).out;
@@ -983,13 +1158,13 @@ if (!headMoved && !owned.length) {
     route,
     result.timedOut
       ? "Repair ran out of time."
-      : result.code !== 0
-        ? `Repair couldn't run: ${summaryOf(result.err) || `exit ${result.code}`}`
+      : result.skip || result.code !== 0
+        ? `Repair couldn't run: ${couldntRun}`
         : "Repair didn't find anything to change.",
   );
 }
 if (result.timedOut) fail("Repair ran out of time before it finished, so it changed nothing.");
-if (result.code !== 0) fail(`Repair stopped before it finished (${summaryOf(result.err) || `exit ${result.code}`}), so it changed nothing.`);
+if (result.code !== 0) fail(`Repair stopped before it finished (${reasonOf(result)}), so it changed nothing.`);
 const invalid = validate();
 if (invalid) fail(`Repair's fix didn't hold up (${invalid}), so it changed nothing.`);
 

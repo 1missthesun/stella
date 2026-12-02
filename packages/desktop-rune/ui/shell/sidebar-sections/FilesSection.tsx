@@ -4,7 +4,8 @@ import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { flattenActivityTasks, getActivityRowSearchText, groupActivityTasks, summarizeCompactActivity, type TaskItem } from "@/features/chat/lib/event-transforms";
 import { displaySearchStore, useDisplaySearchFocusRequest, useDisplaySearchOpen, useDisplaySearchQuery } from "@/features/workspace-display/display-search-store";
-import { forgetArtifactFileEntry, useFileEntries, type FileEntry } from "@/features/workspace-display/files-index";
+import { forgetArtifactFileEntry } from "@/features/workspace-display/files-index";
+import { useWorkFileEntries, type WorkFileEntry } from "@/features/workspace-display/work-files";
 import { importLocalMedia, isSupportedMediaFile } from "@/features/workspace-display/media-files";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
@@ -12,17 +13,11 @@ import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-se
 import { useDisplayPanelOpen } from "@/features/workspace-display/tab-store";
 import { notifyMediaGenerationError } from "@/global/billing/paid-media-tier-toast";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
-import { useBackendValue, useLocalOwnerMode } from "@/platform/backend/use-backend-view";
-import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
-import { displayTabKindForPayload } from "@/features/workspace-display/payload-kind";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import { bucketByRecency } from "@/shared/lib/recency-buckets";
 import { fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "../../chat/context-menu";
-import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
-import { userFacingDriveFiles } from "@stella/contracts/drive-hidden-paths";
-import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { fileFromPath } from "../../chat/attach-paths";
 import { EmptyState, Icon, Icons } from "../../kit";
@@ -32,15 +27,9 @@ import { AgentLifecycleStatusIcon, CompactChildState } from "../workspace/activi
 
 export const WORK_PAGE_SIZE = 50;
 export const WORK_PAGE_END_THRESHOLD_PX = 160;
-const DRIVE_LIST_LIMIT = 200;
-const DRIVE_VIEW_ARGS = { limit: DRIVE_LIST_LIMIT };
 const SEARCH_INPUT_ID = "files-list-search-input";
 
-type DriveFile = { path: string; name: string; sizeBytes: number; contentType: string; updatedAt: number };
-
-type WorkEntry =
-  | FileEntry
-  | { source: "drive"; id: string; kind: DisplayTabKind; title: string; filePath: string; folder: string; createdAt: number; payload: DisplayTabPayload };
+type WorkEntry = WorkFileEntry;
 
 type ActivityHierarchy = Extract<ReturnType<typeof groupActivityTasks>[number], { kind: "hierarchy" }>["hierarchy"];
 
@@ -48,20 +37,6 @@ type WorkItem =
   | { kind: "agent"; id: string; timestamp: number; task: TaskItem }
   | { kind: "agentGroup"; id: string; timestamp: number; hierarchy: ActivityHierarchy }
   | { kind: "file"; id: string; timestamp: number; entry: WorkEntry };
-
-const NO_DRIVE_FILES: DriveFile[] = [];
-
-const driveFolderOf = (drivePath: string) => {
-  const slash = drivePath.lastIndexOf("/");
-  return slash > 0 ? drivePath.slice(0, slash) : "";
-};
-
-const driveFileEntries = (files: readonly DriveFile[]): WorkEntry[] =>
-  userFacingDriveFiles(files).map((file) => {
-    const conversationEntry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
-    const payload = { ...conversationEntry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
-    return { source: "drive", id: `drive-file:${file.path}`, kind: displayTabKindForPayload(payload), title: file.name, filePath: file.path, folder: driveFolderOf(file.path), createdAt: file.updatedAt, payload };
-  });
 
 const forgetEntry = (entry: WorkEntry) => {
   switch (entry.source) {
@@ -233,17 +208,9 @@ export function WorkList({ section = "files", idleContent = null, embedded = fal
   const showSearch = section === "home";
   const chat = useChatRuntime();
   const activity = chat.conversation.activity;
-  const { accountScope, isCloudConversationReady } = useCloudConversationSession();
+  const { accountScope } = useCloudConversationSession();
   const { state } = useUiState();
-  const localEntries = useFileEntries();
-  const localOwner = useLocalOwnerMode();
-  const driveFiles = (useBackendValue("drive.files", isCloudConversationReady || localOwner ? DRIVE_VIEW_ARGS : "skip") as DriveFile[] | undefined) ?? NO_DRIVE_FILES;
-  const entries = useMemo<readonly WorkEntry[]>(() => {
-    if (driveFiles.length === 0) return localEntries;
-    const drive = driveFileEntries(driveFiles);
-    const inDrive = new Set(drive.map((entry) => entry.filePath));
-    return [...localEntries.filter((entry) => !(entry.payload?.cloudDrivePath && inDrive.has(entry.payload.cloudDrivePath))), ...drive];
-  }, [driveFiles, localEntries]);
+  const entries = useWorkFileEntries();
   const panelOpen = useDisplayPanelOpen();
   const activeSection = useActiveSidebarSection();
   const searchOpen = useDisplaySearchOpen();

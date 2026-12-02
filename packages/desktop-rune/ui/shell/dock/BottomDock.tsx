@@ -2,16 +2,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserViewState } from "@stella/contracts/desktop/browser-view";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { isViewPath } from "@stella/views/paths";
-import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
-import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import { useActiveSidebarSection } from "@/features/workspace-display/sidebar-sections";
 import { displaySearchStore } from "@/features/workspace-display/display-search-store";
-import { useFileEntries } from "@/features/workspace-display/files-index";
+import { useWorkFileEntries } from "@/features/workspace-display/work-files";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
-import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
-import { displayTabKindForPayload } from "@/features/workspace-display/payload-kind";
 import { useCloudApps } from "@/features/cloud/use-cloud-apps";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
@@ -48,13 +44,10 @@ const DOCK_ITEMS: readonly { id: DockSlot; label: string; icon: IconData }[] = [
 ];
 
 const SEARCH_SHORTCUTS = ["mod+k", "mod+t"];
-const DRIVE_LIST_ARGS = { limit: 60 };
 const POP_HEAD_TEXT = look(11, 600, { em: 0.01 });
 const POP_ACTION_TEXT = look(11, 500);
 const POP_ITEM_TEXT = look(12.5, 450, { lh: 1.3 });
 const POP_META_TEXT = look(11, 400);
-
-type DriveFile = { path: string; name: string; sizeBytes: number; contentType: string; updatedAt: number };
 
 function dockLook(t: Tokens) {
   return derive(t, "bottom-dock", (t) => ({
@@ -153,9 +146,7 @@ function PopoverItem({
 
 function FilesPopoverBody({ onClose }: { onClose: () => void }) {
   const t = useTokens();
-  const { isCloudConversationReady } = useCloudConversationSession();
-  const localEntries = useFileEntries();
-  const driveFiles = (useBackendValue("drive.files", isCloudConversationReady ? DRIVE_LIST_ARGS : "skip") as DriveFile[] | undefined) ?? [];
+  const entries = useWorkFileEntries();
   const viewer = useFileViewer();
   const { tabs: displayItems } = useDisplayTabList();
   const tray = useMinimizedTray();
@@ -167,7 +158,10 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
 
   const rows = useMemo(() => {
     const out: { id: string; title: string; kind: DisplayTabKind; payload?: DisplayTabPayload; tabId?: string; meta: string; ts: number }[] = [];
+    // A file is listed once: by its path on this computer and by its Drive path, whichever it is known by.
     const seenPaths = new Set<string>();
+    const pathsOf = (payload: DisplayTabPayload | undefined, filePath?: string): string[] =>
+      [payload?.cloudDrivePath, filePath, payload && "filePath" in payload ? String(payload.filePath) : undefined].filter((p): p is string => !!p);
 
     for (const tab of displayItems) {
       if (tab.kind === "trash" || tab.kind === "app") continue;
@@ -175,8 +169,7 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
       const isOpen = viewer.fileId === tab.id;
       const isMin = minimizedIds.has(tab.id);
       if (!isOpen && !isMin) continue;
-      const p = tab.payload?.cloudDrivePath ?? (tab.payload && "filePath" in tab.payload ? String(tab.payload.filePath) : tab.id);
-      seenPaths.add(p);
+      for (const p of pathsOf(tab.payload)) seenPaths.add(p);
       out.push({
         id: tab.id,
         title: tab.title,
@@ -187,11 +180,12 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
       });
     }
 
-    for (const entry of localEntries) {
+    for (const entry of entries) {
       if (entry.filePath && isViewPath(entry.filePath)) continue;
-      const key = entry.filePath || entry.id;
-      if (seenPaths.has(key)) continue;
-      seenPaths.add(key);
+      const paths = pathsOf(entry.payload, entry.filePath);
+      if (paths.some((p) => seenPaths.has(p)) || seenPaths.has(entry.id)) continue;
+      for (const p of paths) seenPaths.add(p);
+      seenPaths.add(entry.id);
       out.push({
         id: entry.id,
         title: entry.title,
@@ -202,23 +196,8 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
       });
     }
 
-    for (const file of driveFiles) {
-      if (isViewPath(file.path) || seenPaths.has(file.path)) continue;
-      seenPaths.add(file.path);
-      const conv = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
-      const payload = { ...conv.payload, cloudDrivePath: file.path } as DisplayTabPayload;
-      out.push({
-        id: `drive:${file.path}`,
-        title: file.name,
-        kind: displayTabKindForPayload(payload),
-        payload,
-        meta: formatAge(file.updatedAt),
-        ts: file.updatedAt,
-      });
-    }
-
     return out.sort((a, b) => b.ts - a.ts).slice(0, 12);
-  }, [displayItems, driveFiles, localEntries, minimizedIds, viewer.fileId]);
+  }, [displayItems, entries, minimizedIds, viewer.fileId]);
 
   return (
     <col w="full" pad={8} gap={1}>

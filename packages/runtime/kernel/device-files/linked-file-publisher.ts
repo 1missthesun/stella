@@ -8,6 +8,7 @@ import { uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import { isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
 import {
   DEVICE_FILE_COPY_LIMITS,
+  deviceFileCopyDigestInput,
   deviceFileCopyDrivePath,
 } from "@stella/contracts/device-files";
 import {
@@ -296,7 +297,7 @@ export const createLinkedFilePublisher = (deps: {
       deviceFileCopyDrivePath({
         deviceName: deps.deviceName,
         sourceDigest: createHash("sha256")
-          .update(`${deps.deviceId}\0${sourcePath}`)
+          .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
           .digest("hex"),
         fileName: path.basename(sourcePath),
       }),
@@ -369,7 +370,7 @@ export const createLinkedFilePublisher = (deps: {
           deviceFileCopyDrivePath({
             deviceName: deps.deviceName,
             sourceDigest: createHash("sha256")
-              .update(`${deps.deviceId}\0${sourcePath}`)
+              .update(deviceFileCopyDigestInput(deps.deviceId, sourcePath))
               .digest("hex"),
             fileName: `${path.basename(sourcePath) || "folder"}.folder.json`,
           }),

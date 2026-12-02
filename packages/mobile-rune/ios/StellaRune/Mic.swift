@@ -13,6 +13,16 @@ import UIKit
 /// Every AVAudioSession / AVAudioEngine call runs on `queue`, never the main thread the app
 /// draws on. A recording keeps going in the background (UIBackgroundModes audio) until it's
 /// stopped, as the React Native app's does.
+///
+/// While it records, it outlasts what other apps do to the audio hardware: when another app starts
+/// sound, iOS often changes the hardware's sample rate or route, and AVAudioEngine then stops by
+/// itself, posting only `AVAudioEngineConfigurationChange` (the recording went silent while the
+/// composer still said it was recording). The tap is set up again for the new format and the
+/// engine restarted; a recording whose buffers stop arriving for any other reason gets the same.
+/// When the microphone can't come back (iOS won't start recording again from the background, an
+/// interruption, the media services resetting) it ends as `failed`, and the UI keeps and
+/// transcribes what was said up to then. Ending out of sight holds the app awake a little, so that
+/// transcription finishes before iOS suspends it.
 final class Mic {
   static let shared = Mic()
   /// Created lazily on `queue` inside `prepare()`, never on the main thread during launch.
@@ -48,6 +58,17 @@ final class Mic {
   private var tapGen = 0
   /// Host time of a `mic.stop` still waiting for the tap to deliver what was said before it (0: none).
   private var stopAt: UInt64 = 0
+  /// When the tap last delivered a buffer (`CACurrentMediaTime`; the audio thread writes it under `lock`).
+  private var lastBufferAt: CFTimeInterval = 0
+  /// Main thread: the stall check while recording, and how often this recording was restarted.
+  private var watchdog: Timer?
+  private var restarts = 0
+  private var restarting = false
+  /// Main thread: keeps the app running after a recording ends in the background, while JS transcribes it.
+  private var finishing: UIBackgroundTaskIdentifier = .invalid
+  private static let stallSeconds: CFTimeInterval = 2
+  private static let maxRestarts = 5
+  private static let finishHoldSeconds: TimeInterval = 25
   #if STELLA_DEV
   /// Dev builds can stand a recording in for the room (`STELLA_MIC_FILE`): the engine still
   /// captures, and its frames are swapped for the file's at the same pace.
@@ -244,12 +265,126 @@ final class Mic {
   private func began() {
     running = true
     live = false
+    restarts = 0
+    restarting = false
+    lock.lock()
+    lastBufferAt = CACurrentMediaTime()
+    lock.unlock()
     // packages/mobile keeps the screen awake while it records (`keepAwake`).
     UIApplication.shared.isIdleTimerDisabled = true
-    observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+    let nc = NotificationCenter.default
+    observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
       guard let self, self.running, (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+      // A late notice of an interruption from while the app was suspended, not a new one.
+      if (n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt) == AVAudioSession.InterruptionReason.appWasSuspended.rawValue { return }
       self.finish(reason: "failed", message: "The microphone was interrupted.")
     })
+    // Another app's sound changed the hardware (sample rate, route): the engine has stopped itself.
+    observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+      guard let self, self.running else { return }
+      self.restart(because: "the audio hardware changed")
+    })
+    observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self, self.running else { return }
+      self.finish(reason: "failed", message: "The audio system restarted.")
+    })
+    watchdog?.invalidate()
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.checkStall() }
+    RunLoop.main.add(timer, forMode: .common)
+    watchdog = timer
+  }
+
+  /// Main thread, every second while recording: buffers stopped arriving without a word from iOS.
+  private func checkStall() {
+    guard running, !restarting else { return }
+    lock.lock()
+    let last = lastBufferAt
+    let stopping = stopAt != 0
+    lock.unlock()
+    guard !stopping, CACurrentMediaTime() - last > Mic.stallSeconds else { return }
+    restart(because: "no audio for \(Int(Mic.stallSeconds)) s")
+  }
+
+  /// Main thread: the tap set up again for the input's current format and the engine started again,
+  /// the same recording going on; when it can't, the recording ends with what it has.
+  private func restart(because why: String) {
+    guard running, !restarting else { return }
+    guard restarts < Mic.maxRestarts else {
+      return finish(reason: "failed", message: "The microphone kept stopping.")
+    }
+    restarts += 1
+    restarting = true
+    let g = gen
+    Mic.log("restarting (\(why))")
+    queue.async {
+      do {
+        try self.retap()
+        Mic.log("restarted")
+        DispatchQueue.main.async {
+          guard self.running, self.gen == g else { return }
+          self.lock.lock()
+          self.lastBufferAt = CACurrentMediaTime()
+          self.lock.unlock()
+          self.restarting = false
+        }
+      } catch {
+        Mic.log("couldn't restart: \(error.localizedDescription)")
+        DispatchQueue.main.async {
+          guard self.running, self.gen == g else { return }
+          self.restarting = false
+          self.finish(reason: "failed", message: "The microphone stopped.")
+        }
+      }
+    }
+  }
+
+  /// `queue`: the engine stopped, its tap installed again for the input's format now, and started.
+  private func retap() throws {
+    let session = AVAudioSession.sharedInstance()
+    engine.stop()
+    let input = engine.inputNode
+    input.removeTap(onBus: 0)
+    if session.category != .playAndRecord { try session.setCategory(.playAndRecord, mode: .default, options: options) }
+    try session.setActive(true)
+    let format = input.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      throw NSError(domain: "StellaMic", code: 2, userInfo: [NSLocalizedDescriptionKey: "There's no microphone input."])
+    }
+    converter = AVAudioConverter(from: format, to: target)
+    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
+      self?.frame(buffer, when: when)
+    }
+    prepared = true
+    engine.prepare()
+    try engine.start()
+  }
+
+  #if STELLA_DEV
+  /// What iOS does when another app's sound changes the hardware (the engine stops itself and says
+  /// so), or a recording whose buffers just stop (`mic?reconfigure=1`, `mic?stall=1` in the driver).
+  func simulateTrouble(notify: Bool) {
+    guard running else { return }
+    queue.async {
+      if notify { self.engine.stop() } else { self.engine.pause() }
+      if notify {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: self.engine) }
+      }
+    }
+  }
+  #endif
+
+  /// Main thread: a recording that ended out of sight keeps the app running while the UI transcribes it.
+  private func holdForTranscription() {
+    guard finishing == .invalid else { return }
+    let app = UIApplication.shared
+    finishing = app.beginBackgroundTask(withName: "Stella dictation") { [weak self] in self?.endHold() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Mic.finishHoldSeconds) { [weak self] in self?.endHold() }
+  }
+
+  private func endHold() {
+    guard finishing != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(finishing)
+    finishing = .invalid
   }
 
   /// One tap buffer → 16 kHz mono s16le → TS. Runs on the audio thread.
@@ -257,6 +392,7 @@ final class Mic {
     lock.lock()
     let g = tapGen
     let stopping = stopAt
+    lastBufferAt = CACurrentMediaTime()
     lock.unlock()
     // Once a buffer reaches the stop, everything said before it is in hand: end after sending it.
     let lastFrameAt = when.isHostTimeValid
@@ -325,15 +461,20 @@ final class Mic {
     let g = gen
     for o in observers { NotificationCenter.default.removeObserver(o) }
     observers = []
+    watchdog?.invalidate()
+    watchdog = nil
+    restarting = false
     let wasRunning = running
     running = false
     UIApplication.shared.isIdleTimerDisabled = false
     // Ready for the next tap while the app is in front; handed back to other apps otherwise.
     let inFront = UIApplication.shared.applicationState == .active
+    let outOfSight = UIApplication.shared.applicationState == .background
+    if wasRunning, outOfSight { holdForTranscription() }
     queue.async {
       if wasRunning, inFront { self.idle() } else { self.release() }
     }
-    if wasRunning { Mic.log("\(reason)") }
+    if wasRunning { Mic.log("\(reason)\(message.map { ": \($0)" } ?? "")\(outOfSight ? " (in the background)" : "")") }
     var ev: [String: Any] = ["gen": g, "kind": reason]
     if let message { ev["message"] = message }
     PhoneRequests.event("mic", ev)

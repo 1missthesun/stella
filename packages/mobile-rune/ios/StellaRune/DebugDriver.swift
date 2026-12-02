@@ -23,6 +23,8 @@ import WebKit
 ///   perf?start=label | stop=label  frame recording (Documents/perf-<label>.json)
 ///   jsprof?start | stop=name       JavaScriptCore's sampling profiler (Documents/jsprof-<name>.json)
 ///   mic?warm=0|1                 the prepared microphone let go, or prepared again
+///   net?offline=1|0              requests and sockets fail as with no connection (also STELLA_OFFLINE=1)
+///   mic?reconfigure=1 | stall=1  a recording's engine stopped as by a hardware change, or silently
 ///   pick?file=name               the open Files picker answered with Documents/<name>, as if picked there
 ///   press?label=                 the activation VoiceOver's double tap sends, on the element so labelled
 /// JavaScriptCore's account of its heap (heapSize, heapCapacity, extraMemorySize, objectCount,
@@ -199,9 +201,17 @@ enum DebugDriver {
     case "/press":
       let label = q["label"] ?? ""
       AppLog.shared.write("info", "a11y press '\(label)': \(app.accessibility.press(label))")
+    case "/net":
+      // offline=1|0: the app's requests and sockets fail as with no connection, or work again.
+      let offline = q["offline"] == "1"
+      App.shared.js.perform { App.shared.js.setSimulatedOffline(offline) }
     case "/mic":
       // The prepared microphone let go (warm=0) or prepared again (warm=1), to weigh what holding it costs.
-      if q["warm"] == "0" { Mic.shared.letGo() } else { Mic.shared.prewarm() }
+      // reconfigure=1 / stall=1: a recording's engine stopped as another app's sound makes iOS stop
+      // it (with its configuration-change notice), or its buffers stopping without one.
+      if q["reconfigure"] == "1" { Mic.shared.simulateTrouble(notify: true) }
+      else if q["stall"] == "1" { Mic.shared.simulateTrouble(notify: false) }
+      else if q["warm"] == "0" { Mic.shared.letGo() } else { Mic.shared.prewarm() }
     case "/gc":
       // A full JavaScriptCore collection, then the footprint, for leak checks.
       App.shared.js.perform {

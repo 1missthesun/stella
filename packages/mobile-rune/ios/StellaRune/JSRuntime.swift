@@ -498,11 +498,35 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
 
   // MARK: fetch
 
+  #if STELLA_DEV
+  /// A dev build without a network, for checking the app offline in the Simulator (which can't cut
+  /// one app's network): `STELLA_OFFLINE=1` at launch, or the driver's `net?offline=1|0`. Every
+  /// request and socket goes to a host that doesn't exist, so it fails inside URLSession as it
+  /// would with no connection, and open sockets drop.
+  static var simulatedOffline = ProcessInfo.processInfo.environment["STELLA_OFFLINE"] == "1"
+
+  func setSimulatedOffline(_ offline: Bool) {
+    JSRuntime.simulatedOffline = offline
+    AppLog.shared.write("info", "net: simulated \(offline ? "offline" : "online")")
+    guard offline else { return }
+    for task in sockets.values { task.cancel() }
+  }
+
+  private static func offlined(_ url: URL) -> URL {
+    guard simulatedOffline, var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.host != nil else { return url }
+    c.host = "offline.invalid"
+    return c.url ?? url
+  }
+  #endif
+
   private func startFetch(_ id: Int, _ req: [String: Any], _ body: JSValue) {
-    guard let s = req["url"] as? String, let url = URL(string: s) else {
+    guard let s = req["url"] as? String, var url = URL(string: s) else {
       call("__fetchEvent", [id, "error", "bad url"])
       return
     }
+    #if STELLA_DEV
+    url = JSRuntime.offlined(url)
+    #endif
     var r = URLRequest(url: url)
     r.httpMethod = (req["method"] as? String) ?? "GET"
     for (k, v) in (req["headers"] as? [String: String]) ?? [:] { r.setValue(v, forHTTPHeaderField: k) }
@@ -571,10 +595,13 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   // MARK: WebSocket
 
   private func openSocket(_ id: Int, _ url: String, _ protocols: [String]) {
-    guard let u = URL(string: url) else {
+    guard var u = URL(string: url) else {
       call("__wsEvent", [id, "error", "bad url"])
       return
     }
+    #if STELLA_DEV
+    u = JSRuntime.offlined(u)
+    #endif
     let task = protocols.isEmpty ? session.webSocketTask(with: u) : session.webSocketTask(with: u, protocols: protocols)
     task.maximumMessageSize = 64 << 20
     sockets[id] = task

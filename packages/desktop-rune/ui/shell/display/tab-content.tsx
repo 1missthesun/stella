@@ -211,6 +211,11 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
   const header = rows[0] ?? [];
   const body = rows.slice(1);
   const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({ sourcePath: filePath, suggestedName: title ?? fileName(filePath) ?? "data.csv" });
+  // A phone's viewer has its own bar (the file's name and its menu, which copies): the table fills
+  // the screen between the status bar and that bar, as the Markdown viewer's page does.
+  const phone = onPhone();
+  const insets = useViewerInsets();
+  useRegisterViewerActions(!missing && rows.length > 0 ? { copyLabel: t("shell.display.filePreview.copy"), copy: handleCopy } : null);
   const [tableW, setTableW] = useState(0);
   const columnW = Math.max(TABLE_COLUMN, columnCount > 0 ? tableW / columnCount : 0);
   const cellEdge = alpha(tk.c.border, 0.45);
@@ -225,18 +230,21 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
     </box>
   );
   return (
-    <Rich id="display-table">
-      <PreviewHeader
-        id="display-table"
-        eyebrow={t("shell.display.spreadsheet.eyebrow")}
-        title={title ?? fileName(filePath) ?? t("shell.display.spreadsheet.eyebrow")}
-        tooltip={filePath}
-        actions={missing ? undefined : [
-          { label: t("shell.display.filePreview.save"), run: handleSave },
-          { label: t("shell.display.filePreview.copy"), run: handleCopy },
-        ]}
-        status={actionStatus}
-      />
+    <Rich id="display-table" pad={phone ? 0 : 12}>
+      {phone ? null : (
+        <PreviewHeader
+          id="display-table"
+          eyebrow={t("shell.display.spreadsheet.eyebrow")}
+          title={title ?? fileName(filePath) ?? t("shell.display.spreadsheet.eyebrow")}
+          tooltip={filePath}
+          actions={missing ? undefined : [
+            { label: t("shell.display.filePreview.save"), run: handleSave },
+            { label: t("shell.display.filePreview.copy"), run: handleCopy },
+          ]}
+          status={actionStatus}
+        />
+      )}
+      <col grow={phone ? 1 : 0} shrink minH={0} pt={phone ? insets.top + 10 : 0} px={phone ? 12 : 0} pb={phone ? insets.bottom + 24 : 0}>
       {error || parsed?.error ? (
         <PreviewProblem error={error || parsed?.error} missing={missing} onRetry={missing ? undefined : onRetry} />
       ) : loading || (request && !parsed) ? (
@@ -244,7 +252,7 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
       ) : rows.length === 0 ? (
         <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
       ) : (
-        <col id="display-table-scroll" shrink minH={0} h={Math.min(480, (body.length + 1) * TABLE_ROW) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={8} clip={8} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))}>
+        <col id="display-table-scroll" shrink minH={0} h={(phone ? (body.length + 1) * TABLE_ROW : Math.min(480, (body.length + 1) * TABLE_ROW)) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={8} clip={8} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))}>
           <col w={columnCount * columnW}>
             <row sticky="top" fill={headerFill}>{Array.from({ length: columnCount }, (_, i) => cell(header[i] || t("shell.display.spreadsheet.column", { index: i + 1 }), i, true))}</row>
             <list id="display-table-rows" estimate={TABLE_ROW} overscan={[8, 8]} growth={false}>
@@ -258,6 +266,7 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
         </col>
       )}
       {parsed?.result?.limited ? <LimitNotice /> : null}
+      </col>
     </Rich>
   );
 }

@@ -95,6 +95,12 @@ Recorded in every build (`ios/StellaRune/Diagnostics.swift`, `js/diagnostics.ts`
 - `no-content.log` (no UI 12 s after launch), `ui-error.log` (a render error, caught by `StartupGuard`, which shows "Stella couldn't open" with Reload instead of an empty screen), `boot-failed.log` (the JS failed before its first render).
 - `metrickit-diagnostics.json` / `metrickit-metrics.json`: Apple's crash, hang and CPU-exception reports and daily metrics for the app.
 
+Android (`android/.../Diagnostics.kt`) keeps the same folders, opt-in, 20-report cap and 7-day expiry, but its reports never carry the app log, only what the system and the process state about themselves (`.txt`, build, Android version, device model). So a run is `mixed` only when it had two accounts; time signed out doesn't count against the one account it had:
+
+- `exit-<reason>.txt`: how an earlier run ended, from Android's `ApplicationExitInfo`: `crash` (with the exception's class names and code frames, never its message), `native-crash` (the signal), `not-responding` (the main thread's frames from the system's ANR trace), `start-failed`, `excessive-resource-use`, and `low-memory` / `signaled` / `ended` only while it was on screen. Each says whether that run's UI had appeared, its bundle and its memory at the end. The run's owner travels in its own exit record (`setProcessStateSummary`), so it can't be filed under whoever is signed in now; runs from before this build carry none and aren't reported.
+- `no-content.txt`, `ui-error.txt`, `boot-failed.txt`: this run's timings and bundle, with the JS error's frames (no message).
+- No lag log or daily metrics on Android (no `LagRecorder`, no MetricKit equivalent); native crashes give the signal, not the tombstone's stack.
+
 ## The lag recorder
 
 On in every build, TestFlight included (`ios/StellaRune/LagRecorder.swift`, `js/lag-report.ts`). It watches every display-link tick and the JS thread, and when the app stops keeping up it writes one JSON line to the signed-in account's file, `Documents/lag/<owner>.jsonl` (the newest 300 lines; `<owner>` as in Diagnostics). When that account shares diagnostics and its file has new lines, the app saves it to that account's own Drive as `Diagnostics/Stella Rune/lag-log-<install>.jsonl`, at most every two minutes and whenever the app leaves the screen. It holds numbers and the app's own code only, nothing from a chat.

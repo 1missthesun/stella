@@ -24,7 +24,7 @@ import { watchSignInAfterUpdate } from "./migration";
 import { importLegacyOutbox } from "./legacy-import";
 import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
-import { installDiagnostics } from "./diagnostics";
+import { errorFrames, installDiagnostics } from "./diagnostics";
 import { StartupError, StartupGuard } from "../ui/phone/StartupError";
 
 const t0 = __native.now();
@@ -84,7 +84,7 @@ try {
   // an over-the-air bundle that fails so is dropped for the baked one (`bundle.failed`, Ota.swift / Ota.kt).
   const guarded = createElement(StartupGuard, {
     onError: (e: unknown) => {
-      diagnostics?.snapshot("ui-error");
+      diagnostics?.snapshot("ui-error", e);
       bundleFailed("ui-error", e);
     },
   }, createElement(app.Root));
@@ -102,7 +102,7 @@ try {
   } catch (inner) {
     console.error("[phone] the error screen failed too", String(inner));
   }
-  __native.post(JSON.stringify({ cmd: "diag.snapshot", reason: "boot-failed" }));
+  __native.post(JSON.stringify({ cmd: "diag.snapshot", reason: "boot-failed", frames: errorFrames(e) }));
   bundleFailed("boot-failed", e);
   __native.post(JSON.stringify({ cmd: "firstContent" }));
 }

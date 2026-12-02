@@ -1,9 +1,9 @@
 /// <reference path="./natives.d.ts" />
 // Carries the phone's diagnostics off it, into the signed-in user's own Drive, once that user turns
-// on Share diagnostics (Account): the reports Diagnostics.swift keeps in
+// on Share diagnostics (Account): the reports Diagnostics.swift / Diagnostics.kt keep in
 // `Documents/diagnostics/<owner>/` (crashes, runs that ended on screen or never showed their UI,
-// MetricKit's crash/hang reports and daily metrics) go to `Diagnostics/Stella Rune/reports/` and
-// are deleted here once saved. The lag recorder's log (lag-report.ts) goes up the same way.
+// MetricKit's crash/hang reports and daily metrics on iOS; Android's exit records, with no log)
+// go to `Diagnostics/Stella Rune/reports/` and are deleted here once saved. The lag recorder's log (lag-report.ts) goes up the same way.
 // Files stream from disk natively (`__fetchFile`), so the JS thread never reads them.
 //
 // Every report belongs to the account and server that were signed in when it was made (`owner`, a
@@ -142,10 +142,18 @@ export function forgetDiagnosticsOwner(): void {
   if (__native.listFiles) __native.post(JSON.stringify({ cmd: "diag.owner", owner: null }));
 }
 
+/** An error's code frames (`at fn (app.js:1:2)`), never its message, which can hold data. */
+export function errorFrames(e: unknown): string[] | undefined {
+  const stack = e instanceof Error ? e.stack : undefined;
+  if (!stack) return undefined;
+  const frames = stack.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("at ")).slice(0, 40);
+  return frames.length ? [e instanceof Error ? e.name : "Error", ...frames] : undefined;
+}
+
 /** Starts moving reports off the phone: soon after launch, every two minutes, and on leaving. */
 export function installDiagnostics(): {
   leaving(): void;
-  snapshot(reason: string): void;
+  snapshot(reason: string, error?: unknown): void;
 } {
   const N = __native;
   const root = `${N.env.documents}/diagnostics`;
@@ -202,9 +210,9 @@ export function installDiagnostics(): {
     leaving() {
       void send();
     },
-    /** This run's log as a report (its UI failed), sent at once. */
-    snapshot(reason: string) {
-      N.post(JSON.stringify({ cmd: "diag.snapshot", reason }));
+    /** This run's log as a report (its UI failed), sent at once; Android's carries the error's frames instead of the log. */
+    snapshot(reason: string, error?: unknown) {
+      N.post(JSON.stringify({ cmd: "diag.snapshot", reason, frames: errorFrames(error) }));
       setTimeout(() => void send(), 1_500);
     },
   };

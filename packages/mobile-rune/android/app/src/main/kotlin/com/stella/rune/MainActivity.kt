@@ -126,6 +126,7 @@ object App : Engine.Callbacks {
     booted = true
     appContext = ctx.applicationContext
     AppLog.open(appContext)
+    Diagnostics.start(appContext)
     mark("boot.start")
     SecureValues.init(appContext)
     Pickers.init(appContext)
@@ -149,6 +150,7 @@ object App : Engine.Callbacks {
     // The baked app.js, or a newer over-the-air one built for this binary (checked, on trial).
     val (dir, ota) = Ota.launchBundle(appContext.noBackupFilesDir, res, stellaEnv, intent != null)
     Ota.fallBack = { reload(baked = true) }
+    Diagnostics.bundle(ota)
     bootEnv = hashMapOf(
       "resources" to res.path,
       "bundle" to dir.path,
@@ -211,6 +213,7 @@ object App : Engine.Callbacks {
       try { info["jsVersion"] = JSONObject(File(res, "ota-base.json").readText()).getLong("jsVersion").toDouble() } catch (_: Throwable) {}
       info.remove("bundleId")
       bootEnv = HashMap(bootEnv).apply { put("bundle", res.path); put("ota", info) }
+      Diagnostics.bundle(info)
     }
     val env = HashMap(bootEnv)
     env["reloads"] = reloads
@@ -309,6 +312,8 @@ object App : Engine.Callbacks {
         activity?.applySystemBars()
       }
       "bundle.failed" -> Ota.bundleFailed(m)
+      "diag.owner" -> Diagnostics.setOwner(if (m.isNull("owner")) null else m.optString("owner"))
+      "diag.snapshot" -> Diagnostics.snapshot(m.optString("reason"), m.optJSONArray("frames")?.let { a -> (0 until a.length()).map { a.optString(it) } })
       // Back with nothing left to close: leave the app as Android's own back does, keeping it alive (as React Native's).
       "app.background" -> a?.moveTaskToBack(true)
       "firstContent" -> {
@@ -553,6 +558,7 @@ class MainActivity : ComponentActivity() {
         App.contentDrawnMs = SystemClock.uptimeMillis() - App.processStartMs
         App.mark("content.drawn")
         AppLog.write("info", String.format("first content drawn %.1f ms after process start", App.contentDrawnMs))
+        Diagnostics.contentShown()
       }
       Ota.contentVisible()
     }

@@ -37,6 +37,7 @@ import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
 import { useViewport } from "../kit/viewport";
 import { useComputerModelKnown } from "../settings/model-preferences";
 
+import { estimateTextWidth } from "@stella/views/format";
 import { CHAT_GLIDE } from "./glide";
 import { COMPOSER_INBOX_SIZE, ComposerInboxButton, PHONE_COMPOSER_INBOX_SIZE } from "./ComposerInboxButton";
 const MemoComposerMicButton = memo(ComposerMicButton);
@@ -129,6 +130,17 @@ export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
  * desktop-ui's `updateComposerTextareaExpansion`: the field expands once its text would take more
  * than one line in the pill layout, measured by a hidden copy at the pill field's width.
  */
+/**
+ * How far before the pill field's right edge the composer already expands, in ems (master
+ * 7c621aec7). The hidden copy's size comes back a few frames after the text changed, while the
+ * field itself rewraps at once: measured at the full width, the phone's field showed the word that
+ * crossed the edge wrapped onto a clipped second line for five frames before the composer grew.
+ * Two ems is more than a keystroke adds, so typing expands while the field still has room for the
+ * next character; text that is plainly more than a line (a newline, a paste) expands in the same
+ * render, without waiting for the measurement.
+ */
+const PILL_EXPAND_EARLY_EM = 2;
+
 function usePillExpansion(message: string) {
   // The field's width matters only while there is text to measure: an empty composer keeps it
   // aside, so a window resize doesn't render the composer on every step.
@@ -146,7 +158,9 @@ function usePillExpansion(message: string) {
     if (typing) setPillFieldW(w);
   };
   const text = pillText();
-  const overflows = message.length > 0 && pillFieldW > 0 && pillTextH > text.lineHeight + 0.5;
+  const measureW = Math.max(1, pillFieldW - PILL_INPUT_PAD_X * 2 - text.size * PILL_EXPAND_EARLY_EM);
+  const plainlyMultiline = message.includes("\n") || estimateTextWidth(message, text.size) > measureW * 1.25;
+  const overflows = message.length > 0 && pillFieldW > 0 && (plainlyMultiline || pillTextH > text.lineHeight + 0.5);
   // packages/mobile's composer, once expanded, stays expanded until its draft is empty
   // (`useEffect(() => { if (expanded && draftEmpty) setExpanded(false) })`), so deleting back
   // to one line doesn't fold it back into the pill mid-edit.
@@ -161,14 +175,14 @@ function usePillExpansion(message: string) {
   const expanded = phone ? !empty && (overflows || held) : overflows;
   const measure =
     pillFieldW > 0 && message.length > 0 ? (
-      <text absolute={{ left: 0, top: 0 }} w={pillFieldW - PILL_INPUT_PAD_X * 2} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={(r) => setPillTextH(r.h)}>
+      <text absolute={{ left: 0, top: 0 }} w={measureW} size={text.size} lineHeight={text.lineHeight} tracking={text.tracking} hidden inert onSize={(r) => setPillTextH(r.h)}>
         {message.endsWith("\n") ? `${message} ` : message}
       </text>
     ) : null;
   return { expanded, measure, notePillFieldW };
 }
 
-/** How far ahead of the text the expanded field opens its next line (as `PILL_EXPAND_EARLY` for the pill). */
+/** How far ahead of the text the expanded field opens its next line (as `PILL_EXPAND_EARLY_EM` for the pill). */
 const WRAP_AHEAD = "MM";
 /** The expanded field's text inset (`px`) and the room above and below its lines (`pt`, `pb`). */
 const FIELD_PAD_X = 16;

@@ -475,10 +475,11 @@ function ProgressFoldHead({
 }: {
   label: string;
   count: number;
-  open: boolean;
+  /** Without it the section never folds: the head is just its label and count. */
+  open?: boolean;
   first?: boolean;
   action?: { label: string; onPress: () => void };
-  onToggle: () => void;
+  onToggle?: () => void;
 }) {
   const tk = useTokens();
   const l = stripLook(tk);
@@ -487,19 +488,32 @@ function ProgressFoldHead({
   const labelColor = mixOklch(tk.c.foreground, 44, "transparent");
   return (
     <row minH={Math.round(s.label * 1.45)} mt={first ? 0 : s.sectionMt} mb={s.sectionMb} align="center" gap={8}>
-      <row role="button" focusable label={label} expanded={open} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onToggle}>
-        <text {...text.label} color={labelColor} hoverColor={tk.c.textStrong} nowrap truncate>
-          {label}
-        </text>
-        {count > 0 ? (
-          <text {...text.label} color={tk.c.textWeak} nowrap>
-            {String(count)}
+      {onToggle ? (
+        <row role="button" focusable label={label} expanded={open ?? false} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onToggle}>
+          <text {...text.label} color={labelColor} hoverColor={tk.c.textStrong} nowrap truncate>
+            {label}
           </text>
-        ) : null}
-        <box rotate={open ? Math.PI : 0} motion={{ dur: 0.24 }}>
-          <Icon icon={Icons.stella.ChevronDown} size={s.label} strokeWidth={1.5} color={tk.c.textWeak} />
-        </box>
-      </row>
+          {count > 0 ? (
+            <text {...text.label} color={tk.c.textWeak} nowrap>
+              {String(count)}
+            </text>
+          ) : null}
+          <box rotate={open ? Math.PI : 0} motion={{ dur: 0.24 }}>
+            <Icon icon={Icons.stella.ChevronDown} size={s.label} strokeWidth={1.5} color={tk.c.textWeak} />
+          </box>
+        </row>
+      ) : (
+        <row role="heading" label={label} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2}>
+          <text {...text.label} color={labelColor} nowrap truncate>
+            {label}
+          </text>
+          {count > 0 ? (
+            <text {...text.label} color={tk.c.textWeak} nowrap>
+              {String(count)}
+            </text>
+          ) : null}
+        </row>
+      )}
       {action ? (
         <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
           <text {...text.label} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
@@ -577,7 +591,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   // as they left it. Running and waiting tasks used to open unfolded, and stay so once done, which
   // spread long checklists down the menu.
   const isTaskExpanded = useCallback((task: TaskItem): boolean => expandOverrides.get(task.id) ?? false, [expandOverrides]);
-  const isCompactTaskExpanded = isTaskExpanded;
   const toggleTask = useCallback((taskId: string, nextExpanded: boolean) => {
     setStoredExpansion((prev) => {
       const overrides = new Map(prev.overrides);
@@ -598,19 +611,14 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const messages = useChatMessages();
   const board = useActivityBoard(conversationId, allTasks);
   const showBoard = !searching && (board.itemCount > 0 || focus !== undefined);
-  const [openBoardItems, setOpenBoardItems] = useState<ReadonlySet<string>>(() => new Set());
+  // Board items the user unfolded or folded; the rest follow their section's default.
+  const [boardItemOverrides, setBoardItemOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const toggleBoardItem = useCallback((id: string, next: boolean) => {
-    setOpenBoardItems((prev) => {
-      const copy = new Set(prev);
-      if (next) copy.add(id);
-      else copy.delete(id);
-      return copy;
-    });
+    setBoardItemOverrides((prev) => new Map(prev).set(id, next));
   }, []);
   const [openFolds, setOpenFolds] = useState<{ older: boolean; earlier: boolean }>({ older: false, earlier: false });
-  // Progress popover folds: Working follows the running count (open for 1–3, folded for 4+) until the
-  // user toggles it; Done starts folded.
-  const [progressFolds, setProgressFolds] = useState<{ working: boolean | null; done: boolean }>({ working: null, done: false });
+  // Progress popover: Working is always open and Done starts folded.
+  const [progressFolds, setProgressFolds] = useState<{ done: boolean }>({ done: false });
 
   const dismissals = useBoardDismissals();
   // Task rows the user cleared off the board on this computer.
@@ -767,11 +775,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
   if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule && !showBoard) return renderEmpty ? <>{renderEmpty()}</> : null;
 
-  const list = (rows: readonly ActivityRow[]) => (
+  const list = (rows: readonly ActivityRow[], isExpanded: (task: TaskItem) => boolean = isTaskExpanded) => (
     <TasksList
       rows={rows}
-      isTaskExpanded={isTaskExpanded}
-      isCompactTaskExpanded={isCompactTaskExpanded}
+      isTaskExpanded={isExpanded}
+      isCompactTaskExpanded={isExpanded}
       onToggleTask={toggleTask}
       onSelectTask={handleSelectTask}
       onDismissTask={dismissTask}
@@ -780,7 +788,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       steps={board.steps}
     />
   );
-  const boardRow = (item: (typeof boardWorking)[number], dot = false) =>
+  const boardRow = (item: (typeof boardWorking)[number], dot = false, openByDefault = false) =>
     conversationId ? (
       <BoardItemRow
         key={item.id}
@@ -789,7 +797,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         messages={messages}
         steps={board.steps}
         tasks={allTasks}
-        expanded={openBoardItems.has(item.id)}
+        expanded={boardItemOverrides.get(item.id) ?? openByDefault}
         onToggle={toggleBoardItem}
         {...(boardConversationId === conversationId ? { onDismiss: dismissBoardItem } : {})}
         dot={dot}
@@ -810,7 +818,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showSchedule = focus === undefined && hasSchedule;
     // The Progress popover folds its sections so a long run of tasks doesn't scroll forever.
     const foldProgress = focus === "progress";
-    const workingOpen = progressFolds.working ?? workingCount <= 3;
+    // In the Progress popover each running item shows its steps while 1–3 run; with 4+ they start
+    // folded to their one line. Either way the user's own unfold or fold sticks.
+    const stepsOpenByDefault = foldProgress && workingCount <= 3;
+    const isWorkingTaskExpanded = (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault;
     // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
     if (focus !== undefined && !foldProgress && needsCount === 0 && workingCount === 0 && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.
@@ -848,31 +859,23 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {foldProgress ? (
                   (heads.push("Working"),
                   (
-                    <ProgressFoldHead
-                      label="Working"
-                      count={workingCount}
-                      open={workingOpen}
-                      first={heads.length === 1}
-                      onToggle={() => setProgressFolds((prev) => ({ ...prev, working: !workingOpen }))}
-                    />
+                    <ProgressFoldHead label="Working" count={workingCount} first={heads.length === 1} />
                   ))
                 ) : (
                   head("Working")
                 )}
-                <Reveal open={!foldProgress || workingOpen}>
-                  <col gap={2} minW={0}>
-                    {boardWorking.map((item) => boardRow(item))}
-                    {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
-                    {visibleActivity.paused.map((group) => (
-                      <col key={group.key} mt={6}>
-                        <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
-                          {agentPauseLabel(group.pause)}
-                        </text>
-                        {list(group.rows)}
-                      </col>
-                    ))}
-                  </col>
-                </Reveal>
+                <col gap={2} minW={0}>
+                  {boardWorking.map((item) => boardRow(item, false, stepsOpenByDefault))}
+                  {visibleActivity.active.length > 0 ? list(visibleActivity.active, isWorkingTaskExpanded) : null}
+                  {visibleActivity.paused.map((group) => (
+                    <col key={group.key} mt={6}>
+                      <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
+                        {agentPauseLabel(group.pause)}
+                      </text>
+                      {list(group.rows, isWorkingTaskExpanded)}
+                    </col>
+                  ))}
+                </col>
               </col>
             ) : null}
             {showParked ? (

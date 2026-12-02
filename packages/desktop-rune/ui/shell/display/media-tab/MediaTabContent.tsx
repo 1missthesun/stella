@@ -93,6 +93,9 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
 }
 
 const IMAGE_ZOOM = 2;
+const RASTER_BUCKET_PT = 128;
+// Covers the default floating frame before its first layout; resizing/expanding asks for more.
+const INITIAL_RASTER_PT = 768;
 /** Pointer travel (points) past which a press on the image is a drag, not a click: the engine's click slop. */
 const PRESS_SLOP = 4;
 
@@ -105,6 +108,7 @@ const ORIGIN: Point = { x: 0, y: 0 };
  */
 function useImageZoom(resetKey: string) {
   const [zoomed, setZoomed] = useState(false);
+  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
   const [pan, setPan] = useState<Point>(ORIGIN);
   const [panning, setPanning] = useState(false);
   const frame = useRef({ w: 0, h: 0 });
@@ -168,7 +172,11 @@ function useImageZoom(resetKey: string) {
     panning,
     toggle,
     drag,
-    onFrameSize: (s: { w: number; h: number }) => (frame.current = s),
+    rasterPt: frameBucket * (zoomed ? IMAGE_ZOOM : 1),
+    onFrameSize: (s: { w: number; h: number }) => {
+      frame.current = s;
+      if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
+    },
     onImageSize: (s: { w: number; h: number }) => (shown.current = s),
   };
 }
@@ -206,8 +214,10 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           }}
         >
           <image
+            key={active.url}
             src={active.url}
             fit="contain"
+            maxRasterPt={zoom.rasterPt}
             maxW="full"
             maxH="full"
             selfAlign="center"

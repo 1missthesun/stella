@@ -336,6 +336,8 @@ export type ImageProps = BoxProps & {
   /** A path, file:// URL, blob:<id>, data: URL or http(s) URL. SVG works too. */
   src: string;
   fit?: "cover" | "contain" | "stretch";
+  /** Longest displayed side, with zoom, in points. Bounds static JPEG/PNG blob decoding without changing layout or the source. */
+  maxRasterPt?: number;
   tint?: Color;
   /** `"none"`: fetched with no Referer, for media a site hotlinks (web; the desktop engine never sends one). */ referrer?: "none";
   /** Once its source has loaded: the size it draws at (0 × 0 when its header doesn't say). */

@@ -164,7 +164,43 @@ pub fn load(eng: &Engine, src: &str, size: f32) -> Option<rune::image::Image> {
     Some(img)
 }
 
-/// Evicts any decoded image cached for `blob:<id>` (and sized SVG variants of it) when the host
+/// PNG animation's acTL chunk, when present, is before the first IDAT. Do not send
+/// animated images through the still-image thumbnail decoder.
+fn static_photo(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        return true;
+    }
+    let Some(mut chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else { return false };
+    while let Some(header) = chunks.get(..8) {
+        match &header[4..] {
+            b"IDAT" => return true,
+            b"acTL" => return false,
+            _ => {}
+        }
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let Some(rest) = len.checked_add(12).and_then(|end| chunks.get(end..)) else { break };
+        chunks = rest;
+    }
+    false
+}
+
+fn load_photo(eng: &Engine, src: &str, max_pt: f32) -> Option<rune::image::Image> {
+    let id = src.strip_prefix("blob:")?.parse().ok()?;
+    let bucket = (max_pt / 128.0).ceil() * 128.0;
+    let key = format!("{src}\0photo:{bucket}");
+    if let Some(img) = IMAGES.with(|m| m.borrow_mut().get(&key)) {
+        return Some(img);
+    }
+    let bytes = eng.blobs.get(&id)?;
+    if !static_photo(bytes) {
+        return None;
+    }
+    let img = CACHE.with(|c| Some(c.borrow().as_ref()?.load_scaled(bytes.clone(), bucket, DECODE_SCALE)))?;
+    IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
+    Some(img)
+}
+
+/// Evicts any decoded image cached for `blob:<id>` (including scaled variants) when the host
 /// frees the blob.
 pub fn forget_blob(id: u32) -> bool {
     IMAGES.with(|m| m.borrow_mut().forget_blob(id))
@@ -252,7 +288,10 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         (None, Some(h)) => h,
         (None, None) => 64.0,
     };
-    let Some(img) = load(eng, src, size) else {
+    let img = p.max_raster_pt.filter(|pt| pt.is_finite() && *pt > 0.0)
+        .and_then(|pt| load_photo(eng, src, pt))
+        .or_else(|| load(eng, src, size));
+    let Some(img) = img else {
         SHOWN.with(|m| m.borrow_mut().remove(&n));
         return el();
     };

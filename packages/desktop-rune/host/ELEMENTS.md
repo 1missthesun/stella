@@ -98,6 +98,8 @@ or calls `engine.window.close(id)`. Inside, `windowDrag` / `noWindowDrag` mark d
 | `list` | virtualized column (only rows near the viewport are built); inside a `scrollY` box |
 | `webview` | lazy OS webview (wry) in this element's rect |
 
+On an `image`, `maxRasterPt` optionally caps a static JPEG or PNG blob to the longest needed side (in points, including visual zoom). It does not change the original aspect ratio or layout, and leaves animations untouched.
+
 Containers also take GPU effects (`fx`, `light`, `lit`): see Effects below.
 
 ### Common props (every element)

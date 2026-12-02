@@ -757,7 +757,8 @@ const itemMenu = (id: string, at: { x: number; y: number }, windowId?: string) =
 function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: ViewerSurface; active: boolean }) {
   useLayoutEffect(() => () => viewerItems.setMenu(item.id, null), [item.id]);
   return (
-    <RetainedSurface id={`file-viewer-item-${surface === DOCKED ? "docked" : "window"}-${item.id}`} active={active} layered>
+    // The header already names the new file: never fade the previous file over its body.
+    <RetainedSurface id={`file-viewer-item-${surface === DOCKED ? "docked" : "window"}-${item.id}`} active={active} layered instant>
       <ViewerSurfaceContext value={surface}>
         <ViewerItemContext value={item.id}>
           <DeferredDisplayContent render={item.render} immediate={IMMEDIATE_KINDS.has(item.kind)} />
@@ -998,13 +999,15 @@ const NO_IDS: readonly string[] = [];
 
 const MAX_WARM_VIEWERS = 8;
 const MAX_WARM_FRAMES = 3;
-const MAX_WARM_PDFS = 3;
+const MAX_WARM_PDFS = 1;
+const MAX_WARM_IMAGES = 2;
+const PREVIEW_CLOSE_GRACE_MS = 1_500;
 const MAX_WARM_MEDIA = 2;
 
 /** A Stella View is a running program, not a page to keep warm: a closed one lets go (its host keeps the run a minute, so reopening is still instant) instead of running hidden for good, and a local App's helper stops with it. A minimized one keeps running. */
 const isStellaView = (tab: DisplayTab): boolean => tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath);
 
-const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "light" => {
+const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "image" | "media" | "light" => {
   if (isStellaView(tab)) return "skip";
   switch (tab.kind) {
     case "app":
@@ -1015,6 +1018,8 @@ const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "li
       return "frame";
     case "pdf":
       return "pdf";
+    case "image":
+      return "image";
     case "video":
     case "audio":
       return "media";
@@ -1025,11 +1030,12 @@ const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "li
 
 const sameIdList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
 
-const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, trayIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
+const trimWarmPool = (recent: readonly string[], keepPreviewsWarm: boolean, openDocIds: ReadonlySet<string>, trayIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
   const kept: string[] = [];
   let warmCount = 0;
   let frames = 0;
   let pdfs = 0;
+  let images = 0;
   let media = 0;
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     const id = recent[i]!;
@@ -1047,12 +1053,16 @@ const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>
     const bucket = warmBucketOf(tab);
     if (bucket === "skip" || warmCount >= MAX_WARM_VIEWERS) continue;
     if (bucket === "frame" && frames >= MAX_WARM_FRAMES) continue;
-    if (bucket === "pdf" && pdfs >= MAX_WARM_PDFS) continue;
+    // A preview that was only visited isn't an open document tab. Keep a brief return path
+    // for rapid browsing, then release its mounted image or native PDF surface.
+    if (bucket === "pdf" && (!keepPreviewsWarm || pdfs >= MAX_WARM_PDFS)) continue;
+    if (bucket === "image" && (!keepPreviewsWarm || images >= MAX_WARM_IMAGES)) continue;
     if (bucket === "media" && media >= MAX_WARM_MEDIA) continue;
     kept.push(id);
     warmCount += 1;
     if (bucket === "frame") frames += 1;
     else if (bucket === "pdf") pdfs += 1;
+    else if (bucket === "image") images += 1;
     else if (bucket === "media") media += 1;
   }
   kept.reverse();
@@ -1062,6 +1072,17 @@ const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>
 /** Open document tabs plus a bounded pool of recently viewed items stay mounted, suspended in DOCKED, so reopening and sibling switches are instant. */
 const useKeptIds = (fileId: string | null, detached: readonly { name: string; fileId: string }[], tabs: readonly DisplayTab[], sidebarTabs: readonly SidebarTab[]): readonly string[] => {
   const [recent, setRecent] = useState(NO_IDS);
+  const browsing = fileId !== null;
+  const [previewGrace, setPreviewGrace] = useState(browsing);
+  useEffect(() => {
+    if (browsing) {
+      setPreviewGrace(true);
+      return;
+    }
+    if (!previewGrace) return;
+    const timer = setTimeout(() => setPreviewGrace(false), PREVIEW_CLOSE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [browsing, previewGrace]);
   const prevDetachedRef = useRef<readonly string[]>(NO_IDS);
   const openDocIds = useMemo(() => new Set(sidebarTabs.filter(isDocumentTab).map((tab) => tab.location as string)), [sidebarTabs]);
   const { items: trayItems } = useMinimizedTray();
@@ -1075,7 +1096,7 @@ const useKeptIds = (fileId: string | null, detached: readonly { name: string; fi
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab] as const)), [tabs]);
   let next = recent.filter((id) => tabById.has(id) && !closedDetached.has(id));
   if (fileId && tabById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
-  const trimmed = trimWarmPool(next, openDocIds, trayIds, (id) => tabById.get(id) ?? null);
+  const trimmed = trimWarmPool(next, browsing || previewGrace, openDocIds, trayIds, (id) => tabById.get(id) ?? null);
   if (!sameIdList(trimmed, recent)) setRecent(trimmed);
   return trimmed;
 };
@@ -1084,7 +1105,8 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
   const { fileId, mode, detached } = useFileViewer();
   const { tabs } = useDisplayTabList();
   const sidebarTabs = useSidebarOpenTabs();
-  const kept = useKeptIds(fileId, detached, tabs, sidebarTabs);
+  const tearing = useSyncExternalStore(viewerTear.subscribe, viewerTear.get);
+  const kept = useKeptIds(fileId ?? tearing, detached, tabs, sidebarTabs);
   const itemOf = (id: string) => tabs.find((tab) => tab.id === id) ?? null;
   const item = fileId ? itemOf(fileId) : null;
   const dockedVisible = Boolean(item) && (mode === "stage" || !hiddenForExclusiveTab);
@@ -1112,7 +1134,6 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
     bodies.push({ item: shown, surface: DOCKED, active: id === fileId && dockedVisible });
   }
   bodies.sort((a, b) => a.item.ord - b.item.ord);
-  const tearing = useSyncExternalStore(viewerTear.subscribe, viewerTear.get);
   const carried = tearing && !item ? itemOf(tearing) : null;
   const hasDocked = bodies.some((body) => body.surface === DOCKED) || Boolean(carried);
 

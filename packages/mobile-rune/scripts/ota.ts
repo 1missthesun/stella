@@ -14,6 +14,8 @@
 //       dl.stella.sh (R2 bucket stella-files): files first, under mobile-ota/files/<sha256>
 //       (immutable), then the pointer mobile-ota/<channel>/<platform>/<abi>.json. --native-ref
 //       refuses when any native input differs from that commit's (the OTA would match no binary).
+//       A bundle's bundle.json (js/build.ts) must record this tree's ABI, the channel's backend
+//       and the digest of its files as they are now, or a production publish stops before signing.
 //       --rollback publishes a signed "run the baked bundle" manifest instead. --out writes the
 //       files there and uploads nothing (a local test server).
 //   bun scripts/ota.ts keygen --out <dir>
@@ -25,13 +27,13 @@
 // any field. See the README's "Over-the-air JS updates".
 
 import { spawnSync } from "node:child_process";
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { bundleDigest, bundleFiles, type BundleInfo, nativeAbi as abiOf, nativeInputs, PLATFORMS, type Platform, REPO } from "./native-abi";
 
 const MOBILE = path.resolve(import.meta.dir, "..");
-const REPO = path.resolve(MOBILE, "../..");
 const BUCKET = process.env.R2_BUCKET || "stella-files";
 const RELEASES = (process.env.STELLA_RELEASES_URL || "https://dl.stella.sh").replace(/\/+$/, "");
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -45,9 +47,6 @@ const TRUSTED: Record<string, string> = {
 };
 const CHANNEL_KEY: Record<string, string> = { production: "prod-2026-12", development: "dev-2026-12" };
 
-type Platform = "ios" | "android";
-const PLATFORMS: Platform[] = ["ios", "android"];
-
 const [mode, ...args] = process.argv.slice(2);
 const option = (name: string) => {
   const i = args.indexOf(`--${name}`);
@@ -59,7 +58,6 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 const log = (message: string) => console.error(`[ota] ${message}`);
-const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const run = (cmd: string, cmdArgs: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => {
   const r = spawnSync(cmd, cmdArgs, { encoding: "utf8", maxBuffer: 1 << 28, cwd: opts.cwd ?? REPO, env: opts.env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
   if (r.status !== 0) fail(`${cmd} ${cmdArgs.slice(0, 3).join(" ")} exited ${r.status ?? r.error?.message}: ${(r.stderr || "").slice(-800)}`);
@@ -72,37 +70,13 @@ const platformArg = (): Platform => {
 
 // ── The native ABI ─────────────────────────────────────────────────────────────────────────────
 
-/** Repo-relative paths whose contents make up a platform's native side. */
-const nativeInputs = (platform: Platform) => [
-  "packages/mobile-rune/engine/Cargo.toml",
-  "packages/mobile-rune/engine/Cargo.lock",
-  "packages/mobile-rune/engine/rust-toolchain.toml",
-  "packages/mobile-rune/engine/src",
-  "packages/mobile-rune/engine/include",
-  // The desktop engine's modules the phone engine includes by path, and its device-link crate.
-  "packages/desktop-rune/engine/src",
-  "packages/desktop-rune/p2p",
-  // The fonts the binary registers and the JS names by path.
-  "packages/desktop-rune/ui/theme/fonts",
-  ...(platform === "ios"
-    ? ["packages/mobile-rune/ios", "packages/mobile-rune/scripts/build-ios.sh"]
-    : ["packages/mobile-rune/android", "packages/mobile-rune/scripts/build-android.sh"]),
-];
-
-/** The files of those inputs, tracked or not (ignored ones aside), sorted: the same list on any machine. */
-const nativeFiles = (platform: Platform) =>
-  run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...nativeInputs(platform)])
-    .split("\0")
-    .filter((f) => f && fs.existsSync(path.join(REPO, f)) && fs.statSync(path.join(REPO, f)).isFile())
-    .filter((f, i, all) => all.indexOf(f) === i)
-    .sort();
-
+/** This checkout's native ABI (scripts/native-abi.ts). */
 export const nativeAbi = (platform: Platform) => {
-  const files = nativeFiles(platform);
-  if (files.length < 50) fail(`only ${files.length} native files found for ${platform}: is this the repo?`);
-  const h = createHash("sha256");
-  for (const f of files) h.update(`${f}\0${sha256(fs.readFileSync(path.join(REPO, f)))}\n`);
-  return `${platform}-${h.digest("hex").slice(0, 20)}`;
+  try {
+    return abiOf(platform);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
 };
 
 // ── The baked bundle's description ───────────────────────────────────────────────────────────────
@@ -112,25 +86,10 @@ const channelOf = (backend: string) => (backend === "prod" ? "production" : back
 const readBundleInfo = (jsDir: string) => {
   const file = path.join(jsDir, "bundle.json");
   if (!fs.existsSync(file)) fail(`${jsDir} has no bundle.json: build it with js/build.ts`);
-  return JSON.parse(fs.readFileSync(file, "utf8")) as { jsVersion: number; commit: string };
+  return JSON.parse(fs.readFileSync(file, "utf8")) as BundleInfo;
 };
 
 // ── Publishing ───────────────────────────────────────────────────────────────────────────────────
-
-/** app.js and the assets it names, relative to the built js dir (bundle.json and stray files stay out). */
-const bundleFiles = (jsDir: string) => {
-  const files = ["app.js"];
-  const assets = path.join(jsDir, "assets");
-  if (fs.existsSync(assets)) {
-    for (const name of fs.readdirSync(assets, { recursive: true }).map(String).sort()) {
-      if (fs.statSync(path.join(assets, name)).isFile()) files.push(`assets/${name.replace(/\\/g, "/")}`);
-    }
-  }
-  return files.map((p) => {
-    const data = fs.readFileSync(path.join(jsDir, p));
-    return { path: p, sha256: sha256(data), size: data.length };
-  });
-};
 
 const r2Put = (key: string, file: string, contentType: string, cacheControl: string) => {
   if (process.env.R2_ENDPOINT && process.env.R2_BUCKET) {
@@ -201,7 +160,21 @@ const publish = async () => {
       }
       const info = readBundleInfo(jsDir);
       const files = bundleFiles(jsDir);
-      const bundleId = sha256(files.map((f) => `${f.path}\0${f.sha256}\n`).join(""));
+      const bundleId = bundleDigest(files);
+      // The bundle's own record of what it was built against (js/build.ts), checked before anything
+      // is signed: a bundle built in another checkout (another native bridge, another backend) or
+      // changed since its build must not be certified for this tree's ABI. Production always; a
+      // development --js test bundle may be hand-made, so there a gap is only reported.
+      const problems: string[] = [];
+      if (info.bundleId !== bundleId) problems.push(info.bundleId ? `its files changed after it was built (digest ${bundleId.slice(0, 12)}, built as ${info.bundleId.slice(0, 12)})` : "its bundle.json records no digest of its files");
+      if (info.abi?.[platform] !== abi) problems.push(info.abi?.[platform] ? `it was built against native ABI ${info.abi[platform]}, not this tree's ${abi}` : `its bundle.json records no ${platform} native ABI`);
+      const wantBackend = channel === "production" ? "prod" : "dev";
+      if (info.backend !== wantBackend) problems.push(`it was built for backend ${info.backend ?? "(none)"}, not ${wantBackend}`);
+      if (problems.length) {
+        const text = `the bundle in ${jsDir} doesn't match what this ${channel} OTA would certify:\n  ${problems.join("\n  ")}\nBuild it in this checkout (leave out --js), at the binary's native side.`;
+        if (channel === "production" || !option("js")) fail(text);
+        log(`warning: ${text}`);
+      }
       manifest = { format: 1, platform, channel, abi, jsVersion: info.jsVersion, bundleId, files, commit: info.commit, createdAt };
     }
     const text = JSON.stringify(manifest);
@@ -251,7 +224,9 @@ if (mode === "abi") {
   const jsDir = option("js") ?? fail("pass --js <built js dir>");
   const backend = option("backend") ?? fail("pass --backend dev|prod|<url>");
   const info = readBundleInfo(jsDir);
-  console.log(JSON.stringify({ abi: nativeAbi(platform), jsVersion: info.jsVersion, commit: info.commit, channel: channelOf(backend) }));
+  const abi = nativeAbi(platform);
+  if (info.abi?.[platform] && info.abi[platform] !== abi) fail(`the baked bundle was built against native ABI ${info.abi[platform]}, not this tree's ${abi}`);
+  console.log(JSON.stringify({ abi, jsVersion: info.jsVersion, commit: info.commit, channel: channelOf(backend) }));
 } else if (mode === "publish") {
   await publish();
 } else if (mode === "keygen") {

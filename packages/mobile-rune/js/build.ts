@@ -11,6 +11,7 @@ import path from "node:path";
 import ts from "typescript";
 import { webBuildEnv } from "../../desktop/electron/source/build-web";
 import { replacementFor, resolveSpecifier, viteCompatPlugin } from "../../desktop-rune/host/vite-compat";
+import { bundleDigest, bundleFiles, type BundleInfo, nativeAbi, PLATFORMS } from "../scripts/native-abi";
 
 const MOBILE = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(MOBILE, "../..");
@@ -315,7 +316,16 @@ const entry = result.outputs.find((o) => o.kind === "entry-point")!;
 }
 // Which bundle this is, for over-the-air updates (scripts/ota.ts): a later build is a newer version.
 {
+  // What it was built against, which scripts/ota.ts checks before it signs the bundle for phones:
+  // this checkout's native ABI per platform, the backend, and the digest of its files as written.
   const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: REPO }).stdout.toString().trim();
-  fs.writeFileSync(path.join(outDir, "bundle.json"), JSON.stringify({ jsVersion: Math.floor(startedAt / 1000), commit }) + "\n");
+  const info: BundleInfo = {
+    jsVersion: Math.floor(startedAt / 1000),
+    commit,
+    backend: backend ?? null,
+    abi: Object.fromEntries(PLATFORMS.map((p) => [p, nativeAbi(p)])),
+    bundleId: bundleDigest(bundleFiles(outDir)),
+  };
+  fs.writeFileSync(path.join(outDir, "bundle.json"), JSON.stringify(info) + "\n");
 }
 console.log(`app.js ${(fs.statSync(entry.path).size / 1024).toFixed(0)} KB in ${Date.now() - startedAt} ms → ${outDir}`);

@@ -118,6 +118,14 @@
       "analytics_engine_datasets": [
         { "binding": "COUNTS", "dataset": "stella_anonymous_counts" }
       ],
+      "d1_databases": [
+        {
+          "binding": "COUNTS_DB",
+          "database_name": "stella-v2-counts",
+          "database_id": "e41c31fc-7c3c-4987-be89-039da33e77e1",
+          "migrations_dir": "migrations"
+        }
+      ],
       "services": [
         {
           "binding": "AUTH_KEYS",

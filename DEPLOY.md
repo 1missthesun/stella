@@ -161,6 +161,7 @@ a git checkout run from source by the native launchers.
 | GitHub App `stella-agent-cloud` (one app; only prod has its secrets) | callback `https://auth-dev.stella.sh/api/cloud/projects/github/callback` | callback/setup `https://auth.stella.sh/api/cloud/projects/github/callback`, webhook `https://auth.stella.sh/api/cloud/projects/github/webhook` |
 | Model gateway | `stella-v2-model-gateway-dev` | `stella-v2-model-gateway` |
 | D1 | `stella-v2-dev` | `stella-v2-prod` |
+| D1 counts ledger (telemetry worker; anonymous counts only, never joined to accounts) | `stella-v2-counts-dev` | `stella-v2-counts` |
 | App source (Artifacts) | `stella-app-dev` | `stella-app-prod` |
 | Website + web chat | Worker `stella-website-dev` (`stella-website-dev.fromyou.workers.dev`) | Worker `stella-website-prod` on `stella.sh` (Vercel kept as fallback, see the cutover below) |
 | Mobile OTA channel | `preview` | `production` |
@@ -224,6 +225,8 @@ cd ../cloud-builder && bunx wrangler d1 migrations apply stella-v2-dev --remote
 env -u CLOUDFLARE_API_TOKEN bun run deploy:dev            # cloud-builder
 cd ../model-gateway && env -u CLOUDFLARE_API_TOKEN bun run deploy:dev
 # then telemetry, browser-gateway, apps-host: bun run deploy:dev
+#   telemetry's counts ledger first, from workers/telemetry:
+#   bunx wrangler d1 migrations apply stella-v2-counts-dev --remote
 
 # prod
 cd workers/app-compiler && env -u CLOUDFLARE_API_TOKEN bun run deploy:production
@@ -231,6 +234,8 @@ cd ../cloud-builder && bunx wrangler d1 migrations apply stella-v2-prod --env pr
 env -u CLOUDFLARE_API_TOKEN bun run deploy:production
 cd ../model-gateway && env -u CLOUDFLARE_API_TOKEN bun run deploy:production
 # then telemetry, browser-gateway, apps-host: bun run deploy:production
+#   telemetry's counts ledger first, from workers/telemetry:
+#   bunx wrangler d1 migrations apply stella-v2-counts --env production --remote
 # canvas-share (only when it changed): bun run deploy
 ```
 

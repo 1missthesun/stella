@@ -136,7 +136,9 @@ object DebugDriver {
         val bmp = android.graphics.Bitmap.createBitmap(maxOf(1, et.width), maxOf(1, et.height), android.graphics.Bitmap.Config.ARGB_8888)
         bmp.eraseColor(android.graphics.Color.MAGENTA)
         et.draw(android.graphics.Canvas(bmp))
-        File(et.context.filesDir, "field.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        // PNG encoding is worker-thread work (Bitmap.compress); the drawing above stays on the UI thread.
+        val out = File(et.context.filesDir, "field.png")
+        Thread({ out.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }, "snapfield").start()
         val r = android.graphics.Rect()
         val vis = et.getGlobalVisibleRect(r)
         val parent = et.parent as android.view.ViewGroup

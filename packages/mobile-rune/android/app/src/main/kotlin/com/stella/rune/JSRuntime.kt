@@ -403,12 +403,27 @@ class JSRuntime(private val context: Context) {
 
   private fun bytesOf(v: V8Value?): ByteArray? = when (v) {
     is V8ValueString -> v.value.toByteArray(Charsets.UTF_8)
-    is V8ValueTypedArray -> withView(v) { bb, off, len -> ByteArray(len).also { bb.get(off, it, 0, len) } }
+    is V8ValueTypedArray -> withView(v) { bb, off, len -> copyOut(bb, off, len) }
     is V8ValueArrayBuffer -> {
       val bb = v.byteBuffer
-      ByteArray(bb.capacity()).also { bb.get(0, it, 0, it.size) }
+      copyOut(bb, 0, bb.capacity())
     }
     else -> null
+  }
+
+  /**
+   * `len` bytes of `bb` from `off`, in one bulk copy. The absolute `get(index, dst, …)` is API 35,
+   * so this reads through a duplicate (a view sharing V8's memory, its own position) whose position
+   * it moves, leaving `bb` itself as it was for anyone else holding it.
+   */
+  private fun copyOut(bb: java.nio.ByteBuffer, off: Int, len: Int): ByteArray {
+    val out = ByteArray(len)
+    if (len > 0) {
+      val view = bb.duplicate()
+      view.position(off)
+      view.get(out, 0, len)
+    }
+    return out
   }
 
   /**

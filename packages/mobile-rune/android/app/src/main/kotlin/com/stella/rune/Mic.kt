@@ -5,8 +5,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -30,6 +33,12 @@ import java.util.concurrent.Executors
  *
  * The recorder opens on its own thread (never the one the app draws on) and a reader thread
  * delivers ~40 ms at a time. Live voice (VoicePeer) takes the microphone with `holdForVoice`.
+ *
+ * While it records, MicService (a foreground service of type `microphone`, with its notification)
+ * keeps the microphone and network Stella's when the app leaves the screen. When the system gives
+ * the microphone to someone else (a call, another app recording) Android silences this recorder
+ * rather than stopping it: that ends dictation as `failed`, and the UI keeps and transcribes what
+ * was said up to then.
  */
 object Mic {
   private const val RATE = 16_000
@@ -49,6 +58,9 @@ object Mic {
   private var record: AudioRecord? = null
   /** True while dictation records (main thread). */
   val isRecording get() = running
+
+  private var watching: AudioManager.AudioRecordingCallback? = null
+  private var modeWatch: AudioManager.OnModeChangedListener? = null
 
   /** The generation the reader delivers for (0: none), and when a stop asked for the rest (elapsed ns, 0: none). */
   @Volatile private var readGen = 0
@@ -162,6 +174,8 @@ object Mic {
           // packages/mobile keeps the screen awake while it records (`keepAwake`).
           App.activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
           read(opened, g, stand)
+          MicService.start(App.appContext)
+          watchForTakeover(opened, g)
           reply(m, JSONObject().put("sampleRate", RATE))
         }
       } catch (t: Throwable) {
@@ -224,16 +238,57 @@ object Mic {
     main.postDelayed({ if (running && gen == g) finish("ended") }, 250)
   }
 
+  /** The notification's Stop (MicService): ends this dictation as the composer's check does. */
+  fun stopFromNotification() {
+    main.post { if (running) stop(gen) }
+  }
+
+  /** The system handing the microphone to a call or another app (it silences this recorder) ends dictation. */
+  private fun watchForTakeover(r: AudioRecord, g: Int) {
+    val am = App.appContext.getSystemService(AudioManager::class.java) ?: return
+    val session = r.audioSessionId
+    val cb = object : AudioManager.AudioRecordingCallback() {
+      override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+        if (!running || gen != g) return
+        val mine = configs.firstOrNull { it.clientAudioSessionId == session } ?: return
+        if (mine.isClientSilenced) finish("failed", "Another app took the microphone.")
+      }
+    }
+    am.registerAudioRecordingCallback(cb, main)
+    watching = cb
+    if (Build.VERSION.SDK_INT >= 31) {
+      val ml = AudioManager.OnModeChangedListener { mode ->
+        val call = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_SCREENING ||
+          mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT ||
+          // Stella's own live voice ends dictation before it takes the line (holdForVoice).
+          mode == AudioManager.MODE_IN_COMMUNICATION
+        if (call) main.post { if (running && gen == g) finish("failed", "A call took the microphone.") }
+      }
+      am.addOnModeChangedListener(worker, ml)
+      modeWatch = ml
+    }
+  }
+
+  private fun unwatch() {
+    val am = App.appContext.getSystemService(AudioManager::class.java) ?: return
+    watching?.let { am.unregisterAudioRecordingCallback(it) }
+    watching = null
+    if (Build.VERSION.SDK_INT >= 31) modeWatch?.let { am.removeOnModeChangedListener(it) }
+    modeWatch = null
+  }
+
   private fun finish(reason: String, message: String? = null) {
     val g = gen
     val wasRunning = running
     running = false
     readGen = 0
+    unwatch()
+    if (wasRunning) MicService.stop(App.appContext)
     // Wakes a reader blocked in read(); it releases the recorder as it leaves.
     record?.let { r -> try { r.stop() } catch (_: Throwable) {} }
     record = null
     App.activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    if (wasRunning) AppLog.write("info", "[mic] $reason")
+    if (wasRunning) AppLog.write("info", "[mic] $reason${if (message != null) ": $message" else ""}")
     val ev = JSONObject().put("gen", g).put("kind", reason)
     if (message != null) ev.put("message", message)
     event(ev)

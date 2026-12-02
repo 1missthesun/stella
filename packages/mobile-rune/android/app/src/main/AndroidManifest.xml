@@ -5,6 +5,9 @@
   <uses-permission android:name="android.permission.VIBRATE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- Dictation keeps recording with the app in the background (MicService). -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <!-- Live voice puts the phone in call mode, on the loudspeaker (VoicePeer.kt). -->
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
@@ -77,6 +80,10 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+    <service
+      android:name=".MicService"
+      android:foregroundServiceType="microphone"
+      android:exported="false" />
     <receiver
       android:name=".PushActionReceiver"
       android:exported="false" />

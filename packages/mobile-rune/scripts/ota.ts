@@ -191,6 +191,9 @@ const publish = async () => {
         const backend = channel === "production" ? "prod" : "dev";
         const r = spawnSync("bun", [path.join(MOBILE, "js/build.ts"), "--out", jsDir, "--backend", backend], { cwd: REPO, env, stdio: "inherit" });
         if (r.status !== 0) fail("the JS bundle failed to build");
+      }
+      // Production always (a --js dir too); development when built here (a --js test bundle may be anything).
+      if (channel === "production" || !option("js")) {
         const text = fs.readFileSync(path.join(jsDir, "app.js"), "utf8");
         const want = channel === "production" ? "stella-v2-cloud-builder-prod" : "stella-v2-cloud-builder-dev";
         const other = channel === "production" ? "stella-v2-cloud-builder-dev" : "stella-v2-cloud-builder-prod";

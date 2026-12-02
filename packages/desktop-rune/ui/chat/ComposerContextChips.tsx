@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useContext, useEffect, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
 import type { ShowCaptureAttachment } from "@stella/contracts";
 import type { ChatContext, ChatContextFile } from "@/shared/types/electron";
@@ -22,7 +22,7 @@ import { copyImage, fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "./context-menu";
 import { Icon, Icons, ImageLightbox, withStroke, type IconData } from "../kit";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../theme";
-import { PastedTextTile, TILE_SIZE, tileLook } from "./AttachmentTiles";
+import { OverflowCardCover, PastedTextTile, TILE_SIZE, tileLook } from "./AttachmentTiles";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
 import { pillColors, previewCard } from "./surfaces";
 
@@ -292,6 +292,13 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, re
   const t = useTokens();
   const id = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
+  // In a +N card, the open lightbox hides the card it was opened from.
+  const coverCard = useContext(OverflowCardCover);
+  useEffect(() => {
+    if (!coverCard || !previewOpen) return;
+    coverCard(true);
+    return () => coverCard(false);
+  }, [coverCard, previewOpen]);
   const look = tileLook(t);
   const edge = derive(t, "image-attachment-edge", (k) => mixOklch(k.c.foreground, k.dark ? 14 : 10, "transparent"));
   return (

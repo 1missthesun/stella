@@ -1,6 +1,7 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { createContext, Fragment, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
-import { derive, fontSize, mixOklch, useTokens, type Tokens } from "../theme";
+import { derive, fontSize, layer, mixOklch, useTokens, type Tokens } from "../theme";
 import { ChipShell } from "./ComposerContextChips";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
 import { previewCard } from "./surfaces";
@@ -10,6 +11,13 @@ export const ATTACHMENT_TILE_SIZE = TILE_SIZE;
 const TILE_GAP = 6;
 
 export type AttachmentTileItem = { key: string; node: ReactNode };
+
+/**
+ * A tile in a +N card says when its own lightbox covers the screen: the card drops under the
+ * lightbox's scrim with the rest of the chat rather than drawing over it (previews sit above
+ * lightboxes), and stays mounted so the lightbox it owns stays open.
+ */
+export const OverflowCardCover = createContext<((covered: boolean) => void) | null>(null);
 
 /** `.attachment-tile`: the 64pt muted tile every attachment sits in, brighter on hover. */
 export const tileLook = (t: Tokens) =>
@@ -39,7 +47,13 @@ function OverflowTile({ items }: { items: AttachmentTileItem[] }) {
   const id = useId();
   const hover = useHoverPreview();
   const [pinned, setPinned] = useState(false);
-  const open = pinned || hover.open;
+  const [covered, setCovered] = useState(false);
+  const open = pinned || hover.open || covered;
+  // A file opened from the card shows in the viewer: the card goes, rather than staying over it.
+  const viewing = useSyncExternalStore(fileViewer.subscribe, () => fileViewer.getSnapshot().fileId, () => null);
+  useEffect(() => {
+    if (viewing) setPinned(false);
+  }, [viewing]);
   return (
     <>
       <box
@@ -71,15 +85,18 @@ function OverflowTile({ items }: { items: AttachmentTileItem[] }) {
         onHover={hover.onHover}
         pad={8 + 1}
         radius={14}
-        modal={pinned ? { clickOutside: true } : undefined}
+        modal={pinned && !covered ? { clickOutside: true } : undefined}
         onDismiss={() => setPinned(false)}
         {...previewCard(tokens)}
+        raise={covered ? layer.lightbox - 1 : layer.preview}
       >
-        <row wrap gap={TILE_GAP} maxW={TILE_SIZE * 5 + TILE_GAP * 4} pt={4}>
-          {items.map((item) => (
-            <Fragment key={item.key}>{item.node}</Fragment>
-          ))}
-        </row>
+        <OverflowCardCover.Provider value={setCovered}>
+          <row wrap gap={TILE_GAP} maxW={TILE_SIZE * 5 + TILE_GAP * 4} pt={4}>
+            {items.map((item) => (
+              <Fragment key={item.key}>{item.node}</Fragment>
+            ))}
+          </row>
+        </OverflowCardCover.Provider>
       </ChipPreview>
     </>
   );

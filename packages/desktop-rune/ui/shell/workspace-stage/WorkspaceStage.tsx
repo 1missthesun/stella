@@ -41,7 +41,7 @@ import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayConte
 import { ViewerStrip } from "./ViewerStrip";
 import { stepViewer } from "./sibling-nav";
 import { startViewerDrag, viewerTear, type HeldViewer } from "./viewer-drag";
-import { minimizedTray, sectionItemId } from "../dock/minimized-tray-store";
+import { minimizedTray, sectionItemId, useMinimizedTray } from "../dock/minimized-tray-store";
 
 type ChatAppSelection = NonNullable<ChatContext["appSelections"]>[number];
 
@@ -1001,7 +1001,7 @@ const MAX_WARM_FRAMES = 3;
 const MAX_WARM_PDFS = 3;
 const MAX_WARM_MEDIA = 2;
 
-/** A Stella View is a running program, not a page to keep warm: a closed one lets go (its host keeps the run a minute, so reopening is still instant) instead of running hidden for good. */
+/** A Stella View is a running program, not a page to keep warm: a closed one lets go (its host keeps the run a minute, so reopening is still instant) instead of running hidden for good, and a local App's helper stops with it. A minimized one keeps running. */
 const isStellaView = (tab: DisplayTab): boolean => tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath);
 
 const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "light" => {
@@ -1025,7 +1025,7 @@ const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "media" | "li
 
 const sameIdList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
 
-const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
+const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>, trayIds: ReadonlySet<string>, tabOf: (id: string) => DisplayTab | null): readonly string[] => {
   const kept: string[] = [];
   let warmCount = 0;
   let frames = 0;
@@ -1035,6 +1035,11 @@ const trimWarmPool = (recent: readonly string[], openDocIds: ReadonlySet<string>
     const id = recent[i]!;
     const tab = tabOf(id);
     if (!tab) continue;
+    // A Stella View runs while it is open or minimized, not while it is only listed in a section.
+    if (isStellaView(tab)) {
+      if (trayIds.has(id)) kept.push(id);
+      continue;
+    }
     if (openDocIds.has(id)) {
       kept.push(id);
       continue;
@@ -1059,6 +1064,8 @@ const useKeptIds = (fileId: string | null, detached: readonly { name: string; fi
   const [recent, setRecent] = useState(NO_IDS);
   const prevDetachedRef = useRef<readonly string[]>(NO_IDS);
   const openDocIds = useMemo(() => new Set(sidebarTabs.filter(isDocumentTab).map((tab) => tab.location as string)), [sidebarTabs]);
+  const { items: trayItems } = useMinimizedTray();
+  const trayIds = useMemo(() => new Set(trayItems.filter((entry) => entry.kind === "viewer").map((entry) => entry.id)), [trayItems]);
   const detachedIds = useMemo(() => new Set(detached.map((viewer) => viewer.fileId)), [detached]);
   const closedDetached = new Set<string>();
   for (const prevId of prevDetachedRef.current) {
@@ -1068,7 +1075,7 @@ const useKeptIds = (fileId: string | null, detached: readonly { name: string; fi
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab] as const)), [tabs]);
   let next = recent.filter((id) => tabById.has(id) && !closedDetached.has(id));
   if (fileId && tabById.has(fileId)) next = [...next.filter((id) => id !== fileId), fileId];
-  const trimmed = trimWarmPool(next, openDocIds, (id) => tabById.get(id) ?? null);
+  const trimmed = trimWarmPool(next, openDocIds, trayIds, (id) => tabById.get(id) ?? null);
   if (!sameIdList(trimmed, recent)) setRecent(trimmed);
   return trimmed;
 };

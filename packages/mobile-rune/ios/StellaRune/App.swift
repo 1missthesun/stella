@@ -213,21 +213,19 @@ final class App {
         firstContentMs = (CACurrentMediaTime() - processStart) * 1000
         AppLog.shared.write("info", String(format: "first content %.1f ms after process start", firstContentMs))
       }
+    #if STELLA_DEV
     case "perf.start":
       perfFrom = (CACurrentMediaTime(), Memory.cpuMs())
       perfGpuFrom = sme_gpu_busy_us()
       rune?.resetRecording()
       rune?.recording = true
-      #if STELLA_DEV
       perfWorkFrom = Work.now()
       sme_trace_start()
       js.traceControl(label: m["label"] as? String ?? "run", on: true)
-      #endif
       rune?.wake()
     case "perf.stop":
       rune?.recording = false
       writePerf(label: m["label"] as? String ?? "run")
-    #if STELLA_DEV
     case "trace.mark":
       if let name = m["name"] as? String { Trace.mark(name) }
       if m["name"] as? String == "chat.ready", Trace.recordingLaunch {
@@ -284,12 +282,12 @@ final class App {
     rune?.wake()
   }
 
+  #if STELLA_DEV
+  /// Dev builds' frame recordings (the debug driver's `perf?start=`), as `Documents/perf-<label>.json`.
   /// When the recording started and the process's CPU time then (ms); a launch recording runs from process start.
   private lazy var perfFrom: (at: CFTimeInterval, cpuMs: Double) = (processStart, 0)
   private var perfGpuFrom: UInt64 = 0
-  #if STELLA_DEV
   private var perfWorkFrom = Work()
-  #endif
 
   private func writePerf(label: String) {
     guard let r = rune else { return }
@@ -299,18 +297,17 @@ final class App {
     for i in 1..<max(1, times.count) { gaps.append((times[i] - times[i - 1]) * 1000) }
     let cpu = r.frameCpuUs.map { Double($0) / 1000 }
     var obj: [String: Any] = ["label": label, "frames": times.count, "gapsMs": gaps, "cpuMs": cpu, "periodMs": r.framePeriods.map { $0 * 1000 }, "kb": r.frameKb, "rssMB": Memory.residentMB(), "gpuMB": Memory.gpuMB(), "wallMs": wallMs, "processCpuMs": Memory.cpuMs() - perfFrom.cpuMs, "gpuMs": Double(sme_gpu_busy_us() &- perfGpuFrom) / 1000, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "hot": RuneView.hot]
-    #if STELLA_DEV
     obj["work"] = Work.now().since(perfWorkFrom)
     obj["engine"] = Trace.stopEngine()
     obj["frameAt"] = times.map { ($0 - processStart) * 1000 }
     js.traceControl(label: label, on: false)
-    #endif
     if let d = try? JSONSerialization.data(withJSONObject: obj) {
       let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("perf-\(label).json")
       try? d.write(to: url)
       AppLog.shared.write("info", "perf \(label): \(times.count) frames → \(url.lastPathComponent)")
     }
   }
+  #endif
 }
 
 final class RootController: UIViewController {

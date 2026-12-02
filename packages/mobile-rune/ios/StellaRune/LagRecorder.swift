@@ -1,7 +1,9 @@
 import QuartzCore
 import UIKit
 
-/// Always on, in every build: notices when the app stops keeping up with the display and writes
+#if STELLA_DEV
+/// Dev builds only (`STELLA_DEV`; a store build has none of it, nor its hooks in RuneView and
+/// JSRuntime, so it costs nothing and writes nothing on users' phones): notices when the app stops keeping up with the display and writes
 /// down why, so a lag that comes and goes on someone's phone names its own cause.
 ///
 /// Every display-link tick costs a few additions here. Ticks are summed into one-second buckets;
@@ -500,3 +502,4 @@ final class LagRecorder {
     }
   }
 }
+#endif

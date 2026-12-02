@@ -403,8 +403,13 @@ object NativeFields {
       val len = f.text.length
       val mods = JSONObject().put("mod", false).put("shift", false).put("alt", false).put("ctrl", false).put("meta", false)
       send(f.n, JSONObject().put("e", "key").put("key", "Enter").put("chord", "Enter").put("mods", mods).put("value", f.text).put("start", len).put("end", len).put("length", len))
-      if (f.look.optBoolean("submit", false)) send(f.n, JSONObject().put("e", "submit"))
-      true
+      if (f.look.optBoolean("submit", false)) {
+        send(f.n, JSONObject().put("e", "submit"))
+        return@setOnEditorActionListener true
+      }
+      // A field with nothing to submit (a search field) puts the keyboard away on its Done key,
+      // as a single-line TextInput does (blurOnSubmit): the system's own Done does that.
+      action != EditorInfo.IME_ACTION_DONE
     }
   }
 

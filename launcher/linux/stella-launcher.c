@@ -44,6 +44,7 @@
 #include "../common/launcher_ui.h"
 #include "../common/setup_report.h"
 #include "../common/mini_json.h"
+#include "../common/setup_queue.h"
 
 extern char **environ;
 
@@ -6149,7 +6150,9 @@ static char *prepare(int rune) { return prepare_with(rune, 0); }
  * the background setup behind it. Each running stage keeps <root>/setup-
  * <stage>.json (its step and start); a launcher that finds one at start knows
  * the last one stopped mid-stage and counts it abandoned. Events wait in
- * <root>/setup-counts.jsonl until the telemetry worker takes them. They go
+ * <root>/setup-counts.jsonl until the telemetry worker takes them
+ * (setup_queue.h has how, and how the stage files and the queue keep one
+ * count per stage however the launcher is stopped). They go
  * under the install id Stella's own counts use (creating it on a first
  * install), honour its opt-out, count as development for test roots and
  * unpublished launchers as Stella does, and are never sent for a self-hosted
@@ -6157,11 +6160,14 @@ static char *prepare(int rune) { return prepare_with(rune, 0); }
 
 static const char *const kSetupStageNames[SETUP_STAGES] = {"install", "hydrate"};
 static pthread_mutex_t setup_lock = PTHREAD_MUTEX_INITIALIZER;
+/* One sender at a time; the queue's own lock is setup_queue_lock(). Order: setup_lock, then the queue. */
 static pthread_mutex_t setup_send_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t setup_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     int active;
     const char *step;
     long long started_ms;
+    char event_id[37]; /* what its ending is counted under */
 } g_setup[SETUP_STAGES];
 
 static long long wall_ms(void) {
@@ -6181,23 +6187,37 @@ static char *setup_data_dir(void) {
     return dd && *dd ? xstrdup(dd) : xasprintf("%s/.stella", home ? home : "");
 }
 
-/* Off when the user turned Stella's anonymous counts off, or for a self-hosted server. */
-static int setup_counts_enabled(void) {
+static char *setup_read_small(const char *path, size_t *len, int *missing);
+
+enum { SETUP_COUNTS_OFF = 0, SETUP_COUNTS_ON = 1, SETUP_COUNTS_UNSURE = -1 };
+
+/* Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
+ * Unsure while preferences.json is there but can't be read or parsed (being written,
+ * held by another program): nothing is sent or made then, and what waits is kept. */
+static int setup_counts_state(void) {
     char *dir, *path, *text;
-    mj_value *prefs;
-    const mj_value *v;
-    int on = 1;
-    if (g_server && !O.backend) return 0;
+    size_t len = 0;
+    int missing = 0, state = SETUP_COUNTS_ON;
+    if (g_server && !O.backend) return SETUP_COUNTS_OFF;
     dir = setup_data_dir();
     path = xasprintf("%s/preferences.json", dir);
-    text = read_file(path, NULL);
-    prefs = text ? mj_parse(text, strlen(text)) : NULL;
-    v = mj_get(prefs, "anonymousCountsEnabled");
-    if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
-    if (v && v->type == MJ_BOOL) on = v->boolean;
-    mj_free(prefs);
+    text = setup_read_small(path, &len, &missing);
+    if (!text) {
+        state = missing ? SETUP_COUNTS_ON : SETUP_COUNTS_UNSURE;
+    } else {
+        mj_value *prefs = mj_parse(text, len);
+        const mj_value *v;
+        if (!prefs || prefs->type != MJ_OBJECT) {
+            state = SETUP_COUNTS_UNSURE;
+        } else {
+            v = mj_get(prefs, "anonymousCountsEnabled");
+            if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
+            if (v && v->type == MJ_BOOL && !v->boolean) state = SETUP_COUNTS_OFF;
+        }
+        mj_free(prefs);
+    }
     free(text); free(path); free(dir);
-    return on;
+    return state;
 }
 
 /* What a read of an id file found (setup_report.h has the rules). */
@@ -6394,118 +6414,258 @@ static int setup_claim_attempt(const char *id) {
     return claimed;
 }
 
-/* Sends one batch of what waits in the queue; keeps it when the worker can't be
- * reached. 1 when the batch was taken and more wait. */
-static int setup_counts_flush_batch(void) {
-    char *queue, *text, *id = NULL, *payload = NULL, *endpoint;
-    int more = 0;
+/* ---- The queue (setup_queue.h has the rules) ---- */
+
+/* Holds the queue against this launcher's other threads and any other launcher on this root. */
+static int setup_queue_lock(void) {
+    char *path = xasprintf("%s/setup-counts.lock", P.root);
+    int fd;
+    pthread_mutex_lock(&setup_queue_mutex);
+    fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    free(path);
+    if (fd >= 0)
+        while (flock(fd, LOCK_EX) != 0 && errno == EINTR) {}
+    return fd;
+}
+
+static void setup_queue_unlock(int fd) {
+    if (fd >= 0) close(fd);
+    pthread_mutex_unlock(&setup_queue_mutex);
+}
+
+static void setup_sync_parent(const char *path) {
+    char *dir = xstrdup(path), *slash = strrchr(dir, '/');
+    if (slash) {
+        int fd;
+        *slash = 0;
+        fd = open(*dir ? dir : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd >= 0) {
+            fsync(fd);
+            close(fd);
+        }
+    }
+    free(dir);
+}
+
+/* Replaces path with text, or removes it for "", on disk before it returns. 0, or -1. */
+static int setup_write_durable(const char *path, const char *text, mode_t mode) {
+    size_t len = strlen(text), off = 0;
+    char *tmp;
+    int fd, rc = -1;
+    if (!len) {
+        rc = unlink(path) == 0 || errno == ENOENT ? 0 : -1;
+        setup_sync_parent(path);
+        return rc;
+    }
+    tmp = xasprintf("%s.tmp-%d-%lx", path, (int)getpid(), (unsigned long)pthread_self());
+    fd = open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, mode);
+    if (fd >= 0) {
+        while (off < len) {
+            ssize_t w = write(fd, text + off, len - off);
+            if (w <= 0) break;
+            off += (size_t)w;
+        }
+        if (off == len && fsync(fd) == 0) rc = 0;
+        close(fd);
+        if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+        if (rc == 0) setup_sync_parent(path);
+    }
+    if (rc != 0) unlink(tmp);
+    free(tmp);
+    return rc;
+}
+
+/* Saves line in the queue (once per event id), on disk before it returns. With the queue locked. */
+static int setup_queue_add_locked(const char *line) {
+    char *queue = setup_queue_file(), *text = read_file(queue, NULL), *next;
+    int dropped = 0, rc = 0;
+    next = setup_queue_compact(text, line, wall_ms(), &dropped);
+    if (strcmp(next, text ? text : "") && (rc = setup_write_durable(queue, next, 0600)) != 0)
+        LOG("counts: could not save a setup event: %s", strerror(errno));
+    if (dropped) LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+    free(next); free(text); free(queue);
+    return rc;
+}
+
+static SetupQueueSender g_setup_sender; /* under setup_send_lock */
+static pthread_mutex_t setup_sender_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t setup_sender_cond = PTHREAD_COND_INITIALIZER;
+static int setup_sender_running, setup_sender_kicked;
+
+/* One POST of payload: its status (0 when the worker couldn't be reached), and the answer's
+ * body and Retry-After. */
+static int setup_counts_post(const char *endpoint, const char *payload, char **answer, long long *retry_after_ms) {
+    char *queue = setup_queue_file();
+    char *file = xasprintf("%s.batch", queue), *data = xasprintf("@%s", file);
+    char *body_file = xasprintf("%s.answer", queue), *head_file = xasprintf("%s.answer-headers", queue);
+    char *argv[] = {"curl", "-sS", "-o", body_file, "-D", head_file, "-w", "%{http_code}", "--max-time", "10", "-X", "POST",
+                    "-H", "Content-Type: application/json", "--data-binary", data, (char *)endpoint, NULL};
+    StrList env = base_environment();
+    CmdResult r;
+    int status = 0;
+    *answer = NULL;
+    *retry_after_ms = 0;
+    if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 && run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) {
+        char *headers = read_file(head_file, NULL);
+        status = r.out ? atoi(r.out) : 0;
+        *answer = read_file(body_file, NULL);
+        *retry_after_ms = setup_queue_retry_after(headers);
+        free(headers);
+        cmd_free(&r);
+    }
+    sl_free(&env);
+    unlink(file); unlink(body_file); unlink(head_file);
+    free(file); free(data); free(body_file); free(head_file); free(queue);
+    return status;
+}
+
+/* One round of sending: the oldest batch that can go, then what the worker answered
+ * removed from the queue. How long until the next round: 0 at once, -1 when nothing waits. */
+static long long setup_counts_round(void) {
+    SetupQueueSender *s = &g_setup_sender;
+    SetupQueueBatch b;
+    char removed_ids[SETUP_QUEUE_MAX_EVENTS][37];
+    char *queue, *text, *kept, *id = NULL, *payload = NULL, *answer = NULL, *endpoint = NULL;
     const char *env_endpoint = getenv("STELLA_ANONYMOUS_COUNTS_ENDPOINT");
     int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated;
-    GString *events;
-    size_t lines = 0;
+    int fd, state, dropped = 0, removed = 0, deferred = 0, status, verdict, stripped = 0;
+    long long now = wall_ms(), wake = 0, retry_after = 0, next;
+    memset(&b, 0, sizeof b);
     pthread_mutex_lock(&setup_send_lock);
+    if (!s->seed) s->seed = (unsigned)now ^ (unsigned)getpid();
     queue = setup_queue_file();
+    state = setup_counts_state();
+    fd = setup_queue_lock();
     text = read_file(queue, NULL);
-    if (!text || !*text || !setup_counts_enabled() || !(id = setup_install_id())) {
-        if (text && *text && !setup_counts_enabled()) unlink(queue);
+    if (state == SETUP_COUNTS_OFF) {
+        /* Turned off: what waits goes too, and nothing is sent. */
+        if (text) {
+            setup_write_durable(queue, "", 0600);
+            LOG("counts: anonymous counts are off; removed the waiting setup events");
+        }
+        setup_queue_unlock(fd);
+        next = -1;
         goto out;
     }
-    events = g_string_new("");
-    {
-        /* An install's `started` goes in a batch of its own: an older worker
-         * refuses it, and a refused batch isn't sent again. */
-        char *line, *save = NULL;
-        int started = -1;
-        for (line = strtok_r(text, "\n", &save); line && lines < 20; line = strtok_r(NULL, "\n", &save)) {
-            int is_started;
-            if (!*line) continue;
-            is_started = strstr(line, SETUP_STARTED_MARK) != NULL;
-            if (started >= 0 && is_started != started) break;
-            started = is_started;
-            g_string_append_printf(events, "%s%s", lines ? "," : "", line);
-            lines++;
-        }
+    kept = setup_queue_compact(text, NULL, now, &dropped);
+    if (dropped) {
+        setup_write_durable(queue, kept, 0600);
+        LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+    }
+    free(text);
+    text = kept;
+    if (!*text || state != SETUP_COUNTS_ON) {
+        setup_queue_unlock(fd);
+        if (*text) LOG("counts: can't read whether anonymous counts are on; setup events wait");
+        next = *text ? setup_queue_backoff(s, 0) : -1;
+        goto out;
+    }
+    setup_queue_pick(text, s, now, &b, &wake);
+    setup_queue_unlock(fd);
+    if (!b.count) {
+        next = wake ? wake - now : -1;
+        goto out;
+    }
+    /* Looked at again just before anything leaves, with the install id. */
+    if (!(id = setup_install_id()) || setup_counts_state() != SETUP_COUNTS_ON) {
+        next = setup_queue_backoff(s, 0);
+        goto out;
     }
     payload = xasprintf("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%d\","
                         "\"platform\":\"linux\",\"events\":[%s]}",
-                        production ? "production" : "development", id, LAUNCHER_VERSION, events->str);
-    g_string_free(events, TRUE);
+                        production ? "production" : "development", id, LAUNCHER_VERSION, b.events);
     endpoint = xstrdup(env_endpoint && *env_endpoint
                            ? env_endpoint
                            : production ? "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
                                         : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts");
-    {
-        char *file = xasprintf("%s.batch", queue), *data = xasprintf("@%s", file);
-        char *argv[] = {"curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "-X", "POST",
-                        "-H", "Content-Type: application/json", "--data-binary", data, endpoint, NULL};
-        StrList env = base_environment();
-        CmdResult r;
-        if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
-            run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) {
-            int status = atoi(r.out);
-            if (status == 400 && setup_strip_newer(payload)) {
-                cmd_free(&r);
-                status = 0;
-                if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
-                    run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) status = atoi(r.out);
-            }
-            LOG("counts: %zu setup event(s) to %s: HTTP %d", lines, endpoint, status);
-            /* Sent, or refused for good (an older worker): either way not again. */
-            if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429)) {
-                char *rest = read_file(queue, NULL), *p = rest;
-                size_t skipped = 0;
-                while (p && *p && skipped < lines) {
-                    char *nl = strchr(p, '\n');
-                    if (p != nl) skipped++;
-                    p = nl ? nl + 1 : p + strlen(p);
-                }
-                if (p && *p) {
-                    write_file_atomic(queue, p, strlen(p), 0600);
-                    more = 1;
-                } else {
-                    unlink(queue);
-                }
-                free(rest);
-            }
-            cmd_free(&r);
-        }
-        sl_free(&env);
-        unlink(file);
-        free(file); free(data);
+    status = setup_counts_post(endpoint, payload, &answer, &retry_after);
+    /* A worker from before the attempt number or startup details: the same events without them. */
+    if (status == 400 && setup_strip_newer(payload)) {
+        free(answer);
+        stripped = 1;
+        status = setup_counts_post(endpoint, payload, &answer, &retry_after);
     }
-    free(endpoint);
+    verdict = setup_queue_answer(status, answer, &b, removed_ids, &removed, &deferred);
+    if (removed) {
+        fd = setup_queue_lock();
+        text = read_file(queue, NULL);
+        kept = setup_queue_without(text, removed_ids, removed);
+        setup_write_durable(queue, kept, 0600);
+        free(kept);
+        setup_queue_unlock(fd);
+        free(text);
+    }
+    next = setup_queue_after(s, verdict, &b, removed, deferred, retry_after, wall_ms());
+    LOG("counts: %d setup event(s) to %s: HTTP %d%s; %d done%s%s, next try %s%llds", b.count, endpoint, status,
+        stripped ? " (sent again without newer fields)" : "", removed, deferred ? ", some deferred" : "",
+        verdict == SETUP_QUEUE_REFUSED ? (b.count > 1 ? ", refused: split" : ", refused: held back") : "",
+        next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0);
 out:
-    free(payload); free(id); free(text); free(queue);
+    setup_queue_batch_free(&b);
+    free(endpoint); free(answer); free(payload); free(id); free(queue);
     pthread_mutex_unlock(&setup_send_lock);
-    return more;
+    return next;
 }
 
-/* Sends what waits in the queue, a few batches at most. */
+/* Sends what can go now (before an exit or relaunch); stops at the first round that can't. */
 static void setup_counts_flush(void) {
-    int batches;
-    for (batches = 0; batches < 4 && setup_counts_flush_batch(); batches++) {}
+    int rounds;
+    for (rounds = 0; rounds < 8 && setup_counts_round() == 0; rounds++) {}
 }
 
-static void *setup_flush_main(void *arg) {
+/* Sends what waits, retrying, for as long as the launcher runs; woken by every new event. */
+static void *setup_sender_main(void *arg) {
     (void)arg;
-    setup_counts_flush();
+    for (;;) {
+        long long next = setup_counts_round();
+        pthread_mutex_lock(&setup_sender_mutex);
+        if (next != 0) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            if (next > 0) {
+                until.tv_sec += (time_t)(next / 1000);
+                until.tv_nsec += (long)(next % 1000) * 1000000L;
+                if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+            }
+            while (!setup_sender_kicked) {
+                int rc = next > 0 ? pthread_cond_timedwait(&setup_sender_cond, &setup_sender_mutex, &until)
+                                  : pthread_cond_wait(&setup_sender_cond, &setup_sender_mutex);
+                if (rc == ETIMEDOUT) break;
+            }
+        }
+        setup_sender_kicked = 0;
+        pthread_mutex_unlock(&setup_sender_mutex);
+    }
     return NULL;
 }
 
-/* Flushes behind whatever comes next. */
+/* Sends behind whatever comes next, and keeps at it. */
 static void setup_counts_flush_later(void) {
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, setup_flush_main, NULL) == 0) pthread_detach(thread);
+    pthread_mutex_lock(&setup_sender_mutex);
+    if (!setup_sender_running) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, setup_sender_main, NULL) == 0) {
+            pthread_detach(thread);
+            setup_sender_running = 1;
+        }
+    }
+    setup_sender_kicked = 1;
+    pthread_cond_signal(&setup_sender_cond);
+    pthread_mutex_unlock(&setup_sender_mutex);
 }
 
-static void setup_count_attempt(const char *stage, const char *outcome, const char *step, const char *cause,
-                                long long ms, const SetupStartup *startup, int attempt) {
-    gchar *event_id;
-    char *line, *queue, *old, *fields = NULL, numbered[32] = "", wire[32] = "";
+static void setup_new_event_id(char out[37]) {
+    gchar *fresh = g_uuid_string_random();
+    snprintf(out, 37, "%s", fresh);
+    g_free(fresh);
+}
+
+/* A setup_outcome event's queue line under event_id. Malloc'd. */
+static char *setup_count_line(const char *event_id, const char *stage, const char *outcome, const char *step,
+                              const char *cause, long long ms, const SetupStartup *startup, int attempt) {
+    char *line, *fields = NULL, numbered[32] = "", wire[32] = "";
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7 * 24 * 3600) seconds = 7 * 24 * 3600;
-    if (!setup_counts_enabled()) return;
-    event_id = g_uuid_string_random();
     if (attempt > 0) {
         snprintf(wire, sizeof wire, SETUP_ATTEMPT_MARK "%d", attempt);
         snprintf(numbered, sizeof numbered, " (attempt %d)", attempt);
@@ -6519,65 +6679,62 @@ static void setup_count_attempt(const char *stage, const char *outcome, const ch
                      event_id, wall_ms(), stage, outcome, step ? ",\"step\":\"" : "", step ? step : "", step ? "\"" : "",
                      cause ? ",\"cause\":\"" : "", cause ? cause : "", cause ? "\"" : "", seconds, wire, fields ? fields : "");
     free(fields);
-    g_free(event_id);
     LOG("counts: setup %s %s%s%s%s%s after %llds%s", stage, outcome, step ? " at " : "", step ? step : "",
         cause ? " " : "", cause ? cause : "", seconds, numbered);
-    pthread_mutex_lock(&setup_send_lock);
-    queue = setup_queue_file();
-    old = read_file(queue, NULL);
-    {
-        char *joined = xasprintf("%s%s", old ? old : "", line);
-        /* A computer that is never online keeps at most a few. */
-        char *start = joined;
-        size_t count = 0;
-        char *p;
-        for (p = joined; *p; p++) if (*p == '\n') count++;
-        while (count > 20 && (p = strchr(start, '\n'))) { start = p + 1; count--; }
-        write_file_atomic(queue, start, strlen(start), 0600);
-        free(joined);
-    }
-    pthread_mutex_unlock(&setup_send_lock);
-    free(old); free(queue); free(line);
+    return line;
 }
 
-static void setup_count(const char *stage, const char *outcome, const char *step, const char *cause, long long ms,
-                        const SetupStartup *startup) {
-    setup_count_attempt(stage, outcome, step, cause, ms, startup, 0);
-}
-
-static void setup_stage_save(int stage) {
-    char *file = setup_stage_file(stage);
-    char *body = xasprintf("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%d}\n", g_setup[stage].step,
-                           g_setup[stage].started_ms, wall_ms(), (int)getpid());
-    write_file_atomic(file, body, strlen(body), 0644);
+/* pending: an install's `started` line, kept in the stage file until it is in the queue. */
+static void setup_stage_save_pending(int stage, const char *pending) {
+    char *file = setup_stage_file(stage), *quoted = pending ? setup_queue_json_string(pending) : NULL;
+    char *body = xasprintf("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%d,\"eventId\":\"%s\"%s%s}\n",
+                           g_setup[stage].step, g_setup[stage].started_ms, wall_ms(), (int)getpid(),
+                           g_setup[stage].event_id, quoted ? ",\"pending\":" : "", quoted ? quoted : "");
+    setup_write_durable(file, body, 0644);
     free(body);
+    free(quoted);
     free(file);
 }
 
+static void setup_stage_save(int stage) { setup_stage_save_pending(stage, NULL); }
+
 static void setup_begin(int stage, const char *step) {
-    int began = 0;
     pthread_mutex_lock(&setup_lock);
     if (!g_setup[stage].active) {
         g_setup[stage].active = 1;
         g_setup[stage].started_ms = wall_ms();
         g_setup[stage].step = setup_step_name(step);
-        setup_stage_save(stage);
-        if (stage == SETUP_INSTALL) {
+        setup_new_event_id(g_setup[stage].event_id);
+        if (stage != SETUP_INSTALL) {
+            setup_stage_save(stage);
+        } else {
             /* The install id Stella will count under, from the start, and which start this is. */
-            if (setup_counts_enabled()) {
+            int state = setup_counts_state(), attempt = 0, fd;
+            char *line = NULL;
+            if (state == SETUP_COUNTS_ON) {
                 char *id = setup_install_id();
-                began = setup_claim_attempt(id);
+                attempt = setup_claim_attempt(id);
                 free(id);
             }
-            if (!began) began = -1;
+            /* Counted as it starts, so an install that never says how it ended still shows:
+             * the stage file holds the line until it is queued, all under the queue's lock. */
+            if (state != SETUP_COUNTS_OFF) {
+                char started_id[37];
+                setup_new_event_id(started_id);
+                line = setup_count_line(started_id, kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL, attempt);
+            }
+            fd = setup_queue_lock();
+            if (line) {
+                setup_stage_save_pending(stage, line);
+                setup_queue_add_locked(line);
+            }
+            setup_stage_save(stage);
+            setup_queue_unlock(fd);
+            free(line);
         }
     }
     pthread_mutex_unlock(&setup_lock);
-    /* Counted as it starts, so an install that never says how it ended still shows. */
-    if (began) {
-        setup_count_attempt(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL, began > 0 ? began : 0);
-        setup_counts_flush_later();
-    }
+    setup_counts_flush_later();
 }
 
 /* The step the running stage is on: hydration's own steps run in the install
@@ -6593,27 +6750,32 @@ static void setup_step(const char *step) {
     pthread_mutex_unlock(&setup_lock);
 }
 
-/* failure: the error's message for "failed", else NULL. */
+/* failure: the error's message for "failed", else NULL. The ending goes in the queue
+ * under the id the stage file names, and the stage file goes, under the queue's lock. */
 static void setup_end(int stage, const char *outcome, const char *failure) {
-    char *file;
-    const char *step;
-    long long ms;
+    char *file, *line = NULL;
+    int fd, failed = !strcmp(outcome, "failed");
     pthread_mutex_lock(&setup_lock);
     if (!g_setup[stage].active) {
         pthread_mutex_unlock(&setup_lock);
         return;
     }
     g_setup[stage].active = 0;
-    if (stage == SETUP_INSTALL && !strcmp(outcome, "failed")) g_install_failed = 1;
-    step = g_setup[stage].step;
-    ms = wall_ms() - g_setup[stage].started_ms;
+    if (stage == SETUP_INSTALL && failed) g_install_failed = 1;
+    if (setup_counts_state() != SETUP_COUNTS_OFF)
+        line = setup_count_line(g_setup[stage].event_id, kSetupStageNames[stage], outcome,
+                                strcmp(outcome, "done") ? g_setup[stage].step : NULL,
+                                failure ? setup_failure_cause(failure) : NULL, wall_ms() - g_setup[stage].started_ms,
+                                stage == SETUP_INSTALL && failed ? &g_setup_startup : NULL, 0);
     file = setup_stage_file(stage);
-    unlink(file);
-    free(file);
+    fd = setup_queue_lock();
+    if (line) setup_queue_add_locked(line);
+    setup_write_durable(file, "", 0644);
+    setup_queue_unlock(fd);
     pthread_mutex_unlock(&setup_lock);
-    setup_count(kSetupStageNames[stage], outcome, strcmp(outcome, "done") ? step : NULL,
-                failure ? setup_failure_cause(failure) : NULL, ms,
-                stage == SETUP_INSTALL && !strcmp(outcome, "failed") ? &g_setup_startup : NULL);
+    free(file);
+    free(line);
+    setup_counts_flush_later();
 }
 
 static int setup_active(int stage) {
@@ -6650,24 +6812,44 @@ static int finish_setup_before_exit(void) {
     return reopened;
 }
 
-/* At start: a stage file left by an earlier launcher is a stage it never finished. */
+/* At start: a stage file left by an earlier launcher is a stage it never finished,
+ * unless its ending is already queued (stopped between the two). Counted under the
+ * id it named, so this runs any number of times for one count. */
 static void setup_note_abandoned(void) {
-    int stage;
+    int stage, fd, state = setup_counts_state();
+    char *queue = setup_queue_file();
+    fd = setup_queue_lock();
     for (stage = 0; stage < SETUP_STAGES; stage++) {
         char *file = setup_stage_file(stage), *text = read_file(file, NULL);
         mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
-        double started = 0, at = 0;
-        if (json) {
+        if (json && state != SETUP_COUNTS_OFF) {
+            const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
+            char event_id[37], *queued;
+            double started = 0, at = 0;
             mj_get_number(json, "startedAtMs", &started);
             mj_get_number(json, "atMs", &at);
-            setup_count(kSetupStageNames[stage], "abandoned", setup_step_name(mj_get_string(json, "step")), NULL,
-                        (long long)(at - started), NULL);
+            if (pending) setup_queue_add_locked(pending);
+            queued = read_file(queue, NULL);
+            if (ended && setup_is_install_id(ended)) snprintf(event_id, sizeof event_id, "%s", ended);
+            else setup_new_event_id(event_id);
+            if (setup_queue_has(queued, event_id)) {
+                LOG("counts: setup %s had ended before the launcher stopped; its count waits", kSetupStageNames[stage]);
+            } else {
+                char *line = setup_count_line(event_id, kSetupStageNames[stage], "abandoned",
+                                              setup_step_name(mj_get_string(json, "step")), NULL,
+                                              (long long)(at - started), NULL, 0);
+                setup_queue_add_locked(line);
+                free(line);
+            }
+            free(queued);
         }
-        if (text) unlink(file);
+        if (text) setup_write_durable(file, "", 0644);
         mj_free(json);
         free(text);
         free(file);
     }
+    setup_queue_unlock(fd);
+    free(queue);
     setup_counts_flush_later();
 }
 

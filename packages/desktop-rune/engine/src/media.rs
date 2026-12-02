@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::{El, Icon, ImageCache, LoopSpec, Player, SurfaceFit, el};
 
@@ -45,6 +46,8 @@ const PARK_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Default)]
 struct ImageStore {
+    /// Set by the cache waker when an asynchronous decode changes the byte cost.
+    decoded: Arc<AtomicBool>,
     tick: u64,
     map: HashMap<String, (u64, rune::image::Image)>,
 }
@@ -68,17 +71,21 @@ impl ImageStore {
         }
         self.tick = self.tick.wrapping_add(1);
         self.map.insert(key.clone(), (self.tick, img));
-        self.bound_bytes(&key);
+        self.bound_bytes(Some(&key));
     }
 
-    /// Drops the least recently used decoded images, other than `keep`, while the decoded pixels
-    /// held add up to more than `MAX_IMAGE_BYTES`. An element still drawing one keeps its pixels.
-    fn bound_bytes(&mut self, keep: &str) {
+    /// Drops the least recently used decoded images, other than a just-inserted `keep`, while the
+    /// cache owns more than `MAX_IMAGE_BYTES`. A live element still drawing one keeps its pixels.
+    fn bound_bytes(&mut self, keep: Option<&str>) {
         let mut total: u64 = self.map.values().map(|(_, img)| decoded_bytes(img)).sum();
         if total <= MAX_IMAGE_BYTES {
             return;
         }
-        let mut order: Vec<(u64, String, u64)> = self.map.iter().filter(|(k, _)| k.as_str() != keep).map(|(k, (t, img))| (*t, k.clone(), decoded_bytes(img))).collect();
+        let mut order: Vec<_> = self.map.iter().filter_map(|(key, (tick, img))| {
+            let bytes = decoded_bytes(img);
+            // A pending decode costs no decoded bytes. Evicting it would only restart work.
+            (bytes > 0 && Some(key.as_str()) != keep).then(|| (*tick, key.clone(), bytes))
+        }).collect();
         order.sort_unstable_by_key(|(t, _, _)| *t);
         for (_, k, bytes) in order {
             if total <= MAX_IMAGE_BYTES {
@@ -126,7 +133,11 @@ fn reclaim(src: &str, audio: bool) -> Option<Player> {
 
 /// Images decode on Rune's workers; when one lands every window redraws.
 pub fn init(waker: rune::Waker) {
-    CACHE.with(|c| *c.borrow_mut() = Some(ImageCache::new(waker)));
+    let decoded = IMAGES.with(|images| images.borrow().decoded.clone());
+    CACHE.with(|c| *c.borrow_mut() = Some(ImageCache::new(Arc::new(move || {
+        decoded.store(true, Ordering::Release);
+        waker();
+    }))));
 }
 
 fn fit(p: &Props) -> SurfaceFit {
@@ -371,6 +382,13 @@ pub fn rebuild_when_decoded(n: u32, img: &rune::image::Image) {
 /// Nodes with an image that has decoded since they were built, and SVG images that drew at
 /// another size.
 pub fn decoded_since_built() -> Vec<u32> {
+    IMAGES.with_borrow_mut(|images| {
+        // Several zero-cost entries can finish after the last insertion, even if their nodes
+        // already closed. Recheck on the existing decoder wake, not a timer or another draw.
+        if images.decoded.load(Ordering::Relaxed) && images.decoded.swap(false, Ordering::Acquire) {
+            images.bound_bytes(None);
+        }
+    });
     let mut ready = SIZING.with(|m| {
         let mut m = m.borrow_mut();
         let ready: Vec<u32> = m.iter().filter(|(_, imgs)| imgs.iter().any(|i| i.is_ready())).map(|(n, _)| *n).collect();

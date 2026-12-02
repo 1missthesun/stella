@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -2123,7 +2124,10 @@ static volatile sig_atomic_t g_shutdown;
 /* The quit signal (SIGTERM, SIGINT, SIGHUP) that asked the supervised Stella to quit, or 0. */
 static volatile sig_atomic_t g_quit_signal;
 /* Opening Stella again while it runs: the supervisor asks Stella to come forward. */
-static volatile sig_atomic_t g_focus;
+static gint g_focus;
+/* Process lifetime, opened before the GTK and supervisor threads start sharing requests.
+ * If eventfd is unavailable, the existing supervisor poll still checks g_focus. */
+static int g_focus_wake = -1;
 /* The activation token that later launch brought (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID), which
  * Stella's window is activated with so the compositor grants it focus; under g_focus_lock. */
 static GMutex g_focus_lock;
@@ -2766,8 +2770,12 @@ static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) 
             LOG("ui: Stella was opened again; bringing it forward%s", token[0] ? " (with its activation token)" : "");
             g_mutex_lock(&g_focus_lock);
             memcpy(g_focus_token, token, sizeof(g_focus_token));
+            g_atomic_int_set(&g_focus, 1);
             g_mutex_unlock(&g_focus_lock);
-            g_focus = 1;
+            if (g_focus_wake >= 0) {
+                /* A full counter is already readable. The pending flag owns the request. */
+                while (eventfd_write(g_focus_wake, 1) < 0 && errno == EINTR) {}
+            }
         } else {
             LOG("ui: another launcher asked for the window");
             ui_present_main();
@@ -4871,21 +4879,27 @@ static Outcome supervise(const char *electron_bin) {
     if (g_setup_startup.phase) g_setup_startup.phase = "spawned";
     /* Cleared before g_current is set: a quit signal from here on is this run's. */
     g_shutdown = 0;
-    g_focus = 0;
+    g_atomic_int_set(&g_focus, 0);
     g_current = e;
     timers[T_READY_TIMEOUT] = now_seconds() + O.ready_timeout;
 
     while (!exited) {
-        struct pollfd fds[2];
+        struct pollfd fds[3];
         int nfds = 0, i, wait_ms = 200;
         char buf[16384];
         pid_t w;
         if (e->chan >= 0) { fds[nfds].fd = e->chan; fds[nfds].events = POLLIN; nfds++; }
         if (e->out >= 0) { fds[nfds].fd = e->out; fds[nfds].events = POLLIN; nfds++; }
+        if (g_focus_wake >= 0) { fds[nfds].fd = g_focus_wake; fds[nfds].events = POLLIN; nfds++; }
         if (poll(fds, (nfds_t)nfds, wait_ms) > 0) {
             for (i = 0; i < nfds; i++) {
                 ssize_t n;
                 if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                if (fds[i].fd == g_focus_wake) {
+                    eventfd_t count;
+                    while (eventfd_read(g_focus_wake, &count) < 0 && errno == EINTR) {}
+                    continue;
+                }
                 n = read(fds[i].fd, buf, sizeof(buf));
                 if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
                 if (fds[i].fd == e->out) {
@@ -4979,10 +4993,10 @@ static Outcome supervise(const char *electron_bin) {
         }
 
         now = now_seconds();
-        if (g_focus) {
+        if (g_atomic_int_get(&g_focus)) {
             char token[sizeof(g_focus_token)];
-            g_focus = 0;
             g_mutex_lock(&g_focus_lock);
+            g_atomic_int_set(&g_focus, 0);
             memcpy(token, g_focus_token, sizeof(token));
             g_focus_token[0] = 0;
             g_mutex_unlock(&g_focus_lock);
@@ -8922,6 +8936,7 @@ int main(int argc, char **argv) {
         worker(NULL);
         return 0;
     }
+    g_focus_wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     g_set_application_name("Stella");
     gtk_window_set_default_icon_name("stella");
     ui_build();

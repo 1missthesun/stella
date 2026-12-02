@@ -439,6 +439,16 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
 
   // MARK: touches
 
+  /**
+   * A tap (not a scroll) outside the native fields ends editing, as a web page's blur does, unless
+   * it lands on a control marked `keepsKeyboard` (the composer's mic and dictation controls), which
+   * leaves the keyboard as it was. [x], [y] in dp.
+   */
+  fun tapEnded(x: Float, y: Float) {
+    if (host != 0L && Engine.nativeKeepsKeyboard(host, x, y)) return
+    NativeFields.tapOutside()
+  }
+
   /** A synthetic finger (the dev debug driver): phase 0 began, 1 moved, 2 ended, 3 cancelled; dp. */
   fun inject(id: Long, phase: Int, x: Float, y: Float) {
     if (host == 0L) return
@@ -487,10 +497,9 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
         fingers.remove(pid.toLong())
         NativeFields.lastTouchEnd = System.nanoTime() / 1e9
         send(i, 2)
-        // A tap (not a scroll) outside the native fields ends editing, as a web page's blur does.
         val start = downAt.remove(pid)
         if (start != null && hypot(e.getX(i) - start.first, e.getY(i) - start.second) < 10 * d) {
-          NativeFields.tapOutside()
+          tapEnded(e.getX(i) / d, e.getY(i) / d)
         }
       }
       MotionEvent.ACTION_CANCEL -> {

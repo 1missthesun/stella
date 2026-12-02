@@ -62,6 +62,9 @@ void sme_trim(SmeHost *h);
 void sme_memory_low(SmeHost *h);
 void sme_touch(SmeHost *h, uint64_t id, uint32_t phase, float x, float y, double time);
 void sme_field_event(uint32_t node, const uint8_t *json, size_t len);
+/// Whether a tap ending at window point (x, y) lands on a control marked `keepsKeyboard`, so the
+/// focused text field stays focused instead of editing ending.
+bool sme_keeps_keyboard(SmeHost *h, float x, float y);
 /// Whether a touch at window point (x, y) is for web view `node`'s page rather than for
 /// something Rune draws over it.
 bool sme_web_hit(SmeHost *h, uint32_t node, float x, float y);

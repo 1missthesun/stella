@@ -397,6 +397,17 @@ pub extern "C" fn sme_touch(h: *mut Host, id: u64, phase: u32, x: f32, y: f32, t
     }
 }
 
+/// Whether a tap ending at window point (`x`, `y`) lands on a control marked `keepsKeyboard`,
+/// so the native side leaves the focused text field focused instead of ending editing.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_keeps_keyboard(h: *mut Host, x: f32, y: f32) -> bool {
+    let Some(h) = host(h) else { return false };
+    h.host
+        .runtime()
+        .element_at_with(x, y, rune::Pick::new().interactive(true))
+        .is_some_and(|p| p.data::<crate::style::KeepsKeyboard>().is_some())
+}
+
 /// Whether a touch at window point (`x`, `y`) is for web view `node`'s page rather than for
 /// something Rune draws over it.
 #[unsafe(no_mangle)]

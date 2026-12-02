@@ -548,12 +548,19 @@ final class RuneView: UIView {
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     NativeFields.shared.lastTouchEnd = CACurrentMediaTime()
     send(touches, 2)
-    // A tap (not a scroll) outside the native fields ends editing, as a web page's blur does.
     for t in touches {
       if let d = downAt.removeValue(forKey: ObjectIdentifier(t)), hypot(t.location(in: self).x - d.x, t.location(in: self).y - d.y) < 10 {
-        NativeFields.shared.tapOutside(at: t.location(in: self))
+        tapEnded(at: t.location(in: self))
       }
     }
+  }
+
+  /// A tap (not a scroll) outside the native fields ends editing, as a web page's blur does,
+  /// unless it lands on a control marked `keepsKeyboard` (the composer's mic and dictation
+  /// controls), which leaves the keyboard as it was.
+  func tapEnded(at p: CGPoint) {
+    if let host, sme_keeps_keyboard(host, Float(p.x), Float(p.y)) { return }
+    NativeFields.shared.tapOutside(at: p)
   }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     for t in touches { downAt.removeValue(forKey: ObjectIdentifier(t)) }

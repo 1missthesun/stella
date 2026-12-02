@@ -74,7 +74,7 @@ object DebugDriver {
         app.inject(9001, 0, x, y)
         main.postDelayed({
           app.inject(9001, 2, x, y)
-          NativeFields.tapOutside()
+          app.tapEnded(x, y)
         }, 60)
       }
       "/drag" -> {

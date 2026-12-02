@@ -7,6 +7,9 @@ use crate::props::{EffectP, PresenceP, Props, RaiseP, Size};
 
 /// `dur <= 0` (or not a number) means instant: a spring that settles within one frame, since
 /// Rune's springs need a positive duration.
+/// `keepsKeyboard`: a tap on this element (or inside it) doesn't end the phone's text editing.
+pub struct KeepsKeyboard;
+
 pub fn spring(dur: f32, bounce: f32) -> Spring {
     let dur = if dur.is_finite() { dur.max(INSTANT) } else { INSTANT };
     let bounce = if bounce.is_finite() { bounce.clamp(-1.0, 1.0) } else { 0.0 };
@@ -292,6 +295,9 @@ pub fn states(mut e: El, p: &Props) -> El {
     }
     if let Some(key) = &p.wheel_scrolls {
         e = e.wheel_scrolls(key.as_str());
+    }
+    if p.keeps_keyboard == Some(true) {
+        e = e.data(KeepsKeyboard);
     }
     if let Some(f) = p.focus_ring {
         e = e.focus_ring(f.width, f.offset, f.color.0);

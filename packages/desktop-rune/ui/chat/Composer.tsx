@@ -1,5 +1,5 @@
 import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass } from "../shell/glass";
-import { memo, useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ChatContext } from "@/shared/types/electron";
 import { useComposerModelPinned } from "@/features/chat/composer-model-pin-store";
 import { useOptimisticStop } from "@/features/chat/hooks/use-optimistic-stop";
@@ -64,6 +64,9 @@ const pillText = () =>
 const PILL_INPUT_PAD_X = 4;
 /** How long after a dictation send's dictation ends its draft stays hidden if the send never clears it. */
 const DICTATION_SEND_HOLD_MS = 1_500;
+/** How long after the field loses focus a press on the mic still counts as made with the keyboard up
+ * (binaries before `keepsKeyboard` end editing as the mic's tap lands, a moment before its press). */
+const KEYBOARD_KEEP_MS = 400;
 export const COMPOSER_NARROW_W = 600;
 export const COMPOSER_PAD_TOP = 4;
 export const COMPOSER_GAP = 8;
@@ -279,6 +282,23 @@ function ComposerImpl({
     onCommit: () => onSendRef.current(),
   });
 
+  // On the phone, dictating leaves the keyboard as it was: up stays up, down stays down. The mic
+  // and the dictation bar's stop and cancel are `keepsKeyboard`, so a tap on them doesn't end
+  // editing. Binaries from before that prop end editing on any tap outside the field, the mic's
+  // included, so a press that comes with (or just after) the field losing focus takes the
+  // keyboard straight back.
+  const fieldFocus = useRef({ focused: false, blurredAt: 0 });
+  const keepKeyboard = useCallback(
+    (action: () => void) => () => {
+      const f = fieldFocus.current;
+      if (onPhone() && (f.focused || Date.now() - f.blurredAt < KEYBOARD_KEEP_MS)) focusInput();
+      action();
+    },
+    [focusInput],
+  );
+  const toggleDictation = useMemo(() => keepKeyboard(dictation.toggle), [keepKeyboard, dictation.toggle]);
+  const cancelDictation = useMemo(() => keepKeyboard(dictation.cancel), [keepKeyboard, dictation.cancel]);
+
   const submitComposer = () => {
     if (!canSubmit && !dictation.isRecording && !dictation.isTranscribing) return;
     if (onPhone()) {
@@ -441,6 +461,7 @@ function ComposerImpl({
           }}
           onPaste={onPaste}
           onFocus={(isFocused) => {
+            fieldFocus.current = { focused: isFocused, blurredAt: isFocused ? 0 : Date.now() };
             if (isFocused) dictation.prewarm();
             else setModelMentionTrigger(null);
           }}
@@ -460,12 +481,13 @@ function ComposerImpl({
       {dictationOwnsControls ? null : (
         <>
           <row align="center" gap={2}>
-            {transcribingShown ? <DictationCancelButton onClick={dictation.cancel} /> : null}
+            {transcribingShown ? <DictationCancelButton onClick={cancelDictation} /> : null}
             {nativeMicrophoneSupported() ? (
               <MemoComposerMicButton
                 isTranscribing={transcribingShown}
                 disabled={transcribingShown}
-                onPress={dictation.toggle}
+                onPress={toggleDictation}
+                keepsKeyboard={phone}
                 onHover={(inside) => inside && dictation.prewarm()}
                 onFocus={(isFocused) => isFocused && dictation.prewarm()}
                 title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
@@ -565,8 +587,8 @@ function ComposerImpl({
               <DictationRecordingBar
                 readLevel={dictation.readLevel}
                 elapsedMs={dictation.elapsedMs}
-                onCancel={dictation.cancel}
-                onConfirm={dictation.toggle}
+                onCancel={cancelDictation}
+                onConfirm={toggleDictation}
                 onSend={dictation.commitAndSend}
                 showControls={dictation.showControls}
               />

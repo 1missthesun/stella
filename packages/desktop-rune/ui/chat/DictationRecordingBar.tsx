@@ -70,7 +70,8 @@ export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfir
           </text>
           {showControls ? (
             <>
-              <DictationControl icon={PHONE_CHECK} iconSize={PHONE.check} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} />
+              {/* Stopping leaves the keyboard as it was; the send beside it puts it away, as a send does. */}
+              <DictationControl icon={PHONE_CHECK} iconSize={PHONE.check} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} keepsKeyboard />
               {onSend ? (
                 <DictationControl icon={withStroke(Icons.stella.ArrowUp, PHONE.sendStroke)} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
               ) : null}
@@ -106,15 +107,15 @@ export function DictationCancelButton({ onClick }: { className?: string; onClick
   const c = useTokens().c;
   const look = useDictationLook();
   const phone = onPhone();
-  return <DictationControl icon={phone ? withStroke(Icons.stella.X, PHONE.stroke) : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} />;
+  return <DictationControl icon={phone ? withStroke(Icons.stella.X, PHONE.stroke) : Icons.stella.X} iconSize={phone ? PHONE.x : 16} color={look.controlIcon} hoverColor={c.textStrong} title={t("features.dictation.cancel")} label={t("features.dictation.cancel")} onPress={onClick} keepsKeyboard />;
 }
 
-function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void }) {
+function DictationControl({ icon, iconSize, color, hoverColor, fill, title, label, onPress, keepsKeyboard }: { icon: IconData; iconSize: number; color: string; hoverColor: string; fill?: string; title: string; label: string; onPress?: () => void; keepsKeyboard?: boolean }) {
   const tokens = useTokens();
   const look = useDictationLook();
   const size = onPhone() ? PHONE.control : CONTROL;
   return (
-    <box role="button" focusable title={title} label={label} shrink={false} w={size} h={size} center radius={size / 2} fill={fill ?? look.control} hoverColor={hoverColor} motion={{ dur: 0.15, bounce: 0 }} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={onPress}>
+    <box role="button" focusable title={title} label={label} shrink={false} w={size} h={size} center radius={size / 2} fill={fill ?? look.control} hoverColor={hoverColor} motion={{ dur: 0.15, bounce: 0 }} focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }} onPress={onPress} keepsKeyboard={keepsKeyboard && onPhone()}>
       <Icon icon={icon} size={iconSize} color={color} />
     </box>
   );

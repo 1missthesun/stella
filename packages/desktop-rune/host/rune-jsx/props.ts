@@ -194,6 +194,12 @@ export type BoxProps = {
    */
   wheelScrolls?: string;
   /**
+   * On the phone, a tap here leaves the focused text field focused, its keyboard up, where any
+   * other tap outside the field ends editing (the composer's mic and dictation controls).
+   * Binaries before it ignore the prop and end editing.
+   */
+  keepsKeyboard?: boolean;
+  /**
    * Rides the phone's drawer stage, applied by the engine on every display frame as the drawer's
    * progress `v` (0 shut, 1 open) follows a finger or a spring: each track is `[v, value]` points,
    * linear between them and carried on past the ends, and replaces the prop. `signed` mirrors `x`

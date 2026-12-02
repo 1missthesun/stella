@@ -99,7 +99,7 @@ enum DebugDriver {
       app.inject(id: 9001, phase: 0, at: p)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
         app.inject(id: 9001, phase: 2, at: p)
-        NativeFields.shared.tapOutside(at: p)
+        app.tapEnded(at: p)
       }
     case "/drag", "/move":
       // `move` carries on the held finger from where it rests; `after=` (ms) starts either later.

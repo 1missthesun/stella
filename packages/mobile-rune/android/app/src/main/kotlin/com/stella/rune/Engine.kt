@@ -69,6 +69,8 @@ object Engine {
   @JvmStatic external fun nativeTextScale(host: Long, scale: Float)
   /** phase 0 began, 1 moved, 2 ended, 3 cancelled; x, y in dp; time in seconds. */
   @JvmStatic external fun nativeTouch(host: Long, id: Long, phase: Int, x: Float, y: Float, time: Double)
+  /** Whether a tap ending at ([x], [y]) dp lands on a control marked `keepsKeyboard`. */
+  @JvmStatic external fun nativeKeepsKeyboard(host: Long, x: Float, y: Float): Boolean
   @JvmStatic external fun nativeFieldEvent(node: Int, json: ByteArray)
   @JvmStatic external fun nativeTraceStart()
   @JvmStatic external fun nativeTraceStop(): ByteArray

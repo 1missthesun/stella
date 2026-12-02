@@ -346,6 +346,17 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeTextScale(_env: JNIEnv,
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeKeepsKeyboard(
+    _env: JNIEnv,
+    _class: JClass,
+    h: jlong,
+    x: jfloat,
+    y: jfloat,
+) -> jni::sys::jboolean {
+    ffi::sme_keeps_keyboard(host(h), x, y) as jni::sys::jboolean
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeTouch(
     _env: JNIEnv,
     _class: JClass,

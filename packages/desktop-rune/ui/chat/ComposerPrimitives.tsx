@@ -41,10 +41,12 @@ type ButtonBase = {
   onPress?: () => void;
   onHover?: (inside: boolean) => void;
   onFocus?: (focused: boolean, keyboard: boolean) => void;
+  /** On the phone, a tap here leaves the composer's keyboard as it was (Rune's `keepsKeyboard`). */
+  keepsKeyboard?: boolean;
   children?: ReactNode;
 };
 
-function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fill, hoverFill, hoverColor, disabledOpacity = 0.45, checked, children }: ButtonBase & { fill?: string; hoverFill?: string; hoverColor: string; disabledOpacity?: number; checked?: boolean }) {
+function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, keepsKeyboard, fill, hoverFill, hoverColor, disabledOpacity = 0.45, checked, children }: ButtonBase & { fill?: string; hoverFill?: string; hoverColor: string; disabledOpacity?: number; checked?: boolean }) {
   const tokens = useTokens();
   if (onPhone()) {
     return (
@@ -62,6 +64,7 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
         motion={{ dur: 0.15, bounce: 0 }}
         onPress={disabled ? undefined : onPress}
         onFocus={onFocus}
+        keepsKeyboard={keepsKeyboard}
       >
         <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={fill}>
           {children}

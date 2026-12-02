@@ -686,6 +686,9 @@ pub struct Props {
     /// A drag or wheel over this element scrolls the viewport with this id (`El::wheel_scrolls`),
     /// as it would over that viewport: a tap shield over a list still lets the list be scrolled.
     pub wheel_scrolls: Option<String>,
+    /// On the phone, a tap here leaves the focused text field focused (its keyboard up) instead of
+    /// ending editing as a tap outside the field does: the composer's mic and dictation controls.
+    pub keeps_keyboard: Option<bool>,
     /// Follows the phone's drawer stage frame by frame (`StageP`).
     pub stage: Option<StageP>,
     /// `"open"` on an `edgeDrag` element, `"close"` on a `drag` one: the finger drives the

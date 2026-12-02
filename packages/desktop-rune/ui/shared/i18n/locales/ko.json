@@ -958,7 +958,14 @@
       "stopAndTranscribe": "중지하고 전사",
       "stopAndTranscribeLabel": "받아쓰기를 중지하고 전사",
       "stopTranscribeSend": "중지, 전사, 보내기",
-      "stopTranscribeSendLabel": "받아쓰기를 중지하고 전사한 뒤 보내기"
+      "stopTranscribeSendLabel": "받아쓰기를 중지하고 전사한 뒤 보내기",
+      "voiceBubble": {
+        "failed": "받아쓰지 못했습니다",
+        "remove": "삭제",
+        "retry": "다시 시도",
+        "retryLabel": "음성 메시지를 다시 받아쓰기",
+        "transcribing": "음성 메시지를 받아쓰는 중"
+      }
     },
     "voice": {
       "needsSetupTitle": "음성 설정이 필요합니다",

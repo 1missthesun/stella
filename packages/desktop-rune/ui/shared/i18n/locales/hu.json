@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Leállítás és átírás",
       "stopAndTranscribeLabel": "Diktálás leállítása és átírás",
       "stopTranscribeSend": "Leállítás, átírás és küldés",
-      "stopTranscribeSendLabel": "Diktálás leállítása, átírás és küldés"
+      "stopTranscribeSendLabel": "Diktálás leállítása, átírás és küldés",
+      "voiceBubble": {
+        "failed": "Nem sikerült átírni",
+        "remove": "Eltávolítás",
+        "retry": "Újra",
+        "retryLabel": "Hangüzenet átírása újra",
+        "transcribing": "Hangüzenet átírása folyamatban"
+      }
     },
     "voice": {
       "needsSetupTitle": "A hangot be kell állítani",

@@ -982,7 +982,14 @@
       "stopAndTranscribe": "Остановить и расшифровать",
       "stopAndTranscribeLabel": "Остановить диктовку и расшифровать",
       "stopTranscribeSend": "Остановить, расшифровать и отправить",
-      "stopTranscribeSendLabel": "Остановить диктовку, расшифровать и отправить"
+      "stopTranscribeSendLabel": "Остановить диктовку, расшифровать и отправить",
+      "voiceBubble": {
+        "failed": "Не удалось расшифровать",
+        "remove": "Удалить",
+        "retry": "Повторить",
+        "retryLabel": "Расшифровать голосовое сообщение ещё раз",
+        "transcribing": "Расшифровка голосового сообщения"
+      }
     },
     "voice": {
       "needsSetupTitle": "Голос требует настройки",

@@ -982,7 +982,14 @@
       "stopAndTranscribe": "Zastavit a přepsat",
       "stopAndTranscribeLabel": "Zastavit diktování a přepsat",
       "stopTranscribeSend": "Zastavit, přepsat a odeslat",
-      "stopTranscribeSendLabel": "Zastavit diktování, přepsat a odeslat"
+      "stopTranscribeSendLabel": "Zastavit diktování, přepsat a odeslat",
+      "voiceBubble": {
+        "failed": "Přepis se nezdařil",
+        "remove": "Odstranit",
+        "retry": "Zkusit znovu",
+        "retryLabel": "Znovu přepsat hlasovou zprávu",
+        "transcribing": "Přepisuji vaši hlasovou zprávu"
+      }
     },
     "voice": {
       "needsSetupTitle": "Hlas vyžaduje nastavení",

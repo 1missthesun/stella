@@ -958,7 +958,14 @@
       "stopAndTranscribe": "停止して文字起こし",
       "stopAndTranscribeLabel": "音声入力を停止して文字起こし",
       "stopTranscribeSend": "停止して文字起こしし、送信",
-      "stopTranscribeSendLabel": "音声入力を停止して文字起こしし、送信"
+      "stopTranscribeSendLabel": "音声入力を停止して文字起こしし、送信",
+      "voiceBubble": {
+        "failed": "文字起こしできませんでした",
+        "remove": "削除",
+        "retry": "再試行",
+        "retryLabel": "ボイスメッセージをもう一度文字起こし",
+        "transcribing": "ボイスメッセージを文字起こし中"
+      }
     },
     "voice": {
       "needsSetupTitle": "音声の設定が必要です",

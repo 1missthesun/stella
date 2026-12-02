@@ -958,7 +958,14 @@
       "stopAndTranscribe": "Berhenti dan transkripsikan",
       "stopAndTranscribeLabel": "Hentikan dikte dan transkripsikan",
       "stopTranscribeSend": "Berhenti, transkripsikan, dan kirim",
-      "stopTranscribeSendLabel": "Hentikan dikte, transkripsikan, dan kirim"
+      "stopTranscribeSendLabel": "Hentikan dikte, transkripsikan, dan kirim",
+      "voiceBubble": {
+        "failed": "Tidak dapat mentranskripsi",
+        "remove": "Hapus",
+        "retry": "Coba lagi",
+        "retryLabel": "Transkripsi ulang pesan suara Anda",
+        "transcribing": "Mentranskripsi pesan suara Anda"
+      }
     },
     "voice": {
       "needsSetupTitle": "Suara perlu disiapkan",

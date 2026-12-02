@@ -974,7 +974,14 @@
       "stopAndTranscribe": "Ferma e trascrivi",
       "stopAndTranscribeLabel": "Ferma la dettatura e trascrivi",
       "stopTranscribeSend": "Ferma, trascrivi e invia",
-      "stopTranscribeSendLabel": "Ferma la dettatura, trascrivi e invia"
+      "stopTranscribeSendLabel": "Ferma la dettatura, trascrivi e invia",
+      "voiceBubble": {
+        "failed": "Trascrizione non riuscita",
+        "remove": "Rimuovi",
+        "retry": "Riprova",
+        "retryLabel": "Trascrivi di nuovo il messaggio vocale",
+        "transcribing": "Trascrizione del messaggio vocale in corso"
+      }
     },
     "voice": {
       "needsSetupTitle": "La voce va configurata",

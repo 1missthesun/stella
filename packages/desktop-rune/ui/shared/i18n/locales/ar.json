@@ -998,7 +998,14 @@
       "stopAndTranscribe": "أوقف وانسخ",
       "stopAndTranscribeLabel": "أوقف الإملاء وانسخ النص",
       "stopTranscribeSend": "أوقف وانسخ وأرسل",
-      "stopTranscribeSendLabel": "أوقف الإملاء وانسخ النص وأرسل"
+      "stopTranscribeSendLabel": "أوقف الإملاء وانسخ النص وأرسل",
+      "voiceBubble": {
+        "failed": "تعذّر التفريغ",
+        "remove": "إزالة",
+        "retry": "إعادة المحاولة",
+        "retryLabel": "فرّغ رسالتك الصوتية مرة أخرى",
+        "transcribing": "جارٍ تفريغ رسالتك الصوتية"
+      }
     },
     "voice": {
       "needsSetupTitle": "يحتاج الصوت إلى إعداد",

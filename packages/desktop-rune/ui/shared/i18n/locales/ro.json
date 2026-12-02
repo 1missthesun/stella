@@ -974,7 +974,14 @@
       "stopAndTranscribe": "Oprește și transcrie",
       "stopAndTranscribeLabel": "Oprește dictarea și transcrie",
       "stopTranscribeSend": "Oprește, transcrie și trimite",
-      "stopTranscribeSendLabel": "Oprește dictarea, transcrie și trimite"
+      "stopTranscribeSendLabel": "Oprește dictarea, transcrie și trimite",
+      "voiceBubble": {
+        "failed": "Transcrierea nu a reușit",
+        "remove": "Elimină",
+        "retry": "Reîncearcă",
+        "retryLabel": "Transcrie din nou mesajul vocal",
+        "transcribing": "Se transcrie mesajul vocal"
+      }
     },
     "voice": {
       "needsSetupTitle": "Vocea are nevoie de configurare",

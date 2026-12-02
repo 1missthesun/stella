@@ -958,7 +958,14 @@
       "stopAndTranscribe": "Dừng và chuyển thành văn bản",
       "stopAndTranscribeLabel": "Dừng đọc chính tả và chuyển thành văn bản",
       "stopTranscribeSend": "Dừng, chuyển thành văn bản và gửi",
-      "stopTranscribeSendLabel": "Dừng đọc chính tả, chuyển thành văn bản và gửi"
+      "stopTranscribeSendLabel": "Dừng đọc chính tả, chuyển thành văn bản và gửi",
+      "voiceBubble": {
+        "failed": "Không thể chép lời",
+        "remove": "Xóa",
+        "retry": "Thử lại",
+        "retryLabel": "Chép lời tin nhắn thoại lại",
+        "transcribing": "Đang chép lời tin nhắn thoại của bạn"
+      }
     },
     "voice": {
       "needsSetupTitle": "Giọng nói cần được thiết lập",

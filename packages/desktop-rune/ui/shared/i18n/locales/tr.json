@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Durdur ve yazıya dök",
       "stopAndTranscribeLabel": "Dikteyi durdur ve yazıya dök",
       "stopTranscribeSend": "Durdur, yazıya dök ve gönder",
-      "stopTranscribeSendLabel": "Dikteyi durdur, yazıya dök ve gönder"
+      "stopTranscribeSendLabel": "Dikteyi durdur, yazıya dök ve gönder",
+      "voiceBubble": {
+        "failed": "Yazıya dökülemedi",
+        "remove": "Kaldır",
+        "retry": "Tekrar dene",
+        "retryLabel": "Sesli mesajını tekrar yazıya dök",
+        "transcribing": "Sesli mesajın yazıya dökülüyor"
+      }
     },
     "voice": {
       "needsSetupTitle": "Ses kurulum gerektiriyor",

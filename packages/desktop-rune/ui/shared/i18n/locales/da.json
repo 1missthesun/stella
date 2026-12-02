@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Stop og transskriber",
       "stopAndTranscribeLabel": "Stop dikteringen, og transskriber",
       "stopTranscribeSend": "Stop, transskriber og send",
-      "stopTranscribeSendLabel": "Stop dikteringen, transskriber og send"
+      "stopTranscribeSendLabel": "Stop dikteringen, transskriber og send",
+      "voiceBubble": {
+        "failed": "Kunne ikke transskribere",
+        "remove": "Fjern",
+        "retry": "Prøv igen",
+        "retryLabel": "Transskriber din talebesked igen",
+        "transcribing": "Transskriberer din talebesked"
+      }
     },
     "voice": {
       "needsSetupTitle": "Stemme kræver opsætning",

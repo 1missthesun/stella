@@ -353,6 +353,19 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     applyFrameRate(target)
   }
 
+  /**
+   * Draws one frame immediately during an active `WindowInsetsAnimation.Callback.onProgress` tick
+   * so Rune's keyboard lift lands in the same Choreographer vsync as the IME layer instead of
+   * trailing it by one frame. Main thread only.
+   */
+  fun stepKeyboardFrame() {
+    if (host == 0L || !drawing || backgrounded || inFrame) return
+    cancelScheduled()
+    val nowNs = System.nanoTime()
+    val periodNs = (1e9 / peakRefreshRate()).toLong()
+    stepFrame(nowNs, nowNs + periodNs)
+  }
+
   /** The engine wants a frame: on the next vsync. Any thread. */
   fun wake() {
     if (Looper.myLooper() != Looper.getMainLooper()) {

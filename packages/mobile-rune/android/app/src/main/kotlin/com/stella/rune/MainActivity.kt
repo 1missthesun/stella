@@ -520,7 +520,7 @@ class MainActivity : ComponentActivity() {
           val h = rune.host
           if (h != 0L && App.surfaceView === rune) {
             Engine.nativeKeyboardFrame(h, live)
-            rune.wake()
+            rune.stepKeyboardFrame()
           }
         }
         return insets

@@ -292,7 +292,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || WebSession.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {
@@ -563,7 +563,7 @@ class MainActivity : ComponentActivity() {
     // Opened by a link (a computer's pairing QR code): TS hears it once the bundle has run. A
     // recreated activity carries the intent its first one already delivered.
     if (savedInstanceState == null && !Push.opened(this, intent)) {
-      intent?.data?.let { u -> if (!(BuildConfig.STELLA_DEV && u.host == "debug")) App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString()) }
+      intent?.data?.let { u -> if (!(BuildConfig.STELLA_DEV && u.host == "debug") && !isStaleCallback(u)) App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString()) }
     }
     // Back goes to TS, which closes what is on top (a menu or dialog, a drawer, a full-screen view),
     // returns to the Chat tab, or asks to leave (`app.background`).
@@ -594,9 +594,13 @@ class MainActivity : ComponentActivity() {
     App.setVisible(true)
   }
 
+  /** A web session's hand-back with no session waiting (the app was restarted meanwhile): nothing to give it to. */
+  private fun isStaleCallback(u: Uri) = u.scheme == "stella-mobile" && u.host == "turnstile"
+
   override fun onStop() {
     // An activity being recreated comes straight back: the app never left the screen.
     if (!isChangingConfigurations) {
+      WebSession.appLeft()
       rune.enterBackground()
       App.setVisible(false)
       App.js?.onMemoryPressure()
@@ -623,6 +627,7 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     App.pushAccessibility()
+    WebSession.appReturned()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -630,6 +635,7 @@ class MainActivity : ComponentActivity() {
     if (Push.opened(this, intent)) return
     val u = intent.data ?: return
     if (BuildConfig.STELLA_DEV && DebugDriver.handle(u)) return
+    if (WebSession.callback(u) || isStaleCallback(u)) return
     App.js?.deliver(JSONObject().put("t", "open-url").put("url", u.toString()).toString())
   }
 

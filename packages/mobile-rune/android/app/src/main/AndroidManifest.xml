@@ -48,6 +48,14 @@
         <data android:scheme="stella-mobile" />
         <data android:host="pair" />
       </intent-filter>
+      <!-- The human check's hand-back to a web session (WebSession.kt): stella-mobile://turnstile?token=…&state=…,
+           opened by stella.sh's /challenge page. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="stella-mobile" android:host="turnstile" />
+      </intent-filter>
     </activity>
     <!-- Notification taps open the app through this alias: it isn't exported, so only the app's own
          notifications (PendingIntents) can deliver a push response; MainActivity checks for it. -->

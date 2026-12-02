@@ -55,6 +55,7 @@
 
 #include "../common/mini_json.h"
 #include "../common/setup_report.h"
+#include "../common/setup_queue.h"
 
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0
@@ -6818,18 +6819,21 @@ static OutsideChanges gOutside;
 // <stage>.json (its step and start); a launcher that finds one at start knows
 // the last one stopped mid-stage (killed, signed out, shut down) and counts it
 // abandoned. Events wait in <root>\setup-counts.jsonl until the telemetry
-// worker takes them. They go under the install id Stella's own counts use
+// worker takes them (setup_queue.h has how, and how the stage files and the
+// queue keep one count per stage however the launcher is stopped). They go under the install id Stella's own counts use
 // (creating it on a first install), honour its opt-out, count as development
 // for test roots and unpublished launchers as Stella does, and are never sent
 // for a self-hosted server. Same as the Linux and macOS launchers.
 
 enum SetupStage { SetupInstall = 0, SetupHydrate = 1, SetupStages = 2 };
 static const char *const kSetupStageNames[SetupStages] = {"install", "hydrate"};
-static std::mutex gSetupLock, gSetupSendLock;
+// gSetupSendLock: one sender at a time. The queue's own lock is SetupQueueLock. Order: gSetupLock, then the queue.
+static std::mutex gSetupLock, gSetupSendLock, gSetupQueueMutex;
 struct SetupRun {
     bool active = false;
     string step;
     long long startedMs = 0;
+    string eventId; // what its ending is counted under
 };
 static SetupRun gSetup[SetupStages];
 static std::atomic<bool> gInstallFailed{false};
@@ -6862,19 +6866,6 @@ static wstring setupDataDir() {
     return dir.empty() ? envVar(L"USERPROFILE") + L"\\.stella" : dir;
 }
 
-// Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
-static bool setupCountsEnabled() {
-    if (gHasServer && !O.backendOverride) return false;
-    string text;
-    if (!readFile(setupDataDir() + L"\\preferences.json", text)) return true;
-    mj_value *prefs = mj_parse(text.data(), text.size());
-    const mj_value *v = mj_get(prefs, "anonymousCountsEnabled");
-    if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
-    bool on = !(v && v->type == MJ_BOOL) || v->boolean;
-    mj_free(prefs);
-    return on;
-}
-
 // What a read of an id file found (setup_report.h has the rules).
 enum SetupIdRead { SetupIdFound = 1, SetupIdMissing = 0, SetupIdUnknown = -1, SetupIdDamaged = -2 };
 
@@ -6894,6 +6885,30 @@ static int setupReadText(const wstring &path, string &out) {
     while ((ok = ReadFile(h, buf, sizeof(buf), &n, nullptr)) && n > 0) out.append(buf, n);
     CloseHandle(h);
     return ok ? SetupIdFound : SetupIdUnknown;
+}
+
+enum { SetupCountsOff = 0, SetupCountsOn = 1, SetupCountsUnsure = -1 };
+
+// Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
+// Unsure while preferences.json is there but can't be read or parsed (being written,
+// held by an antivirus): nothing is sent or made then, and what waits is kept.
+static int setupCountsState() {
+    if (gHasServer && !O.backendOverride) return SetupCountsOff;
+    string text;
+    int read = setupReadText(setupDataDir() + L"\\preferences.json", text);
+    if (read == SetupIdMissing) return SetupCountsOn;
+    if (read != SetupIdFound) return SetupCountsUnsure;
+    mj_value *prefs = mj_parse(text.data(), text.size());
+    int state = SetupCountsOn;
+    if (!prefs || prefs->type != MJ_OBJECT) {
+        state = SetupCountsUnsure;
+    } else {
+        const mj_value *v = mj_get(prefs, "anonymousCountsEnabled");
+        if (!v || v->type != MJ_BOOL) v = mj_get(prefs, "telemetryEnabled");
+        if (v && v->type == MJ_BOOL && !v->boolean) state = SetupCountsOff;
+    }
+    mj_free(prefs);
+    return state;
 }
 
 // A file that holds no id: damaged once it has stayed that way a while, else maybe being written.
@@ -7011,8 +7026,11 @@ static int setupClaimAttempt(const string &id) {
     return SETUP_ATTEMPTS_MAX;
 }
 
-// One POST with short timeouts; 0 when the worker can't be reached.
-static DWORD setupPost(const wstring &url, const string &body) {
+// One POST with short timeouts; 0 when the worker can't be reached. With answer, also its
+// body and Retry-After (seconds, in ms).
+static DWORD setupPost(const wstring &url, const string &body, string *answer = nullptr, long long *retryAfterMs = nullptr) {
+    if (answer) answer->clear();
+    if (retryAfterMs) *retryAfterMs = 0;
     URL_COMPONENTS parts;
     ZeroMemory(&parts, sizeof(parts));
     parts.dwStructSize = sizeof(parts);
@@ -7042,90 +7060,208 @@ static DWORD setupPost(const wstring &url, const string &body) {
         WinHttpReceiveResponse(request, nullptr))
         WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                             &status, &size, WINHTTP_NO_HEADER_INDEX);
+    if (status && retryAfterMs) {
+        DWORD seconds = 0, length = sizeof(seconds);
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                                &seconds, &length, WINHTTP_NO_HEADER_INDEX))
+            *retryAfterMs = (long long)seconds * 1000;
+    }
+    if (status && answer) {
+        DWORD available = 0;
+        while (answer->size() < 65536 && WinHttpQueryDataAvailable(request, &available) && available > 0) {
+            char buf[4096];
+            DWORD got = 0;
+            if (!WinHttpReadData(request, buf, std::min<DWORD>(available, sizeof(buf)), &got) || got == 0) break;
+            answer->append(buf, got);
+        }
+    }
     if (request) WinHttpCloseHandle(request);
     if (connect) WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
     return status;
 }
 
-static vector<string> setupQueuedLines(const string &text) {
-    vector<string> lines;
-    for (auto &line : splitLines(text))
-        if (!trim(line).empty()) lines.push_back(trim(line));
-    return lines;
-}
+// ---- The queue (setup_queue.h has the rules) ----
 
-// Sends one batch of what waits in the queue; keeps it when the worker can't be
-// reached. True when the batch was taken and more wait.
-static bool setupCountsFlushBatch() {
-    std::lock_guard<std::mutex> lock(gSetupSendLock);
-    string text;
-    if (!readFile(setupQueueFile(), text) || trim(text).empty()) return false;
-    if (!setupCountsEnabled()) {
-        DeleteFileW(setupQueueFile().c_str());
-        return false;
+// Holds the queue against this launcher's other threads and any other launcher on this root.
+struct SetupQueueLock {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    OVERLAPPED at{};
+    SetupQueueLock() {
+        gSetupQueueMutex.lock();
+        file = CreateFileW((P.root + L"\\setup-counts.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE && !LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at)) {
+            CloseHandle(file);
+            file = INVALID_HANDLE_VALUE;
+        }
     }
-    string id = setupInstallId();
-    if (id.empty()) return false;
-    vector<string> lines = setupQueuedLines(text);
-    if (lines.size() > 20) lines.resize(20);
-    // An install's `started` goes in a batch of its own: an older worker
-    // refuses it, and a refused batch isn't sent again.
-    {
-        auto started = [](const string &line) { return line.find(SETUP_STARTED_MARK) != string::npos; };
-        size_t same = 1;
-        while (same < lines.size() && started(lines[same]) == started(lines[0])) same++;
-        lines.resize(std::min(lines.size(), same));
+    ~SetupQueueLock() {
+        if (file != INVALID_HANDLE_VALUE) {
+            UnlockFileEx(file, 0, 1, 0, &at);
+            CloseHandle(file);
+        }
+        gSetupQueueMutex.unlock();
     }
-    string events;
-    for (size_t i = 0; i < lines.size(); i++) events += (i ? "," : "") + lines[i];
-    bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
-    string payload = format("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%llu\","
-                            "\"platform\":\"win32\",\"events\":[%s]}",
-                            production ? "production" : "development", id.c_str(), kLauncherVersion, events.c_str());
-    wstring endpoint = wide(trim(utf8(envVar(L"STELLA_ANONYMOUS_COUNTS_ENDPOINT"))));
-    if (endpoint.empty())
-        endpoint = production ? L"https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
-                              : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
-    DWORD status = setupPost(endpoint, payload);
-    if (status == 400 && setup_strip_newer(payload.data())) {
-        payload.resize(strlen(payload.c_str()));
-        status = setupPost(endpoint, payload);
-    }
-    LOG("counts: %zu setup event(s) to %s: HTTP %lu", lines.size(), utf8(endpoint).c_str(), status);
-    // Sent, or refused for good (an older worker): either way not again.
-    if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429)) {
-        string latest;
-        readFile(setupQueueFile(), latest);
-        vector<string> rest = setupQueuedLines(latest);
-        rest.erase(rest.begin(), rest.begin() + std::min(rest.size(), lines.size()));
-        string kept;
-        for (auto &line : rest) kept += line + "\n";
-        if (kept.empty()) DeleteFileW(setupQueueFile().c_str());
-        else writeFileAtomic(setupQueueFile(), kept);
-        return !kept.empty();
+    SetupQueueLock(const SetupQueueLock &) = delete;
+    SetupQueueLock &operator=(const SetupQueueLock &) = delete;
+};
+
+// Replaces path with data, or removes it for "", on disk before it returns.
+static bool setupWriteDurable(const wstring &path, const string &data) {
+    for (int tries = 0; tries < 5; tries++) {
+        if (tries) Sleep(40 * tries); // an antivirus or indexer holding it a moment
+        if (data.empty()) {
+            if (DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
+                return true;
+            continue;
+        }
+        wstring tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId());
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        DWORD written = 0;
+        bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size() &&
+                  FlushFileBuffers(h);
+        CloseHandle(h);
+        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        DeleteFileW(tmp.c_str());
     }
     return false;
 }
 
-// Sends what waits in the queue, a few batches at most.
+// Saves line in the queue (once per event id), on disk before it returns. With the queue locked.
+static bool setupQueueAddLocked(const string &line) {
+    string text;
+    readFile(setupQueueFile(), text);
+    int dropped = 0;
+    char *next = setup_queue_compact(text.c_str(), line.c_str(), wallMs(), &dropped);
+    bool ok = true;
+    if (text != next && !(ok = setupWriteDurable(setupQueueFile(), next)))
+        LOG("counts: could not save a setup event (error %lu)", GetLastError());
+    if (dropped) LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+    free(next);
+    return ok;
+}
+
+static SetupQueueSender gSetupSender; // under gSetupSendLock
+static std::mutex gSetupSenderLock;
+static std::condition_variable gSetupSenderWake;
+static bool gSetupSenderRunning, gSetupSenderKicked;
+
+// One round of sending: the oldest batch that can go, then what the worker answered
+// removed from the queue. How long until the next round: 0 at once, -1 when nothing waits.
+static long long setupCountsRound() {
+    std::lock_guard<std::mutex> send(gSetupSendLock);
+    SetupQueueSender *s = &gSetupSender;
+    long long now = wallMs(), wake = 0, retryAfter = 0;
+    if (!s->seed) s->seed = (unsigned)now ^ (unsigned)GetCurrentProcessId();
+    int state = setupCountsState();
+    SetupQueueBatch b;
+    memset(&b, 0, sizeof b);
+    struct BatchFree {
+        SetupQueueBatch *b;
+        ~BatchFree() { setup_queue_batch_free(b); }
+    } batchFree{&b};
+    {
+        SetupQueueLock lock;
+        string text;
+        bool had = readFile(setupQueueFile(), text);
+        if (state == SetupCountsOff) {
+            // Turned off: what waits goes too, and nothing is sent.
+            if (had) {
+                setupWriteDurable(setupQueueFile(), string());
+                LOG("counts: anonymous counts are off; removed the waiting setup events");
+            }
+            return -1;
+        }
+        int dropped = 0;
+        char *kept = setup_queue_compact(text.c_str(), nullptr, now, &dropped);
+        string queued = kept;
+        free(kept);
+        if (dropped) {
+            setupWriteDurable(setupQueueFile(), queued);
+            LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+        }
+        if (queued.empty()) return -1;
+        if (state != SetupCountsOn) {
+            LOG("counts: can't read whether anonymous counts are on; setup events wait");
+            return setup_queue_backoff(s, 0);
+        }
+        setup_queue_pick(queued.c_str(), s, now, &b, &wake);
+    }
+    if (!b.count) return wake ? wake - now : -1;
+    // Looked at again just before anything leaves, with the install id.
+    string id = setupInstallId();
+    if (id.empty() || setupCountsState() != SetupCountsOn) return setup_queue_backoff(s, 0);
+    bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
+    string payload = format("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%llu\","
+                            "\"platform\":\"win32\",\"events\":[%s]}",
+                            production ? "production" : "development", id.c_str(), kLauncherVersion, b.events);
+    wstring endpoint = wide(trim(utf8(envVar(L"STELLA_ANONYMOUS_COUNTS_ENDPOINT"))));
+    if (endpoint.empty())
+        endpoint = production ? L"https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
+                              : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
+    string answer;
+    DWORD status = setupPost(endpoint, payload, &answer, &retryAfter);
+    bool stripped = false;
+    // A worker from before the attempt number or startup details: the same events without them.
+    if (status == 400 && setup_strip_newer(&payload[0])) {
+        payload.resize(strlen(payload.c_str()));
+        stripped = true;
+        status = setupPost(endpoint, payload, &answer, &retryAfter);
+    }
+    char removedIds[SETUP_QUEUE_MAX_EVENTS][37];
+    int removed = 0, deferred = 0;
+    int verdict = setup_queue_answer((int)status, answer.c_str(), &b, removedIds, &removed, &deferred);
+    if (removed) {
+        SetupQueueLock lock;
+        string text;
+        readFile(setupQueueFile(), text);
+        char *kept = setup_queue_without(text.c_str(), removedIds, removed);
+        setupWriteDurable(setupQueueFile(), kept);
+        free(kept);
+    }
+    long long next = setup_queue_after(s, verdict, &b, removed, deferred, retryAfter, wallMs());
+    LOG("counts: %d setup event(s) to %s: HTTP %lu%s; %d done%s%s, next try %s%llds", b.count, utf8(endpoint).c_str(), status,
+        stripped ? " (sent again without newer fields)" : "", removed, deferred ? ", some deferred" : "",
+        verdict == SETUP_QUEUE_REFUSED ? (b.count > 1 ? ", refused: split" : ", refused: held back") : "",
+        next == 0 ? "now " : "in ", next > 0 ? (next + 500) / 1000 : 0LL);
+    return next;
+}
+
+// Sends what can go now (before an exit or relaunch); stops at the first round that can't.
 static void setupCountsFlush() {
-    for (int batches = 0; batches < 4 && setupCountsFlushBatch(); batches++) {}
+    for (int rounds = 0; rounds < 8 && setupCountsRound() == 0; rounds++) {}
 }
 
-// Flushes behind whatever comes next.
+// Sends behind whatever comes next, and keeps at it while the launcher runs; woken by every new event.
 static void setupCountsFlushLater() {
-    std::thread([] { setupCountsFlush(); }).detach();
+    std::lock_guard<std::mutex> lock(gSetupSenderLock);
+    gSetupSenderKicked = true;
+    gSetupSenderWake.notify_one();
+    if (gSetupSenderRunning) return;
+    gSetupSenderRunning = true;
+    std::thread([] {
+        for (;;) {
+            long long next = setupCountsRound();
+            std::unique_lock<std::mutex> lock(gSetupSenderLock);
+            if (next < 0) gSetupSenderWake.wait(lock, [] { return gSetupSenderKicked; });
+            else if (next > 0)
+                gSetupSenderWake.wait_for(lock, std::chrono::milliseconds(next), [] { return gSetupSenderKicked; });
+            gSetupSenderKicked = false;
+        }
+    }).detach();
 }
 
-static void setupCount(const char *stage, const char *outcome, const string &step, const char *cause, long long ms,
-                       const SetupStartup *startup = nullptr, int attempt = 0) {
-    if (!setupCountsEnabled()) return;
+// A setup_outcome event's queue line under eventId.
+static string setupCountLine(const string &eventId, const char *stage, const char *outcome, const string &step,
+                             const char *cause, long long ms, const SetupStartup *startup = nullptr, int attempt = 0) {
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7LL * 24 * 3600) seconds = 7LL * 24 * 3600;
     string line = format("{\"eventId\":\"%s\",\"occurredAtMs\":%lld,\"event\":{\"type\":\"setup_outcome\",\"stage\":\"%s\","
                          "\"outcome\":\"%s\"",
-                         uuidV4().c_str(), wallMs(), stage, outcome);
+                         eventId.c_str(), wallMs(), stage, outcome);
     if (!step.empty()) line += ",\"step\":\"" + step + "\"";
     if (cause) line += string(",\"cause\":\"") + cause + "\"";
     line += format(",\"seconds\":%lld", seconds);
@@ -7137,43 +7273,51 @@ static void setupCount(const char *stage, const char *outcome, const string &ste
     line += "}}";
     LOG("counts: setup %s %s%s%s%s%s after %llds%s", stage, outcome, step.empty() ? "" : " at ", step.c_str(),
         cause ? " " : "", cause ? cause : "", seconds, attempt > 0 ? format(" (attempt %d)", attempt).c_str() : "");
-    std::lock_guard<std::mutex> lock(gSetupSendLock);
-    string text;
-    readFile(setupQueueFile(), text);
-    vector<string> lines = setupQueuedLines(text);
-    lines.push_back(line);
-    // A computer that is never online keeps at most a few.
-    if (lines.size() > 20) lines.erase(lines.begin(), lines.end() - 20);
-    string out;
-    for (auto &l : lines) out += l + "\n";
-    writeFileAtomic(setupQueueFile(), out);
+    return line;
 }
 
-static void setupStageSave(int stage) {
-    writeFileAtomic(setupStageFile(stage),
-                    format("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%lu}\n", gSetup[stage].step.c_str(),
-                           gSetup[stage].startedMs, wallMs(), GetCurrentProcessId()));
+// pending: an install's `started` line, kept in the stage file until it is in the queue.
+static void setupStageSave(int stage, const string &pending = string()) {
+    string extra;
+    if (!pending.empty()) {
+        char *quoted = setup_queue_json_string(pending.c_str());
+        extra = string(",\"pending\":") + quoted;
+        free(quoted);
+    }
+    setupWriteDurable(setupStageFile(stage),
+                      format("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%lu,\"eventId\":\"%s\"%s}\n",
+                             gSetup[stage].step.c_str(), gSetup[stage].startedMs, wallMs(), GetCurrentProcessId(),
+                             gSetup[stage].eventId.c_str(), extra.c_str()));
 }
 
 static void setupBegin(int stage, const char *step) {
-    int attempt = 0;
     {
         std::lock_guard<std::mutex> lock(gSetupLock);
         if (gSetup[stage].active) return;
         gSetup[stage].active = true;
         gSetup[stage].startedMs = wallMs();
         gSetup[stage].step = setup_step_name(step);
-        setupStageSave(stage);
-        // The install id Stella will count under, from the start, and which start this is.
-        if (stage == SetupInstall && setupCountsEnabled()) {
-            attempt = setupClaimAttempt(setupInstallId());
+        gSetup[stage].eventId = uuidV4();
+        if (stage != SetupInstall) {
+            setupStageSave(stage);
+        } else {
+            // The install id Stella will count under, from the start, and which start this is.
+            int state = setupCountsState(), attempt = 0;
+            if (state == SetupCountsOn) attempt = setupClaimAttempt(setupInstallId());
+            // Counted as it starts, so an install that never says how it ended still shows:
+            // the stage file holds the line until it is queued, all under the queue's lock.
+            string line;
+            if (state != SetupCountsOff)
+                line = setupCountLine(uuidV4(), kSetupStageNames[SetupInstall], "started", string(), nullptr, 0, nullptr, attempt);
+            SetupQueueLock queue;
+            if (!line.empty()) {
+                setupStageSave(stage, line);
+                setupQueueAddLocked(line);
+            }
+            setupStageSave(stage);
         }
     }
-    // Counted as it starts, so an install that never says how it ended still shows.
-    if (stage == SetupInstall) {
-        setupCount(kSetupStageNames[SetupInstall], "started", string(), nullptr, 0, nullptr, attempt);
-        setupCountsFlushLater();
-    }
+    setupCountsFlushLater();
 }
 
 // The step the running stage is on: hydration's own steps run in the install
@@ -7191,40 +7335,57 @@ static bool setupActive(int stage) {
     return gSetup[stage].active;
 }
 
-// failure: the error's message for "failed", else empty.
+// failure: the error's message for "failed", else empty. The ending goes in the queue under
+// the id the stage file names, and the stage file goes, under the queue's lock.
 static void setupEnd(int stage, const char *outcome, const string &failure = string()) {
-    string step;
-    long long ms;
     {
         std::lock_guard<std::mutex> lock(gSetupLock);
         if (!gSetup[stage].active) return;
         gSetup[stage].active = false;
-        step = gSetup[stage].step;
-        ms = wallMs() - gSetup[stage].startedMs;
-        DeleteFileW(setupStageFile(stage).c_str());
+        bool failed = !strcmp(outcome, "failed");
+        if (stage == SetupInstall && failed) gInstallFailed = true;
+        string line;
+        if (setupCountsState() != SetupCountsOff)
+            line = setupCountLine(gSetup[stage].eventId, kSetupStageNames[stage], outcome,
+                                  strcmp(outcome, "done") ? gSetup[stage].step : string(),
+                                  failed ? setup_failure_cause(failure.c_str()) : nullptr, wallMs() - gSetup[stage].startedMs,
+                                  stage == SetupInstall && failed ? &gSetupStartup : nullptr);
+        SetupQueueLock queue;
+        if (!line.empty()) setupQueueAddLocked(line);
+        setupWriteDurable(setupStageFile(stage), string());
     }
-    bool failed = !strcmp(outcome, "failed");
-    if (stage == SetupInstall && failed) gInstallFailed = true;
-    setupCount(kSetupStageNames[stage], outcome, strcmp(outcome, "done") ? step : string(),
-               failed ? setup_failure_cause(failure.c_str()) : nullptr, ms,
-               stage == SetupInstall && failed ? &gSetupStartup : nullptr);
+    setupCountsFlushLater();
 }
 
-// At start: a stage file left by an earlier launcher is a stage it never finished.
+// At start: a stage file left by an earlier launcher is a stage it never finished, unless
+// its ending is already queued (stopped between the two). Counted under the id it named, so
+// this runs any number of times for one count.
 static void setupNoteAbandoned() {
-    for (int stage = 0; stage < SetupStages; stage++) {
-        string text;
-        if (!readFile(setupStageFile(stage), text)) continue;
-        mj_value *json = mj_parse(text.data(), text.size());
-        double started = 0, at = 0;
-        if (json) {
-            mj_get_number(json, "startedAtMs", &started);
-            mj_get_number(json, "atMs", &at);
-            setupCount(kSetupStageNames[stage], "abandoned", setup_step_name(mj_get_string(json, "step")), nullptr,
-                       (long long)(at - started));
+    int state = setupCountsState();
+    {
+        SetupQueueLock queue;
+        for (int stage = 0; stage < SetupStages; stage++) {
+            string text;
+            if (!readFile(setupStageFile(stage), text)) continue;
+            mj_value *json = mj_parse(text.data(), text.size());
+            if (json && state != SetupCountsOff) {
+                const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
+                double started = 0, at = 0;
+                mj_get_number(json, "startedAtMs", &started);
+                mj_get_number(json, "atMs", &at);
+                if (pending) setupQueueAddLocked(pending);
+                string queued, eventId = ended && setup_is_install_id(ended) ? string(ended) : uuidV4();
+                readFile(setupQueueFile(), queued);
+                if (setup_queue_has(queued.c_str(), eventId.c_str()))
+                    LOG("counts: setup %s had ended before the launcher stopped; its count waits", kSetupStageNames[stage]);
+                else
+                    setupQueueAddLocked(setupCountLine(eventId, kSetupStageNames[stage], "abandoned",
+                                                       setup_step_name(mj_get_string(json, "step")), nullptr,
+                                                       (long long)(at - started)));
+            }
+            mj_free(json);
+            setupWriteDurable(setupStageFile(stage), string());
         }
-        mj_free(json);
-        DeleteFileW(setupStageFile(stage).c_str());
     }
     setupCountsFlushLater();
 }

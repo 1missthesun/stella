@@ -41,6 +41,8 @@ type Kept = { version: number; thumbnail: Stored };
 let kept: Map<string, Kept> | null = null;
 const states = new Map<string, ThumbnailState>();
 const failed = new Map<string, number>();
+/** Files that have no picture (an Office document Android can't draw), by the version found so: not downloaded again for it. */
+const pictureless = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const queue: { id: string; version: number; run: () => Promise<Thumbnail | null> }[] = [];
 const running = new Set<string>();
@@ -190,7 +192,10 @@ const pump = () => {
     void job
       .run()
       .then((thumbnail) => {
-        if (!thumbnail) return publish(job.id, NONE);
+        if (!thumbnail) {
+          pictureless.set(job.id, job.version);
+          return publish(job.id, NONE);
+        }
         keep(job.id, job.version, thumbnail);
         publish(job.id, { status: "ready", thumbnail });
       })
@@ -215,6 +220,7 @@ const request = (kind: ThumbnailKind, drivePath: string, version: number, extens
   }
   const state = states.get(id);
   if (state?.status === "ready" && known?.version === version) return;
+  if (pictureless.get(id) === version) return;
   const failedAt = failed.get(id);
   if (failedAt && Date.now() - failedAt < RETRY_AFTER_MS) return;
   failed.delete(id);

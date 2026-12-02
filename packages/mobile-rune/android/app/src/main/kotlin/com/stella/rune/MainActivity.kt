@@ -295,7 +295,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || WebSession.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || WebSession.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m) || FileThumbs.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {

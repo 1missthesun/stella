@@ -23,7 +23,7 @@ import {
 import { acquireHostLock } from "./lock.js";
 import { pollWithDeadline } from "./poll.js";
 import { connectReadySocket } from "./socket.js";
-import { spawnAdoptedWorker } from "./spawn.js";
+import { failWhenWorkerEndsEarly, spawnAdoptedWorker } from "./spawn.js";
 import { findSameRootWorkerPids, killWorkerProcess, stopPids } from "./kill.js";
 import {
   defaultLifecycleBudgets,
@@ -265,19 +265,25 @@ export const startOrAttachWorkerEffect = (
       return existing;
     }
 
-    yield* spawnAdoptedWorker(options, paths);
+    const spawned = yield* spawnAdoptedWorker(options, paths);
     const expectedIdentity = expectedIdentityFor(options, paths, undefined);
     let spawnedIdentity: LifecycleConnection["identity"] = null;
-    const socket = yield* pollForWorkerReady(
-      paths,
-      authKey,
-      budgets.startTimeoutMs,
-      budgets,
-      options.expectedProtocolVersion,
-      expectedIdentity,
-      (identity) => {
-        spawnedIdentity = identity;
-      },
+    // A worker that ends before it is ready fails the attach at once rather
+    // than when the poll times out (a broken AOT build is marked failed by
+    // then, for the caller to retry without it).
+    const socket = yield* Effect.raceFirst(
+      pollForWorkerReady(
+        paths,
+        authKey,
+        budgets.startTimeoutMs,
+        budgets,
+        options.expectedProtocolVersion,
+        expectedIdentity,
+        (identity) => {
+          spawnedIdentity = identity;
+        },
+      ),
+      failWhenWorkerEndsEarly(spawned),
     );
     const newPid =
       (yield* Effect.promise(() => probeRunningWorker(options.stellaAppDir))) ??

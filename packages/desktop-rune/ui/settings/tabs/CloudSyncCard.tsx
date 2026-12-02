@@ -101,7 +101,7 @@ export function CloudSyncCard() {
       ? t("settings.account.cloudHome.summary.current", {
           skillCount: cloudHomeStatus.skillsUploaded,
         })
-      : cloudHomeStatus.phase === "attention"
+      : cloudHomeStatus.phase === "attention" && !cloudHomeNeedsConfirmation
         ? t("settings.account.cloudHome.summary.attention")
         : cloudHomeStatus.phase === "unavailable"
           ? t("settings.account.cloudHome.summary.unavailable")
@@ -160,12 +160,16 @@ export function CloudSyncCard() {
           <T w="full" {...s.settingsRowSublabel} role="status">
             {cloudHomeSummary}
           </T>
-          {cloudHomeStatus.issues.slice(0, 4).map((issue, index) => (
-            <T w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
-              {issue.item ? `${issue.item}: ` : ""}
-              {issue.message}
-            </T>
-          ))}
+          {cloudHomeStatus.issues
+            // Waiting for the person to pick this account is what the Import button says; nothing differs yet.
+            .filter((issue) => issue.code !== "import_confirmation_required")
+            .slice(0, 4)
+            .map((issue, index) => (
+              <T w="full" {...s.settingsRowSublabel} role="alert" key={`${issue.code}:${issue.item ?? "general"}:${index}`}>
+                {issue.item ? `${issue.item}: ` : ""}
+                {issue.message}
+              </T>
+            ))}
           {cloudHomeStatus.warnings.slice(0, 3).map((warning, index) => (
             <T w="full" {...s.settingsRowSublabel} key={`${warning.code}:${warning.path}:${index}`}>
               {warning.path}: {warning.message}

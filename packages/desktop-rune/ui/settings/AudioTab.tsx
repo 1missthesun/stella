@@ -211,7 +211,7 @@ export function AudioTab() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Switch checked={dictationSuperFast} onCheckedChange={handleDictationSuperFastToggle} hideLabel />
+            <Switch checked={dictationSuperFast} onCheckedChange={handleDictationSuperFastToggle} label={t("settings.audio.superFast.label")} hideLabel />
           </row>
         </SettingsRow>
       ) : null}
@@ -237,7 +237,7 @@ export function AudioTab() {
             </T>
           </col>
           <row {...s.settingsRowControl}>
-            <Switch checked={micEnabled} onCheckedChange={handleMicToggle} hideLabel />
+            <Switch checked={micEnabled} onCheckedChange={handleMicToggle} label={t("settings.audio.microphone.enableLabel")} hideLabel />
           </row>
         </SettingsRow>
         {platformCapabilities.nativeSettings ? (

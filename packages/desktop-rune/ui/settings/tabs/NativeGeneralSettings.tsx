@@ -169,7 +169,7 @@ export function NativeDesktopGeneralSettings() {
           <SettingsCardTitle titleKey="settings.developerPreviews.title" variant="row" />
           <Switch checked={developerResourcePreviewsEnabled} onCheckedChange={(checked) =>
               setDeveloperResourcePreviewsEnabled(Boolean(checked))
-            } hideLabel />
+            } label={t("settings.developerPreviews.title")} hideLabel />
         </SettingsCardHeader>
         <SettingsCardDesc>
           {t("settings.developerPreviews.description")}

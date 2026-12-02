@@ -220,7 +220,7 @@ export function NativeDictationSoundsRow() {
       <row {...s.settingsRowControl}>
         <Switch checked={dictationSoundEffects} disabled={savingDictationSoundEffects} onCheckedChange={(checked) =>
             handleDictationSoundEffectsToggle(Boolean(checked))
-          } hideLabel />
+          } label={t("settings.audio.dictationSounds.label")} hideLabel />
       </row>
     </SettingsRow>
   );

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { BackendClient } from "@stella/contracts/backend/client";
 import type { DriveFile } from "@stella/contracts/backend/drive";
-import { isEvidenceThumbnailDrivePath } from "@stella/contracts/chat-evidence-thumbnails";
+import { userFacingDriveFiles } from "@stella/contracts/drive-hidden-paths";
 import type { ToolDefinition, ToolContext, ToolResult } from "../types.js";
 import {
   DRIVE_TOOL_DESCRIPTION,
@@ -79,9 +79,7 @@ export const createDriveTool = (
           ...(prefix ? { prefix } : {}),
           limit,
         });
-        const files = listed.files.filter(
-          (file) => !isEvidenceThumbnailDrivePath(file.path),
-        );
+        const files = userFacingDriveFiles(listed.files, prefix);
         if (files.length === 0) {
           return {
             result: prefix

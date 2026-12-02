@@ -21,6 +21,7 @@ import { bucketByRecency } from "@/shared/lib/recency-buckets";
 import { fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "../../chat/context-menu";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
+import { userFacingDriveFiles } from "@stella/contracts/drive-hidden-paths";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { fileFromPath } from "../../chat/attach-paths";
@@ -56,7 +57,7 @@ const driveFolderOf = (drivePath: string) => {
 };
 
 const driveFileEntries = (files: readonly DriveFile[]): WorkEntry[] =>
-  files.map((file) => {
+  userFacingDriveFiles(files).map((file) => {
     const conversationEntry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
     const payload = { ...conversationEntry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
     return { source: "drive", id: `drive-file:${file.path}`, kind: displayTabKindForPayload(payload), title: file.name, filePath: file.path, folder: driveFolderOf(file.path), createdAt: file.updatedAt, payload };

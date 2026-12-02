@@ -30,6 +30,7 @@ import {
   evidenceThumbnailDrivePath,
   isEvidenceThumbnailDrivePath,
 } from "@stella/contracts/chat-evidence-thumbnails";
+import { listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
 import { copyR2Object, presignR2Url, r2Signer, type R2Signer } from "../../r2-presign.js";
 import { R2_PROXY_MAX_PUT_BYTES } from "../../r2-proxy.js";
 import { sha256BytesHex, sha256Hex } from "../../hash.js";
@@ -1321,7 +1322,9 @@ const listFiles = (
 ): DriveFile[] => {
   const prefix = normalizeDrivePrefix(args.prefix);
   const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
-  const hidden = isEvidenceThumbnailDrivePath(prefix) ? "" : ` AND ${NOT_THUMBNAIL}`;
+  // Stella's own files (dot folders: shared-login sync, evidence thumbnails) are filtered here,
+  // before the limit, so they never show as the user's files nor push the user's out of the page.
+  const hidden = listingHidesInternalFiles(prefix) ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
         `SELECT * FROM drive_files WHERE space = ? AND path >= ? AND path < ?${hidden} ORDER BY path LIMIT ?`,
@@ -1331,7 +1334,7 @@ const listFiles = (
         limit,
       )
     : db.all<FileRow>(
-        `SELECT * FROM drive_files WHERE space = ? AND ${NOT_THUMBNAIL} ORDER BY updated_at DESC, path LIMIT ?`,
+        `SELECT * FROM drive_files WHERE space = ?${hidden} ORDER BY updated_at DESC, path LIMIT ?`,
         space,
         limit,
       );

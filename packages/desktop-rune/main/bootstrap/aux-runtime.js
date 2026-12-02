@@ -1,7 +1,11 @@
 import { createStellaBrowserBridgeResource } from "../process-resources/browser-bridge-resource.js";
 import { broadcastStellaBrowserBridgeStatus, getAllWindows, } from "./context.js";
 import { browserExtensionClientsChanged } from "../api/events.js";
+import { isDevHarness } from "../app-identity.js";
 export const startStellaBrowserBridge = (context) => {
+    // Windows uses per-user native-messaging registrations and fixed bridge ports.
+    // A harness has a private home, so its owner lock cannot protect the installed bridge.
+    if (process.platform === "win32" && isDevHarness()) return;
     if (context.state.stellaBrowserBridgeService) {
         context.state.stellaBrowserBridgeService.start();
         return;

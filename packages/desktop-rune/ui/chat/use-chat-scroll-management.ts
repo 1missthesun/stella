@@ -337,7 +337,8 @@ export function useChatScrollManagement({
       const before = prev.maxY - prev.y;
       if (before > NEAR_END_PX) return;
       if (followRef.current && before <= 0.5) return;
-      if (isUserScrollingRef.current || hasNewerEventsRef.current) return;
+      // A phone holding what just came in at its top stopped there on purpose (`followStop`).
+      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current) return;
       setFollow(true);
       programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
       void engine().scroll.to(scrollId, "end", { animate: true });
@@ -383,8 +384,8 @@ export function useChatScrollManagement({
     (pos?: ScrollPos) => {
       if (!pos) return;
       lastReportAtRef.current = performance.now();
-      if (replyHeldRef.current) restingShortRef.current = true;
-      else if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
+      if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
+      else if (replyHeldRef.current) restingShortRef.current = true;
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
       const prev = metricsRef.current;
       metricsRef.current = next;

@@ -108,6 +108,8 @@ export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
 
 /** packages/mobile `useChatScroll`: following a new reply stops with its top 56 pt under the 42 pt top bar. */
 const PHONE_REPLY_TOP = 42 + 56;
+/** How long the list rests at its end, with nothing still arriving, before the newest messages count as read to their end. */
+const HOLD_RELEASE_MS = 900;
 const ROW_GAP = 20;
 const USER_RUN_GAP = 8;
 const CARD_RUN_GAP = 8;
@@ -453,15 +455,84 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
   }, [askRecords, indicator, rows, tailPulledUp]);
   const rowKeys = useContinuousKeys(listItems);
-  // packages/mobile holds only the reply still streaming in (`activeAssistantId`): once it ends,
-  // the list follows its end again, so a composer or dictation bar growing under it keeps the
-  // last lines in view. (`exitImmediately` marks the indicator of a run that's over.)
+  // On a phone, following the latest stops with the top of what came in unseen under the top bar
+  // (`followStop`), a little of the message before it still showing, when it is taller than the
+  // screen: a long reply or report reads from its start, not from its end. Short ones fit and the
+  // list follows their end as before; the person's own sends are never held. Several landing
+  // together (a reply and the reports after it, a sync's catch-up) stop at the first one's top; one
+  // growing after it appears (a streaming reply) stays held where it stopped. Rune keeps the last
+  // marked row only, and a marked row the reader already scrolled past stops following altogether,
+  // so exactly one row is marked, the first unseen one, until the list has rested at its end with
+  // nothing still arriving (`exitImmediately` marks the indicator of a run that's over): read to
+  // its end, it lets go, so a composer or dictation bar growing under the last lines keeps them in view.
   const replying = Boolean(indicator && !indicator.exitImmediately);
-  const heldReplyId = useMemo(() => {
-    if (!onPhone() || !replying) return null;
-    const last = listItems.findLast((item) => item.type === "message");
-    return last?.type === "message" && last.row.kind === "assistant" && last.row.arrivedAt !== undefined ? last.id : null;
-  }, [listItems, replying]);
+  const unseenRef = useRef<{ conversationId: string | null | undefined; known: Set<string>; unseen: Set<string> } | null>(null);
+  const [seenAt, setSeenAt] = useState(0);
+  const unseenId = useMemo(() => {
+    if (!onPhone()) return null;
+    const messages = listItems.filter((item) => item.type === "message");
+    if (messages.length === 0) return null;
+    const ids = new Set(messages.map((item) => item.id));
+    const last = unseenRef.current;
+    if (!last || last.conversationId !== conversationId) {
+      // What a chat opens with is where the reader is, not something arriving.
+      unseenRef.current = { conversationId, known: ids, unseen: new Set() };
+      return null;
+    }
+    // A row re-identified (a pending one replaced by its stored copy) leaves as its new id comes:
+    // what an update that drops a row brings is that row again, unseen only if it was.
+    let dropped = false;
+    let droppedUnseen = false;
+    for (const id of last.known) {
+      if (ids.has(id)) continue;
+      dropped = true;
+      if (last.unseen.has(id)) droppedUnseen = true;
+    }
+    if (!dropped || droppedUnseen) {
+      for (const item of messages) {
+        if (item.row.kind === "assistant" && !last.known.has(item.id)) last.unseen.add(item.id);
+      }
+    }
+    for (const id of last.unseen) if (!ids.has(id)) last.unseen.delete(id);
+    last.known = ids;
+    let first: string | null = null;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const item = messages[index]!;
+      if (item.row.kind !== "assistant" || !last.unseen.has(item.id)) break;
+      first = item.id;
+    }
+    return first;
+    // `seenAt` is read through `unseenRef`: the list read to its end marks everything seen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, listItems, seenAt]);
+  const scrollFlags = list?.flags;
+  const listRef = list?.ref;
+  useEffect(() => {
+    if (!unseenId || replying || !scrollFlags) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // The list's own distance from its end, not the end flag, which a phone's rise holds back.
+    const atEnd = () => (listRef?.current?.getState().isAtEnd ?? false) && !scrollFlags.get().isUserScrolling;
+    const look = () => {
+      if (atEnd()) {
+        timer ??= setTimeout(() => {
+          timer = null;
+          if (!atEnd()) return;
+          unseenRef.current?.unseen.clear();
+          setSeenAt(performance.now());
+        }, HOLD_RELEASE_MS);
+      } else if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    look();
+    const unsubscribe = scrollFlags.subscribe(look);
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [listRef, replying, scrollFlags, unseenId]);
+  const heldReplyId = unseenId;
   const replyHeld = list?.replyHeld;
   useEffect(() => {
     if (replyHeld) replyHeld.current = heldReplyId !== null;

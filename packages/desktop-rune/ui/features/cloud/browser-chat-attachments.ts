@@ -12,6 +12,7 @@ import {
 import { backendClient } from "@/platform/backend/backend-client";
 import { numberedDrivePath, uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import type { CloudAttachment } from "./cloud-composer-store";
+import { sentPreviewHolds } from "./drive-attachment-previews";
 import {
   RequestTimeoutError,
   retryIdempotent,
@@ -47,8 +48,9 @@ const replace = (id: string, patch: Partial<BrowserAttachmentUpload>) => {
   notify();
 };
 
+/** A sent message still showing the preview keeps it (`rememberSentAttachmentPreviews`) and revokes it itself. */
 const revokePreview = (entry: BrowserAttachmentUpload): void => {
-  if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+  if (entry.previewUrl && !sentPreviewHolds(entry.previewUrl)) URL.revokeObjectURL(entry.previewUrl);
 };
 
 const videoPosterUrl = (file: File): Promise<string | null> =>

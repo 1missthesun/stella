@@ -12,7 +12,8 @@ export const engine = {
   /** Stella's Reduce motion setting for every window; false where there is no engine yet. */
   reduceMotion(pref: "system" | "on" | "off"): boolean {
     const e = api();
-    void e?.reduceMotion(pref).catch(() => {});
+    // An older engine (the previous release's, for the moment an update swaps the UI in) has none.
+    void e?.reduceMotion?.(pref).catch(() => {});
     return e !== undefined;
   },
   webviewColorScheme(dark: boolean) {

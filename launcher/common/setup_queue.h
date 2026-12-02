@@ -27,7 +27,15 @@
  *   from when it happened, as long as the worker takes it.
  * - Retried while the launcher runs, SETUP_QUEUE_RETRY_MIN_MS doubling to
  *   SETUP_QUEUE_RETRY_MAX_MS with a quarter's jitter, or the worker's
- *   Retry-After; every launch tries again. */
+ *   Retry-After; every launch tries again.
+ * - Each line belongs to the counts generation it was counted in (after a tab:
+ *   SETUP_GEN_TAG and the generation, never sent). Stella writes a new
+ *   generation to <data>/telemetry/anonymous-counts-consent ({"gen":"..."})
+ *   each time the counts are turned off, so a line from an earlier one was
+ *   counted before a turn-off and never goes, even when the counts were turned
+ *   on again while no launcher ran. No file is the first generation (""), as is
+ *   a line without the tag. While the file can't be read, nothing is sent or
+ *   removed. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +53,48 @@
 #define SETUP_QUEUE_HOLD_MIN_MS (60LL * 1000)
 #define SETUP_QUEUE_HOLD_MAX_MS (6LL * 60 * 60 * 1000)
 #define SETUP_QUEUE_HOLDS 64
+#define SETUP_GEN_MAX 64                               /* Stella's generations are UUIDs */
+#define SETUP_GEN_TAG "\tgen="
+#define SETUP_GEN_UNKNOWN "?"                          /* counted while the generation couldn't be read: never sent */
+
+/* The generation in the text of Stella's anonymous-counts-consent file into out
+ * (SETUP_GEN_MAX + 1 bytes): 1, or 0 when it doesn't name one the launcher can
+ * keep (Stella's own rule: an object whose "gen" is a non-empty string, compared
+ * exactly). A missing file is the first generation, "", which the caller knows. */
+static int setup_gen_parse(const char *text, size_t len, char *out) {
+    mj_value *json = text ? mj_parse(text, len) : NULL;
+    const char *gen = json && json->type == MJ_OBJECT ? mj_get_string(json, "gen") : NULL;
+    size_t n = gen ? strlen(gen) : 0, i;
+    int ok = n > 0 && n <= SETUP_GEN_MAX;
+    for (i = 0; ok && i < n; i++)
+        ok = gen[i] > ' ' && gen[i] < 127 && gen[i] != '"' && gen[i] != '\\' && gen[i] != '?';
+    if (ok) memcpy(out, gen, n + 1);
+    else out[0] = 0;
+    mj_free(json);
+    return ok;
+}
+
+/* A queued line's event (what is sent) is line[0..return); its generation is
+ * *gen[0..*gen_len) ("" for a line from before generations). */
+static size_t setup_queue_line_body(const char *line, size_t len, const char **gen, size_t *gen_len) {
+    size_t n = strlen(SETUP_GEN_TAG), i;
+    for (i = 0; n <= len && i <= len - n; i++)
+        if (!memcmp(line + i, SETUP_GEN_TAG, n)) {
+            *gen = line + i + n;
+            *gen_len = len - i - n;
+            return i;
+        }
+    *gen = "";
+    *gen_len = 0;
+    return len;
+}
+
+static int setup_queue_line_in(const char *line, size_t len, const char *gen) {
+    const char *have;
+    size_t have_len;
+    setup_queue_line_body(line, len, &have, &have_len);
+    return have_len == strlen(gen) && !memcmp(have, gen, have_len);
+}
 
 /* The next line of a queue's text from *p (without its newline); 0 at the end. */
 static int setup_queue_next(const char **p, const char **line, size_t *len) {
@@ -93,21 +143,37 @@ static int setup_queue_has(const char *text, const char *id) {
     return 0;
 }
 
-/* The queue with `add` appended (unless its id is already there), lines the worker
- * would never take (no valid id, older than it keeps) left out, and the oldest
- * dropped past SETUP_QUEUE_MAX_BYTES. *dropped counts what was left out. Malloc'd. */
-static char *setup_queue_compact(const char *text, const char *add, long long now, int *dropped) {
+/* The queue with `add` appended (unless its id is already there) as counted in
+ * generation add_gen, lines the worker would never take (no valid id, older than
+ * it keeps) left out, and the oldest dropped past SETUP_QUEUE_MAX_BYTES; with
+ * gen (the current generation; NULL while it can't be read), every line from
+ * another one left out too. *dropped counts what was left out, *stale (may be
+ * NULL) how much of that was from another generation. Malloc'd. */
+static char *setup_queue_compact(const char *text, const char *add, const char *add_gen, long long now,
+                                 const char *gen, int *dropped, int *stale) {
     const char *p = text ? text : "", *line;
-    size_t len, total = 0, cap = (text ? strlen(text) : 0) + (add ? strlen(add) : 0) + 2, off = 0;
+    size_t len, total = 0, cap = (text ? strlen(text) : 0) + (add ? strlen(add) : 0) + strlen(SETUP_GEN_TAG) +
+                                 (add_gen ? strlen(add_gen) : 0) + 2,
+                off = 0;
     char *out = (char *)malloc(cap + 1), id[37], add_id[37];
     int has_add = add && setup_queue_line_id(add, strlen(add), add_id);
+    int other = 0;
     *dropped = 0;
     if (!out) abort();
+    if (!add_gen) add_gen = "";
+    if (has_add && gen && strcmp(add_gen, gen)) {
+        has_add = 0; /* counted before the last turn-off */
+        other++;
+    }
     while (setup_queue_next(&p, &line, &len)) {
         long long at;
         if (!setup_queue_line_id(line, len, id) || ((at = setup_queue_line_time(line, len)) > 0 &&
                                                      at < now - SETUP_QUEUE_MAX_AGE_MS)) {
             (*dropped)++;
+            continue;
+        }
+        if (gen && !setup_queue_line_in(line, len, gen)) {
+            other++;
             continue;
         }
         if (has_add && !strcmp(id, add_id)) has_add = 0; /* already queued: the same event */
@@ -120,8 +186,16 @@ static char *setup_queue_compact(const char *text, const char *add, long long no
         while (n && (add[n - 1] == '\n' || add[n - 1] == '\r')) n--;
         memcpy(out + off, add, n);
         off += n;
+        if (*add_gen) {
+            memcpy(out + off, SETUP_GEN_TAG, strlen(SETUP_GEN_TAG));
+            off += strlen(SETUP_GEN_TAG);
+            memcpy(out + off, add_gen, strlen(add_gen));
+            off += strlen(add_gen);
+        }
         out[off++] = '\n';
     }
+    *dropped += other;
+    if (stale) *stale = other;
     out[off] = 0;
     total = off;
     if (total > (size_t)SETUP_QUEUE_MAX_BYTES) {
@@ -187,11 +261,11 @@ static long long setup_queue_held_until(const SetupQueueSender *s, const char *i
     return 0;
 }
 
-/* Up to the sender's limit of the oldest events not held back, all `started` or none,
- * within the worker's body size. 0 when none can go now; *wake_at is then when a held
- * one can (0 if none is held). */
-static int setup_queue_pick(const char *text, const SetupQueueSender *s, long long now, SetupQueueBatch *b,
-                            long long *wake_at) {
+/* Up to the sender's limit of the oldest events of generation gen not held back, all
+ * `started` or none, within the worker's body size. 0 when none can go now; *wake_at
+ * is then when a held one can (0 if none is held). */
+static int setup_queue_pick(const char *text, const char *gen, const SetupQueueSender *s, long long now,
+                            SetupQueueBatch *b, long long *wake_at) {
     const char *p = text ? text : "", *line;
     size_t len, off = 0, room = SETUP_QUEUE_MAX_BODY - SETUP_QUEUE_ENVELOPE;
     int limit = s->limit > 0 && s->limit < SETUP_QUEUE_MAX_EVENTS ? s->limit : SETUP_QUEUE_MAX_EVENTS;
@@ -205,7 +279,10 @@ static int setup_queue_pick(const char *text, const SetupQueueSender *s, long lo
     while (b->count < limit && setup_queue_next(&p, &line, &len)) {
         long long held;
         int started;
-        if (!setup_queue_line_id(line, len, id)) continue;
+        const char *line_gen;
+        size_t gen_len;
+        if (!setup_queue_line_id(line, len, id) || !setup_queue_line_in(line, len, gen)) continue;
+        len = setup_queue_line_body(line, len, &line_gen, &gen_len); /* the tag stays here */
         if ((held = setup_queue_held_until(s, id)) > now) {
             if (!*wake_at || held < *wake_at) *wake_at = held;
             continue;
@@ -393,7 +470,10 @@ static long long setup_queue_retry_after(const char *headers) {
  * `started` line ("pending"). Both are written and removed under the queue's
  * lock, so a launcher stopped anywhere in between leaves either the event in the
  * queue or the stage file to count it from, never both counted: a stage file
- * whose ending id is already queued was ended. */
+ * whose ending id is already queued was ended.
+ * It also names the counts generation the stage started in ("gen"; none: the
+ * first): its `started`, its ending and an `abandoned` for it belong to that
+ * one, so a stage from before a turn-off is never counted after it. */
 
 /* A JSON string's content (the line has no characters that need escaping beyond \" and \\). */
 static char *setup_queue_json_string(const char *s) {

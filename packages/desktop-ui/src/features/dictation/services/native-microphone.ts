@@ -43,6 +43,9 @@ export const reportDictationReady = async (ready: boolean): Promise<void> => {
 export const armNativeMicrophone = (captureId: string): void =>
   api()?.captureArm?.({ captureId });
 
+/** Opens where the person allows the microphone again, when this app can (the phone apps); null otherwise. */
+export const openMicrophoneSettings = (): (() => void) | null => null;
+
 export const discardNativeCapture = (captureId: string): void => {
   if (!captures.has(captureId)) api()?.captureClose?.({ captureId, discard: true });
 };

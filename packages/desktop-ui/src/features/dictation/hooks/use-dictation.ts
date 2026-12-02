@@ -19,6 +19,7 @@ import {
   armNativeMicrophone,
   discardNativeCapture,
   nativeMicrophoneReady,
+  openMicrophoneSettings,
 } from "@/features/dictation/services/native-microphone";
 import { prewarmDictationSocket } from "@/features/dictation/services/dictation-stream";
 import {
@@ -289,7 +290,7 @@ export const useDictation = ({
       try {
         await session.start({
           onNeedsKey: showNeedsKey,
-          onStateChange: (next, errMessage) => {
+          onStateChange: (next, errMessage, reason) => {
             setState(next);
             if (next === "listening") {
               dictationApiOf(apiRef)?.playSound({ sound: "startRecording" });
@@ -315,6 +316,17 @@ export const useDictation = ({
                   title: t("features.dictation.signInTitle"),
                   description: t("features.dictation.signInBody"),
                   action: SIGN_IN_TOAST_ACTION,
+                });
+              } else if (reason === "microphone-denied") {
+                // Not a transcription failure: say it's the microphone, and where to allow it.
+                const settings = openMicrophoneSettings();
+                showToast({
+                  title: t("features.dictation.failedTitle"),
+                  description: t("settings.audio.errors.micDenied"),
+                  variant: "error",
+                  ...(settings
+                    ? { action: { label: t("features.dictation.keyDialog.openSystemSettings"), onClick: settings } }
+                    : {}),
                 });
               } else {
                 showToast({

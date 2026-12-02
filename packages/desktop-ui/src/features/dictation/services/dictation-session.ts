@@ -126,7 +126,16 @@ const aboveRoomNoise = (rms: number): number =>
 type DictationCallbacks = {
   onNeedsKey?: () => void;
   onFinalTranscript?: (text: string) => void;
-  onStateChange?: (state: DictationSessionState, error?: string) => void;
+  onStateChange?: (state: DictationSessionState, error?: string, reason?: DictationErrorReason) => void;
+};
+
+/** Why a session failed, when the person can do something about it. */
+export type DictationErrorReason = "microphone-denied";
+
+/** The microphone was refused: the phone app's `denied` answer, or the browser's NotAllowedError. */
+const microphoneDenied = (error: unknown): boolean => {
+  const e = error as { code?: unknown; name?: unknown } | null;
+  return e?.code === "denied" || e?.name === "NotAllowedError";
 };
 
 export function isDictationSuperFastEnabled(): boolean {
@@ -461,7 +470,7 @@ export class DictationSession {
         return;
       }
       console.error("[dictation] failed to acquire microphone:", err);
-      this.setState("error", (err as Error).message);
+      this.setState("error", (err as Error).message, microphoneDenied(err) ? "microphone-denied" : undefined);
       await this.cleanup();
       throw err;
     }
@@ -937,8 +946,8 @@ export class DictationSession {
     return this.meter.takeLevel();
   }
 
-  private setState(state: DictationSessionState, error?: string): void {
+  private setState(state: DictationSessionState, error?: string, reason?: DictationErrorReason): void {
     this.state = state;
-    this.callbacks.onStateChange?.(state, error);
+    this.callbacks.onStateChange?.(state, error, reason);
   }
 }

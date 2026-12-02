@@ -47,6 +47,10 @@ export const armNativeMicrophone = (_captureId: string): void => {
   if (nativeMicrophoneSupported()) phonePost({ cmd: "mic.prewarm" });
 };
 
+/** Android opens Stella's page in Settings (its prompt stops appearing after two refusals); iOS has no command for it yet. */
+export const openMicrophoneSettings = (): (() => void) | null =>
+  __native.env.platform === "android" ? () => phonePost({ cmd: "app.openSettings" }) : null;
+
 export const discardNativeCapture = (_captureId: string): void => {};
 
 export class NativeCapture {

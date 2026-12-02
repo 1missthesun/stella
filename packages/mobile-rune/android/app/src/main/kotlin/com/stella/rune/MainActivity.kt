@@ -275,6 +275,14 @@ object App : Engine.Callbacks {
       "share" -> share(a ?: return, m)
       "haptic" -> haptic(m.optString("kind").ifEmpty { m.optString("style") })
       "app.setBadge" -> {}
+      // The app's page in Settings, where its permissions are (a refused permission's prompt stops appearing).
+      "app.openSettings" -> a?.let {
+        try {
+          it.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", it.packageName, null)))
+        } catch (t: Throwable) {
+          AppLog.write("warn", "app.openSettings: ${t.message}")
+        }
+      }
       "app.reload" -> reload()
       "webview.colorScheme" -> {
         themeDark = m.optBoolean("dark")

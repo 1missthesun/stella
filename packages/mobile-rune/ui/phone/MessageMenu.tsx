@@ -39,7 +39,6 @@ const OPEN = { dur: (2 * Math.PI) / Math.sqrt(380 / 0.8), bounce: 1 - 28 / (2 * 
 const CLOSE = { dur: 0.2, bounce: 0 };
 const CLOSE_MS = 170;
 const SELECT = { dur: 0.2, bounce: 0 };
-const NOTHING = () => {};
 
 const ITEM_LABEL = rt(17, 400, -0.3);
 const REPLY_LABEL = rt(15, 500, -0.2);
@@ -175,8 +174,8 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
   const tint = message.role === "user" ? t.c.chatUserBubbleText : c.accent;
 
   return (
-    <col id={id} fixed inset={0} raise={layer.menu} modal={{ clickOutside: false }} onDismiss={() => close()} onPress={() => close()} role="dialog" label={selecting ? "Stop selecting text" : "Dismiss menu"}>
-      <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={SCRIM} opacity={shown} enter={{ opacity: 0, ...OPEN }} motion={motion} inert />
+    <col id={id} fixed inset={0} raise={layer.menu} modal={{ clickOutside: false }} onDismiss={() => close()} role="dialog" label={selecting ? "Text selection" : "Message actions"}>
+      <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} fill={SCRIM} opacity={shown} enter={{ opacity: 0, ...OPEN }} motion={motion} role="button" label={selecting ? "Stop selecting text" : "Dismiss menu"} onPress={() => close()} />
       <col
         id={`${id}-bubble`}
         absolute={{ left: bubbleLeft, top: selecting ? selectTop : bubbleTop }}
@@ -188,10 +187,10 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
         opacity={closing && selecting ? 0 : 1}
         enter={scrolls ? { y: startShift, ...OPEN } : { y: startShift, scale: MESSAGE_PRESS_SCALE, ...OPEN }}
         motion={selecting && !closing ? SELECT : motion}
-        onPress={scrolls && !selecting ? undefined : () => close()}
+        onPress={scrolls || selecting ? undefined : () => close()}
       >
         {selecting ? (
-          <col {...look} py={0} px={0} w="full" h="full" clip={BUBBLE_RADIUS} onPress={NOTHING}>
+          <col {...look} py={0} px={0} w="full" h="full" clip={BUBBLE_RADIUS}>
             {/* The engine sizes a multiline field taller than its text; packages/mobile sizes this by the text's own height. */}
             <col absolute={{ left: 0, top: 0, right: 0 }} px={14} pt={tone.pt} pb={tone.pb} opacity={0} inert onSize={(s) => setSelectH(Math.ceil(s.h))}>
               <text size={tone.size} weight={tone.weight} lineHeight={tone.lineHeight} tracking={tone.tracking}>
@@ -280,7 +279,6 @@ export function MessageMenu({ rect, message, bubble, children, onClose }: { rect
         enter={{ opacity: 0, scale: 0.5, ...OPEN }}
         motion={selecting && !closing ? { dur: 0.14, bounce: 0 } : motion}
         inert={selecting}
-        onPress={NOTHING}
       >
         {actions.map((action) => (
           <row

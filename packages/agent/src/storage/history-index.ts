@@ -1,11 +1,13 @@
 /**
- * One index file per thread, a rebuildable cache: each query first adds the thread's entries since the last one.
+ * One rebuildable index per thread. A short read on an unindexed thread needs only its durable
+ * message range and the IDs removed by safeguards. Indexed queries catch up before answering.
  * `history_terms` holds each record's search stems as one `ascii` token each, so a phrase query finds exactly the
  * records `searchHistoryRecords` would match, and `history_records` keeps the token counts its ranking needs.
  */
 import { Database, type SQLQueryBindings } from "bun:sqlite";
-import { mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
+import { link, mkdir, open, readdir, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import {
   agentHistoryKind,
@@ -24,7 +26,7 @@ import {
   type OwnHistoryEngine,
   type OwnHistoryRow,
 } from "@stella/contracts/history-search";
-import { historyEntryEffect, type HistoryEntriesAfter, type OwnHistoryIndex } from "../stella/own-history.ts";
+import { historyEntryEffect, removedHistoryTargets, type HistoryEntriesAfter, type OwnHistoryIndex } from "../stella/own-history.ts";
 
 const FORMAT = 1;
 const RESULT_MAX_BYTES = 1024 * 1024;
@@ -61,12 +63,12 @@ const removeIndexFile = async (file: string): Promise<void> => {
   await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(`${file}${suffix}`, { force: true })));
 };
 
-const openIndex = (file: string): Database => {
+const openIndex = (file: string, privateBuild = false): Database => {
   const db = new Database(file, { create: true });
   try {
     db.run("PRAGMA busy_timeout = 5000");
-    db.run("PRAGMA journal_mode = WAL");
-    db.run("PRAGMA synchronous = NORMAL");
+    db.run(privateBuild ? "PRAGMA journal_mode = MEMORY" : "PRAGMA journal_mode = WAL");
+    db.run(privateBuild ? "PRAGMA synchronous = OFF" : "PRAGMA synchronous = NORMAL");
     const version = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
     if (version === FORMAT) return db;
     if (version !== 0) throw new Error(`history index format ${version}`);
@@ -151,6 +153,53 @@ const catchUp = async (file: string, entriesAfter: HistoryEntriesAfter): Promise
   } catch (error) {
     db.close();
     throw error;
+  }
+};
+
+const linkUnavailable = (error: unknown): boolean =>
+  error instanceof Error &&
+  ["EPERM", "EACCES", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EINVAL"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** A first build is private: no WAL checkpoints, no shared write lock across page reads. Publish a closed,
+ * fsynced database without replacing anyone else's. A crash can only leave an unused file for the sweep. */
+const buildFirstIndex = async (file: string, entriesAfter: HistoryEntriesAfter): Promise<void> => {
+  const stage = `${file}.building-${randomUUID()}.sqlite`;
+  const probe = `${stage}.probe.sqlite`;
+  const fd = await open(stage, "wx+", 0o600);
+  try {
+    // Filesystems without hard links take the ordinary WAL path *before* doing any indexing work.
+    try {
+      await link(stage, probe);
+    } catch (error) {
+      if (linkUnavailable(error)) return;
+      throw error;
+    }
+    await rm(probe);
+    const db = openIndex(stage, true);
+    try {
+      db.run("PRAGMA cache_size = -8192");
+      db.run("BEGIN");
+      let after = 0;
+      for (;;) {
+        const page = await entriesAfter(after);
+        addEntries(db, page.entries);
+        if (page.done) break;
+        after = Number(page.entries.at(-1)!.id);
+      }
+      db.run("COMMIT");
+      db.run("PRAGMA journal_mode = WAL");
+    } finally {
+      db.close();
+    }
+    await fd.sync();
+    try {
+      await link(stage, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !linkUnavailable(error)) throw error;
+    }
+  } finally {
+    await fd.close();
+    await removeIndexFile(stage);
   }
 };
 
@@ -260,6 +309,56 @@ const indexEngine = (db: Database): OwnHistoryEngine => ({
   },
 });
 
+/** Only exclusion IDs, never message bodies. Dropped when its store closes or search builds the real index. */
+type ReadGuard = { through: number; removed: Set<number> };
+const MAX_GUARD_THREADS = 16;
+const MAX_GUARD_TARGETS = 4096;
+
+const readWithoutIndex = async (
+  entriesAfter: HistoryEntriesAfter,
+  guards: Map<string, ReadGuard>,
+  file: string,
+  from: number,
+  to: number,
+): Promise<{ records: OwnHistoryRow[]; complete: boolean } | undefined> => {
+  let guard = guards.get(file);
+  guards.delete(file); // Don't retain a partial scan on cancellation, reset or overflow.
+  let page = await entriesAfter(guard?.through ? guard.through - 1 : 0);
+  if (guard && guard.through > 0 && Number(page.entries[0]?.id) !== guard.through) {
+    guard = undefined;
+    page = await entriesAfter(0);
+  }
+  guard ??= { through: 0, removed: new Set() };
+  for (;;) {
+    for (const entry of page.entries) {
+      for (const target of removedHistoryTargets(entry) ?? []) {
+        guard.removed.add(target);
+        if (guard.removed.size > MAX_GUARD_TARGETS) return undefined;
+      }
+      guard.through = Number(entry.id);
+    }
+    if (page.done) break;
+    page = await entriesAfter(guard.through);
+  }
+  if (guards.size >= MAX_GUARD_THREADS) guards.delete(guards.keys().next().value!);
+  guards.set(file, guard);
+  // Restrict the range to the same visible tail whose safeguard entries were scanned.
+  const records: OwnHistoryRow[] = [];
+  const through = Math.min(to, guard.through);
+  let after = Math.max(0, from - 1);
+  while (after < through) {
+    const bounded = await entriesAfter(after, through);
+    for (const entry of bounded.entries) {
+      if (guard.removed.has(Number(entry.id))) continue;
+      const row = historyEntryEffect(entry).row;
+      if (row) records.push(row);
+    }
+    if (bounded.done) break;
+    after = Number(bounded.entries.at(-1)!.id);
+  }
+  return { records, complete: true };
+};
+
 export type HistoryIndexes = {
   /** The index of the threads stored in one conversation store, named by that store's file name. */
   forStore(storeFile: string): OwnHistoryIndex;
@@ -267,6 +366,7 @@ export type HistoryIndexes = {
 
 export const historyIndexes = (directory: string): HistoryIndexes => {
   const queues = new Map<string, Promise<unknown>>();
+  const readGuards = new WeakMap<object, Map<string, ReadGuard>>();
   let sweptAt = 0;
 
   const sweep = async () => {
@@ -282,9 +382,26 @@ export const historyIndexes = (directory: string): HistoryIndexes => {
     }
   };
 
-  const answer = async (file: string, entriesAfter: HistoryEntriesAfter, args: Record<string, unknown>) => {
+  const answer = async (file: string, entriesAfter: HistoryEntriesAfter, args: Record<string, unknown>, source: object) => {
+    const exists = await Bun.file(file).exists();
+    const { fromSeq: from, toSeq: to } = args;
+    // This many distinct IDs cannot overflow the public read limit, even before filtering.
+    if (
+      !exists && args.op === "read" && typeof from === "number" && typeof to === "number" &&
+      Number.isSafeInteger(from) && Number.isSafeInteger(to) && to >= from && to - from < OWN_READ_RECORDS_MAX
+    ) {
+      let guards = readGuards.get(source);
+      if (!guards) {
+        guards = new Map();
+        readGuards.set(source, guards);
+      }
+      const result = await readWithoutIndex(entriesAfter, guards, file, from, to);
+      if (result) return result;
+    }
+    readGuards.get(source)?.delete(file);
     await mkdir(directory, { recursive: true });
     let db: Database;
+    if (!exists) await buildFirstIndex(file, entriesAfter);
     try {
       db = await catchUp(file, entriesAfter);
     } catch (error) {
@@ -318,9 +435,9 @@ export const historyIndexes = (directory: string): HistoryIndexes => {
   return {
     forStore: (storeFile) => {
       const stem = storeFile.replace(/\.sqlite$/u, "");
-      return (conversationId: ConversationId, entriesAfter, args) => {
+      return (conversationId: ConversationId, entriesAfter, args, source) => {
         const file = path.join(directory, `${stem}.${Number(conversationId)}.sqlite`);
-        const result = queued(file, () => answer(file, entriesAfter, args));
+        const result = queued(file, () => answer(file, entriesAfter, args, source));
         void sweep().catch(() => undefined);
         return result;
       };

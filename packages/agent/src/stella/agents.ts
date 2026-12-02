@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
-import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,
@@ -825,6 +825,18 @@ const inputComing = async (
   return false;
 };
 
+/**
+ * A run that fails leaves the inputs queued behind it queued (pi-durable's `afterFailedRun: "keep"`) until another input
+ * comes. A task's inputs each have a reporter waiting on them and nothing else sends one, so the task would stay
+ * working forever with its input unread: an idle task with input still queued starts its next run with it, as an
+ * answer would have. Read and started in one commit, so it never races a run another input starts.
+ */
+const answerQueued = async (tx: Tx, agent: ConversationHandle, conversationId: ConversationId): Promise<void> => {
+  if ((await tx.doc(LiveDoc, conversationId)).run !== undefined) return;
+  if (!(await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write")) return;
+  await agent.admit(tx, { type: "continue" });
+};
+
 const agentsBusy = async (read: BusyReader, conversationId: ConversationId, depth = 0): Promise<boolean> => {
   const own = Object.entries((await read.agents(conversationId))?.agents ?? {}).filter(
     ([, agent]) => !agent.remote && agent.conversationId >= 0,
@@ -1306,6 +1318,8 @@ export function stellaAgents(host: StellaAgentsHost) {
                 whenBusy: reporter.input.wake ? "followUp" : "steer",
                 requestId: `agent-msg:${reporter.id}`,
               });
+              // Its input already queued behind a run that failed (a restart brings it back here): that run left it queued.
+              await answerQueued(tx, agent, agentConversationId);
               return undefined;
             }, context);
             if (placementChanged) return;
@@ -1317,7 +1331,20 @@ export function stellaAgents(host: StellaAgentsHost) {
             if (!submission) throw new Error(`Agent ${threadId}'s input was not admitted.`);
             submitted = true;
             ownSubmission = submission.id;
-            settled = await submission.wait(context);
+            const own = await submission.wait(context);
+            settled = own;
+            if (own.status === "unanswered" && own.reason !== "aborted") {
+              // Its run failed: inputs that queued behind it (a restart's wake, another message) would wait for good.
+              await runtime
+                .commit(async (tx) => {
+                  await answerQueued(tx, agent, agentConversationId);
+                  return undefined;
+                }, context)
+                .catch((error: unknown) => {
+                  if (context.abortSignal?.aborted) throw error;
+                  console.warn("[stella-agents] starting a task's queued input after its failed run failed", { threadId, error });
+                });
+            }
           } catch (error) {
             if (context.abortSignal?.aborted) throw error;
             refused = error instanceof Error ? error.message : String(error);
@@ -3740,6 +3767,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         attempt: number;
         lastText?: string;
         waitingFor?: string;
+        error?: string;
       }
     | undefined
   > => {
@@ -3752,12 +3780,15 @@ export function stellaAgents(host: StellaAgentsHost) {
         ? { status: run.outcome === "failed" ? "error" : "completed", agentStatus: run.outcome, attempt }
         : { status: "running", agentStatus: "running", attempt };
     }
-    const { recent, standing } = await localView(harness, found.record, context);
+    const { recent, latest, standing } = await localView(harness, found.record, context);
     const lastText = recent
       .filter((entry) => entry.kind === "pi.assistant")
       .map((entry) => textOf(entry.model?.[0] as AssistantMessage | undefined))
       .find((text) => text.length > 0);
-    return { ...deviceAgentStatus(standing), attempt, ...(lastText ? { lastText } : {}) };
+    const shown = deviceAgentStatus(standing);
+    // Why it failed, for a cloud record this computer settles later (it would otherwise read as merely interrupted).
+    const error = shown.agentStatus === "failed" && latest?.stopReason === "error" ? agentFailureText(latest) : undefined;
+    return { ...shown, attempt, ...(lastText ? { lastText } : {}), ...(error ? { error } : {}) };
   };
 
   const agentRecords = async (harness: Harness, context: Context): Promise<StellaAgentRecord[]> => {

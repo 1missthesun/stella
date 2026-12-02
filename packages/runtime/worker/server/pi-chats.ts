@@ -1082,7 +1082,7 @@ const piAgentStanding = async (
     status && {
       status: status.status,
       attempt: status.attempt,
-      ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : {}),
+      ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : status.status === "error" && status.error ? { error: status.error } : {}),
       ...(status.lastText ? { lastText: status.lastText } : {}),
       ...(status.waitingFor ? { waitingFor: status.waitingFor } : {}),
     }

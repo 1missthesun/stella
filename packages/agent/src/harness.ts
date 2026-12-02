@@ -117,6 +117,7 @@ export type OpenStellaHarness = {
         attempt: number;
         lastText?: string;
         waitingFor?: string;
+        error?: string;
       }
     | undefined
   >;

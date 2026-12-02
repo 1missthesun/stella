@@ -3424,6 +3424,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           attempt: number;
           lastText?: string;
           waitingFor?: string;
+          error?: string;
         }
       | undefined
     > {
@@ -3443,6 +3444,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         attempt: record.attempt,
         ...(record.lastText ? { lastText: record.lastText } : {}),
         ...(record.waitingFor ? { waitingFor: record.waitingFor } : {}),
+        ...(record.error ? { error: record.error } : {}),
       };
     },
     busy(): boolean {

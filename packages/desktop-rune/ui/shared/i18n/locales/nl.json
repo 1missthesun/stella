@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Stoppen en transcriberen",
       "stopAndTranscribeLabel": "Dictee stoppen en transcriberen",
       "stopTranscribeSend": "Stoppen, transcriberen en versturen",
-      "stopTranscribeSendLabel": "Dictee stoppen, transcriberen en versturen"
+      "stopTranscribeSendLabel": "Dictee stoppen, transcriberen en versturen",
+      "voiceBubble": {
+        "failed": "Transcriberen mislukt",
+        "remove": "Verwijderen",
+        "retry": "Opnieuw",
+        "retryLabel": "Je spraakbericht opnieuw transcriberen",
+        "transcribing": "Je spraakbericht wordt getranscribeerd"
+      }
     },
     "voice": {
       "needsSetupTitle": "Stem moet nog worden ingesteld",

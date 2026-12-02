@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Pysäytä ja litteroi",
       "stopAndTranscribeLabel": "Pysäytä sanelu ja litteroi",
       "stopTranscribeSend": "Pysäytä, litteroi ja lähetä",
-      "stopTranscribeSendLabel": "Pysäytä sanelu, litteroi ja lähetä"
+      "stopTranscribeSendLabel": "Pysäytä sanelu, litteroi ja lähetä",
+      "voiceBubble": {
+        "failed": "Litterointi epäonnistui",
+        "remove": "Poista",
+        "retry": "Yritä uudelleen",
+        "retryLabel": "Litteroi ääniviesti uudelleen",
+        "transcribing": "Litteroidaan ääniviestiäsi"
+      }
     },
     "voice": {
       "needsSetupTitle": "Ääni vaatii määrityksen",

@@ -958,7 +958,14 @@
       "stopAndTranscribe": "停止並轉錄",
       "stopAndTranscribeLabel": "停止聽寫並轉錄",
       "stopTranscribeSend": "停止、轉錄並傳送",
-      "stopTranscribeSendLabel": "停止聽寫、轉錄並傳送"
+      "stopTranscribeSendLabel": "停止聽寫、轉錄並傳送",
+      "voiceBubble": {
+        "failed": "無法轉寫",
+        "remove": "移除",
+        "retry": "重試",
+        "retryLabel": "重新轉寫你的語音訊息",
+        "transcribing": "正在轉寫你的語音訊息"
+      }
     },
     "voice": {
       "needsSetupTitle": "語音需要設定",

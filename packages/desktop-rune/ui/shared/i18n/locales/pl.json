@@ -982,7 +982,14 @@
       "stopAndTranscribe": "Zatrzymaj i przepisz",
       "stopAndTranscribeLabel": "Zatrzymaj dyktowanie i przepisz",
       "stopTranscribeSend": "Zatrzymaj, przepisz i wyślij",
-      "stopTranscribeSendLabel": "Zatrzymaj dyktowanie, przepisz i wyślij"
+      "stopTranscribeSendLabel": "Zatrzymaj dyktowanie, przepisz i wyślij",
+      "voiceBubble": {
+        "failed": "Nie udało się przepisać",
+        "remove": "Usuń",
+        "retry": "Spróbuj ponownie",
+        "retryLabel": "Przepisz wiadomość głosową ponownie",
+        "transcribing": "Przepisywanie wiadomości głosowej"
+      }
     },
     "voice": {
       "needsSetupTitle": "Głos wymaga konfiguracji",

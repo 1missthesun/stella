@@ -974,7 +974,14 @@
       "stopAndTranscribe": "עצור ותמלל",
       "stopAndTranscribeLabel": "עצור את ההכתבה ותמלל",
       "stopTranscribeSend": "עצור, תמלל ושלח",
-      "stopTranscribeSendLabel": "עצור את ההכתבה, תמלל ושלח"
+      "stopTranscribeSendLabel": "עצור את ההכתבה, תמלל ושלח",
+      "voiceBubble": {
+        "failed": "לא ניתן היה לתמלל",
+        "remove": "הסרה",
+        "retry": "ניסיון חוזר",
+        "retryLabel": "תמלול ההודעה הקולית שוב",
+        "transcribing": "ההודעה הקולית שלך מתומללת"
+      }
     },
     "voice": {
       "needsSetupTitle": "הקול דורש הגדרה",

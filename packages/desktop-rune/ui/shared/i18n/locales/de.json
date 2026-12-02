@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Stoppen und transkribieren",
       "stopAndTranscribeLabel": "Diktat stoppen und transkribieren",
       "stopTranscribeSend": "Stoppen, transkribieren und senden",
-      "stopTranscribeSendLabel": "Diktat stoppen, transkribieren und senden"
+      "stopTranscribeSendLabel": "Diktat stoppen, transkribieren und senden",
+      "voiceBubble": {
+        "failed": "Transkription fehlgeschlagen",
+        "remove": "Entfernen",
+        "retry": "Erneut versuchen",
+        "retryLabel": "Sprachnachricht erneut transkribieren",
+        "transcribing": "Sprachnachricht wird transkribiert"
+      }
     },
     "voice": {
       "needsSetupTitle": "Die Sprachfunktion muss eingerichtet werden",

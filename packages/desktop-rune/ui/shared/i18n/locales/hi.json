@@ -966,7 +966,14 @@
       "stopAndTranscribe": "रोकें और लिखें",
       "stopAndTranscribeLabel": "श्रुतलेखन रोकें और लिखें",
       "stopTranscribeSend": "रोकें, लिखें और भेजें",
-      "stopTranscribeSendLabel": "श्रुतलेखन रोकें, लिखें और भेजें"
+      "stopTranscribeSendLabel": "श्रुतलेखन रोकें, लिखें और भेजें",
+      "voiceBubble": {
+        "failed": "ट्रांसक्राइब नहीं हो सका",
+        "remove": "हटाएँ",
+        "retry": "फिर कोशिश करें",
+        "retryLabel": "अपना वॉइस मैसेज फिर से ट्रांसक्राइब करें",
+        "transcribing": "आपका वॉइस मैसेज ट्रांसक्राइब हो रहा है"
+      }
     },
     "voice": {
       "needsSetupTitle": "आवाज़ के लिए सेटअप ज़रूरी है",

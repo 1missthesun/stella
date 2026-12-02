@@ -974,7 +974,14 @@
       "stopAndTranscribe": "Parar y transcribir",
       "stopAndTranscribeLabel": "Parar el dictado y transcribir",
       "stopTranscribeSend": "Parar, transcribir y enviar",
-      "stopTranscribeSendLabel": "Parar el dictado, transcribir y enviar"
+      "stopTranscribeSendLabel": "Parar el dictado, transcribir y enviar",
+      "voiceBubble": {
+        "failed": "No se pudo transcribir",
+        "remove": "Quitar",
+        "retry": "Reintentar",
+        "retryLabel": "Volver a transcribir tu mensaje de voz",
+        "transcribing": "Transcribiendo tu mensaje de voz"
+      }
     },
     "voice": {
       "needsSetupTitle": "La voz necesita configurarse",

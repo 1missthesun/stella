@@ -958,7 +958,14 @@
       "stopAndTranscribe": "หยุดและถอดเสียง",
       "stopAndTranscribeLabel": "หยุดการบอกตามคำพูดและถอดเสียง",
       "stopTranscribeSend": "หยุด ถอดเสียง แล้วส่ง",
-      "stopTranscribeSendLabel": "หยุดการบอกตามคำพูด ถอดเสียง แล้วส่ง"
+      "stopTranscribeSendLabel": "หยุดการบอกตามคำพูด ถอดเสียง แล้วส่ง",
+      "voiceBubble": {
+        "failed": "ถอดความไม่สำเร็จ",
+        "remove": "ลบ",
+        "retry": "ลองอีกครั้ง",
+        "retryLabel": "ถอดความข้อความเสียงของคุณอีกครั้ง",
+        "transcribing": "กำลังถอดความข้อความเสียงของคุณ"
+      }
     },
     "voice": {
       "needsSetupTitle": "เสียงต้องตั้งค่าก่อน",

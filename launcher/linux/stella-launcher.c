@@ -310,6 +310,38 @@ static void logf_(const char *fmt, ...) {
 }
 #define LOG(...) logf_(__VA_ARGS__)
 
+/* The launcher's logs (launcher.log, electron.log, install.log) stay bounded: past
+ * LOG_MAX_BYTES a log keeps only its newest LOG_KEEP_BYTES, from the first whole line,
+ * under a "trimmed" marker. Trimmed in place, so a writer that holds it open with
+ * O_APPEND (another launcher, a running engine's capture) carries on at its new end. */
+#define LOG_MAX_BYTES (5L << 20)
+#define LOG_KEEP_BYTES (1L << 20)
+/* electron.log is checked again after this much more output in one session. */
+#define LOG_CHECK_EVERY (256L << 10)
+
+static void log_trim(const char *path) {
+    struct stat st;
+    char *tail, *from, *stamp, *marker;
+    ssize_t got;
+    int fd = open(path, O_RDWR | O_APPEND | O_CLOEXEC);
+    if (fd < 0) return;
+    if (fstat(fd, &st) != 0 || st.st_size <= LOG_MAX_BYTES) { close(fd); return; }
+    tail = malloc(LOG_KEEP_BYTES);
+    got = tail ? pread(fd, tail, LOG_KEEP_BYTES, st.st_size - LOG_KEEP_BYTES) : -1;
+    if (got <= 0) { free(tail); close(fd); return; }
+    from = memchr(tail, '\n', (size_t)got);
+    from = from ? from + 1 : tail;
+    stamp = iso_now();
+    marker = xasprintf("===== %s: trimmed to its newest lines (was %lld bytes) =====\n", stamp, (long long)st.st_size);
+    if (ftruncate(fd, 0) == 0) {
+        if (write(fd, marker, strlen(marker)) < 0 || write(fd, from, (size_t)(tail + got - from)) < 0) {}
+    }
+    free(marker);
+    free(stamp);
+    free(tail);
+    close(fd);
+}
+
 static __thread char *g_error;
 static void set_error(const char *fmt, ...) {
     va_list ap;
@@ -4007,6 +4039,7 @@ typedef struct {
     int status;
     double kill_at;
     int engine;
+    long log_unchecked;
 } Electron;
 
 static Electron *volatile g_current;
@@ -4029,7 +4062,15 @@ static void output_push_line(Electron *e, const char *line, size_t len) {
 
 static void output_append(Electron *e, const char *data, size_t n) {
     size_t i, start = 0;
-    if (e->log) { fwrite(data, 1, n, e->log); fflush(e->log); }
+    if (e->log) {
+        fwrite(data, 1, n, e->log);
+        fflush(e->log);
+        e->log_unchecked += (long)n;
+        if (e->log_unchecked >= LOG_CHECK_EVERY) {
+            e->log_unchecked = 0;
+            log_trim(P.electron_log);
+        }
+    }
     for (i = 0; i < n; i++) {
         if (data[i] != '\n') continue;
         append_buf(&e->partial, &e->partial_len, data + start, i - start);
@@ -4100,6 +4141,7 @@ static Electron *electron_spawn(const char *executable, char **err) {
     char *stamp;
 
     e->chan = e->out = -1;
+    log_trim(P.electron_log);
     e->log = fopen(P.electron_log, "a");
     stamp = iso_now();
     {
@@ -7746,6 +7788,9 @@ int main(int argc, char **argv) {
     paths_resolve();
     g_own_exe_known = stat("/proc/self/exe", &g_own_exe) == 0;
     mkdirs(P.logs, 0755);
+    log_trim(P.launcher_log);
+    log_trim(P.electron_log);
+    log_trim(P.install_log);
     log_file = fopen(P.launcher_log, "a");
     if (log_file) fcntl(fileno(log_file), F_SETFD, FD_CLOEXEC);
     parse_options(argc, argv);

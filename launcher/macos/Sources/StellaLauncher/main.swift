@@ -81,6 +81,7 @@ func parseOptions() -> Options {
 
 let paths = LauncherPaths.resolve()
 try? FileManager.default.createDirectory(at: paths.logs, withIntermediateDirectories: true)
+for file in [paths.launcherLog, paths.electronLog, paths.installLog] { trimLog(file) }
 Logger.shared = Logger(url: paths.launcherLog)
 var options = parseOptions()
 // Holding Option while opening Stella opens the launcher's own window instead of starting it.

@@ -238,6 +238,32 @@ func log(_ message: String) {
     Logger.shared?.write(message)
 }
 
+/// The launcher's logs (launcher.log, electron.log, install.log) stay bounded: past `logMaxBytes`
+/// a log keeps only its newest `logKeepBytes`, from the first whole line, under a "trimmed" marker.
+/// Trimmed in place, so a writer holding it open with O_APPEND (a launcher on trial, the engine's
+/// output capture) carries on at its new end.
+let logMaxBytes: off_t = 5 << 20
+let logKeepBytes = 1 << 20
+/// electron.log is checked again after this much more output in one session.
+let logCheckEvery = 256 << 10
+
+func trimLog(_ url: URL) {
+    let fd = open(url.path, O_RDWR | O_APPEND | O_CLOEXEC)
+    guard fd >= 0 else { return }
+    defer { close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_size > logMaxBytes else { return }
+    var tail = [UInt8](repeating: 0, count: logKeepBytes)
+    let got = tail.withUnsafeMutableBytes { pread(fd, $0.baseAddress, logKeepBytes, info.st_size - off_t(logKeepBytes)) }
+    guard got > 0 else { return }
+    let from = tail[0..<got].firstIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? 0
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    let marker = Array("===== \(stamp): trimmed to its newest lines (was \(info.st_size) bytes) =====\n".utf8)
+    guard ftruncate(fd, 0) == 0 else { return }
+    _ = marker.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    _ = tail[from..<got].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+}
+
 struct ShellResult {
     let code: Int32
     let stdout: String

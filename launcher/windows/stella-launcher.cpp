@@ -346,6 +346,41 @@ static void logLine(const string &message) {
 }
 #define LOG(...) logLine(format(__VA_ARGS__))
 
+// The launcher's logs (launcher.log, electron.log, install.log) stay bounded: past kLogMaxBytes a
+// log keeps only its newest kLogKeepBytes, from the first whole line, under a "trimmed" marker.
+// Trimmed in place, so a handle opened with FILE_APPEND_DATA (a launcher on trial, the engine's
+// output capture) carries on at its new end.
+static const LONGLONG kLogMaxBytes = 5LL << 20;
+static const DWORD kLogKeepBytes = 1u << 20;
+// electron.log is checked again after this much more output in one session.
+static const size_t kLogCheckEvery = 256u << 10;
+
+static void trimLog(const wstring &path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER size, at, zero = {};
+    string tail(kLogKeepBytes, '\0');
+    DWORD got = 0, written = 0;
+    if (!GetFileSizeEx(h, &size) || size.QuadPart <= kLogMaxBytes) {
+        CloseHandle(h);
+        return;
+    }
+    at.QuadPart = size.QuadPart - kLogKeepBytes;
+    if (!SetFilePointerEx(h, at, nullptr, FILE_BEGIN) || !ReadFile(h, &tail[0], kLogKeepBytes, &got, nullptr) || got == 0) {
+        CloseHandle(h);
+        return;
+    }
+    tail.resize(got);
+    size_t newline = tail.find('\n');
+    string out = format("===== %s: trimmed to its newest lines (was %lld bytes) =====\r\n", isoNow().c_str(),
+                        (long long)size.QuadPart) +
+                 tail.substr(newline == string::npos ? 0 : newline + 1);
+    if (SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) && SetEndOfFile(h))
+        WriteFile(h, out.data(), (DWORD)out.size(), &written, nullptr);
+    CloseHandle(h);
+}
+
 struct Paths {
     wstring root;
     bool isolated = false;
@@ -4952,7 +4987,8 @@ static wstring prepare(bool rune, bool quiet = false) {
 
 class OutputCapture {
 public:
-    explicit OutputCapture(const wstring &logFile) {
+    explicit OutputCapture(const wstring &logFile) : path_(logFile) {
+        trimLog(path_);
         file_ = CreateFileW(logFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, nullptr);
     }
@@ -4963,6 +4999,11 @@ public:
         DWORD w;
         if (file_ != INVALID_HANDLE_VALUE) WriteFile(file_, data, (DWORD)n, &w, nullptr);
         std::lock_guard<std::mutex> lock(mutex_);
+        unchecked_ += n;
+        if (unchecked_ >= kLogCheckEvery) {
+            unchecked_ = 0;
+            trimLog(path_);
+        }
         partial_.append(data, n);
         size_t nl;
         while ((nl = partial_.find('\n')) != string::npos) {
@@ -4982,7 +5023,9 @@ public:
     }
 
 private:
+    wstring path_;
     HANDLE file_;
+    size_t unchecked_ = 0;
     std::mutex mutex_;
     std::deque<string> lines_;
     string partial_;
@@ -7300,6 +7343,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     P = Paths::resolve();
     rememberOwnImage();
     mkdirs(P.logs());
+    for (const wstring &log : {P.launcherLog(), P.electronLog(), P.installLog()}) trimLog(log);
     gLogFile = CreateFileW(P.launcherLog().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     parseOptions();

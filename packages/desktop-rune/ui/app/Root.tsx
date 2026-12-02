@@ -9,8 +9,6 @@ import { useNativeFontSmoothingEnabled } from "@/shared/lib/native-font-smoothin
 import { FullWindow } from "./FullWindow";
 import { AuxWindow } from "./AuxWindow";
 
-const isMac = process.platform === "darwin";
-
 const renderApp = (w: WindowSnapshot) => (w.mode === "full" ? <FullWindow /> : <AuxWindow snapshot={w} />);
 
 const isViewerWindow = (w: WindowSnapshot) => w.frameName?.startsWith("stella-viewer-") ?? false;
@@ -24,7 +22,7 @@ export function Root() {
   const chrome = useCallback(
     (w: WindowSnapshot) =>
       w.mode === "full"
-        ? { titlebar: SHELL_TOPBAR_HEIGHT, trafficLights: isMac ? ([18, 20] as [number, number]) : undefined, dark, fontSmoothing, ...windowKeys }
+        ? { titlebar: SHELL_TOPBAR_HEIGHT, titlebarControls: false, dark, fontSmoothing, ...windowKeys }
         : { dark, fontSmoothing, ...auxKeys(w.id) },
     [auxKeys, dark, fontSmoothing, windowKeys],
   );

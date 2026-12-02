@@ -250,7 +250,7 @@ function ComposerImpl({
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
   const column = { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} insetGlass />;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} outerGlass />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
@@ -316,63 +316,64 @@ function ComposerImpl({
   return (
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
-      <col
-        id={COMPOSER_GLASS_ID}
-        w="full"
-        maxW={shellMaxW}
-        minH={MIN_COMPOSER_SHELL_HEIGHT}
-        pad={1}
-        radius={radius}
-        fx={composerGroupGlass(tokens)}
-        fill={chromeGlass(tokens).composer.fill}
-        border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
-        shadows={isDragOver ? look.dragRing : undefined}
-        motion={SHELL_SPRING}
-        layout={SHELL_SPRING.dur}
-      >
-        {hasAttachedChips ? (
-          <row w="full" wrap pt={8} px={14}>
-            <ComposerContextRow chatContext={chatContext} selectedText={selectedText} setChatContext={setChatContext} setSelectedText={setSelectedText} onPreviewScreenshot={setPreviewScreenshotIndex} />
-          </row>
-        ) : null}
-        <BrowserAttachmentTray />
-        <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer">
-          <row
-            w="full"
-            align="center"
-            gap={8}
-            minH={isExpanded ? undefined : 44}
-            py={isExpanded ? 0 : 5}
-            pl={isExpanded ? 0 : 5}
-            pr={isExpanded ? 0 : 8}
-          >
-            {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
-            {field}
-            {isExpanded ? null : hiddenFileInput}
-            {isExpanded ? null : rightControls}
-          </row>
-          {isExpanded ? (
-            <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
-              <row align="center" gap={4}>
-                {addMenu}
+      <row w="full" maxW={shellMaxW} align="end" gap={10}>
+        <box key="outer-add" shrink={false} pb={1}>
+          {addMenu}
+        </box>
+        <col
+          id={COMPOSER_GLASS_ID}
+          grow={1}
+          minW={0}
+          minH={MIN_COMPOSER_SHELL_HEIGHT}
+          pad={1}
+          radius={radius}
+          fx={composerGroupGlass(tokens)}
+          fill={chromeGlass(tokens).composer.fill}
+          border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
+          shadows={isDragOver ? look.dragRing : undefined}
+          motion={SHELL_SPRING}
+          layout={SHELL_SPRING.dur}
+        >
+          {hasAttachedChips ? (
+            <row w="full" wrap pt={8} px={14}>
+              <ComposerContextRow chatContext={chatContext} selectedText={selectedText} setChatContext={setChatContext} setSelectedText={setSelectedText} onPreviewScreenshot={setPreviewScreenshotIndex} />
+            </row>
+          ) : null}
+          <BrowserAttachmentTray />
+          <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer">
+            <row
+              w="full"
+              align="center"
+              gap={8}
+              minH={isExpanded ? undefined : 44}
+              py={isExpanded ? 0 : 5}
+              pl={isExpanded ? 0 : 14}
+              pr={isExpanded ? 0 : 8}
+            >
+              {field}
+              {hiddenFileInput}
+              {isExpanded ? null : rightControls}
+            </row>
+            {isExpanded ? (
+              <row w="full" align="center" justify="end" pt={2} px={8} pb={6}>
+                {rightControls}
               </row>
-              {rightControls}
-            </row>
-          ) : null}
-          {isExpanded && dictationBelow ? (
-            <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule}>
-              <DictationRecordingBar
-                readLevel={dictation.readLevel}
-                elapsedMs={dictation.elapsedMs}
-                onCancel={dictation.cancel}
-                onConfirm={dictation.toggle}
-                onSend={dictation.commitAndSend}
-                showControls={dictation.showControls}
-              />
-            </row>
-          ) : null}
+            ) : null}
+            {isExpanded && dictationBelow ? (
+              <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule}>
+                <DictationRecordingBar
+                  readLevel={dictation.readLevel}
+                  elapsedMs={dictation.elapsedMs}
+                  onCancel={dictation.cancel}
+                  onConfirm={dictation.toggle}
+                  onSend={dictation.commitAndSend}
+                  showControls={dictation.showControls}
+                />
+              </row>
+            ) : null}
+          </col>
         </col>
-      </col>
+      </row>
       {previewScreenshot && previewScreenshotIndex !== null ? <ScreenshotPreviewOverlay screenshot={previewScreenshot} index={previewScreenshotIndex} onClose={() => setPreviewScreenshotIndex(null)} /> : null}
       {modelMentionTrigger && suggestionsActive ? (
         <ComposerModelMentionMenu ref={modelMentionMenuRef} trigger={modelMentionTrigger} anchorTo={`${inputId}-box`} onSelect={selectModelMention} onDismiss={() => setModelMentionTrigger(null)} />

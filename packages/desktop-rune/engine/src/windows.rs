@@ -67,7 +67,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
                 cx.zoom(k);
             }
             if let Some(h) = n.props.titlebar {
-                let mut t = titlebar(h);
+                let mut t = titlebar(h, n.props.titlebar_controls);
                 if let Some([x, y]) = n.props.traffic_lights {
                     t = t.traffic_lights(x, y);
                 }
@@ -352,7 +352,7 @@ const DEFAULT_BAND: f32 = if cfg!(target_os = "macos") { 28.0 } else { 32.0 };
 pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
     let app = decorate(app, p, None);
     if p.titlebar.is_none() && !p.frameless && p.kind.as_deref() != Some("overlay") {
-        app.titlebar(titlebar(DEFAULT_BAND))
+        app.titlebar(titlebar(DEFAULT_BAND, p.titlebar_controls))
     } else {
         app
     }
@@ -360,8 +360,9 @@ pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
 
 /// On Windows Stella's windows are frameless in Electron (`frame: false`) and draw their own
 /// window controls, so the band keeps its drag, snap and resize edges but shows no caption buttons.
-fn titlebar(height: f32) -> rune::Titlebar {
-    rune::Titlebar::new(height).controls(!cfg!(windows))
+/// Passing `titlebarControls: false` also hides macOS traffic lights when the app draws its own control.
+fn titlebar(height: f32, controls: Option<bool>) -> rune::Titlebar {
+    rune::Titlebar::new(height).controls(controls.unwrap_or(!cfg!(windows)))
 }
 
 /// Electron's `minimize` and `restore` events, for a minimize or restore the window's own
@@ -492,7 +493,7 @@ fn default_band(s: &Win, cx: &Cx<Win>) -> Option<f32> {
 pub fn decorate(app: rune::App<Win>, p: &Props, node: Option<u32>) -> rune::App<Win> {
     let mut app = app.on_close_request(close_request).on_visibility(visibility).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
     if let Some(h) = p.titlebar {
-        app = app.titlebar(titlebar(h));
+        app = app.titlebar(titlebar(h, p.titlebar_controls));
     }
     if let Some([x, y]) = p.traffic_lights {
         app = app.chrome(rune::Chrome { traffic_lights: Some((x, y)), ..rune::Chrome::DEFAULT });
@@ -525,7 +526,7 @@ fn open(node: u32, p: &Props) {
 /// a window without an `id`, which is never taken over.
 fn baked(p: &Props) -> Option<String> {
     let id = p.id.as_deref()?;
-    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.traffic_lights))
+    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.titlebar_controls, p.traffic_lights))
 }
 
 fn applied_at_open(p: &Props) -> Applied {

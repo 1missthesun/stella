@@ -66,18 +66,25 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
   );
 }
 
-/** Concentric 34×34 r17 raised Liquid Glass bead nested 6px inside the 46px r23 composer pill. */
+/** Standalone circular Liquid Glass + button sitting outside to the left of the composer pill. */
+export const COMPOSER_OUTER_ADD_SIZE = 44;
+/** Legacy alias kept for call sites that reference inset size. */
 export const COMPOSER_INSET_ADD_SIZE = 34;
 
-export function ComposerAddButton({ children, insetGlass = false, ...props }: ButtonBase & { insetGlass?: boolean }) {
+export function ComposerAddButton({
+  children,
+  insetGlass = false,
+  outerGlass = false,
+  ...props
+}: ButtonBase & { insetGlass?: boolean; outerGlass?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
   const t = useT();
   const label = props.label ?? props.title ?? t("app.chat.composer.add");
   const disabled = props.disabled ?? !props.onPress;
-  if (insetGlass) {
-    const m = chromeGlass(tokens).composerInset;
-    const size = COMPOSER_INSET_ADD_SIZE;
+  if (outerGlass || insetGlass) {
+    const m = outerGlass ? chromeGlass(tokens).controls : chromeGlass(tokens).composerInset;
+    const size = outerGlass ? COMPOSER_OUTER_ADD_SIZE : COMPOSER_INSET_ADD_SIZE;
     const r = size / 2;
     return (
       <box
@@ -106,7 +113,7 @@ export function ComposerAddButton({ children, insetGlass = false, ...props }: Bu
       >
         <GlassSheen radius={r} />
         <box hoverColor={disabled ? undefined : tokens.c.textStrong} center>
-          {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textBase} />}
+          {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={outerGlass ? 17 : 16} color={tokens.c.textBase} />}
         </box>
       </box>
     );

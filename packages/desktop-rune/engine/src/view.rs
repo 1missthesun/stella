@@ -349,7 +349,7 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     } else if marks || hits {
         e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), marks, marks && sees_through(p));
     }
-    if !closing && ((p.enter.is_none() && crate::fx::morphs(p)) || (whole && !asks_presence)) {
+    if !closing && ((p.enter.is_none() && (crate::fx::morphs(p) || crate::fx::has_glass(p))) || (whole && !asks_presence)) {
         e = e.transition(rune::Transition::none());
     }
     if closing {

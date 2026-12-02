@@ -462,6 +462,8 @@ export type WindowProps = {
   bg?: Color; fill?: Color; gradient?: Gradient;
   /** Custom titlebar height: the app draws it, the window keeps its controls over it. */
   titlebar?: number;
+  /** Whether the OS draws its own caption controls (traffic lights on macOS, caption buttons on Windows). */
+  titlebarControls?: boolean;
   trafficLights?: [number, number];
   /** Native chrome colour scheme; unset follows the system. */
   dark?: boolean;

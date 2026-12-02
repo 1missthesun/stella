@@ -858,6 +858,7 @@ pub struct Props {
     pub visible: Option<bool>,
     pub bg: Option<C>,
     pub titlebar: Option<f32>,
+    pub titlebar_controls: Option<bool>,
     pub traffic_lights: Option<[f32; 2]>,
     pub dark: Option<bool>,
     /// The window's page zoom (Electron's `setZoomFactor`), 1 unzoomed.

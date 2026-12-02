@@ -443,6 +443,10 @@ pub fn has_fx(p: &Props) -> bool {
     p.fx.as_ref().is_some_and(|f| !f.0.is_empty()) || p.light.is_some() || p.lit.is_some()
 }
 
+pub fn has_glass(p: &Props) -> bool {
+    p.fx.as_ref().is_some_and(|f| f.0.iter().any(|s| matches!(s.effect, Effect::Glass { .. })))
+}
+
 fn slot(id: u32, index: usize, role: f32, inset: f32, p: &Props) -> El {
     let mut e = rune::effect(id).effect_data([index as f32, role, 0.0, 0.0]).pin(Some(inset), Some(inset), Some(inset), Some(inset)).key(format!("fx{id}.{role}.{index}"));
     if let Some(c) = p.corners {
@@ -506,7 +510,9 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
 fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
     let mut e = slot(id, i, LAYER, s.inset, p);
     if s.backdrop() {
-        e = e.effect_backdrop(true);
+        // The compositor multiplies `i.fill[3]` directly (`render`), so let Rune carry opacity
+        // on the effect slot instead of wrapping it in an isolated layer with no backdrop.
+        e = e.effect_backdrop(true).effect_applies_opacity(true);
     }
     if let Effect::Glass { lens, morph, .. } = &s.effect {
         e = e.effect_bleed(GLASS_BLEED);
@@ -515,10 +521,8 @@ fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
         if morph.is_none() && lens.magnification >= 1.0 {
             e = crate::windows::backdrop_reach(e, GLASS_REACH + 4.0 * lens.frost_blur_pt());
         }
-    }
-    // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
-    // its entrance.
-    if matches!(s.effect, Effect::Glass { morph: Some(_), .. }) {
+        // A fade would draw the lens in a layer of its own, with no backdrop to bend; glass
+        // enters via its morph or parent scale, never an isolated opacity fade.
         e = e.transition(rune::Transition::none());
     }
     e
@@ -539,6 +543,7 @@ fn effect_mark(i: &Instance) -> u32 {
 }
 
 /// Where a lens reads below it, in points: its drawn shapes' bounds and how far past them.
+#[derive(Clone, Copy)]
 struct Reach {
     bounds: [f32; 4],
     pt: f32,

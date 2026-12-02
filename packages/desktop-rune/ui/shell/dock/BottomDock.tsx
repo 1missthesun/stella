@@ -38,7 +38,6 @@ const APPS_GRID_ICON: IconData = {
 const DOCK_ITEMS: readonly { id: DockCategory; label: string; icon: IconData }[] = [
   { id: "files", label: "Files", icon: Icons.stella.Folder },
   { id: "apps", label: "Apps", icon: APPS_GRID_ICON },
-  { id: "browser", label: "Browser", icon: Icons.stella.Globe },
   { id: "email", label: "Email", icon: Icons.stella.Mail },
   { id: "search", label: "Search", icon: Icons.stella.Search },
 ];
@@ -399,7 +398,7 @@ function BrowserPopoverBody({ browserState, onClose }: { browserState: BrowserVi
               active={isTabActive && isBrowserOpen}
               onPress={() => {
                 onClose();
-                void window.electronAPI?.browserView?.selectTab?.({ tabId: tab.id, ownerId: tab.ownerId, activate: true });
+                void window.desktop?.browserView?.selectTab?.({ tabId: tab.id, ownerId: tab.ownerId, activate: true });
                 minimizedTray.openSection("browser");
               }}
             />
@@ -456,7 +455,7 @@ export const DockActionButtons = memo(function DockActionButtons({
   const searchMaxH = useViewport((_, h) => Math.min(440, h - 140), openMenu === "search");
 
   useEffect(() => {
-    const api = window.electronAPI?.browserView;
+    const api = window.desktop?.browserView;
     if (!api) return;
     let live = true;
     void api

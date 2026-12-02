@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { steadyNow } from "@stella/contracts/server-clock";
 import { computeStillStatus } from "@stella/contracts/working-status";
-import { selectActivityIndicatorLabel } from "@stella/contracts/activity-indicator";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { countPausedActivityRows, deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
@@ -27,22 +26,24 @@ import { Icon, withStroke, type IconData } from "../kit";
 import { StellaCharacter } from "../kit/StellaCharacter";
 import { BODY_TEXT, TextScope } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
-import { mounted, Nothing } from "../app/mount";
+import { ActivityOverview } from "../shell/sidebar-sections/HomeSection";
 import { Panel } from "../shell/topbar/chrome";
 import { chromeGlass, GlassSheen } from "../shell/glass";
 import { useActivityBoard } from "../shell/workspace/ActivityBoard";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../shell/workspace/activity-rows";
 import { derive, look, mixOklch, useTokens, type Tokens } from "../theme";
 import { COMPOSER_CAPPED_PAD_X, COMPOSER_MAX_W, COMPOSER_NARROW_W } from "./Composer";
+import { COMPOSER_OUTER_ADD_SIZE } from "./ComposerPrimitives";
 import { SwapText } from "./SwapText";
 import { CHAT_ACTIVITY_SHIMMER_GROUP } from "./TextShimmer";
 import { INDICATOR_STOP_ICON } from "./stop-icon";
 
-const ActivityOverview = mounted<{ onNavigate: () => void }>(
-  import.meta.glob("../shell/sidebar-sections/HomeSection.tsx", { eager: true }),
-  "ActivityOverview",
-  Nothing,
-);
+/** Crisp bulleted task-list icon matching the above-composer Tasks pill. */
+const TASKS_LIST_ICON: IconData = {
+  name: "composer-activity/tasks-list",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="17.5" x2="20" y2="17.5"/><circle cx="4.75" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.75" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.75" cy="17.5" r="1" fill="currentColor" stroke="none"/></g>`,
+};
 
 const CHEVRON_UP_ICON: IconData = {
   name: "composer-activity/chevron-up",
@@ -113,11 +114,13 @@ type TriggerInnerProps = {
   pillHeight: number;
   markSize: number;
   markState: WorkingIndicatorCharacterState | "idle";
+  isReply: boolean;
   displayText: string;
   hasLabel: boolean;
   isIdleText: boolean;
   shimmerActive: boolean;
   showChevron: boolean;
+  needsYouCount: number;
   popoverSide: "top" | "bottom";
   textSize: number;
   windowVisible: boolean;
@@ -133,11 +136,13 @@ function ActivityTriggerSurface({
   pillHeight,
   markSize,
   markState,
+  isReply,
   displayText,
   hasLabel,
   isIdleText,
   shimmerActive,
   showChevron,
+  needsYouCount,
   popoverSide,
   textSize,
   windowVisible,
@@ -149,83 +154,115 @@ function ActivityTriggerSurface({
   const m = glass ? chromeGlass(tk).controls : null;
   const radius = pillHeight / 2;
   const labelLook = useMemo(() => look(textSize, 500, { lh: 1.3, em: -0.008 }), [textSize]);
+  const badgeLook = useMemo(() => look(10.5, 600, { lh: 1 }), []);
   const chevronIcon = popoverSide === "bottom" ? CHEVRON_DOWN_ICON : CHEVRON_UP_ICON;
   const isCompactOrb = !hasLabel && !showChevron;
 
   return (
-    <row
-      id={id}
-      role={canOpenOverview ? "button" : "status"}
-      label={ariaLabel}
-      focusable={canOpenOverview}
-      noWindowDrag
-      h={pillHeight}
-      minH={pillHeight}
-      maxH={pillHeight}
-      w={isCompactOrb ? pillHeight : undefined}
-      minW={pillHeight}
-      maxW="100%"
-      pl={isCompactOrb ? 0 : hasLabel ? 8 : 7}
-      pr={isCompactOrb ? 0 : hasLabel ? (showChevron ? 10 : 13) : 9}
-      gap={isCompactOrb ? 0 : hasLabel ? 7 : 4}
-      align="center"
-      justify="center"
-      shrink
-      radius={radius}
-      fx={m?.fx}
-      fill={glass ? m?.fill : canOpenOverview && menuOpen ? l.open : undefined}
-      border={m?.border}
-      shadows={m?.shadows}
-      hover={glass ? undefined : canOpenOverview ? (menuOpen ? l.open : l.hover) : undefined}
-      hoverGroup={canOpenOverview}
-      focusRing={canOpenOverview ? { width: 2, offset: 0, color: tk.c.ring, radius } : undefined}
-      layout={glass ? 0.28 : undefined}
-      motion={glass ? undefined : { dur: 0.14 }}
-      onPress={canOpenOverview ? onPress : undefined}
-    >
-      {glass ? <GlassSheen radius={radius} /> : null}
-      <box w={markSize} h={markSize} center shrink={false}>
-        <StellaCharacter
-          size={markSize}
-          state={markState}
-          eyeColor={glass ? tk.c.surfaceBase : tk.c.background}
-          paused={!windowVisible}
-        />
-      </box>
-      {hasLabel ? (
-        isIdleText ? (
-          <text
-            {...labelLook}
-            color={menuOpen ? tk.c.textStrong : tk.c.textBase}
-            hoverColor={tk.c.textStrong}
-            nowrap
-            truncate
-            shrink
-            minW={0}
-          >
-            {displayText}
-          </text>
+    <box shrink minW={0} maxW="100%">
+      <row
+        id={id}
+        role={canOpenOverview ? "button" : "status"}
+        label={ariaLabel}
+        focusable={canOpenOverview}
+        noWindowDrag
+        h={pillHeight}
+        minH={pillHeight}
+        maxH={pillHeight}
+        w={isCompactOrb ? pillHeight : undefined}
+        minW={pillHeight}
+        maxW="100%"
+        pl={isCompactOrb ? 0 : hasLabel ? (isReply ? 8 : 11) : 7}
+        pr={isCompactOrb ? 0 : hasLabel ? (showChevron ? 10 : 13) : 9}
+        gap={isCompactOrb ? 0 : hasLabel ? 7 : 4}
+        align="center"
+        justify="center"
+        shrink
+        radius={radius}
+        fx={m?.fx}
+        fill={glass ? m?.fill : canOpenOverview && menuOpen ? l.open : undefined}
+        border={m?.border}
+        shadows={m?.shadows}
+        hover={glass ? undefined : canOpenOverview ? (menuOpen ? l.open : l.hover) : undefined}
+        hoverGroup={canOpenOverview}
+        focusRing={canOpenOverview ? { width: 2, offset: 0, color: tk.c.ring, radius } : undefined}
+        layout={glass ? 0.28 : undefined}
+        motion={glass ? undefined : { dur: 0.14 }}
+        onPress={canOpenOverview ? onPress : undefined}
+      >
+        {glass ? <GlassSheen radius={radius} /> : null}
+        {isReply ? (
+          <box w={markSize} h={markSize} center shrink={false}>
+            <StellaCharacter
+              size={markSize}
+              state={markState}
+              eyeColor={glass ? tk.c.surfaceBase : tk.c.background}
+              paused={!windowVisible}
+            />
+          </box>
         ) : (
-          <SwapText
-            text={displayText}
-            look={labelLook}
-            active={shimmerActive}
-            animateInitial={false}
-            shimmerGroup={CHAT_ACTIVITY_SHIMMER_GROUP}
-            shimmerPriority={100}
-          />
-        )
-      ) : null}
-      {showChevron ? (
-        <box shrink={false} ml={hasLabel ? -1 : 0}>
-          <Icon
-            icon={withStroke(chevronIcon, 2)}
-            size={12}
-            color={menuOpen ? tk.c.textStrong : tk.c.textWeak}
-          />
+          <box w={16} h={16} center shrink={false}>
+            <Icon
+              icon={TASKS_LIST_ICON}
+              size={15}
+              color={menuOpen ? tk.c.textStrong : tk.c.textBase}
+              hoverColor={tk.c.textStrong}
+            />
+          </box>
+        )}
+        {hasLabel ? (
+          isIdleText ? (
+            <text
+              {...labelLook}
+              color={menuOpen ? tk.c.textStrong : tk.c.textBase}
+              hoverColor={tk.c.textStrong}
+              nowrap
+              truncate
+              shrink
+              minW={0}
+            >
+              {displayText}
+            </text>
+          ) : (
+            <SwapText
+              text={displayText}
+              look={labelLook}
+              active={shimmerActive}
+              animateInitial={false}
+              shimmerGroup={CHAT_ACTIVITY_SHIMMER_GROUP}
+              shimmerPriority={100}
+            />
+          )
+        ) : null}
+        {showChevron ? (
+          <box shrink={false} ml={hasLabel ? -1 : 0}>
+            <Icon
+              icon={withStroke(chevronIcon, 2)}
+              size={12}
+              color={menuOpen ? tk.c.textStrong : tk.c.textWeak}
+            />
+          </box>
+        ) : null}
+      </row>
+      {needsYouCount > 0 ? (
+        <box
+          id={`${id}-needs-you-badge`}
+          absolute={{ top: -5, right: -5 }}
+          minW={18}
+          h={18}
+          px={4}
+          radius={9}
+          center
+          fill={tk.c.primary}
+          shadows={[{ spread: 1.5, color: tk.c.background }]}
+          inert
+        >
+          <text {...badgeLook} color={tk.c.primaryForeground} nowrap>
+            {needsYouCount > 99 ? "99+" : String(needsYouCount)}
+          </text>
         </box>
       ) : null}
-    </row>
+    </box>
   );
 }
 
@@ -262,8 +299,8 @@ function ActivityStopOrb({ surface, size, label, onPress }: { surface: StellaAct
       hoverGroup
       focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: size / 2 }}
       motion={{ dur: 0.14, bounce: 0 }}
-      enter={{ opacity: 0, scale: 0.9, dur: 0.3, bounce: 0 }}
-      exit={{ opacity: 0, scale: 0.9, dur: 0.18, bounce: 0 }}
+      enter={glass ? { scale: 0.9, dur: 0.24, bounce: 0 } : { opacity: 0, scale: 0.9, dur: 0.3, bounce: 0 }}
+      exit={glass ? { scale: 0.9, dur: 0.16, bounce: 0 } : { opacity: 0, scale: 0.9, dur: 0.18, bounce: 0 }}
       onPress={onPress}
     >
       {glass ? <GlassSheen radius={size / 2} /> : null}
@@ -336,9 +373,8 @@ export const StellaActivityPill = memo(function StellaActivityPill({
   const running = useMemo(() => deriveRunningActivityIndicatorEntries(tasks), [tasks]);
   const runningCount = running.length;
   const pausedCount = useMemo(() => countPausedActivityRows(tasks), [tasks]);
-  const runningLabel = selectActivityIndicatorLabel(running, (total) =>
-    tPlural("app.chat.activityPill.tasksInProgress", total),
-  );
+  const runningLabel =
+    runningCount > 0 ? `${runningCount} ${runningCount === 1 ? "task" : "tasks"} running` : null;
   const tasksBusy = runningCount > 0 && runningLabel !== null;
   const hasTasksActivity = tasksBusy || pausedCount > 0;
   const tasksText = tasksBusy
@@ -434,16 +470,19 @@ export const StellaActivityPill = memo(function StellaActivityPill({
 
   const isTasks = mode === "tasks";
   const isReply = mode === "reply";
-  const isIdleText = mode === "idle" && Boolean(idleLabel);
+  const idleText =
+    idleLabel ??
+    (needsYouCount > 0 ? `${needsYouCount} waiting` : "Tasks");
+  const isIdleText = mode === "idle" && Boolean(idleText);
   const markState = isReply
     ? heldReply.characterState
     : isTasks && tasksBusy
       ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella")
       : "idle";
-  const displayText = isReply ? heldReply.status : isTasks ? tasksText : (idleLabel ?? "");
+  const displayText = isReply ? heldReply.status : isTasks ? tasksText : idleText;
   const hasLabel = displayText.length > 0;
   const shimmerActive = isReply || (isTasks && tasksBusy);
-  const showChevron = isTasks || (mode === "idle" && showChevronWhenIdle);
+  const showChevron = false;
   const ariaLabel = isReply
     ? displayText
     : tasksBusy
@@ -456,7 +495,7 @@ export const StellaActivityPill = memo(function StellaActivityPill({
           ? t("app.chat.activityPill.openActivity", {
               label: needsYouCount > 0 ? `${needsYouCount} need${needsYouCount === 1 ? "s" : ""} you` : `${board.itemCount} in play`,
             })
-          : (idleLabel ?? "Activity");
+          : idleText;
 
   const triggerProps: TriggerInnerProps = {
     id,
@@ -467,11 +506,13 @@ export const StellaActivityPill = memo(function StellaActivityPill({
     pillHeight,
     markSize,
     markState,
+    isReply,
     displayText,
     hasLabel,
     isIdleText,
     shimmerActive,
     showChevron,
+    needsYouCount,
     popoverSide,
     textSize,
     windowVisible,
@@ -532,15 +573,17 @@ export const ComposerActivityRow = memo(function ComposerActivityRow({
 }) {
   const narrow = useViewport((w) => w < COMPOSER_NARROW_W);
   const centered = align === "center" && !trailing;
-  const shoulderInset = 18;
+  // Left inset aligns cleanly above the composer pill shoulder (past the outer circular + button + 10pt gap).
+  const leftShoulderInset = COMPOSER_OUTER_ADD_SIZE + 10 + 18;
+  const rightShoulderInset = 18;
 
   return (
     <row w="full" px={narrow ? 8 : COMPOSER_CAPPED_PAD_X} pb={6} justify="center">
       <row
         w="full"
         maxW={narrow ? undefined : COMPOSER_MAX_W}
-        pl={centered ? 0 : shoulderInset}
-        pr={centered ? 0 : shoulderInset}
+        pl={centered ? 0 : leftShoulderInset}
+        pr={centered ? 0 : rightShoulderInset}
         align="center"
         justify={centered ? "center" : trailing ? "between" : "start"}
         gap={12}
@@ -554,8 +597,8 @@ export const ComposerActivityRow = memo(function ComposerActivityRow({
           popoverAlign={centered ? "center" : "start"}
           markSize={22}
           pillHeight={34}
-          textSize={13.5}
-          showChevronWhenIdle
+          textSize={13}
+          showChevronWhenIdle={false}
         />
         {trailing ? (
           <row align="center" shrink={false}>

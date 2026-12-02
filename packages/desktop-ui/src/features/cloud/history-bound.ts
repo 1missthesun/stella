@@ -91,6 +91,10 @@ const turnsCutAt = (spans: ReadonlyMap<string, TurnSpan>, start: number): Set<st
   return cut;
 };
 
+/** Whether a window holds a message the chat shows: one of only hidden work and cards opens an empty chat. */
+const showsAMessage = (window: readonly JournalRecord[]): boolean =>
+  window.some((record) => record.kind === "message" && !record.hidden);
+
 const sameAgent = (left: JournalAgent, right: JournalAgent | undefined): boolean =>
   right !== undefined && left.title === right.title && left.status === right.status;
 
@@ -100,7 +104,7 @@ export type HistoryRelease = { fromSeq: number; released: ReleasedJournalFacts }
  * Where the window `records` can go back to under `bound`, and what the chat must keep knowing once
  * it has; null when they hold no more than it allows or no start lets go of a page while leaving what
  * the chat shows as it is: every kept turn's messages (the chat's own `projection`) but card-only turns
- * settled far above the end, and every agent's title and status.
+ * settled far above the end, every agent's title and status, and at least one message it shows.
  */
 export const boundedHistoryRelease = (
   records: readonly JournalRecord[],
@@ -123,7 +127,7 @@ export const boundedHistoryRelease = (
     const window = completeJournalWindowRecords(records.slice(start), true);
     const dropsLeadingTurn = window.length < records.length - start && !cut.has(records[start]!.turnId);
     known ??= releasedJournalFacts(completeJournalWindowRecords(records, hasOlder), released);
-    if (dropsLeadingTurn || !projection.keepsEveryTurn(window, cut, known)) continue;
+    if (dropsLeadingTurn || !showsAMessage(window) || !projection.keepsEveryTurn(window, cut, known)) continue;
     const agents = withReleasedAgents(journalAgents(window), known.agents);
     let same = true;
     for (const [threadId, agent] of known.agents) {

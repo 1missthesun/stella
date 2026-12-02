@@ -462,6 +462,10 @@ export const ChatTimeline = memo(function ChatTimeline({
     const last = listItems.findLast((item) => item.type === "message");
     return last?.type === "message" && last.row.kind === "assistant" && last.row.arrivedAt !== undefined ? last.id : null;
   }, [listItems, replying]);
+  const replyHeld = list?.replyHeld;
+  useEffect(() => {
+    if (replyHeld) replyHeld.current = heldReplyId !== null;
+  }, [heldReplyId, replyHeld]);
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];

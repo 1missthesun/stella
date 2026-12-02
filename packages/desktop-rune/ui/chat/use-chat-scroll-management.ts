@@ -49,6 +49,14 @@ const SPEED_PAUSE_MS = 150;
 /** How long a batch of earlier messages is given to show in the list before more are asked for. */
 const HISTORY_LANDING_MS = 400;
 const AT_END_PX = 1;
+/**
+ * How long a list that follows its end may stand short of it before it is put back there: longer
+ * than a row's growth glide (CHAT_GLIDE) and the engine's eased follow of a send, so this never
+ * cuts into a follow still on its way.
+ */
+const END_SETTLE_MS = 700;
+/** Scroll reports closer together than this mean the list is still moving: the check waits for it. */
+const STILL_MS = 120;
 
 let nextListId = 0;
 
@@ -77,6 +85,8 @@ export type ChatListBinding = {
   scrollId: string;
   flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
+  /** Set by the timeline while a phone holds a reply's start in view (`followStop`): following then rests short of the end on purpose. */
+  replyHeld: { current: boolean };
 };
 
 type ChatScrollManagementOptions = {
@@ -137,6 +147,12 @@ export function useChatScrollManagement({
 }: ChatScrollManagementOptions = {}) {
   const [scrollId] = useState(() => `chat-scroll-${++nextListId}`);
   const metricsRef = useRef<Metrics | null>(null);
+  const replyHeldRef = useRef(false);
+  // Once a held reply has kept the list short of its end, it rests there after the hold lifts (the
+  // turn ends with the reader partway down a long reply) until the reader or a send reaches the end.
+  const restingShortRef = useRef(false);
+  const lastReportAtRef = useRef(0);
+  const endCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const paginationGateRef = useRef(newOlderGate());
   const newerPaginationGateRef = useRef(new ChatHistoryPaginationGate("end"));
   const jumpToLatestPendingRef = useRef(false);
@@ -343,9 +359,32 @@ export function useChatScrollManagement({
     [scrollId, setFollow],
   );
 
+  // The list follows its end, nobody is scrolling it, and yet once its rows have settled it stands
+  // short of the end: the engine let go of the end without the reader leaving it (rows that landed
+  // around an eased follow, a window trimmed or refilled above). Whatever let go, a reader who never
+  // scrolled away goes back to the latest, as anyone at the bottom of a chat expects. Only a
+  // phone holding a reply's start in view rests short on purpose.
+  const checkEnd = useCallback(() => {
+    endCheckRef.current = null;
+    const m = metricsRef.current;
+    if (!m || !followRef.current || m.maxY - m.y <= AT_END_PX) return;
+    if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || restingShortRef.current) return;
+    const quietFor = performance.now() - lastReportAtRef.current;
+    if (quietFor < STILL_MS) {
+      endCheckRef.current = setTimeout(checkEnd, STILL_MS - quietFor);
+      return;
+    }
+    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+    void engine().scroll.to(scrollId, "end", { animate: true });
+  }, [scrollId]);
+  useEffect(() => () => { if (endCheckRef.current !== null) clearTimeout(endCheckRef.current); }, []);
+
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
+      lastReportAtRef.current = performance.now();
+      if (replyHeldRef.current) restingShortRef.current = true;
+      else if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
       const prev = metricsRef.current;
       metricsRef.current = next;
@@ -427,8 +466,9 @@ export function useChatScrollManagement({
       if (!followRearmBlockedRef.current && (atEnd || distFromEnd <= FOLLOW_REARM_THRESHOLD_PX)) setFollow(true);
       if (prev) pullToEndIfNear(prev, next);
       if (prev) settleOverscrolledEnd(prev, next);
+      if (followRef.current && next.maxY - next.y > AT_END_PX && endCheckRef.current === null) endCheckRef.current = setTimeout(checkEnd, END_SETTLE_MS);
     },
-    [attemptHistoryLoad, flags, noteEndState, noteManualScroll, pullToEndIfNear, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
+    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, pullToEndIfNear, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
   );
 
   const markProgrammatic = () => {
@@ -472,7 +512,7 @@ export function useChatScrollManagement({
   }, [flags, hasNewerEvents]);
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll }),
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef }),
     [dataKey, flags, handleListReady, handleScroll, listRef, scrollId],
   );
 
@@ -561,6 +601,7 @@ export function useChatScrollManagement({
   }, [setFollow]);
 
   const followAfterSend = useCallback(() => {
+    restingShortRef.current = false;
     setFollow(true);
     markProgrammatic();
     // The desktop's send, on a phone too: the pinned list rises as the sent row and the working

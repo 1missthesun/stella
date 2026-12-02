@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
@@ -1630,6 +1631,30 @@ struct OutsideChanges {
     vector<File> files;
 };
 
+// The outgoing app has already made these assets for its own update transition.
+// Keep the still in a separate native window after that app process is gone.
+struct UpdateHold {
+    wstring image, mark;
+    string label;
+    double width = 0, height = 0;
+    bool dark = false;
+
+    static bool read(const mj_value *message, UpdateHold &hold) {
+        const char *image = mj_get_string(message, "image");
+        const mj_value *frame = mj_get(message, "frame");
+        if (!image || !*image || !mj_get_number(frame, "width", &hold.width) ||
+            !mj_get_number(frame, "height", &hold.height) || !std::isfinite(hold.width) || !std::isfinite(hold.height) ||
+            hold.width < 64 || hold.height < 64 || hold.width > 16384 || hold.height > 16384) return false;
+        hold.image = wide(image);
+        if (const char *mark = mj_get_string(message, "mark")) hold.mark = wide(mark);
+        const char *label = mj_get_string(message, "label");
+        hold.label = label && *label && strlen(label) <= 512 ? label : "Updating Stella";
+        const auto *dark = mj_get(message, "dark");
+        hold.dark = dark && dark->type == MJ_BOOL && dark->boolean;
+        return true;
+    }
+};
+
 class Ui {
 public:
     virtual ~Ui() {}
@@ -1639,6 +1664,9 @@ public:
     virtual Choice failed(const Recovery &recovery) = 0;
     virtual Choice changed(const OutsideChanges &changes, bool hasKnownGood) = 0;
     virtual void installInfo(const string &version, bool hasKnownGood) {}
+    virtual void showHold(UpdateHold hold, DWORD childPid) {}
+    virtual void hideHold(bool painted) {}
+    virtual void holdIncoming(DWORD childPid) {}
     // The launcher's own window (a reopen Stella didn't answer).
     virtual void reveal() {}
     // While a launcher on trial runs Stella: this launcher's window hides and doesn't answer a
@@ -1895,6 +1923,9 @@ enum : UINT {
     WM_UI_CAPTURE,
     WM_UI_DONE,
     WM_UI_ACTIVATE,
+    WM_UI_HOLD_SHOW,
+    WM_UI_HOLD_HIDE,
+    WM_UI_HOLD_INCOMING,
 };
 
 template <typename T> static void releaseCom(T *&p) {
@@ -2033,6 +2064,216 @@ private:
     }
 };
 
+// Use the outgoing process's HWND for physical pixels and z-order. Its reported
+// bounds are in points, whose origin is not a physical desktop origin on mixed-DPI
+// monitors. The reported size identifies the primary window if other views are open.
+struct HoldTarget {
+    HWND window = nullptr;
+    HWND above = nullptr;
+    RECT pixels = {};
+    UINT dpi = 96;
+    DWORD affinity = WDA_NONE;
+    bool square = false;
+
+    static HoldTarget find(DWORD process, const UpdateHold &hold) {
+        struct Search { DWORD process; const UpdateHold &hold; HoldTarget best; double distance; };
+        Search search{process, hold, {}, HUGE_VAL};
+        EnumWindows([](HWND window, LPARAM param) -> BOOL {
+            auto &s = *reinterpret_cast<Search *>(param);
+            DWORD pid = 0, cloaked = 0;
+            GetWindowThreadProcessId(window, &pid);
+            if (pid != s.process || !IsWindowVisible(window) || IsIconic(window) || GetWindow(window, GW_OWNER) ||
+                (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+            if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+            RECT rect;
+            if (!GetClientRect(window, &rect)) return TRUE;
+            const int w = rect.right - rect.left, h = rect.bottom - rect.top;
+            const UINT dpi = GetDpiForWindow(window);
+            if (!dpi || w < 64 || h < 64 || w > 16384 || h > 16384 || (int64_t)w * h > 32 * 1024 * 1024) return TRUE;
+            const double distance = std::abs(w * 96.0 / dpi - s.hold.width) + std::abs(h * 96.0 / dpi - s.hold.height);
+            if (distance >= s.distance) return TRUE;
+            POINT origin = {0, 0};
+            if (!ClientToScreen(window, &origin)) return TRUE;
+            s.distance = distance;
+            s.best = {window, GetWindow(window, GW_HWNDPREV), {origin.x, origin.y, origin.x + w, origin.y + h}, dpi};
+            GetWindowDisplayAffinity(window, &s.best.affinity);
+            MONITORINFO monitor = {};
+            monitor.cbSize = sizeof(monitor);
+            s.best.square = IsZoomed(window) ||
+                (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                 (EqualRect(&s.best.pixels, &monitor.rcMonitor) || EqualRect(&s.best.pixels, &monitor.rcWork)));
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&search));
+        return search.best;
+    }
+};
+
+// One compositor bitmap, with no app windows, web renderer, or input of its own.
+class HoldWindow {
+public:
+    bool show(const UpdateHold &hold, const HoldTarget &at, DWORD pid, ID2D1Factory *d2d, LauncherFonts &fonts) {
+        close();
+        HINSTANCE module = GetModuleHandleW(nullptr);
+        const wchar_t *name = L"StellaLauncherUpdateHold";
+        WNDCLASSW wc = {};
+        wc.hInstance = module;
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.lpszClassName = name;
+        if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+        const int w = at.pixels.right - at.pixels.left, h = at.pixels.bottom - at.pixels.top;
+        window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                                  name, L"Updating Stella", WS_POPUP, at.pixels.left, at.pixels.top, w, h,
+                                  nullptr, nullptr, module, nullptr);
+        if (!window_) return false;
+        // As in the old window, don't make its captured page visible to capture when that window was protected.
+        if (at.affinity != WDA_NONE && !SetWindowDisplayAffinity(window_, at.affinity)) { close(); return false; }
+        if (!draw(hold, at, d2d, fonts, w, h)) { close(); return false; }
+        // Closing the foreground HWND raises the next activatable window, even over a hold
+        // inserted directly behind it. Cover that automatic handoff only for foreground Stella;
+        // a background update stays behind the app in front, and neither hold takes focus.
+        DWORD front = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &front);
+        covering_ = front == pid;
+        outgoing_ = pid;
+        HWND above = covering_ ? HWND_TOPMOST
+                     : IsWindow(at.window) ? at.window : IsWindow(at.above) ? at.above : GetForegroundWindow();
+        if (!SetWindowPos(window_, above ? above : HWND_TOP, 0, 0, 0, 0,
+                          SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) { close(); return false; }
+        LASTINPUTINFO input = {sizeof(input), 0};
+        if (GetLastInputInfo(&input)) lastInput_ = input.dwTime;
+        GetCursorPos(&cursor_);
+        return true;
+    }
+
+    void incoming(DWORD pid) { if (window_) incoming_ = pid; }
+    bool covering() const { return covering_; }
+
+    // Windows' automatic focus handoff doesn't count as input. If the person starts using another
+    // foreground window, drop the topmost cover. Hovering or moving the mouse alone isn't a switch.
+    bool anotherAppInUse() {
+        if (!covering_) return false;
+        DWORD front = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &front);
+        LASTINPUTINFO input = {sizeof(input), 0};
+        POINT cursor = cursor_;
+        GetCursorPos(&cursor);
+        const bool moved = cursor.x != cursor_.x || cursor.y != cursor_.y;
+        cursor_ = cursor;
+        if (!GetLastInputInfo(&input) || input.dwTime == lastInput_) return false;
+        lastInput_ = input.dwTime;
+        return front && front != outgoing_ && front != incoming_ &&
+            (!moved || ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000));
+    }
+
+    bool close() {
+        if (!window_) return false;
+        DestroyWindow(window_);
+        window_ = nullptr;
+        covering_ = false;
+        outgoing_ = incoming_ = 0;
+        return true;
+    }
+
+private:
+    HWND window_ = nullptr;
+    bool covering_ = false;
+    DWORD outgoing_ = 0, incoming_ = 0, lastInput_ = 0;
+    POINT cursor_ = {};
+
+    static ID2D1Bitmap *bitmap(IWICImagingFactory *wic, ID2D1RenderTarget *render, const wstring &file) {
+        if (file.empty() || PathIsRelativeW(file.c_str()) || PathIsUNCW(file.c_str())) return nullptr;
+        IWICBitmapDecoder *decoder = nullptr;
+        IWICBitmapFrameDecode *frame = nullptr;
+        IWICFormatConverter *pixels = nullptr;
+        ID2D1Bitmap *image = nullptr;
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder)) &&
+            SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h &&
+            w <= 16384 && h <= 16384 && (uint64_t)w * h <= 48 * 1024 * 1024 && SUCCEEDED(wic->CreateFormatConverter(&pixels)) &&
+            SUCCEEDED(pixels->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                         WICBitmapPaletteTypeMedianCut)))
+            render->CreateBitmapFromWicBitmap(pixels, D2D1::BitmapProperties(D2D1::PixelFormat(), 96, 96), &image);
+        releaseCom(pixels);
+        releaseCom(frame);
+        releaseCom(decoder);
+        return image;
+    }
+
+    bool draw(const UpdateHold &hold, const HoldTarget &at, ID2D1Factory *d2d, LauncherFonts &fonts, int w, int h) {
+        BITMAPINFO info = {};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        HDC dc = CreateCompatibleDC(nullptr);
+        if (!dc) return false;
+        void *bits = nullptr;
+        HBITMAP surface = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!surface) { DeleteDC(dc); return false; }
+        HGDIOBJ old = SelectObject(dc, surface);
+        ID2D1DCRenderTarget *render = nullptr;
+        IWICImagingFactory *wic = nullptr;
+        ID2D1Bitmap *picture = nullptr;
+        const RECT pixels = {0, 0, w, h};
+        const auto area = D2D1::RectF(0, 0, (float)w, (float)h);
+        const float scale = at.dpi / 96.0f;
+        const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+        bool ok = SUCCEEDED(d2d->CreateDCRenderTarget(&props, &render)) && SUCCEEDED(render->BindDC(dc, &pixels)) &&
+                  SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                             IID_IWICImagingFactory, (void **)&wic)) &&
+                  (picture = bitmap(wic, render, hold.image));
+        if (ok) {
+            ID2D1RoundedRectangleGeometry *clip = nullptr;
+            ID2D1Layer *layer = nullptr;
+            const float radius = 10 * scale;
+            const bool rounded = !at.square &&
+                SUCCEEDED(d2d->CreateRoundedRectangleGeometry(D2D1::RoundedRect(area, radius, radius), &clip)) &&
+                SUCCEEDED(render->CreateLayer(&layer));
+            auto mark = bitmap(wic, render, hold.mark);
+            render->BeginDraw();
+            render->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            render->Clear(D2D1::ColorF(0, 0, 0, 0));
+            if (rounded) render->PushLayer(D2D1::LayerParameters(area, clip), layer);
+            render->DrawBitmap(picture, area);
+            const float size = 34 * scale, gap = 12 * scale, line = 18 * scale;
+            const float y = (h - (mark ? size + gap : 0) - line) / 2;
+            if (mark) render->DrawBitmap(mark, D2D1::RectF((w - size) / 2, y, (w + size) / 2, y + size));
+            auto layout = fonts.layout({LUI_FONT_TEXT_600, 13 * scale, 0, 0}, hold.label.c_str(), (int)hold.label.size());
+            ID2D1SolidColorBrush *text = nullptr;
+            if (layout && SUCCEEDED(render->CreateSolidColorBrush(D2D1::ColorF(hold.dark ? 0xf5f5f7 : 0x1d1d1f), &text))) {
+                layout->SetMaxWidth((float)w);
+                layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                render->DrawTextLayout(D2D1::Point2F(0, y + (mark ? size + gap : 0)), layout, text,
+                                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+            if (rounded) render->PopLayer();
+            ok = SUCCEEDED(render->EndDraw());
+            releaseCom(text);
+            releaseCom(layout);
+            releaseCom(mark);
+            releaseCom(layer);
+            releaseCom(clip);
+        }
+        if (ok) {
+            POINT destination = {at.pixels.left, at.pixels.top}, source = {};
+            SIZE size = {w, h};
+            BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            ok = UpdateLayeredWindow(window_, nullptr, &destination, &size, dc, &source, 0, &blend, ULW_ALPHA) != 0;
+        }
+        releaseCom(picture);
+        releaseCom(wic);
+        releaseCom(render);
+        SelectObject(dc, old);
+        DeleteObject(surface);
+        DeleteDC(dc);
+        return ok;
+    }
+};
+
 // The launcher's window: the screens in launcher/common/launcher_ui.c, drawn
 // with Direct2D (software, so no GPU process or device memory) and DirectWrite.
 class NativeUi : public Ui {
@@ -2147,6 +2388,19 @@ public:
         }
     }
 
+    void showHold(UpdateHold hold, DWORD childPid) override {
+        HoldTarget target = HoldTarget::find(childPid, hold);
+        if (!target.window) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            pendingHold_.reset(new PendingHold{std::move(hold), target, childPid});
+        }
+        PostMessageW(hwnd_, WM_UI_HOLD_SHOW, 0, 0);
+    }
+
+    void hideHold(bool painted) override { PostMessageW(hwnd_, WM_UI_HOLD_HIDE, painted, 0); }
+    void holdIncoming(DWORD pid) override { PostMessageW(hwnd_, WM_UI_HOLD_INCOMING, pid, 0); }
+
     void running() override {
         bool tour;
         update([&]() {
@@ -2246,6 +2500,11 @@ private:
     ID2D1HwndRenderTarget *target_ = nullptr;
     ID2D1StrokeStyle *roundStroke_ = nullptr;
     LauncherFonts fonts_;
+    struct PendingHold { UpdateHold data; HoldTarget target; DWORD pid; };
+    std::unique_ptr<PendingHold> pendingHold_;
+    HoldWindow hold_;
+    static constexpr UINT_PTR kHoldDeadlineTimer = 2;
+    ULONGLONG holdDeadline_ = 0;
     Lui *lui_ = nullptr;
     bool animating_ = false, tracking_ = false;
 
@@ -2339,6 +2598,12 @@ private:
         return self ? self->handle(hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    void closeHold(const char *why) {
+        KillTimer(hwnd_, kHoldDeadlineTimer);
+        holdDeadline_ = 0;
+        if (hold_.close()) LOG("ui: update hold closed (%s)", why);
+    }
+
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
         case WM_PAINT: {
@@ -2375,6 +2640,9 @@ private:
             if (wParam == kFrameTimer) {
                 if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
                 else stopAnimating();
+            } else if (wParam == kHoldDeadlineTimer && holdDeadline_) {
+                if (GetTickCount64() >= holdDeadline_) closeHold("deadline");
+                else if (hold_.anotherAppInUse()) closeHold("using another app");
             }
             return 0;
         case WM_MOUSEMOVE:
@@ -2479,7 +2747,38 @@ private:
             applyVisibility();
             return 0;
         }
+        case WM_UI_HOLD_SHOW: {
+            std::unique_ptr<PendingHold> hold;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                hold = std::move(pendingHold_);
+            }
+            if (hold) {
+                closeHold("replaced");
+                if (hold_.show(hold->data, hold->target, hold->pid, d2d_, fonts_)) {
+                    holdDeadline_ = GetTickCount64() + 30000;
+                    if (SetTimer(hwnd_, kHoldDeadlineTimer, hold_.covering() ? 60 : 30000, nullptr))
+                        LOG("ui: update hold shown (%s)", hold_.covering() ? "foreground" : "background");
+                    else closeHold("could not set deadline");
+                } else {
+                    LOG("ui: update hold could not be shown");
+                }
+            }
+            return 0;
+        }
+        case WM_UI_HOLD_INCOMING:
+            hold_.incoming((DWORD)wParam);
+            return 0;
+        case WM_UI_HOLD_HIDE:
+            // `ready` means the new window has painted; let DWM present what the app submitted before dropping our frame.
+            if (wParam && holdDeadline_) DwmFlush();
+            closeHold(wParam ? "app painted" : "start ended");
+            return 0;
+        case WM_DISPLAYCHANGE:
+            closeHold("display changed");
+            break;
         case WM_UI_DONE:
+            closeHold("launcher exited");
             stopAnimating();
             releaseCom(target_);
             DestroyWindow(hwnd);
@@ -5332,6 +5631,7 @@ public:
     }
 
     void forceKill() { TerminateProcess(process_, 1); }
+    DWORD pid() const { return pid_; }
 
 private:
     wstring pipeName_;
@@ -5551,6 +5851,7 @@ static Outcome supervise(const wstring &electron) {
         return {OutcomeKind::Failed, 0, string(), "Stella could not be started: " + e.message, {}};
     }
     if (gSetupStartup.phase) gSetupStartup.phase = "spawned";
+    gUi->holdIncoming(process->pid());
     SupervisedRegistration registration(&process->events);
     process->events.after(O.readyTimeout, "ready-timeout");
 
@@ -5584,6 +5885,7 @@ static Outcome supervise(const wstring &electron) {
                     ready = true;
                     readyAt = GetTickCount64();
                     LOG("supervisor: ready");
+                    gUi->hideHold(true);
                     trialConfirm();
                     // Links that arrived while Stella started.
                     if (openUrlWaiting()) process->events.post({Event::Timer, "focus"});
@@ -5596,6 +5898,10 @@ static Outcome supervise(const wstring &electron) {
                     gUi->running();
                     if (O.selfTest) process->events.after(O.hold, "self-test-quit");
                 }
+            } else if (op && !strcmp(op, "hold")) {
+                UpdateHold hold;
+                if (ready && !pending && !announced && !shutdownRequested && UpdateHold::read(message, hold))
+                    gUi->showHold(std::move(hold), process->pid());
             } else if (op && !strcmp(op, "focused")) {
                 focusPending = false;
                 const mj_value *focused = mj_get(message, "focused");
@@ -7340,6 +7646,7 @@ static int run() {
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
+            if (outcome.kind != OutcomeKind::Relaunch) gUi->hideHold(false);
             if (outcome.kind != OutcomeKind::Relaunch)
                 trialGiveUp(!outcome.reason.empty() ? outcome.reason
                             : outcome.kind == OutcomeKind::Crashed ? "Stella crashed" : "Stella quit");
@@ -7419,6 +7726,7 @@ static int run() {
                 break;
             }
         } catch (const OutsideChangesFound &) {
+            gUi->hideHold(false);
             trialGiveUp("Stella's files were changed outside Stella");
             refreshInstallInfo();
             next = gUi->changed(gOutside, hasKnownGood());
@@ -7427,6 +7735,7 @@ static int run() {
             checkUpdate = false;
             continue;
         } catch (const LauncherError &e) {
+            gUi->hideHold(false);
             trialGiveUp(e.message);
             failed = true;
             retryDownload = e.retryDownload;

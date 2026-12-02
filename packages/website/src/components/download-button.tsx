@@ -176,16 +176,28 @@ export function SendToComputer({ className, guide }: { className?: string; guide
 }
 
 /**
- * A /how guide read on a phone: the task runs on a computer, so it says so plainly and offers to
- * copy this guide's link for later. No phone-app offer here: the phone app can't do a PC task.
+ * A /how guide read on a phone: the task runs on a computer, so it says so plainly and sends this
+ * guide to the visitor's computer through the phone's share sheet (mail or message it to yourself),
+ * or copies the link where there is no share sheet. No phone-app offer here: the phone app can't do
+ * a PC task.
  */
 function GuideToComputer({ guide }: { guide: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
-  async function copy() {
+  async function send() {
+    const url = `${window.location.origin}${window.location.pathname}`;
+    if (typeof navigator.share === "function") {
+      siteEvent("send-link", guide);
+      try {
+        await navigator.share({ title: document.title, text: "Open this on my computer:", url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
     siteEvent("copy-link", guide);
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}`);
+      await navigator.clipboard.writeText(url);
       setState("copied");
     } catch {
       setState("failed");
@@ -195,9 +207,9 @@ function GuideToComputer({ guide }: { guide: string }) {
 
   return (
     <>
-      <p className="guide-handoff">Open stella.sh on your computer: Windows, Mac or Linux.</p>
-      <button type="button" className="button button--primary button--download" onClick={copy} data-guide={guide}>
-        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy link"}
+      <p className="guide-handoff">Stella does this on a Windows, Mac or Linux computer.</p>
+      <button type="button" className="button button--primary button--download" onClick={send} data-guide={guide}>
+        {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send to my computer"}
       </button>
     </>
   );

@@ -97,10 +97,30 @@
   display: none;
 }
 
+/* A real recording of Stella at work: under the button, or beside the title on wide screens. */
+.hero .heroClip {
+  max-width: 720px;
+  margin-top: clamp(32px, 5svh, 48px);
+  animation: rise 1100ms cubic-bezier(0.2, 1, 0.3, 1) 300ms both;
+}
+
 @media (min-width: 1100px) {
   .hero[data-mascot] {
     --mascot: clamp(300px, 29vw, 470px);
     padding-right: calc(var(--l-margin) + var(--mascot) + 24px);
+  }
+
+  .hero[data-clip] {
+    --clip-w: clamp(400px, 36vw, 640px);
+    padding-right: calc(var(--l-margin) + var(--clip-w) + 40px);
+  }
+
+  .hero .heroClip {
+    position: absolute;
+    right: var(--l-margin);
+    top: calc(clamp(112px, 17svh, 190px) + 36px);
+    width: var(--clip-w);
+    margin: 0;
   }
 
   .heroMascot {
@@ -122,26 +142,6 @@
   box-sizing: content-box;
   max-width: calc(100% - 2 * var(--l-margin));
   animation: rise 1300ms cubic-bezier(0.2, 1, 0.3, 1) 320ms both;
-}
-
-.proof {
-  margin-bottom: 0;
-}
-
-.proofVideo {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 14px;
-  background: #0a0a0d;
-  box-shadow: 0 24px 60px -28px rgba(10, 10, 13, 0.45);
-}
-
-.proofCaption {
-  margin: 14px 0 0;
-  font-size: 15px;
-  line-height: 1.45;
-  color: #6d6d75;
 }
 
 .section {

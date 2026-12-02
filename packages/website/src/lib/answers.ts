@@ -133,7 +133,8 @@ export type AnswerPage = {
   /** Show the large plan callout (with the hub's plan line) instead of the small "Runs on" strip. */
   planCallout?: boolean;
   /** A real recording of Stella doing this, shown instead of the illustrated demo chat. */
-  proof?: { video: string; poster: string; caption: string };
+  /** This app page's own recording, public/clips/app-<clip>/. */
+  proof?: { clip: string; caption: string };
 };
 
 const faq = (q: string) => {

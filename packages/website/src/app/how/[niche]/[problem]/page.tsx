@@ -9,9 +9,10 @@ import { LandingHeader } from "@/components/landing/landing-header";
 import l from "@/components/landing/landing.module.css";
 import { LinkedText } from "@/components/landing/linked-text";
 import f from "@/components/landing/faq.module.css";
-import { HeroMascot } from "@/components/problems/hero-mascot";
 import h from "@/components/problems/how.module.css";
 import { ModelStrip, PlanCallout } from "@/components/problems/model-strip";
+import { TaskClips } from "@/components/task-clip";
+import { CLIP_SETS } from "@/lib/task-clips";
 import { BackLink, GuideGrid, HeroCta, HowTitle, PromptCard } from "@/components/problems/how-ui";
 import { StellaDemo } from "@/components/stella-demo/stella-demo";
 import {
@@ -97,12 +98,12 @@ export default async function ProblemPageRoute({ params }: Params) {
       <LandingHeader />
       <main>
         <article className={h.page} data-tone="light" data-bg="#ffffff">
-          <header className={h.hero} data-mascot="">
-            <HeroMascot />
+          <header className={h.hero} data-clip="">
             <BackLink href={nichePath(niche)}>{niche.name}</BackLink>
             <HowTitle text={page.h1} />
             <p className={h.sub}>{page.lede}</p>
             <HeroCta guide={`${niche.slug}/${page.slug}`} />
+            <TaskClips clips={CLIP_SETS.guide} className={h.heroClip} />
             {niche.needsTopModel ? (
               <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
             ) : niche.recommended ? (

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DownloadButton } from "@/components/download-button";
+import { TaskClips } from "@/components/task-clip";
 import { Backdrop } from "@/components/landing/backdrop";
 import { Finale } from "@/components/landing/closing";
 import { LandingFooter } from "@/components/landing/landing-footer";
@@ -19,6 +20,7 @@ import {
   type AnswerPage as AnswerPageData,
 } from "@/lib/answers";
 import { getSiteUrl } from "@/lib/site-url";
+import { CLIP_SETS } from "@/lib/task-clips";
 import a from "./answer.module.css";
 import { ChangeCardDemo } from "./change-card-demo";
 import { ModelAnswerPage } from "./model-page";
@@ -208,6 +210,7 @@ export default async function AnswerPage({
             <DownloadButton />
             <span className={a.free}>{page.answer.includes(PRICE_LINE) ? "No credit card." : PRICE_LINE}</span>
           </div>
+          {page.kind === "compare" ? <TaskClips clips={CLIP_SETS.compare} className={a.heroClip} /> : null}
         </section>
 
         {page.visual === "change-card" ? (

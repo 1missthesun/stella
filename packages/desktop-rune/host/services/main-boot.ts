@@ -36,12 +36,12 @@ export async function bootMain(options: MainBootOptions): Promise<void> {
   if (live) {
     const settled = Promise.all([
       refreshDisplays(),
-      live.appearance.get().then((a) => nativeTheme.setSystemAppearance(a.dark, a.reducedMotion)).catch(() => {}),
+      live.appearance.get().then((a) => nativeTheme.setSystemAppearance(a)).catch(() => {}),
     ]);
     const timedOut = await Promise.race([settled.then(() => false), Bun.sleep(3000).then(() => true)]);
     if (timedOut) console.error("[host] the engine did not answer displays/appearance within 3 s; booting with defaults");
   }
-  onEngine("appearance", (a) => nativeTheme.setSystemAppearance(a.dark, a.reducedMotion));
+  onEngine("appearance", (a) => nativeTheme.setSystemAppearance(a));
 
   bootMark("engine-settled");
   await import("../../main/main.ts");

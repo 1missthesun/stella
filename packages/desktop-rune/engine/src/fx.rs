@@ -8,7 +8,7 @@
 //! swap, a `ref.set`) reaches the GPU with no engine rebuild.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{El, Spring};
 use rune::compose::{Compositor, DeviceKey, Frame};
@@ -27,20 +27,65 @@ type Look = (FxLayer, FxSlot, Option<[f32; 4]>);
 const LAYER: f32 = 1.0;
 const LIGHT: f32 = 2.0;
 const OCCLUDER: f32 = 3.0;
+/// A unified menu's rows seen through its moving glass (`content_lens`): drawn over the rows while
+/// the menu opens, and only then, as each frame of it costs a backdrop copy.
+const CONTENT_LENS: f32 = 4.0;
 
 /// How far a lens's shadow and rim may paint past its shape, in points.
 const GLASS_BLEED: f32 = 24.0;
-/// How far past its shape a lens reads, before its frost: its bleed and rim bend.
+/// A lens with no drop shadow paints only its anti-aliased edge (2 pt fringe).
+const GLASS_BLEED_SHADOWLESS: f32 = 2.0;
+/// How far past its shape a lens reads, before its frost: its bleed and rim/local-luminance bend.
 const GLASS_REACH: f32 = GLASS_BLEED + 16.0;
+const GLASS_REACH_SHADOWLESS: f32 = GLASS_BLEED_SHADOWLESS + 16.0;
 /// How far a group's union bulges past its members' shapes where they bridge (rune-fx
 /// prepares a union's bounds 28 pt out).
 const UNION_BRIDGE: f32 = 28.0;
+
+/// Effective blur sigma in points matching `rune-fx`'s surface-size frost scaling (`size_k`).
+fn effective_frost_pt(lens: &LensParams, w: f32, h: f32) -> f32 {
+    let size_k = if lens.perceptual && lens.veil >= 0.25 {
+        let min_dim = w.min(h);
+        let t = ((min_dim - 50.0) / 60.0).clamp(0.0, 1.0);
+        0.62 + 0.38 * (t * t * (3.0 - 2.0 * t))
+    } else {
+        1.0
+    };
+    lens.frost_blur_pt() * size_k
+}
+
+/// Shortest axis-aligned distance between two rects (0 when touching or overlapping).
+fn rect_gap(a: rune_fx::Rect, b: rune_fx::Rect) -> f32 {
+    let dx = (a.x - (b.x + b.w)).max(b.x - (a.x + a.w)).max(0.0);
+    let dy = (a.y - (b.y + b.h)).max(b.y - (a.y + a.h)).max(0.0);
+    dx.hypot(dy)
+}
+
+fn union_k_of(layer_idx: usize, layers: &[FxLayer]) -> f32 {
+    match layers[layer_idx].fx {
+        Fx::Distort(rune_fx::DistortParams::Lens(l)) => l.union_k.max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Built-in brightness multiplier for the Liquid Glass pointer-press specular flash
+/// (40% of Apple's full white bloom; jelly squish/swell stays unchanged).
+const GLASS_PRESS_FLASH: f32 = 0.4;
 
 #[derive(Clone, Debug)]
 pub enum Effect {
     /// A Liquid Glass lens over what is painted behind the element; `merge` is a second shape
     /// `[x, y, w, h, radius]` in the element's points that the glass flows into.
-    Glass { lens: LensParams, merge: Option<[f32; 5]>, group: Option<String>, morph: Option<MorphSpec> },
+    Glass {
+        lens: LensParams,
+        merge: Option<[f32; 5]>,
+        group: Option<String>,
+        plane: Option<String>,
+        morph: Option<MorphSpec>,
+        /// Interactive pointer-press jelly ripple (Apple `.interactive()`). `None`: enabled
+        /// automatically when the element listens to `press` or `drag`.
+        interactive: Option<bool>,
+    },
     Fill(rune_fx::FillParams),
 }
 
@@ -50,24 +95,95 @@ pub enum Effect {
 pub struct MorphSpec {
     pub from: Option<String>,
     pub spring: Spring,
+    /// Unified single-view morph (`glassEffectID`-style): absorb the trigger's own glass and
+    /// crossfade its content instead of leaving it parked underneath. `None`: automatic when the
+    /// trigger is a standalone glass element not in the same glass group.
+    pub unified: Option<bool>,
 }
 
-/// Opens in about 0.2 s, with no visible overshoot.
-const MORPH_SPRING: Spring = Spring::new(0.18, 0.06);
+/// The spring a morph grows on: 25% faster than UIKit's 315 ms baseline (252 ms) with a softer
+/// 0.17 bounce so large panels bloom briskly without heavy full-size overshoot.
+const MORPH_SPRING: Spring = Spring::new(0.252, 0.17);
 
-/// The spring a morph goes back on: quicker than it opened, and critically damped.
+/// Open pose timing scale (`252 / 315 = 0.80`) matching `MORPH_SPRING`.
+const OPEN_TIME_SCALE: f32 = 0.80;
+
+/// Baseline close durations (1.00×, decoupled from the faster open spring).
+const UNIFIED_CLOSE_DUR: f32 = 0.2835;
+const CLOSE_DUR: f32 = 0.2457;
+
+/// Normalized hit time where `Spring::new(dur, 0.20)` crosses `p = 0`:
+/// `wd * t = pi - atan(0.75) = 2.49809`, `t / dur = 2.49809 / (0.6 * TAU) = 0.6626`.
+const CLOSE_HIT_FRAC: f32 = 0.6626;
+const UNIFIED_CLOSE_HIT_T: f32 = CLOSE_HIT_FRAC * UNIFIED_CLOSE_DUR;
+
+/// Close landing jelly overshoot scaled by popover size, capped at 6.0 pt (~2.1 pt on small 80 pt
+/// menus up to 6.0 pt on 520+ pt boards — reactive jelly without the old ~36 pt rebound/split).
+const CLOSE_OVERSHOOT_CAP: f32 = 6.0;
+
+fn close_overshoot(extent: f32) -> f32 {
+    let size_t = ((extent - 80.0) / (520.0 - 80.0)).clamp(0.0, 1.0);
+    CLOSE_OVERSHOOT_CAP * (0.35 + 0.65 * size_t)
+}
+
+/// The spring a unified morph (a menu back into its button) goes back on: 283.5 ms momentum-arrival
+/// (`bounce: 0.20`) so `p` reaches `0` crisply at `UNIFIED_CLOSE_HIT_T` and hands off cleanly to
+/// the capped jelly landing wave (never multiplying negative `p` by the popover's size).
+fn unified_close_spring(open: Spring) -> Spring {
+    let scale = (open.duration / MORPH_SPRING.duration).clamp(0.4, 2.5);
+    Spring::new((UNIFIED_CLOSE_DUR * scale).max(0.04), 0.20)
+}
+
+/// Response of a spring to a kick, normalised to peak at 1: what lifts UIKit's menu blob off its
+/// button as it grows, and drives the bounded landing jelly wave when a unified morph returns.
+fn impulse(t: f32, duration: f32, bounce: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let w = std::f32::consts::TAU / duration.max(1e-3);
+    let z = (1.0 - bounce).clamp(0.05, 0.95);
+    let wd = w * (1.0 - z * z).sqrt();
+    let tp = wd.atan2(z * w) / wd;
+    let peak = (-z * w * tp).exp() * (wd * tp).sin();
+    (-z * w * t).exp() * (wd * t).sin() / peak
+}
+
+fn centre(s: Shape) -> [f32; 2] {
+    [s.rect.x + s.rect.w * 0.5, s.rect.y + s.rect.h * 0.5]
+}
+
+/// A critically damped step from 0 to 1 over about `duration`.
+fn crit(t: f32, duration: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let w = std::f32::consts::TAU / duration.max(1e-3);
+    1.0 - (1.0 + w * t) * (-w * t).exp()
+}
+
+/// The spring a non-unified morph goes back on: critically damped into the trigger at 245.7 ms
+/// (1.00× baseline, decoupled from the faster open spring).
 fn close_spring(open: Spring) -> Spring {
-    Spring::new((open.duration * 0.7).max(0.01), 0.0)
+    let scale = (open.duration / MORPH_SPRING.duration).clamp(0.4, 2.5);
+    Spring::new((CLOSE_DUR * scale).max(0.04), 0.0)
 }
+
+/// How long a closing unified morph keeps its blob after it starts back so the jelly landing
+/// wave finishes cleanly before handing back to the resting trigger.
+const UNIFIED_LANDING: f64 = 0.44;
 
 /// How far through a morph its glass is drawn: none at the source's shape, so the source
-/// (glass, icon and label) shows as itself at both ends, and all of it from `MORPH_SHOWN`.
-const MORPH_HIDDEN: f32 = 0.04;
-const MORPH_SHOWN: f32 = 0.55;
+/// (glass, icon and label) shows as itself at both ends, and full by `MORPH_SHOWN`.
+const MORPH_HIDDEN: f32 = 0.03;
+const MORPH_SHOWN: f32 = 0.24;
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 fn morph_alpha(at: f32) -> f32 {
-    let t = ((at - MORPH_HIDDEN) / (MORPH_SHOWN - MORPH_HIDDEN)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    smoothstep(MORPH_HIDDEN, MORPH_SHOWN, at)
 }
 
 #[derive(Clone, Debug)]
@@ -161,13 +277,16 @@ fn spec(v: &J) -> Result<FxSpec, String> {
 }
 
 fn glass(v: &J) -> Result<Effect, String> {
-    let mut lens = LensParams::default();
+    // Stella's glass takes Apple's continuous corner curve unless it says otherwise.
+    let mut lens = LensParams { continuous: true, ..LensParams::default() };
     let mut merge = None;
     let mut group = None;
+    let mut plane = None;
     let mut morph: Option<MorphSpec> = None;
+    let mut interactive: Option<bool> = None;
     let Some(o) = v.as_object() else {
         return match v {
-            J::Bool(true) => Ok(Effect::Glass { lens, merge, group, morph }),
+            J::Bool(true) => Ok(Effect::Glass { lens, merge, group, plane, morph, interactive }),
             _ => Err("`glass` is true or an object".into()),
         };
     };
@@ -189,20 +308,43 @@ fn glass(v: &J) -> Result<Effect, String> {
             ("adapt", Some(x)) => lens.adapt = x,
             ("saturation", Some(x)) => lens.saturation = x,
             ("perceptual", _) => lens.perceptual = val.as_bool().ok_or("glass `perceptual` is true or false")?,
+            ("continuous", _) => lens.continuous = val.as_bool().ok_or("glass `continuous` is true or false")?,
+            ("interactive", _) => interactive = Some(val.as_bool().ok_or("glass `interactive` is true or false")?),
             ("unionK" | "spacing", Some(x)) => lens.union_k = x,
             ("group", _) => group = Some(val.as_str().ok_or("glass `group` is a string")?.to_owned()),
+            ("plane", _) => {
+                if !val.is_null() {
+                    plane = Some(val.as_str().ok_or("glass `plane` is a string")?.to_owned());
+                }
+            }
             ("morphFrom", _) => {
                 let from = match val {
                     J::String(k) => Some(k.clone()),
                     J::Bool(true) => None,
                     _ => return Err("glass `morphFrom` is an element id or true (the anchor)".into()),
                 };
-                morph = Some(MorphSpec { from, spring: morph.map_or(MORPH_SPRING, |m| m.spring) });
+                morph = Some(MorphSpec {
+                    from,
+                    spring: morph.as_ref().map_or(MORPH_SPRING, |m| m.spring),
+                    unified: morph.as_ref().and_then(|m| m.unified),
+                });
             }
             ("morphMotion", _) => {
                 let m = val.as_object().ok_or("glass `morphMotion` is {dur, bounce}")?;
                 let spring = crate::style::spring(num(m, "dur").unwrap_or(MORPH_SPRING.duration), num(m, "bounce").unwrap_or(MORPH_SPRING.bounce));
-                morph = Some(MorphSpec { spring, from: morph.and_then(|m| m.from) });
+                morph = Some(MorphSpec {
+                    spring,
+                    from: morph.as_ref().and_then(|m| m.from.clone()),
+                    unified: morph.as_ref().and_then(|m| m.unified),
+                });
+            }
+            ("morphUnified", _) => {
+                let u = val.as_bool().ok_or("glass `morphUnified` is true or false")?;
+                morph = Some(MorphSpec {
+                    unified: Some(u),
+                    spring: morph.as_ref().map_or(MORPH_SPRING, |m| m.spring),
+                    from: morph.as_ref().and_then(|m| m.from.clone()),
+                });
             }
             ("morph", Some(x)) => lens.morph = x,
             ("tint", _) => lens.tint = rgb(val).ok_or("glass `tint` is a colour")?,
@@ -215,9 +357,9 @@ fn glass(v: &J) -> Result<Effect, String> {
         }
     }
     if morph.is_some() && !o.contains_key("morphFrom") {
-        return Err("glass `morphMotion` needs `morphFrom`".into());
+        return Err("glass `morphMotion` / `morphUnified` needs `morphFrom`".into());
     }
-    Ok(Effect::Glass { lens, merge, group, morph })
+    Ok(Effect::Glass { lens, merge, group, plane, morph, interactive })
 }
 
 const RESERVED: &[&str] = &["fill", "preset", "place", "inset", "opacity", "seed", "blend"];
@@ -337,6 +479,10 @@ pub fn has_fx(p: &Props) -> bool {
     p.fx.as_ref().is_some_and(|f| !f.0.is_empty()) || p.light.is_some() || p.lit.is_some()
 }
 
+pub fn has_glass(p: &Props) -> bool {
+    p.fx.as_ref().is_some_and(|f| f.0.iter().any(|s| matches!(s.effect, Effect::Glass { .. })))
+}
+
 fn slot(id: u32, index: usize, role: f32, inset: f32, p: &Props) -> El {
     let mut e = rune::effect(id).effect_data([index as f32, role, 0.0, 0.0]).pin(Some(inset), Some(inset), Some(inset), Some(inset)).key(format!("fx{id}.{role}.{index}"));
     if let Some(c) = p.corners {
@@ -385,6 +531,11 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
         for (i, s) in list.0.iter().enumerate().filter(|(_, s)| s.over) {
             e = e.child(layer_slot(id, i, s, p));
         }
+        if LENSED.with(|l| l.borrow().contains(&id))
+            && let Some((i, s)) = list.0.iter().enumerate().find(|(_, s)| matches!(s.effect, Effect::Glass { morph: Some(_), .. }))
+        {
+            e = e.child(slot(id, i, CONTENT_LENS, s.inset, p).effect_backdrop(true).transition(rune::Transition::none()));
+        }
     }
     if p.light.is_some() {
         e = e.child(slot(id, 0, LIGHT, 0.0, p).effect_backdrop(true));
@@ -395,19 +546,29 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
 fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
     let mut e = slot(id, i, LAYER, s.inset, p);
     if s.backdrop() {
-        e = e.effect_backdrop(true);
+        // The compositor multiplies `i.fill[3]` directly (`render`), so let Rune carry opacity
+        // on the effect slot instead of wrapping it in an isolated layer with no backdrop.
+        e = e.effect_backdrop(true).effect_applies_opacity(true);
     }
-    if let Effect::Glass { lens, morph, .. } = &s.effect {
-        e = e.effect_bleed(GLASS_BLEED);
+    if let Effect::Glass { lens, morph, interactive, .. } = &s.effect {
+        let bleed = if lens.shadow > 0.0 {
+            GLASS_BLEED
+        } else if is_interactive_glass(*interactive, p) {
+            // Interactive press jelly swells up to 5.2 pt + 1.4 pt lean; keep slot bleed covering it
+            // so partial frames during press ripples never clip the swollen pill edge.
+            8.0
+        } else {
+            GLASS_BLEED_SHADOWLESS
+        };
+        let reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
+        e = e.effect_bleed(bleed);
         // A lens reads the page only around itself (its rim bend and frost); a morphing one is
         // drawn between two rects, so it keeps the whole copy.
         if morph.is_none() && lens.magnification >= 1.0 {
-            e = crate::windows::backdrop_reach(e, GLASS_REACH + 4.0 * lens.frost_blur_pt());
+            e = crate::windows::backdrop_reach(e, reach + 4.0 * lens.frost_blur_pt());
         }
-    }
-    // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
-    // its entrance.
-    if matches!(s.effect, Effect::Glass { morph: Some(_), .. }) {
+        // A fade would draw the lens in a layer of its own, with no backdrop to bend; glass
+        // enters via its morph or parent scale, never an isolated opacity fade.
         e = e.transition(rune::Transition::none());
     }
     e
@@ -428,6 +589,7 @@ fn effect_mark(i: &Instance) -> u32 {
 }
 
 /// Where a lens reads below it, in points: its drawn shapes' bounds and how far past them.
+#[derive(Clone, Copy)]
 struct Reach {
     bounds: [f32; 4],
     pt: f32,
@@ -482,6 +644,97 @@ struct Gpu {
     clear: wgpu::TextureView,
 }
 
+/// Per-node smoothed center position from the previous frame, used for subtle Apple-style
+/// velocity-driven liquid inertia stretch on sliding glass controls (e.g. tab pills).
+struct SlideTrack {
+    cx: f32,
+    cy: f32,
+    t: f64,
+    stretch_x: f32,
+    stretch_y: f32,
+    seen: bool,
+}
+
+/// Per-node pointer-press spring state for Apple `.interactive()` tactile specular jelly ripple.
+struct PressState {
+    x: f32,
+    y: f32,
+    start_t: f64,
+    e_x0: f32,
+    e_v0: f32,
+    e_target: f32,
+    e_t0: f64,
+    e_spring: Spring,
+    s_x0: f32,
+    s_v0: f32,
+    s_target: f32,
+    s_t0: f64,
+    s_spring: Spring,
+    seen: bool,
+}
+
+const PRESS_ENERGY_IN: Spring = Spring::new(0.14, 0.0);
+const PRESS_ENERGY_OUT: Spring = Spring::new(0.20, 0.0);
+const PRESS_SWELL_IN: Spring = Spring::new(0.22, 0.28);
+const PRESS_SWELL_OUT: Spring = Spring::new(0.30, 0.34);
+
+impl PressState {
+    fn new(x: f32, y: f32, now: f64) -> Self {
+        PressState {
+            x,
+            y,
+            start_t: now,
+            e_x0: 0.0,
+            e_v0: 0.0,
+            e_target: 1.0,
+            e_t0: now,
+            e_spring: PRESS_ENERGY_IN,
+            s_x0: 0.0,
+            s_v0: 0.0,
+            s_target: 1.0,
+            s_t0: now,
+            s_spring: PRESS_SWELL_IN,
+            seen: true,
+        }
+    }
+
+    fn energy(&self, now: f64) -> (f32, f32) {
+        self.e_spring.sample(self.e_x0, self.e_v0, self.e_target, (now - self.e_t0).max(0.0) as f32)
+    }
+
+    fn swell(&self, now: f64) -> (f32, f32) {
+        self.s_spring.sample(self.s_x0, self.s_v0, self.s_target, (now - self.s_t0).max(0.0) as f32)
+    }
+
+    fn go_energy(&mut self, target: f32, now: f64) {
+        if (self.e_target - target).abs() < 1e-4 {
+            return;
+        }
+        let (x, v) = self.energy(now);
+        (self.e_x0, self.e_v0, self.e_target, self.e_t0) = (x, v, target, now);
+        self.e_spring = if target > x { PRESS_ENERGY_IN } else { PRESS_ENERGY_OUT };
+    }
+
+    fn go_swell(&mut self, target: f32, now: f64) {
+        if (self.s_target - target).abs() < 1e-4 {
+            return;
+        }
+        let (x, v) = self.swell(now);
+        (self.s_x0, self.s_v0, self.s_target, self.s_t0) = (x, v, target, now);
+        self.s_spring = if target > x { PRESS_SWELL_IN } else { PRESS_SWELL_OUT };
+    }
+
+    fn settled(&self, now: f64) -> bool {
+        let e_done = (now - self.e_t0) as f32 >= self.e_spring.settling_duration_from(self.e_x0, self.e_v0, self.e_target, 1e-3);
+        let s_done = (now - self.s_t0) as f32 >= self.s_spring.settling_duration_from(self.s_x0, self.s_v0, self.s_target, 1e-3);
+        e_done && s_done
+    }
+
+    fn idle(&self, now: f64) -> bool {
+        self.e_target == 0.0 && self.s_target == 0.0 && self.settled(now)
+    }
+}
+
 /// Every window's compositor. `window` is its `<window>` node; `None` is the main window.
 pub struct Comp {
     window: Option<u32>,
@@ -497,11 +750,32 @@ pub struct Comp {
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
     looks: HashMap<(u32, u32), Look>,
+    /// Sliding glass velocity tracker, by element key/node (for matched pill liquid inertia).
+    slides: HashMap<String, SlideTrack>,
+    /// Interactive pointer-press jelly ripple states, by effect node.
+    presses: HashMap<u32, PressState>,
+    /// Currently pressed interactive glass node (captured on pointer-down rising edge).
+    active_press: Option<u32>,
+    /// Previous frame's primary-button-down state (for rising-edge detection).
+    was_down: bool,
 }
 
 impl Comp {
     pub fn new(window: Option<u32>) -> Comp {
-        Comp { window, engaged: Cell::new(false), gpu: None, animating: false, morphs: HashMap::new(), looks: HashMap::new(), swap: Default::default(), warming: None }
+        Comp {
+            window,
+            engaged: Cell::new(false),
+            gpu: None,
+            animating: false,
+            morphs: HashMap::new(),
+            looks: HashMap::new(),
+            slides: HashMap::new(),
+            presses: HashMap::new(),
+            active_press: None,
+            was_down: false,
+            swap: Default::default(),
+            warming: None,
+        }
     }
 
     /// Like `new`, compiling the pipelines `effects` (each in its slot) draw with for `format`
@@ -552,6 +826,244 @@ thread_local! {
     static CLOSED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Each `morphFrom` element's size as last shown whole, which it keeps while it closes.
     static WHOLE: std::cell::RefCell<HashMap<u32, [f32; 2]>> = std::cell::RefCell::new(HashMap::new());
+    /// Per window drawn since the last poll, the unified morph triggers whose children should be
+    /// hidden there (crossfaded out), when that differs from what the tree hides.
+    static TRIGGER_SYNC: std::cell::RefCell<HashMap<u32, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
+    /// Menus opening with their rows seen through the glass (`CONTENT_LENS`), and the ones whose
+    /// slot has to come or go at the next build.
+    static LENSED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+    static LENS_SYNC: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Live transforms of unified morphs' content, by element node.
+    static CONTENT: std::cell::RefCell<HashMap<u32, std::rc::Rc<ContentLive>>> = std::cell::RefCell::new(HashMap::new());
+    /// The blob each unified morph's content is clipped to, by menu node.
+    static CLIPS: std::cell::RefCell<HashMap<u32, std::rc::Rc<ClipLive>>> = std::cell::RefCell::new(HashMap::new());
+    /// Unified morphs settled open: their content lies as laid out, unclipped.
+    static SETTLED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+}
+
+/// The box a unified morph's content rides in (`view::children`), drawn as the blob: its rect
+/// (in the menu's points) and corner radius set every frame by `move_content`, so it clips the
+/// rows to exactly the glass's shape on every frame of the morph, both ways.
+pub struct ClipLive {
+    rect: rune::Live<[f32; 4]>,
+    radius: rune::Live<f32>,
+}
+
+fn clip_live(node: u32) -> std::rc::Rc<ClipLive> {
+    CLIPS.with(|c| c.borrow_mut().entry(node).or_insert_with(|| std::rc::Rc::new(ClipLive { rect: rune::Live::new([0.0; 4]), radius: rune::Live::new(0.0) })).clone())
+}
+
+/// Whether the unified morph `node` has settled open (its content no longer rides).
+pub fn ride_settled(node: u32) -> bool {
+    SETTLED.with(|s| s.borrow().contains(&node))
+}
+
+/// Makes `w`, the box holding unified morph `node`'s content, follow its blob while `clipped`
+/// (the morph moving), clipped to it with the glass's continuous corners.
+pub fn ride_clip(w: El, node: u32, radius: f32, clipped: bool) -> El {
+    let w = w.key(format!("ride-clip-{node}"));
+    if !clipped {
+        return w;
+    }
+    let c = clip_live(node);
+    let r = radius.max(1.0);
+    w.radius(r).continuous_corners().clip_rounded(r).live_rect(&c.rect).live_radius(&c.radius)
+}
+
+/// How the content of a unified morph (a menu's rows) is drawn while the glass morphs: `Comp` sets it every frame so the content rides inside the blob,
+/// scaled with it, carried by its lift and blurred while it moves, as UIKit's menus do. Bound to
+/// the element in `view::children` (`view::ride`).
+pub struct ContentLive {
+    pub scale: rune::Live<f32>,
+    pub offset: rune::Live<[f32; 2]>,
+    pub blur: rune::Live<f32>,
+    pub opacity: rune::Live<f32>,
+    /// The offset set last, to recover the element's laid-out centre from where it was drawn.
+    applied: Cell<[f32; 2]>,
+    /// The element's laid-out centre while it rides, found from where it's drawn.
+    home: Cell<Option<[f32; 2]>>,
+}
+
+/// No discrete blur layer on riding menu rows: Rune's live_blur switches between full-res and
+/// blurred offscreen passes at ~0.5 pt, causing a 1-frame snap on open and close. Smooth scale +
+/// opacity inside the continuous-corner ride_clip settles cleanly with zero step discontinuity.
+const RIDE_BLUR: f32 = 0.0;
+
+impl ContentLive {
+    fn new(hidden: bool) -> ContentLive {
+        ContentLive {
+            scale: rune::Live::new(if hidden { 0.3 } else { 1.0 }),
+            offset: rune::Live::new([0.0; 2]),
+            blur: rune::Live::new(if hidden { RIDE_BLUR } else { 0.0 }),
+            opacity: rune::Live::new(if hidden { 0.0 } else { 1.0 }),
+            applied: Cell::new([0.0; 2]),
+            home: Cell::new(None),
+        }
+    }
+
+    fn set(&self, scale: f32, offset: [f32; 2], blur: f32, opacity: f32) {
+        self.scale.set(scale);
+        self.offset.set(offset);
+        self.blur.set(blur);
+        self.opacity.set(opacity);
+        self.applied.set(offset);
+    }
+}
+
+/// The live transform of `node`, a unified morph's content: made `hidden` (as a
+/// menu's content is on the frame the menu appears) the first time it's asked for.
+pub fn content_live(node: u32, hidden: bool) -> std::rc::Rc<ContentLive> {
+    CONTENT.with(|c| c.borrow_mut().entry(node).or_insert_with(|| std::rc::Rc::new(ContentLive::new(hidden))).clone())
+}
+
+/// One unified morph's content to move for the coming frame.
+struct Ride {
+    node: u32,
+    to: Shape,
+    /// The blob as it will be drawn next frame, `None` once settled open (content at rest).
+    next: Option<Pose>,
+    closing: bool,
+}
+
+/// Binds `e`, the content `node` of an opening unified morph, to its live transform (see
+/// `ContentLive`), starting hidden.
+pub fn ride(e: El, node: u32) -> El {
+    let l = content_live(node, true);
+    e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur).live_opacity(&l.opacity)
+}
+
+/// Moves each unified morph's content with its blob for the coming frame: anchored to the
+/// morph's origin edge (so leading text stays pinned inside the clip), subtly scaled up to 1.0
+/// with the bubble (never inflated > 1.0 by spring overshoot), and eased cleanly in blur and
+/// opacity on both open and close with zero end-of-animation snap.
+fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
+    let mut live: HashSet<u32> = HashSet::new();
+    let mut clips: HashSet<u32> = HashSet::new();
+    for r in rides {
+        let Some(n) = eng.tree.get(r.node) else { continue };
+        let Some(([ex, ey, ew, eh], _)) = rt.presented(&crate::view::rune_key(r.node, &n.props)) else { continue };
+        clips.insert(r.node);
+        let clip = clip_live(r.node);
+        // Where the box the rows ride in was drawn last frame (it carries them), and where it goes.
+        let drawn = rt.presented(&format!("ride-clip-{}", r.node)).map_or([ex, ey], |([x, y, _, _], _)| [x, y]);
+        let shift = match &r.next {
+            Some(pose) => {
+                let s = pose.shape;
+                clip.rect.set([s.rect.x - ex, s.rect.y - ey, s.rect.w, s.rect.h]);
+                clip.radius.set(s.radius);
+                [s.rect.x - ex, s.rect.y - ey]
+            }
+            None => {
+                clip.rect.set([0.0, 0.0, ew, eh]);
+                clip.radius.set(n.props.radius.unwrap_or(0.0));
+                [0.0; 2]
+            }
+        };
+        let [tw, th] = [r.to.rect.w.max(1.0), r.to.rect.h.max(1.0)];
+        let (ax, ay) = match &n.props.anchor {
+            Some(a) => {
+                let along = match a.align.as_deref() {
+                    Some("center") => 0.5,
+                    Some("end") => 1.0,
+                    _ => 0.0,
+                };
+                match a.side.as_deref() {
+                    Some("top") => (along, 1.0),
+                    Some("left") => (1.0, along),
+                    Some("right") => (0.0, along),
+                    _ => (along, 0.0),
+                }
+            }
+            None => (0.5, 0.5),
+        };
+        let p_ref = [r.to.rect.x + ax * tw, r.to.rect.y + ay * th];
+        for &c in &n.children {
+            let Some(child) = eng.tree.get(c) else { continue };
+            live.insert(c);
+            let l = content_live(c, true);
+            let Some(pose) = &r.next else {
+                l.set(1.0, [0.0; 2], 0.0, 1.0);
+                l.home.set(None);
+                continue;
+            };
+            // Where the row lies as laid out (its box at the menu's own place, nothing applied).
+            let home = match l.home.get() {
+                Some(h) => h,
+                None => {
+                    let Some(([x, y, w, h], _)) = rt.presented(&crate::view::rune_key(c, &child.props)) else { continue };
+                    let a = l.applied.get();
+                    let h = [x + w * 0.5 - a[0] - (drawn[0] - ex), y + h * 0.5 - a[1] - (drawn[1] - ey)];
+                    l.home.set(Some(h));
+                    h
+                }
+            };
+            let b_ref = [pose.shape.rect.x + ax * pose.shape.rect.w, pose.shape.rect.y + ay * pose.shape.rect.h];
+            let fit = (pose.shape.rect.w / tw).min(pose.shape.rect.h / th).clamp(0.0, 1.0);
+            let k = if r.closing { 0.84 + 0.16 * fit } else { 0.86 + 0.14 * fit };
+            let offset = [
+                b_ref[0] - p_ref[0] + (k - 1.0) * (home[0] - p_ref[0]) - shift[0],
+                b_ref[1] - p_ref[1] + (k - 1.0) * (home[1] - p_ref[1]) - shift[1],
+            ];
+            let (blur, opacity) = if r.closing {
+                let t = pose.tau;
+                (RIDE_BLUR, 1.0 - smoothstep(0.0, 0.13, t))
+            } else {
+                (RIDE_BLUR, smoothstep(0.04 * OPEN_TIME_SCALE, 0.20 * OPEN_TIME_SCALE, pose.tau))
+            };
+            l.set(k, offset, blur, opacity);
+        }
+    }
+    CLIPS.with(|m| m.borrow_mut().retain(|n, _| clips.contains(n)));
+    CONTENT.with(|m| {
+        m.borrow_mut().retain(|n, l| {
+            let keep = live.contains(n);
+            if !keep {
+                // Left at rest for whatever still holds it.
+                l.set(1.0, [0.0; 2], 0.0, 1.0);
+            }
+            keep
+        })
+    });
+}
+
+/// Menus whose content lens slot comes or goes: rebuild them.
+pub fn take_lens_sync() -> Vec<u32> {
+    LENS_SYNC.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
+
+/// Optical bulge over opening menu rows is disabled: holding a 1.6x fisheye lens until 185 ms
+/// distorted text aspect ratios on wide panels and snapped visibly back to 1.0x at 230 ms.
+fn content_bulge(_tau: f32) -> f32 {
+    0.0
+}
+
+/// A pass-through lens that only magnifies what is under it, by `bulge`.
+fn content_lens(bulge: f32) -> LensParams {
+    LensParams {
+        // The rows curl round the drop's rim (refracted by its bevel) while it bulges.
+        bevel: 22.0,
+        depth: 44.0 * (bulge / 0.38).min(1.0),
+        dispersion: 0.0,
+        magnification: 1.0,
+        frost: 0.0,
+        shadow: 0.0,
+        rim: 0.0,
+        tint: Rgb([0.0, 0.0, 0.0]),
+        tint_amount: 0.0,
+        veil: 0.0,
+        adapt: 0.0,
+        saturation: 1.0,
+        perceptual: true,
+        continuous: true,
+        bulge,
+        ..LensParams::default()
+    }
+}
+
+/// The unified morph triggers `fx::Comp` wants hidden, by window, where the tree differs (for
+/// `windows::poll` → `Tree::sync_morph_triggers`).
+pub fn take_trigger_sync() -> HashMap<u32, HashSet<u32>> {
+    TRIGGER_SYNC.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 
 /// The size `node` (a `morphFrom` element) was last shown at, while open.
@@ -574,13 +1086,27 @@ struct Morph {
     to: Shape,
     from_lens: Option<LensParams>,
     key: String,
+    /// Trigger node id resolved from `key`, when `unified` is true.
+    trigger_node: Option<u32>,
+    /// Unified single-view morph (`glassEffectID`-style): one continuous glass shape absorbs
+    /// the trigger's own glass and crossfades its content.
+    unified: bool,
     spring: Spring,
     open: Spring,
     x0: f32,
     v0: f32,
     target: f32,
     t0: f64,
+    /// How round a unified morph's blob was when it last turned around (see `roundness`).
+    round0: f32,
     seen: bool,
+}
+
+/// Where a unified morph's blob is drawn at one moment, and how its content rides in it.
+struct Pose {
+    shape: Shape,
+    /// Seconds since the morph last turned (opened or started back).
+    tau: f32,
 }
 
 impl Morph {
@@ -593,18 +1119,142 @@ impl Morph {
             return;
         }
         let (x, v) = self.at(now);
+        self.round0 = self.roundness((now - self.t0).max(0.0) as f32);
         (self.x0, self.v0, self.target, self.t0) = (x, v, target, now);
-        self.spring = if target == 0.0 { close_spring(self.open) } else { self.open };
+        self.spring = match (target == 0.0, self.unified) {
+            (true, true) => unified_close_spring(self.open),
+            (true, false) => close_spring(self.open),
+            _ => self.open,
+        };
     }
 
-    /// Whether it's done: a closing one once its glass is no longer drawn.
+    /// Whether it's done: a closing unified morph lands on its trigger, overshoots and settles
+    /// before handing back; a non-unified one finishes once its glass fades out.
     fn done(&self, now: f64) -> bool {
+        if self.unified {
+            return self.settled(now) && (self.target == 1.0 || (now - self.t0) >= UNIFIED_LANDING);
+        }
         self.settled(now) || (self.target == 0.0 && self.at(now).0 <= MORPH_HIDDEN)
+    }
+
+    /// How round a unified morph's blob is, 0 (its own corners) to 1 (fully round): stays a round
+    /// droplet early in the open morph (`104 ms` at 1.25×), then relaxes to the menu's corners;
+    /// going back it rounds up again at once.
+    fn roundness(&self, tau: f32) -> f32 {
+        if self.target == 1.0 {
+            1.0 - crit(tau - 0.13 * OPEN_TIME_SCALE, 0.22 * OPEN_TIME_SCALE)
+        } else {
+            self.round0 + (1.0 - self.round0) * crit(tau, 0.2)
+        }
+    }
+
+    /// A unified morph's blob at `now`:
+    /// - Opening (`target == 1.0`): 1.25× brisk spring (`252 ms`, `bounce: 0.17`) with a softer
+    ///   lifted arc and stretch scaled cleanly to `OPEN_TIME_SCALE`.
+    /// - Closing (`target == 0.0`): 1.00× (`283.5 ms`) momentum-arrival return with a capped
+    ///   mid-flight arc (zero at p=1 and p=0) plus a size-scaled jelly landing wave on `from`
+    ///   (`2.1–6.0 pt` cap, volume-preserving squash/spread, zero second-shape splitting).
+    fn pose(&self, from: Shape, to: Shape, axis: Option<usize>, now: f64) -> Pose {
+        let tau = (now - self.t0).max(0.0) as f32;
+        let raw_p = self.at(now).0;
+        let p = if self.target == 0.0 { raw_p.max(0.0) } else { raw_p };
+        let mut s = mix_shape(from, to, p);
+        let (fc, tc) = (centre(from), centre(to));
+        let ax = axis.unwrap_or(if (tc[1] - fc[1]).abs() >= (tc[0] - fc[0]).abs() { 1 } else { 0 });
+        let travel = tc[ax] - fc[ax];
+        let dir = travel.signum();
+        let extent = if ax == 0 { to.rect.w } else { to.rect.h };
+        let across = tc[1 - ax] - fc[1 - ax];
+        if self.target == 1.0 {
+            // Match open_bounce = 0.17 vs baseline 0.23 (`b_ratio = 0.17 / 0.23`).
+            let lift = (travel.abs() * 0.527).min(0.221 * extent) * dir * impulse(tau + 0.01 * OPEN_TIME_SCALE, 0.38 * OPEN_TIME_SCALE, 0.222);
+            let stretch = 0.22 * smoothstep(-0.01, 0.06 * OPEN_TIME_SCALE, tau) * (1.0 - smoothstep(0.05 * OPEN_TIME_SCALE, 0.19 * OPEN_TIME_SCALE, tau));
+            let stretch = (travel.abs() * stretch).min(0.3 * extent);
+            let lead = across * (0.145 * (1.0 - p.clamp(0.0, 1.0)) * smoothstep(0.0, 0.04, p));
+            if ax == 0 {
+                s.rect.x += lift - stretch * 0.5;
+                s.rect.w += stretch;
+                s.rect.y += lead;
+            } else {
+                s.rect.y += lift - stretch * 0.5;
+                s.rect.h += stretch;
+                s.rect.x += lead;
+            }
+        } else {
+            // Mid-flight arc & stretch: strictly 0 at both p=1 and p=0, capped in points so a
+            // tall panel never flings past its small button.
+            let mid = smoothstep(0.0, 0.25, p) * smoothstep(1.0, 0.55, p);
+            let lift = (travel.abs() * 0.14).min(24.0) * dir * mid;
+            let stretch = (travel.abs() * 0.18).min(28.0) * mid;
+            let lead = across * (0.08 * mid);
+            // Reactive jelly landing wave triggered right as the closing drop arrives at `from`:
+            // scaled by popover extent (`2.1 pt` on ~80 pt menus up to `6.0 pt` cap on 520+ pt
+            // boards), with volume-preserving squash & spread and a light elastic rebound.
+            let eff = close_overshoot(extent);
+            let jelly = impulse(tau - (UNIFIED_CLOSE_HIT_T - 0.010), 0.21, 0.42) * smoothstep(0.10, 0.0, p);
+            let (from_along, from_across) = if ax == 0 { (from.rect.w, from.rect.h) } else { (from.rect.h, from.rect.w) };
+            let squash = (from_along * 0.13).min(eff * 0.55) * jelly;
+            let spread = (from_across * 0.12).min(eff * 0.90) * jelly;
+            let push = eff * jelly;
+            let edge_shift = if -dir > 0.0 { push + squash } else { -push };
+            if ax == 0 {
+                s.rect.x += lift - stretch * 0.5 + edge_shift;
+                s.rect.w = (s.rect.w + stretch - squash).max(1.0);
+                s.rect.y += lead - spread * 0.5;
+                s.rect.h = (s.rect.h + spread).max(1.0);
+            } else {
+                s.rect.y += lift - stretch * 0.5 + edge_shift;
+                s.rect.h = (s.rect.h + stretch - squash).max(1.0);
+                s.rect.x += lead - spread * 0.5;
+                s.rect.w = (s.rect.w + spread).max(1.0);
+            }
+        }
+        let half = s.rect.w.min(s.rect.h) * 0.5;
+        let k = self.roundness(tau) * smoothstep(0.0, 0.04, p.abs());
+        s.radius = (s.radius + (half - s.radius) * k).clamp(0.0, half);
+        Pose { shape: s, tau }
     }
 
     fn settled(&self, now: f64) -> bool {
         (now - self.t0) as f32 >= self.spring.settling_duration_from(self.x0, self.v0, self.target, 1e-3)
     }
+}
+
+/// Resolves the trigger node absorbed by `node` when `node` is a unified single-view `morphFrom`
+/// element (`glassEffectID`-style: standalone glass trigger not in the same glass group, or
+/// explicit `morphUnified: true`).
+pub fn unified_trigger(tree: &crate::tree::Tree, node: u32) -> Option<u32> {
+    let p = &tree.get(node)?.props;
+    let list = p.fx.as_ref()?;
+    for s in &list.0 {
+        if let Effect::Glass { group, morph: Some(ms), .. } = &s.effect {
+            let key = ms.from.as_deref().or_else(|| p.anchor.as_ref().map(|a| a.to.as_str()))?;
+            let t_id = tree.find_key(key)?;
+            if t_id == node {
+                continue;
+            }
+            let tp = &tree.get(t_id)?.props;
+            let t_glass = tp.fx.as_ref().and_then(|l| {
+                l.0.iter().find_map(|ts| match &ts.effect {
+                    Effect::Glass { group: tg, .. } => Some(tg.as_deref()),
+                    Effect::Fill(_) => None,
+                })
+            });
+            let kin = group.is_some() && t_glass.flatten() == group.as_deref();
+            if kin {
+                continue;
+            }
+            let unified = ms.unified.unwrap_or(t_glass.is_some());
+            if unified {
+                return Some(t_id);
+            }
+        }
+    }
+    None
+}
+
+fn is_interactive_glass(interactive: Option<bool>, p: &Props) -> bool {
+    interactive.unwrap_or_else(|| p.on.iter().any(|h| h == "press" || h == "drag"))
 }
 
 /// Where the element keyed `key` (in `node`'s window) was drawn last frame, with its corner radius, and its glass.
@@ -675,6 +1325,19 @@ pub fn morphs(p: &Props) -> bool {
     morph_spring(p).is_some()
 }
 
+/// Whether `p`'s `morphFrom` glass belongs to the same glass group as its source (pinch-off
+/// droplet rather than anchored menu/popover).
+pub fn is_kin_morph(eng: &crate::engine::Engine, p: &Props) -> bool {
+    let Some(list) = &p.fx else { return false };
+    list.0.iter().any(|s| match &s.effect {
+        Effect::Glass { group: Some(g), morph: Some(m), .. } => {
+            let key = m.from.as_deref().or_else(|| p.anchor.as_ref().map(|a| a.to.as_str()));
+            key.and_then(|k| source_group(eng, k)).as_deref() == Some(g.as_str())
+        }
+        _ => false,
+    })
+}
+
 /// The spring a `morphFrom` glass grows on.
 pub fn morph_spring(p: &Props) -> Option<Spring> {
     p.fx.as_ref()?.0.iter().find_map(|s| match &s.effect {
@@ -727,16 +1390,75 @@ impl Compositor<Win> for Comp {
         let mut occluders: Vec<(u32, Prim)> = Vec::new();
         let mut watched: Vec<(usize, u32)> = Vec::new();
         let now = f.rt.t;
+        let ptr = f.rt.pointer();
+        let is_down = f.rt.pressing() || f.rt.primary_down();
+        let just_pressed = is_down && !self.was_down;
+        if !is_down {
+            self.active_press = None;
+        }
         let morphs = &mut self.morphs;
+        let slides = &mut self.slides;
+        let presses = &mut self.presses;
+        let active_press = &mut self.active_press;
         let mut closed: Vec<u32> = Vec::new();
         let mut moving = false;
+        let mut press_moving = false;
         let mut grouped: Vec<(String, usize, Shape)> = Vec::new();
         let mut reaches: Vec<Option<Reach>> = Vec::new();
+        let mut planes: Vec<Option<String>> = Vec::new();
+        let mut glass_layer_nodes: Vec<(usize, u32)> = Vec::new();
+        let mut absorbed_glass_nodes: HashSet<u32> = HashSet::new();
+        let mut want_hidden_triggers: HashSet<u32> = HashSet::new();
+        let mut rides: Vec<Ride> = Vec::new();
+        let mut handed: Vec<(u32, u32)> = Vec::new();
+        let mut lensing: HashMap<u32, (Shape, f32)> = HashMap::new();
+        let frame_dt = f.dt.clamp(1.0 / 120.0, 1.0 / 30.0);
         crate::engine::read(|eng| {
             // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
             // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
             // then is no reading of its backdrop for the `backdrop` event.
             let mut isolated = 0u32;
+            // Rising-edge hit-test for interactive `.interactive()` glass controls (topmost wins).
+            if just_pressed
+                && let Some((px, py)) = ptr
+            {
+                let mut hit: Option<u32> = None;
+                for i in &f.rt.instances {
+                    if i.params[1] != KIND_EFFECT || i.uv[1] != LAYER {
+                        continue;
+                    }
+                    let node = effect_mark(i);
+                    let Some(p) = eng.tree.get(node).map(|n| &*n.props) else { continue };
+                    let Some(s) = p.fx.as_ref().and_then(|l| l.0.get(i.uv[0] as usize)) else { continue };
+                    if let Effect::Glass { interactive, .. } = &s.effect
+                        && is_interactive_glass(*interactive, p)
+                        && !eng.tree.closing.contains_key(&node)
+                        && !eng.tree.morph_absorbed.contains(&node)
+                    {
+                        let k = i.params[3].max(1e-3);
+                        let [x, y, w, h] = i.rect.map(|v| v / k);
+                        if px >= x && px <= x + w && py >= y && py <= y + h {
+                            hit = Some(node);
+                        }
+                    }
+                }
+                *active_press = hit;
+                if let Some(node) = hit {
+                    match presses.get_mut(&node) {
+                        Some(ps) => {
+                            ps.x = px;
+                            ps.y = py;
+                            ps.start_t = now;
+                            ps.go_energy(1.0, now);
+                            ps.go_swell(1.0, now);
+                            ps.seen = true;
+                        }
+                        None => {
+                            presses.insert(node, PressState::new(px, py, now));
+                        }
+                    }
+                }
+            }
             for (n, i) in f.rt.instances.iter().enumerate() {
                 if i.params[1] == KIND_LAYER {
                     isolated += 1;
@@ -758,8 +1480,14 @@ impl Compositor<Win> for Comp {
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
                         let mut reach = None;
+                        let mut layer_plane = None;
+                        let mut is_glass = false;
                         let fx = match &s.effect {
-                            Effect::Glass { lens, merge, group, morph } => {
+                            Effect::Glass { lens, merge, group, plane, morph, interactive } => {
+                                is_glass = true;
+                                if isolated == 0 && morph.is_none() {
+                                    layer_plane = plane.clone();
+                                }
                                 let mut lens = *lens;
                                 lens.second = merge.map(|[mx, my, mw, mh, mr]| Shape::rounded(x - s.inset + mx, y - s.inset + my, mw, mh, mr));
                                 let closing = eng.tree.closing.contains_key(&node);
@@ -776,8 +1504,26 @@ impl Compositor<Win> for Comp {
                                                 (x0, v0) = old.1.at(now);
                                                 closed.push(old.0);
                                             }
+                                            let kin = group.is_some() && source_group(eng, &key) == *group;
+                                            let trigger_node = eng.tree.find_key(&key).filter(|&t_id| t_id != node);
+                                            let unified = !kin && trigger_node.is_some() && ms.unified.unwrap_or(from_lens.is_some());
                                             WHOLE.with(|w| w.borrow_mut().insert(node, [shape.rect.w, shape.rect.h]));
-                                            morphs.entry(node).or_insert(Morph { from, to: shape, from_lens, key, spring: ms.spring, open: ms.spring, x0, v0, target: 1.0, t0: now, seen: false })
+                                            morphs.entry(node).or_insert(Morph {
+                                                from,
+                                                to: shape,
+                                                from_lens,
+                                                key,
+                                                trigger_node,
+                                                unified,
+                                                spring: ms.spring,
+                                                open: ms.spring,
+                                                x0,
+                                                v0,
+                                                target: 1.0,
+                                                t0: now,
+                                                round0: 1.0,
+                                                seen: false,
+                                            })
                                         }),
                                         _ => None,
                                     };
@@ -806,16 +1552,175 @@ impl Compositor<Win> for Comp {
                                                 m.from = from;
                                             }
                                             let at = if settled { m.target } else { m.at(now).0 };
+                                            let at_c = at.clamp(0.0, 1.0);
                                             let kin = group.is_some() && source_group(eng, &m.key) == *group;
-                                            // Out of a member of its own glass group it comes out of that glass (the
-                                            // union pinches it off), so there's nothing to fade.
-                                            if !kin {
+                                            // Unified single-view morph (`glassEffectID`-style): one
+                                            // continuous glass surface from at = 0 through rest and
+                                            // close; absorb the trigger's own glass and crossfade its
+                                            // content cleanly.
+                                            if m.unified {
+                                                // UIKit's menu: the button's own glass is the blob from
+                                                // the first frame; its icon is gone at once and comes
+                                                // back once the blob going back is a third of the way.
+                                                alpha = 1.0;
+                                                if let Some(t_id) = m.trigger_node {
+                                                    absorbed_glass_nodes.insert(t_id);
+                                                    if !closing || at > 0.3 {
+                                                        want_hidden_triggers.insert(t_id);
+                                                    } else {
+                                                        handed.push((node, t_id));
+                                                    }
+                                                }
+                                                moving |= !settled;
+                                                let axis = match p.anchor.as_ref().and_then(|a| a.side.as_deref()) {
+                                                    Some("top" | "bottom") => Some(1),
+                                                    Some("left" | "right" | "start" | "end") => Some(0),
+                                                    _ => None,
+                                                };
+                                                let from = m.from;
+                                                let pose = (!settled).then(|| m.pose(from, shape, axis, now));
+                                                // The menu's material from the start, as UIKit's.
+                                                lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, smoothstep(0.0, 0.2, at_c));
+                                                if let Some(pose) = &pose {
+                                                    shape = pose.shape;
+                                                    if !closing && !reduced && content_bulge(pose.tau) > 1e-3 {
+                                                        lensing.insert(node, (pose.shape, content_bulge(pose.tau)));
+                                                    }
+                                                    // Landing, the button's glass wells back up under
+                                                    // the blob and they bridge smoothly into one drop;
+                                                    // once the blob reaches `from` (at <= 0.03 or after
+                                                    // UNIFIED_CLOSE_HIT_T) it finishes as a single
+                                                    // unified pill with zero split during jelly settle.
+                                                    if closing && at > 0.03 && at <= 0.3 && pose.tau < UNIFIED_CLOSE_HIT_T {
+                                                        let g = smoothstep(0.3, 0.12, at);
+                                                        let (c, r) = (centre(from), from.rect);
+                                                        let (w, h) = (r.w * g, r.h * g);
+                                                        lens.second = Some(Shape::rounded(c[0] - w * 0.5, c[1] - h * 0.5, w, h, from.radius * g));
+                                                        lens.union_k = 16.0 * smoothstep(0.03, 0.16, at);
+                                                        lens.morph = 0.0;
+                                                    }
+                                                }
+                                                rides.push(Ride { node, to: m.to, next: pose.map(|_| m.pose(from, m.to, axis, now + frame_dt)), closing });
+                                            } else if !kin {
                                                 alpha = morph_alpha(at);
                                             }
+                                            if !m.unified {
                                             moving |= !settled;
                                             let from = if kin { tucked(m.from, shape) } else { m.from };
-                                            shape = mix_shape(from, shape, at);
-                                            lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, at.clamp(0.0, 1.0));
+                                            let mut morphed = mix_shape(from, shape, if closing { at.max(0.0) } else { at });
+                                            if closing && !kin && !settled {
+                                                let (fc, tc) = (centre(from), centre(shape));
+                                                let vert = (tc[1] - fc[1]).abs() >= (tc[0] - fc[0]).abs();
+                                                let extent = if vert { shape.rect.h } else { shape.rect.w };
+                                                let tuck = close_overshoot(extent) * 0.45 * smoothstep(0.28, 0.04, at_c);
+                                                if vert {
+                                                    morphed.rect.y += tuck * (fc[1] - tc[1]).signum();
+                                                } else {
+                                                    morphed.rect.x += tuck * (fc[0] - tc[0]).signum();
+                                                }
+                                            }
+                                            lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, at_c);
+                                            // Living "liquid energy" mid-morph: slightly clearer veil, brighter
+                                            // specular rim, richer edge curvature and organic oval rounding while flowing.
+                                            if !settled {
+                                                let energy = (4.0 * at_c * (1.0 - at_c)).clamp(0.0, 1.0);
+                                                lens.veil *= 1.0 - 0.22 * energy;
+                                                lens.rim *= 1.0 + 0.28 * energy;
+                                                lens.depth *= 1.0 + 0.22 * energy;
+                                            }
+                                            // Bar-embedded (non-unified) triggers smoothly bridge out
+                                            // of their anchor.
+                                            if !kin && !settled && m.from_lens.is_some() && at_c < 0.62 {
+                                                let bridge_t = smoothstep(0.04, 0.62, at_c);
+                                                shape = m.from;
+                                                lens.second = Some(morphed);
+                                                lens.union_k = 20.0 * (1.0 - bridge_t * 0.75);
+                                                lens.morph = bridge_t;
+                                            } else {
+                                                shape = morphed;
+                                            }
+                                            }
+                                        }
+                                    }
+                                } else if !reduced && let Some(mid) = p.matched.as_deref() {
+                                    // Sliding shared-element glass pill (e.g. tab bar): subtle Apple
+                                    // liquid inertia stretch along velocity + momentary glass clarity lift.
+                                    let cx = shape.rect.x + shape.rect.w * 0.5;
+                                    let cy = shape.rect.y + shape.rect.h * 0.5;
+                                    let tr = slides.entry(mid.to_owned()).or_insert(SlideTrack { cx, cy, t: now, stretch_x: 0.0, stretch_y: 0.0, seen: false });
+                                    let dt = (now - tr.t).clamp(1e-4, 0.1) as f32;
+                                    let vx = (cx - tr.cx) / dt;
+                                    let vy = (cy - tr.cy) / dt;
+                                    let target_sx = (vx.abs() * 0.008).min(5.5);
+                                    let target_sy = (vy.abs() * 0.008).min(5.5);
+                                    let blend = (1.0 - (-dt * 28.0).exp()).clamp(0.0, 1.0);
+                                    tr.stretch_x += (target_sx - tr.stretch_x) * blend;
+                                    tr.stretch_y += (target_sy - tr.stretch_y) * blend;
+                                    tr.cx = cx;
+                                    tr.cy = cy;
+                                    tr.t = now;
+                                    tr.seen = true;
+                                    let speed_k = ((tr.stretch_x + tr.stretch_y) / 5.5).clamp(0.0, 1.0);
+                                    if speed_k > 0.01 {
+                                        let dx = tr.stretch_x - tr.stretch_y * 0.25;
+                                        let dy = tr.stretch_y - tr.stretch_x * 0.25;
+                                        shape.rect.x -= dx;
+                                        shape.rect.w = (shape.rect.w + dx * 2.0).max(4.0);
+                                        shape.rect.y -= dy;
+                                        shape.rect.h = (shape.rect.h + dy * 2.0).max(4.0);
+                                        lens.veil *= 1.0 - 0.35 * speed_k;
+                                        lens.rim *= 1.0 + 0.35 * speed_k;
+                                        lens.magnification += 0.05 * speed_k;
+                                        moving = true;
+                                    }
+                                }
+                                // Interactive pointer-press jelly ripple (Apple `.interactive()`).
+                                if is_interactive_glass(*interactive, p) && !closing
+                                    && let Some(ps) = presses.get_mut(&node)
+                                {
+                                    ps.seen = true;
+                                    let held = is_down && *active_press == Some(node);
+                                    if held {
+                                        if let Some((px, py)) = ptr {
+                                            let r = shape.rect;
+                                            let clamped_x = px.clamp(r.x - 16.0, r.x + r.w + 16.0);
+                                            let clamped_y = py.clamp(r.y - 16.0, r.y + r.h + 16.0);
+                                            ps.x += (clamped_x - ps.x) * 0.45;
+                                            ps.y += (clamped_y - ps.y) * 0.45;
+                                            let near = px >= r.x - 28.0 && px <= r.x + r.w + 28.0 && py >= r.y - 28.0 && py <= r.y + r.h + 28.0;
+                                            ps.go_energy(if near { 1.0 } else { 0.35 }, now);
+                                            ps.go_swell(if near { 1.0 } else { 0.25 }, now);
+                                        }
+                                    } else {
+                                        ps.go_energy(0.0, now);
+                                        ps.go_swell(0.0, now);
+                                    }
+                                    let (energy, _) = ps.energy(now);
+                                    let (swell, _) = ps.swell(now);
+                                    let energy_c = energy.clamp(0.0, 1.35);
+                                    let active = !ps.idle(now);
+                                    if active {
+                                        press_moving = true;
+                                    }
+                                    if !reduced && swell.abs() > 0.002 {
+                                        let sx = (shape.rect.w * 0.048).clamp(2.2, 5.2) * swell;
+                                        let sy = (shape.rect.h * 0.056).clamp(1.6, 4.6) * swell;
+                                        let cx = shape.rect.x + shape.rect.w * 0.5;
+                                        let cy = shape.rect.y + shape.rect.h * 0.5;
+                                        let lean_x = ((ps.x - cx) / (shape.rect.w * 0.5).max(1.0)).clamp(-1.0, 1.0) * 1.4 * swell;
+                                        let lean_y = ((ps.y - cy) / (shape.rect.h * 0.5).max(1.0)).clamp(-1.0, 1.0) * 1.0 * swell;
+                                        shape.rect.x -= sx - lean_x;
+                                        shape.rect.y -= sy - lean_y;
+                                        shape.rect.w = (shape.rect.w + sx * 2.0).max(4.0);
+                                        shape.rect.h = (shape.rect.h + sy * 2.0).max(4.0);
+                                        shape.radius = (shape.radius + sx.min(sy)).clamp(0.0, shape.rect.w.min(shape.rect.h) * 0.5);
+                                    }
+                                    if energy_c > 0.002 {
+                                        lens.magnification += 0.03 * energy_c;
+                                        lens.depth *= 1.0 + 0.16 * energy_c;
+                                        let flash_energy = energy_c * GLASS_PRESS_FLASH;
+                                        if flash_energy > 0.002 {
+                                            lens.press = [ps.x, ps.y, flash_energy, (now - ps.start_t).max(0.0) as f32];
                                         }
                                     }
                                 }
@@ -824,7 +1729,9 @@ impl Compositor<Win> for Comp {
                                 }
                                 // A minifying lens reads past its edges, so it keeps its element's copy.
                                 if lens.magnification >= 1.0 {
-                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: GLASS_REACH + 4.0 * lens.frost_blur_pt(), scale: k };
+                                    let base_reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
+                                    let frost_pt = effective_frost_pt(&lens, shape.rect.w, shape.rect.h);
+                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: base_reach + 3.5 * frost_pt, scale: k };
                                     r.cover(shape.rect, 0.0);
                                     if let Some(second) = lens.second {
                                         r.cover(second.rect, 0.0);
@@ -839,13 +1746,27 @@ impl Compositor<Win> for Comp {
                         // `fill[3]` (`Instance::effect_opacity`) rather than a layer, which would hide the scene it reads.
                         let mut l = fx.on(shape).at(t).seed(s.seed).reduced(reduced).opacity(s.opacity * alpha * i.fill[3].clamp(0.0, 1.0));
                         l.place = rune_fx::Place::Over;
+                        if is_glass {
+                            glass_layer_nodes.push((layers.len(), node));
+                        }
                         if watch {
                             watched.push((layers.len(), node));
                         }
                         shown.push(OnScreen { instance: n as u32, layer: layers.len() });
                         reaches.push(reach);
+                        planes.push(layer_plane);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
+                    }
+                    CONTENT_LENS => {
+                        let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
+                        let mut l = Fx::lens(content_lens(bulge)).on(shape).at(t).reduced(reduced);
+                        l.place = rune_fx::Place::Over;
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        reaches.push(None);
+                        planes.push(None);
+                        layers.push(l);
+                        slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade));
                     }
                     LIGHT => {
                         let Some(spec) = p.light.as_deref() else { continue };
@@ -882,32 +1803,152 @@ impl Compositor<Win> for Comp {
             if !watched.is_empty() {
                 crate::backdrop::forget(|n| eng.tree.get(n).is_some());
             }
+            move_content(f.rt, eng, &rides);
         });
+        self.was_down = is_down;
         morphs.retain(|_, m| std::mem::take(&mut m.seen));
+        slides.retain(|_, s| std::mem::take(&mut s.seen));
+        presses.retain(|_, p| std::mem::take(&mut p.seen) && !p.idle(now));
         WHOLE.with(|w| w.borrow_mut().retain(|n, _| morphs.contains_key(n)));
         if !closed.is_empty() {
             CLOSED.with(|c| c.borrow_mut().extend(closed));
             moving = true;
         }
-        // A glass group draws as one surface at its first member: the others' shapes join its union.
-        grouped.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        for run in grouped.chunk_by(|a, b| a.0 == b.0) {
-            let Some(lead) = run.iter().find(|m| layers[m.1].opacity > 0.0).map(|m| m.1) else { continue };
-            let mut union = GlassUnion::EMPTY;
-            for m in run {
-                if m.1 != lead && layers[m.1].opacity > 0.0 {
-                    union.push(m.2);
-                    layers[m.1].opacity = 0.0;
-                    if let Some(r) = reaches[lead].as_mut() {
-                        r.cover(m.2.rect, UNION_BRIDGE);
-                    }
+        // Hide absorbed triggers' own glass layers so unified morphs draw one continuous surface.
+        if !absorbed_glass_nodes.is_empty() {
+            for &(layer_idx, node) in &glass_layer_nodes {
+                if absorbed_glass_nodes.contains(&node) {
+                    layers[layer_idx].opacity = 0.0;
                 }
             }
-            if !union.is_empty() {
-                slots[lead] = slots[lead].union(union);
+        }
+        // Landing, the blob is drawn as the button's own glass, under the button's icon coming back
+        // (the menu's glass draws over the button).
+        for (menu, trigger) in handed {
+            let at = |n: u32| glass_layer_nodes.iter().find(|g| g.1 == n).map(|g| g.0);
+            if let (Some(mi), Some(ti)) = (at(menu), at(trigger)) {
+                layers[ti] = layers[mi].clone();
+                reaches[ti] = reaches[mi];
+                planes[ti] = planes[mi].clone();
+                layers[mi].opacity = 0.0;
             }
         }
-        self.animating = moving || layers.iter().any(FxLayer::is_animating);
+        // Menus whose content stops riding (settled open) or starts again (closing) lay it out
+        // afresh: unclipped at rest, in the blob while it moves.
+        let want_settled: HashSet<u32> = rides.iter().filter(|r| !r.closing && r.next.is_none()).map(|r| r.node).collect();
+        SETTLED.with(|l| {
+            let mut l = l.borrow_mut();
+            if *l != want_settled {
+                LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_settled).copied()));
+                *l = want_settled;
+                moving = true;
+            }
+        });
+        let want_lensed: HashSet<u32> = lensing.keys().copied().collect();
+        LENSED.with(|l| {
+            let mut l = l.borrow_mut();
+            if *l != want_lensed {
+                LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_lensed).copied()));
+                *l = want_lensed;
+                moving = true;
+            }
+        });
+        // The tree hides exactly the triggers this window's menus absorb as drawn now. Held
+        // against the tree rather than against the last frame's set, so a trigger the tree hid on
+        // its own (`Tree::settle`, for a menu as it mounts) is let go when no drawn menu absorbs it.
+        let window = self.window;
+        let differs = crate::engine::read(|eng| {
+            let win = window.or(eng.main_node)?;
+            let hidden_here = eng.tree.morph_absorbed.iter().filter(|&&t| eng.tree.window_of(t) == Some(win)).count();
+            let same = hidden_here == want_hidden_triggers.len() && want_hidden_triggers.iter().all(|t| eng.tree.morph_absorbed.contains(t));
+            (!same).then_some(win)
+        });
+        if let Some(win) = differs {
+            TRIGGER_SYNC.with(|sync| sync.borrow_mut().insert(win, want_hidden_triggers));
+            moving = true;
+        }
+        // A glass group draws bridging members as one surface at their first member, so every
+        // member's content stays over it: the others' shapes join its union. Members whose gap
+        // exceeds their smooth-union radius (`smin` is exact `min` everywhere inside both shapes,
+        // so there is no visual bridge) stay separate surfaces so one tight union never inflates
+        // across unrelated parts of the screen.
+        grouped.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let node_at = |l: usize| glass_layer_nodes.iter().find(|g| g.0 == l).map(|g| g.1);
+        for run in grouped.chunk_by(|a, b| a.0 == b.0) {
+            let active: Vec<(usize, Shape)> = run.iter().filter(|m| layers[m.1].opacity > 0.0).map(|m| (m.1, m.2)).collect();
+            if active.len() < 2 {
+                continue;
+            }
+            // Partition visible group members into connected components whose rects are within
+            // smooth-union reach (`gap < union_k + 1 pt`).
+            let mut visited = vec![false; active.len()];
+            for seed in 0..active.len() {
+                if visited[seed] {
+                    continue;
+                }
+                let mut stack = vec![seed];
+                let mut comp: Vec<(usize, Shape)> = Vec::new();
+                visited[seed] = true;
+                while let Some(i) = stack.pop() {
+                    comp.push(active[i]);
+                    let (li, si) = active[i];
+                    let ki = union_k_of(li, &layers);
+                    for j in 0..active.len() {
+                        if visited[j] {
+                            continue;
+                        }
+                        let (lj, sj) = active[j];
+                        let k = ki.max(union_k_of(lj, &layers));
+                        if k > 0.0 && rect_gap(si.rect, sj.rect) < k + 1.0 {
+                            visited[j] = true;
+                            stack.push(j);
+                        }
+                    }
+                }
+                if comp.len() < 2 {
+                    continue;
+                }
+                comp.sort_by_key(|m| m.0);
+                let lead = comp[0].0;
+                let grown_from = |l: usize| {
+                    let Some(n) = node_at(l) else { return false };
+                    comp.iter().any(|o| o.0 != l && node_at(o.0).and_then(|on| morphs.get(&on)).is_some_and(|m| m.trigger_node == Some(n)))
+                };
+                let body = comp.iter().map(|m| m.0).find(|&l| l != lead && grown_from(l));
+                if let Some(body) = body {
+                    // The body's layer moves to the lead's place and the lead's to the body's, which
+                    // joins the union below; what each measures is reported for the node it shows.
+                    layers.swap(lead, body);
+                    slots.swap(lead, body);
+                    reaches.swap(lead, body);
+                    planes.swap(lead, body);
+                    for w in watched.iter_mut() {
+                        w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
+                    }
+                    let (a, b) = (comp.iter().position(|m| m.0 == lead), comp.iter().position(|m| m.0 == body));
+                    if let (Some(a), Some(b)) = (a, b) {
+                        let (sa, sb) = (comp[a].1, comp[b].1);
+                        comp[a].1 = sb;
+                        comp[b].1 = sa;
+                    }
+                }
+                let mut union = GlassUnion::EMPTY;
+                for &(l, shape) in &comp {
+                    if l != lead {
+                        union.push(shape);
+                        layers[l].opacity = 0.0;
+                        if let Some(r) = reaches[lead].as_mut() {
+                            r.cover(shape.rect, UNION_BRIDGE);
+                        }
+                    }
+                }
+                if !union.is_empty() {
+                    slots[lead] = slots[lead].union(union);
+                }
+            }
+        }
+        let layer_animating = layers.iter().any(FxLayer::is_animating);
+        self.animating = moving || press_moving || layer_animating;
         let key = f.device_key();
         if self.gpu.as_ref().is_none_or(|g| g.key != key || g.format != f.format) {
             self.gpu = None;
@@ -961,6 +2002,26 @@ impl Compositor<Win> for Comp {
             (true, None) => None,
         });
         crate::windows::backdrop_reads(f.ui, reads);
+        {
+            let mut ids: Vec<&str> = Vec::new();
+            let mut cohorts: Vec<(u32, u32)> = Vec::new();
+            for o in &shown {
+                if layers[o.layer].opacity <= 0.0 {
+                    continue;
+                }
+                if let Some(name) = planes[o.layer].as_deref() {
+                    let id = match ids.iter().position(|&n| n == name) {
+                        Some(i) => (i + 1) as u32,
+                        None => {
+                            ids.push(name);
+                            ids.len() as u32
+                        }
+                    };
+                    cohorts.push((o.instance, id));
+                }
+            }
+            f.ui.set_backdrop_cohorts(cohorts);
+        }
         // A frosted lens samples its sharp backdrop only along its rim; its blur and measure read
         // the frame itself at the split (`EffectSite::frame`), so only the rim is copied.
                 {
@@ -995,7 +2056,10 @@ impl Compositor<Win> for Comp {
                 looks.insert(key, look);
             }
             self.looks = looks;
-            let steady = !self.animating && !swapping && !swap_busy && lights.is_empty();
+            // Interactive press ripples only change their own lens inside its read region (never
+            // moving other instances), so partial frames redraw only the pressed control instead
+            // of forcing 39 whole frames on every tap in the composer.
+            let steady = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
             if steady {
                 f.ui.set_effect_damage(changed);
                 // Glass whose blur and statistics are still in rune-fx's atlas may draw from them

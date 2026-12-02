@@ -60,6 +60,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
         crate::motion::Pref::System => {}
     }
     let accent = cx.accent().hex();
+    let a11y = A11y { reduce_transparency: cx.system_reduced_transparency(), increase_contrast: cx.system_increased_contrast(), forced_colors: cx.system_contrast().is_some() };
     let maximized = cx.is_maximized();
     let full = cx.is_full_screen();
     let node = s.node;
@@ -72,7 +73,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
                 cx.zoom(k);
             }
             if let Some(h) = n.props.titlebar {
-                let mut t = titlebar(h);
+                let mut t = titlebar(h, n.props.titlebar_controls);
                 if let Some([x, y]) = n.props.traffic_lights {
                     t = t.traffic_lights(x, y);
                 }
@@ -84,7 +85,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.h = None;
             inner.id = None;
             root = crate::style::paint(root, &inner);
-            root = crate::view::children(s, eng, n, root);
+            root = crate::view::children(s, eng, node, n, root);
             for l in eng.tree.lifted_in(node) {
                 #[cfg(feature = "webview")]
                 let mut layer = if !eng.tree.web_above.is_empty() && !crate::webview::is_overlay(eng, l) { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
@@ -115,7 +116,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
         Some(slot) => root.child(slot),
         None => root,
     };
-    note_state(node, dark, reduced, maximized, full, accent);
+    note_state(node, dark, reduced, maximized, full, accent, a11y);
     settle_rect(node, cx);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
@@ -154,6 +155,15 @@ thread_local! {
     static SYSTEM_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static SYSTEM_REDUCED_MOTION: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static ACCENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static A11Y: std::cell::Cell<A11y> = const { std::cell::Cell::new(A11y { reduce_transparency: false, increase_contrast: false, forced_colors: false }) };
+}
+
+/// The system's display accessibility settings that change how the UI draws its materials.
+#[derive(Clone, Copy, PartialEq)]
+struct A11y {
+    reduce_transparency: bool,
+    increase_contrast: bool,
+    forced_colors: bool,
 }
 
 pub fn system_dark() -> Option<bool> {
@@ -164,12 +174,20 @@ pub fn system_dark() -> Option<bool> {
 pub fn appearance() -> serde_json::Value {
     let accent = ACCENT.with(|a| a.borrow().clone());
     let reduced = SYSTEM_REDUCED_MOTION.with(|r| r.get()).unwrap_or(false);
-    json!({ "dark": system_dark().unwrap_or(false), "accentColor": (!accent.is_empty()).then_some(accent), "reducedMotion": reduced })
+    let a = A11Y.with(|a| a.get());
+    json!({
+        "dark": system_dark().unwrap_or(false),
+        "accentColor": (!accent.is_empty()).then_some(accent),
+        "reducedMotion": reduced,
+        "reduceTransparency": a.reduce_transparency,
+        "increaseContrast": a.increase_contrast,
+        "forcedColors": a.forced_colors,
+    })
 }
 
-/// The system's own reduced-motion preference (Windows' Animation effects, macOS's Reduce motion),
-/// before Stella's setting applies (`motion.rs`).
-fn note_state(node: u32, dark: bool, reduced: bool, maximized: bool, full: bool, accent: String) {
+/// `reduced`: the system's own reduced-motion preference (Windows' Animation effects, macOS's
+/// Reduce motion), before Stella's setting applies (`motion.rs`).
+fn note_state(node: u32, dark: bool, reduced: bool, maximized: bool, full: bool, accent: String, a11y: A11y) {
     let accent_changed = ACCENT.with(|a| {
         let changed = *a.borrow() != accent;
         if changed {
@@ -178,7 +196,8 @@ fn note_state(node: u32, dark: bool, reduced: bool, maximized: bool, full: bool,
         changed
     });
     let reduced_changed = SYSTEM_REDUCED_MOTION.with(|r| r.replace(Some(reduced))) != Some(reduced);
-    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || reduced_changed {
+    let a11y_changed = A11Y.with(|a| a.replace(a11y)) != a11y;
+    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || reduced_changed || a11y_changed {
         let mut ev = appearance();
         ev["t"] = json!("appearance");
         engine::send(ev);
@@ -345,7 +364,7 @@ const DEFAULT_BAND: f32 = if cfg!(target_os = "macos") { 28.0 } else { 32.0 };
 pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
     let app = decorate(app, p, None);
     if p.titlebar.is_none() && !p.frameless && p.kind.as_deref() != Some("overlay") {
-        app.titlebar(titlebar(DEFAULT_BAND))
+        app.titlebar(titlebar(DEFAULT_BAND, p.titlebar_controls))
     } else {
         app
     }
@@ -353,8 +372,9 @@ pub fn decorate_main(app: rune::App<Win>, p: &Props) -> rune::App<Win> {
 
 /// On Windows Stella's windows are frameless in Electron (`frame: false`) and draw their own
 /// window controls, so the band keeps its drag, snap and resize edges but shows no caption buttons.
-fn titlebar(height: f32) -> rune::Titlebar {
-    rune::Titlebar::new(height).controls(!cfg!(windows))
+/// Passing `titlebarControls: false` also hides macOS traffic lights when the app draws its own control.
+fn titlebar(height: f32, controls: Option<bool>) -> rune::Titlebar {
+    rune::Titlebar::new(height).controls(controls.unwrap_or(!cfg!(windows)))
 }
 
 /// Electron's `minimize` and `restore` events, for a minimize or restore the window's own
@@ -485,7 +505,7 @@ fn default_band(s: &Win, cx: &Cx<Win>) -> Option<f32> {
 pub fn decorate(app: rune::App<Win>, p: &Props, node: Option<u32>) -> rune::App<Win> {
     let mut app = app.on_close_request(close_request).on_visibility(visibility).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
     if let Some(h) = p.titlebar {
-        app = app.titlebar(titlebar(h));
+        app = app.titlebar(titlebar(h, p.titlebar_controls));
     }
     if let Some([x, y]) = p.traffic_lights {
         app = app.chrome(rune::Chrome { traffic_lights: Some((x, y)), ..rune::Chrome::DEFAULT });
@@ -518,7 +538,7 @@ fn open(node: u32, p: &Props) {
 /// a window without an `id`, which is never taken over.
 fn baked(p: &Props) -> Option<String> {
     let id = p.id.as_deref()?;
-    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.traffic_lights))
+    Some(format!("{id}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}", p.kind, p.transparent, p.frameless, p.content_protection, p.visible == Some(false), p.titlebar, p.titlebar_controls, p.traffic_lights))
 }
 
 fn applied_at_open(p: &Props) -> Applied {
@@ -996,12 +1016,19 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     crate::webview::tick();
     drain(s.node);
     let closed = crate::fx::take_closed();
+    let trigger_sync = crate::fx::take_trigger_sync();
+    let lens_sync = crate::fx::take_lens_sync();
     if engine::with(|e| {
         let held = !e.tree.closing.is_empty();
         if held {
             e.tree.finish_closing(&closed);
         }
-        held
+        let triggers_changed = !trigger_sync.is_empty() && e.tree.sync_morph_triggers(&trigger_sync);
+        let lens_changed = !lens_sync.is_empty();
+        for &n in &lens_sync {
+            e.tree.touch(n);
+        }
+        held || triggers_changed || lens_changed
     }) {
         wake_dirty(s.node);
     }

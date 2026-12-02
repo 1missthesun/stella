@@ -62,7 +62,7 @@ function AwayNote({ text }: { text: string }) {
 }
 
 /** desktop-ui's `GlobalExecutionTargetControl`: where Stella works (this computer, cloud, another computer). */
-export function GlobalExecutionTargetControl() {
+export function GlobalExecutionTargetControl({ align = "end", roomy = false }: { align?: "start" | "end"; roomy?: boolean }) {
   const isPrivate = useChatStorageMode() === "local";
   const strong = useTokens().c.textStrong;
   const { isCloudConversationReady: authCloudReady } = useCloudConversationSession();
@@ -128,10 +128,10 @@ export function GlobalExecutionTargetControl() {
 
   return (
     <>
-      <TopbarButton id="execution-target-button" label={TRIGGER_LABEL} title={awayNote ?? TRIGGER_LABEL} active={open} onPress={() => setOpen(!open)}>
-        {(color) => <GroupIcon icon={running.mode === "cloud" ? Icons.stella.Globe : Icons.stella.Monitor} size={18} strokeWidth={1.5} color={color} hoverColor={strong} opacity={moving || cloudBrain.moving ? 0.6 : 1} />}
+      <TopbarButton id="execution-target-button" label={TRIGGER_LABEL} title={awayNote ?? TRIGGER_LABEL} active={open} roomy={roomy} onPress={() => setOpen(!open)}>
+        {(color) => <GroupIcon icon={running.mode === "cloud" ? Icons.stella.Globe : Icons.stella.Monitor} size={17} strokeWidth={1.6} color={color} hoverColor={strong} opacity={moving || cloudBrain.moving ? 0.6 : 1} />}
       </TopbarButton>
-      <Panel id="execution-target-popover" anchor="execution-target-button" open={open} onClose={() => setOpen(false)} w={280} label={TRIGGER_LABEL}>
+      <Panel id="execution-target-popover" anchor="execution-target-button" align={align} open={open} onClose={() => setOpen(false)} w={280} label={TRIGGER_LABEL}>
         <col w="full" gap={2} pad={12} focusGroup>
           <TargetOption id="execution-target-automatic" icon={platformCapabilities.website ? Icons.stella.Globe : Icons.stella.Monitor} label={platformCapabilities.automaticExecutionLabel} trailing={target.mode === "automatic" ? { check: true } : undefined} onPress={() => choose({ mode: "automatic" })} />
           <TargetOption

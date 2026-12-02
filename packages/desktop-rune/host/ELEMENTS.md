@@ -34,7 +34,14 @@ Engine → host lines (`onEngineEvent(t, fn)` in `bridge.ts`):
 - `reply` → resolves `request()`
 - `window` → `{id, kind}`, where kind is one of: close-requested, closed, focus, blur, resize (w, h),
   maximize, unmaximize, enter-full-screen, leave-full-screen
-- `menu`, `tray`, `shortcut`, `notification`, `appearance` (`{dark, accentColor}`), `rec`
+- `menu`, `tray`, `shortcut`, `notification`, `rec`
+- `appearance` → `{dark, accentColor, reduceTransparency, increaseContrast, forcedColors}`, sent when
+  any of them changes. `reduceTransparency` is macOS's Reduce Transparency or Windows with
+  Transparency effects off. `increaseContrast` is macOS's Increase Contrast, a Windows contrast
+  theme or GNOME's High Contrast. `forcedColors` is a Windows contrast theme. The web host reads
+  `prefers-reduced-transparency`, `prefers-contrast: more` and `forced-colors`.
+  `RUNE_REDUCE_TRANSPARENCY=1` and `RUNE_INCREASE_CONTRAST=1` turn them on for captures. The UI
+  draws its glass as opaque surfaces with a stronger edge for any of them (`ui/theme/accessibility.ts`).
 - `open-url` → `{url}`: a link the system opened with the app. On macOS this is the Apple Event.
   On Windows and Linux it is the launch's own links on the schemes in `STELLA_RUNE_URL_SCHEMES`
   (default `stella`). Later launches' links come through the host's single-instance lock.
@@ -266,15 +273,8 @@ these props. Types are in `host/rune-jsx/props.ts` (`FxLayer`, `Glass`, `Lightin
   plain fill, 0.15 and up over text or images). It fires once when the element first draws, then
   only when either value moves by 0.04, at most every 120 ms (a held reading follows once the gap
   has passed), so scrolling content under it sends a handful of events and a window at rest sends
-  none. Use it to flip glyphs and tint between light and dark, with some hysteresis:
-
-```tsx
-const [light, setLight] = useState(false);
-<row radius={20} fx={{ glass: { adapt: 1, veil: 0.5, tint: light ? "#f5f5f7" : "#1c1c1e" } }}
-  onBackdrop={(b) => setLight((was) => (was ? b.lum > 0.45 : b.lum > 0.6))}>
-  <text color={light ? "#1d1d1f" : "#f5f5f7"}>Share</text>
-</row>
-```
+  none. Stella's chrome doesn't flip on it: Apple's glass keeps its mode over any backdrop (dark
+  glass dims a white photo through it rather than turning light), which `adapt` does on the GPU.
 - Fills: `{ fill: "<id>", preset?, …params }`. `liquidMetal` (presets `chrome` `gold` `rose`
   `gunmetal`; `tint light flow scale speed bevel dome angle iridescence contrast`, `anchor:
   "world" | "element"`), `flutedGlass` (presets `reeded` `fine` `frosted` `wide`; `rib angle

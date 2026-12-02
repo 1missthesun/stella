@@ -40,7 +40,7 @@ export type EngineEventOf = {
   menu: { t: "menu"; id: string };
   tray: { t: "tray"; id: string; kind: "click" | "menu" | "double-click" | "right-click"; item?: string };
   shortcut: { t: "shortcut"; accel: string };
-  appearance: { t: "appearance"; dark: boolean; accentColor?: string; reducedMotion?: boolean };
+  appearance: { t: "appearance"; dark: boolean; accentColor?: string; reducedMotion?: boolean; reduceTransparency?: boolean; increaseContrast?: boolean; forcedColors?: boolean };
   power: { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean };
   display: { t: "display"; kind?: string };
   "open-url": { t: "open-url"; url: string };

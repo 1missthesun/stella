@@ -50,7 +50,7 @@ export async function launchFrame(engine: typeof hostEngine): Promise<ReactNode>
       id: "main",
       dark,
       titlebar: SHELL_TOPBAR_HEIGHT,
-      trafficLights: process.platform === "darwin" ? [18, 20] : undefined,
+      titlebarControls: false,
     },
     h("col", { w: "full", h: "full", center: true, fill: c.bg, label: "Stella" }, launchMark(c.fg)),
   );

@@ -184,8 +184,13 @@ export const useDictation = ({
   useEffect(() => {
     if (state !== "listening") return;
     const startedAt = performance.now();
+    let lastSec = 0;
     const id = setInterval(() => {
-      setElapsedMs(performance.now() - startedAt);
+      const sec = Math.floor((performance.now() - startedAt) / 1000);
+      if (sec !== lastSec) {
+        lastSec = sec;
+        setElapsedMs(sec * 1000);
+      }
     }, 250);
     return () => clearInterval(id);
   }, [state]);

@@ -120,19 +120,21 @@ function DictationControl({ icon, iconSize, color, hoverColor, fill, title, labe
   );
 }
 
-const WAVEFORM_PHONE_FRAME_MS = 1000 / 30;
 const EMPTY_PATHS: VectorPath[] = [];
-const round1 = (n: number): number => Math.round(n * 10) / 10;
+const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-const barPath = (x: number, y: number, w: number, h: number): string => {
-  const rx = round1(x);
-  const ry = round1(y);
-  const rw = round1(w);
-  const rh = round1(h);
-  const r = round1(Math.min(rw / 2, rh / 2));
-  const dx = round1(rw - 2 * r);
-  const dy = round1(rh - 2 * r);
-  return `M${round1(rx + r)} ${ry}h${dx}a${r} ${r} 0 0 1 ${r} ${r}v${dy}a${r} ${r} 0 0 1 ${-r} ${r}h${-dx}a${r} ${r} 0 0 1 ${-r} ${-r}v${-dy}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+/**
+ * One vertical capsule bar as a single rounded-cap line segment (`strokeWidth = BAR_WIDTH`,
+ * `cap = "round"`): Rune draws each segment as one analytic SDF GPU instance instead of
+ * parsing 4 elliptical arcs and triangulating polygons on CPU every frame.
+ */
+const barSegment = (cx: number, midY: number, h: number): string => {
+  const rx = round2(cx);
+  const halfSpan = (h - DICTATION_WAVEFORM_BAR_WIDTH) / 2;
+  if (halfSpan <= 0.05) {
+    return `M${rx} ${round2(midY - 0.05)}v0.1`;
+  }
+  return `M${rx} ${round2(midY - halfSpan)}V${round2(midY + halfSpan)}`;
 };
 
 function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
@@ -146,13 +148,10 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
     const wave = createDictationWaveformState();
     const midY = WAVEFORM_H / 2;
     const maxHeight = WAVEFORM_H * WAVEFORM_FILL;
-    const minIntervalMs = onPhone() ? WAVEFORM_PHONE_FRAME_MS : 0;
-    let lastDrawAt = -Infinity;
+    const halfBar = DICTATION_WAVEFORM_BAR_WIDTH / 2;
     let frame = 0;
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
-      if (minIntervalMs > 0 && now - lastDrawAt < minIntervalMs - 1) return;
-      lastDrawAt = now;
       stepDictationWaveform(wave, now, readLevelRef.current());
       const next: VectorPath[] = [];
       let solid = "";
@@ -163,15 +162,15 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
         if (x + DICTATION_WAVEFORM_BAR_WIDTH <= 0) break;
         const bar = dictationWaveformBarLook(dictationWaveformLevel(wave, age) ?? 0, offset, width, maxHeight);
         if (bar.height <= 0 || bar.opacity <= 0) continue;
-        const d = barPath(x, midY - bar.height / 2, DICTATION_WAVEFORM_BAR_WIDTH, bar.height);
+        const d = barSegment(x + halfBar, midY, bar.height);
         if (bar.opacity >= 0.995) {
           solid += d;
         } else {
-          next.push({ d, fill: color, opacity: Math.round(bar.opacity * 100) / 100 });
+          next.push({ d, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round", opacity: Math.round(bar.opacity * 100) / 100 });
         }
       }
-      if (solid) next.push({ d: solid, fill: color });
-      // Direct host update avoids 60+ React commits/s and hits the engine's live-shape redraw path.
+      if (solid) next.push({ d: solid, stroke: color, strokeWidth: DICTATION_WAVEFORM_BAR_WIDTH, cap: "round" });
+      // Direct host update avoids React commits and hits the engine's live-shape redraw path.
       vectorEl.current?.set({ paths: next });
     };
     frame = requestAnimationFrame(draw);

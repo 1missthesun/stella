@@ -305,13 +305,23 @@ final class RuneView: UIView {
         #endif
       }
     }
-    pace(l, fast: !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving)
+    pace(l, fast: !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving || Mic.shared.isRecording)
     // A list following a reply as it streams scrolls for minutes with nobody touching it, so
     // only a finger or the keyboard puts the trim off; a coast ends long before `restAfter`.
     if !fingers.isEmpty || KeyboardWatch.shared.moving { busyAt = began }
     if !fingers.isEmpty || f.scrolling || KeyboardWatch.shared.moving { rested = false }
     if !rested { restSoon() }
-    let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty
+    let rafFired = rafWanted
+    if rafFired {
+      rafWanted = false
+      // Step JS animation frames (e.g. dictation waveform) on the display link's exact monotonic
+      // presentation clock so bars glide 1:1 with vsync without setTimeout drift or beat hitches.
+      let period = max(0, l.targetTimestamp - l.timestamp)
+      App.shared.js.fireAnimationFrame(atMs: (l.targetTimestamp + period) * 1000)
+    }
+    // Keep the display link running across the frame while an rAF callback is in flight so it
+    // doesn't pause and immediately unpause every vsync; once rAF stops, the next tick rests.
+    let rests = !f.animating && !KeyboardWatch.shared.moving && fingers.isEmpty && !rafFired && !rafWanted
     LagRecorder.shared.hold(.keyboard, KeyboardWatch.shared.moving)
     if fingers.isEmpty && !f.animating {
       LagRecorder.shared.hold(.scroll, false)
@@ -329,6 +339,15 @@ final class RuneView: UIView {
 
   /// The highest rate the display link runs at now (`pace`).
   private var paceTop: Float = 120
+  /// True when JS requested a display-link-synced animation frame (`__native.requestFrame`).
+  private var rafWanted = false
+
+  /// Schedules one vsync-locked animation frame callback on the next `CADisplayLink` tick.
+  func wantAnimationFrame() {
+    rafWanted = true
+    wake()
+  }
+
   /// Timestamp until which interactive motion keeps its fast refresh rate across consecutive
   /// swipes/taps/transitions, preventing ProMotion mode-thrashing and hot-mode 30 Hz drops.
   private var fastUntil: CFTimeInterval = 0

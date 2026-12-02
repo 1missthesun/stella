@@ -1,5 +1,9 @@
 import { DictationIngressQueue } from "@stella/contracts/dictation-ingress";
-import { createDictationLevelMeter } from "@stella/contracts/dictation-waveform";
+import {
+  DICTATION_LEVEL_WINDOW_MS,
+  createDictationLevelMeter,
+  dictationLevelFromRms,
+} from "@stella/contracts/dictation-waveform";
 import { uiState } from "@/platform/ui-state";
 import {
   acquireSharedMicrophone,
@@ -66,11 +70,36 @@ type CaptureHandle = {
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-const rmsOf = (pcm: Int16Array): number => {
+const rmsOfRange = (pcm: Int16Array, start: number, end: number): number => {
+  const len = end - start;
+  if (len <= 0) return 0;
   let sum = 0;
-  for (let i = 0; i < pcm.length; i += 1) sum += pcm[i]! * pcm[i]!;
-  return pcm.length === 0 ? 0 : Math.sqrt(sum / pcm.length) / 0x8000;
+  for (let i = start; i < end; i += 1) sum += pcm[i]! * pcm[i]!;
+  return Math.sqrt(sum / len) / 0x8000;
 };
+
+const rmsOf = (pcm: Int16Array): number => rmsOfRange(pcm, 0, pcm.length);
+
+/** 20 ms worth of 16 kHz samples: matches RN's per-window level playback for ~40–100 ms native batches. */
+const LEVEL_WINDOW_SAMPLES = Math.round(
+  (TARGET_SAMPLE_RATE * DICTATION_LEVEL_WINDOW_MS) / 1000,
+);
+
+type NativeLevelPlayback = {
+  active: boolean;
+  levels: number[];
+  startedAt: number;
+  played: number;
+  level: number;
+};
+
+const createNativeLevelPlayback = (): NativeLevelPlayback => ({
+  active: false,
+  levels: [],
+  startedAt: 0,
+  played: 0,
+  level: 0,
+});
 
 const NATIVE_ROOM_RMS = 0.02;
 
@@ -380,6 +409,7 @@ export class DictationSession {
   private cancelled = false;
   private stopRequested = false;
   private readonly meter = createDictationLevelMeter();
+  private levelPlayback = createNativeLevelPlayback();
   private pressedAt = 0;
   private noiseFloor = 0;
   private lastVoiceAt = 0;
@@ -640,7 +670,31 @@ export class DictationSession {
         );
       }, 1500);
     }
-    this.meter.pushRms(frame.rms, (frame.pcm.length * 1000) / TARGET_SAMPLE_RATE);
+    if (native && frame.pcm.length > LEVEL_WINDOW_SAMPLES) {
+      // Native audio taps (AVAudioEngine on iOS) arrive in ~40–100 ms batches; split each batch
+      // into 20 ms RMS sub-windows and play them at recorded pace so the waveform responds smoothly
+      // instead of holding one flat level for 100 ms.
+      const levels: number[] = [];
+      for (let i = 0; i < frame.pcm.length; i += LEVEL_WINDOW_SAMPLES) {
+        const end = Math.min(frame.pcm.length, i + LEVEL_WINDOW_SAMPLES);
+        if (end - i < LEVEL_WINDOW_SAMPLES / 2 && levels.length > 0) break;
+        levels.push(dictationLevelFromRms(aboveRoomNoise(rmsOfRange(frame.pcm, i, end))));
+      }
+      const p = this.levelPlayback;
+      let carry = -1;
+      for (let i = p.played; i < p.levels.length; i += 1) {
+        carry = Math.max(carry, p.levels[i] ?? 0);
+      }
+      if (carry >= 0 && levels.length > 0) {
+        levels[0] = Math.max(levels[0]!, carry);
+      }
+      p.active = true;
+      p.levels = levels;
+      p.startedAt = performance.now();
+      p.played = 0;
+    } else {
+      this.meter.pushRms(frame.rms, (frame.pcm.length * 1000) / TARGET_SAMPLE_RATE);
+    }
     this.trackVoice(frame.rms);
     this.record(frame.pcm);
     if (!this.heard) {
@@ -861,11 +915,25 @@ export class DictationSession {
       this.durationLimitTimer = null;
     }
     this.meter.reset();
+    this.levelPlayback = createNativeLevelPlayback();
     this.recording = new PcmRecording();
     this.unrouted = null;
   }
 
   readLevel(): number {
+    const p = this.levelPlayback;
+    if (p.active) {
+      const due = Math.min(
+        p.levels.length,
+        Math.floor((performance.now() - p.startedAt) / DICTATION_LEVEL_WINDOW_MS) + 1,
+      );
+      let peak = -1;
+      for (; p.played < due; p.played += 1) {
+        peak = Math.max(peak, p.levels[p.played] ?? 0);
+      }
+      if (peak >= 0) p.level = peak;
+      return p.level;
+    }
     return this.meter.takeLevel();
   }
 

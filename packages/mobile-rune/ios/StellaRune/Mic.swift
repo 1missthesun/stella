@@ -24,6 +24,8 @@ final class Mic {
   // Main thread.
   private var gen = 0
   private var running = false
+  /// True while the microphone is actively recording dictation (main thread).
+  var isRecording: Bool { running }
   private var live = false
   private var observers: [NSObjectProtocol] = []
   /// A live voice call (VoicePeer) owns the microphone and the session meanwhile.

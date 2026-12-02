@@ -9,6 +9,7 @@ import "./launch-server";
 import "./id-base";
 import "./bun-shim";
 import { installDom } from "../../desktop-rune/host/dom";
+import { scopeCallbackScheduler } from "../../desktop-rune/host/services/ui-scope";
 import { isSecretStored, isSharedKey, launchServer, moveSecretsToKeychain, REGISTRY_PREFIX, SECRET_KEYS, storageScopeFor, storedGet, storedRemove, storedSet } from "./servers";
 import { seedPhoneOnboarding } from "./onboarding-gate";
 
@@ -94,3 +95,37 @@ export const dom = installDom({
   },
   openExternal: (url: string) => __native.post(JSON.stringify({ cmd: "openURL", url })),
 });
+
+// Replace host/dom's 60 Hz setTimeout animation-frame shim with iOS CADisplayLink-synced frames
+// so continuous UI animations (e.g. dictation waveform) run 1:1 with vsync (120 Hz ProMotion /
+// 60 Hz hot) with zero timer drift or beat hitches.
+if (__native.requestFrame) {
+  const g = globalThis as any;
+  const startNow: number = g.__perfStartNow ?? 0;
+  let nextHandle = 1;
+  let requested = false;
+  const callbacks = new Map<number, (t: number) => void>();
+  g.__rafFire = (atMs: number) => {
+    requested = false;
+    if (callbacks.size === 0) return;
+    const batch = [...callbacks.values()];
+    callbacks.clear();
+    const t = atMs - startNow;
+    for (const cb of batch) {
+      try { cb(t); } catch (error) { console.error("[dom] animation frame callback failed:", error); }
+    }
+  };
+  g.requestAnimationFrame = (cb: (t: number) => void) => {
+    const handle = nextHandle++;
+    callbacks.set(handle, cb);
+    if (!requested) {
+      requested = true;
+      __native.requestFrame!();
+    }
+    return handle;
+  };
+  g.cancelAnimationFrame = (handle: number) => {
+    callbacks.delete(handle);
+  };
+  scopeCallbackScheduler(g, "requestAnimationFrame", "cancelAnimationFrame");
+}

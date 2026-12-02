@@ -80,6 +80,7 @@ g.queueMicrotask ??= (fn: () => void) => { Promise.resolve().then(fn).catch((e) 
 
 const startNow = N.now();
 const timeOrigin = N.epochNow();
+g.__perfStartNow = startNow;
 const marks = new Map<string, number>();
 g.performance = {
   timeOrigin,

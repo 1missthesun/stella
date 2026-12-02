@@ -96,6 +96,12 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// Set once `stop()` has ended this runtime: nothing more reaches its JS.
   private var stopped = false
 
+  /// Fires display-link-synced `requestAnimationFrame` callbacks on the JS thread with the target
+  /// presentation timestamp (`CACurrentMediaTime() * 1000`).
+  func fireAnimationFrame(atMs: Double) {
+    perform { [weak self] in self?.call("__rafFire", [atMs]) }
+  }
+
   /// Ends this runtime for a reload (`app.reload`, a switch to another server): its timers,
   /// requests and sockets stop, its thread leaves its run loop, and nothing more is delivered to
   /// its JS. The app has already unmounted its UI, so the engine holds none of its elements.
@@ -289,6 +295,9 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       RunLoop.current.add(t, forMode: .default)
     } as @convention(block) (Int, Double, Bool) -> Void)
     set("clearTimer", { [weak self] (id: Int) in self?.repeating.remove(id); self?.timers.removeValue(forKey: id)?.invalidate() } as @convention(block) (Int) -> Void)
+    set("requestFrame", {
+      DispatchQueue.main.async { App.shared.rune?.wantAnimationFrame() }
+    } as @convention(block) () -> Void)
     set("post", { [weak self] (json: String) in
       guard let data = json.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       DispatchQueue.main.async { self?.onAppCommand?(m) }

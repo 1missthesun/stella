@@ -34,6 +34,8 @@ declare const __native: {
   epochNow(): number;
   setTimer(id: number, ms: number, repeats: boolean): void;
   clearTimer(id: number): void;
+  /** Requests one CADisplayLink-synced animation frame callback (`__rafFire(atMs)`). iOS only. */
+  requestFrame?(): void;
   /** An app command (JSON): share, openURL, haptic, perf.start/stop, firstContent, ... */
   post(json: string): void;
   storageGet(key: string): string | null;

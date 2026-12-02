@@ -58,8 +58,10 @@ const CALL_ATTEMPT_ID = /^[A-Za-z0-9-]{16,64}$/u;
 const voiceSpendId = (leaseId: string) => `voice:${leaseId}`;
 
 const OPENAI_LIVE_SESSIONS_URL = "https://api.openai.com/v1/live/sessions";
+// Workers open an outbound WebSocket with fetch() and an Upgrade header on an
+// https:// URL; fetch() refuses a wss:// URL outright ("Fetch API cannot load").
 const liveAttachUrl = (sessionId: string): string =>
-  `wss://api.openai.com/v1/live/sessions/${encodeURIComponent(sessionId)}/attach`;
+  `https://api.openai.com/v1/live/sessions/${encodeURIComponent(sessionId)}/attach`;
 
 const TTS_RATE = { count: 20, windowMs: 60_000 };
 const TTS_MAX_INPUT_CHARS = 8_000;
@@ -221,7 +223,10 @@ const closeLiveSession = async (env: Cloudflare.Env, sessionId: string): Promise
     socket = response.webSocket;
     if (!socket) {
       await response.body?.cancel().catch(() => undefined);
-      return response.status === 404;
+      // A session that already ended can't be attached to: it is gone.
+      const gone = response.status === 404 || response.status === 410;
+      if (!gone) log("error", "voice_hangup_refused", { status: response.status });
+      return gone;
     }
     socket.accept();
     const outcome = Deferred.makeUnsafe<boolean>();
@@ -244,7 +249,8 @@ const closeLiveSession = async (env: Cloudflare.Env, sessionId: string): Promise
     );
     socket.send(JSON.stringify({ type: "session.close", event_id: `close_${sessionId}` }));
     return await closed;
-  } catch {
+  } catch (error) {
+    log("error", "voice_hangup_failed", { message: error instanceof Error ? error.message : String(error) });
     return false;
   } finally {
     try {
@@ -272,7 +278,7 @@ const voiceEnvelope = (lease: LeaseRow, until: number): number => {
 const chargeLease = (
   ctx: OwnerContext,
   lease: LeaseRow,
-  input: { until: number; receipt: "final" | "hangup"; outcome: CostOutcome; release: boolean },
+  input: { until: number; receipt: "final"; outcome: CostOutcome; release: boolean },
 ): number => {
   const residual = Math.max(0, voiceEnvelope(lease, input.until) - lease.charged);
   const id = `${voiceSpendId(lease.lease_id)}:${input.receipt}`;
@@ -391,11 +397,23 @@ const closeLeaseNow = (
   return lease.call_id;
 };
 
-/** Settles a closed lease once its provider call is confirmed gone (or given up on). */
-const settleHangup = (ctx: OwnerContext, lease: LeaseRow, until: number | null): void => {
-  if (!deliveredCall(lease)) settleUndeliveredCall(ctx, lease);
-  else if (until === null) releaseSpend(ctx, voiceSpendId(lease.lease_id));
-  else chargeLease(ctx, lease, { until, receipt: "hangup", outcome: "aborted", release: true });
+/**
+ * Settles a closed lease once its provider call is confirmed gone (or given up
+ * on). The customer's call was billed when the lease closed; any time the
+ * provider call outlived that close is Stella's to absorb, never the customer's.
+ */
+const settleHangup = (ctx: OwnerContext, lease: LeaseRow, confirmedAt: number | null): void => {
+  if (!deliveredCall(lease)) {
+    settleUndeliveredCall(ctx, lease);
+    return;
+  }
+  releaseSpend(ctx, voiceSpendId(lease.lease_id));
+  if (confirmedAt !== null && lease.closed_at !== null) {
+    log("info", "voice_hangup_late", {
+      leaseId: lease.lease_id,
+      secondsPastClose: Math.round((confirmedAt - lease.closed_at) / 1_000),
+    });
+  }
 };
 
 /** Hangs up a closed lease's provider call. One that isn't confirmed stays owed and the reaper retries it. */
@@ -407,6 +425,7 @@ const hangUp = async (ctx: OwnerContext, leaseId: string, callId: string): Promi
   const lease = readLease(ctx, leaseId);
   if (lease?.call_id !== callId || lease.hangup_pending !== 1) return;
   ctx.db.run("UPDATE voice_leases SET hangup_pending = 0 WHERE lease_id = ? AND call_id = ?", leaseId, callId);
+  log("info", "voice_hangup_confirmed", { leaseId });
   settleHangup(ctx, lease, null);
 };
 

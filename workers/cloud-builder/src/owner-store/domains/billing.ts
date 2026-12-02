@@ -47,6 +47,7 @@ const isStripeError = (error: unknown): error is Error & { status: number } =>
   error.name === "StripeError" &&
   typeof (error as { status?: unknown }).status === "number";
 import { costExportJobs, purgeCostExport, scheduleCostExport } from "./billing-costs.js";
+import { log } from "../../build-session/shared/keys.js";
 import { empty, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -1165,6 +1166,131 @@ export const grantAdminCredit = (
   });
   scheduleCostExport(ctx);
   return { granted: true };
+};
+
+/**
+ * Live voice from 2026-10-07 until the hang-up fix never managed to hang up a
+ * provider call (the attach used a wss:// URL, which a Worker's fetch()
+ * refuses), so the reaper gave up after the reservation window and billed every
+ * delivered call up to its five-minute cap as a separate `voice:<lease>:hangup`
+ * receipt. Each such receipt's charge is exactly what was overcharged. This puts
+ * it back the way it was taken, once per account: included use inside the
+ * current month goes back to the meters it advanced, included use from a month
+ * that has already reset comes back as credit (the only way left to return it),
+ * and credit-funded use goes back to the credit balance. The ledger and daily
+ * rollups stop counting those receipts as charges or attempts.
+ */
+export const VOICE_HANGUP_REFUND_JOB = "billing.voiceHangupRefund";
+const VOICE_HANGUP_REFUND_RECEIPT = "refund:voice-hangup-overcharge";
+const VOICE_HANGUP_CREDIT_ID = "admin:voice-hangup-overcharge";
+const VOICE_HANGUP_ROWS = "category = 'voice' AND id LIKE 'voice:%:hangup' AND charged > 0";
+
+export const BILLING_VOICE_HANGUP_REFUND_MIGRATION = {
+  id: "billing.9-voice-hangup-refund",
+  statements: [
+    `INSERT OR IGNORE INTO owner_jobs (id, kind, run_at, payload)
+       SELECT '${VOICE_HANGUP_REFUND_JOB}', '${VOICE_HANGUP_REFUND_JOB}', 0, 'null'
+       WHERE EXISTS (SELECT 1 FROM billing_cost_ledger WHERE ${VOICE_HANGUP_ROWS})`,
+  ],
+};
+
+type HangupRow = {
+  id: string;
+  at: number;
+  provider: string;
+  sku: string | null;
+  basis: string;
+  plan: string;
+  tariff_version: string;
+  outcome: string;
+  charged: number;
+  from_credit: number;
+};
+
+const restoreVoiceHangupOvercharge = (ctx: OwnerContext): void => {
+  const rows = ctx.db.all<HangupRow>(
+    `SELECT id, at, provider, sku, basis, plan, tariff_version, outcome, charged, from_credit
+       FROM billing_cost_ledger WHERE ${VOICE_HANGUP_ROWS}`,
+  );
+  if (rows.length === 0) return;
+  const total = rows.reduce((sum, row) => sum + row.charged, 0);
+  const apply = () => {
+    if (!claimReceipt(ctx, VOICE_HANGUP_REFUND_RECEIPT, total)) return null;
+    const account = ensureAccount(ctx.db, ctx.now);
+    const windows = usageSnapshot(billingConfig(ctx.env), account, ctx.now).normalized;
+    let rolling = 0;
+    let weekly = 0;
+    let monthly = 0;
+    let expired = 0;
+    let credit = 0;
+    for (const row of rows) {
+      const fromCredit = Math.min(row.charged, Math.max(0, row.from_credit));
+      const included = row.charged - fromCredit;
+      credit += fromCredit;
+      if (row.at < windows.monthly_started_at) {
+        expired += included;
+        continue;
+      }
+      monthly += included;
+      if (row.at >= windows.weekly_started_at) weekly += included;
+      if (row.at >= windows.rolling_started_at) rolling += included;
+    }
+    const restoredCredit = Math.min(credit, Math.max(0, account.credit_consumed));
+    updateAccount(ctx.db, {
+      ...windows,
+      rolling_used: Math.max(0, windows.rolling_used - rolling),
+      weekly_used: Math.max(0, windows.weekly_used - weekly),
+      monthly_used: Math.max(0, windows.monthly_used - monthly),
+      total_used: Math.max(0, account.total_used - total),
+      credit_balance: account.credit_balance + restoredCredit + expired,
+      credit_consumed: account.credit_consumed - restoredCredit,
+      credit_purchased: account.credit_purchased + expired,
+      updated_at: ctx.now,
+    });
+    if (expired > 0) {
+      ctx.db.run(
+        "INSERT OR IGNORE INTO billing_credit_purchases (checkout_session_id, amount, created_at, note) VALUES (?, ?, ?, ?)",
+        VOICE_HANGUP_CREDIT_ID,
+        expired,
+        ctx.now,
+        "Live voice overcharge from a past billing month, returned as credit",
+      );
+    }
+    for (const row of rows) {
+      ctx.db.run("UPDATE billing_cost_ledger SET charged = 0, from_credit = 0 WHERE id = ?", row.id);
+      ctx.db.run(
+        `UPDATE billing_cost_daily SET
+           attempts = MAX(0, attempts - 1),
+           failures = MAX(0, failures - ?),
+           charged = MAX(0, charged - ?),
+           from_credit = MAX(0, from_credit - ?),
+           updated_at = MAX(updated_at + 1, ?)
+         WHERE day = ? AND category = 'voice' AND provider = ? AND sku = ? AND basis = ? AND plan = ? AND tariff_version = ?`,
+        row.outcome === "succeeded" ? 0 : 1,
+        row.charged,
+        row.from_credit,
+        ctx.now,
+        utcDay(row.at),
+        row.provider,
+        row.sku ?? "",
+        row.basis,
+        row.plan,
+        row.tariff_version,
+      );
+    }
+    return { allowance: monthly, credit: restoredCredit, expiredAsCredit: expired };
+  };
+  const restored = ctx.db.transaction ? ctx.db.transaction(apply) : apply();
+  if (!restored) return;
+  scheduleCostExport(ctx);
+  log("info", "voice_overcharge_restored", {
+    ownerId: ctx.ownerId,
+    receipts: rows.length,
+    refundedMicroCents: total,
+    allowanceMicroCents: restored.allowance,
+    creditMicroCents: restored.credit,
+    expiredAsCreditMicroCents: restored.expiredAsCredit,
+  });
 };
 
 const SPENT_ALLOWANCE_MICRO_CENTS = 10_000_000_000_000;
@@ -2305,6 +2431,7 @@ export const billingDomain = {
     BILLING_SUBSCRIPTION_REFRESH_MIGRATION,
     BILLING_CHECKOUT_MIGRATION,
     BILLING_PAYMENT_ADJUSTMENT_MIGRATION,
+    BILLING_VOICE_HANGUP_REFUND_MIGRATION,
   ],
   calls: {
     "billing.checkout": {
@@ -2342,6 +2469,7 @@ export const billingDomain = {
     ...costExportJobs,
     [SUBSCRIPTION_REFRESH_JOB]: { run: (ctx: OwnerContext) => refreshSubscription(ctx), maxAttempts: 8 },
     [CHECKOUT_REPAIR_JOB]: { run: (ctx: OwnerContext) => repairCheckouts(ctx), maxAttempts: 12 },
+    [VOICE_HANGUP_REFUND_JOB]: { run: (ctx: OwnerContext) => restoreVoiceHangupOvercharge(ctx), maxAttempts: 5 },
   },
   purge: purgeCostExport,
 } satisfies OwnerDomain;

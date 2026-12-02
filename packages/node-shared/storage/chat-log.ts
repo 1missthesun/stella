@@ -1,3 +1,4 @@
+import { FILE_ENTRY_CANDIDATE } from "./schema.js";
 import { parseChannelEnvelope } from "@stella/contracts/local-chat";
 import { isUiHiddenChatMessagePayload } from "@stella/contracts/chat-event-visibility";
 import {
@@ -1122,8 +1123,7 @@ export class ChatLog {
     const normalizedLimit = Math.max(1, Math.floor(args.limit ?? 500));
     const clauses = [
       "entry.conversation_id = ?",
-      "entry.type IN ('assistant_message', 'agent-completed')",
-      "entry.payload IS NOT NULL",
+      FILE_ENTRY_CANDIDATE,
       "(json_extract(entry.payload, '$.text') LIKE '%](%' OR json_extract(entry.payload, '$.result') LIKE '%](%')",
     ];
     const params: unknown[] = [conversationId];

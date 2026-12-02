@@ -54,9 +54,11 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     // An IP literal never goes through the lookup: check it here.
     const literal = url.hostname.replace(/^\[|\]$/gu, "");
     if (isIpLiteral(literal) && !reachable(literal, reach)) return reject(new BlockedAddress(blockedMessage(url.hostname)));
+    // A sized body, as browsers send it: servers that don't read chunked requests (Python's http.server) get it whole.
+    const sized = body !== undefined && !Object.keys(headers).some((name) => /^(content-length|transfer-encoding)$/iu.test(name));
     const req = client.request(url, {
       method,
-      headers: { "accept-encoding": "gzip, deflate, br", ...headers },
+      headers: { "accept-encoding": "gzip, deflate, br", ...(sized ? { "content-length": String(Buffer.byteLength(body)) } : {}), ...headers },
       ...(reach === "any" ? {} : { lookup: publicLookup(url.hostname, reach) }),
       signal,
     });
@@ -83,8 +85,7 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
       });
       resolve({ response, body: text });
     });
-    if (body !== undefined) req.write(body);
-    req.end();
+    req.end(body);
   });
 
 /** `allowPrivate` reaches anywhere; `allowLoopback` also this computer's loopback (127.0.0.1, ::1, localhost). */

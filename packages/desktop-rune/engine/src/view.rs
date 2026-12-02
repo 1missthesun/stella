@@ -71,20 +71,27 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
     };
     let morph = crate::fx::morph_spring(&n.props);
     let kin_morph = morph.is_some() && crate::fx::is_kin_morph(eng, &n.props);
-    let grow_from = morph.map(|_| source_origin(&n.props));
     let absorbed = eng.tree.morph_absorbed.contains(&id);
     let releasing = !absorbed && eng.tree.morph_releasing.contains_key(&id);
-    // A menu morphing out of its button and back (one glass, `fx::unified_trigger`): its content
-    // rides in the blob, moved every frame by `fx::Comp`, inside a box clipped to the blob.
-    let rides = morph.is_some() && !kin_morph && crate::fx::unified_trigger(&eng.tree, id).is_some();
+    // A menu or popover whose glass grows out of its button: its content rides in the blob, moved
+    // every frame by `fx::Comp` on the glass's own clock, inside a box clipped to the blob.
+    let rides = morph.is_some() && !kin_morph;
     let mut inner = rides.then(|| {
         let w = match n.kind {
             Kind::Row => row(),
             Kind::Col | Kind::Window => col(),
             _ => el(),
         };
-        let clipped = eng.tree.closing.contains_key(&id) || !crate::fx::ride_settled(id);
-        crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped)
+        let closing = eng.tree.closing.contains_key(&id);
+        let clipped = closing || !crate::fx::ride_settled(id);
+        let w = crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped);
+        // A popover that isn't its button's own glass lets its content go at once as it closes,
+        // as `build_node` does for other closing glass.
+        if closing && crate::fx::unified_trigger(&eng.tree, id).is_none() {
+            w.child_exit(rune::Transition::opacity().springs(rune::SpringPair::new(CONTENT_OUT, CONTENT_OUT)))
+        } else {
+            w
+        }
     });
     for (i, c) in n.children.iter().enumerate() {
         let Some(child) = eng.tree.get(*c) else {
@@ -106,12 +113,8 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
         let mut ce = if over { build_over(s, eng, *c) } else { build(s, eng, *c) };
         if rides && p.enter.is_none() && p.exit.is_none() {
             ce = crate::fx::ride(ce, *c);
-        } else if let Some(spring) = morph.filter(|_| p.enter.is_none() && p.exit.is_none()) {
-            ce = if kin_morph {
-                reveal_kin(ce, spring)
-            } else {
-                reveal(ce, spring, grow_from.unwrap_or(([0.5, 0.5], None)))
-            };
+        } else if let Some(spring) = morph.filter(|_| kin_morph && p.enter.is_none() && p.exit.is_none()) {
+            ce = reveal_kin(ce, spring);
         } else if absorbed {
             // Gone at once, as UIKit's button icon is when its menu starts out of it.
             ce = ce.opacity(0.0).scale(0.65);
@@ -135,15 +138,23 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
     }
 }
 
-/// Whether `id` is a menu morphing out of its button and back (`fx::unified_trigger`), whose
-/// content rides in a box of its own (`children`).
-fn rides(eng: &Engine, id: u32, p: &Props) -> bool {
-    crate::fx::morph_spring(p).is_some() && !crate::fx::is_kin_morph(eng, p) && crate::fx::unified_trigger(&eng.tree, id).is_some()
+/// Whether `id` is a menu or popover growing out of its button, whose content rides in a box of
+/// its own (`children`).
+fn rides(eng: &Engine, p: &Props) -> bool {
+    crate::fx::morph_spring(p).is_some() && !crate::fx::is_kin_morph(eng, p)
 }
 
-/// How a riding menu lays out its content: the box the content rides in takes it over.
+/// How a riding menu lays out its content: the box the content rides in takes it over, filling the
+/// menu (a popover of fixed height keeps its scrolling list inside it) and hugging its content when
+/// the menu does.
 fn inner_layout(p: &Props) -> Props {
     Props {
+        grow: Some(1.0),
+        basis: Some(crate::props::Size::Str("auto".into())),
+        shrink: true,
+        min_w: Some(crate::props::Size::Pt(0.0)),
+        min_h: Some(crate::props::Size::Pt(0.0)),
+        self_align: Some("stretch".into()),
         pad: p.pad,
         px: p.px,
         py: p.py,
@@ -201,18 +212,6 @@ fn sees_through(p: &Props) -> bool {
     p.backdrop_blur.is_some_and(|b| b > 0.0) || p.fill.as_ref().is_some_and(|c| c.0.a < 1.0)
 }
 
-/// Brings a `morphFrom` glass's content in with the glass: there to press from the first frame,
-/// growing out of the source's side (see `source_origin`) on the glass's own spring as it fades in.
-/// It's uncovered from the source's edge as it grows, with a brief enter delay so text never
-/// peeks outside the budding glass bridge on the first frames.
-pub fn reveal(e: El, spring: rune::Spring, (from, edge): ([f32; 2], Option<rune::Edge>)) -> El {
-    let mut grow = rune::Transition::scale_anchor(0.58, rune::Vec2::new(from[0], from[1])).allow_small_scale().combined(rune::Transition::opacity());
-    if let Some(edge) = edge {
-        grow = grow.combined(rune::Transition::reveal(edge));
-    }
-    e.transition(grow.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(spring.duration * 0.14)
-}
-
 /// Content inside a `kin` group pinch-off (e.g. scroll-to-bottom button budding out of the
 /// composer): rides upward centered inside the emerging glass droplet while scaling & fading cleanly.
 pub fn reveal_kin(e: El, spring: rune::Spring) -> El {
@@ -220,24 +219,6 @@ pub fn reveal_kin(e: El, spring: rune::Spring) -> El {
         .combined(rune::Transition::scale(0.42).allow_small_scale())
         .combined(rune::Transition::opacity());
     e.transition(bud.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(0.025)
-}
-
-/// Where a `morphFrom` element's source sits, in units of the element's size, for its content
-/// to grow out of, and the edge it's on: the anchor's side and alignment (a menu above its
-/// button, aligned to the start, grows from its bottom-left corner); its centre without an anchor.
-fn source_origin(p: &Props) -> ([f32; 2], Option<rune::Edge>) {
-    let Some(a) = &p.anchor else { return ([0.5, 0.5], None) };
-    let along = match a.align.as_deref() {
-        Some("center") => 0.5,
-        Some("end") => 1.0,
-        _ => 0.0,
-    };
-    match a.side.as_deref() {
-        Some("top") => ([along, 1.0], Some(rune::Edge::Bottom)),
-        Some("left") => ([1.0, along], Some(rune::Edge::Trailing)),
-        Some("right") => ([0.0, along], Some(rune::Edge::Leading)),
-        _ => ([along, 0.0], Some(rune::Edge::Top)),
-    }
 }
 
 /// A `morphFrom` glass's border and shadows, which only fit its own shape: they come in as the
@@ -328,7 +309,7 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     let e = build_kind(s, eng, id, n, p);
     WHOLE.set(whole);
     OVER.set(over);
-    let e = if rides(eng, id, p) {
+    let e = if rides(eng, p) {
         style::apply(e, &outer_layout(p))
     } else if !closing && crate::fx::morphs(p) {
         style::apply(e, &crate::fx::without_chrome(p))
@@ -365,9 +346,9 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
 
 fn build_kind(s: &Win, eng: &Engine, id: u32, n: &Node, p: &Props) -> El {
     match n.kind {
-        Kind::Row => crate::fx::over(children(s, eng, id, n, crate::fx::under(row(), id, p)), id, p),
-        Kind::Col | Kind::Window => crate::fx::over(children(s, eng, id, n, crate::fx::under(col(), id, p)), id, p),
-        Kind::Box => crate::fx::over(children(s, eng, id, n, crate::fx::under(el(), id, p)), id, p),
+        Kind::Row => crate::fx::over(children(s, eng, id, n, crate::fx::under(row(), id, p, rides(eng, &n.props))), id, p),
+        Kind::Col | Kind::Window => crate::fx::over(children(s, eng, id, n, crate::fx::under(col(), id, p, rides(eng, &n.props))), id, p),
+        Kind::Box => crate::fx::over(children(s, eng, id, n, crate::fx::under(el(), id, p, rides(eng, &n.props))), id, p),
         Kind::Text => match eng.tree.get(n.parent).filter(|x| x.kind != Kind::Text).and_then(|x| text::inherit(p, &x.props)) {
             Some(inherited) => text::build(&inherited),
             None => text::build(p),

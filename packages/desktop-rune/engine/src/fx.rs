@@ -506,12 +506,13 @@ pub fn without_chrome(p: &Props) -> Props {
 }
 
 /// The slots painted under the element's children: its occluder mark (`lit`) and its `fx` layers
-/// placed under (the default).
-pub fn under(mut e: El, id: u32, p: &Props) -> El {
+/// placed under (the default). `rides`: a morph whose content rides its glass (`view::rides`),
+/// whose border and shadows come in on the glass's own clock too (`Ride::chrome`).
+pub fn under(mut e: El, id: u32, p: &Props, rides: bool) -> El {
     if let Some(spring) = morph_spring(p)
         && (p.border.is_some() || p.shadow.is_some() || p.shadows.is_some())
     {
-        e = e.child(crate::view::reveal_chrome(morph_chrome(id, p), spring));
+        e = e.child(if rides { morph_chrome(id, p).live_opacity(&chrome_live(id)) } else { crate::view::reveal_chrome(morph_chrome(id, p), spring) });
     }
     if p.lit.is_some() {
         e = e.child(slot(id, 0, OCCLUDER, 0.0, p));
@@ -837,6 +838,8 @@ thread_local! {
     static CONTENT: std::cell::RefCell<HashMap<u32, std::rc::Rc<ContentLive>>> = std::cell::RefCell::new(HashMap::new());
     /// The blob each unified morph's content is clipped to, by menu node.
     static CLIPS: std::cell::RefCell<HashMap<u32, std::rc::Rc<ClipLive>>> = std::cell::RefCell::new(HashMap::new());
+    /// How much of each riding morph's border and shadows is shown, by menu node (`Ride::chrome`).
+    static CHROME: std::cell::RefCell<HashMap<u32, rune::Live<f32>>> = std::cell::RefCell::new(HashMap::new());
     /// Unified morphs settled open: their content lies as laid out, unclipped.
     static SETTLED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
 }
@@ -910,37 +913,58 @@ impl ContentLive {
     }
 }
 
-/// The live transform of `node`, a unified morph's content: made `hidden` (as a
+/// The live transform of `node`, a riding morph's content: made `hidden` (as a
 /// menu's content is on the frame the menu appears) the first time it's asked for.
 pub fn content_live(node: u32, hidden: bool) -> std::rc::Rc<ContentLive> {
     CONTENT.with(|c| c.borrow_mut().entry(node).or_insert_with(|| std::rc::Rc::new(ContentLive::new(hidden))).clone())
 }
 
-/// One unified morph's content to move for the coming frame.
+/// The opacity of `node`'s border and shadows (a riding morph's chrome child), hidden until
+/// `fx::Comp` first draws its glass.
+fn chrome_live(node: u32) -> rune::Live<f32> {
+    CHROME.with(|c| c.borrow_mut().entry(node).or_insert_with(|| rune::Live::new(0.0)).clone())
+}
+
+/// One morph's content to move for the coming frame. Content rides its glass's own clock
+/// (`Morph::t0`), never a transition of its own: Rune holds motion a late frame starts for that
+/// frame's overrun (`FrameClock::presented`) while the glass keeps real time, so a slow first
+/// frame (shaders compiled on first use) left the glass open at full size around content still
+/// fading in.
 struct Ride {
     node: u32,
     to: Shape,
     /// The blob as it will be drawn next frame, `None` once settled open (content at rest).
     next: Option<Pose>,
     closing: bool,
+    /// How much of the morph's border and shadows shows next frame: they only fit its own
+    /// shape, so they come in as the glass nears it.
+    chrome: f32,
 }
 
-/// Binds `e`, the content `node` of an opening unified morph, to its live transform (see
+/// The chrome's opacity `tau` seconds into an opening morph on `spring`.
+fn chrome_shown(spring: Spring, tau: f32) -> f32 {
+    smoothstep(spring.duration * 0.5, spring.duration * 0.85, tau)
+}
+
+/// Binds `e`, the content `node` of an opening morph, to its live transform (see
 /// `ContentLive`), starting hidden.
 pub fn ride(e: El, node: u32) -> El {
     let l = content_live(node, true);
     e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur).live_opacity(&l.opacity)
 }
 
-/// Moves each unified morph's content with its blob for the coming frame: anchored to the
+/// Moves each riding morph's content with its blob for the coming frame: anchored to the
 /// morph's origin edge (so leading text stays pinned inside the clip), subtly scaled up to 1.0
 /// with the bubble (never inflated > 1.0 by spring overshoot), and eased cleanly in blur and
 /// opacity on both open and close with zero end-of-animation snap.
 fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
     let mut live: HashSet<u32> = HashSet::new();
     let mut clips: HashSet<u32> = HashSet::new();
+    let mut chromes: HashSet<u32> = HashSet::new();
     for r in rides {
         let Some(n) = eng.tree.get(r.node) else { continue };
+        chromes.insert(r.node);
+        chrome_live(r.node).set(r.chrome);
         let Some(([ex, ey, ew, eh], _)) = rt.presented(&crate::view::rune_key(r.node, &n.props)) else { continue };
         clips.insert(r.node);
         let clip = clip_live(r.node);
@@ -1008,17 +1032,28 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
                 let t = pose.tau;
                 (RIDE_BLUR, 1.0 - smoothstep(0.0, 0.13, t))
             } else {
-                (RIDE_BLUR, smoothstep(0.04 * OPEN_TIME_SCALE, 0.20 * OPEN_TIME_SCALE, pose.tau))
+                // In from the first frames, so the menu is readable as it grows rather than after.
+                (RIDE_BLUR, smoothstep(0.0, 0.16 * OPEN_TIME_SCALE, pose.tau))
             };
             l.set(k, offset, blur, opacity);
         }
     }
     CLIPS.with(|m| m.borrow_mut().retain(|n, _| clips.contains(n)));
+    CHROME.with(|m| {
+        m.borrow_mut().retain(|n, l| {
+            let keep = chromes.contains(n);
+            if !keep {
+                l.set(1.0);
+            }
+            keep
+        })
+    });
     CONTENT.with(|m| {
         m.borrow_mut().retain(|n, l| {
             let keep = live.contains(n);
-            if !keep {
-                // Left at rest for whatever still holds it.
+            // Left at rest for whatever still holds it; rows a closing menu let go keep the pose
+            // they're leaving in.
+            if !keep && eng.tree.get(*n).is_some() {
                 l.set(1.0, [0.0; 2], 0.0, 1.0);
             }
             keep
@@ -1099,6 +1134,9 @@ struct Morph {
     t0: f64,
     /// How round a unified morph's blob was when it last turned around (see `roundness`).
     round0: f32,
+    /// When a non-unified morph's content was last posed for (`Ride`): a pose set while one frame
+    /// draws shows on the next, so that's when its glass is drawn there.
+    posed: Option<f64>,
     seen: bool,
 }
 
@@ -1522,6 +1560,7 @@ impl Compositor<Win> for Comp {
                                                 target: 1.0,
                                                 t0: now,
                                                 round0: 1.0,
+                                                posed: None,
                                                 seen: false,
                                             })
                                         }),
@@ -1532,7 +1571,13 @@ impl Compositor<Win> for Comp {
                                             closed.push(node);
                                             continue;
                                         }
-                                        None => {}
+                                        // No source to grow out of: drawn in place, its content at rest
+                                        // (it would otherwise wait hidden for a ride that never comes).
+                                        None => {
+                                            if !is_kin_morph(eng, p) {
+                                                rides.push(Ride { node, to: shape, next: None, closing: false, chrome: 1.0 });
+                                            }
+                                        }
                                         Some(m) => {
                                             m.seen = true;
                                             if closing {
@@ -1600,13 +1645,45 @@ impl Compositor<Win> for Comp {
                                                         lens.morph = 0.0;
                                                     }
                                                 }
-                                                rides.push(Ride { node, to: m.to, next: pose.map(|_| m.pose(from, m.to, axis, now + frame_dt)), closing });
+                                                let next = pose.map(|_| m.pose(from, m.to, axis, now + frame_dt));
+                                                let chrome = match &next {
+                                                    _ if closing => 0.0,
+                                                    Some(n) => chrome_shown(m.open, n.tau),
+                                                    None => 1.0,
+                                                };
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome });
                                             } else if !kin {
                                                 alpha = morph_alpha(at);
                                             }
                                             if !m.unified {
                                             moving |= !settled;
                                             let from = if kin { tucked(m.from, shape) } else { m.from };
+                                            // Its content rides the glass as it grows (`Ride`). A pose set now
+                                            // shows on the next frame, so the glass is drawn where the content
+                                            // posed last frame shows, and the content posed for the next: the
+                                            // two move as one, through a slow frame too (one that shaders
+                                            // compiled on first use hold up), never the glass ahead.
+                                            let (at, at_c) = if !kin && !settled {
+                                                let shown = m.posed.filter(|&t| t >= m.t0).unwrap_or(now);
+                                                let at = m.at(shown).0;
+                                                (at, at.clamp(0.0, 1.0))
+                                            } else {
+                                                (at, at_c)
+                                            };
+                                            if !kin {
+                                                let posed = now + frame_dt;
+                                                m.posed = (!settled).then_some(posed);
+                                                let next = (!settled).then(|| {
+                                                    let a = m.at(posed).0;
+                                                    Pose { shape: mix_shape(from, m.to, if closing { a.max(0.0) } else { a }), tau: (posed - m.t0).max(0.0) as f32 }
+                                                });
+                                                let chrome = match &next {
+                                                    _ if closing => 0.0,
+                                                    Some(n) => chrome_shown(m.open, n.tau),
+                                                    None => 1.0,
+                                                };
+                                                rides.push(Ride { node, to: m.to, next, closing, chrome });
+                                            }
                                             let mut morphed = mix_shape(from, shape, if closing { at.max(0.0) } else { at });
                                             if closing && !kin && !settled {
                                                 let (fc, tc) = (centre(from), centre(shape));

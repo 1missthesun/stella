@@ -50,6 +50,8 @@ export type EngineEventOf = {
   mic: Extract<import("../bridge").EngineEvent, { t: "mic" }>;
 };
 
+import { onEngineEvent as kernelOnEngineEvent } from "../kernel/bridge-io";
+
 type BridgeModule = {
   engine?: EngineApi;
   onEngineEvent?: (t: string, handler: (event: any) => void) => () => void;
@@ -57,27 +59,23 @@ type BridgeModule = {
 
 let bridge: BridgeModule | null = null;
 
-/** Attaches the engine bridge; until then (and in a headless host) the fallbacks answer. */
-/** `module` is host/bridge.ts; its `engine` and `onEngineEvent` exports are used when present. */
+const kernelOnEvent = kernelOnEngineEvent as (t: string, handler: (event: any) => void) => () => void;
+
+/** Attaches the engine bridge API; engine events route directly through Kernel `bridge-io`. */
 export function attachEngine(module: object) {
-  bridge = module as BridgeModule;
-  for (const [t, handlers] of pendingListeners) for (const h of handlers) bridge.onEngineEvent?.(t, h);
+  const next = module as BridgeModule;
+  bridge = {
+    engine: next.engine ?? bridge?.engine,
+    onEngineEvent: kernelOnEvent,
+  };
 }
 
 export function engine(): EngineApi | null {
   return bridge?.engine ?? null;
 }
 
-const pendingListeners = new Map<string, Set<(event: any) => void>>();
-
 export function onEngine<K extends keyof EngineEventOf>(t: K, handler: (event: EngineEventOf[K]) => void): () => void {
-  if (bridge?.onEngineEvent) return bridge.onEngineEvent(t, handler);
-  let set = pendingListeners.get(t);
-  if (!set) pendingListeners.set(t, (set = new Set()));
-  set.add(handler);
-  return () => {
-    set!.delete(handler);
-  };
+  return kernelOnEvent(t, handler);
 }
 
 const warned = new Set<string>();

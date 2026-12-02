@@ -1,4 +1,5 @@
 import { app, dialog } from "../../host/platform/index.ts";
+import { currentHostScope } from "../../host/kernel/host-scope.ts";
 import { getCompileCacheDir } from "node:module";
 import { resolveAppInstall } from "../app-identity.js";
 import {
@@ -24,6 +25,9 @@ export const initMainProcessLogging = (stellaAppDir: string): FileLogger => {
   const logger = initFileLogger(stellaAppDir, "main");
   if (registered) return logger;
   registered = true;
+  currentHostScope()?.onDispose(() => {
+    logger.close();
+  });
 
   installMainCrashHandling(logger, {
     showUncaught: (error) => {

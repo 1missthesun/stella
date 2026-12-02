@@ -9,6 +9,7 @@ import type { Session } from "./session";
 import { engine, onEngine, warnOnce, type EngineBounds } from "./engine";
 import { primaryDisplaySync } from "./screen";
 import { app, type PreventableEvent } from "./app";
+import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
 
 export type Rectangle = { x: number; y: number; width: number; height: number };
 
@@ -111,6 +112,8 @@ class HostWindows {
     return () => { this.listeners.delete(listener); };
   };
 
+  listenerCount() { return this.listeners.size; }
+
   private readonly kept = new Map<string, { json: string; snapshot: WindowSnapshot }>();
   private list: WindowSnapshot[] = [];
 
@@ -154,7 +157,7 @@ export class View extends EventEmitter {
   protected bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 };
   protected visible = true;
   protected backgroundColor = "#00000000";
-  constructor(_options?: unknown) { super(); }
+  constructor(_options?: unknown) { super(); attachHostScopeToEmitter(this); }
   addChildView(view: View, index?: number) {
     const at = this.children.indexOf(view);
     if (at >= 0) this.children.splice(at, 1);
@@ -186,8 +189,10 @@ export class WebContentsView extends View {
       browser: true,
     });
     this.webContents.owner = this as unknown as { id: number };
-    this.webContents.on("did-start-loading", () => viewChanged());
-    this.on("bounds-changed", () => this.webContents.setPageSize(this.bounds.width, this.bounds.height));
+    runAsKernel(() => {
+      this.webContents.on("did-start-loading", () => viewChanged());
+      this.on("bounds-changed", () => this.webContents.setPageSize(this.bounds.width, this.bounds.height));
+    });
   }
 }
 
@@ -282,6 +287,7 @@ export class BrowserWindow extends BaseWindow {
   constructor(options: WindowOptions = {}) {
     super();
     this.setMaxListeners(0);
+    attachHostScopeToEmitter(this);
     this.options = options;
     const offscreen = Boolean(options.webPreferences?.offscreen);
     this.webContents = new WebContents({
@@ -324,18 +330,20 @@ export class BrowserWindow extends BaseWindow {
       representedFilename: "",
       documentEdited: false,
     };
-    this.webContents.on("did-start-loading", () => hostWindows.changed());
-    this.webContents.on("did-finish-load", () => {
-      if (!this.shownOnce.value) {
-        this.shownOnce.value = true;
-        this.emit("ready-to-show");
+    runAsKernel(() => {
+      this.webContents.on("did-start-loading", () => hostWindows.changed());
+      this.webContents.on("did-finish-load", () => {
+        if (!this.shownOnce.value) {
+          this.shownOnce.value = true;
+          this.emit("ready-to-show");
+        }
+      });
+      this.webContents.on("page-title-updated", (_e: unknown, title: string) => { this.state.title = title; hostWindows.changed(); });
+      if (this.webContents.isOffscreen() || options.adoptTarget) {
+        this.webContents.setPageSize(width, height);
+        this.on("resize", () => this.webContents.setPageSize(this.state.bounds.width, this.state.bounds.height));
       }
     });
-    this.webContents.on("page-title-updated", (_e: unknown, title: string) => { this.state.title = title; hostWindows.changed(); });
-    if (this.webContents.isOffscreen() || options.adoptTarget) {
-      this.webContents.setPageSize(width, height);
-      this.on("resize", () => this.webContents.setPageSize(this.state.bounds.width, this.state.bounds.height));
-    }
     hostWindows.add(this);
     app.emit("web-contents-created", {}, this.webContents);
     app.emit("browser-window-created", {}, this);
@@ -614,8 +622,10 @@ export function openWindowFrom(openerWindow: BrowserWindow, url: string, frameNa
   return win;
 }
 
-onEngine("window", (event) => {
-  hostWindows.get(event.id)?.handleEngineEvent(event.kind, event.bounds, event);
+runAsKernel(() => {
+  onEngine("window", (event) => {
+    hostWindows.get(event.id)?.handleEngineEvent(event.kind, event.bounds, event);
+  });
 });
 
 WebContents.host.onPopup = (opener, targetId, url) => { openChromiumPopup(opener, targetId, url); };

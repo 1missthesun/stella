@@ -15,6 +15,11 @@ type WindowLike = { isDestroyed(): boolean; readonly webContents: EventTarget };
 
 export class UiEvent<P = void> {
   declare private readonly payload: (payload: P) => void;
+  readonly name?: string;
+
+  constructor(name?: string) {
+    this.name = name;
+  }
 
   send(contents: EventTarget, ...payload: PayloadArgs<P>): void {
     if (contents.isDestroyed()) return;
@@ -28,7 +33,22 @@ export class UiEvent<P = void> {
   }
 }
 
-export const uiEvent = <P = void>() => new UiEvent<P>();
+const internedEvents = new Map<string, UiEvent<any>>();
+
+/**
+ * Creates (or returns the Kernel-interned) typed UI event. Passing a stable `name` preserves object
+ * identity across hot-swapped host/main generations so already-mounted UI listeners keep receiving
+ * events without resubscribing.
+ */
+export const uiEvent = <P = void>(name?: string): UiEvent<P> => {
+  if (!name) return new UiEvent<P>();
+  let existing = internedEvents.get(name);
+  if (!existing) {
+    existing = new UiEvent<P>(name);
+    internedEvents.set(name, existing);
+  }
+  return existing as UiEvent<P>;
+};
 
 /** One WebContents' UI listeners, by event. */
 export class UiEventListeners {

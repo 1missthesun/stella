@@ -11,6 +11,7 @@ import path from "node:path";
 import { isLowMemoryWindowsDevice } from "@stella/node-shared/shared/resource-profile";
 import { engine, onEngine, warnOnce } from "./engine";
 import { ProcessSingleton } from "./process-singleton";
+import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
 
 const home = os.homedir();
 
@@ -72,6 +73,7 @@ class App extends EventEmitter {
   constructor() {
     super();
     this.setMaxListeners(0);
+    attachHostScopeToEmitter(this);
   }
 
   configure(options: { appPath: string; version?: string; name?: string }) {
@@ -298,14 +300,16 @@ const deliverOpenUrl = (url: string) => {
   }
   app.emit("open-url", preventable(), url);
 };
-app.on("newListener", (name) => {
-  if (name !== "open-url" || pendingOpenUrls.length === 0) return;
-  queueMicrotask(() => {
-    for (const url of pendingOpenUrls.splice(0)) app.emit("open-url", preventable(), url);
+runAsKernel(() => {
+  app.on("newListener", (name) => {
+    if (name !== "open-url" || pendingOpenUrls.length === 0) return;
+    queueMicrotask(() => {
+      for (const url of pendingOpenUrls.splice(0)) app.emit("open-url", preventable(), url);
+    });
   });
+  onEngine("open-url", (event) => deliverOpenUrl(event.url));
+  // The app was reopened (macOS: its Dock icon, or opening it again while it runs). Main owns which
+  // window is primary and shows it again (a close only hides it), so the engine hands the reopen
+  // here instead of unhiding a native window itself: Electron's "activate".
+  onEngine("reopen", (event) => app.emit("activate", preventable(), event.visible));
 });
-onEngine("open-url", (event) => deliverOpenUrl(event.url));
-// The app was reopened (macOS: its Dock icon, or opening it again while it runs). Main owns which
-// window is primary and shows it again (a close only hides it), so the engine hands the reopen
-// here instead of unhiding a native window itself: Electron's "activate".
-onEngine("reopen", (event) => app.emit("activate", preventable(), event.visible));

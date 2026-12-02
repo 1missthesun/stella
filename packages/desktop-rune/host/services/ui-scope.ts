@@ -27,8 +27,8 @@ const GENERATION_FRAME = /\?swap=(\d+)/;
 /** A file of many modules (the UI's boot file, ui-registry.ts): which generation a line's code belongs to. */
 const FILE_FRAME = /([^\s(]+\?swapfile):(\d+):\d+/;
 const fileLines = new Map<string, (line: number) => number | undefined>();
-/** Host files the UI reaches a registration through (DOM stand-ins, its desktop API and UI event listeners, this file); the frame past them decides. */
-const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|services[/\\](ui-scope|desktop-api)\.|platform[/\\]ui-events\.)|[/\\]main[/\\]api[/\\]define\.|\(native|at native|\[native code\]/;
+/** Host files the UI reaches a registration through (DOM stand-ins, kernel facades, its desktop API and UI event listeners, this file); the frame past them decides. */
+const TRANSPARENT_FRAME = /[/\\]host[/\\](dom[/\\]|kernel[/\\]|services[/\\](ui-scope|desktop-api)\.|platform[/\\]ui-events\.)|[/\\]main[/\\]api[/\\]define\.|\(native|at native|\[native code\]/;
 const NATIVE_FRAME = /\(native|at native|\[native code\]/;
 const BUNDLE_POS = /:(\d+):(\d+)\)?$/;
 type HostBundleTransparent = { file: string; transparent: Record<string, Array<[number, number]>> };

@@ -12,6 +12,8 @@ import { createDisplayApi } from "../api/display.js";
 import { createLocalChatApi } from "../api/local-chat.js";
 import { createNativeIntegrationApi } from "../api/native-integration.js";
 import { app, BrowserWindow, powerMonitor, shell } from "../../host/platform/index.ts";
+import { hostDialogs, hostSwapHooks } from "../../host/kernel/platform-vault.ts";
+import { mediaPage, voicePage } from "../../host/media/media-page.ts";
 import { toggleRealtimeVoice, } from "../services/realtime-voice-control.js";
 import { WakewordService } from "../services/wakeword-service.js";
 import { loadLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
@@ -245,6 +247,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getAllWindows: () => getAllWindows(context),
     });
     state.uiStateKvStore = uiStateKv.store;
+    state.uiStateKvDispose = uiStateKv.dispose;
     const captureApi = createCaptureApi({
         captureService: services.captureService,
         windowManager: state.windowManager,
@@ -256,6 +259,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getBackendUrl: () => services.authService.getBackendUrl(),
         getToken: (request) => services.authService.getBackendToken(request),
     });
+    state.backendLiveDispose = backendLive.dispose;
+    state.backendLiveSnapshot = backendLive.snapshotWatches;
+    if (Array.isArray(state.handover?.backendLive?.watches) && state.handover.backendLive.watches.length > 0) {
+        backendLive.restoreWatches(state.handover.backendLive.watches);
+    }
     state.processRuntime.registerCleanup("before-quit", "backend-live", backendLive.dispose);
     const memorySyncApi = createMemorySyncApi({
         service: services.memorySync,
@@ -407,6 +415,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getAuthToken: () => services.authService.getAuthToken(),
         getBackendUrl: () => services.authService.getBackendUrl(),
     });
+    let isDictationActive = () => false;
     if (!state.appSourceService) {
         const stellaWindowFocused = () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && window.isFocused());
         const updateTransition = state.updateTransition ?? new UpdateTransition({
@@ -434,6 +443,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             requestRuntimeRestart: () => state.stellaHostRunner?.requestRuntimeRestart(),
             applyRuntimeChanges: (paths) => state.stellaHostRunner?.applyRuntimeChanges(paths),
             applyRendererChanges: (paths, options) => state.rendererSource?.applyChanges(paths, options),
+            freshUiBuilder: () => state.rendererSource?.freshBuilder?.(),
+            swapHostMain: (req) => hostSwapHooks.swapHostMain(req),
             userQuietFor: async () => {
                 if (state.showStella?.isActive()) return 0;
                 const window = state.windowManager?.getFullWindow() ?? null;
@@ -441,6 +452,20 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 return (await state.rendererSource?.quietFor()) ?? null;
             },
             recordingOpen: () => Boolean(state.showStella?.isActive()),
+            voiceActive: () => Boolean(services.uiStateService.state.isVoiceRtcActive || mediaPage.isBusy || voicePage.isBusy),
+            dictationActive: () => isDictationActive(),
+            meetingCaptureActive: async () => {
+                const controller = state.meetingCaptureController;
+                if (!controller) return false;
+                try {
+                    const status = await controller.status();
+                    return Boolean(status && (status.state === "recording" || status.state === "paused"));
+                }
+                catch {
+                    return false;
+                }
+            },
+            pendingDialogs: () => hostDialogs.pending.size > 0,
             replying: async () => (await state.stellaHostRunner?.replying?.()) === true,
             stellaFocused: () => Boolean(state.showStella?.isActive()) || stellaWindowFocused(),
             isUserAway: () => {
@@ -564,6 +589,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             syncWakewordPause();
         },
     });
+    isDictationActive = () => Boolean(dictationTap.isActive?.());
     services.globalInputHook.setDictationTapHandlers({ isEnabled: dictationTap.isEnabled, toggle: dictationTap.toggle });
     const showStella = createShowStellaApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
@@ -608,10 +634,13 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     }, 0);
     const restartWakewordAfterResume = () => wakeword?.restart();
     powerMonitor.on("resume", restartWakewordAfterResume);
-    state.processRuntime.registerCleanup("will-quit", "wakeword-service", () => {
+    const disposeWakeword = () => {
         powerMonitor.removeListener("resume", restartWakewordAfterResume);
         wakeword?.dispose();
-    });
+        wakeword = null;
+    };
+    state.wakewordDispose = disposeWakeword;
+    state.processRuntime.registerCleanup("will-quit", "wakeword-service", disposeWakeword);
     state.deviceRequestHandlers = {
         readFile: display.readFileForRequest,
         readThumbnail: display.readThumbnailForRequest,

@@ -442,6 +442,25 @@ class MediaPage {
     if (this.sampleTimer) clearInterval(this.sampleTimer);
     this.sampleTimer = null;
   }
+
+  /** Whether any live media/voice session currently holds this page open. */
+  get isBusy(): boolean {
+    return this.users > 0;
+  }
+
+  /** Tears down timers and Chromium host before a host generation swap. */
+  dispose(): void {
+    if (this.lingerTimer) {
+      clearTimeout(this.lingerTimer);
+      this.lingerTimer = null;
+    }
+    this.stopSampling();
+    this.listeners.clear();
+    if (this.chromium) {
+      try { this.chromium.stop(); } catch {}
+      this.chromium = null;
+    }
+  }
 }
 
 export class PageObject {

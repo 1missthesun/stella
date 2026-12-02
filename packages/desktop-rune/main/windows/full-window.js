@@ -44,6 +44,9 @@ export class FullWindowController {
     getWindow() {
         return this.controller.getWindow();
     }
+    adopt(window) {
+        return this.controller.adopt(window);
+    }
     create(createOptions) {
         return this.controller.create(createOptions);
     }

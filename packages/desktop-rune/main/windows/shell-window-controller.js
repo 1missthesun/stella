@@ -1,4 +1,4 @@
-import { createShellWindow, loadShellRecoveryPage, reloadShellMainWindow, } from './shell-window-factory.js';
+import { attachShellWindow, createShellWindow, loadShellRecoveryPage, reloadShellMainWindow, } from './shell-window-factory.js';
 export class ShellWindowController {
     options;
     config;
@@ -9,6 +9,27 @@ export class ShellWindowController {
     }
     getWindow() {
         return this.window;
+    }
+    adopt(window) {
+        if (!window || window.isDestroyed()) {
+            return null;
+        }
+        attachShellWindow(window, {
+            mode: this.config.mode,
+            setupExternalLinkHandlers: this.options.setupExternalLinkHandlers,
+            onDidStartLoading: this.options.onDidStartLoading,
+            onDidFinishLoad: this.options.onDidFinishLoad,
+            onRenderProcessGone: this.options.onRenderProcessGone,
+            onDidFailLoad: this.options.onDidFailLoad,
+            onUnresponsive: this.options.onUnresponsive,
+            onResponsive: this.options.onResponsive,
+            onClosed: () => {
+                this.window = null;
+                this.options.onClosed?.();
+            },
+        });
+        this.window = window;
+        return window;
     }
     create(createOptions) {
         if (this.window && !this.window.isDestroyed()) {

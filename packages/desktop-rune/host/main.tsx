@@ -41,6 +41,7 @@ const fromBundle = (file: string): Host | null => {
 
 const bundle = await currentHostBundle();
 const bundled = bundle ? fromBundle(bundle) : null;
+const runtimeBootFile = bundled && bundle ? path.join(path.dirname(bundle), "host-runtime.js") : null;
 const host = bundled ?? (await import("./app"));
 bootMark(bundled ? "host-bundle-loaded" : "host-source-loaded");
-await host.runHost({ bundled: !!bundled });
+await host.runHost({ bundled: !!bundled, runtimeBootFile });

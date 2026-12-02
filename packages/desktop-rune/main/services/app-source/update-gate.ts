@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
+import { classifyDepsStatic, inspectStagedPackages } from "./dep-classify.js";
 
 export type GateResult = { ok: true } | { ok: false; output: string };
 
@@ -149,6 +150,7 @@ export const buildOnScratch = async (args: {
   cwd: string;
   commit: string;
   scratch: string;
+  nodeModulesSource?: string;
   background?: boolean;
   signal?: AbortSignal;
 }): Promise<ScratchBuild> => {
@@ -159,7 +161,7 @@ export const buildOnScratch = async (args: {
     let result;
     try {
       await writeTree(cwd, commit, scratch, options);
-      await linkNodeModules(cwd, scratch);
+      await linkNodeModules(args.nodeModulesSource ?? cwd, scratch);
       await copyEnvFiles(cwd, scratch);
       const builder = path.join(scratch, RUNE_HOST_BUILDER);
       result = await run(process.execPath, [builder], {
@@ -181,21 +183,110 @@ export const buildOnScratch = async (args: {
   }
 };
 
+export type StagedDepResult =
+  | { ok: true; pureJs: true; inspected: number; stagedDir: string; ms: number; cleanup: () => Promise<void> }
+  | { ok: true; pureJs: false; reason: string; ms: number }
+  | { ok: false; output: string; ms: number };
+
+/**
+ * Installs target manifests into a background scratch directory (`--frozen-lockfile --ignore-scripts`)
+ * warming Bun's cache AND running Stage 2 filesystem inspection (native binaries / lifecycle scripts)
+ * BEFORE the live checkout moves. Caller must call `result.cleanup()` when done if `pureJs === true`.
+ */
+export const stageAndClassifyDependencies = async (args: {
+  cwd: string;
+  to: string;
+  scratch: string;
+  targetSpecs: string[];
+  log: Log;
+  background?: boolean;
+  signal?: AbortSignal;
+}): Promise<StagedDepResult> => {
+  const { cwd, to, scratch, targetSpecs, log, background, signal } = args;
+  const startedAt = Date.now();
+  const cleanup = async () => {
+    await removeScratchDir(scratch).catch(() => undefined);
+  };
+  try {
+    await writeManifests(cwd, to, scratch, signal);
+    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
+    const install = await run(
+      bun,
+      ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", "--filter", "!./"],
+      { cwd: scratch, timeoutMs: 10 * 60_000, background: background ?? true, signal },
+    );
+    if (install.code !== 0) {
+      await cleanup();
+      const output = `${install.stdout}\n${install.stderr}`.trim().slice(-OUTPUT_LIMIT);
+      log("app-source.stage-deps-failed", { code: install.code, ms: Date.now() - startedAt });
+      return { ok: false, output: output || `bun install exited with code ${install.code}`, ms: Date.now() - startedAt };
+    }
+    const inspected = await inspectStagedPackages(scratch, targetSpecs);
+    const ms = Date.now() - startedAt;
+    log("app-source.stage-deps", {
+      code: 0,
+      pureJs: inspected.pureJs,
+      ...(inspected.pureJs ? { inspected: inspected.inspected } : { reason: inspected.reason }),
+      ms,
+    });
+    if (!inspected.pureJs) {
+      await cleanup();
+      return { ok: true, pureJs: false, reason: inspected.reason, ms };
+    }
+    return { ok: true, pureJs: true, inspected: inspected.inspected, stagedDir: scratch, ms, cleanup };
+  } catch (error) {
+    await cleanup();
+    return {
+      ok: false,
+      output: error instanceof Error ? error.message : String(error),
+      ms: Date.now() - startedAt,
+    };
+  }
+};
+
 export const checkMergedUpdate = async (
   cwd: string,
   commit: string,
   scratch: string,
   log: Log,
-  options: { background?: boolean; signal?: AbortSignal } = {},
+  options: { background?: boolean; signal?: AbortSignal; nodeModulesSource?: string } = {},
 ): Promise<GateResult> => {
   const files = await changedFiles(cwd, "HEAD", commit);
   if (files && !(await touchesBundleInputs(cwd, files))) {
     log("app-source.update-gate", { code: 0, ms: 0, skipped: "no build inputs changed" });
     return { ok: true };
   }
-  const result = await buildOnScratch({ cwd, commit, scratch, ...options });
-  log("app-source.update-gate", { code: result.ok ? 0 : 1, ms: result.ms });
-  return result.ok ? { ok: true } : { ok: false, output: result.output };
+  let stagedCleanup: (() => Promise<void>) | null = null;
+  let nodeModulesSource = options.nodeModulesSource;
+  try {
+    const hasDepFiles = files?.some((f) => f === "bun.lock" || f.endsWith("package.json")) ?? false;
+    if (!nodeModulesSource && hasDepFiles && files) {
+      const staticCls = await classifyDepsStatic(cwd, "HEAD", commit, files, options.signal);
+      if (staticCls.pureJs && (staticCls.added.length > 0 || staticCls.updated.length > 0)) {
+        const staged = await stageAndClassifyDependencies({
+          cwd,
+          to: commit,
+          scratch: `${scratch}-gate-deps`,
+          targetSpecs: [...staticCls.added, ...staticCls.updated],
+          log,
+          background: options.background,
+          signal: options.signal,
+        });
+        if (!staged.ok) {
+          return { ok: false, output: staged.output };
+        }
+        if (staged.pureJs) {
+          nodeModulesSource = staged.stagedDir;
+          stagedCleanup = staged.cleanup;
+        }
+      }
+    }
+    const result = await buildOnScratch({ cwd, commit, scratch, ...options, nodeModulesSource });
+    log("app-source.update-gate", { code: result.ok ? 0 : 1, ms: result.ms });
+    return result.ok ? { ok: true } : { ok: false, output: result.output };
+  } finally {
+    await stagedCleanup?.();
+  }
 };
 
 export const prepareInstallAhead = async (cwd: string, log: Log): Promise<boolean> => {

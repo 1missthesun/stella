@@ -51,8 +51,14 @@ export const createUiStateKvApi = (options: UiStateKvApiOptions) => {
     store.flushSync();
   });
 
+  const dispose = () => {
+    store.flushSync();
+    store.dispose();
+  };
+
   return {
     store,
+    dispose,
     api: {
       uiState: {
         snapshot: syncCall((): Record<string, string> => store.snapshot()),

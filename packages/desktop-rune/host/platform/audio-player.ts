@@ -4,6 +4,7 @@
 import { audioDevices as macAudioDevices, type AudioDevice } from "./macos-media";
 import { playAudioFile as playOnMac, type PlaybackEnd } from "./macos-audio-player";
 import { engine, onEngine } from "./engine";
+import { audioHooks } from "../kernel/platform-vault";
 
 export type { PlaybackEnd };
 
@@ -123,4 +124,10 @@ function startOnEngine(file: string, options: { volume: number; deviceId: string
 export async function audioDevices(): Promise<AudioDevice[]> {
   if (process.platform === "darwin") return macAudioDevices();
   return (await engine()?.audio.devices().catch(() => null)) ?? [];
+}
+
+/** Wires this reloadable generation's audio implementation into Kernel's `host/dom/` hooks. */
+export function registerAudioHooks(): void {
+  audioHooks.audioDevices = audioDevices;
+  audioHooks.playAudioFile = playAudioFile;
 }

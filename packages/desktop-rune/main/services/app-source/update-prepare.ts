@@ -4,12 +4,12 @@ import { removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
 import {
   buildOnScratch,
-  changesMainBundle,
   checkMergedUpdate,
+  stageAndClassifyDependencies,
   warmDependencies,
   type GateResult,
 } from "./update-gate.js";
-import { classifyUpdate, installs, relaunches, type UpdatePlan } from "./update-plan.js";
+import { classifyChangeSet, classifyUpdate, installs, type UpdatePlan } from "./update-plan.js";
 import { mergeInBackground, type ModelResolve } from "./update-merge.js";
 import { preparingProgress, type AppSourcePreparing } from "@stella/contracts/desktop/app-source";
 
@@ -35,6 +35,8 @@ export type PreparedUpdate = {
   to: string | null;
   gate: GateResult | null;
   bundles: boolean;
+  depsPureJs?: boolean;
+  depsReason?: string;
   dir: string;
   ms: number;
   resolve?: ResolveLevel;
@@ -350,33 +352,84 @@ export class UpdatePreparer {
       const paths = (await git(cwd, ["diff", "--name-only", job.head, to], options))
         .split("\n")
         .filter(Boolean);
+      const cls = await classifyChangeSet(cwd, job.head, to, paths, signal);
       const install = installs(paths);
-      const keep =
-        (relaunches(paths) || (await changesMainBundle(cwd, paths))) && !install ? dir : undefined;
+      const needsHostBuild = cls.mode === "restart" || cls.mode === "host-swap";
       const checked =
         plan.kind === "conflict" || (plan.kind === "clean" && !(job.trustIdenticalTree && plan.identical));
-      steps.expect([...(checked || keep ? (["check"] as const) : []), ...(install ? (["download"] as const) : [])]);
+      steps.expect([...(checked || needsHostBuild ? (["check"] as const) : []), ...(install ? (["download"] as const) : [])]);
       let gate: GateResult | null = null;
       let bundles = false;
-      if (checked) {
-        steps.enter("check");
-        gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, options);
-        bundles = Boolean(keep) && gate.ok;
-      } else if (keep) {
-        steps.enter("check");
-        const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, ...options });
-        bundles = built.ok;
-      }
-      if (install && (gate?.ok ?? true)) {
+      let depsPureJs: boolean | undefined;
+      let depsReason: string | undefined;
+
+      if (install && cls.mode === "host-swap") {
         steps.enter("download");
-        await warmDependencies({
+        const staged = await stageAndClassifyDependencies({
           cwd,
-          from: job.head,
           to,
           scratch: `${this.scratch}-deps`,
+          targetSpecs: cls.depSpecs,
           log: this.log,
+          background: true,
           signal,
         });
+        if (!staged.ok) {
+          gate = { ok: false, output: staged.output };
+        } else if (!staged.pureJs) {
+          depsPureJs = false;
+          depsReason = staged.reason;
+          if (checked) {
+            steps.enter("check");
+            gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, options);
+            bundles = gate.ok;
+          }
+        } else {
+          depsPureJs = true;
+          try {
+            steps.enter("check");
+            if (checked) {
+              gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, {
+                ...options,
+                nodeModulesSource: staged.stagedDir,
+              });
+              bundles = gate.ok;
+            } else {
+              const built = await buildOnScratch({
+                cwd,
+                commit: to,
+                scratch: this.scratch,
+                nodeModulesSource: staged.stagedDir,
+                ...options,
+              });
+              bundles = built.ok;
+              if (!built.ok) gate = { ok: false, output: built.output };
+            }
+          } finally {
+            await staged.cleanup();
+          }
+        }
+      } else {
+        if (checked) {
+          steps.enter("check");
+          gate = await checkMergedUpdate(cwd, to, this.scratch, this.log, options);
+          bundles = needsHostBuild && !install && gate.ok;
+        } else if (needsHostBuild && !install) {
+          steps.enter("check");
+          const built = await buildOnScratch({ cwd, commit: to, scratch: this.scratch, ...options });
+          bundles = built.ok;
+        }
+        if (install && (gate?.ok ?? true)) {
+          steps.enter("download");
+          await warmDependencies({
+            cwd,
+            from: job.head,
+            to,
+            scratch: `${this.scratch}-deps`,
+            log: this.log,
+            signal,
+          });
+        }
       }
       if (signal.aborted) throw new Error("Stopped.");
       const done = record({
@@ -384,6 +437,8 @@ export class UpdatePreparer {
         to,
         gate,
         bundles,
+        ...(depsPureJs !== undefined ? { depsPureJs } : {}),
+        ...(depsReason ? { depsReason } : {}),
         ...(resolvedBy ? { resolve: level, resolvedBy } : {}),
       });
       this.log("app-source.prepared", {

@@ -5,12 +5,8 @@ const shouldOpenDevTools = process.env.STELLA_OPEN_DEVTOOLS === '1';
 const loadShellMainWindow = (window, options) => {
     loadWindow(window, { mode: options.mode });
 };
-export const createShellWindow = (options) => {
-    const window = options.createWindow();
+export const attachShellWindow = (window, options) => {
     options.setupExternalLinkHandlers(window);
-    if (shouldOpenDevTools) {
-        window.webContents.openDevTools();
-    }
     window.webContents.on('did-start-loading', () => {
         options.onDidStartLoading?.();
     });
@@ -37,6 +33,14 @@ export const createShellWindow = (options) => {
     window.on('closed', () => {
         options.onClosed?.(window);
     });
+    return window;
+};
+export const createShellWindow = (options) => {
+    const window = options.createWindow();
+    if (shouldOpenDevTools) {
+        window.webContents.openDevTools();
+    }
+    attachShellWindow(window, options);
     loadShellMainWindow(window, options);
     return window;
 };

@@ -1,4 +1,4 @@
-import { app } from "../../host/platform/index.ts";
+import { app, BrowserWindow } from "../../host/platform/index.ts";
 import { hasMacPermission } from "../utils/macos-permissions.js";
 import path from "path";
 import { resolveStellaDataDir } from "./stella-data-dir.js";
@@ -42,9 +42,10 @@ const presentWindow = (context) => {
 };
 const initializeWindowShell = (context) => {
     const { config, lifecycle, services, state } = context;
-    const hold = pendingHold(app.getPath("userData"));
+    const handover = state.handover ?? null;
+    const hold = handover ? null : pendingHold(app.getPath("userData"));
     state.pendingUpdateHold = hold;
-    state.relaunchWindow = takeRelaunchWindow(app.getPath("userData"));
+    state.relaunchWindow = handover ? null : takeRelaunchWindow(app.getPath("userData"));
     state.rendererSource = serveRendererSource({
         partition: config.sessionPartition,
         log: (message) => getMainLogger()?.process("renderer.source", { message }),
@@ -108,6 +109,27 @@ const initializeWindowShell = (context) => {
 };
 const finalizeWindowLaunch = (context) => {
     const { config, services, state } = context;
+    const handover = state.handover ?? null;
+    if (handover) {
+        if (handover.startupPainted) {
+            state.appReady = true;
+            noteStartupAppPainted();
+        }
+        getMainLogger()?.process("startup.deferred-startup.trigger", {
+            trigger: "host-swap",
+            elapsedMs: Math.round(process.uptime() * 1000),
+        });
+        void startDeferredStartup(context);
+        if (process.platform === "darwin") {
+            app.on("browser-window-focus", () => {
+                if (context.state.isQuitting || !hasMacPermission("accessibility", false)) {
+                    return;
+                }
+                services.globalInputHook.start();
+            });
+        }
+        return;
+    }
     state.windowManager.createInitialWindows();
     const fullWindow = state.windowManager.getFullWindow();
     let deferredStartupTriggered = false;
@@ -151,6 +173,39 @@ const finalizeWindowLaunch = (context) => {
     }
 };
 export const createBootstrapInitialWindows = (context) => {
+    const handover = context.state.handover ?? null;
+    if (handover) {
+        const mainId = handover.windows?.mainWindowId;
+        const existingMain = typeof mainId === "number" ? BrowserWindow.fromId(mainId) : null;
+        const fullWindow = existingMain && !existingMain.isDestroyed()
+            ? context.state.windowManager.adoptFullWindow(existingMain)
+            : (context.state.windowManager.createInitialWindows(), context.state.windowManager.getFullWindow());
+        const overlayId = handover.windows?.overlayWindowId;
+        if (typeof overlayId === "number") {
+            const existingOverlay = BrowserWindow.fromId(overlayId);
+            if (existingOverlay && !existingOverlay.isDestroyed()) {
+                context.state.overlayController?.adopt(existingOverlay);
+            }
+        }
+        const companionId = handover.windows?.companionWindowId;
+        if (typeof companionId === "number") {
+            const existingPanel = BrowserWindow.fromId(companionId);
+            const allWins = BrowserWindow.getAllWindows();
+            const existingMark = allWins.find((w) => !w.isDestroyed() && w.snapshot().mode === "companion") ?? null;
+            context.state.companionController?.adopt({
+                markWindow: existingMark,
+                panelWindow: existingPanel && !existingPanel.isDestroyed() ? existingPanel : null,
+                visible: Boolean(handover.windows?.companionVisible),
+            });
+        }
+        if (fullWindow && Array.isArray(handover.windows?.viewerWindows) && handover.windows.viewerWindows.length > 0) {
+            context.state.viewerWindows?.adopt(fullWindow, handover.windows.viewerWindows);
+        }
+        if (handover.startupPainted) {
+            noteStartupAppPainted();
+        }
+        return;
+    }
     const hold = context.state.pendingUpdateHold;
     context.state.windowManager.createInitialWindows(hold ? { backgroundColor: hold.backgroundColor } : undefined);
     const fullWindow = context.state.windowManager.getFullWindow();

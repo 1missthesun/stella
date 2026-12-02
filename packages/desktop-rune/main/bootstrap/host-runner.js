@@ -327,7 +327,8 @@ const connectHostRunner = async (context) => {
     const connectBeganAt = Math.round(process.uptime() * 1000);
     logger?.process("startup.host-runner.connect", { elapsedMs: connectBeganAt });
     await runner.start();
-    if (context.config.startupRuntimeWarmupDelayMs > 0) {
+    const skipWarmupDelay = Boolean(state.handover?.runtimeDetached);
+    if (!skipWarmupDelay && context.config.startupRuntimeWarmupDelayMs > 0) {
         logger?.process("startup.host-runner.worker-warmup-delayed", {
             delayMs: context.config.startupRuntimeWarmupDelayMs,
             elapsedMs: Math.round(process.uptime() * 1000),

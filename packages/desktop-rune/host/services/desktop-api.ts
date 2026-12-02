@@ -7,6 +7,8 @@ import type { DesktopServices } from "../../main/api/index.ts";
 import { clone } from "../platform/clone";
 import { BrowserWindow, hostWindows } from "../platform/browser-window";
 import type { WebContents } from "../platform/web-contents";
+import { desktopApiVault } from "../kernel/platform-vault";
+import { currentHostScope } from "../kernel/host-scope";
 
 export type DesktopApi = UiFacing<DesktopServices> & {
   platform: NodeJS.Platform;
@@ -14,12 +16,19 @@ export type DesktopApi = UiFacing<DesktopServices> & {
 };
 
 let services: DesktopServices | null = null;
-const apis = new WeakMap<WebContents, DesktopApi>();
+const apis = new Map<WebContents, DesktopApi>();
 
 /** The services' API, once main has created them (main/bootstrap/ipc.js). */
 export function installDesktopServices(installed: DesktopServices) {
   if (services) throw new Error("The desktop services are already installed.");
   services = installed;
+  desktopApiVault.setProvider((contents) => rawDesktopApiFor(contents) as Record<string, any>, currentHostScope());
+}
+
+/** Releases this generation's desktop services and per-window API map on teardown (avoids ephemeron retention). */
+export function resetDesktopServices() {
+  services = null;
+  apis.clear();
 }
 
 const toUiError = (error: unknown): Error => {
@@ -35,10 +44,15 @@ const toUiError = (error: unknown): Error => {
 
 const cloneArgs = (args: unknown[]) => args.map(clone);
 
+const tagKind = <F extends Function>(fn: F, kind: "invoke" | "send" | "sync" | "event"): F => {
+  (fn as unknown as { __stellaApiKind: string }).__stellaApiKind = kind;
+  return fn;
+};
+
 function bind(method: unknown, caller: Caller): unknown {
   if (typeof method === "function") {
     const fn = method as (...args: unknown[]) => unknown;
-    return (...args: unknown[]) => invoke(() => fn(...cloneArgs(args)));
+    return tagKind((...args: unknown[]) => invoke(() => fn(...cloneArgs(args))), "invoke");
   }
   if (method instanceof ApiMethod) {
     const fn = method.fn;
@@ -47,14 +61,14 @@ function bind(method: unknown, caller: Caller): unknown {
       : (args: unknown[]) => fn!(...cloneArgs(args));
     switch (method.kind) {
       case "invoke":
-        return (...args: unknown[]) => invoke(() => run(args));
+        return tagKind((...args: unknown[]) => invoke(() => run(args)), "invoke");
       case "send":
-        return (...args: unknown[]) => { run(args); };
+        return tagKind((...args: unknown[]) => { run(args); }, "send");
       case "sync":
-        return (...args: unknown[]) => clone(run(args));
+        return tagKind((...args: unknown[]) => clone(run(args)), "sync");
       case "event": {
         const event = method.event!;
-        return (listener: (...payload: unknown[]) => void) => caller.sender.uiEvents.on(event, listener);
+        return tagKind((listener: (...payload: unknown[]) => void) => caller.sender.uiEvents.on(event, listener), "event");
       }
     }
   }
@@ -71,7 +85,7 @@ async function invoke(run: () => unknown): Promise<unknown> {
   }
 }
 
-export function desktopApiFor(contents: WebContents): DesktopApi {
+export function rawDesktopApiFor(contents: WebContents): DesktopApi {
   let api = apis.get(contents);
   if (!api) {
     if (!services) throw new Error("The desktop services aren't installed yet.");
@@ -81,8 +95,13 @@ export function desktopApiFor(contents: WebContents): DesktopApi {
       files: { getPathForFile: (file: File) => (file as { path?: string }).path ?? "" },
     };
     apis.set(contents, api);
+    contents.once("destroyed", () => { apis.delete(contents); });
   }
   return api;
+}
+
+export function desktopApiFor(contents: WebContents): DesktopApi {
+  return desktopApiVault.forContents(contents) as DesktopApi;
 }
 
 export function uiStateSnapshot(contents: WebContents): Record<string, string> {

@@ -389,6 +389,7 @@ export const createDictationApi = (options) => {
             process.platform === "darwin" &&
             currentShortcut === TAP_DICTATION_SHORTCUT,
         toggle: toggleDictation,
+        isActive: () => dictationActive || Boolean(openRouterTranscription),
         api: {
             dictation: {
                 /** @type {(payload: { requestId: string; wav: ArrayBuffer }) => { text: string } | Promise<{ text: string }>} */

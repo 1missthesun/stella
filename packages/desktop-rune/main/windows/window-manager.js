@@ -31,9 +31,9 @@ export class WindowManager {
     observedWindows = new WeakSet();
     paintedWindows = new WeakSet();
     // What was asked of a window before its page painted: the strongest ask wins once it has.
-    pendingPresentation = new WeakMap();
+    pendingPresentation = new Map();
     /** A held focused presentation's activation token, used when the window is revealed. */
-    pendingActivation = new WeakMap();
+    pendingActivation = new Map();
     transientReloadState = null;
     unresponsiveTimer = null;
     rendererExits = [];
@@ -179,6 +179,20 @@ export class WindowManager {
             return;
         clearTimeout(this.unresponsiveTimer);
         this.unresponsiveTimer = null;
+    }
+    adoptFullWindow(window) {
+        const adopted = this.fullWindowController.adopt(window);
+        if (!adopted) return null;
+        this.paintedWindows.add(adopted);
+        this.observeFullWindow(adopted);
+        this.rendererHealth.attach(adopted.webContents);
+        return adopted;
+    }
+    dispose() {
+        this.cancelTransientReload();
+        this.cancelUnresponsiveWatchdog();
+        this.pendingPresentation.clear();
+        this.pendingActivation.clear();
     }
     createFullWindow(createOptions) {
         const window = this.fullWindowController.create(createOptions);

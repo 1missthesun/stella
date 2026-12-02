@@ -3,6 +3,7 @@
 
 import { EventEmitter } from "node:events";
 import { engine, onEngine, type EngineDisplay } from "./engine";
+import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
 
 type Point = { x: number; y: number };
 
@@ -47,7 +48,7 @@ const distanceSq = (r: { x: number; y: number; width: number; height: number }, 
 };
 
 class Screen extends EventEmitter {
-  constructor() { super(); this.setMaxListeners(0); }
+  constructor() { super(); this.setMaxListeners(0); attachHostScopeToEmitter(this); }
   getPrimaryDisplay(): Display { void refreshDisplays(); return primary(); }
   getAllDisplays(): Display[] { void refreshDisplays(); return [...displays]; }
   getCursorScreenPoint(): Point { void refreshCursor(); return { ...cursor }; }
@@ -132,4 +133,6 @@ export async function cursorPoint(): Promise<Point> {
   return { ...cursor };
 }
 
-onEngine("display", () => { void refreshDisplays(); });
+runAsKernel(() => {
+  onEngine("display", () => { void refreshDisplays(); });
+});

@@ -35,6 +35,8 @@ let store: PeerStore | null = null;
 let chats: ComputerLink | null = null;
 let nearby: ReturnType<typeof createNearbyStore> | null = null;
 let confirms: ReturnType<typeof createConfirmStore> | null = null;
+let stopServeDevices: (() => void) | null = null;
+let stopTransportEvents: (() => void) | null = null;
 const pairedListeners = new Set<(device: P2pDevice) => void>();
 const acceptedListeners = new Set<(device: P2pDevice) => void>();
 /** The last pairing dialog's owner: each new one is newer, across restarts of this process too. */
@@ -128,7 +130,7 @@ export function startP2p(api: DesktopApi): void {
   nearby = createNearbyStore(transport);
   confirms = createConfirmStore(transport);
 
-  serveDevices(transport, {
+  stopServeDevices = serveDevices(transport, {
     name: computerName,
     platform: process.platform,
     piChat: runHere,
@@ -161,7 +163,7 @@ export function startP2p(api: DesktopApi): void {
     owner: { ...localOwnerApi(), driveFile: localDriveFile },
   });
 
-  transport.on((event) => {
+  stopTransportEvents = transport.on((event) => {
     if (event.kind === "device" && event.state === "paired" && event.device) {
       const device = { ...event.device, connected: false };
       for (const listener of pairedListeners) listener(device);
@@ -186,6 +188,24 @@ export function startP2p(api: DesktopApi): void {
   } else {
     store.noneToLoad();
   }
+}
+
+/** Releases all P2P listeners (including webContents.uiEvents subscriptions) before a host swap. */
+export function stopP2p(): void {
+  try { stopServeDevices?.(); } catch {}
+  stopServeDevices = null;
+  try { stopTransportEvents?.(); } catch {}
+  stopTransportEvents = null;
+  pairedListeners.clear();
+  acceptedListeners.clear();
+  shortEndedListeners.clear();
+  nearbyEndedListeners.clear();
+  localListeners.clear();
+  copies.clear();
+  store = null;
+  chats = null;
+  nearby = null;
+  confirms = null;
 }
 
 const waitFor = <T>(promise: Promise<T>, ms: number) =>

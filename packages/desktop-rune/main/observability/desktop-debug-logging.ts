@@ -1,4 +1,5 @@
 import { app, shell } from "../../host/platform/index.ts";
+import { currentHostScope } from "../../host/kernel/host-scope.ts";
 // The Node entry: Stella has no renderer processes whose console or IPC it would wire up.
 import log from "electron-log/node.js";
 import {
@@ -91,6 +92,24 @@ const cleanupOldRuns = async (
   );
 };
 
+const ORIG_CONSOLE_KEY = Symbol.for("stella.origConsole");
+
+function getOriginalConsole(): Record<string, unknown> {
+  const g = globalThis as Record<symbol, Record<string, unknown> | undefined>;
+  if (!g[ORIG_CONSOLE_KEY]) {
+    g[ORIG_CONSOLE_KEY] = {
+      error: console.error.bind(console),
+      warn: console.warn.bind(console),
+      info: console.info.bind(console),
+      log: console.log.bind(console),
+      debug: console.debug.bind(console),
+      verbose: (console as unknown as Record<string, unknown>).verbose,
+      silly: (console as unknown as Record<string, unknown>).silly,
+    };
+  }
+  return g[ORIG_CONSOLE_KEY]!;
+}
+
 export const initDesktopDebugLogging = (stellaAppDir: string): void => {
   if (initialized) return;
   initialized = true;
@@ -105,11 +124,17 @@ export const initDesktopDebugLogging = (stellaAppDir: string): void => {
       chmodSync(root, 0o700);
       chmodSync(run, 0o700);
     }
+    const origConsole = getOriginalConsole();
+    Object.assign(console, origConsole);
     log.transports.file.maxSize = 5 * 1024 * 1024;
     log.transports.file.resolvePathFn = (_variables, message) =>
       path.join(run, `${safeLogName(message?.scope ?? "main")}.log`);
     configureConsoleTransport();
     Object.assign(console, log.functions);
+    currentHostScope()?.onDispose(() => {
+      Object.assign(console, origConsole);
+      log.transports.console.level = false;
+    });
   } catch (error) {
     try {
       console.warn("[diagnostics] failed to initialize desktop logging", error);

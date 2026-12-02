@@ -74,7 +74,10 @@ import {
 import { tokenSubject } from "../engine-account-access.js";
 import type { CoveredWindow, RelaunchHold } from "./update-transition.js";
 import type { RendererApplyOutcome } from "../../source/renderer-protocol.js";
+import type { ApplySettleSpec, HostSwapOutcome } from "../../../host/kernel/handover.ts";
+import { hostSwapHooks, type SwapHostMainRequest } from "../../../host/kernel/platform-vault.ts";
 import {
+  classifyChangeSet,
   classifyUpdate,
   conflictedPaths,
   installs,
@@ -86,9 +89,9 @@ import {
 } from "./update-plan.js";
 import {
   buildOnScratch,
-  changesMainBundle,
   checkMergedUpdate,
   prepareInstallAhead,
+  stageAndClassifyDependencies,
 } from "./update-gate.js";
 import {
   UpdatePreparer,
@@ -130,10 +133,16 @@ type AppSourceServiceOptions = {
     paths: string[],
     options?: { reload?: boolean },
   ) => Promise<RendererApplyOutcome> | undefined;
+  freshUiBuilder?: () => void;
+  swapHostMain?: (req: SwapHostMainRequest) => Promise<HostSwapOutcome>;
   userQuietFor?: () => Promise<number | null>;
   isUserAway?: () => boolean;
   stellaFocused?: () => boolean;
   recordingOpen?: () => boolean;
+  voiceActive?: () => boolean;
+  dictationActive?: () => boolean;
+  meetingCaptureActive?: () => Promise<boolean>;
+  pendingDialogs?: () => boolean;
   replying?: () => Promise<boolean>;
   relaunch: (options?: { keepRuntime?: boolean }) => void;
   hasConnectedAccount: () => boolean;
@@ -415,10 +424,7 @@ const installsItself = (record: PreparedUpdate | null): record is PreparedUpdate
   Boolean(record?.to && (record.gate === null || record.gate.ok));
 
 const reloadsWindow = (paths: string[]) =>
-  paths.some(
-    (file) =>
-      file === "bun.lock" || file.startsWith("packages/desktop-rune/public/"),
-  );
+  paths.some((file) => file.startsWith("packages/desktop-rune/public/"));
 
 const checkoutRefusal = () =>
   new PlainFailure(
@@ -488,6 +494,7 @@ const failureOf = (error: unknown): { reason: AppSourceFailure; detail?: string 
 
 const RECORDING_HOLD_MAX_MS = 20 * 60_000;
 const REPLY_HOLD_MAX_MS = 3 * 60_000;
+const HOST_SWAP_QUIET_WAIT_MS = 30_000;
 
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
@@ -1156,10 +1163,11 @@ export class AppSourceService {
     const paths = (await git(cwd, ["diff", "--name-only", `${head}...${sha}`]))
       .split("\n")
       .filter(Boolean);
+    const cls = await classifyChangeSet(cwd, head, sha, paths);
     const rejected = await this.rejectionOf(cwd, sha);
     return {
       files: paths.length,
-      restart: relaunches(paths) || (await changesMainBundle(cwd, paths)),
+      restart: cls.mode === "restart",
       interfaceOnly: interfaceOnly(paths),
       ...(rejected ? { problem: rejected } : {}),
     };
@@ -1238,27 +1246,40 @@ export class AppSourceService {
           buildOutput: gate.output,
         });
       }
-      await this.swapIn(cwd, head, revert, async () => {
-        const change = await this.changeOf(cwd, sha);
-        if (change) await this.writeChange(cwd, revert, change.agentId, !change.undone);
-        await this.saveIntent((intent) => {
-          const arrived = intent.arrived;
-          if (
-            !arrived ||
-            !receipt ||
-            arrived.at !== receipt.at ||
-            arrived.sha !== receipt.sha ||
-            arrived.revert !== receipt.revert
-          ) {
-            return;
-          }
-          if (arrived.sha === sha && arrived.revert === undefined) arrived.revert = revert;
-          else if (arrived.revert === sha) {
-            arrived.sha = revert;
-            delete arrived.revert;
-          }
-        });
-      });
+      await this.swapIn(
+        cwd,
+        head,
+        revert,
+        async () => {
+          const change = await this.changeOf(cwd, sha);
+          if (change) await this.writeChange(cwd, revert, change.agentId, !change.undone);
+          await this.saveIntent((intent) => {
+            const arrived = intent.arrived;
+            if (
+              !arrived ||
+              !receipt ||
+              arrived.at !== receipt.at ||
+              arrived.sha !== receipt.sha ||
+              arrived.revert !== receipt.revert
+            ) {
+              return;
+            }
+            if (arrived.sha === sha && arrived.revert === undefined) arrived.revert = revert;
+            else if (arrived.revert === sha) {
+              arrived.sha = revert;
+              delete arrived.revert;
+            }
+          });
+        },
+        undefined,
+        undefined,
+        undefined,
+        {
+          kind: "revert",
+          undo: { sha, revert, seenArrived: receipt },
+          label: `undo:${sha.slice(0, 12)}`,
+        },
+      );
     });
   }
 
@@ -1425,8 +1446,13 @@ export class AppSourceService {
         prepared,
         source.recheck,
         source.receipt,
+        {
+          kind: "apply",
+          wanted: source.kind === "upstream" ? source.wanted : undefined,
+          label: `${source.kind}:${source.pendingDraft || to.slice(0, 12)}`,
+        },
       );
-      await this.forgetRejection(cwd, tip);
+      if (!this.disposed) await this.forgetRejection(cwd, tip);
     } catch (error) {
       if (error instanceof RendererRejected) {
         await this.rememberRejection(cwd, tip, error.message);
@@ -1723,6 +1749,10 @@ export class AppSourceService {
         await this.options.beforeAction?.(this.options.stellaAppDir);
         this.mark("verify");
         const outcome = await task(this.options.stellaAppDir);
+        if (this.disposed) {
+          this.logTimeline("host-swapped");
+          return { ok: true, ...(outcome ?? {}) };
+        }
         this.pushToFork();
         this.logTimeline(outcome ? "background" : "applied");
         return { ok: true, ...(outcome ?? {}) };
@@ -1734,9 +1764,11 @@ export class AppSourceService {
         return { ok: false, error: errorMessage(error), ...failureOf(error) };
       } finally {
         this.timeline = null;
-        this.setBusy(false);
-        this.preparer.resume();
-        void this.refresh();
+        if (!this.disposed) {
+          this.setBusy(false);
+          this.preparer.resume();
+          void this.refresh();
+        }
       }
     });
     this.queue = result;
@@ -1770,16 +1802,73 @@ export class AppSourceService {
     prepared?: PreparedUpdate | null,
     recheck?: Recheck,
     receipt?: Receipt,
+    meta?: {
+      kind?: "apply" | "revert";
+      wanted?: Wanted;
+      undo?: ApplySettleSpec["undo"];
+      label?: string;
+    },
   ) {
     const paths = (await git(cwd, ["diff", "--name-only", from, to]))
       .split("\n")
       .filter(Boolean);
     this.mark("diff");
-    const install = installs(paths);
-    const restart = relaunches(paths) || (await changesMainBundle(cwd, paths));
-    // The prepared update already built this version's host bundle on a scratch copy.
-    const checked = Boolean(prepared?.bundles && prepared.to === to);
-    if (restart && !checked) {
+    const cls = await classifyChangeSet(cwd, from, to, paths);
+    const install = cls.hasDeps;
+    let mode: "restart" | "host-swap" | "ui-or-runtime" = cls.mode;
+    let restartReason = cls.mode === "restart" ? cls.reason : "";
+
+    // If the preparer already ran Stage-2 dependency inspection on `to`, reuse its result.
+    const preparedMatches = Boolean(prepared && prepared.to === to);
+    const checked = Boolean(preparedMatches && prepared?.bundles);
+    if (mode === "host-swap" && install && preparedMatches && prepared?.depsPureJs === false) {
+      mode = "restart";
+      restartReason = prepared.depsReason ?? "non-pure-js-dependency";
+    }
+
+    // Stage 2: for pure-JS dep changes, run background staging install + binary/lifecycle-script scan
+    // AND build-check against staged `node_modules` BEFORE moving HEAD!
+    if (mode === "host-swap" && install) {
+      const needStage = !(preparedMatches && prepared?.depsPureJs === true && checked);
+      if (needStage) {
+        const staged = await stageAndClassifyDependencies({
+          cwd,
+          to,
+          scratch: `${this.options.updateScratchDir}-deps-stage`,
+          targetSpecs: cls.mode === "host-swap" ? cls.depSpecs : [],
+          log: this.options.log,
+          background: false,
+        });
+        this.mark("stage-deps");
+        if (!staged.ok) {
+          this.options.log("app-source.apply-stage-deps-failed", { to: to.slice(0, 12), output: staged.output });
+          throw new PlainFailure("would-not-start", "This version's dependencies failed to install, so it wasn't applied.");
+        }
+        if (!staged.pureJs) {
+          mode = "restart";
+          restartReason = staged.reason;
+          this.options.log("app-source.dep-fallback-restart", { to: to.slice(0, 12), reason: staged.reason });
+        } else {
+          try {
+            if (!checked) {
+              const built = await buildOnScratch({
+                cwd,
+                commit: to,
+                scratch: `${this.options.updateScratchDir}-apply`,
+                nodeModulesSource: staged.stagedDir,
+              });
+              this.mark("build");
+              if (!built.ok) {
+                this.options.log("app-source.apply-build-failed", { to: to.slice(0, 12), output: built.output });
+                throw new PlainFailure("would-not-start", "This version of Stella would not start, so it wasn't applied.");
+              }
+            }
+          } finally {
+            await staged.cleanup();
+          }
+        }
+      }
+    } else if ((mode === "restart" || mode === "host-swap") && !checked) {
       const built = await buildOnScratch({
         cwd,
         commit: to,
@@ -1791,8 +1880,16 @@ export class AppSourceService {
         throw new PlainFailure("would-not-start", "This version of Stella would not start, so it wasn't applied.");
       }
     }
+
+    // Fall back to restart if host swapper isn't available (e.g. headless mode without swapper).
+    if (mode === "host-swap" && !this.options.swapHostMain) {
+      mode = "restart";
+      restartReason = "host-swapper-unavailable";
+    }
+
+    let restart = mode === "restart";
     const visible =
-      !restart &&
+      mode === "ui-or-runtime" &&
       paths.some(
         (file) =>
           !file.startsWith("packages/runtime/") &&
@@ -1801,15 +1898,22 @@ export class AppSourceService {
       );
     const covering = visible ? this.options.coverRenderer?.() ?? null : null;
     let phase: ApplyPhase = "planned";
+    let installedDeps = false;
     let holding: Promise<RelaunchHold | null> | null = null;
-    if (restart && (install || restartsRuntime(paths)) && (await this.waitForReply())) this.mark("reply");
+    if (!recheck && (restart || mode === "host-swap")) {
+      if (await this.waitForHostQuiet()) this.mark("host-quiet");
+    }
+    if ((restart || mode === "host-swap") && (install || cls.hasRuntime) && (await this.waitForReply())) {
+      this.mark("reply");
+    }
     try {
       // The last point before anything changes: an automatic try goes in only if its moment still holds (the user
       // may have come back to Stella while it was built or held), and is judged again later otherwise.
-      if (recheck && !(await this.momentHolds(recheck, restart || restartsRuntime(paths) || reloadsWindow(paths)))) {
+      if (recheck && !(await this.momentHolds(recheck, restart || cls.hasRuntime || reloadsWindow(paths)))) {
         this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck });
         throw new PlainFailure("in-progress", "Stella came back into use before this could go in. It goes in at the next quiet moment.");
       }
+      if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
       await this.moveHead(cwd, from, to, receipt);
       phase = "moved";
       this.mark("sign");
@@ -1822,11 +1926,90 @@ export class AppSourceService {
         );
         if (written) await this.endApply(cwd);
       };
-      if (restart) {
-        holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
+
+      // Zero-restart Host+Main (+ optional pure-JS deps + optional UI) hot swap!
+      if (mode === "host-swap" && this.options.swapHostMain) {
         if (install) {
           phase = "installing";
+          await this.installPureJs(cwd);
+          installedDeps = true;
+          this.mark("install-pure-js");
+        }
+        phase = "swapping";
+        const settleSpec: ApplySettleSpec = {
+          kind: meta?.kind ?? "apply",
+          from,
+          to,
+          paths,
+          hasUiChanges: cls.hasUi,
+          hasRuntimeChanges: cls.hasRuntime,
+          hasDepChanges: install,
+          ...(receipt ? { receipt } : {}),
+          ...(meta?.wanted ? { wanted: meta.wanted } : {}),
+          ...(meta?.undo ? { undo: meta.undo } : {}),
+          ...(meta?.label ? { label: meta.label } : {}),
+        };
+        const rollbackCheckout = async () => {
+          await this.journalPhase(cwd, "taking-back").catch(() => undefined);
+          let left: string | null = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) await delay(250 * attempt);
+            left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+            if (!left) break;
+          }
+          if (!left) {
+            await this.endApply(cwd);
+            if (installedDeps) {
+              await this.installPureJs(cwd).catch((err) =>
+                this.options.log("app-source.rollback-install-failed", { message: errorMessage(err) }),
+              );
+            }
+            await Promise.resolve(this.options.afterApply?.(cwd)).catch(() => undefined);
+          }
+        };
+        const swapOutcome = await this.options.swapHostMain({
+          reason: meta?.label ?? `apply:${to.slice(0, 12)}`,
+          paths,
+          settle: settleSpec,
+          hasUiChanges: cls.hasUi,
+          hasDepChanges: install,
+          freshBuilder: install || (cls.mode === "host-swap" && cls.hasBuildScripts),
+          rollbackCheckout,
+        });
+        this.mark("host-swap");
+        if (swapOutcome.ok) {
+          phase = "kept";
+          return;
+        }
+        if (swapOutcome.fallback === "rolled-back") {
+          phase = "taken-back";
+          throw new RendererRejected(
+            "This change stopped Stella from running, so it was taken back.",
+            swapOutcome.reason,
+          );
+        }
+        if (swapOutcome.fallback === "failed") {
+          // Failed in Phase 1 (before Gen N was torn down): catch block rolls back checkout + deps cleanly!
+          throw new RendererRejected(
+            "This change stopped Stella from running, so it was taken back.",
+            swapOutcome.reason,
+          );
+        }
+        // `fallback === "restart"` (e.g. HANDOVER_SCHEMA mismatch detected before teardown): fall through to restart!
+        restart = true;
+        restartReason = swapOutcome.reason;
+        this.options.log("app-source.host-swap-fallback-restart", {
+          to: to.slice(0, 12),
+          reason: swapOutcome.reason,
+        });
+      }
+
+      if (restart) {
+        holding = this.options.beforeRelaunch?.() ?? Promise.resolve(null);
+        if (install && !installedDeps) {
+          phase = "installing";
           await this.install(cwd);
+          installedDeps = true;
           this.mark("install");
         }
         const lockHash =
@@ -1837,7 +2020,11 @@ export class AppSourceService {
             : undefined;
         phase = "kept";
         await this.journalPhase(cwd, "kept");
-        this.options.log("app-source.applied", { files: paths.length });
+        this.options.log("app-source.applied", {
+          files: paths.length,
+          mode: "restart",
+          ...(restartReason ? { reason: restartReason } : {}),
+        });
         const settling = settled();
         const setUp = this.options.launcherPreparesOnRelaunch
           ? await prepareInstallAhead(cwd, this.options.log)
@@ -1859,6 +2046,10 @@ export class AppSourceService {
         this.holdStateForRelaunch();
         this.options.relaunch({ keepRuntime: !install && !restartsRuntime(paths) });
         return;
+      }
+
+      if (cls.mode === "ui-or-runtime" && cls.hasBuildScripts) {
+        this.options.freshUiBuilder?.();
       }
       const covered = await covering;
       this.mark("cover");
@@ -1912,12 +2103,97 @@ export class AppSourceService {
     } catch (error) {
       this.options.log("app-source.apply-stopped", { phase, message: errorMessage(error) });
       if (phase === "moved" || phase === "installing" || phase === "swapping") {
-        await this.rollBack(cwd, from, to, phase, paths);
+        await this.rollBack(cwd, from, to, phase, paths, installedDeps);
       }
       if (phase !== "relaunching") {
         await (await holding)?.release();
         await (await covering)?.cancel();
       }
+      throw error;
+    } finally {
+      if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(false);
+    }
+  }
+
+  /** Called on Gen N+1 immediately after `swapHostMain` succeeds to settle journal, receipt, runtime & fork. */
+  async finishHotSwappedApply(spec: ApplySettleSpec): Promise<void> {
+    const cwd = this.options.stellaAppDir;
+    try {
+      await this.journalPhase(cwd, "kept");
+      const written = await this.settleReceipt(cwd, spec.from, spec.to, spec.receipt);
+      if (spec.receipt?.draft) {
+        await this.shareTaskMerge(spec.receipt.draft, spec.to).catch((error: unknown) =>
+          this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
+        );
+        if (isUpdateDraft(spec.receipt.draft)) {
+          await this.noteVersionIn(cwd, spec.to).catch((error: unknown) =>
+            this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
+          );
+        }
+      }
+      if (spec.wanted) {
+        await this.noteArrived(spec.wanted as Wanted, spec.to).catch((error: unknown) =>
+          this.options.log("app-source.settle-failed", { message: errorMessage(error) }),
+        );
+      }
+      if (spec.undo) {
+        const { sha, revert, seenArrived } = spec.undo;
+        const change = await this.changeOf(cwd, sha);
+        if (change) await this.writeChange(cwd, revert, change.agentId, !change.undone);
+        await this.saveIntent((intent) => {
+          const arrived = intent.arrived;
+          if (
+            !arrived ||
+            !seenArrived ||
+            arrived.at !== seenArrived.at ||
+            arrived.sha !== seenArrived.sha ||
+            arrived.revert !== seenArrived.revert
+          ) {
+            return;
+          }
+          if (arrived.sha === sha && arrived.revert === undefined) arrived.revert = revert;
+          else if (arrived.revert === sha) {
+            arrived.sha = revert;
+            delete arrived.revert;
+          }
+        });
+      }
+      if (written) await this.endApply(cwd);
+      if (spec.receipt?.draftTip) {
+        await this.forgetRejection(cwd, spec.receipt.draftTip).catch(() => undefined);
+      }
+      this.options.log("app-source.applied", {
+        files: spec.paths.length,
+        mode: "host-swap",
+        deps: spec.hasDepChanges,
+        ui: spec.hasUiChanges,
+      });
+      if (spec.hasRuntimeChanges || spec.hasDepChanges) {
+        const runtimePaths = spec.paths.filter((file) => runtimeChange(file));
+        const applying =
+          !spec.hasDepChanges && runtimePaths.length > 0
+            ? this.options.applyRuntimeChanges?.(runtimePaths)
+            : undefined;
+        if (applying) {
+          void Promise.resolve(applying)
+            .then((result) =>
+              this.options.log("app-source.runtime-applied", {
+                mode: result?.mode ?? "restart",
+                ...(result?.reason ? { reason: result.reason } : {}),
+              }),
+            )
+            .catch((error: unknown) => {
+              this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
+              this.options.requestRuntimeRestart();
+            });
+        } else {
+          this.options.requestRuntimeRestart();
+        }
+      }
+      this.pushToFork();
+      void this.refresh();
+    } catch (error) {
+      this.options.log("app-source.hot-swap-settle-failed", { message: errorMessage(error) });
       throw error;
     }
   }
@@ -1933,13 +2209,14 @@ export class AppSourceService {
     to: string,
     phase: "moved" | "installing" | "swapping",
     paths: string[],
+    installedDeps = false,
   ) {
     const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
     // Put back: nothing of it is left to publish or settle. Otherwise the journal stays and the next action (or
     // launch) puts it back before anything else.
     if (!left) await this.endApply(cwd);
     let reinstalled: boolean | undefined;
-    if (phase === "installing" && !left) {
+    if ((phase === "installing" || installedDeps) && !left) {
       reinstalled = await this.install(cwd).then(
         () => true,
         (error: unknown) => {
@@ -2462,10 +2739,21 @@ export class AppSourceService {
    * running: never during a recording or reply; any time no Stella window is in front; otherwise only after a quiet
    * moment, and (for the update rule) only for a change that neither restarts nor reloads Stella.
    */
+  private async isHostActivityBusy(): Promise<boolean> {
+    if (this.options.recordingOpen?.()) return true;
+    if (this.options.voiceActive?.()) return true;
+    if (this.options.dictationActive?.()) return true;
+    if (this.options.pendingDialogs?.()) return true;
+    if (await this.options.meetingCaptureActive?.().catch(() => false)) return true;
+    return false;
+  }
+
   private async momentHolds(recheck: Recheck, disruptive: boolean) {
     if (recheck === "moment") {
-      if (this.options.recordingOpen?.()) return false;
+      if (await this.isHostActivityBusy()) return false;
       if (await this.options.replying?.().catch(() => true)) return false;
+    } else if (await this.isHostActivityBusy()) {
+      return false;
     }
     if (!this.stellaInFront()) return true;
     if (recheck === "moment" && disruptive) return false;
@@ -2525,6 +2813,37 @@ export class AppSourceService {
         `bun install failed: ${result.stderr.trim().slice(-400)}`,
       );
     }
+  }
+
+  /** Fast cache-warm install for verified pure-JS dependency deltas (no lifecycle scripts). */
+  private async installPureJs(cwd: string) {
+    const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
+    const result = await run(
+      bun,
+      ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", ...installSetArgs(cwd)],
+      { cwd, timeoutMs: 10 * 60_000 },
+    );
+    if (result.code !== 0) {
+      throw new Error(
+        `bun install (--ignore-scripts) failed: ${result.stderr.trim().slice(-400)}`,
+      );
+    }
+  }
+
+  /** Waits briefly for active host-owned voice/dictation/meeting/dialog interactions to settle before swapping. */
+  private async waitForHostQuiet(): Promise<boolean> {
+    if (!(await this.isHostActivityBusy())) return false;
+    const startedAt = performance.now();
+    this.options.log("app-source.held-for-host-activity", {});
+    const until = startedAt + HOST_SWAP_QUIET_WAIT_MS;
+    while (!this.disposed && performance.now() < until && (await this.isHostActivityBusy())) {
+      await delay(250);
+    }
+    this.options.log("app-source.host-activity-hold-ended", {
+      ms: Math.round(performance.now() - startedAt),
+      stillBusy: await this.isHostActivityBusy(),
+    });
+    return true;
   }
 
   private async identityEnv(
@@ -4143,11 +4462,11 @@ export class AppSourceService {
     const known = this.disruptions.get(key);
     if (known !== undefined) return known;
     const paths = (await git(cwd, ["diff", "--name-only", head, to])).split("\n").filter(Boolean);
+    const cls = await classifyChangeSet(cwd, head, to, paths);
     const restart =
-      relaunches(paths) ||
+      cls.mode === "restart" ||
       restartsRuntime(paths) ||
-      reloadsWindow(paths) ||
-      (await changesMainBundle(cwd, paths));
+      reloadsWindow(paths);
     this.disruptions.set(key, restart);
     return restart;
   }
@@ -4157,7 +4476,7 @@ export class AppSourceService {
   }
 
   private async quietMoment(restart: boolean): Promise<"away" | "unfocused" | "quiet" | null> {
-    if (this.options.recordingOpen?.()) return null;
+    if (await this.isHostActivityBusy()) return null;
     if (await this.options.replying?.().catch(() => true)) return null;
     if (!this.stellaInFront()) return this.options.isUserAway?.() ? "away" : "unfocused";
     if (restart) return null;

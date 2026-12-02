@@ -141,7 +141,7 @@ export async function buildModules(spec: UiBuildSpec, request: ModulesRequest): 
   const packages = new Set<string>();
   for (const file of sources) for (const edge of edges.get(file)!.values()) if (!edge.external && isPackage(edge.path)) packages.add(edge.path);
   const depList = [...packages].sort();
-  const depsHash = hashOf(`${uiBuildMode()}\n${depList.join("\n")}`);
+  const depsHash = hashOf(`${uiBuildMode()}\n${stampSync(LOCKFILE)}\n${depList.join("\n")}`);
   const entries: DepsInfo["entries"] = {};
   depList.forEach((file, n) => (entries[file] = { name: `d${n}`, cjs: formats.get(file) === "cjs" }));
 

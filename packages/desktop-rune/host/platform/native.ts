@@ -11,6 +11,18 @@ import { portalShortcut } from "./portal-shortcut-ids";
 import { NativeImage, nativeImage } from "./native-image";
 import { app } from "./app";
 import type { BrowserWindow } from "./browser-window";
+import {
+  hostDialogs,
+  nativeTheme,
+  powerBlockerVault,
+  powerMonitor,
+  shortcutVault,
+  trayVault,
+  type HostDialogRequest,
+  type MessageBoxOptions,
+} from "../kernel/platform-vault";
+
+export { hostDialogs, nativeTheme, powerMonitor, type HostDialogRequest, type MessageBoxOptions };
 
 const externalOpensLogged = () => process.env.STELLA_RUNE_EXTERNAL_OPEN === "log";
 
@@ -40,60 +52,6 @@ export const shell = {
     if (externalOpensLogged()) { console.error(`[shell] showItemInFolder (logged): ${target}`); return; }
     void viaEngine("shell.showItemInFolder", (e) => e.shell?.showItemInFolder(target), () => openWithSystem(path.dirname(target)).then(() => {}));
   },
-};
-
-/** What a message box shows; the host draws it in Stella's own UI. */
-export type MessageBoxOptions = {
-  type?: string;
-  title?: string;
-  message: string;
-  detail?: string;
-  buttons?: string[];
-  defaultId?: number;
-  cancelId?: number;
-  checkboxLabel?: string;
-  checkboxChecked?: boolean;
-};
-
-export type HostDialogRequest = {
-  id: number;
-  windowId: string | null;
-  kind: "message" | "error";
-  options: MessageBoxOptions;
-  resolve(result: { response: number; checkboxChecked: boolean }): void;
-};
-
-class HostDialogs extends EventEmitter {
-  private nextId = 1;
-  readonly pending = new Map<number, HostDialogRequest>();
-  hasRenderer() { return this.listenerCount("request") > 0; }
-  request(kind: HostDialogRequest["kind"], windowId: string | null, options: HostDialogRequest["options"]) {
-    return new Promise<{ response: number; checkboxChecked: boolean }>((resolve) => {
-      const id = this.nextId++;
-      const request: HostDialogRequest = {
-        id, windowId, kind, options,
-        resolve: (result) => { this.pending.delete(id); this.emit("resolved", id); resolve(result); },
-      };
-      this.pending.set(id, request);
-      if (!this.hasRenderer()) {
-        console.error(`[dialog] ${kind}: ${options.title ?? ""} ${options.message}${options.detail ? ` — ${options.detail.slice(0, 400)}` : ""}`);
-        if (kind === "message") request.resolve({ response: cancelIdOf(options), checkboxChecked: options.checkboxChecked ?? false });
-        else request.resolve({ response: 0, checkboxChecked: false });
-        return;
-      }
-      this.emit("request", request);
-    });
-  }
-}
-
-/** Message boxes waiting for the UI to draw them; the UI calls `request.resolve`. */
-export const hostDialogs = new HostDialogs();
-
-const cancelIdOf = (o: HostDialogRequest["options"]) => {
-  if (o.cancelId !== undefined) return o.cancelId;
-  const buttons = o.buttons ?? [];
-  const i = buttons.findIndex((b) => /^(cancel|no|close|quit)$/i.test(b));
-  return i >= 0 ? i : 0;
 };
 
 const splitWindowArg = <T>(a: unknown, b?: T): [BrowserWindow | null, T] =>
@@ -198,61 +156,6 @@ const writeClipboardItems = async (items: ClipboardItem[]) => {
   }
 };
 
-class NativeTheme extends EventEmitter {
-  private systemDark = process.env.STELLA_RUNE_THEME ? process.env.STELLA_RUNE_THEME === "dark" : true;
-  private source: "system" | "light" | "dark" = "system";
-  prefersReducedTransparency = false;
-  shouldUseHighContrastColors = false;
-  inForcedColorsMode = false;
-  constructor() { super(); this.setMaxListeners(0); }
-  private systemReducedMotion = false;
-  get shouldUseDarkColors() { return this.source === "system" ? this.systemDark : this.source === "dark"; }
-  /** The system's own reduced-motion preference (Windows' Animation effects off, macOS' Reduce motion), as Chromium's `prefers-reduced-motion` reports it. */
-  get prefersReducedMotion() { return this.systemReducedMotion; }
-  get shouldUseDarkColorsForSystemIntegratedUI() { return this.systemDark; }
-  get themeSource() { return this.source; }
-  set themeSource(next: "system" | "light" | "dark") {
-    if (this.source === next) return;
-    this.source = next;
-    this.emit("updated");
-  }
-  get systemPrefersDark() { return this.systemDark; }
-  setSystemAppearance(a: { dark: boolean; reducedMotion?: boolean; reduceTransparency?: boolean; increaseContrast?: boolean; forcedColors?: boolean }) {
-    const next = { systemDark: a.dark, systemReducedMotion: a.reducedMotion ?? this.systemReducedMotion, prefersReducedTransparency: Boolean(a.reduceTransparency), shouldUseHighContrastColors: Boolean(a.increaseContrast || a.forcedColors), inForcedColorsMode: Boolean(a.forcedColors) };
-    if (this.systemDark === next.systemDark && this.systemReducedMotion === next.systemReducedMotion && this.prefersReducedTransparency === next.prefersReducedTransparency && this.shouldUseHighContrastColors === next.shouldUseHighContrastColors && this.inForcedColorsMode === next.inForcedColorsMode) return;
-    Object.assign(this, next);
-    this.emit("updated");
-  }
-}
-
-export const nativeTheme = new NativeTheme();
-
-onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event));
-
-// Electron's powerMonitor: the engine's `App::on_power` (logind on Linux, NSWorkspace on macOS,
-// WM_POWERBROADCAST and session changes on Windows) sends `suspend`, `resume`, `lock-screen` and
-// `unlock-screen` as they happen.
-class PowerMonitor extends EventEmitter {
-  constructor() {
-    super();
-    this.setMaxListeners(0);
-  }
-}
-
-export const powerMonitor = new PowerMonitor();
-
-// A macOS dark wake (Power Nap, a scheduled maintenance wake) arrives as a `resume` with
-// `user: false` while the displays stay off, then again with `user: true` if the person wakes the
-// Mac. `resume` means the person is back (listeners reconnect, refresh sign-in, restart the wake
-// word and its microphone), so it fires once, for the user wake.
-onEngine("power", (event) => {
-  if (event.kind === "resume" && event.user === false) return;
-  powerMonitor.emit(event.kind);
-});
-
-const blockers = new Map<number, { type: string; child: ChildProcess | null; engine: boolean }>();
-let nextBlocker = 1;
-
 /** A child that holds sleep off until it, or this process, exits. */
 const blockerChild = (type: string, reason: string): ChildProcess | null => {
   const cmd = process.platform === "darwin"
@@ -275,69 +178,45 @@ const blockerChild = (type: string, reason: string): ChildProcess | null => {
 // `caffeinate -w` watches this process itself.
 export const powerSaveBlocker = {
   start(type: "prevent-app-suspension" | "prevent-display-sleep") {
-    const id = nextBlocker++;
+    const id = powerBlockerVault.nextId++;
     const reason = "Stella is working";
     if (process.platform !== "win32" && process.platform !== "linux") {
-      blockers.set(id, { type, child: blockerChild(type, reason), engine: false });
+      powerBlockerVault.blockers.set(id, { type, child: blockerChild(type, reason), engine: false });
       return id;
     }
     const entry = { type, child: null as ChildProcess | null, engine: true };
-    blockers.set(id, entry);
+    powerBlockerVault.blockers.set(id, entry);
     void viaEngine("power.block", (e) => e.power.block(id, type === "prevent-display-sleep", reason), () => false).then((held) => {
-      if (held || blockers.get(id) !== entry) return;
+      if (held || powerBlockerVault.blockers.get(id) !== entry) return;
       entry.engine = false;
       if (process.platform === "linux") entry.child = blockerChild(type, reason);
       else console.error("[powerSaveBlocker] Windows refused to hold the computer awake");
     });
     return id;
   },
-  stop(id: number) {
-    const b = blockers.get(id);
-    if (!b) return false;
-    b.child?.kill();
-    blockers.delete(id);
-    if (b.engine) void viaEngine("power.unblock", (e) => e.power.unblock(id), () => false);
-    return true;
-  },
-  isStarted(id: number) { return blockers.has(id); },
+  stop(id: number) { return powerBlockerVault.stop(id); },
+  isStarted(id: number) { return powerBlockerVault.blockers.has(id); },
 };
-
-app.once("will-quit", () => { for (const id of [...blockers.keys()]) powerSaveBlocker.stop(id); });
-
-const shortcuts = new Map<string, () => void>();
-const normalizeAccel = (a: string) => a.toLowerCase().replace(/\s+/g, "").replace(/commandorcontrol|cmdorctrl/g, "cmdorctrl");
 
 export const globalShortcut = {
   register(accelerator: string, callback: () => void): boolean {
-    const key = normalizeAccel(accelerator);
-    if (shortcuts.has(key)) return false;
-    shortcuts.set(key, callback);
     const named = process.platform === "linux" ? portalShortcut(accelerator) : null;
     const registered = (e: EngineApi) => (named ? request<boolean>("shortcut.register", { accelerator, ...named }) : e.shortcut.register(accelerator));
-    void viaEngine("shortcut.register", registered, () => true).then((ok) => {
-      if (!ok) {
-        shortcuts.delete(key);
-        console.error(`[globalShortcut] ${accelerator} is taken by another application`);
-      }
-    });
-    return true;
+    return shortcutVault.register(accelerator, callback, () => viaEngine("shortcut.register", registered, () => true));
   },
   registerAll(accelerators: string[], callback: () => void) { for (const a of accelerators) globalShortcut.register(a, callback); },
-  isRegistered(accelerator: string) { return shortcuts.has(normalizeAccel(accelerator)); },
+  isRegistered(accelerator: string) { return shortcutVault.isRegistered(accelerator); },
   unregister(accelerator: string) {
-    if (!shortcuts.delete(normalizeAccel(accelerator))) return;
-    void viaEngine("shortcut.unregister", (e) => e.shortcut.unregister(accelerator), () => {});
+    shortcutVault.unregister(accelerator, () => {
+      void viaEngine("shortcut.unregister", (e) => e.shortcut.unregister(accelerator), () => {});
+    });
   },
   unregisterAll() {
-    shortcuts.clear();
-    void viaEngine("shortcut.unregisterAll", (e) => e.shortcut.unregisterAll(), () => {});
+    shortcutVault.unregisterAll(() => {
+      void viaEngine("shortcut.unregisterAll", (e) => e.shortcut.unregisterAll(), () => {});
+    });
   },
 };
-
-onEngine("shortcut", (event) => {
-  const cb = shortcuts.get(normalizeAccel(event.accel));
-  try { cb?.(); } catch (error) { console.error("[globalShortcut] handler failed:", error); }
-});
 
 type MenuItemOptions = {
   id?: string;
@@ -561,8 +440,6 @@ onEngine("menu", (event) => {
   void import("./browser-window").then(({ BrowserWindow }) => item.click({}, BrowserWindow.getFocusedWindow()));
 });
 
-const trays = new Map<string, Tray>();
-
 export class Tray extends EventEmitter {
   private engineId: Promise<string | null>;
   private menu: Menu | null = null;
@@ -571,13 +448,18 @@ export class Tray extends EventEmitter {
   constructor(image: NativeImage | string, _guid?: string) {
     super();
     const icon = typeof image === "string" ? image : new Uint8Array(image.toPNG());
-    this.engineId = viaEngine("tray.create", (e) => e.tray.create({ icon }), () => {
-      warnOnce("tray", "Tray not shown: no engine, or the engine call failed");
-      return null as unknown as string;
-    }).then((id) => {
-      if (id) trays.set(id, this);
-      return id ?? null;
-    });
+    const onEvent = (kind: string, item?: string) => this.handleEngineEvent(kind, item);
+    const reclaimed = trayVault.claimPending(onEvent);
+    if (reclaimed) {
+      this.engineId = reclaimed;
+      this.setImage(image);
+    } else {
+      this.engineId = viaEngine("tray.create", (e) => e.tray.create({ icon }), () => {
+        warnOnce("tray", "Tray not shown: no engine, or the engine call failed");
+        return null as unknown as string;
+      }).then((id) => id ?? null);
+      trayVault.register(this.engineId, onEvent);
+    }
   }
   private withId(name: string, fn: (id: string) => Promise<void> | undefined) {
     void this.engineId.then((id) => { if (id && !this.destroyed) void viaEngine(name, () => fn(id), () => {}); });
@@ -599,13 +481,11 @@ export class Tray extends EventEmitter {
   isDestroyed() { return this.destroyed; }
   destroy() {
     if (this.destroyed) return;
+    trayVault.remove(this.engineId);
     this.withId("tray.destroy", (id) => engine()?.tray.destroy(id));
     this.destroyed = true;
-    void this.engineId.then((id) => { if (id) trays.delete(id); });
   }
 }
-
-onEngine("tray", (event) => trays.get(event.id)?.handleEngineEvent(event.kind, event.item));
 
 const notifications = new Map<string, Notification>();
 let nextNotification = 1;

@@ -12,6 +12,7 @@ import type { WindowOpenHandler } from "./browser-window";
 import { ChromiumPage, toStandIn, type PageKey, type PagePointer, type PageWheel, type ScreencastFrame } from "./chromium-page";
 import { chromiumTargetFor } from "./chromium-profiles";
 import { nativeImage } from "./native-image";
+import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
 
 export const APP_SCHEME = "stella-app:";
 const BROWSER_SCHEMES = new Set(["http", "https", "file", "about", "data", "blob", "chrome", "devtools", "javascript"]);
@@ -63,7 +64,7 @@ type DebuggerSession = Awaited<ReturnType<ChromiumPage["attachDebugger"]>>;
 
 class Debugger extends EventEmitter {
   private session: Promise<DebuggerSession> | null = null;
-  constructor(private readonly contents: WebContents) { super(); this.setMaxListeners(0); }
+  constructor(private readonly contents: WebContents) { super(); this.setMaxListeners(0); attachHostScopeToEmitter(this); }
   attach(_protocolVersion?: string) {
     if (this.session) throw new Error("Another debugger is already attached to this target.");
     if (!this.contents.isBrowserBacked) {
@@ -162,6 +163,7 @@ export class WebContents extends EventEmitter {
     this.browser = options.browser ?? this.offscreen;
     this.adoptTarget = options.adoptTarget;
     this.setMaxListeners(0);
+    attachHostScopeToEmitter(this);
     this.session = options.session ?? sessionFor(options.partition);
     this.debugger = new Debugger(this);
     const self = this;
@@ -237,50 +239,52 @@ export class WebContents extends EventEmitter {
 
   private bindPage(page: ChromiumPage) {
     this.livePage = page;
-    page.on("loadStart", () => {
-      if (this.loading) return;
-      this.loading = true;
-      this.emit("did-start-loading");
-    });
-    page.on("requestedNavigation", (url: string, prevent: () => void) => {
-      let prevented = false;
-      const event = { url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; } };
-      this.emit("will-navigate", event, url);
-      if (prevented) prevent();
-      else this.emit("did-start-navigation", event, url, false, true);
-    });
-    page.on("navigated", (url: string, sameDocument: boolean, status: number) => {
-      this.url = url;
-      if (sameDocument) this.emit("did-navigate-in-page", { url, isMainFrame: true }, url, true, process.pid, this.id);
-      else this.emit("did-navigate", { url }, url, status, "OK");
-      WebContents.host.onNavigate?.(this, url);
-      void page.history().then((h) => {
-        this.navigationHistory.replace(h.entries.map((e) => e.url), h.currentIndex);
-      }, () => {});
-    });
-    page.on("domReady", () => this.emit("dom-ready"));
-    page.on("loaded", () => {
-      this.emit("did-frame-finish-load", {}, true, process.pid, this.id);
-      this.emit("did-finish-load");
-      this.emit("page-loaded");
-    });
-    page.on("loadStop", () => {
-      if (!this.loading) return;
-      this.loading = false;
-      this.emit("did-stop-loading");
-    });
-    page.on("loadFailed", (code: number, description: string, url: string) => {
-      this.emit("did-fail-load", { preventDefault() {} }, code, description, url, true, process.pid, this.id);
-    });
-    page.on("title", (title: string) => { if (title && title !== this.title) this.setTitle(title); });
-    page.on("crashed", () => this.emit("render-process-gone", { preventDefault() {} }, { reason: "crashed", exitCode: 0 }));
-    page.on("popup", (targetId: string, url: string) => WebContents.host.onPopup?.(this, targetId, url));
-    page.on("closed", () => {
-      if (this.livePage !== page) return;
-      this.livePage = null;
-      this.page = null;
-      if (this.loading) { this.loading = false; this.emit("did-stop-loading"); }
-      if (!this.destroyed) this.emit("render-process-gone", { preventDefault() {} }, { reason: "killed", exitCode: 0 });
+    runAsKernel(() => {
+      page.on("loadStart", () => {
+        if (this.loading) return;
+        this.loading = true;
+        this.emit("did-start-loading");
+      });
+      page.on("requestedNavigation", (url: string, prevent: () => void) => {
+        let prevented = false;
+        const event = { url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; } };
+        this.emit("will-navigate", event, url);
+        if (prevented) prevent();
+        else this.emit("did-start-navigation", event, url, false, true);
+      });
+      page.on("navigated", (url: string, sameDocument: boolean, status: number) => {
+        this.url = url;
+        if (sameDocument) this.emit("did-navigate-in-page", { url, isMainFrame: true }, url, true, process.pid, this.id);
+        else this.emit("did-navigate", { url }, url, status, "OK");
+        WebContents.host.onNavigate?.(this, url);
+        void page.history().then((h) => {
+          this.navigationHistory.replace(h.entries.map((e) => e.url), h.currentIndex);
+        }, () => {});
+      });
+      page.on("domReady", () => this.emit("dom-ready"));
+      page.on("loaded", () => {
+        this.emit("did-frame-finish-load", {}, true, process.pid, this.id);
+        this.emit("did-finish-load");
+        this.emit("page-loaded");
+      });
+      page.on("loadStop", () => {
+        if (!this.loading) return;
+        this.loading = false;
+        this.emit("did-stop-loading");
+      });
+      page.on("loadFailed", (code: number, description: string, url: string) => {
+        this.emit("did-fail-load", { preventDefault() {} }, code, description, url, true, process.pid, this.id);
+      });
+      page.on("title", (title: string) => { if (title && title !== this.title) this.setTitle(title); });
+      page.on("crashed", () => this.emit("render-process-gone", { preventDefault() {} }, { reason: "crashed", exitCode: 0 }));
+      page.on("popup", (targetId: string, url: string) => WebContents.host.onPopup?.(this, targetId, url));
+      page.on("closed", () => {
+        if (this.livePage !== page) return;
+        this.livePage = null;
+        this.page = null;
+        if (this.loading) { this.loading = false; this.emit("did-stop-loading"); }
+        if (!this.destroyed) this.emit("render-process-gone", { preventDefault() {} }, { reason: "killed", exitCode: 0 });
+      });
     });
   }
 

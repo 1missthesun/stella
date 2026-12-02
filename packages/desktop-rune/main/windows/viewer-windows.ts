@@ -69,13 +69,40 @@ export class ViewerWindowController {
 
   constructor(private readonly options: ViewerWindowOptions) {}
 
+  snapshot(): Array<{ windowId: number; key: string; url: string; title?: string }> {
+    const out: Array<{ windowId: number; key: string; url: string; title?: string }> = [];
+    for (const viewer of this.windows.values()) {
+      if (viewer.window.isDestroyed()) continue;
+      out.push({
+        windowId: viewer.window.id,
+        key: viewer.name,
+        url: viewer.window.webContents.getURL(),
+        title: viewer.window.getTitle(),
+      });
+    }
+    return out;
+  }
+
+  adopt(
+    fullWindow: BrowserWindow | null,
+    viewers: Array<{ windowId: number; key: string }> = [],
+  ): void {
+    if (!fullWindow || fullWindow.isDestroyed()) return;
+    this.adoptOpener(fullWindow);
+    for (const item of viewers) {
+      const win = BrowserWindow.fromId(item.windowId);
+      if (!win || win.isDestroyed()) continue;
+      this.register({ name: item.key, window: win, opener: fullWindow.webContents, lifted: false });
+    }
+  }
+
   /** The full window asks to open a viewer: it gets a ticket naming the popup it may open. */
   prepare(caller: Caller, request: { background: string }): ViewerWindowTicket | null {
     const full = this.options.getFullWindow();
     if (!full || full.isDestroyed() || full.webContents !== caller.sender) {
       return null;
     }
-    this.adopt(full);
+    this.adoptOpener(full);
     const ticket: Ticket = {
       name: `stella-viewer-${randomUUID()}`,
       background: COLOR.test(request?.background ?? "")
@@ -128,7 +155,7 @@ export class ViewerWindowController {
     };
   }
 
-  private adopt(full: BrowserWindow): void {
+  private adoptOpener(full: BrowserWindow): void {
     const opener = full.webContents;
     if (this.openers.has(opener)) return;
     this.openers.add(opener);

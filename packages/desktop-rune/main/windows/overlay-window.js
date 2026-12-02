@@ -82,6 +82,51 @@ class OverlayWindow {
             win.webContents.once('did-finish-load', handleReady);
         });
     }
+    adopt(window) {
+        if (this.destroyed || !window || window.isDestroyed()) return null;
+        this.window = window;
+        this.ready = true;
+        this.refreshOverlayOriginFromContentBounds();
+        this.options.setupExternalLinkHandlers(window);
+        window.webContents.on('render-process-gone', (_event, details) => {
+            this.handleRenderProcessGone(details);
+        });
+        window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+            if (!isMainFrame || errorCode === -3) return;
+            console.error('Overlay failed to load:', errorCode, errorDescription, validatedURL);
+            this.scheduleReload();
+        });
+        window.on('closed', () => {
+            this.window = null;
+            this.ready = false;
+            this.concealOnWarmPresent = false;
+            this.clearReloadTimer();
+        });
+        window.on('close', (e) => {
+            if (this.options.isQuitting?.()) return;
+            e.preventDefault();
+        });
+        if (!this.displayListenersRegistered) {
+            this.displayListenersRegistered = true;
+            this.respanHandler = () => this.respanDisplays();
+            screen.on('display-added', this.respanHandler);
+            screen.on('display-removed', this.respanHandler);
+            screen.on('display-metrics-changed', this.respanHandler);
+        }
+        return window;
+    }
+    detachForSwap() {
+        this.clearReloadTimer();
+        if (this.respanHandler) {
+            screen.removeListener('display-added', this.respanHandler);
+            screen.removeListener('display-removed', this.respanHandler);
+            screen.removeListener('display-metrics-changed', this.respanHandler);
+            this.respanHandler = null;
+            this.displayListenersRegistered = false;
+        }
+        this.window = null;
+        this.ready = false;
+    }
     create() {
         if (this.destroyed)
             return null;
@@ -593,6 +638,13 @@ export class OverlayWindowController {
     /** False once destroyed: the overlay's calls are then ignored. */
     isLive() {
         return !this.destroyed;
+    }
+    adopt(window) {
+        return this.overlayWindow.adopt(window);
+    }
+    detachForSwap() {
+        this.cancelIdleDestroy();
+        this.overlayWindow.detachForSwap();
     }
     destroy() {
         if (this.destroyed)

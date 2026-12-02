@@ -186,6 +186,18 @@ function nextViewEvent(contentsId: number): Promise<void> {
   });
 }
 
+export function disposeUiHost(): void {
+  WebContents.host.evaluateWeb = undefined;
+  for (const waiter of pendingEvals.values()) {
+    waiter.reject(new Error("Host generation swapped."));
+  }
+  pendingEvals.clear();
+  for (const waiters of viewWaiters.values()) {
+    for (const wake of waiters) wake();
+  }
+  viewWaiters.clear();
+}
+
 export function createUiHost(): UiHost {
   let dialogCache: HostMessageBox[] | null = null;
   const dialogListeners = new Set<() => void>();

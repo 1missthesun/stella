@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { audioDevices, playAudioFile, type AudioPlayback } from "../platform/audio-player";
+import { audioHooks, type AudioPlaybackHandle as AudioPlayback } from "../kernel/platform-vault";
 
 const PUBLIC_DIR = path.resolve(import.meta.dir, "../../public");
 const FETCHED_DIR = path.join(os.tmpdir(), "stella-rune-audio");
@@ -78,7 +78,7 @@ export function installMediaElements(g: Record<string, any>, baseUrl: () => stri
 
     async setSinkId(sinkId: string) {
       const id = String(sinkId ?? "");
-      if (outputUid(id) && !(await audioDevices()).some((d) => d.kind === "audiooutput" && d.deviceId === id)) {
+      if (outputUid(id) && !(await audioHooks.audioDevices()).some((d) => d.kind === "audiooutput" && d.deviceId === id)) {
         throw new DOMException(`Requested device not found: ${id}`, "NotFoundError");
       }
       this.#sinkId = id;
@@ -105,7 +105,7 @@ export function installMediaElements(g: Record<string, any>, baseUrl: () => stri
         this.#fail(error);
         throw new DOMException("Failed to load because no supported source was found.", "NotSupportedError");
       }
-      const playback = playAudioFile(file, { volume: this.#muted ? 0 : this.#volume, deviceId: outputUid(this.#sinkId) });
+      const playback = audioHooks.playAudioFile(file, { volume: this.#muted ? 0 : this.#volume, deviceId: outputUid(this.#sinkId) });
       if (!playback) {
         this.paused = true;
         this.ended = true;

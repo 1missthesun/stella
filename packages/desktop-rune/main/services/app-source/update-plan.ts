@@ -1,28 +1,163 @@
 import { git, gitRaw } from "@stella/node-shared/app-source/git.js";
+import {
+  isChildBuildScriptPath,
+  isKernelSourcePath,
+  isReloadableHostMainPath,
+  REQUIRES_RESTART_MARKER,
+} from "../../../host/kernel/kernel-files.ts";
+import { classifyDepsStatic } from "./dep-classify.js";
 
-// Main and the host run for the app's whole life: a change to either takes a relaunch.
-const RESTART_PREFIXES = ["packages/desktop-rune/main/", "packages/desktop-rune/host/"];
 export const installs = (paths: string[]) =>
   paths.some((file) => file === "bun.lock" || file.endsWith("package.json"));
+
 const RUNTIME_PREFIXES = [
   "packages/runtime/",
   "packages/contracts/",
   "packages/agent/",
   "packages/node-shared/",
 ];
+
 const LAUNCHER_MANIFEST = "packages/desktop/launcher.json";
+
 export const runtimeChange = (file: string) =>
   RUNTIME_PREFIXES.some((prefix) => file.startsWith(prefix));
+
 export const restartsRuntime = (paths: string[]) =>
   paths.some((file) => file === LAUNCHER_MANIFEST || runtimeChange(file));
-export const relaunches = (paths: string[]) =>
-  installs(paths) ||
-  paths.some((file) => file === LAUNCHER_MANIFEST || RESTART_PREFIXES.some((prefix) => file.startsWith(prefix)));
 
-// The UI the host hot-swaps.
+/** Files inside the immutable Kernel, Rust engine, or launcher manifest that truly require a real process restart. */
+export const touchesKernel = (paths: string[]) =>
+  paths.some((file) => file === LAUNCHER_MANIFEST || isKernelSourcePath(file));
+
+/** Files in the reloadable Host+Main generation (`main/`, non-kernel `host/`, shared workspace packages). */
+export const touchesHostOrMain = (paths: string[]) =>
+  paths.some((file) => isReloadableHostMainPath(file));
+
+/** Child-process build scripts reloaded automatically on the next builder spawn. */
+export const touchesChildBuildScripts = (paths: string[]) =>
+  paths.some((file) => isChildBuildScriptPath(file));
+
 const INTERFACE_PREFIX = "packages/desktop-rune/ui/";
+const PUBLIC_PREFIX = "packages/desktop-rune/public/";
+
+export const touchesUi = (paths: string[]) =>
+  paths.some((file) => file.startsWith(INTERFACE_PREFIX) || file.startsWith(PUBLIC_PREFIX));
+
+/** Synchronous lower-bound restart check (Kernel/Engine/Launcher). Pure-JS deps & reloadable host/main can hot-swap. */
+export const relaunches = (paths: string[]) => touchesKernel(paths);
+
 export const interfaceOnly = (paths: string[]) =>
   paths.length > 0 && !installs(paths) && paths.every((file) => file.startsWith(INTERFACE_PREFIX));
+
+export type ChangeSetClassification =
+  | {
+      mode: "restart";
+      reason: string;
+      hasDeps: boolean;
+      hasUi: boolean;
+      hasHostMain: boolean;
+      hasRuntime: boolean;
+    }
+  | {
+      mode: "host-swap";
+      hasDeps: boolean;
+      depSpecs: string[];
+      hasUi: boolean;
+      hasHostMain: boolean;
+      hasRuntime: boolean;
+      hasBuildScripts: boolean;
+    }
+  | {
+      mode: "ui-or-runtime";
+      hasDeps: false;
+      hasUi: boolean;
+      hasHostMain: false;
+      hasRuntime: boolean;
+      hasBuildScripts: boolean;
+    };
+
+/** Detects an added `@stella-requires-restart` marker in the diff between `from` and `to`. */
+async function hasRequiresRestartMarker(
+  cwd: string,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const res = await gitRaw(
+    cwd,
+    ["diff", "-U0", from, to, "-S", REQUIRES_RESTART_MARKER, "--", ".", ":!packages/desktop-rune/host/kernel/kernel-files.ts"],
+    { signal },
+  );
+  if (res.code !== 0 || !res.stdout) return false;
+  for (const line of res.stdout.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++") && line.includes(REQUIRES_RESTART_MARKER)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Classifies a commit delta (`from..to`) into:
+ *   - `"restart"`: hard OS/Kernel/Engine wall, native/pinned dep change, or `@stella-requires-restart` marker
+ *   - `"host-swap"`: reloadable `host/`/`main/` code and/or Stage-1 pure-JS dependency changes
+ *   - `"ui-or-runtime"`: UI-only, runtime-only, or child build script changes
+ */
+export async function classifyChangeSet(
+  cwd: string,
+  from: string,
+  to: string,
+  paths: string[],
+  signal?: AbortSignal,
+): Promise<ChangeSetClassification> {
+  const hasDeps = installs(paths);
+  const hasUi = touchesUi(paths);
+  const hasHostMain = touchesHostOrMain(paths);
+  const hasRuntime = restartsRuntime(paths);
+  const hasBuildScripts = touchesChildBuildScripts(paths);
+
+  if (touchesKernel(paths)) {
+    return { mode: "restart", reason: "kernel-or-engine-change", hasDeps, hasUi, hasHostMain, hasRuntime };
+  }
+  if (await hasRequiresRestartMarker(cwd, from, to, signal)) {
+    return { mode: "restart", reason: "requires-restart-marker", hasDeps, hasUi, hasHostMain, hasRuntime };
+  }
+  if (hasDeps) {
+    const depCheck = await classifyDepsStatic(cwd, from, to, paths, signal);
+    if (!depCheck.pureJs) {
+      return { mode: "restart", reason: depCheck.reason, hasDeps: true, hasUi, hasHostMain, hasRuntime };
+    }
+    const depsChanged = depCheck.added.length > 0 || depCheck.updated.length > 0 || depCheck.removed.length > 0;
+    return {
+      mode: "host-swap",
+      hasDeps: true,
+      depSpecs: [...depCheck.added, ...depCheck.updated],
+      hasUi: hasUi || depsChanged,
+      hasHostMain: hasHostMain || depsChanged,
+      hasRuntime: hasRuntime || depsChanged,
+      hasBuildScripts,
+    };
+  }
+  if (hasHostMain) {
+    return {
+      mode: "host-swap",
+      hasDeps: false,
+      depSpecs: [],
+      hasUi,
+      hasHostMain: true,
+      hasRuntime,
+      hasBuildScripts,
+    };
+  }
+  return {
+    mode: "ui-or-runtime",
+    hasDeps: false,
+    hasUi,
+    hasHostMain: false,
+    hasRuntime,
+    hasBuildScripts,
+  };
+}
 
 export type UpdatePlan =
   | { kind: "none" }
@@ -52,18 +187,12 @@ export type UpdatePlan =
       localChanges: boolean;
     };
 
-/**
- * `merge-tree --write-tree` prints the result tree, then (on conflict) one
- * `<mode> <object> <stage>\t<path>` line per conflicted stage, then a blank
- * line and git's own messages. Three stages name the same file, so the paths
- * are de-duplicated.
- */
 export const conflictedPaths = (stdout: string): string[] => {
   const [stages = ""] = stdout.split("\n\n");
   const paths: string[] = [];
   for (const line of stages.split("\n").slice(1)) {
-    const path = line.split("\t")[1]?.trim();
-    if (path && !paths.includes(path)) paths.push(path);
+    const p = line.split("\t")[1]?.trim();
+    if (p && !paths.includes(p)) paths.push(p);
   }
   return paths;
 };
@@ -86,9 +215,6 @@ export const classifyUpdate = async (
   const base = await git(cwd, ["merge-base", head, tip]);
   const localChanges =
     (await gitRaw(cwd, ["diff", "--quiet", base, head])).code !== 0;
-  // Every merge base, as `git merge` uses: two computers that each merged
-  // the other's changes leave two, and either one alone can show a clash
-  // that the merge itself doesn't have.
   const merge = await gitRaw(cwd, ["merge-tree", "--write-tree", head, tip]);
   if (merge.code === 1) {
     return {

@@ -1,4 +1,5 @@
-import { powerMonitor, type WebContents } from "../../host/platform/index.ts";
+import { powerMonitor, WebContents } from "../../host/platform/index.ts";
+import type { BackendLiveWatchSnapshot } from "../../host/kernel/handover.ts";
 import type { ViewName } from "@stella/contracts/backend/api";
 import type { TokenProvider } from "@stella/contracts/backend/client";
 import {
@@ -21,6 +22,7 @@ type BackendLiveApiOptions = {
 type WindowViews = {
   documentId: string;
   views: Map<string, () => void>;
+  specs: Map<string, BackendLiveWatchSnapshot>;
   release: () => void;
 };
 
@@ -34,6 +36,7 @@ export const createBackendLiveApi = (options: BackendLiveApiOptions) => {
   const stopViews = (window: WindowViews) => {
     for (const stop of window.views.values()) stop();
     window.views.clear();
+    window.specs.clear();
   };
 
   const windowFor = (contents: WebContents, documentId: string): WindowViews => {
@@ -58,6 +61,7 @@ export const createBackendLiveApi = (options: BackendLiveApiOptions) => {
     const window: WindowViews = {
       documentId,
       views: new Map(),
+      specs: new Map(),
       release: () => {
         contents.removeListener("destroyed", drop);
         contents.removeListener("render-process-gone", drop);
@@ -90,6 +94,14 @@ export const createBackendLiveApi = (options: BackendLiveApiOptions) => {
     const { documentId, subscriptionId } = request;
     const window = windowFor(contents, documentId);
     window.views.get(subscriptionId)?.();
+    window.specs.set(subscriptionId, {
+      contentsId: contents.id,
+      baseUrl: request.baseUrl,
+      documentId,
+      subscriptionId,
+      view: request.view,
+      args: request.args,
+    });
     window.views.set(
       subscriptionId,
       client.watch(
@@ -123,6 +135,7 @@ export const createBackendLiveApi = (options: BackendLiveApiOptions) => {
     if (window?.documentId !== request.documentId) return;
     window.views.get(request.subscriptionId)?.();
     window.views.delete(request.subscriptionId);
+    window.specs.delete(request.subscriptionId);
   };
 
   const onAccount = (subject: string | null) => {
@@ -151,8 +164,32 @@ export const createBackendLiveApi = (options: BackendLiveApiOptions) => {
     held = null;
   };
 
+  const snapshotWatches = (): BackendLiveWatchSnapshot[] => {
+    const out: BackendLiveWatchSnapshot[] = [];
+    for (const win of windows.values()) {
+      for (const spec of win.specs.values()) out.push(spec);
+    }
+    return out;
+  };
+
+  const restoreWatches = (watches: BackendLiveWatchSnapshot[]) => {
+    for (const spec of watches) {
+      const contents = WebContents.fromId(spec.contentsId);
+      if (!contents || contents.isDestroyed()) continue;
+      watch({ sender: contents }, {
+        baseUrl: spec.baseUrl,
+        documentId: spec.documentId,
+        subscriptionId: spec.subscriptionId,
+        view: spec.view,
+        args: spec.args,
+      });
+    }
+  };
+
   return {
     dispose,
+    snapshotWatches,
+    restoreWatches,
     api: {
       backendLive: {
         watch: fromWindow(watch),

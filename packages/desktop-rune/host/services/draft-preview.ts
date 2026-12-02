@@ -546,6 +546,18 @@ const PAGE_HEADERS = {
 
 const previews = new Map<string, Promise<Preview>>();
 
+/** Closes any open draft previews before this host generation is swapped out. */
+export async function disposeDraftPreviews(): Promise<void> {
+  const running = [...previews.values()];
+  previews.clear();
+  for (const opening of running) {
+    try {
+      const preview = await opening;
+      preview.close();
+    } catch {}
+  }
+}
+
 const stellaAppDir = (): string | null => {
   const context = mainContext();
   return (context?.state.stellaAppDir as string | undefined) ?? (context?.config.stellaAppDir as string | undefined) ?? null;

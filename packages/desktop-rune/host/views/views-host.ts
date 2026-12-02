@@ -167,18 +167,27 @@ function displayFrameClock(engine: Engine, on: On, now: () => number) {
     }
     return time <= last ? last + period : time;
   };
-  on("views", (event) => {
+  const offViewsFrame = on("views", (event) => {
     if (event.kind !== "frame" || event.id !== "" || !asked) return;
     const epoch = event.presentsAt ?? event.started ?? event.at;
     run(onGrid(epoch - performance.timeOrigin, event.hz));
   });
-  return (fn: (time: number) => void) => {
+  const request = (fn: (time: number) => void) => {
     queue.push(fn);
     if (asked) return;
     asked = true;
     engine.views.frame();
     fallback = nativeSetTimeout(() => run(now()), FRAME_FALLBACK_MS);
   };
+  return Object.assign(request, {
+    dispose() {
+      offViewsFrame();
+      if (fallback) nativeClearTimeout(fallback);
+      fallback = null;
+      queue = [];
+      asked = false;
+    },
+  });
 }
 
 function fileStorage(filePath: string): ViewStorage {
@@ -1037,9 +1046,10 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.closeTimer.unref?.();
     }
   };
+  let outputsWatcher: FSWatcher | null = null;
   try {
     mkdirSync(outputs, { recursive: true });
-    watch(outputs, { recursive: true }, (_event, name) => {
+    outputsWatcher = watch(outputs, { recursive: true }, (_event, name) => {
       if (!name) return;
       try {
         preOpen(String(name));
@@ -1258,6 +1268,24 @@ export function createViewsHost(engine: Engine, on: On) {
       e.lastSource = null;
       readSource(e);
     }),
+    /** Tears down all view sessions, watchers, frame clock and helpers for a clean host swap. */
+    dispose() {
+      try { outputsWatcher?.close(); } catch {}
+      outputsWatcher = null;
+      requestFrame.dispose();
+      for (const filePath of [...entries.keys()]) {
+        const entry = entries.get(filePath);
+        if (!entry) continue;
+        if (entry.closeTimer) clearTimeout(entry.closeTimer);
+        for (const watcher of entry.watchers) { try { watcher.close(); } catch {} }
+        try { entry.liveOff?.(); } catch {}
+        try { entry.session.dispose(); } catch {}
+        entries.delete(filePath);
+      }
+      noticeListeners.clear();
+      liveData.connect(null);
+      sync.connect(null, null);
+    },
   };
 }
 

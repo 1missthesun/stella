@@ -23,6 +23,8 @@ import { getLocalModelPreferences, type LocalModelPreferencesSnapshot } from "@s
 import { localEngineSource, localModelOffer, selectionOf, watchLocalPreferences } from "./local-engine-source";
 import { onStellaRunner } from "./stella-runner";
 import { joinHardReset } from "../../main/bootstrap/hard-reset-participants";
+import { localOwnerServerVault, type LocalOwnerLiveSocket, type LocalOwnerWatcher } from "../kernel/platform-vault";
+import { currentHostScope } from "../kernel/host-scope";
 
 export type LocalOwnerApi = {
   /** One backend call, as `POST /api/rpc/<name>` answers it. */
@@ -75,6 +77,7 @@ const observePreferences = (preferences: LocalModelPreferencesSnapshot): void =>
 };
 
 let listening = false;
+let runnerUnsub: (() => void) | null = null;
 
 const storeOf = (): LocalOwnerStore => {
   if (store) return store;
@@ -94,7 +97,7 @@ const storeOf = (): LocalOwnerStore => {
   }
   listening = true;
   watchLocalPreferences(root, observePreferences, () => refreshOffer(true));
-  onStellaRunner((runner) => {
+  runnerUnsub = onStellaRunner((runner) => {
     refreshOffer(true);
     runner.onModelCatalogUpdated?.(() => refreshOffer(true));
   });
@@ -131,9 +134,9 @@ const refreshOffer = (force: boolean): void => {
     });
 };
 
-type Watcher = { view: string; args: unknown; send: (frame: LocalLiveFrame) => void; release: () => void };
-/** Every live view open on the store (the UI's, the runtime's, paired devices'), so a store opened again takes them along. */
-const watchers = new Set<Watcher>();
+type Watcher = LocalOwnerWatcher;
+/** Every live view open on the store (the UI's, the runtime's, paired devices'), kept in Kernel so swaps re-attach them cleanly. */
+const watchers = localOwnerServerVault.watchers;
 
 /** A live view of the store; a model picker opening finds again what this computer can run. */
 const watchStore = (view: string, args: unknown, send: (frame: LocalLiveFrame) => void): (() => void) => {
@@ -242,9 +245,10 @@ export const localOwnerApi = (): LocalOwnerApi => ({
   },
 });
 
-type LiveSocket = { watches: Map<string, () => void> };
+type LiveSocket = LocalOwnerLiveSocket;
 
 let endpoint: LocalOwnerEndpoint | null = null;
+let startedInGen = false;
 
 /** Other requests the loopback server answers (no bearer token: each carries its own signature). */
 type Route = (request: Request, url: URL) => Promise<Response> | null;
@@ -288,54 +292,75 @@ const writeEndpoint = (value: LocalOwnerEndpoint) => {
   renameSync(`${file}.tmp`, file);
 };
 
-/** Serves the store on loopback for this computer's runtime, and says where. */
+/** Detaches this generation from the persistent Kernel loopback server and closes SQLite cleanly for swap. */
+export function disposeLocalOwnerForSwap(): void {
+  localOwnerServerVault.setBackend(null, null);
+  for (const watcher of watchers) {
+    try { watcher.release(); } catch {}
+    watcher.release = () => undefined;
+  }
+  runnerUnsub?.();
+  runnerUnsub = null;
+  routes.length = 0;
+  try { store?.close(); } catch {}
+  store = null;
+  drive = null;
+  startedInGen = false;
+  listening = false;
+}
+
+/** Serves the store on loopback for this computer's runtime, reusing the Kernel server across host swaps. */
 export function startLocalOwner(): void {
-  if (endpoint) return;
+  if (startedInGen && endpoint) return;
+  startedInGen = true;
   joinHardReset({ closeForReset: closeLocalOwnerForReset, reopen: reopenLocalOwnerAfterReset });
   mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
-  const token = randomBytes(32).toString("base64url");
+  const existingEndpoint = localOwnerServerVault.endpoint;
+  const token = existingEndpoint?.token ?? randomBytes(32).toString("base64url");
   const sendFrame = (socket: ServerWebSocket<LiveSocket>, frame: LiveServerFrame) => {
     if (socket.readyState === 1) socket.send(JSON.stringify(frame));
   };
-  const server = Bun.serve<LiveSocket, never>({
-    hostname: "127.0.0.1",
-    port: 0,
+  const info = localOwnerServerVault.ensureServer({
+    token,
     maxRequestBodySize: MAX_UPLOAD_BYTES,
-    async fetch(request, server) {
-      while (resetting) await resetting.done;
-      const url = new URL(request.url);
-      const driveAnswer = driveOf().handle(request, url);
-      if (driveAnswer) return await driveAnswer;
-      for (const route of routes) {
-        const answer = route(request, url);
-        if (answer) return await answer;
-      }
-      if (url.pathname === LIVE_PATH) {
-        const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((part) => part.trim());
-        const credential = offered.find((part) => part.startsWith(LIVE_TOKEN_SUBPROTOCOL_PREFIX));
-        if (!offered.includes(LIVE_SUBPROTOCOL) || !sameToken(credential?.slice(LIVE_TOKEN_SUBPROTOCOL_PREFIX.length), token)) {
-          return new Response("Unauthorized", { status: 401 });
+    maxPayloadLength: LIVE_MAX_FRAME_BYTES,
+  });
+  endpoint = { baseUrl: info.baseUrl, token: info.token, pid: info.pid };
+
+  localOwnerServerVault.setBackend(
+    {
+      async handleFetch(request, server, url) {
+        while (resetting) await resetting.done;
+        const driveAnswer = driveOf().handle(request, url);
+        if (driveAnswer) return await driveAnswer;
+        for (const route of routes) {
+          const answer = route(request, url);
+          if (answer) return await answer;
         }
-        const upgraded = server.upgrade(request, {
-          data: { watches: new Map() },
-          headers: { "sec-websocket-protocol": LIVE_SUBPROTOCOL },
-        });
-        return upgraded ? undefined : new Response("Upgrade required", { status: 426 });
-      }
-      const name = callNameOf(url.pathname);
-      if (!name || request.method !== "POST") return new Response("Not found", { status: 404 });
-      const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-      if (!sameToken(bearer, token)) {
-        return rpcResponse({ ok: false, error: { code: "UNAUTHENTICATED", message: "This computer's store needs its token.", retryable: false } });
-      }
-      if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
-        return rpcResponse({ ok: false, error: { code: "BAD_REQUEST", message: "The request is too large.", retryable: false } });
-      }
-      return await answerRpc(name, await request.text());
-    },
-    websocket: {
-      maxPayloadLength: LIVE_MAX_FRAME_BYTES,
-      message(socket, message) {
+        if (url.pathname === LIVE_PATH) {
+          const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((part) => part.trim());
+          const credential = offered.find((part) => part.startsWith(LIVE_TOKEN_SUBPROTOCOL_PREFIX));
+          if (!offered.includes(LIVE_SUBPROTOCOL) || !sameToken(credential?.slice(LIVE_TOKEN_SUBPROTOCOL_PREFIX.length), info.token)) {
+            return new Response("Unauthorized", { status: 401 });
+          }
+          const upgraded = server.upgrade(request, {
+            data: { watches: new Map() },
+            headers: { "sec-websocket-protocol": LIVE_SUBPROTOCOL },
+          });
+          return upgraded ? undefined : new Response("Upgrade required", { status: 426 });
+        }
+        const name = callNameOf(url.pathname);
+        if (!name || request.method !== "POST") return new Response("Not found", { status: 404 });
+        const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+        if (!sameToken(bearer, info.token)) {
+          return rpcResponse({ ok: false, error: { code: "UNAUTHENTICATED", message: "This computer's store needs its token.", retryable: false } });
+        }
+        if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+          return rpcResponse({ ok: false, error: { code: "BAD_REQUEST", message: "The request is too large.", retryable: false } });
+        }
+        return await answerRpc(name, await request.text());
+      },
+      handleWsMessage(socket, message) {
         const text = typeof message === "string" ? message : new TextDecoder().decode(message);
         if (text === SOCKET_KEEPALIVE_PING) {
           if (socket.readyState === 1) socket.send(SOCKET_KEEPALIVE_PONG);
@@ -364,16 +389,28 @@ export function startLocalOwner(): void {
           watches.delete(String(frame.id));
         }
       },
-      close(socket) {
+      handleWsClose(socket) {
         for (const stop of socket.data.watches.values()) stop();
         socket.data.watches.clear();
       },
+      api: localOwnerApi,
     },
-  });
-  endpoint = { baseUrl: `http://127.0.0.1:${server.port}`, token, pid: process.pid };
-  try {
-    writeEndpoint(endpoint);
-  } catch (error) {
-    console.error("[local-owner] couldn't say where this computer's store is:", error);
+    currentHostScope(),
+  );
+
+  // Re-attach any watchers that survived a host swap onto this generation's SQLite store.
+  if (watchers.size > 0 && !resetting) {
+    const opened = storeOf();
+    for (const watcher of watchers) {
+      watcher.release = opened.watch(watcher.view, watcher.args, watcher.send);
+    }
+  }
+
+  if (!existingEndpoint) {
+    try {
+      writeEndpoint(endpoint);
+    } catch (error) {
+      console.error("[local-owner] couldn't say where this computer's store is:", error);
+    }
   }
 }

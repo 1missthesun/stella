@@ -10,7 +10,7 @@ import {
   STELLA_DEV_APP_NAME,
   STELLA_SESSION_PARTITION,
 } from "./bootstrap/constants.js";
-import { createBootstrapContext } from "../host/services/main-context.ts";
+import { createBootstrapContext, takePendingHandover } from "../host/services/main-context.ts";
 import { initMainProcessLogging } from "./observability/main-logger.js";
 import {
   getTotalSystemMemoryMb,
@@ -101,20 +101,23 @@ const installBrokenPipeGuards = () => {
 };
 
 export const bootstrapMainProcess = () => {
-  if (!app.requestSingleInstanceLock()) {
+  const handover = takePendingHandover();
+  if (!handover && !app.requestSingleInstanceLock()) {
     void quitAsSecondInstance();
     return;
   }
 
   connectLauncher({ appDir: stellaAppDir });
   // Before logging starts Electron's crash reporter, whose handler an exit this early leaves behind.
-  if (handOverToStagedLauncherAtStart()) {
+  if (!handover && handOverToStagedLauncherAtStart()) {
     app.exit(0);
     return;
   }
   initMainProcessLogging(stellaAppDir);
   installBrokenPipeGuards();
-  startLinuxRealtimeLimitCheck();
+  if (!handover) {
+    startLinuxRealtimeLimitCheck();
+  }
   // Stella ships its own chrome (custom top bar, custom window controls on
   // Windows). Electron's default application menu otherwise renders an
   // in-window File/Edit/View/Window/Help bar on Windows/Linux directly below
@@ -123,10 +126,10 @@ export const bootstrapMainProcess = () => {
   if (process.platform !== "darwin") {
     Menu.setApplicationMenu(null);
   }
-  if (process.platform === "win32") {
+  if (!handover && process.platform === "win32") {
     applyWindowsIdentity({ isInstalledProduct });
   }
-  if (isLowMemoryWindowsDevice()) {
+  if (!handover && isLowMemoryWindowsDevice()) {
     console.log(
       `[resource] Low-memory Windows profile enabled (${getTotalSystemMemoryMb()} MB total)`,
     );
@@ -146,6 +149,7 @@ export const bootstrapMainProcess = () => {
     startupFirstPaintFallbackMs: STARTUP_FIRST_PAINT_FALLBACK_MS,
     startupRuntimeWarmupDelayMs: STARTUP_RUNTIME_WARMUP_DELAY_MS,
   });
+  (context.state as Record<string, unknown>).handover = handover;
 
   if (install === "harness") {
     (globalThis as { __stellaHarnessContext?: unknown }).__stellaHarnessContext = context;

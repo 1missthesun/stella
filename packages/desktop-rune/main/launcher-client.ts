@@ -1,4 +1,6 @@
 import { app, type BrowserWindow } from "../host/platform/index.ts";
+import { launcherVault } from "../host/kernel/platform-vault.ts";
+import { runAsKernel } from "../host/kernel/host-scope.ts";
 import type { RestoreOutcome } from "./services/auth-service.js";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { fstatSync } from "node:fs";
@@ -20,18 +22,10 @@ type PendingSign = {
   timer: NodeJS.Timeout;
 };
 
-let present: boolean | null = null;
-let channel: net.Socket | null = null;
-let buffered = "";
-let readySent = false;
-let relaunchRequested = false;
-let relaunching = false;
 let nextSignId = 1;
 const pendingSigns = new Map<number, PendingSign>();
-let appDir: string | null = null;
 // The relaunch moves onto a newer staged launcher (launcher-handover.ts), looked up once per relaunch.
 let handover: { plan: StagedLauncher | null; at: number } | null = null;
-let heldForHandover: Record<string, unknown> | null = null;
 const HANDOVER_LOOKUP_FRESH_MS = 60_000;
 
 const detectLauncher = (): boolean => {
@@ -46,15 +40,20 @@ const detectLauncher = (): boolean => {
   }
 };
 
-export const isLauncherPresent = (): boolean => (present ??= detectLauncher());
+export const isLauncherPresent = (): boolean => (launcherVault.present ??= detectLauncher());
 
 const send = (message: Record<string, unknown>): boolean => {
-  if (!channel || channel.destroyed) return false;
-  channel.write(`${JSON.stringify(message)}\n`);
+  const ch = launcherVault.channel;
+  if (!ch || ch.destroyed) return false;
+  ch.write(`${JSON.stringify(message)}\n`);
   return true;
 };
 
 const handleMessage = (message: Record<string, unknown>) => {
+  if (message.op === "__channel-closed") {
+    rejectAllPending("The launcher channel closed.");
+    return;
+  }
   if (message.op === "sign-result") {
     const pending = pendingSigns.get(Number(message.id));
     if (!pending) return;
@@ -96,68 +95,79 @@ const rejectAllPending = (reason: string) => {
   }
 };
 
-export const connectLauncher = (options: { appDir?: string } = {}) => {
-  if (options.appDir) appDir = options.appDir;
-  if (channel || !isLauncherPresent()) return;
-  const socket =
-    process.platform === "win32"
-      ? net.connect(process.env.STELLA_LAUNCHER_PIPE!.trim())
-      : new net.Socket({ fd: 3, readable: true, writable: true });
-  channel = socket;
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk: string) => {
-    buffered += chunk;
-    let newline = buffered.indexOf("\n");
-    while (newline >= 0) {
-      const line = buffered.slice(0, newline).trim();
-      buffered = buffered.slice(newline + 1);
-      newline = buffered.indexOf("\n");
-      if (!line) continue;
-      try {
-        handleMessage(JSON.parse(line) as Record<string, unknown>);
-      } catch {
-        console.warn("[launcher] ignored a malformed message");
-      }
-    }
-  });
-  socket.on("error", (error) => {
-    console.warn(`[launcher] channel error: ${error.message}`);
-  });
-  socket.on("close", () => {
-    channel = null;
-    rejectAllPending("The launcher channel closed.");
-  });
-  socket.unref();
-
-  app.on("browser-window-created", (_event, window: BrowserWindow) => {
-    if (readySent) return;
-    const ready = () => {
-      if (readySent || window.isDestroyed() || (!window.isVisible() && !readyWhileHidden)) return;
-      readySent = true;
-      paintedHidden = null;
-      send({ op: "ready" });
-    };
-    // The full window is shown only once its page has painted, right after this fires.
-    window.once("ready-to-show", () => {
-      if (window.isVisible() || readyWhileHidden) ready();
-      else {
-        paintedHidden = ready;
-        window.once("show", ready);
-      }
-    });
-  });
+export const detachLauncherGeneration = () => {
+  if (launcherVault.activeHandler === handleMessage) {
+    launcherVault.setHandler(null);
+  }
+  rejectAllPending("Host generation swapped.");
 };
 
-// A start that keeps the window hidden on purpose (an update applied while Stella was hidden, as in
-// the tray) is ready once a window has painted: waiting for one to show would run into the
-// launcher's ready timeout, which takes the version for one that can't start and goes back.
-let readyWhileHidden = false;
-let paintedHidden: (() => void) | null = null;
+export const connectLauncher = (options: { appDir?: string } = {}) => {
+  if (options.appDir) launcherVault.appDir = options.appDir;
+  if (!isLauncherPresent()) return;
+  launcherVault.setHandler(handleMessage);
+  if (!launcherVault.channel) {
+    runAsKernel(() => {
+      const socket =
+        process.platform === "win32"
+          ? net.connect(process.env.STELLA_LAUNCHER_PIPE!.trim())
+          : new net.Socket({ fd: 3, readable: true, writable: true });
+      launcherVault.channel = socket;
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        launcherVault.buffered += chunk;
+        let newline = launcherVault.buffered.indexOf("\n");
+        while (newline >= 0) {
+          const line = launcherVault.buffered.slice(0, newline).trim();
+          launcherVault.buffered = launcherVault.buffered.slice(newline + 1);
+          newline = launcherVault.buffered.indexOf("\n");
+          if (!line) continue;
+          try {
+            launcherVault.dispatchMessage(JSON.parse(line) as Record<string, unknown>);
+          } catch {
+            console.warn("[launcher] ignored a malformed message");
+          }
+        }
+      });
+      socket.on("error", (error) => {
+        console.warn(`[launcher] channel error: ${error.message}`);
+      });
+      socket.on("close", () => {
+        launcherVault.channel = null;
+        launcherVault.dispatchMessage({ op: "__channel-closed" });
+      });
+      socket.unref();
+    });
+  }
+
+  if (!launcherVault.windowReadyHookInstalled) {
+    launcherVault.windowReadyHookInstalled = true;
+    runAsKernel(() => {
+      app.on("browser-window-created", (_event, window: BrowserWindow) => {
+        if (launcherVault.readySent) return;
+        const ready = () => {
+          if (launcherVault.readySent || window.isDestroyed() || (!window.isVisible() && !launcherVault.readyWhileHidden)) return;
+          launcherVault.readySent = true;
+          launcherVault.paintedHidden = null;
+          send({ op: "ready" });
+        };
+        // The full window is shown only once its page has painted, right after this fires.
+        window.once("ready-to-show", () => {
+          if (window.isVisible() || launcherVault.readyWhileHidden) ready();
+          else {
+            launcherVault.paintedHidden = ready;
+            window.once("show", ready);
+          }
+        });
+      });
+    });
+  }
+};
 
 export const reportReadyWhileHidden = () => {
-  readyWhileHidden = true;
-  const ready = paintedHidden;
-  paintedHidden = null;
+  launcherVault.readyWhileHidden = true;
+  const ready = launcherVault.paintedHidden;
+  launcherVault.paintedHidden = null;
   ready?.();
 };
 
@@ -171,7 +181,7 @@ export const holdForRelaunch = (hold: {
 }) => {
   // The macOS launcher that takes over shows the hold instead of the one that is leaving.
   if (process.platform === "darwin" && relaunchHandover()) {
-    heldForHandover = { op: "hold", ...hold };
+    launcherVault.heldForHandover = { op: "hold", ...hold };
     return;
   }
   send({ op: "hold", ...hold });
@@ -190,7 +200,7 @@ export const reportFailed = (reason: string) => {
 // written, or after 2 s.
 const sendNow = (message: Record<string, unknown>): Promise<void> => {
   connectLauncher();
-  const socket = channel;
+  const socket = launcherVault.channel;
   if (!socket || socket.destroyed) return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, 2_000);
@@ -305,15 +315,15 @@ export const assertHeadSigned = async (cwd: string): Promise<void> => {
 const relaunchHandover = (): StagedLauncher | null => {
   if (!isLauncherPresent()) return null;
   if (!handover || Date.now() - handover.at > HANDOVER_LOOKUP_FRESH_MS) {
-    handover = { plan: findStagedLauncher(appDir), at: Date.now() };
+    handover = { plan: findStagedLauncher(launcherVault.appDir), at: Date.now() };
   }
   return handover.plan;
 };
 
 export const relaunchApp = () => {
-  relaunching = true;
+  launcherVault.relaunching = true;
   if (isLauncherPresent()) {
-    relaunchRequested = true;
+    launcherVault.relaunchRequested = true;
     relaunchHandover();
     app.quit();
     return;
@@ -322,7 +332,7 @@ export const relaunchApp = () => {
   app.quit();
 };
 
-export const isRelaunching = () => relaunching;
+export const isRelaunching = () => launcherVault.relaunching;
 
 /** A relaunch onto a launcher that may start the other engine leaves the runtime to quit with Stella. */
 export const relaunchKeepsRuntime = () => !(handover?.plan?.mayChangeEngine ?? false);
@@ -334,7 +344,7 @@ export const relaunchKeepsRuntime = () => !(handover?.plan?.mayChangeEngine ?? f
  */
 export const handOverToStagedLauncherAtStart = (): boolean => {
   if (!isLauncherPresent()) return false;
-  const plan = findStagedLauncher(appDir);
+  const plan = findStagedLauncher(launcherVault.appDir);
   if (!plan || !startStagedLauncher(plan)) return false;
   send({ op: "exiting", code: 0, expected: true });
   return true;
@@ -342,13 +352,13 @@ export const handOverToStagedLauncherAtStart = (): boolean => {
 
 export const launcherExitCode = () => {
   let code =
-    relaunchRequested && isLauncherPresent() ? LAUNCHER_RELAUNCH_EXIT_CODE : 0;
+    launcherVault.relaunchRequested && isLauncherPresent() ? LAUNCHER_RELAUNCH_EXIT_CODE : 0;
   if (code === LAUNCHER_RELAUNCH_EXIT_CODE) {
     const plan = relaunchHandover();
     // Exit 0 is "Stella quit" to every launcher: it exits without a window instead of
     // starting Stella again, and the staged launcher takes over once it has.
-    if (plan && startStagedLauncher(plan, { hold: heldForHandover })) code = 0;
-    else if (heldForHandover) send(heldForHandover);
+    if (plan && startStagedLauncher(plan, { hold: launcherVault.heldForHandover })) code = 0;
+    else if (launcherVault.heldForHandover) send(launcherVault.heldForHandover);
   }
   send({ op: "exiting", code });
   return code;

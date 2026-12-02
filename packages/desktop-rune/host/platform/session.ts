@@ -7,6 +7,7 @@ import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromeUserAgent, chromiumFor, stopChromiumFor } from "./chromium";
+import { attachHostScopeToEmitter, currentHostScope } from "../kernel/host-scope";
 
 type ProtocolHandler = (request: Request) => Response | Promise<Response>;
 
@@ -24,6 +25,7 @@ export type Cookie = {
 };
 
 class Cookies extends EventEmitter {
+  constructor() { super(); attachHostScopeToEmitter(this); }
   private readonly jar = new Map<string, Cookie & { url: string }>();
   private key(c: { url?: string; name: string; domain?: string; path?: string }) {
     const host = c.domain ?? (c.url ? new URL(c.url).hostname : "");
@@ -105,6 +107,7 @@ export type BeforeRequestListener = (details: BeforeRequestDetails, callback: (r
 
 class WebRequest {
   private listener: BeforeRequestListener | null = null;
+  private listenerOwnerId: number | null = null;
   private filter: RegExp[] | null = null;
   /** Runs the session's `onBeforeRequest` listener for a custom-scheme request, as Chromium does before it reaches the protocol handler. */
   async allows(request: Request, frame: RequestFrame | null): Promise<boolean> {
@@ -125,15 +128,45 @@ class WebRequest {
   onBeforeRequest(filter: { urls: string[] } | null, listener: BeforeRequestListener | null) {
     this.filter = filter?.urls.length ? filter.urls.map(urlPattern) : null;
     this.listener = listener;
+    this.listenerOwnerId = listener ? (currentHostScope()?.id ?? null) : null;
+  }
+  /** Clears a listener still owned by a disposed host generation that the new generation didn't replace. */
+  releaseGeneration(genId: number) {
+    if (this.listenerOwnerId === genId) {
+      this.listener = null;
+      this.filter = null;
+      this.listenerOwnerId = null;
+    }
   }
 }
 
 export class Protocol {
   readonly handlers = new Map<string, ProtocolHandler>();
-  handle(scheme: string, handler: ProtocolHandler) { this.handlers.set(scheme.toLowerCase(), handler); }
+  private readonly owners = new Map<string, number>();
+  handle(scheme: string, handler: ProtocolHandler) {
+    const key = scheme.toLowerCase();
+    this.handlers.set(key, handler);
+    const scope = currentHostScope();
+    if (scope) this.owners.set(key, scope.id);
+    else this.owners.delete(key);
+  }
+  unhandle(scheme: string) {
+    const key = scheme.toLowerCase();
+    this.handlers.delete(key);
+    this.owners.delete(key);
+  }
   isProtocolHandled(scheme: string) { return this.handlers.has(scheme.toLowerCase()); }
   registerSchemesAsPrivileged(schemes: Array<{ scheme: string; privileges?: Record<string, boolean> }>) {
     for (const s of schemes) privilegedSchemes.set(s.scheme.toLowerCase(), s.privileges ?? {});
+  }
+  /** Drops any scheme handlers still owned by a disposed host generation. */
+  releaseGeneration(genId: number) {
+    for (const [scheme, owner] of [...this.owners]) {
+      if (owner === genId) {
+        this.handlers.delete(scheme);
+        this.owners.delete(scheme);
+      }
+    }
   }
 }
 
@@ -155,6 +188,7 @@ export class Session extends EventEmitter {
   constructor(readonly partition: string) {
     super();
     this.setMaxListeners(0);
+    attachHostScopeToEmitter(this);
   }
 
   get storagePath() { return this.partition.startsWith("persist:") ? path.join(defaultStorageRoot(), "Partitions", this.partition.slice(8)) : null; }
@@ -219,6 +253,14 @@ export function sessionFor(partition?: string): Session {
 }
 
 export const defaultSession = () => sessionFor("");
+
+/** Drops protocol/webRequest handlers still owned by a disposed host generation across all sessions. */
+export function releaseSessionGeneration(genId: number): void {
+  for (const s of sessions.values()) {
+    s.protocol.releaseGeneration(genId);
+    s.webRequest.releaseGeneration(genId);
+  }
+}
 
 /**
  * Answers a request to a custom scheme (stella-app, stella-media, canvas, ...) from `frame`, the

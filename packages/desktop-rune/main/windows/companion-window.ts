@@ -264,6 +264,66 @@ export class CompanionWindowController {
     }
   }
 
+  adopt(options: { markWindow: BrowserWindow | null; panelWindow: BrowserWindow | null; visible: boolean }): void {
+    if (this.destroyed) return;
+    const bindSlot = (slot: Slot, win: BrowserWindow | null) => {
+      if (!win || win.isDestroyed()) return;
+      slot.window = win;
+      slot.ready = true;
+      slot.hello = true;
+      this.options.setupExternalLinkHandlers(win);
+      win.webContents.on("render-process-gone", (_event, details) => {
+        console.error(`[companion] ${slot.kind} renderer gone:`, details.reason);
+        slot.ready = false;
+        slot.hello = false;
+        this.scheduleReload(slot);
+      });
+      win.webContents.on("did-fail-load", (_event, errorCode, description, url, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3) return;
+        console.error(`[companion] ${slot.kind} failed to load:`, errorCode, description, url);
+        this.scheduleReload(slot);
+      });
+      win.on("page-title-updated", (event) => { event.preventDefault(); });
+      win.on("resize", () => this.scheduleBoundsRepair());
+      win.on("move", () => this.scheduleBoundsRepair());
+      win.on("close", (event) => {
+        if (this.options.isQuitting()) return;
+        event.preventDefault();
+        this.hide();
+      });
+      win.on("closed", () => {
+        delete this.hyprAddress[slot.kind];
+        slot.window = null;
+        slot.ready = false;
+        slot.hello = false;
+        this.drag = null;
+      });
+    };
+    bindSlot(this.mark, options.markWindow);
+    bindSlot(this.panel, options.panelWindow);
+    this.visible = options.visible;
+    if (this.mark.window || this.panel.window) this.attachDisplayListeners();
+  }
+
+  detachForSwap(): void {
+    this.resetInteraction();
+    this.stopHyprlandDrag();
+    this.detachDisplayListeners();
+    if (this.boundsRepairTimer) {
+      clearTimeout(this.boundsRepairTimer);
+      this.boundsRepairTimer = null;
+    }
+    for (const slot of [this.mark, this.panel]) {
+      if (slot.reloadTimer) {
+        clearTimeout(slot.reloadTimer);
+        slot.reloadTimer = null;
+      }
+      slot.window = null;
+      slot.ready = false;
+      slot.hello = false;
+    }
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;

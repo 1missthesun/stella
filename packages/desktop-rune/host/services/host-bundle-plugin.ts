@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { atAppRoot, relocateModulePaths, MODULE_PATHS } from "../../../../scripts/lib/module-paths.mjs";
 import { BROWSER_PAGES, browserPageFile, buildBrowserPage, type BrowserPageName } from "./browser-pages";
+import { kernelModuleIdForAbsolute } from "../kernel/kernel-files";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const BROWSER_PAGES_MODULE = path.resolve(import.meta.dir, "browser-pages.ts");
@@ -170,6 +171,124 @@ export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<s
         let source = readFileSync(file, "utf8");
         if (!MODULE_PATHS.test(source)) return undefined;
         source = relocateModulePaths(source, file, REPO_ROOT, AT_APP, { wrapImportMeta: true });
+        return { contents: source, loader: LOADERS[path.extname(file)] ?? "js" };
+      });
+    },
+  };
+}
+
+/**
+ * Plugin for building the reloadable Host+Main generation (`host/services/host-runtime.ts`).
+ * Externalizes all immutable Kernel modules as canonical `@stella-kernel/<rel>` IDs (so both
+ * source boots and bytecode `.cache/host/app.js` boots share the exact live Kernel singletons),
+ * externalizes React and `.node` native addons, and inlines all reloadable `host/`, `main/`,
+ * `@stella/*` workspace packages, and pure-JS npm dependencies.
+ */
+export async function hostRuntimeBundlePlugin(options: {
+  externals: Set<string>;
+  pageInputs: Set<string>;
+  lazyHostChunks?: boolean;
+  repoRoot?: string;
+}): Promise<BunPlugin> {
+  const root = options.repoRoot ?? REPO_ROOT;
+  const atApp = atAppRoot(root);
+  const lazyChunks = options.lazyHostChunks ?? false;
+  const pages: Record<string, string> = {};
+  for (const name of Object.keys(BROWSER_PAGES) as BrowserPageName[]) {
+    pages[name] = await buildBrowserPage(browserPageFile(name), options.pageInputs);
+  }
+  const storeHoist = path.join(root, "node_modules", ".bun");
+  const resolvePkg = (specifier: string, from: string): string | undefined => {
+    for (const dir of [from, storeHoist]) {
+      try {
+        return Bun.resolveSync(specifier, dir);
+      } catch {}
+    }
+    return undefined;
+  };
+  // Re-scan workspace packages for `root` (important when building in a scratch checkout or after workspace edits).
+  const workspaceMap = new Map<string, WorkspacePackage>();
+  for (const entry of readdirSync(path.join(root, "packages"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(root, "packages", entry.name);
+    try {
+      const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as { name?: unknown; exports?: unknown };
+      if (typeof manifest.name !== "string" || !manifest.name.startsWith("@stella/")) continue;
+      const exports = manifest.exports && typeof manifest.exports === "object" ? (manifest.exports as Record<string, string | null>) : undefined;
+      workspaceMap.set(manifest.name, { dir, exports });
+    } catch {}
+  }
+  const resolveWs = (specifier: string): string | undefined => {
+    const match = WORKSPACE_SPECIFIER.exec(specifier);
+    const pkg = match ? workspaceMap.get(match[1]!) : undefined;
+    if (!match || !pkg) return undefined;
+    const subpath = `.${match[2] ?? ""}`;
+    const target = pkg.exports ? exportTarget(pkg.exports, subpath) : subpath;
+    if (typeof target !== "string") return undefined;
+    try {
+      return Bun.resolveSync(target.startsWith(".") ? target : `./${target}`, pkg.dir);
+    } catch {
+      return undefined;
+    }
+  };
+
+  return {
+    name: "stella-rune-host-runtime-bundle",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]browser-pages\.ts$/ }, (args) => {
+        if (path.resolve(args.path) !== BROWSER_PAGES_MODULE) return undefined;
+        return {
+          contents: `const TEXT = ${JSON.stringify(pages)};\nexport const BROWSER_PAGES = ${JSON.stringify(BROWSER_PAGES)};\nexport const browserPage = async (name) => TEXT[name];\n`,
+          loader: "js",
+        };
+      });
+
+      if (lazyChunks) {
+        build.onResolve({ filter: /^zod$/ }, () => ({ path: "zod", namespace: "rune-lazy-zod" }));
+        build.onLoad({ filter: /.*/, namespace: "rune-lazy-zod" }, () => ({ contents: LAZY_ZOD_SOURCE, loader: "js" }));
+        build.onLoad({ filter: SUCRASE_LOADER }, () => ({ contents: LAZY_SUCRASE_SOURCE, loader: "js" }));
+      }
+      build.onResolve({ filter: ZOD_LOCALE }, (args) => ({ path: args.path, external: true }));
+      build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
+
+      // Externalize any relative import that resolves to an immutable Kernel module!
+      build.onResolve({ filter: /^\./ }, (args) => {
+        if (!args.importer) return undefined;
+        let resolved: string;
+        try {
+          resolved = Bun.resolveSync(args.path, path.dirname(args.importer));
+        } catch {
+          return undefined;
+        }
+        const kernelId = kernelModuleIdForAbsolute(resolved, root);
+        if (kernelId) return { path: kernelId, external: true };
+        return undefined;
+      });
+
+      build.onResolve({ filter: WORKSPACE_SPECIFIER }, (args) => {
+        const resolved = resolveWs(args.path);
+        if (!resolved) return undefined;
+        const kernelId = kernelModuleIdForAbsolute(resolved, root);
+        if (kernelId) return { path: kernelId, external: true };
+        return { path: resolved };
+      });
+
+      build.onResolve({ filter: /^[^./]/ }, (args) => {
+        if (/^(bun|node):/.test(args.path) || args.path.startsWith("@stella-kernel/") || !args.importer) return undefined;
+        const resolved = resolvePkg(args.path, path.dirname(args.importer));
+        if (!resolved || !path.isAbsolute(resolved)) return undefined;
+        const real = realpathSync(resolved);
+        if (!/[\\/]node_modules[\\/]/.test(real)) return undefined;
+        if (!/\.node$/.test(real) && !SHARED_WITH_UI.test(args.path)) return { path: real };
+        options.externals.add(real);
+        return { path: args.path, external: true };
+      });
+
+      build.onLoad({ filter: /\.([cm]?[jt]sx?)$/ }, (args) => {
+        const file = args.path;
+        let source = readFileSync(file, "utf8");
+        if (!MODULE_PATHS.test(source)) return undefined;
+        source = relocateModulePaths(source, file, root, atApp, { wrapImportMeta: true });
         return { contents: source, loader: LOADERS[path.extname(file)] ?? "js" };
       });
     },

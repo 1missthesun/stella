@@ -157,7 +157,10 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({
         open={menuOpen}
         onClose={closeMenu}
         modal
-        replace
+        // The phone opens it like its activity pill's panel (`StatusPill`): the glass grows out of the
+        // button's own spot and shrinks back into it (`menuGlass().morph`). The desktop keeps the
+        // in-place replace-morph of its standalone composer buttons.
+        replace={!phone}
         gap={-size}
         w={menuW}
         maxH={menuMaxH}

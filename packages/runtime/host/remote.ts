@@ -44,6 +44,7 @@ import {
   type HostTimerHandle,
 } from "./effect-runtime.js";
 import { startOrAttachWorker } from "./lifecycle.js";
+import { WorkerStartFailedError } from "./lifecycle/errors.js";
 
 export type RemoteRuntimeHostOptions = {
   initializeParams: RuntimeClientAttachParams["initializeParams"];
@@ -195,10 +196,21 @@ export class RemoteRuntimeHost {
   }
 
   private async connect(): Promise<Connection> {
+    let retriedWithoutAot = false;
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await this.connectOnce();
       } catch (error) {
+        // The worker's AOT build failed to start and is marked failed: the
+        // entry resolves again without it, so try once more straight away.
+        if (!retriedWithoutAot && isQuarantinedAotStart(error)) {
+          retriedWithoutAot = true;
+          attempt -= 1;
+          console.warn(
+            `[runtime-client] ${error.message} Starting the runtime without it.`,
+          );
+          continue;
+        }
         if (!isServerMismatch(error) || attempt >= SERVER_MISMATCH_RETRIES) {
           throw error;
         }
@@ -458,6 +470,9 @@ export class RemoteRuntimeHost {
     return await (handler as (...args: unknown[]) => unknown)(...args);
   }
 }
+
+const isQuarantinedAotStart = (error: unknown): error is WorkerStartFailedError =>
+  error instanceof WorkerStartFailedError && error.aotQuarantined;
 
 const isServerMismatch = (error: unknown): boolean =>
   error instanceof Error && error.message.includes(RUNTIME_SERVER_MISMATCH);

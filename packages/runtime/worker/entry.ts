@@ -34,8 +34,10 @@ import {
 import { ensureRuntimeAuthKey } from "./runtime-auth.js";
 import {
   parseWorkerListenUrl,
+  RuntimeSocketInUseError,
   startWorkerTransport,
 } from "./transport.js";
+import { WORKER_EXIT } from "./exit-codes.js";
 
 type ParsedArgs = {
   listenUrl: string;
@@ -81,7 +83,7 @@ const main = async () => {
   const transportResult = parseWorkerListenUrl(cliArgs.listenUrl);
   if (!transportResult.ok) {
     console.error(`[runtime-worker] ${transportResult.error}`);
-    process.exit(2);
+    process.exit(WORKER_EXIT.usage);
   }
   const transport = transportResult.transport;
 
@@ -121,7 +123,7 @@ const main = async () => {
       console.error(
         "[runtime-worker] detached --listen requires --stella-root <path>",
       );
-      process.exit(2);
+      process.exit(WORKER_EXIT.usage);
     }
     detachedMode = true;
     const logger = initFileLogger(cliArgs.stellaAppDir, "worker");
@@ -168,7 +170,7 @@ const main = async () => {
       console.error(
         `[runtime-worker] Failed to acquire lifecycle lock: ${(error as Error).message}`,
       );
-      process.exit(3);
+      process.exit(WORKER_EXIT.contended);
     }
     const agentRegistryFile = path.join(
       lifecycle.paths.rootDir,
@@ -264,6 +266,13 @@ const main = async () => {
     onError: (error) => {
       console.error("[runtime-worker] transport error:", error);
     },
+  }).catch((error: unknown) => {
+    // Another process serves this root's socket: that one is the runtime,
+    // and the host must not take this exit for a broken build.
+    if (!(error instanceof RuntimeSocketInUseError)) throw error;
+    console.error(`[runtime-worker] ${error.message}`);
+    getFileLogger()?.process("worker.socket-in-use", { socketPath: error.socketPath });
+    process.exit(WORKER_EXIT.contended);
   });
   finalizers.push(async () => {
     await server.close().catch(() => undefined);
@@ -296,7 +305,7 @@ const main = async () => {
 void main().catch((error) => {
   console.error("[runtime-worker] fatal:", error);
   getFileLogger()?.crash("worker.fatal", error);
-  process.exit(1);
+  process.exit(WORKER_EXIT.fatal);
 });
 
 export {

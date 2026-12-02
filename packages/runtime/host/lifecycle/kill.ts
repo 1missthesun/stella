@@ -46,6 +46,31 @@ const waitForPidExit = (
     onDeadline: () => new ExitConfirmDeadlineError(),
   }).pipe(Effect.catch(() => Effect.succeed(false)));
 
+/**
+ * Workers this process signalled to stop, by pid, so the host that spawned one
+ * can tell a deliberate stop from a crash: a worker stopped while starting can
+ * end with an exit code rather than a signal (always on Windows), and that
+ * must not mark its AOT build broken. Kept briefly; pids are reused.
+ */
+const DELIBERATE_STOP_TTL_MS = 60_000;
+const deliberateStops = new Map<number, number>();
+
+const noteDeliberateStop = (pid: number): void => {
+  const now = Date.now();
+  for (const [stale, at] of deliberateStops) {
+    if (now - at > DELIBERATE_STOP_TTL_MS) deliberateStops.delete(stale);
+  }
+  deliberateStops.set(pid, now);
+};
+
+/** Whether this process signalled `pid` to stop just now; answers once per stop. */
+export const takeDeliberateStop = (pid: number | undefined): boolean => {
+  if (!pid) return false;
+  const at = deliberateStops.get(pid);
+  deliberateStops.delete(pid);
+  return at !== undefined && Date.now() - at <= DELIBERATE_STOP_TTL_MS;
+};
+
 export const killWorkerProcess = (
   recorded: RecordedProcess,
   graceMs: number,
@@ -56,6 +81,7 @@ export const killWorkerProcess = (
     const first = signalRecordedProcess(recorded, "SIGTERM", { reason });
     if (first === "gone") return { stopped: true, escalatedToSigkill: false };
     if (first !== "sent") return { stopped: false, escalatedToSigkill: false };
+    noteDeliberateStop(pid);
     if (yield* waitForPidExit(pid, graceMs)) {
       return { stopped: true, escalatedToSigkill: false };
     }
@@ -64,6 +90,7 @@ export const killWorkerProcess = (
     });
     if (second === "gone") return { stopped: true, escalatedToSigkill: false };
     if (second !== "sent") return { stopped: true, escalatedToSigkill: false };
+    noteDeliberateStop(pid);
     if (yield* waitForPidExit(pid, SIGKILL_CONFIRM_BUDGET_MS)) {
       return { stopped: true, escalatedToSigkill: true };
     }

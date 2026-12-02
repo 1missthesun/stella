@@ -157,6 +157,12 @@ export const driveAttachmentRef = (path: string): Attachment => ({
   providerMeta: { drivePath: path },
 });
 
+/** The Drive path a shown attachment stands for, from its `driveAttachmentRef` id (kept when it is presented). */
+export const driveAttachmentPath = (id: string | undefined): string | null =>
+  id?.startsWith(DRIVE_ATTACHMENT_ID_PREFIX)
+    ? id.slice(DRIVE_ATTACHMENT_ID_PREFIX.length) || null
+    : null;
+
 const drivePathOf = (attachment: Attachment): string | null => {
   const meta = attachment.providerMeta as { drivePath?: unknown } | undefined;
   return typeof meta?.drivePath === "string" &&

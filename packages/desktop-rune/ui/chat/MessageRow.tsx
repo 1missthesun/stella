@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, u
 import { serverNow } from "@stella/contracts/server-clock";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
-import { dropAttachmentOnlyLines, extractFileLinkTargets } from "@stella/contracts/local-file-links";
+import { dropAttachmentOnlyLines, extractFileLinkTargets, isAbsoluteLocalFilePath } from "@stella/contracts/local-file-links";
 import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
@@ -12,7 +12,10 @@ import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
-import { withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { cloudDriveEntry, withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
+import { driveAttachmentPath } from "@/features/cloud/drive-attachment-previews";
+import { browserAttachmentUploads } from "@/features/cloud/browser-chat-attachments";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
 import { sanitizeAttachmentImageUrl } from "@/shared/lib/url-safety";
@@ -91,6 +94,24 @@ const isImageAttachment = (attachment: Attachment, safeUrl: string): boolean => 
   if (safeUrl.startsWith("data:")) return /^data:image\//i.test(safeUrl);
   if (attachment.name && /\.[a-z0-9]+$/i.test(attachment.name)) return IMAGE_FILE_EXT_RE.test(attachment.name);
   return true;
+};
+
+/** Where a sent file sits in the Drive: a stored message's Drive ref, an upload from this device once it finished, or a pending prompt's Drive path. Read at the tap, when an upload may have finished since the row drew. */
+const sentFileDrivePath = (attachment: Attachment): string | null => {
+  const fromRef = driveAttachmentPath(attachment.id);
+  if (fromRef) return fromRef;
+  if (isBrowserUploadId(attachment.id)) {
+    const upload = browserAttachmentUploads.getSnapshot().find((entry) => entry.id === attachment.id);
+    return upload?.status === "ready" ? upload.path : null;
+  }
+  return attachment.path && !isAbsoluteLocalFilePath(attachment.path) ? attachment.path : null;
+};
+
+/** Opens a sent file kept in the Drive in Stella's viewer (as the Files list does); a file on this computer opens from its `path` instead. */
+const openSentDriveFile = (attachment: Attachment, name: string) => {
+  const path = sentFileDrivePath(attachment);
+  if (!path) return;
+  void openConversationFile(cloudDriveEntry({ path, name, sizeBytes: attachment.size ?? 0, contentType: attachment.mimeType ?? "application/octet-stream" }, serverNow()));
 };
 
 const getFileAttachmentName = (attachment: Attachment, t: Translate): string => {
@@ -306,7 +327,15 @@ export const UserMessageRow = memo(
         imageTiles.push({ key, node: withUploadMark(<AttachmentImage attachment={attachment} index={index} safeUrl={safeUrl} />) });
         return;
       }
-      fileTiles.push({ key, node: withUploadMark(<FileAttachmentChip name={getFileAttachmentName(attachment, t)} size={attachment.size} mimeType={attachment.mimeType} path={attachment.path} />) });
+      const name = getFileAttachmentName(attachment, t);
+      const localPath = attachment.path && isAbsoluteLocalFilePath(attachment.path) ? attachment.path : undefined;
+      const inDrive = !localPath && (driveAttachmentPath(attachment.id) !== null || isBrowserUploadId(attachment.id) || Boolean(attachment.path));
+      fileTiles.push({
+        key,
+        node: withUploadMark(
+          <FileAttachmentChip name={name} size={attachment.size} mimeType={attachment.mimeType} path={localPath} onOpen={inDrive ? () => openSentDriveFile(attachment, name) : undefined} />,
+        ),
+      });
     });
     if (windowLabel) chips.push({ key: "window", node: <UserWindowContextChip label={windowLabel} previewImageUrl={windowPreviewImageUrl ?? undefined} /> });
     const emailPrefix = t("email.brief.chip", { title: "" });

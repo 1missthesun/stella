@@ -374,20 +374,30 @@ export function fileAttachmentTypeLabelKey(mimeType?: string): string {
   return FILE_CATEGORY_LABEL_KEYS[resolveFileCategory(mimeType ?? "", "")];
 }
 
-type FileAttachmentChipProps = { name: string; size?: number; mimeType?: string; path?: string; removeLabel?: string; onRemove?: () => void };
+type FileAttachmentChipProps = {
+  name: string;
+  size?: number;
+  mimeType?: string;
+  path?: string;
+  /** Opens the file when it has no local `path` to open (a sent file kept in the Drive). */
+  onOpen?: () => void;
+  removeLabel?: string;
+  onRemove?: () => void;
+};
 
-export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove }: FileAttachmentChipProps) {
+export function FileAttachmentChip({ name, mimeType, path, onOpen, removeLabel, onRemove }: FileAttachmentChipProps) {
   const t = useT();
   const tokens = useTokens();
   const look = tileLook(tokens);
   const category = resolveFileCategory(mimeType ?? "", name);
-  const open = path ? () => void getElectronApi()?.system?.openPath?.(path) : undefined;
+  const open = path ? () => void getElectronApi()?.system?.openPath?.(path) : onOpen;
   return (
     <ChipShell
       removeLabel={removeLabel}
       onRemove={onRemove}
       onContextMenu={contextMenu(async () => [
         ...(path ? await fileMenu(path, { open: () => void getElectronApi()?.system?.openPath?.(path), addToChat: null })() : []),
+        ...(!path && onOpen ? [[{ label: translateNow("contextMenu.open"), run: onOpen }]] : []),
         ...(onRemove ? [[{ label: translateNow("contextMenu.remove"), run: onRemove }]] : []),
       ])}
     >
@@ -395,7 +405,7 @@ export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove
         role="button"
         focusable
         label={name}
-        title={path ? t("app.chat.contextChips.fileClickToOpen", { name }) : name}
+        title={open ? t("app.chat.contextChips.fileClickToOpen", { name }) : name}
         w={TILE_SIZE}
         h={TILE_SIZE}
         center
@@ -406,7 +416,7 @@ export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove
         fill={look.fill}
         hoverBorder={look.hoverBorder}
         hoverFill={look.hoverFill}
-        cursor={path ? "pointer" : "default"}
+        cursor={open ? "pointer" : "default"}
         onPress={open}
       >
         <Icon icon={FILE_ICONS[category]} size={16} strokeWidth={1.75} color={tokens.c.textWeak} />

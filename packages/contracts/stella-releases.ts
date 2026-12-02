@@ -74,6 +74,26 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-01",
+    title: "Sign in through your browser",
+    summary: "Signing in to Stella on your computer now opens your browser, with Google, Apple or an email link.",
+    tags: ["New"],
+    highlights: [
+      "Sign in opens stella.sh in your browser; if Stella doesn't open by itself afterwards, type the code the page shows.",
+      "Watches can wake on a webhook, a new email or something happening on your computer, not only on a clock.",
+      "Free chats and every plan's tasks run on Muse Ember; paid plans chat on GPT-6.1 Terra.",
+      "Stella's window draws less and scrolls more smoothly, and gives memory back when you leave it alone.",
+      "When your ChatGPT or Gemini plan hits its own limit, Stella says so plainly instead of offering an upgrade that wouldn't help.",
+    ],
+    more: [
+      "Pictures you add to the message box show their thumbnails again.",
+      "The Working count matches what's working, and finished topics stop spinning.",
+      "Screenshot in the + menu no longer hides Stella's window.",
+      "Stella stays responsive with many tasks running, and starts faster after the first time.",
+      "Live voice is part of the paid plans.",
+    ],
+  },
+  {
+    date: "2026-12-01",
     title: "One Stella on every computer",
     summary: "Updates and your own changes to Stella now reach every computer you're signed in on, by themselves.",
     tags: ["New"],

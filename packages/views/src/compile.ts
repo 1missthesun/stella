@@ -396,6 +396,11 @@ export function lintView(source: string): ViewCompileError[] {
     const near = nearIconNames(icon.name);
     problems.push({ message: `lucide-react has no icon "${icon.name}"${near.length ? `; close names: ${near.join(", ")}` : ""}.`, line: icon.line });
   }
+  // The views interpreter has no globalThis (it fails only when that line runs, often in a press handler).
+  source.split("\n").forEach((text, i) => {
+    const code = text.replace(/\/\/.*$/u, "").replace(/(["'`])(?:\\.|(?!\1).)*\1/gu, "");
+    if (/(?<![\w$.])globalThis\b/u.test(code)) problems.push({ message: "Views have no globalThis: use stella, fetch and the other globals by name (e.g. `await stella.helper()`).", line: i + 1 });
+  });
   if (!/export\s+default\b/u.test(source) && !/export\s+(?:async\s+)?(?:function|const|let|class)\s+[A-Z]/u.test(source)) {
     problems.push({ message: "A view must `export default` its root component." });
   }

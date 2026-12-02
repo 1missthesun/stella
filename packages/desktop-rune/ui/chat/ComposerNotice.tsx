@@ -473,36 +473,38 @@ function ConnectPlanPill({ conversationId }: { conversationId: string | null }) 
   if (!pill) return null;
   return (
     <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
-      <row role="note" maxW={800} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
-        <text size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker}>
+      <row role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
+        <text minW={0} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker} align="center">
           {pill.lead}
         </text>
-        <row
-          role="button"
-          focusable
-          hoverGroup
-          cursor="pointer"
-          label={pill.action}
-          focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-          h={26}
-          px={10}
-          align="center"
-          gap={5}
-          radius={radius.full}
-          border={l.pill}
-          fill={l.planFill}
-          hoverBorder={l.pillHover}
-          hoverFill={l.planHover}
-          onPress={pill.open}
-        >
-          <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textStrong} />
-          <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong}>
-            {pill.action}
-          </text>
+        <row align="center" gap={6}>
+          <row
+            role="button"
+            focusable
+            hoverGroup
+            cursor="pointer"
+            label={pill.action}
+            focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+            h={26}
+            px={10}
+            align="center"
+            gap={5}
+            radius={radius.full}
+            border={l.pill}
+            fill={l.planFill}
+            hoverBorder={l.pillHover}
+            hoverFill={l.planHover}
+            onPress={pill.open}
+          >
+            <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textStrong} />
+            <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong}>
+              {pill.action}
+            </text>
+          </row>
+          <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
+            <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
+          </box>
         </row>
-        <box w={18} h={18} ml={2} center radius={radius.full} hoverFill={l.dismissHover} hoverGroup role="button" focusable cursor="pointer" label={pill.dismissLabel} onPress={pill.dismiss}>
-          <icon svg={Icons.stella.X.body} name={Icons.stella.X.name} view={Icons.stella.X.view} size={12} color={tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
-        </box>
       </row>
     </row>
   );

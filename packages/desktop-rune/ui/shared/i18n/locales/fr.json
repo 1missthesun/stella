@@ -761,7 +761,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Vous utilisez l'IA Découverte. Vous avez Claude, ChatGPT ou Gemini ?",
+      "starterLeadChatGpt": "Vous utilisez l'IA Découverte. Vous avez ChatGPT ?",
+      "starterAction": "Connecter pour 0 $ de plus"
     }
   },
   "cloudBrowser": {
@@ -1944,7 +1947,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "IA intégrée",
+            "body": "IA Découverte",
             "title": "Stella"
           }
         },
@@ -1956,7 +1959,9 @@
         "waiting": "Terminez la connexion dans votre navigateur, puis revenez ici.",
         "settledTrial": "Stella est prête",
         "settledTrialDesc": "Connectez-vous à tout moment pour continuer gratuitement.",
-        "useApiKey": "Utiliser une clé API"
+        "useApiKey": "Utiliser une clé API",
+        "planLead": "Vous avez Claude, ChatGPT ou Gemini ? Connectez-le pour 0 $ de plus et Stella utilise ses meilleurs modèles.",
+        "planLeadClaudeChatGpt": "Vous avez Claude ou ChatGPT ? Connectez-le pour 0 $ de plus et Stella utilise ses meilleurs modèles."
       },
       "skipSetup": "Skip setup"
     },
@@ -2518,7 +2523,9 @@
         "confirmAriaLabel": "Cliquez à nouveau pour vous déconnecter de {provider}",
         "confirmTitle": "Cliquez à nouveau pour confirmer"
       },
-      "use": "Utiliser"
+      "use": "Utiliser",
+      "starterNote": "Découverte",
+      "plansLead": "Utilisez votre forfait Claude, ChatGPT ou Gemini pour 0 $ de plus"
     },
     "motion": {
       "reduceMotion": {

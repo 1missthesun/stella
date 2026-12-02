@@ -779,7 +779,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "أنت على الذكاء الاصطناعي المبدئي. لديك Claude أو ChatGPT أو Gemini؟",
+      "starterLeadChatGpt": "أنت على الذكاء الاصطناعي المبدئي. لديك ChatGPT؟",
+      "starterAction": "اربط دون تكلفة إضافية"
     }
   },
   "cloudBrowser": {
@@ -1974,7 +1977,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "ذكاء اصطناعي مدمج",
+            "body": "ذكاء اصطناعي مبدئي",
             "title": "Stella"
           }
         },
@@ -1986,7 +1989,9 @@
         "waiting": "أكمل تسجيل الدخول في متصفحك، ثم عد إلى هنا.",
         "settledTrial": "Stella جاهزة",
         "settledTrialDesc": "سجّل الدخول في أي وقت لتواصل مجانًا.",
-        "useApiKey": "استخدم مفتاح API"
+        "useApiKey": "استخدم مفتاح API",
+        "planLead": "لديك Claude أو ChatGPT أو Gemini؟ اربطه دون أي تكلفة إضافية لتعمل Stella بأفضل نماذجه.",
+        "planLeadClaudeChatGpt": "لديك Claude أو ChatGPT؟ اربطه دون أي تكلفة إضافية لتعمل Stella بأفضل نماذجه."
       },
       "skipSetup": "Skip setup"
     },
@@ -2548,7 +2553,9 @@
         "confirmAriaLabel": "انقر مرة أخرى لتسجيل الخروج من {provider}",
         "confirmTitle": "انقر مرة أخرى للتأكيد"
       },
-      "use": "استخدام"
+      "use": "استخدام",
+      "starterNote": "مبدئي",
+      "plansLead": "استخدم خطة Claude أو ChatGPT أو Gemini دون تكلفة إضافية"
     },
     "motion": {
       "reduceMotion": {

@@ -749,7 +749,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Bạn đang dùng AI khởi đầu. Bạn có Claude, ChatGPT hoặc Gemini?",
+      "starterLeadChatGpt": "Bạn đang dùng AI khởi đầu. Bạn có ChatGPT?",
+      "starterAction": "Kết nối không tốn thêm phí"
     }
   },
   "cloudBrowser": {
@@ -1924,7 +1927,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "AI tích hợp",
+            "body": "AI khởi đầu",
             "title": "Stella"
           }
         },
@@ -1936,7 +1939,9 @@
         "waiting": "Hãy đăng nhập xong trong trình duyệt, rồi quay lại đây.",
         "settledTrial": "Stella đã sẵn sàng",
         "settledTrialDesc": "Đăng nhập bất cứ lúc nào để tiếp tục miễn phí.",
-        "useApiKey": "Dùng khóa API"
+        "useApiKey": "Dùng khóa API",
+        "planLead": "Bạn có Claude, ChatGPT hoặc Gemini? Kết nối mà không tốn thêm đồng nào ($0) để Stella chạy trên mô hình tốt nhất của gói đó.",
+        "planLeadClaudeChatGpt": "Bạn có Claude hoặc ChatGPT? Kết nối mà không tốn thêm đồng nào ($0) để Stella chạy trên mô hình tốt nhất của gói đó."
       },
       "skipSetup": "Skip setup"
     },
@@ -2498,7 +2503,9 @@
         "confirmAriaLabel": "Nhấp lần nữa để đăng xuất khỏi {provider}",
         "confirmTitle": "Nhấp lần nữa để xác nhận"
       },
-      "use": "Dùng"
+      "use": "Dùng",
+      "starterNote": "Khởi đầu",
+      "plansLead": "Dùng gói Claude, ChatGPT hoặc Gemini của bạn mà không tốn thêm tiền"
     },
     "motion": {
       "reduceMotion": {

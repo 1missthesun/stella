@@ -10,6 +10,7 @@ export const useProviderModelPicker = sheet((c, t) => ({
   modelPickerGroupIcon: { mr: -2, align: "center", color: c.textWeak },
   modelPickerGroupLabel: { shrink: true, minW: 0, truncate: true, size: 11, weight: 600, em: 0.06, textCase: "upper", color: c.textWeak, nowrap: true },
   modelPickerGroupNote: { size: 10, color: c.textWeak },
+  modelPickerPlansLead: { pt: 12, pb: 2, px: 10, size: 11.5, lh: 1.4, color: c.textWeak },
   modelPickerGroupActions: { absolute: { right: 32 }, align: "center", gap: 4, opacity: 0, inert: true, motion: { dur: 0.12 } },
   modelPickerGroupOpen_modelPickerGroupActions: { opacity: 1 },
   modelPickerGroupConnect: { py: 1, px: 11, align: "center", justify: "center", color: c.textWeak, motion: { dur: 0.12 }, h: 24, minW: 76, radius: 9999, border: mixOklch(c.border, 60, "transparent"), size: 10, weight: 500, hoverColor: c.textStrong, hoverBorder: c.borderStrong, hover: mixOklch(c.textStrong, 7, "transparent"), focusBorder: c.borderStrong, focusFill: mixOklch(c.textStrong, 7, "transparent") },

@@ -755,7 +755,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Du bruger start-AI'en. Har du Claude, ChatGPT eller Gemini?",
+      "starterLeadChatGpt": "Du bruger start-AI'en. Har du ChatGPT?",
+      "starterAction": "Forbind for 0 $ ekstra"
     }
   },
   "cloudBrowser": {
@@ -1934,7 +1937,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Indbygget AI",
+            "body": "Start-AI",
             "title": "Stella"
           }
         },
@@ -1946,7 +1949,9 @@
         "waiting": "Gør indlogningen færdig i din browser, og kom så tilbage hertil.",
         "settledTrial": "Stella er klar",
         "settledTrialDesc": "Log ind når som helst for at fortsætte gratis.",
-        "useApiKey": "Brug en API-nøgle"
+        "useApiKey": "Brug en API-nøgle",
+        "planLead": "Har du Claude, ChatGPT eller Gemini? Forbind det for 0 $ ekstra, så kører Stella på dets bedste modeller.",
+        "planLeadClaudeChatGpt": "Har du Claude eller ChatGPT? Forbind det for 0 $ ekstra, så kører Stella på dets bedste modeller."
       },
       "skipSetup": "Skip setup"
     },
@@ -2508,7 +2513,9 @@
         "confirmAriaLabel": "Klik igen for at logge ud af {provider}",
         "confirmTitle": "Klik igen for at bekræfte"
       },
-      "use": "Brug"
+      "use": "Brug",
+      "starterNote": "Start",
+      "plansLead": "Brug dit Claude-, ChatGPT- eller Gemini-abonnement for 0 $ ekstra"
     },
     "motion": {
       "reduceMotion": {

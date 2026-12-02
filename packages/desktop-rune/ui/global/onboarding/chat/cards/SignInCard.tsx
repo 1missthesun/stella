@@ -116,8 +116,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
         <row {...s.obcSigninLens} {...(lens ? { y: lens.top, h: lens.height } : null)} {...(lens ? s.obcSigninLensVisible : null)} />
         {card.stellaOption ? renderRow(card.stellaOption) : null}
         <T w="full" {...s.obcSigninLead}>
-          {t(card.options.some((option) => option.id === "gemini") ? "chat.connectPlan.pillLead" : "chat.connectPlan.pillLeadClaudeChatGpt")}{" "}
-          {t("chat.connectPlan.pillAction")}
+          {t(card.options.some((option) => option.id === "gemini") ? "onboarding.chat.signin.planLead" : "onboarding.chat.signin.planLeadClaudeChatGpt")}
         </T>
         {card.options.map(renderRow)}
       </col>

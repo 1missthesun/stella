@@ -749,7 +749,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Kamu memakai AI pemula. Punya Claude, ChatGPT, atau Gemini?",
+      "starterLeadChatGpt": "Kamu memakai AI pemula. Punya ChatGPT?",
+      "starterAction": "Hubungkan tanpa biaya tambahan"
     }
   },
   "cloudBrowser": {
@@ -1924,7 +1927,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "AI bawaan",
+            "body": "AI pemula",
             "title": "Stella"
           }
         },
@@ -1936,7 +1939,9 @@
         "waiting": "Selesaikan proses masuk di browser Anda, lalu kembali ke sini.",
         "settledTrial": "Stella siap",
         "settledTrialDesc": "Masuk kapan saja untuk lanjut gratis.",
-        "useApiKey": "Gunakan kunci API"
+        "useApiKey": "Gunakan kunci API",
+        "planLead": "Punya Claude, ChatGPT, atau Gemini? Hubungkan tanpa biaya tambahan ($0) dan Stella berjalan dengan model terbaiknya.",
+        "planLeadClaudeChatGpt": "Punya Claude atau ChatGPT? Hubungkan tanpa biaya tambahan ($0) dan Stella berjalan dengan model terbaiknya."
       },
       "skipSetup": "Skip setup"
     },
@@ -2498,7 +2503,9 @@
         "confirmAriaLabel": "Klik lagi untuk keluar dari {provider}",
         "confirmTitle": "Klik lagi untuk mengonfirmasi"
       },
-      "use": "Gunakan"
+      "use": "Gunakan",
+      "starterNote": "Pemula",
+      "plansLead": "Pakai paket Claude, ChatGPT, atau Gemini kamu tanpa biaya tambahan"
     },
     "motion": {
       "reduceMotion": {

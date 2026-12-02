@@ -749,7 +749,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "你正在用入门 AI。有 Claude、ChatGPT 或 Gemini？",
+      "starterLeadChatGpt": "你正在用入门 AI。有 ChatGPT？",
+      "starterAction": "连接，无需额外付费"
     }
   },
   "cloudBrowser": {
@@ -1924,7 +1927,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "内置 AI",
+            "body": "入门 AI",
             "title": "Stella"
           }
         },
@@ -1936,7 +1939,9 @@
         "waiting": "请在浏览器中完成登录，然后回到这里。",
         "settledTrial": "Stella 已准备好",
         "settledTrialDesc": "随时登录即可继续免费使用。",
-        "useApiKey": "使用 API 密钥"
+        "useApiKey": "使用 API 密钥",
+        "planLead": "有 Claude、ChatGPT 或 Gemini？连接它无需额外付费（$0），Stella 将使用它最强的模型。",
+        "planLeadClaudeChatGpt": "有 Claude 或 ChatGPT？连接它无需额外付费（$0），Stella 将使用它最强的模型。"
       },
       "skipSetup": "Skip setup"
     },
@@ -2498,7 +2503,9 @@
         "confirmAriaLabel": "再次点击以退出 {provider} 登录",
         "confirmTitle": "再次点击以确认"
       },
-      "use": "使用"
+      "use": "使用",
+      "starterNote": "入门",
+      "plansLead": "使用你的 Claude、ChatGPT 或 Gemini 套餐，无需额外付费"
     },
     "motion": {
       "reduceMotion": {

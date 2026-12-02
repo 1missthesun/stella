@@ -767,7 +767,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Používáte startovní AI. Máte Claude, ChatGPT nebo Gemini?",
+      "starterLeadChatGpt": "Používáte startovní AI. Máte ChatGPT?",
+      "starterAction": "Připojit za 0 $ navíc"
     }
   },
   "cloudBrowser": {
@@ -1954,7 +1957,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Vestavěná AI",
+            "body": "Startovní AI",
             "title": "Stella"
           }
         },
@@ -1966,7 +1969,9 @@
         "waiting": "Dokonči přihlášení v prohlížeči a pak se vrať sem.",
         "settledTrial": "Stella je připravená",
         "settledTrialDesc": "Přihlaste se kdykoli a pokračujte zdarma.",
-        "useApiKey": "Použít klíč API"
+        "useApiKey": "Použít klíč API",
+        "planLead": "Máte Claude, ChatGPT nebo Gemini? Připojte ho za 0 $ navíc a Stella poběží na jeho nejlepších modelech.",
+        "planLeadClaudeChatGpt": "Máte Claude nebo ChatGPT? Připojte ho za 0 $ navíc a Stella poběží na jeho nejlepších modelech."
       },
       "skipSetup": "Skip setup"
     },
@@ -2528,7 +2533,9 @@
         "confirmAriaLabel": "Klikněte znovu pro odhlášení z {provider}",
         "confirmTitle": "Klikněte znovu pro potvrzení"
       },
-      "use": "Použít"
+      "use": "Použít",
+      "starterNote": "Startovní",
+      "plansLead": "Použijte svůj tarif Claude, ChatGPT nebo Gemini za 0 $ navíc"
     },
     "motion": {
       "reduceMotion": {

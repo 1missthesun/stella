@@ -755,7 +755,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Az alap AI-t használod. Van Claude, ChatGPT vagy Gemini előfizetésed?",
+      "starterLeadChatGpt": "Az alap AI-t használod. Van ChatGPT előfizetésed?",
+      "starterAction": "Csatlakoztatás felár nélkül"
     }
   },
   "cloudBrowser": {
@@ -1934,7 +1937,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Beépített MI",
+            "body": "Alap AI",
             "title": "Stella"
           }
         },
@@ -1946,7 +1949,9 @@
         "waiting": "Fejezd be a bejelentkezést a böngészőben, aztán gyere vissza ide.",
         "settledTrial": "A Stella készen áll",
         "settledTrialDesc": "Jelentkezz be bármikor, és folytasd ingyen.",
-        "useApiKey": "API-kulcs használata"
+        "useApiKey": "API-kulcs használata",
+        "planLead": "Van Claude, ChatGPT vagy Gemini előfizetésed? Csatlakoztasd felár nélkül ($0), és a Stella a legjobb modelljein fut.",
+        "planLeadClaudeChatGpt": "Van Claude vagy ChatGPT előfizetésed? Csatlakoztasd felár nélkül ($0), és a Stella a legjobb modelljein fut."
       },
       "skipSetup": "Skip setup"
     },
@@ -2508,7 +2513,9 @@
         "confirmAriaLabel": "Kattints újra a kijelentkezéshez innen: {provider}",
         "confirmTitle": "Kattints újra a megerősítéshez"
       },
-      "use": "Használat"
+      "use": "Használat",
+      "starterNote": "Alap",
+      "plansLead": "Használd a Claude, ChatGPT vagy Gemini előfizetésed felár nélkül"
     },
     "motion": {
       "reduceMotion": {

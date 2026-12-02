@@ -5,6 +5,7 @@ import { useAgentModelPicker } from "./AgentModelPicker.styles";
 import { InAgentModelPicker } from "./model-picker-scope";
 import { useEnginePlace } from "../global/execution-placement/engine-place.styles";
 import {
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -120,6 +121,10 @@ export interface ProviderModelPanelProps {
   focusSection?: { section: string; seq: number } | null;
   extraSections?: readonly ProviderModelExtraSection[];
   sectionOrder?: readonly string[] | null;
+  /** A plain word after Stella's own group label (its tier, e.g. "Starter"). */
+  stellaNote?: string | null;
+  /** One quiet line over the first plan section (Claude Code, ChatGPT, Gemini) while nothing is searched. */
+  plansLead?: string | null;
   onExtraSectionExpanded?: (sectionKey: string, open: boolean) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -190,7 +195,7 @@ export function buildProviderTabs(groups: readonly ProviderGroup[], visibleProvi
     }
     return Array.from(tabs.values()).sort((a, b) => compareProviderRailOrder(a.key, b.key, a.label, b.label));
 }
-export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, onSelect, disabled = false, reasoningEffort, onSelectReasoning, restrictStellaPicks = false, restrictedPlanLabel, ariaLabel, hideDefaultRow = false, selectedHeaderKicker, hideSelectedTitle = false, hideSearch = false, hideSelectionCheck = false, disableNonStellaProviders = false, disabledProviderReason, hideProviderLabel = false, visibleProviders, hiddenProviders, favoriteScope, hideGroupHead = false, headerActionsTarget, authOpenRequest = 0, onRequestSearchClose, collapsibleGroups = false, activeSectionKey = null, focusSection = null, extraSections = [], sectionOrder = null, onExtraSectionExpanded, onRefresh, refreshing = false, catalogError = null, selectedRowExtra = null, destination, }: ProviderModelPanelProps) {
+export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, onSelect, disabled = false, reasoningEffort, onSelectReasoning, restrictStellaPicks = false, restrictedPlanLabel, ariaLabel, hideDefaultRow = false, selectedHeaderKicker, hideSelectedTitle = false, hideSearch = false, hideSelectionCheck = false, disableNonStellaProviders = false, disabledProviderReason, hideProviderLabel = false, visibleProviders, hiddenProviders, favoriteScope, hideGroupHead = false, headerActionsTarget, authOpenRequest = 0, onRequestSearchClose, collapsibleGroups = false, activeSectionKey = null, focusSection = null, extraSections = [], sectionOrder = null, stellaNote = null, plansLead = null, onExtraSectionExpanded, onRefresh, refreshing = false, catalogError = null, selectedRowExtra = null, destination, }: ProviderModelPanelProps) {
   const s = useProviderModelPicker();
   const sAgent = useAgentModelPicker();
   const inAgentPicker = useContext(InAgentModelPicker);
@@ -693,7 +698,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                   {t("settings.modelPicker.accountKey")}
                 </T>) : section.onlyHere ? (<T {...tx(s.modelPickerGroupToggle)} {...s.modelPickerGroupNote}>
                   {t("settings.engineAccounts.whereComputer")}
-                </T>) : null}
+                </T>) : isStella && stellaNote ? (<T {...tx(s.modelPickerGroupToggle)} {...s.modelPickerGroupNote}>{stellaNote}</T>) : null}
               {!open && sectionHoldsSelection ? (<Check size={12} strokeWidth={2} {...s.modelPickerGroupCheck} color={s.modelPickerGroupCheck.color} />) : null}
               <col grow={1} />
               <box shrink={false} rotate={open ? Math.PI : 0} motion={s.modelPickerGroupChevron.motion}>
@@ -708,7 +713,7 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
                   {t("settings.modelPicker.accountKey")}
                 </T>) : section.onlyHere ? (<T {...s.modelPickerGroupNote}>
                   {t("settings.engineAccounts.whereComputer")}
-                </T>) : null}
+                </T>) : isStella && stellaNote ? (<T {...s.modelPickerGroupNote}>{stellaNote}</T>) : null}
             </>)}
           {/* Overlay, not a column: the actions are absolutely positioned
               over the row's right end, so the toggle keeps the full width
@@ -899,9 +904,16 @@ export function ProviderModelPanel({ value, defaultLabel, currentLabel, groups, 
               {tabs.length === 0
                 ? t("settings.modelPicker.empty.none")
                 : t("settings.modelPicker.empty.noMatch")}
-            </T>) : (orderedSections.map((entry) => entry.kind === "extra"
-                ? renderExtraSection(entry.extra)
-                : renderSection(entry.tab, entry.models)))}
+            </T>) : (orderedSections.map((entry, index) => {
+                const section = entry.kind === "extra"
+                    ? renderExtraSection(entry.extra)
+                    : renderSection(entry.tab, entry.models);
+                const firstPlan = plansLead && entry.kind === "extra" && orderedSections.findIndex((other) => other.kind === "extra") === index;
+                return firstPlan ? (<Fragment key={`lead:${entry.key}`}>
+                    <T w="full" {...s.modelPickerPlansLead}>{plansLead}</T>
+                    {section}
+                  </Fragment>) : section;
+            }))}
         </col>
       </col>
     </col>);

@@ -761,7 +761,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Folosești AI-ul de început. Ai Claude, ChatGPT sau Gemini?",
+      "starterLeadChatGpt": "Folosești AI-ul de început. Ai ChatGPT?",
+      "starterAction": "Conectează fără cost suplimentar"
     }
   },
   "cloudBrowser": {
@@ -1944,7 +1947,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "AI integrată",
+            "body": "AI de început",
             "title": "Stella"
           }
         },
@@ -1956,7 +1959,9 @@
         "waiting": "Termină autentificarea în browser, apoi revino aici.",
         "settledTrial": "Stella este gata",
         "settledTrialDesc": "Conectează-te oricând ca să continui gratuit.",
-        "useApiKey": "Folosește o cheie API"
+        "useApiKey": "Folosește o cheie API",
+        "planLead": "Ai Claude, ChatGPT sau Gemini? Conectează-l fără cost suplimentar ($0) și Stella rulează pe cele mai bune modele ale lui.",
+        "planLeadClaudeChatGpt": "Ai Claude sau ChatGPT? Conectează-l fără cost suplimentar ($0) și Stella rulează pe cele mai bune modele ale lui."
       },
       "skipSetup": "Skip setup"
     },
@@ -2518,7 +2523,9 @@
         "confirmAriaLabel": "Dă clic din nou pentru a te deconecta de la {provider}",
         "confirmTitle": "Dă clic din nou pentru confirmare"
       },
-      "use": "Folosește"
+      "use": "Folosește",
+      "starterNote": "Început",
+      "plansLead": "Folosește-ți planul Claude, ChatGPT sau Gemini fără cost suplimentar"
     },
     "motion": {
       "reduceMotion": {

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CONNECT_PLAN_OFFER_ENABLED } from "@stella/contracts/connect-plan-offer";
+import { isPaidBillingPlan } from "@stella/contracts/billing-plans";
+import { useBackendValue } from "@/platform/backend/use-backend-view";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
 import { useCloudEngines } from "@/features/cloud/cloud-engines-api";
 import { isStellaModelId } from "@/global/settings/lib/engine-model-routing";
@@ -44,8 +46,9 @@ function useLocalOnStella(enabled: boolean): boolean | null {
 }
 
 /**
- * The quiet "Have Claude, ChatGPT, or Gemini? Connect your plan" line over the
- * composer while the chat runs on Stella's own AI. Dismissing it is permanent;
+ * The quiet "You're on Starter AI. Have Claude, ChatGPT, or Gemini? Connect for $0 extra"
+ * line over the composer while the chat runs on Stella's own AI (paid Stella plans get the
+ * plain "Have Claude, ChatGPT, or Gemini? Connect your plan"). Dismissing it is permanent;
  * connecting a plan hides it on its own.
  */
 /** Whether the assistant runs on Stella's own AI: this computer's choice, or the account's in a browser. */
@@ -63,6 +66,10 @@ export function useConnectPlanPill(conversationId: string | null) {
   const offered = CONNECT_PLAN_OFFER_ENABLED && !dismissed && !isSelfHostedServer();
   const onStella = useOnStellaModel(offered);
   const choicesShown = useConnectChoicesShown(conversationId);
+  // Signed out (the trial) or on Free, Stella's AI is the starter one; a paid Stella plan keeps the plain line.
+  const { isAuthenticated } = useAuthState();
+  const billing = useBackendValue("billing.status", offered && onStella && isAuthenticated ? {} : "skip");
+  const starter = !isAuthenticated || (billing != null && !isPaidBillingPlan(billing.plan));
 
   const dismiss = useCallback(() => {
     uiState.setItem(DISMISSED_KEY, "1");
@@ -73,9 +80,12 @@ export function useConnectPlanPill(conversationId: string | null) {
   }, [conversationId]);
 
   if (!offered || !onStella || choicesShown) return null;
+  const chatGptOnly = connectPlanChatGptOnly();
   return {
-    lead: t(connectPlanChatGptOnly() ? "chat.connectPlan.pillLeadChatGpt" : "chat.connectPlan.pillLead"),
-    action: t("chat.connectPlan.pillAction"),
+    lead: starter
+      ? t(chatGptOnly ? "chat.connectPlan.starterLeadChatGpt" : "chat.connectPlan.starterLead")
+      : t(chatGptOnly ? "chat.connectPlan.pillLeadChatGpt" : "chat.connectPlan.pillLead"),
+    action: t(starter ? "chat.connectPlan.starterAction" : "chat.connectPlan.pillAction"),
     dismissLabel: t("common.close"),
     open,
     dismiss,

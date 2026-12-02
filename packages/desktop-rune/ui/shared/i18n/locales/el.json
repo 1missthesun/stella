@@ -755,7 +755,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Χρησιμοποιείς την αρχική AI. Έχεις Claude, ChatGPT ή Gemini;",
+      "starterLeadChatGpt": "Χρησιμοποιείς την αρχική AI. Έχεις ChatGPT;",
+      "starterAction": "Σύνδεση χωρίς επιπλέον χρέωση"
     }
   },
   "cloudBrowser": {
@@ -1934,7 +1937,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Ενσωματωμένη AI",
+            "body": "Αρχική AI",
             "title": "Stella"
           }
         },
@@ -1946,7 +1949,9 @@
         "waiting": "Ολοκλήρωσε τη σύνδεση στο πρόγραμμα περιήγησής σου και μετά γύρνα εδώ.",
         "settledTrial": "Η Stella είναι έτοιμη",
         "settledTrialDesc": "Συνδεθείτε όποτε θέλετε για να συνεχίσετε δωρεάν.",
-        "useApiKey": "Χρήση κλειδιού API"
+        "useApiKey": "Χρήση κλειδιού API",
+        "planLead": "Έχεις Claude, ChatGPT ή Gemini; Σύνδεσέ το χωρίς επιπλέον χρέωση ($0) και η Stella τρέχει στα καλύτερα μοντέλα του.",
+        "planLeadClaudeChatGpt": "Έχεις Claude ή ChatGPT; Σύνδεσέ το χωρίς επιπλέον χρέωση ($0) και η Stella τρέχει στα καλύτερα μοντέλα του."
       },
       "skipSetup": "Skip setup"
     },
@@ -2508,7 +2513,9 @@
         "confirmAriaLabel": "Κάντε ξανά κλικ για αποσύνδεση από {provider}",
         "confirmTitle": "Κάντε ξανά κλικ για επιβεβαίωση"
       },
-      "use": "Χρήση"
+      "use": "Χρήση",
+      "starterNote": "Αρχική",
+      "plansLead": "Χρησιμοποίησε το πρόγραμμα Claude, ChatGPT ή Gemini χωρίς επιπλέον χρέωση"
     },
     "motion": {
       "reduceMotion": {

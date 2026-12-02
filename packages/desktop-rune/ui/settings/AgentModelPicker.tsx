@@ -19,6 +19,8 @@ import { listReasoningEffortOptions, type ReasoningEffortOptionId, } from "@/glo
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import { recordRecentModel } from "@/global/settings/lib/recent-models";
 import { getPlanLabel, isRestrictedModelOverrideAudience, } from "@/global/billing/audience";
+import { useAuthState } from "@/global/auth/BackendAuthProvider";
+import { isSelfHostedServer } from "@/platform/backend/server-discovery";
 import { EnginePlace, enginePlaceBadge } from "../global/execution-placement/EnginePlace";
 import { modelBlockedAt, planSignedInAt, useModelDestination } from "@/features/execution-placement/use-model-destination";
 import { AntigravityModelSection } from "../global/antigravity/AntigravityModelSection";
@@ -840,6 +842,9 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
     }, [claudeCodeCatalog, claudeCodeSectionOpen, committedEngine, refresh]);
     const restrictedStellaPicks = isRestrictedModelOverrideAudience(audience);
     const restrictedPlanLabel = audience ? getPlanLabel(audience) : null;
+    // Free accounts and signed-out trials run on Stella's starter models; a paid plan's own pick isn't "Starter".
+    const { isAuthenticated } = useAuthState();
+    const starterTier = restrictedStellaPicks || (!isAuthenticated && !isSelfHostedServer());
     const tabButton = (key: string, label: string, title: string, isActive: boolean) => (<Press {...s.agentModelPickerToggleBtn} {...(surface === "settings" ? s.agentModelPickerToggleSurfaceSettings_agentModelPickerToggleBtn : null)} key={key} role="tab" selected={isActive} onPress={() => {
             if (oauthPendingProvider) {
                 void cancelPendingOAuth();
@@ -896,7 +901,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
                     ? ` ${t("settings.modelPlace.currentElsewhere", { place: destination.placeStart })}`
                     : ""}
               </T>)}
-            <ProviderModelPanel destination={destination} value={current} defaultLabel={defaultLabel} currentLabel={currentLabel} groups={groups} disabled={!ready || pendingAgent !== null} restrictStellaPicks={restrictedStellaPicks} restrictedPlanLabel={restrictedPlanLabel} ariaLabel={t("settings.agentModelPicker.assistantPickerAriaLabel")} onSelect={handleSelect} hideSelectedTitle hideDefaultRow selectedRowExtra={reasoningControl} collapsibleGroups activeSectionKey={activeSectionKey} focusSection={focusSection} hiddenProviders={HIDDEN_CATALOG_PROVIDERS} sectionOrder={SECTION_ORDER} onExtraSectionExpanded={handleExtraSectionExpanded} onRefresh={handleCatalogRefresh} catalogError={catalogError} refreshing={refreshing ||
+            <ProviderModelPanel destination={destination} value={current} defaultLabel={defaultLabel} currentLabel={currentLabel} groups={groups} disabled={!ready || pendingAgent !== null} restrictStellaPicks={restrictedStellaPicks} restrictedPlanLabel={restrictedPlanLabel} stellaNote={starterTier ? t("settings.modelPicker.starterNote") : null} plansLead={starterTier ? t("settings.modelPicker.plansLead") : null} ariaLabel={t("settings.agentModelPicker.assistantPickerAriaLabel")} onSelect={handleSelect} hideSelectedTitle hideDefaultRow selectedRowExtra={reasoningControl} collapsibleGroups activeSectionKey={activeSectionKey} focusSection={focusSection} hiddenProviders={HIDDEN_CATALOG_PROVIDERS} sectionOrder={SECTION_ORDER} onExtraSectionExpanded={handleExtraSectionExpanded} onRefresh={handleCatalogRefresh} catalogError={catalogError} refreshing={refreshing ||
                 ((claudeCodeSectionOpen || committedEngine === "claude_code_local") &&
                     claudeCodeModelsLoading)} extraSections={[
                 {

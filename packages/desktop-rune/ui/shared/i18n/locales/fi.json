@@ -755,7 +755,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "Käytät aloitus-AI:ta. Onko sinulla Claude, ChatGPT tai Gemini?",
+      "starterLeadChatGpt": "Käytät aloitus-AI:ta. Onko sinulla ChatGPT?",
+      "starterAction": "Yhdistä ilman lisähintaa"
     }
   },
   "cloudBrowser": {
@@ -1934,7 +1937,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "Sisäänrakennettu tekoäly",
+            "body": "Aloitus-AI",
             "title": "Stella"
           }
         },
@@ -1946,7 +1949,9 @@
         "waiting": "Viimeistele kirjautuminen selaimessasi ja palaa sitten tänne.",
         "settledTrial": "Stella on valmis",
         "settledTrialDesc": "Kirjaudu sisään milloin vain ja jatka ilmaiseksi.",
-        "useApiKey": "Käytä API-avainta"
+        "useApiKey": "Käytä API-avainta",
+        "planLead": "Onko sinulla Claude, ChatGPT tai Gemini? Yhdistä se ilman lisähintaa ($0), niin Stella käyttää sen parhaita malleja.",
+        "planLeadClaudeChatGpt": "Onko sinulla Claude tai ChatGPT? Yhdistä se ilman lisähintaa ($0), niin Stella käyttää sen parhaita malleja."
       },
       "skipSetup": "Skip setup"
     },
@@ -2508,7 +2513,9 @@
         "confirmAriaLabel": "Napsauta uudelleen kirjautuaksesi ulos: {provider}",
         "confirmTitle": "Napsauta uudelleen vahvistaaksesi"
       },
-      "use": "Käytä"
+      "use": "Käytä",
+      "starterNote": "Aloitus",
+      "plansLead": "Käytä Claude-, ChatGPT- tai Gemini-tilaustasi ilman lisähintaa"
     },
     "motion": {
       "reduceMotion": {

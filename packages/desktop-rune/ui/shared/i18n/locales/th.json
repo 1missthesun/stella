@@ -749,7 +749,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "คุณกำลังใช้ AI เริ่มต้น มี Claude, ChatGPT หรือ Gemini ไหม",
+      "starterLeadChatGpt": "คุณกำลังใช้ AI เริ่มต้น มี ChatGPT ไหม",
+      "starterAction": "เชื่อมต่อโดยไม่มีค่าใช้จ่ายเพิ่ม"
     }
   },
   "cloudBrowser": {
@@ -1924,7 +1927,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "AI ในตัว",
+            "body": "AI เริ่มต้น",
             "title": "Stella"
           }
         },
@@ -1936,7 +1939,9 @@
         "waiting": "ลงชื่อเข้าใช้ให้เสร็จในเบราว์เซอร์ แล้วกลับมาที่นี่",
         "settledTrial": "Stella พร้อมแล้ว",
         "settledTrialDesc": "ลงชื่อเข้าใช้ได้ทุกเมื่อเพื่อใช้งานต่อฟรี",
-        "useApiKey": "ใช้คีย์ API"
+        "useApiKey": "ใช้คีย์ API",
+        "planLead": "มี Claude, ChatGPT หรือ Gemini ไหม เชื่อมต่อได้โดยไม่มีค่าใช้จ่ายเพิ่ม ($0) แล้ว Stella จะใช้โมเดลที่ดีที่สุดของแพ็กเกจนั้น",
+        "planLeadClaudeChatGpt": "มี Claude หรือ ChatGPT ไหม เชื่อมต่อได้โดยไม่มีค่าใช้จ่ายเพิ่ม ($0) แล้ว Stella จะใช้โมเดลที่ดีที่สุดของแพ็กเกจนั้น"
       },
       "skipSetup": "Skip setup"
     },
@@ -2498,7 +2503,9 @@
         "confirmAriaLabel": "คลิกอีกครั้งเพื่อออกจากระบบ {provider}",
         "confirmTitle": "คลิกอีกครั้งเพื่อยืนยัน"
       },
-      "use": "ใช้"
+      "use": "ใช้",
+      "starterNote": "เริ่มต้น",
+      "plansLead": "ใช้แพ็กเกจ Claude, ChatGPT หรือ Gemini ของคุณโดยไม่มีค่าใช้จ่ายเพิ่ม"
     },
     "motion": {
       "reduceMotion": {

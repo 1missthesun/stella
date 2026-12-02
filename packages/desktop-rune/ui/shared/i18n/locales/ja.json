@@ -749,7 +749,10 @@
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",
-      "planSending": "Your {plan} plan is active. Sending your message…"
+      "planSending": "Your {plan} plan is active. Sending your message…",
+      "starterLead": "スターター AI を使っています。Claude、ChatGPT、Gemini をお持ちですか？",
+      "starterLeadChatGpt": "スターター AI を使っています。ChatGPT をお持ちですか？",
+      "starterAction": "追加料金 $0 で接続"
     }
   },
   "cloudBrowser": {
@@ -1924,7 +1927,7 @@
             "title": "Claude Code"
           },
           "stella": {
-            "body": "内蔵 AI",
+            "body": "スターター AI",
             "title": "Stella"
           }
         },
@@ -1936,7 +1939,9 @@
         "waiting": "ブラウザーでサインインを完了して、こちらに戻ってください。",
         "settledTrial": "Stella の準備ができました",
         "settledTrialDesc": "いつでもサインインすると、無料で続けられます。",
-        "useApiKey": "API キーを使う"
+        "useApiKey": "API キーを使う",
+        "planLead": "Claude、ChatGPT、Gemini をお持ちですか？追加料金 $0 で接続すると、Stella がその最上位モデルで動きます。",
+        "planLeadClaudeChatGpt": "Claude、ChatGPT をお持ちですか？追加料金 $0 で接続すると、Stella がその最上位モデルで動きます。"
       },
       "skipSetup": "Skip setup"
     },
@@ -2498,7 +2503,9 @@
         "confirmAriaLabel": "もう一度クリックすると {provider} からサインアウトします",
         "confirmTitle": "もう一度クリックして確定"
       },
-      "use": "使用"
+      "use": "使用",
+      "starterNote": "スターター",
+      "plansLead": "Claude、ChatGPT、Gemini のプランを追加料金 $0 で使えます"
     },
     "motion": {
       "reduceMotion": {

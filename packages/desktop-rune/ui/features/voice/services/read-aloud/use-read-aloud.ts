@@ -87,23 +87,27 @@ export function useReadAloud(messages: readonly MessageRecord[]): void {
           if (!enabledRef.current) return;
 
           if (prefs.family === "stella" && canStreamReadAloud()) {
+            let response: Response | null = null;
             try {
-              const response = await openReadAloudStream({
+              response = await openReadAloudStream({
                 text: clean,
                 voice: prefs.voice,
               });
-              if (!enabledRef.current) {
-                await response.body?.cancel().catch(() => undefined);
-                return;
-              }
-              await playReadAloudStream(response);
-              return;
             } catch (streamErr) {
               console.warn(
                 "[read-aloud] streaming failed, falling back:",
                 streamErr,
               );
               if (!enabledRef.current) return;
+            }
+            if (response) {
+              if (!enabledRef.current) {
+                await response.body?.cancel().catch(() => undefined);
+                return;
+              }
+              // Paid for once it opened: never synthesize the same text a second time.
+              await playReadAloudStream(response);
+              return;
             }
           }
 

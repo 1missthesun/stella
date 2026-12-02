@@ -478,7 +478,10 @@ const bridge = (
           ? { outcome: "succeeded", endedBy: "provider", reason: "completed" }
           : providerFailed(inputEnded ? "provider_no_final" : "provider_closed_mid_stream"),
     );
-    closeSocket(gateway, event.code, event.reason);
+    // Meta drops some sessions with no close frame (1006) right after the end of the stream; say so plainly
+    // rather than passing the socket library's wording on to the app.
+    const dropped = event.code === 1005 || event.code === 1006 || event.code === 1015;
+    closeSocket(gateway, event.code, dropped ? "Transcription service ended without a transcript" : event.reason);
   });
   upstream.addEventListener("error", () => {
     closeBoth(1011, "Muse transcription failed", providerFailed("provider_socket_error"));

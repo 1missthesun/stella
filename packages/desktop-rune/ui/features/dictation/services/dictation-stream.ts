@@ -56,6 +56,7 @@ const connectRelay = async (): Promise<WebSocket> => {
   const base = getStellaInteriorBridge()?.gatewayOrigin ?? config.relayOrigin;
   const url = new URL("/dictation/socket", base);
   url.searchParams.set("start", "deferred");
+  url.searchParams.set("platform", "desktop");
   if (url.protocol === "https:") url.protocol = "wss:";
   else if (url.protocol === "http:") url.protocol = "ws:";
   const credential = await socketCredentialProtocol({

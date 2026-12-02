@@ -33,6 +33,9 @@ const PHONE_AGENT = /CFNetwork|Darwin\/|okhttp|Android|iPhone|iPad/i;
  * everything else (scripts, the cloud).
  */
 export const requestPlatform = (request: Request): CostPlatform => {
+  // The apps say which they are (`?platform=` on sockets, which carry no custom headers); otherwise infer it.
+  const stated = new URL(request.url).searchParams.get("platform") ?? request.headers.get("x-stella-platform");
+  if (stated && (COST_PLATFORMS as readonly string[]).includes(stated)) return stated as CostPlatform;
   const origin = request.headers.get("origin") ?? "";
   if (DESKTOP_ORIGIN.test(origin)) return "desktop";
   if (origin.startsWith("https://")) return "web";

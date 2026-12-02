@@ -79,6 +79,7 @@ export function canStreamReadAloud(): boolean {
   return Boolean(media) && (media!.caps?.mpegStream ?? true);
 }
 
+/** Plays a streamed read-aloud response; it never needs the text synthesized again, even when streaming fails. */
 export async function playReadAloudStream(response: Response, options: PlayOptions = {}): Promise<void> {
   if (!canStreamReadAloud()) {
     throw new Error("read-aloud streaming is not supported");
@@ -87,14 +88,20 @@ export async function playReadAloudStream(response: Response, options: PlayOptio
   if (!body) {
     throw new Error("read-aloud stream response has no body");
   }
+  // The audio is paid for once it streams: keep a copy, so a player that can't take the stream plays the bytes
+  // already received instead of asking the server to synthesize (and charge for) the same text again.
+  const [live, kept] = body.tee();
   const { media, id } = await start(options);
   try {
-    await media.invoke("playReadAloudStream", [media.openStream(body), id]);
+    await media.invoke("playReadAloudStream", [media.openStream(live), id]);
   } catch (error) {
     endedCallbacks.delete(id);
     releaseHold(id);
-    throw error;
+    console.warn("[read-aloud] streamed playback failed, playing the audio already received:", error);
+    await playReadAloud(await new Response(kept).arrayBuffer(), options);
+    return;
   }
+  void kept.cancel().catch(() => undefined);
 }
 
 export function stopReadAloud(): void {

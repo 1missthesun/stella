@@ -44,6 +44,7 @@ const connectRelay = async (): Promise<WebSocket> => {
   if (!token) throw new Error("Sign in to Stella to use dictation.");
   const url = new URL("/dictation/socket", config.relayOrigin);
   url.searchParams.set("start", "deferred");
+  url.searchParams.set("platform", "phone");
   if (url.protocol === "https:") url.protocol = "wss:";
   else if (url.protocol === "http:") url.protocol = "ws:";
   const credential = await socketCredentialProtocol({

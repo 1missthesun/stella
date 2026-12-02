@@ -66,24 +66,29 @@ export async function toggleManualReadAloud(
     if (token !== requestToken) return;
 
     if (prefs.family === "stella" && canStreamReadAloud()) {
+      let response: Response | null = null;
       try {
-        const response = await openReadAloudStream({
+        response = await openReadAloudStream({
           text: clean,
           voice: prefs.voice,
         });
-        if (token !== requestToken) {
-          await response.body?.cancel().catch(() => undefined);
-          return;
-        }
-        await playReadAloudStream(response, { onEnded });
-        if (token === requestToken) setState({ key, status: "playing" });
-        return;
       } catch (streamErr) {
         console.warn(
           "[manual-read-aloud] streaming failed, falling back:",
           streamErr,
         );
         if (token !== requestToken) return;
+      }
+      if (response) {
+        if (token !== requestToken) {
+          await response.body?.cancel().catch(() => undefined);
+          return;
+        }
+        // Once the stream opened the audio is paid for: playback problems fall to the catch below, never to a
+        // second synthesis of the same text.
+        await playReadAloudStream(response, { onEnded });
+        if (token === requestToken) setState({ key, status: "playing" });
+        return;
       }
     }
 

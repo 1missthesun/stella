@@ -1,5 +1,4 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { Drag, Magnify } from "../../../../host/rune-jsx/props";
 import type { MediaAsset } from "@stella/contracts/desktop/display-payload";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
@@ -13,7 +12,7 @@ import { copyImageBlob } from "@/shell/media-clipboard";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
-import { Button, EmptyState, useRetainedSurfaceActive } from "../../../kit";
+import { Button, EmptyState, useImageZoom, ZOOM_GLIDE, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
 import { onPhone, useViewerInsets } from "../../phone";
 import { AudioPlayer, VideoPlayer } from "./MediaControls";
@@ -103,7 +102,7 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
   const [activeIndex, setActiveIndex] = useState(0);
   const zoom = useImageZoom(activeIndex);
   const zoomed = zoom.view.scale > 1;
-  const handleDoublePress = useCallback(() => zoom.toggle(), [zoom]);
+  const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
   const safeIndex = Math.max(0, Math.min(activeIndex, files.length - 1));
   const active = files[safeIndex];
   const path = filePaths[safeIndex] ?? "";
@@ -180,102 +179,6 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
       ) : null}
     </col>
   );
-}
-
-const ZOOM_MAX = 5;
-const ZOOM_DOUBLE = 2.5;
-const ZOOM_GLIDE = { dur: 0.3, bounce: 0 };
-type ZoomView = { scale: number; x: number; y: number };
-type Size = { w: number; h: number };
-const FIT: ZoomView = { scale: 1, x: 0, y: 0 };
-
-/** Keeps a zoomed image covering its middle: it can't be panned past its own edges. */
-const clampPan = (v: ZoomView, image: Size | null): ZoomView => {
-  if (!image || v.scale <= 1) return { ...v, x: 0, y: 0 };
-  const mx = ((v.scale - 1) * image.w) / 2;
-  const my = ((v.scale - 1) * image.h) / 2;
-  return { scale: v.scale, x: Math.max(-mx, Math.min(mx, v.x)), y: Math.max(-my, Math.min(my, v.y)) };
-};
-
-/** Pinch to zoom about the fingers while they pan it, pan a zoomed image with one finger, double-tap to zoom in and back (packages/mobile's image viewer). */
-function useImageZoom(resetKey: unknown) {
-  const [view, setView] = useState<ZoomView>(FIT);
-  const [live, setLive] = useState(false);
-  const frame = useRef<Size>({ w: 0, h: 0 });
-  const image = useRef<Size | null>(null);
-  const current = useRef(view);
-  current.current = view;
-  const pinching = useRef(false);
-  const panFrom = useRef<ZoomView | null>(null);
-
-  useEffect(() => {
-    setView(FIT);
-    setLive(false);
-  }, [resetKey]);
-
-  const settle = (v: ZoomView) => {
-    setLive(false);
-    setView(v.scale <= 1.02 ? FIT : clampPan({ ...v, scale: Math.min(ZOOM_MAX, v.scale) }, image.current));
-  };
-
-  /** Where the pinch began: the view then, and the fingers' midpoint from the frame's middle. */
-  const pinchFrom = useRef<{ view: ZoomView; fx: number; fy: number } | null>(null);
-  const onMagnify = (m: Magnify) => {
-    const fx = m.x - frame.current.w / 2;
-    const fy = m.y - frame.current.h / 2;
-    if (m.phase === "start" || !pinchFrom.current) {
-      pinching.current = true;
-      panFrom.current = null;
-      pinchFrom.current = { view: current.current, fx, fy };
-      setLive(true);
-    }
-    const from = pinchFrom.current;
-    // packages/mobile's pinch: the point that began under the fingers stays under them, so
-    // spreading zooms about them and moving them together pans, at the same time.
-    const scale = Math.max(0.6, Math.min(ZOOM_MAX * 1.25, current.current.scale * (1 + m.delta)));
-    const k = scale / from.view.scale;
-    const next = { scale, x: fx - (from.fx - from.view.x) * k, y: fy - (from.fy - from.view.y) * k };
-    current.current = next;
-    if (m.wheel) {
-      pinchFrom.current = null;
-      pinching.current = false;
-      settle(next);
-    } else if (m.phase === "end") {
-      pinchFrom.current = null;
-      pinching.current = false;
-      settle(next);
-    } else setView(next);
-  };
-
-  /** Pans a zoomed image; returns whether it took the drag (an image at its fit leaves it for swiping between files). */
-  const onDrag = (d: Drag): boolean => {
-    if (pinching.current) return true;
-    if (d.phase === "start") {
-      panFrom.current = current.current.scale > 1 ? current.current : null;
-      if (panFrom.current) setLive(true);
-      return Boolean(panFrom.current);
-    }
-    const from = panFrom.current;
-    if (!from) return false;
-    const next = clampPan({ scale: from.scale, x: from.x + d.dx, y: from.y + d.dy }, image.current);
-    if (d.phase === "end") {
-      panFrom.current = null;
-      settle(next);
-    } else {
-      current.current = next;
-      setView(next);
-    }
-    return true;
-  };
-
-  const toggle = () => setView((v) => (v.scale > 1 ? FIT : { scale: ZOOM_DOUBLE, x: 0, y: 0 }));
-  const onFrame = (s: Size) => {
-    frame.current = s;
-  };
-  const onImage = (s: Size) => {
-    image.current = s;
-  };
-  return { view, live, onMagnify, onDrag, toggle, onFrame, onImage };
 }
 
 /** A video or audio whose surface is hidden stops playing, as the viewer pauses its media when it isn't shown. */

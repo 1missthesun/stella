@@ -34,7 +34,7 @@ import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { assistantRowHasVisibleContent, shownAgentLabelIds } from "@/features/chat/lib/assistant-row-content";
 import type { AssistantRowViewModel, UserRowViewModel } from "@/features/chat/conversation-row-types";
 import { derive, fontSize, radius, useTokens } from "../theme";
-import { markdownHasTable } from "../kit";
+import { markdownHasTable, PhotoGallery } from "../kit";
 import { ContextPill, FileAttachmentChip, ImageAttachmentChip, fileAttachmentTypeLabelKey } from "./ComposerContextChips";
 import { AttachmentTileRow, PastedTextTile, type AttachmentTileItem } from "./AttachmentTiles";
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
@@ -310,6 +310,7 @@ export const UserMessageRow = memo(
     const reactionSummary = channelEnvelope ? summarizeReactions(channelEnvelope, t) : null;
     const chips: ContextChip[] = [];
     const imageTiles: AttachmentTileItem[] = [];
+    const photoUrls: string[] = [];
     const fileTiles: AttachmentTileItem[] = [];
     attachments.forEach((attachment, index) => {
       const safeUrl = sanitizeAttachmentImageUrl(attachment.url);
@@ -324,6 +325,7 @@ export const UserMessageRow = memo(
           node
         );
       if (safeUrl && isImageAttachment(attachment, safeUrl)) {
+        photoUrls.push(safeUrl);
         imageTiles.push({ key, node: withUploadMark(<AttachmentImage attachment={attachment} index={index} safeUrl={safeUrl} />) });
         return;
       }
@@ -362,7 +364,9 @@ export const UserMessageRow = memo(
         hoverGroup
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
-        <AttachmentTileRow items={tiles} align="end" maxW="85%" />
+        <PhotoGallery.Provider value={photoUrls}>
+          <AttachmentTileRow items={tiles} align="end" maxW="85%" />
+        </PhotoGallery.Provider>
         {text.trim() || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
             {onPhone() ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}

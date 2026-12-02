@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { font, fontSize, look, radius, useTokens } from "../theme";
 import { useT } from "../i18n";
 import { IconButton } from "./Button";
 import { Icon, Icons } from "./icons";
 import { DismissLayer } from "./dismiss-layer";
 import { dialogGlass } from "./legible-glass";
+import { onPhone } from "../shell/phone";
+import { PhonePhotoViewer, PhotoGallery } from "./PhonePhotoViewer";
 
 const SIZES = { md: { w: 480, h: 512 }, lg: { w: 720, h: 512 }, xl: { w: 860, h: 640 }, page: { w: 1120, h: 820 } } as const;
 
@@ -113,12 +115,21 @@ export function DialogCloseButton({ id, onPress }: { id?: string; onPress: () =>
 
 export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; src: string; alt?: string; referrer?: "none" };
 
-/** desktop-ui's `ImageLightbox`: the image at its size (window minus 80pt at most) over a darker scrim, a round close button on its corner. */
+/**
+ * desktop-ui's `ImageLightbox`: the image at its size (window minus 80pt at most) over a darker scrim, a round close button on its corner.
+ * On the phone it is the photo viewer instead, swiping through the `PhotoGallery` it sits in.
+ */
 export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: ImageLightboxProps) {
   const tk = useTokens();
   const t = useT();
+  const gallery = useContext(PhotoGallery);
   if (!open) return null;
   const close = () => onOpenChange(false);
+  if (onPhone()) {
+    const at = gallery ? gallery.indexOf(src) : -1;
+    const photos = at >= 0 && gallery ? gallery.map((url) => ({ src: url, ...(url === src && alt ? { alt } : {}), ...(referrer ? { referrer } : {}) })) : [{ src, ...(alt ? { alt } : {}), ...(referrer ? { referrer } : {}) }];
+    return <PhonePhotoViewer id={id} photos={photos} start={Math.max(0, at)} onClose={close} />;
+  }
   return (
     <>
       <Scrim id={`${id}-scrim`} color="#0000008c" />

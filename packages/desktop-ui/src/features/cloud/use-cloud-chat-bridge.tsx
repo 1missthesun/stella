@@ -83,6 +83,7 @@ import {
   type BrowserAttachmentUpload,
 } from "./browser-chat-attachments";
 import { provideCloudSendRecovery } from "./cloud-send-recovery";
+import { rememberSentAttachmentPreviews } from "./drive-attachment-previews";
 import { boundedHistoryRelease, type HistoryBound } from "./history-bound";
 
 const EMPTY_EVENTS: EventRecord[] = [];
@@ -560,6 +561,14 @@ export function useCloudChatBridge({
         : EMPTY_EVENTS,
     [conversation.pending, enabled, uploads, sendsHere],
   );
+  // Once the stored message (with its Drive refs) replaces a pending one, its bubble keeps the
+  // tiles it drew from the first frame instead of dropping them until Drive answers.
+  useEffect(() => {
+    for (const event of optimisticEvents) {
+      const attachments = (event.payload as { attachments?: Attachment[] } | undefined)?.attachments;
+      if (attachments?.length) rememberSentAttachmentPreviews(event._id, attachments, { ownsUrls: true });
+    }
+  }, [optimisticEvents]);
   const { retrySend, dismissSend } = conversation;
   useEffect(() => {
     if (!enabled || !sendsHere) return;

@@ -96,13 +96,14 @@ const isImageAttachment = (attachment: Attachment, safeUrl: string): boolean => 
   return true;
 };
 
-/** Where a sent file sits in the Drive: a stored message's Drive ref, an upload from this device once it finished, or a pending prompt's Drive path. Read at the tap, when an upload may have finished since the row drew. */
+/** Where a sent file sits in the Drive: a stored message's Drive ref, an upload from this device once it finished, or the Drive path a pending prompt or a kept sent preview carries. Read at the tap, when an upload may have finished since the row drew. */
 const sentFileDrivePath = (attachment: Attachment): string | null => {
   const fromRef = driveAttachmentPath(attachment.id);
   if (fromRef) return fromRef;
   if (isBrowserUploadId(attachment.id)) {
     const upload = browserAttachmentUploads.getSnapshot().find((entry) => entry.id === attachment.id);
-    return upload?.status === "ready" ? upload.path : null;
+    if (upload?.status === "ready" && upload.path) return upload.path;
+    if (upload) return null;
   }
   return attachment.path && !isAbsoluteLocalFilePath(attachment.path) ? attachment.path : null;
 };

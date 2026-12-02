@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import { isInstallGuideId } from "@stella/contracts/install-source";
 import { installCommand } from "@/lib/downloads";
+import { detectPlatform, isPhonePlatform, type PhonePlatform, type Platform } from "@/lib/platform";
 
 function AppleIcon({ size = 18 }: { size?: number }) {
   return (
@@ -78,8 +79,6 @@ export const APP_STORE_URL = "https://apps.apple.com/us/app/stella-your-ai/id676
 export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.fromyou.stella";
 const DOWNLOAD_PAGE_PATH = "/download";
 
-export type Platform = "unknown" | "mac" | "windows" | "linux" | "ios" | "android";
-
 const ariaLabels: Record<"mac" | "windows" | "linux", string> = {
   mac: "Download for Mac",
   windows: "Download for Windows",
@@ -90,30 +89,12 @@ function subscribeNoop() {
   return () => {};
 }
 
-function detectPlatform(): Platform {
-  if (typeof navigator === "undefined") return "unknown";
-  const ua = navigator.userAgent.toLowerCase();
-  if (/iphone|ipad|ipod/.test(ua)) return "ios";
-  if (ua.includes("android")) return "android";
-  if (ua.includes("mac")) {
-    // iPadOS Safari sends a Mac user agent; only the touch screen tells it apart.
-    return navigator.maxTouchPoints > 0 ? "ios" : "mac";
-  }
-  if (ua.includes("windows")) return "windows";
-  if (ua.includes("linux") || ua.includes("cros") || ua.includes("x11")) return "linux";
-  return "unknown";
-}
-
 export function usePlatform(): Platform {
   return useSyncExternalStore<Platform>(
     subscribeNoop,
     detectPlatform,
     () => "unknown",
   );
-}
-
-export function isPhonePlatform(platform: Platform): platform is "ios" | "android" {
-  return platform === "ios" || platform === "android";
 }
 
 const GUIDE_PATH = /^\/how\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,100})\/?$/;
@@ -337,6 +318,22 @@ function LinuxMenu({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function PhoneStoreLink({ platform }: { platform: PhonePlatform }) {
+  const ios = platform === "ios";
+  return (
+    <a
+      className="button button--primary button--download"
+      href={ios ? APP_STORE_URL : PLAY_STORE_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={ios ? "Get Stella on the App Store" : "Get Stella on Google Play"}
+    >
+      Get the app
+      {ios ? <AppleIcon size={18} /> : <PlayIcon size={18} />}
+    </a>
+  );
+}
+
 /** `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]). */
 export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}) {
   const platform = usePlatform();
@@ -344,19 +341,9 @@ export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}
 
   if (isPhonePlatform(platform)) {
     if (explicitGuide) return <GuideToComputer guide={explicitGuide} />;
-    const ios = platform === "ios";
     return (
       <>
-        <a
-          className="button button--primary button--download"
-          href={ios ? APP_STORE_URL : PLAY_STORE_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={ios ? "Get Stella on the App Store" : "Get Stella on Google Play"}
-        >
-          Get the app
-          {ios ? <AppleIcon size={18} /> : <PlayIcon size={18} />}
-        </a>
+        <PhoneStoreLink platform={platform} />
         <SendToComputer {...(guide ? { guide } : {})} />
       </>
     );

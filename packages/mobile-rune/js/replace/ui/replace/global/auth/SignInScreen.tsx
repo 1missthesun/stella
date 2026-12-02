@@ -6,6 +6,7 @@
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useT } from "@/shared/i18n";
 import type { LegalDocument } from "@/global/legal/legal-text";
+import { useViewport } from "../../../../../../../desktop-rune/ui/kit/viewport";
 import { T } from "../../../../../../../desktop-rune/ui/kit/compat";
 import { MagicLinkAuthFlow } from "../../../../../../../desktop-rune/ui/global/auth/MagicLinkAuthFlow";
 import { nativeSignIn, type NativeSignInResult } from "../../../../../../../desktop-rune/ui/global/auth/native-sign-in";
@@ -84,70 +85,78 @@ function HostedSignIn() {
   const busy = pending !== null;
   const muted = tokens.c.mutedForeground;
   // Above the keyboard, moving with it frame by frame (the engine applies `keyboard`).
-  const bottom = insets.bottom + 16;
+  const height = useViewport((_width, h) => h);
+  const available = Math.max(0, height - insets.top - Math.max(insets.bottom, insets.keyboard) - 16);
+  // An IME in landscape can leave less than two controls' worth of height. Keep the
+  // active email field first and allow the remaining actions to scroll above the IME.
+  const editingCompact = insets.keyboard > insets.bottom && available < 450;
 
   return (
-    <col id="phone-sign-in" fixed inset={0} fill={tokens.c.background} pt={insets.top} pb={bottom} keyboard={{ pad: [insets.bottom, 16] }} px={SIDE} textScale={TEXT_SCALE}>
-      <col w="full" grow={1} minH={180} justify="center" gap={14} py={24}>
-        <text role="heading" textScale={1} {...look(36, 600, { lh: 42 / 36, em: -2 / 36, family: font.display })} color={tokens.c.textStrong}>
-          {t("mobile.login.heroTitle")}
-        </text>
-        <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={muted}>
-          {afterUpdate ? t("mobile.login.updatedSignInAgain") : t("mobile.login.heroBody")}
-        </text>
-      </col>
-      <col w="full" gap={12}>
-        {apple ? (
-          <box id="phone-sign-in-apple" role="button" label={t("mobile.login.continueWithApple")} {...s.apple} opacity={busy && pending !== "apple" ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void run("apple", apple)}>
-            <icon svg={APPLE_LOGO} name="auth/apple-logo" view={24} size={19} color={tokens.dark ? "#000000" : "#ffffff"} inert />
-            <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.dark ? "#000000" : "#ffffff"}>
-              {pending === "apple" ? t("mobile.login.openingApple") : t("mobile.login.continueWithApple")}
+    <col id="phone-sign-in" fixed inset={0} fill={tokens.c.background} pt={insets.top} pb={insets.bottom + 16} keyboard={{ pad: [insets.bottom, 16] }} textScale={TEXT_SCALE}>
+      <col w="full" grow={1} minH={0} scrollY>
+        <col w="full" minH={available} pl={insets.left + SIDE} pr={insets.right + SIDE}>
+          {!editingCompact && <col w="full" grow={1} minH={180} justify="center" gap={14} py={24}>
+            <text role="heading" textScale={1} {...look(36, 600, { lh: 42 / 36, em: -2 / 36, family: font.display })} color={tokens.c.textStrong}>
+              {t("mobile.login.heroTitle")}
             </text>
-          </box>
-        ) : null}
-        {google ? (
-          <box id="phone-sign-in-google" role="button" label={t("mobile.login.continueWithGoogle")} {...s.social} opacity={busy && pending !== "google" ? 0.6 : 1} pressFill={alpha(tokens.c.foreground, 0.08)} onPress={busy ? undefined : () => void run("google", () => google(null))}>
-            <icon svg={GOOGLE_G} name="auth/google-g" view={18} size={18} inert />
-            <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.c.textStrong}>
-              {pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")}
-            </text>
-          </box>
-        ) : null}
-        {error ? (
-          <text w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>
-            {error}
-          </text>
-        ) : null}
-        {apple || google ? (
-          <row {...s.divider}>
-            <box {...s.dividerLine} />
-            <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={muted}>
-              {t("mobile.login.orUseEmail")}
-            </text>
-            <box {...s.dividerLine} />
-          </row>
-        ) : null}
-        <MagicLinkAuthFlow
-          hideEmailLabel
-          inputVariant="normal"
-          emailPlaceholder={t("mobile.login.emailPlaceholder")}
-          buttonVariant="primary"
-          buttonSize="large"
-          submitLabel={t("common.continue")}
-          sendingLabel={t("mobile.login.sending")}
-          resendLabel={t("mobile.login.resend")}
-          sentMessage={t("mobile.login.checkInbox")}
-          styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
-        />
-        <UseComputerEntry />
-        <ConnectServerEntry />
-        <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
-          {t("mobile.login.legalPrefix")}
-          <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>
-          {t("mobile.login.legalConjunction")}
-          <T underline color={tokens.c.foreground} onPress={() => setLegal("privacy")}>{t("mobile.login.legalPrivacy")}</T>
-          {t("mobile.login.legalSuffix")}
-        </T>
+            {(apple || afterUpdate) && <text {...look(17, 400, { lh: 24 / 17, em: -0.3 / 17 })} color={muted}>
+              {afterUpdate ? t("mobile.login.updatedSignInAgain") : t("mobile.login.heroBody")}
+            </text>}
+          </col>}
+          <col w="full" gap={12}>
+            {apple && !editingCompact ? (
+              <box id="phone-sign-in-apple" role="button" label={t("mobile.login.continueWithApple")} {...s.apple} opacity={busy && pending !== "apple" ? 0.6 : 1} pressFill={tokens.dark ? "#e6e6e6" : "#222222"} onPress={busy ? undefined : () => void run("apple", apple)}>
+                <icon svg={APPLE_LOGO} name="auth/apple-logo" view={24} size={19} color={tokens.dark ? "#000000" : "#ffffff"} inert />
+                <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.dark ? "#000000" : "#ffffff"}>
+                  {pending === "apple" ? t("mobile.login.openingApple") : t("mobile.login.continueWithApple")}
+                </text>
+              </box>
+            ) : null}
+            {google && !editingCompact ? (
+              <box id="phone-sign-in-google" role="button" label={t("mobile.login.continueWithGoogle")} {...s.social} opacity={busy && pending !== "google" ? 0.6 : 1} pressFill={alpha(tokens.c.foreground, 0.08)} onPress={busy ? undefined : () => void run("google", () => google(null))}>
+                <icon svg={GOOGLE_G} name="auth/google-g" view={18} size={18} inert />
+                <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.c.textStrong}>
+                  {pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")}
+                </text>
+              </box>
+            ) : null}
+            {error ? (
+              <text w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>
+                {error}
+              </text>
+            ) : null}
+            {(apple || google) && !editingCompact ? (
+              <row {...s.divider}>
+                <box {...s.dividerLine} />
+                <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={muted}>
+                  {t("mobile.login.orUseEmail")}
+                </text>
+                <box {...s.dividerLine} />
+              </row>
+            ) : null}
+            <MagicLinkAuthFlow
+              hideEmailLabel
+              inputVariant="normal"
+              emailPlaceholder={t("mobile.login.emailPlaceholder")}
+              buttonVariant="primary"
+              buttonSize="large"
+              submitLabel={t("common.continue")}
+              sendingLabel={t("mobile.login.sending")}
+              resendLabel={t("mobile.login.resend")}
+              sentMessage={t("mobile.login.checkInbox")}
+              styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
+            />
+            <UseComputerEntry />
+            <ConnectServerEntry />
+            <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
+              {t("mobile.login.legalPrefix")}
+              <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>
+              {t("mobile.login.legalConjunction")}
+              <T underline color={tokens.c.foreground} onPress={() => setLegal("privacy")}>{t("mobile.login.legalPrivacy")}</T>
+              {t("mobile.login.legalSuffix")}
+            </T>
+          </col>
+        </col>
       </col>
       {legal ? (
         <Suspense fallback={null}>

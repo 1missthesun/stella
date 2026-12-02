@@ -287,8 +287,10 @@ export function createViewHelpers(dataDir: () => string) {
     return exited;
   };
 
-  const start = async (helper: Helper) => {
+  /** Starts the helper; `fresh` (all but a crash restart) drops an earlier run's output, so a failure shows only this one's. */
+  const start = async (helper: Helper, fresh = true) => {
     if (helper.child) return;
+    if (fresh) helper.log = [];
     const generation = ++helper.generation;
     helper.state = "starting";
     helper.error = null;
@@ -371,7 +373,7 @@ export function createViewHelpers(dataDir: () => string) {
         helper.restarts.push(now);
         note(helper, `[stella] the helper ${why}; starting it again`);
         helper.ready = deferred();
-        setTimeout(() => void start(helper), 500).unref?.();
+        setTimeout(() => void start(helper, false), 500).unref?.();
         return;
       }
       helper.state = "failed";

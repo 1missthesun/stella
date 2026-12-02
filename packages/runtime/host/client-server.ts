@@ -62,6 +62,14 @@ const BEST_EFFORT_HANDLERS = new Set<RuntimeHostHandler>([
 const invalidParams = (message: string) =>
   new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, message);
 
+const isStaleAttachmentError = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes(RUNTIME_ATTACHMENT_STALE);
+
+const isPeerDisposedError = (error: unknown): boolean =>
+  error instanceof RpcError &&
+  error.code === RPC_ERROR_CODES.INTERNAL_ERROR &&
+  error.message === "RPC peer disposed.";
+
 const readAttachParams = (value: unknown): RuntimeClientAttachParams => {
   const params = value as Partial<RuntimeClientAttachParams> | null;
   const init = params?.initializeParams;
@@ -130,9 +138,13 @@ export class RuntimeClientServer {
       this.handleCall(peer, params),
     );
     peer.registerRequestHandler(RUNTIME_CLIENT_METHODS.SHUTDOWN, async (params) => {
-      if (!this.clients.includes(peer)) {
+      if (!this.attachments.has(peer)) {
         throw invalidParams("Attach before stopping the runtime.");
       }
+      // Stop routing new host-handler RPCs to the quitting host immediately so in-flight worker
+      // tasks park in `waitForClient()` (and pause cleanly when `onQuitRequested` seals harnesses)
+      // instead of receiving `runtime-attachment-stale` errors.
+      this.detachClient(peer);
       const quit = (params as { mode?: unknown } | null)?.mode === "quit";
       if (quit && this.options.onQuitRequested) {
         await this.options.onQuitRequested();
@@ -142,18 +154,31 @@ export class RuntimeClientServer {
       return { ok: true };
     });
     peer.registerRequestHandler(RUNTIME_CLIENT_METHODS.RELAUNCHING, async () => {
-      if (!this.clients.includes(peer)) {
+      if (!this.attachments.has(peer)) {
         throw invalidParams("Attach before relaunching.");
       }
+      // Remove the departing host from `clients` right away so worker host-handler RPCs wait for
+      // the next generation / relaunched host to attach rather than racing a closing socket.
+      this.detachClient(peer);
       this.options.onRelaunching?.();
       return { ok: true };
     });
     peer.on("closed", () => {
       this.connections.delete(peer);
-      const index = this.clients.indexOf(peer);
-      if (index >= 0) this.clients.splice(index, 1);
+      this.detachClient(peer);
       this.attachments.delete(peer);
     });
+  }
+
+  private detachClient(peer: JsonRpcPeer): void {
+    const index = this.clients.indexOf(peer);
+    if (index >= 0) this.clients.splice(index, 1);
+  }
+
+  private wakeClientWaiters(): void {
+    const waiters = [...this.clientWaiters];
+    this.clientWaiters.clear();
+    for (const wake of waiters) wake();
   }
 
   attachedClientCount(): number {
@@ -163,12 +188,13 @@ export class RuntimeClientServer {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.wakeClientWaiters();
     const host = this.host;
     this.host = null;
     this.hostReady = null;
     await host?.stop().catch(() => undefined);
     for (const peer of [...this.connections]) peer.dispose();
-    for (const wake of this.clientWaiters) wake();
+    this.wakeClientWaiters();
   }
 
   private async handleAttach(
@@ -215,8 +241,7 @@ export class RuntimeClientServer {
     }
     this.attachments.set(peer, attachmentId);
     if (!this.clients.includes(peer)) this.clients.push(peer);
-    for (const wake of this.clientWaiters) wake();
-    this.clientWaiters.clear();
+    this.wakeClientWaiters();
 
     const hostCreated = !this.host;
     if (!this.host) this.startHost(params);
@@ -324,19 +349,57 @@ export class RuntimeClientServer {
     name: RuntimeHostHandler,
     args: unknown[],
   ): Promise<unknown> {
-    const client = await this.waitForClient();
-    return await client.request(RUNTIME_CLIENT_METHODS.HOST_HANDLER, {
-      name,
-      args,
-      attachmentId: this.attachments.get(client),
-    } satisfies FencedRuntimeHostHandlerParams);
+    const deadline =
+      performance.now() + (this.options.clientWaitMs ?? DEFAULT_CLIENT_WAIT_MS);
+    let excludedPeer: JsonRpcPeer | null = null;
+    while (!this.closed) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      const client = await this.waitForClient(remaining, excludedPeer);
+      excludedPeer = null;
+      const attachmentId = this.attachments.get(client);
+      try {
+        return await client.request(RUNTIME_CLIENT_METHODS.HOST_HANDLER, {
+          name,
+          args,
+          attachmentId,
+        } satisfies FencedRuntimeHostHandlerParams);
+      } catch (error) {
+        const stale = isStaleAttachmentError(error);
+        const disconnected =
+          client.isClosed() ||
+          !this.clients.includes(client) ||
+          isPeerDisposedError(error);
+        if (
+          this.closed ||
+          (!stale && !disconnected) ||
+          performance.now() >= deadline
+        ) {
+          throw error;
+        }
+        // The host detached or rejected this route during a relaunch/swap: drop it and wait
+        // for the replacement host attachment to replay the request cleanly.
+        if (stale) {
+          this.detachClient(client);
+          excludedPeer = client;
+        }
+      }
+    }
+    throw createRuntimeUnavailableError("The Stella app is not running.");
   }
 
-  private async waitForClient(): Promise<JsonRpcPeer> {
-    const deadline = performance.now() + (this.options.clientWaitMs ?? DEFAULT_CLIENT_WAIT_MS);
+  private async waitForClient(
+    timeoutMs = this.options.clientWaitMs ?? DEFAULT_CLIENT_WAIT_MS,
+    excludePeer: JsonRpcPeer | null = null,
+  ): Promise<JsonRpcPeer> {
+    const deadline = performance.now() + timeoutMs;
     while (!this.closed) {
-      const client = this.clients.at(-1);
-      if (client && !client.isClosed()) return client;
+      for (let i = this.clients.length - 1; i >= 0; i -= 1) {
+        const candidate = this.clients[i];
+        if (candidate && candidate !== excludePeer && !candidate.isClosed()) {
+          return candidate;
+        }
+      }
       const remaining = deadline - performance.now();
       if (remaining <= 0) break;
       await new Promise<void>((resolve) => {

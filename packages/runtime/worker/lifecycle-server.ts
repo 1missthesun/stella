@@ -43,6 +43,7 @@ export class WorkerLifecycleServer {
   private workInterrupted = false;
   /** Interrupts in flight: an idle check and a quit can overlap, and work resumes only once none is. */
   private interrupting = 0;
+  private interruptInFlight: Promise<void> | null = null;
   private connects = 0;
   /** Bumped by every attach, detach and relaunch notice: an idle check that began under an older one decides nothing. */
   private idleEpoch = 0;
@@ -175,12 +176,19 @@ export class WorkerLifecycleServer {
   private async interruptWork() {
     const interrupt = this.options.interruptWork;
     if (!interrupt) return;
+    if (this.interruptInFlight) {
+      await this.interruptInFlight;
+      return;
+    }
     this.workInterrupted = true;
     this.interrupting += 1;
     const connects = this.connects;
+    const run = this.interruptWithin(interrupt);
+    this.interruptInFlight = run;
     try {
-      await this.interruptWithin(interrupt);
+      await run;
     } finally {
+      if (this.interruptInFlight === run) this.interruptInFlight = null;
       this.interrupting -= 1;
     }
     // An app attached while work was being interrupted: the shutdown is off.
@@ -283,6 +291,11 @@ export class WorkerLifecycleServer {
     if (this.idleTimer) {
       this.idleTimer.cancel();
       this.idleTimer = null;
+    }
+    // Seal and pause active work before closing the client RPC server so parked host-handler
+    // requests (e.g. requestLlmCredentials) unwind via turn abort instead of failing tasks.
+    if (!this.workInterrupted || this.interruptInFlight) {
+      await this.interruptWork();
     }
     try {
       await this.options.onShutdown(reason);

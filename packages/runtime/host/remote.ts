@@ -87,6 +87,7 @@ export class RemoteRuntimeHost {
   private connecting: Promise<Connection> | null = null;
   private started = false;
   private stopped = false;
+  private stopping = false;
   private reconnectTimer: HostTimerHandle | null = null;
   private reconnectAttempt = 0;
   private readonly fenceLogAt = new Map<string, number>();
@@ -109,6 +110,7 @@ export class RemoteRuntimeHost {
   async start(): Promise<void> {
     this.started = true;
     this.stopped = false;
+    this.stopping = false;
     await this.ensureConnected();
   }
 
@@ -120,28 +122,37 @@ export class RemoteRuntimeHost {
       exitTimeoutMs?: number;
     } = {},
   ): Promise<void> {
-    this.started = false;
+    // Block new outbound calls and reconnects immediately, while keeping `this.started` true until
+    // the worker has received `SHUTDOWN` or `RELAUNCHING` so any host-handler RPC already in flight
+    // on the wire is served instead of failing with `runtime-attachment-stale`.
+    this.stopping = true;
     this.stopped = true;
-    const shutdownRequested = options.shutdownRuntime
-      ? await this.requestRuntimeShutdown(options.quit === true)
-      : false;
-    if (!options.shutdownRuntime && options.relaunching) await this.announceRelaunch();
     this.reconnectTimer?.cancel();
     this.reconnectTimer = null;
-    const connection = this.connection;
-    this.connection = null;
-    if (connection) connection.retired = true;
-    connection?.dispose();
-    void this.connecting?.then(
-      (late) => {
-        if (this.started || this.connection !== late) return;
-        this.connection = null;
-        late.retired = true;
-        late.dispose();
-      },
-      () => undefined,
-    );
-    this.events.emit("runtime-disconnected", { reason: "stopped" });
+    let shutdownRequested = false;
+    try {
+      shutdownRequested = options.shutdownRuntime
+        ? await this.requestRuntimeShutdown(options.quit === true)
+        : false;
+      if (!options.shutdownRuntime && options.relaunching) await this.announceRelaunch();
+    } finally {
+      this.started = false;
+      this.stopping = false;
+      const connection = this.connection;
+      this.connection = null;
+      if (connection) connection.retired = true;
+      connection?.dispose();
+      void this.connecting?.then(
+        (late) => {
+          if (this.started || this.connection !== late) return;
+          this.connection = null;
+          late.retired = true;
+          late.dispose();
+        },
+        () => undefined,
+      );
+      this.events.emit("runtime-disconnected", { reason: "stopped" });
+    }
     if (shutdownRequested) {
       await this.waitForRuntimeExit(
         options.exitTimeoutMs ?? RUNTIME_EXIT_TIMEOUT_MS,
@@ -256,6 +267,7 @@ export class RemoteRuntimeHost {
     handle.peer.registerNotificationHandler(
       RUNTIME_CLIENT_METHODS.EVENT,
       (params) => {
+        if (this.stopping) return;
         const event = params as FencedRuntimeEventParams;
         if (typeof event?.name !== "string") return;
         if (!this.acceptsFrame(connection, event.attachmentId, `event:${event.name}`)) {
@@ -396,11 +408,11 @@ export class RemoteRuntimeHost {
     this.events.emit("runtime-disconnected", {
       reason: "Stella is reconnecting to its runtime.",
     });
-    if (this.started) this.scheduleReconnect(connection.pid);
+    if (this.started && !this.stopping) this.scheduleReconnect(connection.pid);
   }
 
   private scheduleReconnect(gonePid?: number): void {
-    if (this.reconnectTimer || !this.started) return;
+    if (this.reconnectTimer || !this.started || this.stopping) return;
     const delay =
       RECONNECT_DELAYS_MS[
         Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)
@@ -422,7 +434,7 @@ export class RemoteRuntimeHost {
         : 0;
     const attempt = () => {
       this.reconnectTimer = null;
-      if (!this.started) return;
+      if (!this.started || this.stopping) return;
       const more = wait();
       if (more > 0) {
         this.reconnectTimer = forkDelayed(more, attempt);

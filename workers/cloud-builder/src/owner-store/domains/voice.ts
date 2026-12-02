@@ -9,6 +9,7 @@ import {
   usdToMicroCents,
   type CostEntry,
   type CostOutcome,
+  type CostPlatform,
 } from "@stella/contracts/billing-tariffs";
 import { Deferred, Effect } from "effect";
 import {
@@ -156,6 +157,12 @@ export const VOICE_CALL_CONFIRM_MIGRATION = {
   ],
 };
 
+/** `platform`: which kind of app opened the call (desktop, phone, web), for its usage record. */
+export const VOICE_LEASE_PLATFORM_MIGRATION = {
+  id: "voice.6-lease-platform",
+  statements: ["ALTER TABLE voice_leases ADD COLUMN platform TEXT"],
+};
+
 type LeaseRow = {
   lease_id: string;
   model: string;
@@ -175,6 +182,7 @@ type LeaseRow = {
   max_ms: number | null;
   call_created_at: number | null;
   call_confirm: "pending" | "confirmed" | "unconfirmed" | "unconfirmed_billed" | null;
+  platform: CostPlatform | null;
 };
 
 const leaseMaxMs = (lease: Pick<LeaseRow, "max_ms">): number =>
@@ -321,7 +329,7 @@ const chargeLease = (
               providerCostMicroCents: residual,
               basis: "estimated",
               outcome: input.outcome,
-              ...costEnding(input.ending ?? {}),
+              ...costEnding({ ...input.ending, ...(lease.platform ? { platform: lease.platform } : {}) }),
               requestId: lease.lease_id,
               tariffVersion: TARIFF_VERSION,
             } satisfies CostEntry,
@@ -537,8 +545,8 @@ const openSession = async (
       Math.max(MIN_BILLED_SECONDS, Math.floor(hold.reservedMicroCents / ENVELOPE_MICRO_CENTS_PER_SECOND)) * 1_000,
     );
     ctx.db.run(
-      `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at, max_ms)
-       VALUES (?, ?, ?, ?, 'open', ?, ?, ?)`,
+      `INSERT INTO voice_leases (lease_id, model, voice, session_config, status, created_at, last_seen_at, max_ms, platform)
+       VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
       leaseId,
       model,
       voice,
@@ -546,6 +554,7 @@ const openSession = async (
       now,
       now,
       maxMs,
+      ctx.client?.platform ?? null,
     );
     return owed;
   };
@@ -1247,6 +1256,7 @@ export const voiceDomain = {
     VOICE_CALL_ATTEMPT_MIGRATION,
     VOICE_LEASE_LIMIT_MIGRATION,
     VOICE_CALL_CONFIRM_MIGRATION,
+    VOICE_LEASE_PLATFORM_MIGRATION,
   ],
   calls: {
     "voice.session": {

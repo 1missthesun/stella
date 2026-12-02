@@ -28,6 +28,7 @@ import type { CallName } from "@stella/contracts/backend/api";
 import { CLIENT_CAPABILITIES_HEADER, parseClientCapabilities } from "@stella/contracts/backend/client-capabilities";
 import type { OwnerCaller, OwnerRegistry, PublicCallDef } from "./registry.js";
 import { ownerGateStub } from "../rpc-release.js";
+import { requestPlatform } from "../billing/cost-ending.js";
 import { stageClaudeSessionChunk, type StagedClaudeSessionChunk } from "./domains/claude-sessions.js";
 
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
@@ -164,6 +165,7 @@ export const handleRpc = async (
       args,
       caller,
       capabilities: parseClientCapabilities(request.headers.get(CLIENT_CAPABILITIES_HEADER)),
+      platform: requestPlatform(request),
     });
     return rpcJson(response);
   }

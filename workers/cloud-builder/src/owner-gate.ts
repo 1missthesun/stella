@@ -1,3 +1,4 @@
+import type { CostPlatform } from "@stella/contracts/billing-tariffs";
 import { Effect } from "effect";
 import { CloudHomeStore, isHomeControlOp, type HomeControlOp } from "./cloud-home-store.js";
 import { builtinViewsSkill } from "./builtin-views-skill.js";
@@ -420,6 +421,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     caller: OwnerCaller;
     /** The HTTP client's `x-stella-capabilities`; absent when another part of the cloud calls on the owner's behalf. */
     capabilities?: string[];
+    /** Which kind of app made the request (`requestPlatform`), for usage records. */
+    platform?: CostPlatform;
   }): Promise<RpcResponse> {
     await this.ensureTestClaude();
     const store = this.ownerStore();
@@ -440,7 +443,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       input.name,
       input.args,
       input.caller,
-      input.capabilities ? ownerClient(input.capabilities) : undefined,
+      input.capabilities ? ownerClient(input.capabilities, input.platform) : undefined,
     );
     if (store.consumeDeadlinesDirty()) {
       await this.scheduleAlarm(Date.now());

@@ -1,3 +1,4 @@
+import type { CostPlatform } from "@stella/contracts/billing-tariffs";
 import {
   CLIENT_UPGRADE_REQUIRED,
   OWNER_WRITER_FLOOR,
@@ -64,11 +65,15 @@ export class OwnerWriterFloorError extends RpcError {
   }
 }
 
-/** What an HTTP client said it understands. Absent for the cloud's own internal callers, which ship with this code. */
-export type OwnerClient = { capabilities: ReadonlySet<string> };
+/**
+ * What an HTTP client said it understands, and which kind of app it is (from its request; see `requestPlatform`).
+ * Absent for the cloud's own internal callers, which ship with this code.
+ */
+export type OwnerClient = { capabilities: ReadonlySet<string>; platform?: CostPlatform };
 
-export const ownerClient = (capabilities: readonly string[]): OwnerClient => ({
+export const ownerClient = (capabilities: readonly string[], platform?: CostPlatform): OwnerClient => ({
   capabilities: new Set(capabilities),
+  ...(platform ? { platform } : {}),
 });
 
 export const clientHas = (client: OwnerClient | undefined, capability: ClientCapability): boolean =>

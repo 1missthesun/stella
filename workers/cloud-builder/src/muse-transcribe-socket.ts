@@ -313,6 +313,7 @@ const bridge = (
   const endInput = () => {
     if (inputEnded || closing || settled) return;
     inputEnded = true;
+    inputEndedAt = Date.now();
     cancelDeadline?.();
     if (!trySend(upstream, JSON.stringify({ type: "endStream" }))) {
       closeBoth(1011, "Muse transcription failed", providerFailed("provider_send_failed"));
@@ -457,7 +458,19 @@ const bridge = (
   upstream.addEventListener("message", (event) =>
     onUpstreamFrame(event.data as ArrayBuffer | string),
   );
+  let inputEndedAt: number | null = null;
   upstream.addEventListener("close", (event) => {
+    log("info", "dictation_upstream_closed", {
+      code: event.code,
+      reason: event.reason.slice(0, 120),
+      sawFinal: sawFinalTranscript,
+      sawError: sawUpstreamError,
+      inputEnded,
+      closing,
+      endedBy: ending?.endedBy ?? null,
+      msAfterEnd: inputEndedAt === null ? null : Date.now() - inputEndedAt,
+      audioSeconds: Math.round(audioBytes / PCM_BYTES_PER_SECOND),
+    });
     settle(
       sawUpstreamError
         ? providerFailed("provider_error")

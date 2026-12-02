@@ -27,9 +27,10 @@ const DESKTOP_ORIGIN = /^(stella-app:\/\/desktop|null|http:\/\/(localhost|127\.0
 const PHONE_AGENT = /CFNetwork|Darwin\/|okhttp|Android|iPhone|iPad/i;
 
 /**
- * Coarse platform of a request: the desktop app's own origins (packaged `stella-app://desktop`, the opaque
- * file origin, its loopback dev server), a browser page on any https origin (stella.sh/chat), the phone app's
- * native networking (iOS CFNetwork, Android okhttp), and everything else (agents, scripts, the cloud).
+ * Coarse platform of a request to a person-facing route (read-aloud, dictation): the desktop app (its own
+ * origins, or Rune's UI, whose fetch and sockets are Bun's: no Origin, a `Bun/` agent), a browser page on any
+ * https origin (stella.sh/chat), the phone app's native networking (iOS CFNetwork, Android okhttp), and
+ * everything else (scripts, the cloud).
  */
 export const requestPlatform = (request: Request): CostPlatform => {
   const origin = request.headers.get("origin") ?? "";
@@ -37,6 +38,6 @@ export const requestPlatform = (request: Request): CostPlatform => {
   if (origin.startsWith("https://")) return "web";
   const agent = request.headers.get("user-agent") ?? "";
   if (PHONE_AGENT.test(agent)) return "phone";
-  if (/Electron|Chrome\/|Safari\//.test(agent)) return "desktop";
+  if (/Bun\/|Electron|Chrome\/|Safari\//.test(agent)) return "desktop";
   return "cloud";
 };

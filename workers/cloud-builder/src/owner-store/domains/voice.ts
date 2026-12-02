@@ -1022,10 +1022,14 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
     ...costEndingArgs,
   })(raw);
   const costMicroCents = museCost(audioBytes);
+  const finalOutcome = outcome ?? (success === false ? "failed" : "succeeded");
+  // A transcript the person cancelled is theirs to pay for; one that failed on the provider's or Stella's side, or
+  // that the app dropped because its own batch transcription won, costs them nothing.
+  const charged = finalOutcome === "succeeded" || ending.endedBy === "user" || !ending.endedBy ? costMicroCents : 0;
   const id = dictationSpendId(sessionId);
   settleSpend(ctx, {
     receiptId: id,
-    chargeMicroCents: costMicroCents,
+    chargeMicroCents: charged,
     reservationId: id,
     release: true,
     ...(audioBytes > 0
@@ -1038,7 +1042,7 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
             quantity: { audioSeconds: Math.round(audioBytes / PCM_BYTES_PER_SECOND) },
             providerCostMicroCents: costMicroCents,
             basis: "estimated",
-            outcome: outcome ?? (success === false ? "failed" : "succeeded"),
+            outcome: finalOutcome,
             ...costEnding(ending),
             requestId: sessionId,
             tariffVersion: TARIFF_VERSION,
@@ -1048,7 +1052,7 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
   });
   ctx.db.run("DELETE FROM dictation_sessions WHERE session_id = ?", sessionId);
   cancelSpendExpiry(ctx, id);
-  return { costMicroCents };
+  return { costMicroCents: charged };
 };
 
 const DICTATION_CLIP_MAX_BYTES = 15 * 60 * PCM_BYTES_PER_SECOND;

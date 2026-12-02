@@ -57,6 +57,8 @@ const PHONE_TEXT = { size: 16, tracking: -0.2, pillLine: 22, expandedLine: 24 } 
 const pillText = () =>
   onPhone() ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.pillLine, tracking: PHONE_TEXT.tracking } : { size: fontSize.md, lineHeight: LINE, tracking: APP_TRACKING };
 const PILL_INPUT_PAD_X = 4;
+/** How long after a dictation send's dictation ends its draft stays hidden if the send never clears it. */
+const DICTATION_SEND_HOLD_MS = 1_500;
 export const COMPOSER_NARROW_W = 600;
 export const COMPOSER_PAD_TOP = 4;
 export const COMPOSER_GAP = 8;
@@ -278,15 +280,39 @@ function ComposerImpl({
     placeholderOverride ??
     t(onPhone() && composerState.placeholderKey === "app.chat.composer.placeholder.default" ? "mobile.chat.composerPlaceholder" : composerState.placeholderKey);
   const dictationInFlight = dictation.isRecording || dictation.isTranscribing;
-  const canSubmitWithDictation = canSubmit || dictationInFlight;
+  // Send pressed mid-dictation: the message goes the moment the transcript lands (filled in and
+  // cleared in one commit), so until then the composer already shows itself as sent, the empty
+  // pill. Drawing the transcribing state instead held it in a two-row shape for those frames and
+  // then snapped it to the pill as the send landed: an expand-then-collapse flicker.
+  //
+  // The transcript lands in the draft a render or more before the send clears it (the send runs
+  // once dictation is idle), and drawn there it showed the text and opened the composer for those
+  // frames. So a dictation send keeps the composer empty from the press until its draft is cleared
+  // (or, if the send never clears it, for at most DICTATION_SEND_HOLD_MS after dictation ends).
+  const [sendingDictation, setSendingDictation] = useState(false);
+  if (dictation.isSendPending && !sendingDictation) setSendingDictation(true);
+  if (sendingDictation && !dictation.isSendPending && message.length === 0) setSendingDictation(false);
+  useEffect(() => {
+    if (!sendingDictation || dictation.isSendPending) return;
+    const timer = setTimeout(() => setSendingDictation(false), DICTATION_SEND_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [sendingDictation, dictation.isSendPending]);
+  const sentFromDictation = sendingDictation || dictation.isSendPending;
+  const dictationShown = dictationInFlight && !sentFromDictation;
+  const transcribingShown = dictation.isTranscribing && !sentFromDictation;
+  const canSubmitWithDictation = canSubmit || dictationShown;
   useDictationPaste({ active: dictationInFlight, setMessage, setChatContext });
   const hasText = message.trim().length > 0;
-  const dictationBelow = dictation.isRecordingVisible;
+  const dictationBelow = dictation.isRecordingVisible && !sentFromDictation;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
   const modelPinned = useComposerModelPinned() && !sidebar;
   // Another computer's chat shows the model that computer runs, once it has said which.
   const computerChat = useComputerModelKnown(conversationId) && !sidebar;
-  const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
+  // Transcribing keeps the dictation's expanded shape until the text lands, so a long transcript
+  // doesn't collapse the composer to the pill and grow it straight back a moment later. Sent from
+  // dictation, it is the empty pill from the press on, whatever the transcript's length: the text
+  // goes straight to the sent bubble and never opens the composer.
+  const isExpanded = sentFromDictation ? modelPinned : pill.expanded || dictationBelow || transcribingShown || modelPinned;
   const wrap = useWrapReserve(message, isExpanded);
 
   const focusedRequest = useRef(0);
@@ -326,7 +352,7 @@ function ComposerImpl({
   );
 
   const hasAttachedChips = hasAttachedComposerChips(chatContext, selectedText);
-  const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationInFlight;
+  const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationShown;
   const realtimeVoice = useRealtimeVoiceToggle(conversationId);
 
   const onKey = (event: InputKeyEvent) => {
@@ -368,7 +394,7 @@ function ComposerImpl({
       {inputHidden ? null : (
         <ComposerTextarea
           id={inputId}
-          value={message}
+          value={sentFromDictation ? "" : message}
           placeholder={placeholder}
           disabled={!conversationId && !platformCapabilities.website}
           text={phone ? (isExpanded ? { size: PHONE_TEXT.size, lineHeight: PHONE_TEXT.expandedLine, tracking: PHONE_TEXT.tracking } : pillText()) : undefined}
@@ -404,17 +430,21 @@ function ComposerImpl({
       )}
     </box>
   );
+  // The controls move between the pill row and the expanded bottom row (a remount): `matched`
+  // carries each from where it was drawn on the shell's spring, so it never jumps a frame ahead.
+  // While dictation owns the controls this row is empty: matched from there, the buttons would
+  // grow out of a zero-width frame, so they fade in where they land instead.
   const rightControls = (
-    <row key="right" shrink={false} align="center" gap={8} matched={`${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
+    <row key="right" shrink={false} align="center" gap={8} matched={dictationOwnsControls ? undefined : `${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
       {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
           <row align="center" gap={2}>
-            {dictation.isTranscribing ? <DictationCancelButton onClick={dictation.cancel} /> : null}
+            {transcribingShown ? <DictationCancelButton onClick={dictation.cancel} /> : null}
             {nativeMicrophoneSupported() ? (
               <MemoComposerMicButton
-                isTranscribing={dictation.isTranscribing}
-                disabled={dictation.isTranscribing}
+                isTranscribing={transcribingShown}
+                disabled={transcribingShown}
                 onPress={dictation.toggle}
                 onHover={(inside) => inside && dictation.prewarm()}
                 onFocus={(isFocused) => isFocused && dictation.prewarm()}
@@ -490,8 +520,10 @@ function ComposerImpl({
             {isExpanded ? null : rightControls}
           </row>
           {/* packages/mobile's dictation takes the toolbar's place: no plus, its own controls in one row. */}
+          {/* `enter="none"`: this row mounts as the composer expands, and Rune's default fade-in
+              would carry the matched + and send buttons in it from nothing. */}
           {isExpanded && !(phone && dictationBelow) ? (
-            <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
+            <row w="full" align="center" justify="between" pt={2} px={8} pb={6} enter="none" exit="none">
               <row align="center" gap={4} matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
                 {addMenu}
               </row>
@@ -499,7 +531,9 @@ function ComposerImpl({
             </row>
           ) : null}
           {isExpanded && dictationBelow ? (
-            <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule}>
+            // `exit="none"`: fading out, the bar kept its room while the shell shrank, so it drew
+            // below the glass and the shell snapped shut when it went.
+            <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule} exit="none">
               <DictationRecordingBar
                 readLevel={dictation.readLevel}
                 elapsedMs={dictation.elapsedMs}

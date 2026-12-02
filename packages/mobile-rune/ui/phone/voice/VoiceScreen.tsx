@@ -159,7 +159,8 @@ function VoiceCall({ call }: { call: PhoneVoiceCall }) {
       justify="between"
       enter={{ opacity: 0, dur: 0.25 }}
       exit={{ opacity: 0, dur: 0.2 }}
-      onPress={() => {}}
+      modal={{}}
+      onDismiss={end}
     >
       <col align="center" gap={8} minH={72} pt={8}>
         <text {...LOOK.eyebrow} color={c.textMuted} textCase="upper">

@@ -60,6 +60,7 @@ import os from "node:os";
 import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
+import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -85,7 +86,7 @@ type EngineChoice = { path: string; source: "pinned" | "build" | "path"; version
 type Run = {
   runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
   display?: string; slot?: string; unseen?: boolean; homeJail?: string; muted?: boolean; engine?: EngineChoice;
-  pids: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
+  pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
 };
 
 const fail = (message: string): never => {
@@ -601,8 +602,9 @@ async function start() {
     else pids.engine = launch([engineChoice!.path], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }
   closeSync(log);
+  const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, pids, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline && !spawnError) {
@@ -816,22 +818,6 @@ async function record(dir: string) {
   console.log(JSON.stringify({ ...result, dir: target }));
 }
 
-/** Every live process under `root`, from `ps` (pid → command); all were started by this run. */
-const descendants = (root: number) => {
-  const ps = WIN
-    ? spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"], { encoding: "utf8" })
-    : spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
-  const children = new Map<number, number[]>();
-  for (const line of ps.stdout.split("\n")) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (pid && ppid) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
-  const out: number[] = [];
-  const walk = (pid: number) => { for (const c of children.get(pid) ?? []) { out.push(c); walk(c); } };
-  walk(root);
-  return out;
-};
-
 /** A run's own logs, kept with its evidence before the run folder goes. */
 const RUN_LOGS = ["host.log", "host.stdout", "desktop.log", "metrics.jsonl", "launch-probe.json", "data/logs"];
 const saveRunLogs = (evidenceDir: string) => {
@@ -848,33 +834,52 @@ const saveRunLogs = (evidenceDir: string) => {
 async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   if (!existsSync(POINTER)) { console.log("no run"); return null; }
   const run = readRun();
-  const app = run.pids.host ?? run.pids.engine;
+  const app = run.pids.host ? "host" : run.pids.engine ? "engine" : undefined;
   const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf"), bus: path.join(RUN_DIR, "dbus.conf"), desktop: "harness-desktop.ts" };
-  const ours = (name: string, pid: number) => alive(pid) && !!marker[name] && cmdline(pid).join(" ").includes(marker[name]!);
-  const tree = app && ours(run.pids.host ? "host" : "engine", app) ? descendants(app) : [];
-  const quitAt = Date.now();
-  if (app && alive(app)) {
-    await fetch(`http://127.0.0.1:${run.ctlPort}/eval`, { method: "POST", body: "setTimeout(() => electron.app.quit(), 10); return true;" }).catch(() => {});
-    for (let i = 0; i < 80 && alive(app); i++) await Bun.sleep(100);
-  }
-  const appExitMs = app && !alive(app) ? Date.now() - quitAt : null;
-  for (let i = 0; i < 30 && tree.some(alive); i++) await Bun.sleep(100);
-  const lingering = tree.filter(alive).map((pid) => ({ pid, command: cmdline(pid).slice(0, 3).join(" ") }));
-  const signal = (sig: NodeJS.Signals) => {
-    for (const name of ["host", "engine", "compositor", "bus", "desktop"]) {
-      const pid = run.pids[name];
-      if (!pid || !ours(name, pid)) continue;
-      try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} }
+  const startedAt = Date.parse(run.startedAt);
+  // A recorded pid is this run's only while it carries the run's marker and its birth: recorded at start, or
+  // (runs from before that) no later than the run record was written. Ids are reused, on Windows quickly.
+  const roots = (table: Map<number, Proc>): Record<string, Proc> => {
+    const isProtected = protectedFrom(table);
+    const out: Record<string, Proc> = {};
+    for (const [name, pid] of Object.entries(run.pids)) {
+      const p = table.get(pid);
+      const recorded = run.born?.[name];
+      const bornOk = !!p && p.born > 0 && (recorded ? Math.abs(p.born - recorded) < 1 : !(p.born > startedAt + 1000));
+      if (p && bornOk && !!marker[name] && mentions(p, marker[name]!) && !isProtected(p)) out[name] = p;
     }
-    for (const pid of tree) if (alive(pid)) { try { process.kill(pid, sig); } catch {} }
+    return out;
   };
-  const pids = [...Object.entries(run.pids).filter(([name, pid]) => ours(name, pid)).map(([, pid]) => pid), ...tree.filter(alive)];
+  const first = processTable();
+  const ours = roots(first);
+  const tree = app && ours[app] ? descendants(ours[app]!, first) : [];
+  const appProc = app ? ours[app] : undefined;
+  const quitAt = Date.now();
+  if (appProc && alive(appProc.pid)) {
+    await fetch(`http://127.0.0.1:${run.ctlPort}/eval`, { method: "POST", body: "setTimeout(() => electron.app.quit(), 10); return true;" }).catch(() => {});
+    for (let i = 0; i < 80 && alive(appProc.pid); i++) await Bun.sleep(100);
+  }
+  const appExitMs = appProc && !alive(appProc.pid) ? Date.now() - quitAt : null;
+  for (let i = 0; i < 30 && tree.some((p) => alive(p.pid)); i++) await Bun.sleep(100);
+  const all = [...Object.values(ours), ...tree];
+  // Only what is still the very process found above (same id, same birth): an id freed meanwhile may be anyone's now.
+  const remaining = () => { const now = processTable(); return all.filter((p) => same(now, p)); };
+  const lingering = remaining().filter((p) => tree.includes(p)).map((p) => ({ pid: p.pid, command: p.command.split(/\s+/).slice(0, 3).join(" ") }));
+  const signal = (sig: NodeJS.Signals) => {
+    for (const p of remaining()) {
+      // POSIX roots lead their own process group (spawned detached); Windows has no groups.
+      if (!WIN && Object.values(ours).includes(p)) { try { process.kill(-p.pid, sig); continue; } catch {} }
+      try { process.kill(p.pid, sig); } catch {}
+    }
+  };
+  const anyAlive = () => all.some((p) => alive(p.pid));
   signal("SIGTERM");
-  for (let i = 0; i < 50 && pids.some(alive); i++) await Bun.sleep(100);
-  if (pids.some(alive)) signal("SIGKILL");
-  for (let i = 0; i < 20 && pids.some(alive); i++) await Bun.sleep(100);
+  for (let i = 0; i < 50 && anyAlive(); i++) await Bun.sleep(100);
+  if (remaining().length) signal("SIGKILL");
+  for (let i = 0; i < 20 && anyAlive(); i++) await Bun.sleep(100);
+  const left = remaining();
   releaseSlot(run.slot);
-  if (pids.some(alive)) throw new Error(`Run ${runName} did not stop: ${pids.filter(alive).join(", ")}`);
+  if (left.length) throw new Error(`Run ${runName} did not stop: ${left.map((p) => p.pid).join(", ")}`);
   const stopped = { ...run };
   rmSync(POINTER, { force: true });
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));
@@ -894,7 +899,7 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
 async function restart() {
   const run = await stop(true);
   if (!run) fail(`no run named ${runName} to restart.`);
-  writeFileSync(POINTER, JSON.stringify({ ...run, pids: {} }, null, 1));
+  writeFileSync(POINTER, JSON.stringify({ ...run, pids: {}, born: {} }, null, 1));
   args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account ? ["--email", run!.account.email] : [])];
   await start();
 }

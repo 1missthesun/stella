@@ -216,12 +216,42 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
   return true;
 };
 
+/**
+ * A message the person just sent rides the list at its full height at once, but its row's height
+ * glides open from nothing on the growth spring while the pinned viewport follows. Drawn whole, the
+ * bubble would hang below that opening row for the glide: down through the composer's activity row
+ * (its text drawn over the bubble's) and under the glass, which shows it a second time. So the row
+ * clips to its opening height until the glide is over, and the bubble rises out of its gap instead,
+ * feathered over the gap below it so its edge is soft and the bubble itself never fades at rest.
+ */
+const SENT_ROW_OPENING_MS = 1_200;
+const SENT_ROW_FEATHER = 16;
+
+/** True from a sent row's arrival until its row has glided open (`SENT_ROW_OPENING_MS`). */
+function useSentRowOpening(arrivedAt: number | undefined): boolean {
+  const [, recheck] = useState(0);
+  const until = arrivedAt === undefined ? 0 : arrivedAt + SENT_ROW_OPENING_MS;
+  const opening = performance.now() < until;
+  useEffect(() => {
+    if (!opening) return;
+    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, until - performance.now()) + 16);
+    return () => clearTimeout(timer);
+  }, [opening, until]);
+  return opening;
+}
+
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
   function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
+    const opening = useSentRowOpening(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
     const body = (
-      <col id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"}>
+      <col
+        id={`chat-row:${item.id}`}
+        w="full"
+        arrivesWhole={item.type === "message"}
+        clipFade={opening ? [0, 0, 0, Math.min(SENT_ROW_FEATHER, item.gapAfter)] : undefined}
+      >
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />
         ) : item.type === "working-indicator" ? (

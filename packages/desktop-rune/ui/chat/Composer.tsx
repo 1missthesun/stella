@@ -25,7 +25,7 @@ import { ComposerContextRow } from "./ComposerContextRow";
 import { ComposerLeadRow } from "./ComposerLeadRow";
 import type { AssistantReplyPeekProps } from "./AssistantReplyPeek";
 import { ComposerAddMenu } from "./ComposerAddMenu";
-import { ComposerMicButton, ComposerRealtimeVoiceButton, ComposerSubmitButton, ComposerTextarea } from "./ComposerPrimitives";
+import { ComposerMicButton, ComposerRealtimeVoiceButton, ComposerSubmitButton, ComposerTextarea, PHONE_HIT_PAD } from "./ComposerPrimitives";
 import { ScreenshotPreviewOverlay, useScreenshotPreview } from "./ScreenshotPreview";
 import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
 import { panelSurface } from "./surfaces";
@@ -46,6 +46,10 @@ const MemoComposerSubmitButton = memo(ComposerSubmitButton);
 export const COMPOSER_MAX_W = 800;
 export const MIN_COMPOSER_SHELL_HEIGHT = 46;
 const PHONE_PILL_H = 56;
+/** How far above the phone's Inbox circle a tap still opens it. */
+const INBOX_HIT_TOP = 8;
+/** A press that only keeps the tap from reaching the chat under the composer. */
+const NO_PRESS = () => {};
 /** How far the phone's composer text follows a larger system text size. */
 const PHONE_TEXT_SCALE = 1.6;
 const EXPANDED_RADIUS = 20;
@@ -449,7 +453,9 @@ function ComposerImpl({
   // While dictation owns the controls this row is empty: matched from there, the buttons would
   // grow out of a zero-width frame, so they fade in where they land instead.
   const rightControls = (
-    <row key="right" shrink={false} align="center" gap={8} matched={dictationOwnsControls ? undefined : `${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
+    // On the phone the mic and send sit a 44 pt pitch apart, so each one's 44 pt press box
+    // (PHONE_HIT_PAD) ends where the other's starts and neither reaches the other's circle.
+    <row key="right" shrink={false} align="center" gap={phone ? 2 * PHONE_HIT_PAD : 8} matched={dictationOwnsControls ? undefined : `${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
       {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
@@ -482,7 +488,11 @@ function ComposerImpl({
       <row w="full" maxW={shellMaxW} align="end" gap={phone ? 8 : 10}>
       {inbox ? (
         <box key="outer-inbox" shrink={false} pb={(pillH - (phone ? PHONE_COMPOSER_INBOX_SIZE : COMPOSER_INBOX_SIZE)) / 2}>
-          <ComposerInboxButton />
+          {/* On the phone the Inbox answers over the room around it: out to the screen's edge, across
+              the gap to the pill, a little above it and down to the composer's bottom edge. */}
+          <ComposerInboxButton
+            hitPad={phone ? { left: column.px, top: INBOX_HIT_TOP, right: 8, bottom: (pillH - PHONE_COMPOSER_INBOX_SIZE) / 2 + column.pb } : undefined}
+          />
         </box>
       ) : null}
       <col
@@ -504,6 +514,10 @@ function ComposerImpl({
         motion={SHELL_SPRING}
         layout={SHELL_SPRING.dur}
         onSize={phone && variant === "full" ? (r) => notePhoneComposerPill(r.h + column.pb) : undefined}
+        // On the phone a tap anywhere on the pill (its padding above and below the text, the room
+        // between its controls) puts the caret in the field, as Messages' does; while dictation
+        // holds the pill it only keeps the tap from reaching the chat under the glass.
+        onPress={phone ? (inputHidden || dictationBelow ? NO_PRESS : focusInput) : undefined}
       >
         {hasAttachedChips ? (
           <row w="full" wrap pt={8} px={14}>

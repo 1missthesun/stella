@@ -149,6 +149,25 @@ export const notePhoneComposerAbove = (h: number) => {
   republishComposerReach();
   if (flipped) for (const listener of composerListeners) listener();
 };
+// The chat's scroll box, which the floating chrome's tap shields hand a drag to (`wheelScrolls`):
+// a tap in a gap around the top bar or the composer does nothing, a drag there scrolls the chat.
+let chatScrollId: string | undefined;
+const chatScrollListeners = new Set<() => void>();
+export const notePhoneChatScroll = (id: string | undefined) => {
+  if (chatScrollId === id) return;
+  chatScrollId = id;
+  for (const listener of chatScrollListeners) listener();
+};
+const subscribeChatScroll = (listener: () => void) => {
+  chatScrollListeners.add(listener);
+  return () => {
+    chatScrollListeners.delete(listener);
+  };
+};
+const readChatScroll = () => chatScrollId;
+/** The id of the phone chat's scroll box, once the chat has mounted. */
+export const usePhoneChatScrollId = () => useSyncExternalStore(subscribeChatScroll, readChatScroll, readChatScroll);
+
 /** The id of the column above the phone composer's pill (the reply peek and cards). */
 export const PHONE_COMPOSER_ABOVE_ID = "phone-composer-above";
 /** The pill's top over the composer's bottom edge: its height and the padding under it. */

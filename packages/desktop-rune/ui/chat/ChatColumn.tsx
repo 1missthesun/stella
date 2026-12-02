@@ -31,7 +31,7 @@ import { derive, mix, useTokens } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_GLIDE } from "./glide";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, PHONE_COMPOSER_ABOVE_ID, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
+import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneChatScroll, notePhoneComposerAbove, notePhoneComposerStack, PHONE_COMPOSER_ABOVE_ID, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
@@ -69,6 +69,8 @@ const reportColumn = (r: Layout) => {
   reportChatColumnEdges({ left, right: left + w });
 };
 const COMPOSER_OVERLAP = 12;
+/** A press that lands on nothing: the phone composer stack's tap shield over the chat. */
+const SHIELD_PRESS = () => {};
 /** How far the phone's replies follow a larger system text size. */
 const READING_TEXT_SCALE = 2;
 /** How close to its end the chat counts as showing its latest message when the composer grows. */
@@ -291,6 +293,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   const focus = useConversationFocus(conversationId);
   // The scroll flags (`scroll.flags`) are read only where they draw something, so scrolling doesn't render this column.
   const { noteManualScroll, scrollToBottom, list, flags } = scroll;
+  const chatScrollId = (list as unknown as RuneChatListBinding).scrollId;
+  useEffect(() => {
+    if (!onPhone()) return undefined;
+    notePhoneChatScroll(chatScrollId);
+    return () => notePhoneChatScroll(undefined);
+  }, [chatScrollId]);
   const bindThumb = scroll.thumbRef as unknown as (handle: ChatScrollThumbHandle | null) => void;
 
   const dragStartRef = useRef<number | null>(null);
@@ -541,7 +549,19 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               grows, so the glass's height eased down from a top that had already risen and its
               bottom edge bounced. Against a parent that doesn't move, the stack's top and height
               ease together and its bottom stays on the keyboard. */}
-          <col w="full" shrink={false} motion={onPhone() ? CHAT_GLIDE : undefined} onLayout={onPhone() ? onComposerStackLayout : undefined}>
+          {/* On the phone the stack is a tap shield over the chat: a tap in the gaps around the
+              Inbox, the pill and the cards (beside them, under the pill) is almost always a
+              finger that missed them, so it lands on nothing, while a drag from there still
+              scrolls the chat (`wheelScrolls`). Its controls take their own presses over it. Not
+              over a file or view, whose own drags the gaps keep. */}
+          <col
+            w="full"
+            shrink={false}
+            motion={onPhone() ? CHAT_GLIDE : undefined}
+            onLayout={onPhone() ? onComposerStackLayout : undefined}
+            onPress={onPhone() && !overViewer ? SHIELD_PRESS : undefined}
+            wheelScrolls={onPhone() && !overViewer ? chatScrollId : undefined}
+          >
             {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} /> : null}
             <col id={onPhone() ? PHONE_COMPOSER_ABOVE_ID : undefined} w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />

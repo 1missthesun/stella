@@ -9,6 +9,12 @@ import { onPhone } from "../shell/phone";
 
 const BUTTON = 32;
 /**
+ * On the phone a 32 pt control answers over 44 pt, Apple's minimum touch target (and Android's 48 dp
+ * at its density): its press box reaches this far past the drawn circle on every side, through the
+ * pill's padding and the gaps around it, without moving what is drawn.
+ */
+export const PHONE_HIT_PAD = 6;
+/**
  * The phone's icons drawn as large as packages/mobile's SF Symbols in the same 32 pt buttons
  * (plus 17 semibold, mic 20, arrow-up 15); the desktop keeps desktop-ui's 16.
  */
@@ -40,6 +46,29 @@ type ButtonBase = {
 
 function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fill, hoverFill, hoverColor, disabledOpacity = 0.45, checked, children }: ButtonBase & { fill?: string; hoverFill?: string; hoverColor: string; disabledOpacity?: number; checked?: boolean }) {
   const tokens = useTokens();
+  if (onPhone()) {
+    return (
+      <box
+        role="button"
+        focusable={!disabled}
+        disabled={disabled}
+        label={label ?? title}
+        checked={checked}
+        shrink={false}
+        pad={PHONE_HIT_PAD}
+        mx={-PHONE_HIT_PAD}
+        my={-PHONE_HIT_PAD}
+        opacity={disabled ? disabledOpacity : 1}
+        motion={{ dur: 0.15, bounce: 0 }}
+        onPress={disabled ? undefined : onPress}
+        onFocus={onFocus}
+      >
+        <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={fill}>
+          {children}
+        </box>
+      </box>
+    );
+  }
   return (
     <box
       id={id}
@@ -154,6 +183,28 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
   const look = primitiveLook(tokens);
   const t = useT();
   const canSubmit = !disabled;
+  if (onPhone()) {
+    return (
+      <box
+        role="button"
+        focusable={canSubmit}
+        disabled={disabled}
+        label={label ?? title ?? t("app.chat.composer.send")}
+        shrink={false}
+        pad={PHONE_HIT_PAD}
+        mx={-PHONE_HIT_PAD}
+        my={-PHONE_HIT_PAD}
+        opacity={canSubmit ? 1 : 0.4}
+        scale={animated && !canSubmit ? 0.92 : 1}
+        motion={animated ? { dur: 0.2, bounce: 0 } : { dur: 0.15, bounce: 0 }}
+        onPress={canSubmit ? onPress : undefined}
+      >
+        <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={tokens.c.primary}>
+          {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={tokens.c.primaryForeground} />}
+        </box>
+      </box>
+    );
+  }
   return (
     <box
       id={id}

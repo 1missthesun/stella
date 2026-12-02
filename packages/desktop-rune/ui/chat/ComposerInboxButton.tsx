@@ -59,7 +59,14 @@ function useInboxUnread(open: boolean): { needsYouCount: number; hasUnseen: bool
  * glass circle into the Inbox panel above it: `Needs you` only (the board's, plus the connected Email
  * page's).
  */
-export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "composer-inbox-button" }: { id?: string }) {
+export const ComposerInboxButton = memo(function ComposerInboxButton({
+  id = "composer-inbox-button",
+  hitPad,
+}: {
+  id?: string;
+  /** Room around the circle (points per side) that also opens it, without moving anything drawn. */
+  hitPad?: { left: number; top: number; right: number; bottom: number };
+}) {
   const tk = useTokens();
   const phone = onPhone();
   // On the phone, the composer pill's own glass, so the two read as one control group.
@@ -76,8 +83,7 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "com
   const r = size / 2;
   const ariaLabel = needsYouCount > 0 ? `Inbox, ${needsYouCount} need${needsYouCount === 1 ? "s" : ""} you` : "Inbox";
 
-  return (
-    <>
+  const button = (
       <box shrink={false}>
         <box
           id={id}
@@ -120,6 +126,28 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "com
           />
         ) : null}
       </box>
+  );
+
+  return (
+    <>
+      {hitPad ? (
+        <box
+          shrink={false}
+          pl={hitPad.left}
+          pt={hitPad.top}
+          pr={hitPad.right}
+          pb={hitPad.bottom}
+          ml={-hitPad.left}
+          mt={-hitPad.top}
+          mr={-hitPad.right}
+          mb={-hitPad.bottom}
+          onPress={onPress}
+        >
+          {button}
+        </box>
+      ) : (
+        button
+      )}
 
       <Panel
         id={`${id}-menu`}

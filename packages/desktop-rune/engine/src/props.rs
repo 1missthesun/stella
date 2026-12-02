@@ -683,6 +683,9 @@ pub struct Props {
     pub keyboard: Option<KeyboardP>,
     /// Edge swipe zones for `onEdgeDrag` (`EdgeDragP`).
     pub edge_drag: Option<EdgeDragP>,
+    /// A drag or wheel over this element scrolls the viewport with this id (`El::wheel_scrolls`),
+    /// as it would over that viewport: a tap shield over a list still lets the list be scrolled.
+    pub wheel_scrolls: Option<String>,
     /// Follows the phone's drawer stage frame by frame (`StageP`).
     pub stage: Option<StageP>,
     /// `"open"` on an `edgeDrag` element, `"close"` on a `drag` one: the finger drives the

@@ -6,6 +6,7 @@ import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../desktop-rune/ui/shell/glass";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
 import { attachPathsToContext } from "../../../desktop-rune/ui/chat/attach-paths";
+import { PHONE_HIT_PAD } from "../../../desktop-rune/ui/chat/ComposerPrimitives";
 import { currentBrowserAttachmentOwner } from "@/features/cloud/browser-chat-attachments";
 import { rune } from "../../../desktop-rune/ui/chat/engine";
 import { glyph } from "./icons";
@@ -67,24 +68,12 @@ export const PhoneAddMenu = memo(function PhoneAddMenu({
 
   return (
     <>
-      <box
-        id={id}
-        role="button"
-        label={title}
-        focusable
-        shrink={false}
-        w={BUTTON}
-        h={BUTTON}
-        radius={BUTTON / 2}
-        center
-        fx={m.fx}
-        fill={m.fill}
-        border={m.border}
-        pressScale={0.92}
-        onPress={() => setOpen((o) => !o)}
-      >
-        <GlassSheen radius={BUTTON / 2} />
-        <Icon icon={glyph("plus")} size={17} color={c.text} />
+      {/* Pressed anywhere over 44 pt (PHONE_HIT_PAD past the drawn circle), which the panel still anchors to. */}
+      <box role="button" label={title} focusable shrink={false} pad={PHONE_HIT_PAD} mx={-PHONE_HIT_PAD} my={-PHONE_HIT_PAD} pressScale={0.92} onPress={() => setOpen((o) => !o)}>
+        <box id={id} w={BUTTON} h={BUTTON} radius={BUTTON / 2} center fx={m.fx} fill={m.fill} border={m.border}>
+          <GlassSheen radius={BUTTON / 2} />
+          <Icon icon={glyph("plus")} size={17} color={c.text} />
+        </box>
       </box>
       <Panel id="phone-add-panel" anchor={id} open={open} onClose={() => setOpen(false)} side="top" align="start" gap={-BUTTON} w={PANEL_W} radius={RADIUS} label={t("chat.attachments.sheetTitle")}>
         <col w="full" py={10} px={8}>

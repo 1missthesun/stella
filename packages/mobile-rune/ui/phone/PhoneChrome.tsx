@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerCovers } from "../../../desktop-rune/ui/shell/phone";
+import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneChatScrollId, usePhoneViewerCovers } from "../../../desktop-rune/ui/shell/phone";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
@@ -46,6 +46,8 @@ const SHEET_RAISE = 40;
 /** Above tab pages (40), top bar (41) and the full-bleed viewer of files and views (44/45/46), below dialogs (50) and drawer veil (60). */
 const BOTTOM_BAR_RAISE = 48;
 const TAPER_TAIL = 24;
+/** How far under the top bar's buttons its tap shield reaches over the chat. */
+const TOPBAR_SHIELD_BELOW = 6;
 /** The floating chevron that a drawer's button becomes: over the page's veil (PhoneRoot) and its chrome. */
 const CHEVRON_RAISE = 64;
 
@@ -75,6 +77,7 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   const covered = usePhoneViewerCovers();
   // A focus on one message or agent floats its panel over the bar; the bar's round buttons would
   // only peek out above the panel's top edge.
+  const chatScrollId = usePhoneChatScrollId();
   const focused = usePhoneFocusOpen();
   // RN's top bar sits in the page: it rides the page's slide and shrink and fades on the drawer's
   // progress, every piece together. Faded through rather than as one layer, so each button's
@@ -82,6 +85,11 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   // glass came back only once the fade had landed).
   return (
     <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered || focused} inert={live}>
+      {/* Over the chat the bar is a tap shield, from the screen's top edge to just under its
+          buttons: a tap beside or above them (the status bar, the gaps around Stella's status)
+          is a finger that missed them, so it lands on nothing instead of on a message under the
+          glass, while a drag from there still scrolls the chat. The buttons take their own. */}
+      {tab === "chat" ? <box id="phone-topbar-shield" absolute={{ left: 0, right: 0, top: 0, bottom: -TOPBAR_SHIELD_BELOW }} onPress={noop} wheelScrolls={chatScrollId} /> : null}
       <row absolute={{ left: EDGE + BUTTON + 8, right: EDGE + BUTTON + 8, bottom: 0 }} h={BUTTON} center>
         {tab === "chat" ? (
           <StatusPill maxWidth={lane} paused={covered || focused || live} />

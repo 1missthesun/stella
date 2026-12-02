@@ -189,6 +189,11 @@ export type BoxProps = {
    */
   edgeDrag?: { left?: number; right?: number };
   /**
+   * The `id` of a scroll box that a drag (or wheel) starting over this element scrolls, as if it
+   * had started over that box: a tap shield laid over a list keeps the list scrollable from it.
+   */
+  wheelScrolls?: string;
+  /**
    * Rides the phone's drawer stage, applied by the engine on every display frame as the drawer's
    * progress `v` (0 shut, 1 open) follows a finger or a spring: each track is `[v, value]` points,
    * linear between them and carried on past the ends, and replaces the prop. `signed` mirrors `x`

@@ -71,7 +71,11 @@ struct SetupStartup {
 /// launcher that finds one at start knows the last one stopped mid-stage (killed, logged out,
 /// shut down) and counts it abandoned. An install stage is also counted `started` as it begins, so
 /// one that never says how it ended still shows; it is sent in a batch of its own. Events wait in <root>/setup-counts.jsonl until the
-/// telemetry worker takes them. They go under the install id Stella's own counts use (creating
+/// telemetry worker takes them, by the rules in launcher/common/setup_queue.h (the Linux and Windows launchers' shared queue):
+/// saved to disk first under a stable eventId, removed only for what the worker lists as stored or rejected (or any 2xx from a
+/// worker before those lists), retried with backoff while the launcher runs and again at every launch, and never dropped for a
+/// 400. A stage's ending and its stage file change together under the queue's lock, so however the launcher is stopped a stage
+/// is counted once. They go under the install id Stella's own counts use (creating
 /// it on a first install), honour its opt-out, count as development for test roots and
 /// unpublished launchers as Stella does, and are never sent for a self-hosted server. The Linux
 /// and Windows launchers do the same (launcher/common/setup_report.h has the shared names).
@@ -83,6 +87,7 @@ final class SetupReport {
     private struct Run {
         var step: String
         var startedMs: Int64
+        var eventId: String // what its ending is counted under
     }
 
     private let root: URL
@@ -90,7 +95,12 @@ final class SetupReport {
     private let production: Bool
     private let selfHosted: () -> Bool
     private let lock = NSLock()
-    private let sendLock = NSLock()
+    private let sendLock = NSLock() // one sender at a time; it also guards the sender's state below
+    private let queueLock = NSLock() // with a flock on <root>/setup-counts.lock; order: lock, then the queue
+    private var senderLimit = 0, senderFailures = 0, loneRefusals = 0
+    private var holds: [String: (until: Int64, strikes: Int)] = [:]
+    private let senderWake = NSCondition()
+    private var senderRunning = false, senderKicked = false
     private var runs: [Stage: Run] = [:]
     private(set) var installFailed = false
 
@@ -132,15 +142,24 @@ final class SetupReport {
     private func stageFile(_ stage: Stage) -> URL { root.appendingPathComponent("setup-\(stage.rawValue).json") }
     private var queueFile: URL { root.appendingPathComponent("setup-counts.jsonl") }
 
-    /// Off when the user turned Stella's anonymous counts off, or for a self-hosted server.
-    var enabled: Bool {
-        if selfHosted() { return false }
-        guard let data = try? Data(contentsOf: dataDir.appendingPathComponent("preferences.json")),
-              let prefs = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return true }
-        if let on = prefs["anonymousCountsEnabled"] as? Bool { return on }
-        if let on = prefs["telemetryEnabled"] as? Bool { return on }
-        return true
+    private enum CountsState { case on, off, unsure }
+
+    /// Off when the user turned Stella's anonymous counts off, or for a self-hosted server. Unsure while
+    /// preferences.json is there but can't be read or parsed (being written, held by another program):
+    /// nothing is sent or made then, and what waits is kept.
+    private var countsState: CountsState {
+        if selfHosted() { return .off }
+        var missing = false
+        guard let data = Self.readBytes(dataDir.appendingPathComponent("preferences.json").path, missing: &missing) else {
+            return missing ? .on : .unsure
+        }
+        guard let prefs = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .unsure }
+        if let on = prefs["anonymousCountsEnabled"] as? Bool { return on ? .on : .off }
+        if let on = prefs["telemetryEnabled"] as? Bool { return on ? .on : .off }
+        return .on
     }
+
+    var enabled: Bool { countsState == .on }
 
     // ---- The install id and setup attempts (rules in launcher/common/setup_report.h) ----
 
@@ -311,9 +330,15 @@ final class SetupReport {
         return String(line[..<start.lowerBound]) + line[end...]
     }
 
-    private func save(_ stage: Stage, _ run: Run) {
-        let body = "{\"step\":\"\(run.step)\",\"startedAtMs\":\(run.startedMs),\"atMs\":\(Self.nowMs()),\"pid\":\(getpid())}\n"
-        try? Data(body.utf8).write(to: stageFile(stage), options: .atomic)
+    /// pending: an install's `started` line, kept in the stage file until it is in the queue.
+    private func save(_ stage: Stage, _ run: Run, pending: String? = nil) {
+        var body = "{\"step\":\"\(run.step)\",\"startedAtMs\":\(run.startedMs),\"atMs\":\(Self.nowMs()),\"pid\":\(getpid()),"
+            + "\"eventId\":\"\(run.eventId)\""
+        if let pending {
+            let quoted = pending.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            body += ",\"pending\":\"\(quoted)\""
+        }
+        Self.writeDurable(stageFile(stage).path, body + "}\n")
     }
 
     func begin(_ stage: Stage, step: String) {
@@ -322,18 +347,28 @@ final class SetupReport {
             lock.unlock()
             return
         }
-        let run = Run(step: Self.stepName(step), startedMs: Self.nowMs())
+        let run = Run(step: Self.stepName(step), startedMs: Self.nowMs(), eventId: UUID().uuidString.lowercased())
         runs[stage] = run
-        save(stage, run)
-        // The install id Stella will count under, from the start, and which start this is.
-        var attempt: Int?
-        if stage == .install && enabled {
-            attempt = claimAttempt(id: installId())
+        if stage != .install {
+            save(stage, run)
+        } else {
+            // The install id Stella will count under, from the start, and which start this is.
+            let state = countsState
+            var attempt: Int?
+            if state == .on { attempt = claimAttempt(id: installId()) }
+            // Counted as it starts, so an install that never says how it ended still shows: the stage
+            // file holds the line until it is queued, all under the queue's lock.
+            let line = state == .off ? nil : countLine(UUID().uuidString.lowercased(), stage.rawValue, "started", step: nil,
+                                                       cause: nil, ms: 0, attempt: attempt)
+            withQueueLock {
+                if let line {
+                    save(stage, run, pending: line)
+                    addLocked(line)
+                }
+                save(stage, run)
+            }
         }
         lock.unlock()
-        // Counted as it starts, so an install that never says how it ended still shows.
-        guard stage == .install else { return }
-        count(stage.rawValue, "started", step: nil, cause: nil, ms: 0, attempt: attempt)
         flushLater()
     }
 
@@ -357,51 +392,164 @@ final class SetupReport {
         return runs[stage] != nil
     }
 
-    /// failure: the error's message for "failed".
+    /// failure: the error's message for "failed". The ending goes in the queue under the id the stage file
+    /// names, and the stage file goes, under the queue's lock.
     func end(_ stage: Stage, _ outcome: String, failure: String? = nil, startup: SetupStartup? = nil) {
         lock.lock()
         guard let run = runs.removeValue(forKey: stage) else {
             lock.unlock()
             return
         }
-        try? FileManager.default.removeItem(at: stageFile(stage))
         if stage == .install && outcome == "failed" { installFailed = true }
+        let line = countsState == .off ? nil : countLine(run.eventId, stage.rawValue, outcome,
+                                                         step: outcome == "done" ? nil : run.step,
+                                                         cause: outcome == "failed" ? Self.cause(failure ?? "") : nil,
+                                                         ms: Self.nowMs() - run.startedMs, startup: startup)
+        withQueueLock {
+            if let line { addLocked(line) }
+            Self.writeDurable(stageFile(stage).path, "")
+        }
         lock.unlock()
-        count(stage.rawValue, outcome, step: outcome == "done" ? nil : run.step,
-              cause: outcome == "failed" ? Self.cause(failure ?? "") : nil, ms: Self.nowMs() - run.startedMs, startup: startup)
+        flushLater()
     }
 
-    /// At start: a stage file left by an earlier launcher is a stage it never finished.
+    /// At start: a stage file left by an earlier launcher is a stage it never finished, unless its ending
+    /// is already queued (stopped between the two). Counted under the id it named, so this runs any number
+    /// of times for one count.
     func noteAbandoned() {
-        for stage in Stage.allCases {
-            let file = stageFile(stage)
-            guard let data = try? Data(contentsOf: file) else { continue }
-            if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                let started = (json["startedAtMs"] as? NSNumber)?.int64Value ?? 0
-                let at = (json["atMs"] as? NSNumber)?.int64Value ?? started
-                count(stage.rawValue, "abandoned", step: Self.stepName(json["step"] as? String), cause: nil, ms: at - started)
+        let state = countsState
+        withQueueLock {
+            for stage in Stage.allCases {
+                let file = stageFile(stage)
+                guard let data = try? Data(contentsOf: file) else { continue }
+                if state != .off, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                    let started = (json["startedAtMs"] as? NSNumber)?.int64Value ?? 0
+                    let at = (json["atMs"] as? NSNumber)?.int64Value ?? started
+                    if let pending = json["pending"] as? String { addLocked(pending) }
+                    let named = (json["eventId"] as? String).flatMap { Self.isInstallId($0) ? $0 : nil }
+                    let id = named ?? UUID().uuidString.lowercased()
+                    let queued = try? String(contentsOf: queueFile, encoding: .utf8)
+                    if Self.lines(queued).contains(where: { Self.lineId($0) == id }) {
+                        log("counts: setup \(stage.rawValue) had ended before the launcher stopped; its count waits")
+                    } else {
+                        addLocked(countLine(id, stage.rawValue, "abandoned", step: Self.stepName(json["step"] as? String),
+                                            cause: nil, ms: at - started))
+                    }
+                }
+                Self.writeDurable(file.path, "")
             }
-            try? FileManager.default.removeItem(at: file)
         }
         flushLater()
     }
 
-    private func queuedLines() -> [String] {
-        guard let text = try? String(contentsOf: queueFile, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    // ---- The queue (rules in launcher/common/setup_queue.h) ----
+
+    private static let maxEvents = 20 // ANONYMOUS_COUNTS_MAX_EVENTS
+    private static let maxBody = 8192 // ANONYMOUS_COUNTS_MAX_BODY_BYTES
+    private static let envelope = 320
+    private static let maxAgeMs: Int64 = 30 * 24 * 60 * 60 * 1000
+    private static let maxBytes = 2 * 1024 * 1024
+    private static let retryMinMs: Int64 = 5000, retryMaxMs: Int64 = 15 * 60 * 1000, retryAfterMaxMs: Int64 = 60 * 60 * 1000
+    private static let holdMinMs: Int64 = 60 * 1000, holdMaxMs: Int64 = 6 * 60 * 60 * 1000
+
+    /// Holds the queue against this launcher's other threads and any other launcher on this root.
+    private func withQueueLock<T>(_ body: () -> T) -> T {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        let fd = open(root.appendingPathComponent("setup-counts.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        if fd >= 0 { while flock(fd, LOCK_EX) != 0 && errno == EINTR {} }
+        defer { if fd >= 0 { close(fd) } }
+        return body()
     }
 
-    private func writeQueue(_ lines: [String]) {
-        if lines.isEmpty {
-            try? FileManager.default.removeItem(at: queueFile)
-        } else {
-            try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: queueFile, options: .atomic)
+    /// Replaces path with text, or removes it for "", on disk before it returns.
+    @discardableResult
+    private static func writeDurable(_ path: String, _ text: String) -> Bool {
+        let dir = (path as NSString).deletingLastPathComponent
+        defer {
+            let d = open(dir, O_RDONLY | O_CLOEXEC)
+            if d >= 0 {
+                fsync(d)
+                close(d)
+            }
         }
+        if text.isEmpty { return unlink(path) == 0 || errno == ENOENT }
+        let tmp = "\(path).tmp-\(getpid())-\(UUID().uuidString.lowercased())"
+        let bytes = Array(text.utf8)
+        let fd = open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        var off = 0, ok = true
+        while off < bytes.count {
+            let w = bytes[off...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            if w <= 0 {
+                ok = false
+                break
+            }
+            off += w
+        }
+        ok = ok && (fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0)
+        close(fd)
+        if ok && rename(tmp, path) == 0 { return true }
+        unlink(tmp)
+        return false
     }
 
-    private func count(_ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64, startup: SetupStartup? = nil,
-                       attempt: Int? = nil) {
-        guard enabled else { return }
+    private static func lines(_ text: String?) -> [String] {
+        (text ?? "").split(whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private static func joined(_ lines: [String]) -> String { lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n" }
+
+    /// A queued line's eventId, when it has one the worker would take.
+    private static func lineId(_ line: String) -> String? {
+        guard let r = line.range(of: "\"eventId\":\"") else { return nil }
+        let rest = line[r.upperBound...]
+        let id = String(rest.prefix(36))
+        guard rest.dropFirst(36).first == "\"", isInstallId(id) else { return nil }
+        return id
+    }
+
+    private static func lineTime(_ line: String) -> Int64 {
+        guard let r = line.range(of: "\"occurredAtMs\":") else { return 0 }
+        return Int64(line[r.upperBound...].prefix { $0.isASCII && $0.isNumber }) ?? 0
+    }
+
+    /// The queue with add appended (once per id), what the worker would never take left out (no valid
+    /// id, older than it keeps), and the oldest dropped past maxBytes.
+    private static func compact(_ text: String?, adding add: String?, now: Int64) -> (lines: [String], dropped: Int) {
+        var out: [String] = [], seen = Set<String>(), dropped = 0
+        for line in lines(text) {
+            let at = lineTime(line)
+            guard let id = lineId(line), !(at > 0 && at < now - maxAgeMs), seen.insert(id).inserted else {
+                dropped += 1
+                continue
+            }
+            out.append(line)
+        }
+        if let add = add?.trimmingCharacters(in: .whitespacesAndNewlines), let id = lineId(add), !seen.contains(id) {
+            out.append(add)
+        }
+        var total = out.reduce(0) { $0 + $1.utf8.count + 1 }
+        while total > maxBytes, !out.isEmpty {
+            total -= out.removeFirst().utf8.count + 1
+            dropped += 1
+        }
+        return (out, dropped)
+    }
+
+    /// Saves line in the queue (once per event id), on disk before it returns. With the queue locked.
+    private func addLocked(_ line: String) {
+        let text = try? String(contentsOf: queueFile, encoding: .utf8)
+        let (kept, dropped) = Self.compact(text, adding: line, now: Self.nowMs())
+        let next = Self.joined(kept)
+        if next != (text ?? ""), !Self.writeDurable(queueFile.path, next) { log("counts: could not save a setup event") }
+        if dropped > 0 { log("counts: left out \(dropped) queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)") }
+    }
+
+    /// A setup_outcome event's queue line under eventId.
+    private func countLine(_ eventId: String, _ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64,
+                           startup: SetupStartup? = nil, attempt: Int? = nil) -> String {
         let seconds = min(max((ms + 500) / 1000, 0), 7 * 24 * 3600)
         var event = "{\"type\":\"setup_outcome\",\"stage\":\"\(stage)\",\"outcome\":\"\(outcome)\""
         if let step { event += ",\"step\":\"\(step)\"" }
@@ -410,36 +558,113 @@ final class SetupReport {
         if let attempt { event += ",\"attempt\":\(attempt)" }
         if stage == "install", outcome == "failed" { event += SetupStartup.json(startup) }
         event += "}"
-        let line = "{\"eventId\":\"\(UUID().uuidString.lowercased())\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
         log("counts: setup \(stage) \(outcome)\(step.map { " at \($0)" } ?? "")\(cause.map { " \($0)" } ?? "") after \(seconds)s\(attempt.map { " (attempt \($0))" } ?? "")")
-        sendLock.lock()
-        // A computer that is never online keeps at most a few.
-        writeQueue(Array((queuedLines() + [line]).suffix(20)))
-        sendLock.unlock()
+        return "{\"eventId\":\"\(eventId)\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
     }
 
-    /// Sends what waits in the queue, a few batches at most.
-    func flush() {
-        for _ in 0..<4 {
-            if !flushBatch() { return }
+    /// Up to the sender's limit of the oldest events not held back, all `started` or none, within the
+    /// worker's body size; wake is when a held one can go (0 if none is held).
+    private func pick(_ lines: [String], now: Int64) -> (lines: [String], ids: [String], wake: Int64) {
+        let limit = senderLimit > 0 && senderLimit < Self.maxEvents ? senderLimit : Self.maxEvents
+        var out: [String] = [], ids: [String] = [], wake: Int64 = 0, size = 0, started: Bool?
+        for line in lines where out.count < limit {
+            guard let id = Self.lineId(line) else { continue }
+            if let hold = holds[id], hold.until > now {
+                if wake == 0 || hold.until < wake { wake = hold.until }
+                continue
+            }
+            let isStarted = Self.isStarted(line)
+            if let started, started != isStarted { continue }
+            let n = line.utf8.count + (out.isEmpty ? 0 : 1)
+            if size + n > Self.maxBody - Self.envelope {
+                if out.isEmpty { continue } // can't go in any batch; the worker would refuse it whole
+                break
+            }
+            out.append(line)
+            ids.append(id)
+            size += n
+            started = isStarted
         }
+        return (out, ids, wake)
     }
 
-    /// Sends one batch of what waits in the queue; keeps it when the worker can't be reached.
-    /// True when the batch was taken and more wait.
-    private func flushBatch() -> Bool {
+    private enum Verdict { case answered, refused, untaken }
+
+    /// What the worker's answer means for a batch: for .answered, the ids to remove and how many it deferred.
+    private static func answer(_ status: Int, _ body: Data?, ids: [String]) -> (Verdict, removed: [String], deferred: Int) {
+        let json = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        if (200..<300).contains(status) {
+            // A worker from before the lists: a 2xx took the whole batch.
+            guard json?["stored"] is [Any] else { return (.answered, ids, 0) }
+            func listed(_ key: String) -> Set<String> {
+                Set(((json?[key] as? [Any]) ?? []).compactMap { ($0 as? String) ?? (($0 as? [String: Any])?["eventId"] as? String) })
+            }
+            let gone = listed("stored").union(listed("rejected")), later = listed("deferred")
+            return (.answered, ids.filter { gone.contains($0) }, ids.filter { !gone.contains($0) && later.contains($0) }.count)
+        }
+        if status == 413 { return (.refused, [], 0) }
+        if status == 400 {
+            // Only a refusal of what was sent is split; a worker on another environment refuses every event the same.
+            let error = json?["error"] as? String
+            return (error == nil || error == "invalid_payload" || error == "invalid_json" ? .refused : .untaken, [], 0)
+        }
+        return (.untaken, [], 0)
+    }
+
+    private static func jitter(_ d: Int64) -> Int64 {
+        let spread = d / 4
+        return spread > 0 ? d - spread + Int64.random(in: 0...(2 * spread)) : d
+    }
+
+    /// The wait after a round that sent nothing that was taken.
+    private func backoff(_ retryAfterMs: Int64) -> Int64 {
+        senderFailures += 1
+        var d = Self.retryMinMs
+        for _ in 1..<max(senderFailures, 1) where d < Self.retryMaxMs { d *= 2 }
+        d = Self.jitter(min(d, Self.retryMaxMs))
+        return max(min(retryAfterMs, Self.retryAfterMaxMs), d)
+    }
+
+    private func hold(_ id: String, now: Int64) {
+        let strikes = holds[id]?.strikes ?? 0
+        var d = Self.holdMinMs
+        for _ in 0..<strikes where d < Self.holdMaxMs { d *= 4 }
+        holds[id] = (now + Self.jitter(min(d, Self.holdMaxMs)), strikes + 1)
+    }
+
+    /// One round of sending: the oldest batch that can go, then what the worker answered removed from the
+    /// queue. How long until the next round: 0 at once, nil when nothing waits.
+    private func round() -> Int64? {
         sendLock.lock()
         defer { sendLock.unlock() }
-        // An install's `started` goes in a batch of its own: an older worker refuses it, and a
-        // refused batch isn't sent again.
-        let queued = Array(queuedLines().prefix(20))
-        guard let first = queued.first else { return false }
-        let lines = Array(queued.prefix { Self.isStarted($0) == Self.isStarted(first) })
-        guard enabled else {
-            writeQueue([])
-            return false
+        let now = Self.nowMs(), state = countsState
+        var batch: [String] = [], ids: [String] = [], wake: Int64 = 0, waits = false
+        withQueueLock {
+            let text = try? String(contentsOf: queueFile, encoding: .utf8)
+            if state == .off {
+                // Turned off: what waits goes too, and nothing is sent.
+                if text != nil {
+                    Self.writeDurable(queueFile.path, "")
+                    log("counts: anonymous counts are off; removed the waiting setup events")
+                }
+                return
+            }
+            let (kept, dropped) = Self.compact(text, adding: nil, now: now)
+            if dropped > 0 {
+                Self.writeDurable(queueFile.path, Self.joined(kept))
+                log("counts: left out \(dropped) queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)")
+            }
+            waits = !kept.isEmpty
+            if waits && state == .on { (batch, ids, wake) = pick(kept, now: now) }
         }
-        guard let id = installId() else { return false }
+        guard waits else { return nil }
+        guard state == .on else {
+            log("counts: can't read whether anonymous counts are on; setup events wait")
+            return backoff(0)
+        }
+        guard !batch.isEmpty else { return wake > 0 ? wake - now : nil }
+        // Looked at again just before anything leaves, with the install id.
+        guard let id = installId(), countsState == .on else { return backoff(0) }
         let prefix = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
         let configured = ProcessInfo.processInfo.environment["STELLA_ANONYMOUS_COUNTS_ENDPOINT"]?
@@ -447,35 +672,112 @@ final class SetupReport {
         let endpoint = configured.flatMap { $0.isEmpty ? nil : $0 } ?? (production
             ? "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
             : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts")
-        guard let url = URL(string: endpoint) else { return false }
-        func post(_ lines: [String]) -> Int {
+        guard let url = URL(string: endpoint) else { return nil }
+        func post(_ lines: [String]) -> (status: Int, body: Data?, retryAfterMs: Int64) {
             var request = URLRequest(url: url, timeoutInterval: 10)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data((prefix + "\"events\":[\(lines.joined(separator: ","))]}").utf8)
-            var status = 0
+            var status = 0, answer: Data?, retryAfter: Int64 = 0
             let done = DispatchSemaphore(value: 0)
-            URLSession.shared.dataTask(with: request) { _, response, _ in
-                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                if let http = response as? HTTPURLResponse {
+                    status = http.statusCode
+                    answer = data
+                    if let value = http.value(forHTTPHeaderField: "Retry-After"), let seconds = Int64(value.trimmingCharacters(in: .whitespaces)) {
+                        retryAfter = seconds * 1000
+                    }
+                }
                 done.signal()
             }.resume()
-            guard done.wait(timeout: .now() + 12) == .success else { return 0 }
-            return status
+            guard done.wait(timeout: .now() + 12) == .success else { return (0, nil, 0) }
+            return (status, answer, retryAfter)
         }
-        var status = post(lines)
-        if status == 400, lines.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
-            status = post(lines.map { Self.withoutAttempt(SetupStartup.withoutDetails($0)) })
+        var result = post(batch), stripped = false
+        // A worker from before the attempt number or startup details: the same events without them.
+        if result.status == 400, batch.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
+            stripped = true
+            result = post(batch.map { Self.withoutAttempt(SetupStartup.withoutDetails($0)) })
         }
-        log("counts: \(lines.count) setup event(s) to \(endpoint): HTTP \(status)")
-        // Sent, or refused for good (an older worker): either way not again.
-        guard (200..<300).contains(status) || ((400..<500).contains(status) && status != 429) else { return false }
-        let rest = Array(queuedLines().dropFirst(lines.count))
-        writeQueue(rest)
-        return !rest.isEmpty
+        let (verdict, removed, deferred) = Self.answer(result.status, result.body, ids: ids)
+        if !removed.isEmpty {
+            let gone = Set(removed)
+            withQueueLock {
+                let text = try? String(contentsOf: queueFile, encoding: .utf8)
+                Self.writeDurable(queueFile.path, Self.joined(Self.lines(text).filter { Self.lineId($0).map { !gone.contains($0) } ?? true }))
+            }
+        }
+        var next: Int64
+        switch verdict {
+        case .answered:
+            loneRefusals = 0
+            if removed.isEmpty {
+                next = backoff(result.retryAfterMs)
+            } else {
+                senderFailures = 0
+                if senderLimit > 0 { senderLimit = senderLimit * 2 >= Self.maxEvents ? 0 : senderLimit * 2 }
+                // What it deferred (ahead of its clock) or didn't list waits; the rest may go now.
+                next = removed.count < ids.count ? backoff(result.retryAfterMs) : 0
+            }
+        case .refused:
+            if ids.count > 1 {
+                senderLimit = ids.count / 2
+                next = 0
+            } else {
+                // Refused on its own: held back so the others go on, never dropped. Several in a row is the
+                // batch's own fault (or the worker's), not the events'.
+                hold(ids[0], now: Self.nowMs())
+                senderLimit = 0
+                loneRefusals += 1
+                if loneRefusals >= 3 {
+                    loneRefusals = 0
+                    next = backoff(result.retryAfterMs)
+                } else {
+                    next = 0
+                }
+            }
+        case .untaken:
+            next = backoff(result.retryAfterMs)
+        }
+        let what = verdict == .refused ? (ids.count > 1 ? ", refused: split" : ", refused: held back") : ""
+        log("counts: \(ids.count) setup event(s) to \(endpoint): HTTP \(result.status)\(stripped ? " (sent again without newer fields)" : ""); "
+            + "\(removed.count) done\(deferred > 0 ? ", some deferred" : "")\(what), next try \(next == 0 ? "now" : "in \((next + 500) / 1000)s")")
+        return next
     }
 
-    /// Flushes behind whatever comes next.
+    /// Sends what can go now (before an exit or relaunch); stops at the first round that can't.
+    func flush() {
+        for _ in 0..<8 {
+            if round() != 0 { return }
+        }
+    }
+
+    /// Sends behind whatever comes next, and keeps at it while the launcher runs; woken by every new event.
     func flushLater() {
-        DispatchQueue.global(qos: .utility).async { [self] in flush() }
+        senderWake.lock()
+        senderKicked = true
+        senderWake.signal()
+        let start = !senderRunning
+        senderRunning = true
+        senderWake.unlock()
+        guard start else { return }
+        Thread.detachNewThread { [self] in
+            while true {
+                let next = round()
+                senderWake.lock()
+                if next != 0 {
+                    let deadline = next.map { Date(timeIntervalSinceNow: Double($0) / 1000) }
+                    while !senderKicked {
+                        if let deadline {
+                            if !senderWake.wait(until: deadline) { break }
+                        } else {
+                            senderWake.wait()
+                        }
+                    }
+                }
+                senderKicked = false
+                senderWake.unlock()
+            }
+        }
     }
 }

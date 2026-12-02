@@ -20,7 +20,6 @@ import { fontSize, radius, useTokens } from "../theme";
 import { ChatTimeDivider } from "./ChatTimeDivider";
 import { InlineWorkingIndicator, type InlineIndicatorPhase, type InlineWorkingIndicatorMountProps } from "./InlineWorkingIndicator";
 import { ASSISTANT_RUN_GAP, AssistantMessageRow, UserMessageRow, rowViewPayloads } from "./MessageRow";
-import { BUBBLE_POP_MS, bubblePopDrop } from "./bubble-pop";
 import { UserAskRecordCard } from "./UserAskRecordCard";
 import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
@@ -244,73 +243,26 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
 
 /**
  * A message the person just sent rides the list at its full height at once, but its row's height
- * glides open from nothing on the growth spring while the pinned viewport follows. Drawn at once,
- * the bubble hangs below that opening row: down through the composer's activity row (its text
- * drawn over the bubble's) and under the glass, which shows it a second time. Clipping it to the
- * opening row instead wipes it in, a second entrance on top of its pop. So the row stays unseen
- * until its opening height holds the bubble through the whole pop, rise included, and the pop
- * starts then: the bubble is whole from its first frame and only grows in, as the chat scrolls up.
+ * glides open from nothing on the growth spring while the pinned viewport follows, so the bubble,
+ * whole and popping in from the first frame, rises out of the composer as the chat scrolls up to
+ * make room for it, as iMessage's does. Painted in its place it would pass under the composer's
+ * activity row (that row's text drawn over the bubble's) and under the glass, which refracts it,
+ * showing it a second time. So for its rise it paints above them (`raise`): it slides up over the
+ * composer and into its place, and drops back into the list's own layer once there.
  */
-const SENT_ROW_OPENING_MS = 1_200;
-/** `rune-core` `timeline.growth`: the row's glide (critically damped), lengthened for a tall row. */
-const GROWTH_S = 0.32;
-const GROWTH_WHOLE_REACH = 300;
-/** A frame: the row's glide starts on the frame after it arrives. */
-const FRAME_MS = 16;
+const SENT_ROW_RISE_MS = 1_200;
 
-/** How long after it arrives a sent row of height `rowH` (its gap below it included) can show its bubble. */
-function sentRowRevealDelay(rowH: number, gapAfter: number): number {
-  const omega = (2 * Math.PI) / (GROWTH_S * Math.max(1, Math.sqrt(rowH / GROWTH_WHOLE_REACH)));
-  const opened = (ms: number) => {
-    const t = Math.max(0, ms - FRAME_MS) / 1000;
-    return rowH * (1 - (1 + omega * t) * Math.exp(-omega * t));
-  };
-  const bubbleBottom = rowH - gapAfter;
-  // The phone packs rows 12 pt apart, less than the pop's 14 pt rise, so no opening held the
-  // dropped bubble and every phone send waited out the 1.2 s cap. Its pop may drop into the
-  // desktop's turn gap instead: shown at the desktop's moment (about 200 ms for a line), it hangs
-  // at most 8 pt into the row below, over that row's empty top, for the pop's first frames.
-  const hang = onPhone() ? Math.max(0, ROW_GAP - gapAfter) : 0;
-  for (let delay = 0; delay < SENT_ROW_OPENING_MS; delay += 4) {
-    let holds = true;
-    for (let ms = 0; ms <= BUBBLE_POP_MS && holds; ms += 10) holds = opened(delay + ms) >= bubbleBottom + bubblePopDrop(ms) - hang - 0.5;
-    if (holds) return delay;
-  }
-  return SENT_ROW_OPENING_MS;
-}
-
-/**
- * For a row the person just sent: whether it is still unseen, the time its pop starts (`null`
- * while it waits), and the row's size to measure it by. Other rows: shown, popping as they would.
- */
-function useSentRowReveal(arrivedAt: number | undefined, gapAfter: number, measure: boolean) {
-  const [rowH, setRowH] = useState(0);
+/** True from a sent row's arrival until its row has glided open (`SENT_ROW_RISE_MS`). */
+function useSentRowRising(arrivedAt: number | undefined): boolean {
   const [, recheck] = useState(0);
-  // The render that shows it: the pop starts there, from its first frame, however late the timer ran.
-  const [shownAt, setShownAt] = useState<number | null>(null);
-  const now = performance.now();
-  const sent = arrivedAt !== undefined && (shownAt !== null || now - arrivedAt < SENT_ROW_OPENING_MS);
-  const revealAt = !sent ? 0 : rowH > 0 ? arrivedAt + sentRowRevealDelay(rowH, gapAfter) : arrivedAt + SENT_ROW_OPENING_MS;
-  const hidden = sent && shownAt === null && now < revealAt;
-  if (sent && !hidden && shownAt === null) setShownAt(now);
+  const until = arrivedAt === undefined ? 0 : arrivedAt + SENT_ROW_RISE_MS;
+  const rising = performance.now() < until;
   useEffect(() => {
-    if (!hidden) return;
-    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, revealAt - performance.now()));
+    if (!rising) return;
+    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, until - performance.now()) + 16);
     return () => clearTimeout(timer);
-  }, [hidden, revealAt]);
-  return {
-    hidden,
-    popAt: !sent ? undefined : hidden ? null : (shownAt ?? now),
-    // Measured on the bubble's own box (`size` only, never per scroll frame), with the gap under it,
-    // from the row's first layout on: on a phone the sent row is often in the list before it is
-    // marked sent, and a size handler added after the row laid out never hears its height.
-    onSize: measure
-      ? (r: { h: number }) => {
-          const next = r.h + gapAfter;
-          setRowH((h) => (Math.abs(h - next) < 0.5 ? h : next));
-        }
-      : undefined,
-  };
+  }, [rising, until]);
+  return rising;
 }
 
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
@@ -318,23 +270,23 @@ function useSentRowReveal(arrivedAt: number | undefined, gapAfter: number, measu
 const TimelineRow = memo(
   function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated, rowKey, followStop }: TimelineRowProps) {
     const userRow = item.type === "message" && item.row.kind === "user";
-    const sent = useSentRowReveal(userRow ? item.row.arrivedAt : undefined, item.gapAfter, userRow);
+    const rising = useSentRowRising(userRow ? item.row.arrivedAt : undefined);
     const body = (
       <col
         id={`chat-row:${rowKey}`}
         w="full"
         arrivesWhole={item.type === "message"}
         followStop={followStop}
-        opacity={sent.hidden ? 0 : undefined}
+        raise={rising || undefined}
       >
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />
         ) : item.type === "working-indicator" ? (
           indicator ? <WorkingIndicatorRow indicator={indicator} onVacated={onVacated} /> : null
         ) : (
-          <box w="full" onSize={sent.onSize}>
+          <box w="full">
             {item.row.kind === "user" ? (
-              <UserMessageRow row={item.row} popAt={sent.popAt} />
+              <UserMessageRow row={item.row} />
             ) : (
               <AssistantMessageRow row={item.row} conversationId={conversationId} latestMedia={latestMedia} liveViews={liveViews} />
             )}

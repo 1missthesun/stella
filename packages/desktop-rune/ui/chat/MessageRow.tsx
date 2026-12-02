@@ -295,12 +295,13 @@ const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
 const reactionLook = (t: ReturnType<typeof useTokens>) => derive(t, "reaction", (k) => ({ fill: k.c.surfaceInset, border: k.c.background }));
 
 export const UserMessageRow = memo(
-  /** `popAt`: when its entrance starts, if not on arrival (`null` holds it; see `useSentRowReveal`). */
-  function UserMessageRow({ row, popAt }: { row: UserRowViewModel; popAt?: number | null }) {
+  function UserMessageRow({ row }: { row: UserRowViewModel }) {
     const t = useT();
     const tokens = useTokens();
     const surface = useChatSurfaceLook();
-    const pop = useBubblePop(popAt === undefined ? row.arrivedAt : popAt, USER_POP_ORIGIN);
+    // Opaque from its first frame: a sent bubble rises over the composer's notice and glass
+    // (`useSentRowRising`), and fading in would show them through it. It only grows in.
+    const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
     const reply = useMessageReply();
     const { text, windowLabel, attachments, channelEnvelope } = row;
     const copyAttachment = useMemo(() => primaryCopyAttachment(attachments), [attachments]);
@@ -415,7 +416,7 @@ export const UserMessageRow = memo(
       </col>
     );
   },
-  (prev, next) => prev.popAt === next.popAt && eventRowEqual(prev.row, next.row),
+  (prev, next) => eventRowEqual(prev.row, next.row),
 );
 
 /** desktop-ui's `useReplyHandoffArrival`: a final reply that just landed takes the working indicator's place. */

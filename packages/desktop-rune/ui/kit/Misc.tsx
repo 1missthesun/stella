@@ -89,7 +89,7 @@ export function WorkingDots({ id, size = 6, gap = 4, color, label, reducedMotion
           h={size}
           radius={size / 2}
           fill={color ?? t.c.textWeak}
-          loop={{ kind: "sequence", period, delay: slot * WORKING_DOTS_STAGGER * period, ease: "linear", frames: dotFrames(size, reducedMotion), origin: [0.5, 1] }}
+          loop={{ kind: "sequence", essential: true, period, delay: slot * WORKING_DOTS_STAGGER * period, ease: "linear", frames: dotFrames(size, reducedMotion), origin: [0.5, 1] }}
         />
       ))}
     </row>

@@ -211,7 +211,8 @@ export type EngineEvent =
   | { t: "tray"; id: string; kind: "click" | "menu"; item?: string }
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
-  | { t: "appearance"; dark: boolean; accentColor?: string }
+  /** `reducedMotion`: the system's own preference (Windows' Animation effects off, macOS' Reduce motion); Stella's setting applies on top (`motion.reduce`). */
+  | { t: "appearance"; dark: boolean; accentColor?: string; reducedMotion?: boolean }
   | { t: "power"; kind: "suspend" | "resume" | "lock-screen" | "unlock-screen"; user?: boolean }
   /** A link the system opened with the app (macOS Apple Event; Windows/Linux the launch's own `stella://` arguments). Later launches' links come through the host's single-instance lock. */
   | { t: "open-url"; url: string }
@@ -501,7 +502,9 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       /** Rejects: Rune reports the pointer only inside its own windows. */
       cursorPoint: () => request<{ x: number; y: number }>("screen.cursorPoint"),
     },
-    appearance: { get: () => request<{ dark: boolean; accentColor?: string }>("appearance.get") },
+    appearance: { get: () => request<{ dark: boolean; accentColor?: string; reducedMotion?: boolean }>("appearance.get") },
+    /** Stella's Reduce motion setting for every window: `system` follows the system but keeps `essential` loops (status indicators) playing, `on` reduces everything, `off` nothing. Engines before it reject. */
+    reduceMotion: (pref: "system" | "on" | "off") => request("motion.reduce", { pref }),
     /** Milliseconds since Stella's windows last took a key, pointer, wheel or touch (null before any). Engines before it reject. */
     sinceInput: () => request<number | null>("input.last"),
     /** Screen capture (ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows). */

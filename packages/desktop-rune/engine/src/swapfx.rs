@@ -1115,7 +1115,7 @@ impl Swap {
             Plan::Cover => self.uniform = [size.0 as f32, size.1 as f32, (MIPS - 1) as f32, 2.0, 1.0, 0.0, 0.0, 0.0],
             Plan::Run => {
                 let t = (f.rt.t - self.t0) as f32;
-                let (a_out, b_out, b_in, morph, done) = timeline(if f.rt.system_reduced_motion() { 10.0 } else { t });
+                let (a_out, b_out, b_in, morph, done) = timeline(if crate::motion::reduced(f.rt.system_reduced_motion()) { 10.0 } else { t });
                 self.uniform = [size.0 as f32, size.1 as f32, (MIPS - 1) as f32, if self.whole { 1.0 } else { 0.0 }, a_out, b_out * OUT_END_BLUR_PT * scale, b_in * IN_BLUR_PT * scale, morph];
                 if done {
                     set(None);

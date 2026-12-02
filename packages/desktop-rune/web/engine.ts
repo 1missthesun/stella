@@ -226,6 +226,9 @@ export const webEngine: Engine = {
     }
     meta.content = color;
   },
+  // The page's loops are CSS animations, which play under the browser's reduced motion already;
+  // only its transitions stop (dom/sheet.ts).
+  reduceMotion: async () => {},
   colorMotion: async (dur) => {
     const root = document.documentElement;
     if (colorMotionTimer) clearTimeout(colorMotionTimer);

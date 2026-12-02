@@ -14,6 +14,7 @@ export const LAUNCH_COLORS = {
 
 const DOT_LOOP = (delay: number) => ({
   kind: "sequence" as const,
+  essential: true,
   period: 1.2,
   delay,
   frames: [

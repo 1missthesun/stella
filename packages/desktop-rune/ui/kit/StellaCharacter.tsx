@@ -5,6 +5,7 @@ import { MarkDirector } from "./stella-mark/director";
 import type { MarkNode, MarkScene } from "./stella-mark/scene";
 import type { Pose } from "./stella-mark/tracks";
 import { useTokens } from "../theme";
+import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
 
 export type StellaCharacterProps = {
   size: number | null;
@@ -31,8 +32,6 @@ export type StellaMarkHandle = {
 
 const hexAlpha = (o: number) => Math.round(o * 255).toString(16).padStart(2, "0");
 const GLOW = GLOW_STOPS.map(([color, opacity, offset]) => [offset, `${color}${hexAlpha(opacity)}`] as [number, string]);
-
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const resolveVar = (value: string, vars: Record<string, string>) =>
   value.replace(/var\((--[\w-]+)(?:,\s*([^)]+))?\)/g, (_m, name: string, fallback?: string) => vars[name] ?? fallback?.trim() ?? "#000");
@@ -92,13 +91,17 @@ export const StellaCharacter = memo(function StellaCharacter({ size, state = "id
   const px = size ?? 22;
   const eye = resolveVar(eyeColor ?? "var(--stella-mark-bg, #101014)", t.vars);
   const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
-  const key = `${px}|${ink}|${glow}|${eye}|${dpr}`;
+  // The mark is a status indicator, like the system's spinners: it keeps moving when the system
+  // asks for reduced motion (its loops are `essential`), and only Stella's own Reduce motion set
+  // to On stills it.
+  const reduced = useInterfacePreferences().reduceMotion === "on";
+  const key = `${px}|${ink}|${glow}|${eye}|${dpr}|${reduced}`;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const live = useRef<{ key: string; director: MarkDirector } | null>(null);
   const wanted = useRef({ state, shape, paused });
   wanted.current = { state, shape, paused };
   if (!live.current || live.current.key !== key) {
-    live.current = { key, director: new MarkDirector({ size: px, ink, eye, glow, dpr }, state, shape, paused, reducedMotion()) };
+    live.current = { key, director: new MarkDirector({ size: px, ink, eye, glow, dpr }, state, shape, paused, reduced) };
   }
   const director = live.current.director;
 

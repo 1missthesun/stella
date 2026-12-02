@@ -427,6 +427,9 @@ pub struct LoopP {
     pub origin: Option<[f32; 2]>,
     #[serde(default)]
     pub ease: Option<String>,
+    /// A status indicator's loop: plays on under the system's reduced motion (`motion.rs`).
+    #[serde(default)]
+    pub essential: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]

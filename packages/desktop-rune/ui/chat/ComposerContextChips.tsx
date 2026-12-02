@@ -152,7 +152,7 @@ export function WindowContextChip({ chatWindow, chatWindowScreenshot, capturePen
   const preview = useHoverPreview();
   const [previewOpen, setPreviewOpen] = useState(false);
   const c = pillColors(tokens);
-  const pulse = capturePending ? { kind: "sequence" as const, period: 1.4, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.7 }, { at: 1, opacity: 1 }] } : undefined;
+  const pulse = capturePending ? { kind: "sequence" as const, essential: true, period: 1.4, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.7 }, { at: 1, opacity: 1 }] } : undefined;
   return (
     <ChipShell id={`window-chip:${id}`} removeLabel={t("app.chat.contextChips.removeWindow", { app: chatWindow.app })} onRemove={() => clearComposerWindowContext(setChatContext)} onHover={preview.onHover}>
       {shot ? (
@@ -259,7 +259,7 @@ export function PendingCaptureChip({ w = 56, h = 42 }: { w?: number; h?: number 
   const c = derive(t, "pending-capture", (k) => ({ lo: mixOklch(k.c.foreground, 8, "transparent"), hi: mixOklch(k.c.foreground, 16, "transparent") }));
   return (
     <box pad={2 + 1} radius={radius.full} border={t.c.borderStrong} fill={t.c.muted} inert>
-      <box w={w} h={h} radius={6} fill={c.lo} loop={{ kind: "opacity", period: 1.2, low: 0.6, high: 1 }} />
+      <box w={w} h={h} radius={6} fill={c.lo} loop={{ kind: "opacity", essential: true, period: 1.2, low: 0.6, high: 1 }} />
     </box>
   );
 }
@@ -270,7 +270,7 @@ export function PendingCaptureTile() {
   const lo = derive(t, "pending-capture-tile", (k) => mixOklch(k.c.foreground, 8, "transparent"));
   return (
     <box w={TILE_SIZE} h={TILE_SIZE} radius={12} clip={12} border={t.c.border} fill={t.c.muted} inert>
-      <box w="full" h="full" fill={lo} loop={{ kind: "opacity", period: 1.2, low: 0.6, high: 1 }} />
+      <box w="full" h="full" fill={lo} loop={{ kind: "opacity", essential: true, period: 1.2, low: 0.6, high: 1 }} />
     </box>
   );
 }

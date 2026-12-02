@@ -137,7 +137,7 @@ function HoldLabel({ text, fg, dim, sweepAtMs }: { text: string; fg: string; dim
     const x = (p: number) => from + p * (to - from);
     const at = phase > 0 ? [{ at: 0, x: x(phase) }, { at: 1 - phase, x: to }, { at: Math.min(1, 1 - phase + 1e-4), x: from }, { at: 1, x: x(phase) }] : [{ at: 0, x: from }, { at: 1, x: to }];
     const frames = at.filter((f, i) => i === 0 || f.at > at[i - 1]!.at);
-    const loop = (sign: 1 | -1) => ({ kind: "sequence" as const, period: SWEEP_MS / 1000, ease: "linear" as const, frames: frames.map((f) => ({ at: f.at, x: sign * f.x })) });
+    const loop = (sign: 1 | -1) => ({ kind: "sequence" as const, essential: true, period: SWEEP_MS / 1000, ease: "linear" as const, frames: frames.map((f) => ({ at: f.at, x: sign * f.x })) });
     return { window: loop(1), inner: loop(-1) };
   }, [half, phase, width]);
   return (

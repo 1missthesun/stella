@@ -202,17 +202,21 @@ class NativeTheme extends EventEmitter {
   private systemDark = process.env.STELLA_RUNE_THEME ? process.env.STELLA_RUNE_THEME === "dark" : true;
   private source: "system" | "light" | "dark" = "system";
   constructor() { super(); this.setMaxListeners(0); }
+  private systemReducedMotion = false;
   get shouldUseDarkColors() { return this.source === "system" ? this.systemDark : this.source === "dark"; }
-  setSystemAppearance(dark: boolean) {
-    if (this.systemDark === dark) return;
+  /** The system's own reduced-motion preference (Windows' Animation effects off, macOS' Reduce motion), as Chromium's `prefers-reduced-motion` reports it. */
+  get prefersReducedMotion() { return this.systemReducedMotion; }
+  setSystemAppearance(dark: boolean, reducedMotion = this.systemReducedMotion) {
+    if (this.systemDark === dark && this.systemReducedMotion === reducedMotion) return;
     this.systemDark = dark;
+    this.systemReducedMotion = reducedMotion;
     this.emit("updated");
   }
 }
 
 export const nativeTheme = new NativeTheme();
 
-onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event.dark));
+onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event.dark, event.reducedMotion));
 
 // Electron's powerMonitor: the engine's `App::on_power` (logind on Linux, NSWorkspace on macOS,
 // WM_POWERBROADCAST and session changes on Windows) sends `suspend`, `resume`, `lock-screen` and

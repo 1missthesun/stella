@@ -71,7 +71,7 @@ export function ConnectorCardFrame({
           lineHeight={(compact ? 12.5 : 13) * 1.45}
           tracking={APP_TRACKING}
           color={t.c.textStrong}
-          loop={phase === "connecting" ? { kind: "sequence", period: 1.6, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.55 }, { at: 1, opacity: 1 }] } : undefined}
+          loop={phase === "connecting" ? { kind: "sequence", essential: true, period: 1.6, frames: [{ at: 0, opacity: 1 }, { at: 0.5, opacity: 0.55 }, { at: 1, opacity: 1 }] } : undefined}
         >
           {title}
         </text>

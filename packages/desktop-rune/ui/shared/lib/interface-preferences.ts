@@ -83,7 +83,7 @@ export const useInterfacePreferences = () => {
     };
   }, []);
 
-  const reduceMotion = useSyncExternalStore(
+  const reduceMotion = useSyncExternalStore<ReduceMotionPreference>(
     subscribe,
     getReduceMotionPreference,
     () => "system",

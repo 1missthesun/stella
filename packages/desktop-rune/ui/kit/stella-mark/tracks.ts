@@ -75,5 +75,5 @@ export function steppedLoop(values: readonly Pose[], stepMs: number, opts: { rep
     push(start, run.v);
     push(i + 1 < runs.length ? end - jump : 1, run.v);
   });
-  return { kind: "sequence", period, ease: "step", ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
+  return { kind: "sequence", essential: true, period, ease: "step", ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
 }

@@ -53,6 +53,12 @@ fn bg(eng: &Engine, node: u32) -> rune::Color {
 
 pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
     let dark = cx.system_dark();
+    let reduced = cx.system_reduced_motion();
+    match crate::motion::pref() {
+        crate::motion::Pref::On => cx.reduced_motion(true),
+        crate::motion::Pref::Off => cx.reduced_motion(false),
+        crate::motion::Pref::System => {}
+    }
     let accent = cx.accent().hex();
     let maximized = cx.is_maximized();
     let full = cx.is_full_screen();
@@ -109,7 +115,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
         Some(slot) => root.child(slot),
         None => root,
     };
-    note_state(node, dark, maximized, full, accent);
+    note_state(node, dark, reduced, maximized, full, accent);
     settle_rect(node, cx);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
@@ -146,6 +152,7 @@ thread_local! {
     static SEEN: std::cell::RefCell<HashMap<u32, (bool, bool, bool)>> = std::cell::RefCell::new(HashMap::new());
     static MINIMIZED: std::cell::RefCell<HashMap<u32, bool>> = std::cell::RefCell::new(HashMap::new());
     static SYSTEM_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static SYSTEM_REDUCED_MOTION: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static ACCENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -156,10 +163,13 @@ pub fn system_dark() -> Option<bool> {
 /// What `appearance.get` answers and `appearance` events carry.
 pub fn appearance() -> serde_json::Value {
     let accent = ACCENT.with(|a| a.borrow().clone());
-    json!({ "dark": system_dark().unwrap_or(false), "accentColor": (!accent.is_empty()).then_some(accent) })
+    let reduced = SYSTEM_REDUCED_MOTION.with(|r| r.get()).unwrap_or(false);
+    json!({ "dark": system_dark().unwrap_or(false), "accentColor": (!accent.is_empty()).then_some(accent), "reducedMotion": reduced })
 }
 
-fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String) {
+/// The system's own reduced-motion preference (Windows' Animation effects, macOS's Reduce motion),
+/// before Stella's setting applies (`motion.rs`).
+fn note_state(node: u32, dark: bool, reduced: bool, maximized: bool, full: bool, accent: String) {
     let accent_changed = ACCENT.with(|a| {
         let changed = *a.borrow() != accent;
         if changed {
@@ -167,7 +177,8 @@ fn note_state(node: u32, dark: bool, maximized: bool, full: bool, accent: String
         }
         changed
     });
-    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed {
+    let reduced_changed = SYSTEM_REDUCED_MOTION.with(|r| r.replace(Some(reduced))) != Some(reduced);
+    if SYSTEM_DARK.with(|d| d.replace(Some(dark))) != Some(dark) || accent_changed || reduced_changed {
         let mut ev = appearance();
         ev["t"] = json!("appearance");
         engine::send(ev);

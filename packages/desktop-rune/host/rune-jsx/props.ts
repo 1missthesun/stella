@@ -26,6 +26,8 @@ export type Loop = {
   low?: number; high?: number; from?: number | [number, number]; to?: number | [number, number]; frames?: Frame[]; origin?: [number, number];
   /** Each `sequence` segment's timing, like CSS `animation-timing-function`; `easeInOut` by default. `linear` for frames sampled from a curve; `step` holds each frame's values until the next frame (CSS `step-end`), for flip-books. */
   ease?: "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "step";
+  /** A status indicator (working dots, a spinner, a progress bar, Stella's mark): keeps playing when the system asks for reduced motion, as the system's own spinners do. Only Stella's Reduce motion set to On stills it. */
+  essential?: boolean;
 };
 export type Cursor =
   | "default" | "pointer" | "text" | "grab" | "grabbing" | "notAllowed" | "move"

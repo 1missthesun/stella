@@ -71,10 +71,10 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
     bootMark("services-booted");
   } else {
     const { installDom } = await import("./dom");
-    const dark = await engine.appearance.get().then((a) => a.dark, () => true);
+    const { dark, reducedMotion } = await engine.appearance.get().catch(() => ({ dark: true, reducedMotion: false }));
     installDom({
       url: "stella-app://desktop/index.html?window=full",
-      appearance: { dark },
+      appearance: { dark, reducedMotion: reducedMotion === true },
       viewport: { width: Number(process.env.STELLA_RUNE_W ?? 1400), height: Number(process.env.STELLA_RUNE_H ?? 940), devicePixelRatio: 1 },
     });
   }

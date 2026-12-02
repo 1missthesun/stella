@@ -79,6 +79,18 @@ pub fn route(v: Value) {
             crate::webview_look::set_color_scheme(v.get("dark").and_then(|d| d.as_bool()).unwrap_or(false));
             reply(rid, Ok(Value::Null));
         }
+        // Stella's Reduce motion setting: "system", "on" or "off" (motion.rs).
+        "motion.reduce" => {
+            if crate::motion::set(s(&v, "pref")) {
+                engine::with(|e| {
+                    for slot in e.windows.values_mut() {
+                        slot.dirty = true;
+                    }
+                });
+                windows::wake_all();
+            }
+            reply(rid, Ok(Value::Null));
+        }
         "colorMotion" => {
             engine::with(|e| e.color_motion = f(&v, "dur").filter(|d| *d > 0.0));
             reply(rid, Ok(Value::Null));

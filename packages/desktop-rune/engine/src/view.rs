@@ -53,7 +53,7 @@ pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
     let Some(n) = eng.tree.get(id) else { return el() };
     if !OVER.get() && memoized(n) && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
         let key = rune_key(id, &n.props);
-        let hash = if WHOLE.get() { n.ver ^ (1 << 63) } else { n.ver };
+        let hash = (if WHOLE.get() { n.ver ^ (1 << 63) } else { n.ver }) ^ crate::motion::memo_bits();
         return rune::memo::memo_with_hash(key, hash, || build_node(s, eng, id, n));
     }
     build_node(s, eng, id, n)

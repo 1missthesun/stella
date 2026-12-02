@@ -265,7 +265,7 @@ const compactTaskTooltip = (task: TaskItem) => {
   return `${label} · ${compactTaskState(task)}${clipped ? ` — ${clipped}` : ""}`;
 };
 
-const PULSE = { kind: "opacity", period: 1.8, low: 0.55, high: 1 } as const;
+const PULSE = { kind: "opacity", essential: true, period: 1.8, low: 0.55, high: 1 } as const;
 
 /** desktop-ui's `CompactChildState`: the helpers as cells (or a bar when many), then their tally. */
 export const CompactChildState = memo(function CompactChildState({

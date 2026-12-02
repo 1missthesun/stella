@@ -96,7 +96,7 @@ function ArcButton({ index, edgeH, edgeV, visible, icon, label, pressed, live, d
       onDrag={onPressStart ? (d) => d.phase === "start" && onPressStart() : undefined}
       onPress={disabled ? undefined : onPress}
     >
-      {live ? <box absolute={{ left: -1, top: -1, right: -1, bottom: -1 }} radius={ARC_BUTTON / 2} border={mixOklch(tokens.c.primary, 45, "transparent")} borderWidth={2} inert loop={{ kind: "opacity", period: 1.6, low: 0, high: 1 }} /> : null}
+      {live ? <box absolute={{ left: -1, top: -1, right: -1, bottom: -1 }} radius={ARC_BUTTON / 2} border={mixOklch(tokens.c.primary, 45, "transparent")} borderWidth={2} inert loop={{ kind: "opacity", essential: true, period: 1.6, low: 0, high: 1 }} /> : null}
       <Icon icon={icon} size={17} strokeWidth={1.75} color={pressed ? tokens.c.primaryForeground : hovered ? tokens.c.textStrong : tokens.c.textBase} />
     </box>
   );

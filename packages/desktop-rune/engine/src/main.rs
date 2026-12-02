@@ -30,6 +30,7 @@ mod markdown;
 mod media;
 mod metrics;
 mod mic;
+mod motion;
 mod props;
 mod protocol;
 mod pump;

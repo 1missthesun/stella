@@ -34,7 +34,7 @@ export function ClaudeCliInstallStatus({
         <T w="full" {...s.claudeInstallLabel}>{label}</T>
         <row {...s.claudeInstallBar} onSize={(r) => setBarW(r.w)}>
           {indeterminate ? (
-            <row {...s.claudeInstallBar_span} {...s.claudeInstallBarIndeterminate_span} loop={{ kind: "slide", period: 1.4, from: [-0.3 * barW, 0], to: [1.02 * barW, 0] }} />
+            <row {...s.claudeInstallBar_span} {...s.claudeInstallBarIndeterminate_span} loop={{ kind: "slide", essential: true, period: 1.4, from: [-0.3 * barW, 0], to: [1.02 * barW, 0] }} />
           ) : (
             <row {...s.claudeInstallBar_span} w={`${progress.phase === "setting-up" ? 100 : (percent ?? 0)}%`} />
           )}

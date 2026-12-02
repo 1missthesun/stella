@@ -719,7 +719,7 @@ impl Compositor<Win> for Comp {
     fn render(&mut self, f: &mut Frame<'_, Win>) {
         let (device, queue, size) = (f.device, f.queue, f.size);
         let t = f.rt.t as f32;
-        let reduced = f.rt.system_reduced_motion();
+        let reduced = crate::motion::reduced(f.rt.system_reduced_motion());
         let mut layers: Vec<FxLayer> = Vec::new();
         let mut slots: Vec<FxSlot> = Vec::new();
         let mut shown: Vec<OnScreen> = Vec::new();

@@ -189,7 +189,7 @@ export const prefetchDriveCanvasUrl = (drivePath: string): void => {
   void loadDriveCanvasUrl(normalized, { ...(typeof known === "string" ? { version: known } : {}) });
 };
 
-const DOT = (delay: number) => ({ kind: "sequence" as const, period: 1.2, delay, frames: [{ at: 0, opacity: 0.15 }, { at: 0.3, opacity: 1 }, { at: 0.6, opacity: 0.15 }, { at: 1, opacity: 0.15 }] });
+const DOT = (delay: number) => ({ kind: "sequence" as const, essential: true, period: 1.2, delay, frames: [{ at: 0, opacity: 0.15 }, { at: 0.3, opacity: 1 }, { at: 0.6, opacity: 0.15 }, { at: 1, opacity: 0.15 }] });
 
 /** `.canvas-tab__loading-label` with its three pulsing dots. */
 function LoadingLabel() {

@@ -35,7 +35,7 @@ export async function bootRuneServices(options: MainBootOptions): Promise<RuneSe
 
   const dom = installDom({
     url: contents.getURL(),
-    appearance: { dark: nativeTheme.shouldUseDarkColors },
+    appearance: { dark: nativeTheme.shouldUseDarkColors, reducedMotion: nativeTheme.prefersReducedMotion },
     viewport: viewportOf(win),
     uiState: {
       snapshot: () => uiStateSnapshot(contents),
@@ -64,7 +64,7 @@ export async function bootRuneServices(options: MainBootOptions): Promise<RuneSe
   g.desktop = scopeSubscriptions(api);
   Object.defineProperty(g, "__stellaUiState", { configurable: true, get: () => uiStateSnapshot(contents) });
 
-  nativeTheme.on("updated", () => dom.setAppearance({ dark: nativeTheme.shouldUseDarkColors }));
+  nativeTheme.on("updated", () => dom.setAppearance({ dark: nativeTheme.shouldUseDarkColors, reducedMotion: nativeTheme.prefersReducedMotion }));
   win.on("focus", () => dom.setFocused(true));
   win.on("blur", () => dom.setFocused(false));
   dom.setFocused(win.isFocused());

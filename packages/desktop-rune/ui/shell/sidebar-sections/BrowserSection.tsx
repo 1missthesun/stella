@@ -500,7 +500,7 @@ export function BrowserSection() {
             </row>
             {activeTab.loading && barWidth > 0 ? (
               <box absolute={{ left: 0, right: 0, bottom: -1 }} h={2} clip={0} inert>
-                <box w={barWidth} h="full" radius={999} fill={tk.c.primary} loop={{ kind: "slide", period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
+                <box w={barWidth} h="full" radius={999} fill={tk.c.primary} loop={{ kind: "slide", essential: true, period: 1.15, from: [-1.1 * barWidth, 0], to: [3.65 * barWidth, 0] }} />
               </box>
             ) : null}
           </col>

@@ -789,6 +789,7 @@ pub struct Props {
     pub src: Option<String>,
     pub fit: Option<String>,
     pub max_raster_pt: Option<f32>,
+    pub local_thumbnail_revision: Option<String>,
     pub tint: Option<C>,
     pub svg: Option<String>,
     /// `<vector>`: names its `svg`, so a drawing sent before comes back as its key alone

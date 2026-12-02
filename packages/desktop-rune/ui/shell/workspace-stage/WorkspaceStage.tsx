@@ -768,14 +768,14 @@ function ViewerBody({ item, surface, active }: { item: DisplayTab; surface: View
   );
 }
 
-function ViewerMain({ item, bodies, surface, wide, idBase }: { item: DisplayTab | null; bodies: PlacedBody[]; surface: ViewerSurface; wide: boolean; idBase: string }) {
+function ViewerMain({ item, bodies, surface, wide, idBase, visible = true }: { item: DisplayTab | null; bodies: PlacedBody[]; surface: ViewerSurface; wide: boolean; idBase: string; visible?: boolean }) {
   const { nav: bodyNav } = useViewerItem(item?.id ?? null);
   const siblingNav = useSiblingNav(item);
   // Both layouts keep the body at the same place in the tree: crossing the wide breakpoint while
   // resizing must not remount the bodies and their native webviews.
   return (
     <row grow={1} minW={0} minH={0}>
-      {item && wide ? <ViewerStrip item={item} vertical /> : null}
+      {item && wide ? <ViewerStrip item={item} vertical visible={visible} /> : null}
       <col grow={1} minW={0} minH={0}>
         <col id={`${idBase}-body`} grow={1} minW={0} minH={0} clip={0} hoverGroup>
           {bodies.filter((body) => body.surface === surface).map((body) => (
@@ -783,7 +783,7 @@ function ViewerMain({ item, bodies, surface, wide, idBase }: { item: DisplayTab 
           ))}
           <EdgeArrows nav={bodyNav ?? siblingNav} idBase={idBase} />
         </col>
-        {item && !wide ? <ViewerStrip item={item} vertical={false} /> : null}
+        {item && !wide ? <ViewerStrip item={item} vertical={false} visible={visible} /> : null}
       </col>
     </row>
   );
@@ -944,7 +944,7 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
               onClose={() => minimizedTray.closeItem(framed.id)}
             />
           ) : null}
-          <ViewerMain item={framed} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" />
+          <ViewerMain item={framed} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" visible={!hidden} />
         </col>
         {RESIZE_EDGES.map((edge) => <box key={edge} id={`file-viewer-resize-${edge}`} {...edgeBox(edge)} cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"} onDrag={onResize(edge)} />)}
       </col>

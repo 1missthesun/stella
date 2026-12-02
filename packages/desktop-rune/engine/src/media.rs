@@ -32,7 +32,9 @@ thread_local! {
     /// The size each SVG `<image>` last drew at, by node: its drawing's longest side in points
     /// and the device pixels to a point.
     static DRAWN: RefCell<HashMap<u32, (f32, f32)>> = RefCell::new(HashMap::new());
-    /// SVG `<image>` nodes whose drawn size changed since they were built.
+    /// Actual physical-pixel edge of a local square file thumbnail, recorded by layout.
+    static THUMB_EDGES: RefCell<HashMap<u32, u32>> = RefCell::new(HashMap::new());
+    /// Raster image nodes whose target geometry changed since they were built.
     static RESIZED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -278,6 +280,39 @@ fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: boo
     }
 }
 
+fn square_thumbnail(n: u32, path: &str, revision: &str) -> El {
+    // Wait for layout's real device scale before asking a decoder. Moving between monitors must
+    // not start a guessed 1× request and then repeat the same decode at the actual scale.
+    let mut e = el();
+    if let Some(edge) = THUMB_EDGES.with_borrow(|edges| edges.get(&n).copied()) {
+        let key = format!("{path}\0thumb:{edge}\0{revision}");
+        let cached = IMAGES.with_borrow_mut(|images| images.get(&key));
+        let img = cached.or_else(|| {
+            let img = CACHE.with_borrow(|cache| Some(cache.as_ref()?.file_square_thumbnail(path, edge, revision)))?;
+            IMAGES.with_borrow_mut(|images| images.insert(key, img.clone()));
+            Some(img)
+        });
+        if let Some(img) = img {
+            // Do not keep the prior image while this key decodes: this cell may be recycled
+            // to a different file or to an edited revision of the same path.
+            e = e.pixels_fit(img.pixels(), SurfaceFit::Fill);
+        }
+    }
+    e.on_layout_tx(move |s: &mut crate::windows::Win, rect: [f32; 4], tx: &mut rune::Tx| {
+        tx.live_only();
+        let zoom = crate::engine::read(|e| e.tree.get(s.node).and_then(|node| node.props.zoom)).unwrap_or(1.0);
+        let px = rect[2].max(rect[3]) * tx.scale() * zoom;
+        if !px.is_finite() || px <= 0.0 { return; }
+        // A few extra pixels allow fractional scales and rounding without growing the cache
+        // and starting another decode for a one-pixel layout change.
+        let edge = (px.ceil() as u32).clamp(1, 4096).next_multiple_of(16);
+        if THUMB_EDGES.with_borrow_mut(|edges| edges.insert(n, edge)) != Some(edge) {
+            RESIZED.with_borrow_mut(|nodes| nodes.push(n));
+            crate::windows::wake_all();
+        }
+    })
+}
+
 /// An `<image>` with neither `w` nor `h` takes its image's natural size, fitted to its room and
 /// maximums with the ratio kept, as `<img>` does. An SVG draws from a raster of the size it draws
 /// at once it has laid out, the first raster until that one lands.
@@ -286,6 +321,13 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         SHOWN.with(|m| m.borrow_mut().remove(&n));
         return el();
     };
+    if let Some(revision) = &p.local_thumbnail_revision {
+        let path = src.strip_prefix("file://").unwrap_or(src);
+        if std::path::Path::new(path).is_absolute() {
+            SHOWN.with_borrow_mut(|shown| shown.remove(&n));
+            return square_thumbnail(n, path, revision);
+        }
+    }
     // The longest side it draws at; a cover-fitted image crops its long side, so it decodes half
     // again as large to keep a wide photo's short side sharp.
     let side = |s: &Option<crate::props::Size>| match s {
@@ -816,6 +858,7 @@ pub fn forget(n: u32) {
     SIZING.with(|m| m.borrow_mut().remove(&n));
     SHOWN.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
+    THUMB_EDGES.with_borrow_mut(|edges| edges.remove(&n));
 }
 
 pub fn markdown(n: u32, p: &Props) -> El {

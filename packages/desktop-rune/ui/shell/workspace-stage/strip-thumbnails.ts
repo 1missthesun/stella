@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
@@ -152,6 +152,21 @@ const useThumb = (key: string | null, run: () => Promise<string | null>): string
   }, [key]);
   return shown.key === key ? shown.url : null;
 };
+
+/** Read a revision off the paint thread when a local photo enters the strip, not on every draw.
+ * A close/reopen or recycling to another path cannot reuse the raster for the previous file. */
+export function useLocalThumbnailRevision(path: string): string | null | undefined {
+  const [measured, setMeasured] = useState<{ path: string; revision: string | null } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void stat(path, { bigint: true }).then(
+      (info) => info.isFile() ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : null,
+      () => null,
+    ).then((revision) => { if (current) setMeasured({ path, revision }); });
+    return () => { current = false; };
+  }, [path]);
+  return measured?.path === path ? measured.revision : undefined;
+}
 
 /** desktop-ui's `useStripThumbnail`; a local image needs none (the engine draws the file itself, cover-cropped). */
 export const useStripThumbnail = (kind: StripThumbKind, filePath: string, wanted: boolean): string | null => {

@@ -11,7 +11,7 @@ import { mixOklch, derive, useTokens, type Tokens } from "../../theme";
 import { addContextMenu } from "../../platform/context-menu/context-menu";
 import { registerSiblingNav } from "./sibling-nav";
 import { FLUSH_SET_GAP, FlushSheetEdge, FlushTileMarks, flushCorners, flushRadius, shortWhen, type Corners } from "./flush-cuts";
-import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useStripThumbnail } from "./strip-thumbnails";
+import { deferStripThumbnails, pngAspect, useDriveStripThumbnail, useLocalThumbnailRevision, useStripThumbnail } from "./strip-thumbnails";
 
 const stripLook = (t: Tokens) =>
   derive(t, "viewer-strip", (t) => ({
@@ -39,14 +39,24 @@ const extensionOf = (entry: FileEntry): string | null => {
 
 const itemId = (entry: FileEntry) => `viewer-strip-item-${entry.id}`;
 
-function ThumbImage({ url }: { url: string | null }) {
+function ThumbImage({ url, revision }: { url: string | null; revision?: string }) {
   const l = stripLook(useTokens());
-  return url ? <image src={url} fit="cover" w="full" h="full" /> : <box w="full" h="full" fill={l.empty} />;
+  return url ? <image src={url} localThumbnailRevision={revision} fit="cover" w="full" h="full" /> : <box w="full" h="full" fill={l.empty} />;
 }
 
-function Thumb({ source }: { source: ThumbSource }) {
+function LocalPhotoThumb({ path }: { path: string }) {
+  const revision = useLocalThumbnailRevision(path);
+  return <ThumbImage url={revision === undefined ? null : path} revision={revision ?? undefined} />;
+}
+
+function Thumb({ source, visible }: { source: ThumbSource; visible: boolean }) {
   const local = useStripThumbnail(source.kind, source.filePath, !source.drivePath);
   const drive = useDriveStripThumbnail(source.kind, source.drivePath ?? "", Boolean(source.drivePath));
+  if (!source.drivePath && source.kind === "image" && /\.(?:jpe?g|png)$/i.test(source.filePath)) {
+    // The docked viewer keeps its hidden strip laid out for a fast return. Drop only this
+    // live binding while hidden so reopening checks the current revision even during the grace.
+    return visible ? <LocalPhotoThumb key={source.filePath} path={source.filePath} /> : <ThumbImage url={null} />;
+  }
   return <ThumbImage url={source.drivePath ? drive : local} />;
 }
 
@@ -67,7 +77,7 @@ function PageThumb({ source, size }: { source: ThumbSource; size: number }) {
 /** desktop-ui's `useNearView` keeps off-screen items from making thumbnails; here, the items near the current one. */
 const NEAR_ITEMS = 16;
 
-function StripItem({ entry, current, fromId, tooltip, size, near, corners, cut, vertical }: { entry: FileEntry; current: boolean; fromId: string; tooltip: string; size: number; near: boolean; corners: Corners; cut: boolean; vertical: boolean }) {
+function StripItem({ entry, current, fromId, tooltip, size, near, corners, cut, vertical, visible }: { entry: FileEntry; current: boolean; fromId: string; tooltip: string; size: number; near: boolean; corners: Corners; cut: boolean; vertical: boolean; visible: boolean }) {
   const t = useTokens();
   const l = stripLook(t);
   const source = thumbSourceOf(entry);
@@ -100,7 +110,7 @@ function StripItem({ entry, current, fromId, tooltip, size, near, corners, cut, 
       }, { claims: ["image"] })}
     >
       {source && source.kind !== "pdf" ? (
-        near ? <Thumb source={source} /> : <box w="full" h="full" fill={l.empty} />
+        near ? <Thumb source={source} visible={visible} /> : <box w="full" h="full" fill={l.empty} />
       ) : (
         <col align="center" gap={2}>
           <DisplayTabIcon kind={entry.kind} size={16} color={t.c.textWeak} />
@@ -132,7 +142,7 @@ const setJumpTarget = (items: readonly StripEntry[], sets: readonly StripSet[], 
 };
 
 /** desktop-ui's `ViewerStrip`: everything of this kind in the chat, grouped by when it arrived; along the bottom, or up the left side when wide. */
-export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: boolean }) {
+export function ViewerStrip({ item, vertical, visible }: { item: DisplayTab; vertical: boolean; visible: boolean }) {
   const t = useT();
   const tk = useTokens();
   const locale = useLocale();
@@ -247,6 +257,7 @@ export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: bo
                   corners={flushCorners(radius, offset, count, vertical)}
                   cut={offset > 0}
                   vertical={vertical}
+                  visible={visible}
                 />
               ))}
               <FlushSheetEdge t={tk} radius={radius} />

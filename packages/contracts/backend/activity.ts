@@ -40,11 +40,16 @@ export const BOARD_AGING = {
   doneVisibleMs: DAY,
   doneVisibleCount: 5,
   doneArchiveMs: 7 * DAY,
+  /**
+   * A working topic with nothing to show it's still running (no task linked, or none of its tasks
+   * known anywhere) is taken at its word this long after it was set working, then rests as parked.
+   */
+  workingUnbackedMs: HOUR,
 } as const;
 
 /** One topic on the board, as stored. */
 export type BoardItem = {
-  /** `b1`, `b2`, … within the conversation. */
+  /** `b1`, `b2`, … within the conversation; never given to another item, even once this one left. */
   id: string;
   title: string;
   state: BoardState;
@@ -55,14 +60,27 @@ export type BoardItem = {
   seq?: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * When work on it last started: added as working, set working again, or given tasks. A linked task
+   * that reported after this did the work, even once it took on more (absent: since `createdAt`).
+   */
+  workingSince?: number;
+  /** Goes up by one with every change to the item (absent: never changed since it was added). */
+  rev?: number;
 };
 
 export type BoardOp =
   | { add: string; state: BoardState; note?: string; tasks?: string[]; seq?: number }
   | { id: string; title?: string; state?: BoardState; note?: string; tasks?: string[]; seq?: number }
-  | { id: string; drop: true };
+  /**
+   * Takes the item off the board. A person's Dismiss or Clear done names the item they saw: its
+   * `createdAt`, its stored `state` and its `rev` then. If the item under that id moved on since, the
+   * drop is refused (`stale`) and nothing changes. `ifDone` (Clear done) also has the board check that
+   * the item is done now, its linked tasks read again: one whose task started again stays.
+   */
+  | { id: string; drop: true; ifCreatedAt?: number; ifState?: BoardState; ifRev?: number; ifDone?: true };
 
-export type BoardOpResult = { id: string; ok: true; added?: boolean; dropped?: boolean } | { id?: string; ok: false; error: string };
+export type BoardOpResult = { id: string; ok: true; added?: boolean; dropped?: boolean } | { id?: string; ok: false; error: string; /** A conditional drop whose item changed since it was shown. */ stale?: true; /** No item has that id (any more). */ missing?: true };
 
 export type StepStatus = "pending" | "in_progress" | "done" | "skipped";
 
@@ -96,6 +114,11 @@ export type BoardTaskStatus = {
   result?: string;
   /** When it finished. */
   finishedAt?: number;
+  /**
+   * When it last reported, even if it has started on more since (a long-lived task given one topic
+   * after another): a topic set working before that report is done.
+   */
+  reportedAt?: number;
 };
 
 export type ActivitySnapshot = {
@@ -179,13 +202,52 @@ const cleanTasks = (tasks: unknown): string[] | undefined => {
   return ids.slice(0, BOARD_LIMITS.maxTasksPerItem);
 };
 
-const nextBoardId = (items: readonly BoardItem[]): string => {
+/** The highest `bN` number among these items (0 for none). */
+export const boardIdHighWater = (items: readonly Pick<BoardItem, "id">[]): number => {
   let max = 0;
   for (const item of items) {
     const n = /^b(\d+)$/u.exec(item.id)?.[1];
     if (n) max = Math.max(max, Number(n));
   }
-  return `b${max + 1}`;
+  return max;
+};
+
+/** Whether a linked task finished this topic's work: it ended, or it reported since the topic was set working. */
+const linkedTaskDone = (item: BoardItem, task: BoardTaskStatus): boolean =>
+  TERMINAL.has(task.status) || (task.reportedAt !== undefined && task.reportedAt >= (item.workingSince ?? item.createdAt));
+
+/**
+ * What the board shows for an item now: its stored state, except a working topic whose linked tasks
+ * all finished their work on it (done, or needing the person when one failed). A working topic with
+ * nothing behind it (no task linked, or tasks no one knows) rests as parked once
+ * `BOARD_AGING.workingUnbackedMs` passed since it was set working. Undefined while a linked task's
+ * state isn't known here yet, so whether it's finished can't be told.
+ */
+export const boardItemShownState = (
+  item: BoardItem,
+  tasks: Readonly<Record<string, BoardTaskStatus>>,
+  now: number,
+): BoardState | undefined => {
+  if (item.state !== "working") return item.state;
+  const unbacked = now - (item.workingSince ?? item.updatedAt) > BOARD_AGING.workingUnbackedMs;
+  const ids = item.tasks ?? [];
+  if (ids.length === 0) return unbacked ? "parked" : "working";
+  let unknown = false;
+  let finished = 0;
+  let failed = false;
+  for (const id of ids) {
+    const task = tasks[id];
+    if (!task) {
+      unknown = true;
+      continue;
+    }
+    if (!linkedTaskDone(item, task)) return "working";
+    finished += 1;
+    if (task.status === "failed") failed = true;
+  }
+  if (unknown && !unbacked) return undefined;
+  if (finished === 0) return "parked";
+  return failed ? "needs_you" : "done";
 };
 
 const validSeq = (seq: unknown): number | undefined =>
@@ -206,8 +268,18 @@ export const applyBoardOps = (
   ops: readonly unknown[],
   now: number,
   defaultSeq?: number,
-): { items: BoardItem[]; results: BoardOpResult[] } => {
+  options: {
+    /** The highest id number this board ever gave out: new ids start past it, so none is reused. */
+    idHighWater?: number;
+    /**
+     * Whether an item is done now, as the board's owner can tell (its linked tasks read again), for
+     * Clear done; null when it can't tell (it doesn't know the tasks). Without it, the stored state.
+     */
+    doneNow?: (item: BoardItem) => boolean | null;
+  } = {},
+): { items: BoardItem[]; results: BoardOpResult[]; idHighWater: number } => {
   let items = current.filter((item) => !boardItemArchived(item, now)).map((item) => ({ ...item }));
+  let idHighWater = Math.max(options.idHighWater ?? 0, boardIdHighWater(current));
   const results: BoardOpResult[] = [];
   for (const raw of ops.slice(0, BOARD_LIMITS.maxOpsPerCall)) {
     if (!raw || typeof raw !== "object") {
@@ -225,7 +297,8 @@ export const applyBoardOps = (
         results.push({ ok: false, error: `add "${title}" needs a state: ${BOARD_STATES.join(", ")}.` });
         continue;
       }
-      const id = nextBoardId(items);
+      idHighWater += 1;
+      const id = `b${idHighWater}`;
       const tasks = cleanTasks(op.tasks);
       const note = typeof op.note === "string" ? clip(op.note, BOARD_LIMITS.maxNoteChars) : "";
       const seq = validSeq(op.seq) ?? defaultSeq;
@@ -238,6 +311,7 @@ export const applyBoardOps = (
         ...(seq !== undefined ? { seq } : {}),
         createdAt: now,
         updatedAt: now,
+        ...(op.state === "working" ? { workingSince: now } : {}),
       });
       results.push({ id, ok: true, added: true });
       continue;
@@ -248,10 +322,30 @@ export const applyBoardOps = (
     }
     const index = items.findIndex((item) => item.id === op.id);
     if (index < 0) {
-      results.push({ id: op.id, ok: false, error: `No item ${op.id} on the board.` });
+      results.push({ id: op.id, ok: false, missing: true, error: `No item ${op.id} on the board.` });
       continue;
     }
     if (op.drop === true) {
+      const current = items[index]!;
+      if (typeof op.ifCreatedAt === "number" && current.createdAt !== op.ifCreatedAt) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} is a different item now; nothing was dropped.` });
+        continue;
+      }
+      if (op.ifState !== undefined && current.state !== op.ifState) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} is ${current.state} now; nothing was dropped.` });
+        continue;
+      }
+      if (typeof op.ifRev === "number" && (current.rev ?? 0) !== op.ifRev) {
+        results.push({ id: op.id, ok: false, stale: true, error: `${op.id} changed since; nothing was dropped.` });
+        continue;
+      }
+      if (op.ifDone === true) {
+        const done = options.doneNow ? options.doneNow(current) : current.state === "done";
+        if (done !== true) {
+          results.push({ id: op.id, ok: false, stale: true, error: `${op.id} isn't done now; nothing was dropped.` });
+          continue;
+        }
+      }
       items = items.filter((_, i) => i !== index);
       results.push({ id: op.id, ok: true, dropped: true });
       continue;
@@ -270,6 +364,7 @@ export const applyBoardOps = (
       ...(isBoardState(op.state) ? { state: op.state } : {}),
       ...(seq !== undefined ? { seq } : {}),
       updatedAt: now,
+      rev: (item.rev ?? 0) + 1,
     };
     if (typeof op.note === "string") {
       const note = clip(op.note, BOARD_LIMITS.maxNoteChars);
@@ -280,6 +375,10 @@ export const applyBoardOps = (
       if (tasks.length > 0) next.tasks = tasks;
       else delete next.tasks;
     }
+    // Set working (again), or handed to other tasks: what its tasks reported before is not this work.
+    const tasksChanged = tasks !== undefined && (item.tasks ?? []).join("\n") !== tasks.join("\n");
+    if (next.state !== "working") delete next.workingSince;
+    else if (op.state === "working" || tasksChanged || item.state !== "working") next.workingSince = now;
     items[index] = next;
     results.push({ id: op.id, ok: true });
   }
@@ -291,7 +390,7 @@ export const applyBoardOps = (
       .map((item) => item.id);
     items = items.filter((item) => !evict.includes(item.id));
   }
-  return { items, results };
+  return { items, results, idHighWater };
 };
 
 const stepText = (value: unknown, max: number = STEP_LIMITS.maxTextChars): string =>
@@ -442,6 +541,16 @@ export const stepProgress = (steps: readonly TaskStep[]): { done: number; total:
   return { done, total, ...(current ? { current } : {}) };
 };
 
+/**
+ * A finished task's checklist as it shows: a step still marked running when its task ended (the
+ * task never ticked it off) rests as not done rather than spinning on.
+ */
+export const settleFinishedSteps = (steps: readonly TaskStep[]): readonly TaskStep[] =>
+  steps.some((step) => step.status === "in_progress") ? steps.map((step) => (step.status === "in_progress" ? { ...step, status: "pending" } : step)) : steps;
+
+/** Whether a linked task has ended (done, failed or stopped). */
+export const boardTaskFinished = (task: BoardTaskStatus | undefined): boolean => task !== undefined && TERMINAL.has(task.status);
+
 /** What a checklist is on now ("Running the tests"), undefined between steps or without one. */
 export const currentStepText = (steps: readonly TaskStep[] | undefined): string | undefined => {
   const current = steps?.find((step) => step.status === "in_progress");
@@ -541,12 +650,14 @@ const SUBSTANTIAL_NOTE_CHARS = 16;
  */
 const finishedNote = (
   item: BoardItem,
-  linked: readonly BoardTaskStatus[],
+  tasks: Readonly<Record<string, BoardTaskStatus>>,
   steps: ActivitySnapshot["steps"] | undefined,
 ): string | undefined => {
-  const report = firstLine(linked[0]?.result)?.replace(REPORT_LABEL_RE, "").trim();
+  // A task that reported on this topic and went on to more work: its result and checklist are that work's.
+  const ended = (item.tasks ?? []).filter((id) => boardTaskFinished(tasks[id]));
+  const report = firstLine(tasks[ended[0] ?? ""]?.result)?.replace(REPORT_LABEL_RE, "").trim();
   if (report && report.length >= SUBSTANTIAL_NOTE_CHARS) return report;
-  const outcomes = (item.tasks ?? []).flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
+  const outcomes = ended.flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
   const lastOutcome = outcomes.at(-1)?.outcome ? plainLine(outcomes.at(-1)!.outcome!) : undefined;
   return lastOutcome || report || undefined;
 };
@@ -580,18 +691,20 @@ export const presentBoard = (
     let shownState = item.state;
     let shownNote = item.note;
     let finishedAt = item.updatedAt;
-    if (item.state === "working" && item.tasks && item.tasks.length > 0) {
-      const linked = item.tasks.map((id) => tasks[id]).filter((task): task is BoardTaskStatus => task !== undefined);
-      if (linked.length === item.tasks.length && linked.every((task) => TERMINAL.has(task.status))) {
-        const failed = linked.find((task) => task.status === "failed");
-        if (failed) {
-          shownState = "needs_you";
-          shownNote = `${failed.title ?? "The task"} failed`;
-        } else {
-          shownState = "done";
-          shownNote = finishedNote(item, linked, steps) ?? item.note;
-          finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? item.updatedAt));
-        }
+    const derived = boardItemShownState(item, tasks, now);
+    if (item.state === "working" && derived !== undefined && derived !== "working") {
+      const linked = (item.tasks ?? []).map((id) => tasks[id]).filter((task): task is BoardTaskStatus => task !== undefined);
+      const failed = linked.find((task) => task.status === "failed");
+      if (derived === "parked") {
+        // Nothing shows it running: it rests where topics nothing runs on go.
+        shownState = "parked";
+      } else if (failed) {
+        shownState = "needs_you";
+        shownNote = `${failed.title ?? "The task"} failed`;
+      } else {
+        shownState = "done";
+        shownNote = finishedNote(item, tasks, steps) ?? item.note;
+        finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? task.reportedAt ?? item.updatedAt));
       }
     }
     // Stored text predates plain writes, and a report's line is the agent's markdown: rows show plain text.

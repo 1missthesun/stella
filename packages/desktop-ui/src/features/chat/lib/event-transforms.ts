@@ -531,9 +531,15 @@ export const countActiveTopLevelActivityWorkUnits = (
 
 export const deriveRunningActivityIndicatorEntries = (
   tasks: readonly TaskItem[],
+  /** Tasks whose rows don't show (a board topic stands for them, or the user cleared them). */
+  exclude?: ReadonlySet<string>,
 ): ActivityIndicatorEntry[] =>
   latestTopLevelActivityRows(tasks)
-    .filter(isActivityRowWorking)
+    .filter(
+      (row) =>
+        isActivityRowWorking(row) &&
+        !exclude?.has(row.kind === 'task' ? row.task.id : row.hierarchy.owner.id),
+    )
     .sort(compareActivityRowsByLifecycleStart)
     .map((row) => ({
       id: activityRowKey(row),

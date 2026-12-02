@@ -6,7 +6,9 @@ import { resolveStellaBrowserBinaryPath } from "../utils/stella-browser-paths.js
 import { getTotalSystemMemoryMb, isLowMemoryWindowsDevice, } from "@stella/node-shared/shared/resource-profile.js";
 import { getCompanionEnabled } from "@stella/node-shared/preferences/local-preferences";
 import { noticeLinuxRealtimeLimitOnce } from "../linux-realtime-limit.js";
+import { removeEngineTimingLinesOnce } from "../observability/launcher-log-cleanup.js";
 const OVERLAY_STARTUP_WARM_DELAY_MS = 5_000;
+const LAUNCHER_LOG_CLEANUP_DELAY_MS = 15_000;
 const runDeferredStartupTask = async (context, task) => {
     if (task.delayMs) {
         const completed = await context.state.processRuntime.wait(task.delayMs);
@@ -55,6 +57,21 @@ const createDeferredStartupTasks = (context) => {
                 });
                 context.services.localChatHistoryService.warmCloudConversationCache();
                 state.startHostRunner?.();
+            },
+        },
+        {
+            // Once per install, off the startup path: the per-keystroke timing lines older
+            // engines wrote to the launcher's electron.log.
+            label: "launcher-log-cleanup-schedule",
+            run: () => {
+                state.processRuntime.setManagedTimeout(() => {
+                    if (state.isQuitting || state.processRuntime.isShuttingDown()) {
+                        return;
+                    }
+                    void removeEngineTimingLinesOnce().catch((error) => {
+                        console.debug("[startup] Launcher log cleanup failed:", error instanceof Error ? error.message : String(error));
+                    });
+                }, LAUNCHER_LOG_CLEANUP_DELAY_MS);
             },
         },
         {

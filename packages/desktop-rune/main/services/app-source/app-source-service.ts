@@ -3307,7 +3307,18 @@ export class AppSourceService {
     if (this.intent) return this.intent;
     this.intentLoad ??= this.commonDir(this.options.stellaAppDir)
       .then(readIntent)
-      .then((loaded) => (this.intent ??= loaded))
+      .then((loaded) => {
+        const cutShort = loaded.autoTaking;
+        if (cutShort) {
+          // The try that saved this ended Stella before its outcome was recorded: it counts as done, on disk too.
+          loaded.autoDone = [...loaded.autoDone.filter((done) => done !== cutShort), cutShort];
+          loaded.autoTaking = null;
+          this.options.log("app-source.auto-update-cut-short", { version: cutShort.slice(0, 12) });
+        }
+        this.intent ??= loaded;
+        if (cutShort) void this.saveIntent(() => {});
+        return this.intent;
+      })
       .finally(() => {
         this.intentLoad = null;
       });
@@ -4234,6 +4245,10 @@ export class AppSourceService {
         waiting: this.state.waiting.map((other) => (other.key === key ? { ...other, adding: true } : other)),
       });
       const approved = record.to;
+      // Saved first: if this try ends Stella before settleAuto runs, the next start counts it as done.
+      await this.saveIntent((intent) => {
+        intent.autoTaking = version;
+      });
       const result = await this.exclusive((cwd) => this.takeUpstream(cwd, version, { wanted: entry, approved }));
       this.options.log("app-source.auto-update-done", {
         version: version.slice(0, 12),
@@ -4274,10 +4289,16 @@ export class AppSourceService {
       if (this.autoRetry.size > 64) this.autoRetry.clear();
       this.autoRetry.set(version, { failures, at: steadyNow() + inMs });
       this.options.log("app-source.auto-update-retry", { version: version.slice(0, 12), failures, inMs });
+      if (this.intent?.autoTaking === version) {
+        await this.saveIntent((intent) => {
+          if (intent.autoTaking === version) intent.autoTaking = null;
+        });
+      }
     } else {
       this.autoRetry.delete(version);
       await this.saveIntent((intent) => {
         intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
+        if (intent.autoTaking === version) intent.autoTaking = null;
       });
     }
     this.autoTaking = null;

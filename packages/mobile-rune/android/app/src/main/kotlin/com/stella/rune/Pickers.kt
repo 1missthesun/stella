@@ -340,19 +340,30 @@ object Pickers {
     val p = open?.takeIf { it.kind == kind } ?: return
     open = null
     if (uris.isEmpty()) return reply(p.rid, null)
+    stage(uris) { out, _ -> reply(p.rid, if (out.isEmpty()) null else JSONArray(out)) }
+  }
+
+  /**
+   * Copies each item (a pick, or a picture or file pasted into the composer) into a folder of its
+   * own under `picked`, as picks are kept; `done` gets their paths in order, and how many couldn't
+   * be read, on the main thread.
+   */
+  fun stage(uris: List<Uri>, done: (List<String>, Int) -> Unit) {
     thread(name = "stella-picks") {
       val out = ArrayList<String>()
+      var failed = 0
       for (uri in uris) {
         // Each pick in a folder of its own: two picks of the same name both arrive.
         val dir = File(appContext.filesDir, "picked/${UUID.randomUUID()}").also { it.mkdirs() }
         try {
           out.add(copyOne(uri, dir).path)
         } catch (e: Throwable) {
+          failed += 1
           dir.deleteRecursively()
           AppLog.write("warn", "pick $uri not copied: ${e.message}")
         }
       }
-      main.post { reply(p.rid, if (out.isEmpty()) null else JSONArray(out)) }
+      main.post { done(out, failed) }
     }
   }
 

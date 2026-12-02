@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 /// Stella's text fields on iOS are UIKit's own: a `UITextView` (multi-line, the composer) or a
 /// `UITextField` (single-line, so AutoFill and secure entry work), placed over the box Rune
@@ -152,7 +153,11 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     if let f { field = f } else {
       let view: UIView
       if wantsTextView {
-        let tv = UITextView()
+        let tv = PasteTextView()
+        tv.onFiles = { [weak self, weak tv] providers in
+          guard let self, let tv, let f = self.field(for: tv) else { return }
+          self.pasteFiles(f, providers)
+        }
         tv.backgroundColor = .clear
         tv.textContainer.lineFragmentPadding = 0
         tv.isScrollEnabled = true
@@ -208,6 +213,7 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
       if let tint { tv.tintColor = tint }
       tv.autocorrectionType = (m["spellcheck"] as? Bool) == false ? .no : .default
       tv.isEditable = !((m["readOnly"] as? Bool) ?? false)
+      (tv as? PasteTextView)?.takesFiles = (m["pasteFiles"] as? Bool) == true
     } else if let tf = field.textField {
       tf.font = font
       tf.textColor = fg
@@ -330,6 +336,16 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     reportHeight(f)
   }
 
+  /// Pictures and files pasted into a field that takes them (the composer) are staged as the add
+  /// button's picks are and handed to it as a paste, which attaches them as picked ones.
+  private func pasteFiles(_ f: Field, _ providers: [NSItemProvider]) {
+    let n = f.n
+    Pickers.stage(providers, fallbackName: "Pasted") { [weak self] staged, failed in
+      if !staged.isEmpty { self?.send(n, ["e": "paste", "files": staged.map(\.path), "text": ""]) }
+      if failed > 0 { Pickers.shared.reportUnreadable(failed, pasted: true) }
+    }
+  }
+
   private func field(for v: UIView) -> Field? {
     byView[ObjectIdentifier(v)].flatMap { fields[$0] }
   }
@@ -374,5 +390,42 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     send(f.n, ["e": "key", "key": "Enter", "chord": "Enter", "mods": ["mod": false, "shift": false, "alt": false, "ctrl": false, "meta": false], "value": f.text, "start": len, "end": len, "length": len])
     if (f.look["submit"] as? Bool) == true { send(f.n, ["e": "submit"]) }
     return false
+  }
+}
+
+/// The composer's text view, which also takes pictures and files: Paste is offered when the
+/// pasteboard holds one (a photo copied in Photos or Safari, a file copied in Files) and hands them
+/// over instead of pasting text. Only the item types are looked at until the person pastes, so
+/// iOS never asks them to allow pasting.
+final class PasteTextView: UITextView {
+  /// Whether the field listens for pastes (`onPaste`): the composer does, a view's text box doesn't.
+  var takesFiles = false
+  var onFiles: (([NSItemProvider]) -> Void)?
+
+  /// Whether an item with these types is a picture or a file rather than text (a link, rich text).
+  private static func isFile(_ types: [String]) -> Bool {
+    let uts = types.compactMap { UTType($0) }
+    if uts.contains(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) }) { return true }
+    if uts.contains(where: { $0.conforms(to: .text) || $0.conforms(to: .url) || $0.conforms(to: .rtfd) || $0.conforms(to: .flatRTFD) }) { return false }
+    return uts.contains { $0.conforms(to: .data) }
+  }
+
+  /// The pasteboard's items that are pictures or files, by index.
+  private static func fileItems(_ pb: UIPasteboard) -> IndexSet {
+    guard pb.numberOfItems > 0, let types = pb.types(forItemSet: nil) else { return [] }
+    return IndexSet(types.indices.filter { isFile(types[$0]) })
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(paste(_:)), takesFiles, isEditable, !PasteTextView.fileItems(.general).isEmpty { return true }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func paste(_ sender: Any?) {
+    let pb = UIPasteboard.general
+    let items = takesFiles ? PasteTextView.fileItems(pb) : []
+    guard !items.isEmpty, let onFiles else { return super.paste(sender) }
+    let providers = pb.itemProviders
+    onFiles(items.compactMap { $0 < providers.count ? providers[$0] : nil })
   }
 }

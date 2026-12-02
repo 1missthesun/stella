@@ -1,6 +1,7 @@
 package com.stella.rune
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,9 +16,16 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.core.view.ContentInfoCompat
+import androidx.core.view.OnReceiveContentListener
+import androidx.core.view.ViewCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -57,13 +65,56 @@ object NativeFields {
       }
   }
 
-  /** An EditText that reports selection changes (the platform has no listener for them). */
+  /**
+   * An EditText that reports selection changes (the platform has no listener for them) and, for a
+   * field that takes them (the composer), pictures and files pasted, dropped or sent by the
+   * keyboard: from Android 12 the platform routes them all to the receive-content listener; on 11,
+   * the clipboard's Paste and the keyboard's content go there here, as AppCompatEditText does.
+   */
   class StellaEditText(context: Context) : EditText(context) {
     var onSelection: ((Int, Int) -> Unit)? = null
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
       super.onSelectionChanged(selStart, selEnd)
       onSelection?.invoke(selStart, selEnd)
     }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+      val ic = super.onCreateInputConnection(outAttrs) ?: return null
+      if (Build.VERSION.SDK_INT >= 31) return ic
+      val types = ViewCompat.getOnReceiveContentMimeTypes(this) ?: return ic
+      EditorInfoCompat.setContentMimeTypes(outAttrs, types)
+      return InputConnectionCompat.createWrapper(this, ic, outAttrs)
+    }
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+      if (Build.VERSION.SDK_INT < 31 && (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) && ViewCompat.getOnReceiveContentMimeTypes(this) != null) {
+        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+        if (clip != null && (0 until clip.itemCount).any { clip.getItemAt(it).uri != null }) {
+          ViewCompat.performReceiveContent(this, ContentInfoCompat.Builder(clip, ContentInfoCompat.SOURCE_CLIPBOARD).build())
+          return true
+        }
+      }
+      return super.onTextContextMenuItem(id)
+    }
+  }
+
+  /** What a field that takes files is offered by the keyboard and the clipboard beyond text. */
+  private val PASTED_FILE_TYPES = arrayOf("image/*", "video/*", "audio/*", "application/*")
+
+  /**
+   * Pictures and files pasted into a field that takes them are staged as the add button's picks
+   * are and handed to it as a paste, which attaches them as picked ones; text goes in as typed.
+   */
+  private fun pasteListener(f: Field) = OnReceiveContentListener { _, payload ->
+    val split = payload.partition { it.uri != null }
+    val files = split.first ?: return@OnReceiveContentListener payload
+    val clip = files.clip
+    val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    Pickers.stage(uris) { staged, failed ->
+      if (staged.isNotEmpty()) send(f.n, JSONObject().put("e", "paste").put("files", JSONArray(staged)).put("text", ""))
+      if (failed > 0) container?.context?.let { Toast.makeText(it, if (failed == 1) "A pasted file couldn't be read, so it wasn't added." else "$failed pasted files couldn't be read, so they weren't added.", Toast.LENGTH_LONG).show() }
+    }
+    split.second
   }
 
   private val fields = HashMap<Int, Field>()
@@ -376,6 +427,11 @@ object NativeFields {
       et.imeOptions = if (m.optBoolean("submit", false)) EditorInfo.IME_ACTION_GO else EditorInfo.IME_ACTION_DONE
     }
     et.isEnabled = !readOnly
+    val takesFiles = m.optBoolean("pasteFiles", false) && !field.secure
+    if (takesFiles != (ViewCompat.getOnReceiveContentMimeTypes(et) != null)) {
+      if (takesFiles) ViewCompat.setOnReceiveContentListener(et, PASTED_FILE_TYPES, pasteListener(field))
+      else ViewCompat.setOnReceiveContentListener(et, null, null)
+    }
     et.textDirection = if (m.optString("dir") == "rtl") View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_FIRST_STRONG
     reportHeight(field)
     if (m.optBoolean("autoFocus", false) && !et.hasFocus()) {

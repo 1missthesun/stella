@@ -58,8 +58,9 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
     if failed > 0 { reportUnreadable(failed) }
   }
 
-  private func reportUnreadable(_ count: Int) {
-    let message = count == 1 ? "One of the files you picked couldn't be read, so it wasn't added." : "\(count) of the files you picked couldn't be read, so they weren't added."
+  func reportUnreadable(_ count: Int, pasted: Bool = false) {
+    let verb = pasted ? "pasted" : "picked"
+    let message = count == 1 ? "One of the files you \(verb) couldn't be read, so it wasn't added." : "\(count) of the files you \(verb) couldn't be read, so they weren't added."
     let alert = UIAlertController(title: "Not added", message: message, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "OK", style: .default))
     root?.present(alert, animated: true)
@@ -210,36 +211,47 @@ final class Pickers: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerD
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
     guard !results.isEmpty else { return finish([]) }
+    Pickers.stage(results.map(\.itemProvider)) { [weak self] picked, failed in self?.finish(picked, failed: failed) }
+  }
+
+  /// Copies each item (a picked photo, a pasted picture or file) into a staging folder of its own,
+  /// as the add button's picks are kept: videos and files as they are, photos made small enough to
+  /// send (`PickedImages`), which also turns HEIC (which not every model reads) into JPEG. `done`
+  /// gets the paths in the items' order, and how many couldn't be read, on the main thread. Items
+  /// without a name of their own (a pasted picture) are named `fallbackName` and what they are.
+  static func stage(_ providers: [NSItemProvider], fallbackName: String? = nil, done: @escaping ([URL], Int) -> Void) {
     let group = DispatchGroup()
-    var out = [URL?](repeating: nil, count: results.count)
+    var out = [URL?](repeating: nil, count: providers.count)
     let lock = NSLock()
-    for (index, r) in results.enumerated() {
-      let provider = r.itemProvider
-      // Videos as they are; photos made small enough to send (`PickedImages`), which also turns
-      // HEIC (which not every model reads) into JPEG.
+    for (index, provider) in providers.enumerated() {
       let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-      let type = movie ? UTType.movie : provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.jpeg : UTType.image
-      let base = provider.suggestedName ?? UUID().uuidString
+      let image = !movie && provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+      let type: String
+      if movie { type = UTType.movie.identifier }
+      else if image { type = provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier) ? UTType.jpeg.identifier : UTType.image.identifier }
+      else if let first = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }) { type = first }
+      else { group.enter(); group.leave(); continue }
+      let base = provider.suggestedName ?? fallbackName.map { "\($0) \(movie ? "video" : image ? "image" : "file")" } ?? UUID().uuidString
       // Each in its own folder: two picks often share a name ("image", a screenshot's), and keep it.
-      let dir = Pickers.inbox()
+      let dir = inbox()
       group.enter()
       // The file is only there until this returns, so it's read here, on the provider's own queue.
-      provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+      provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
         defer { group.leave() }
         guard let url else { return }
-        var dest: URL? = movie ? nil : PickedImages.fit(url, into: dir, base: base)
+        var dest: URL? = image ? PickedImages.fit(url, into: dir, base: base) : nil
         if dest == nil {
           var copy = dir.appendingPathComponent(base)
-          if copy.pathExtension.isEmpty { copy.appendPathExtension(url.pathExtension) }
+          if copy.pathExtension.isEmpty { copy.appendPathExtension(url.pathExtension.isEmpty ? UTType(type)?.preferredFilenameExtension ?? "" : url.pathExtension) }
           if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { dest = copy }
         }
         guard let dest else { return }
         lock.lock(); out[index] = dest; lock.unlock()
       }
     }
-    group.notify(queue: .main) { [weak self] in
-      let picked = out.compactMap { $0 }
-      self?.finish(picked, failed: out.count - picked.count)
+    group.notify(queue: .main) {
+      let staged = out.compactMap { $0 }
+      done(staged, out.count - staged.count)
     }
   }
 

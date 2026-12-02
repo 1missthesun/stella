@@ -1,6 +1,7 @@
 #if STELLA_DEV
 import JavaScriptCore
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// Drives the app from the outside in dev builds, so the Simulator can be exercised without the
@@ -185,6 +186,37 @@ enum DebugDriver {
       tv.selectedRange = NSRange(location: Int(num("start", 0)), length: Int(num("end", 0) - num("start", 0)))
       tv.scrollRangeToVisible(tv.selectedRange)
       tv.delegate?.textViewDidChangeSelection?(tv)
+    case "/clip":
+      // Puts what someone copies on the pasteboard: `images=N` photos (each its own item, as
+      // Photos copies several), `pdf=1` a document as Files copies one, `text=` text.
+      var items: [[String: Any]] = []
+      let colors: [UIColor] = [.systemTeal, .systemOrange, .systemPurple, .systemGreen]
+      for i in 0..<Int(num("images", 0)) {
+        let size = CGSize(width: 1200, height: 900)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+          colors[i % colors.count].setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+          let label = "Pasted \(i + 1)" as NSString
+          label.draw(at: CGPoint(x: 80, y: 360), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 150), .foregroundColor: UIColor.white])
+        }
+        if let png = image.pngData() { items.append([UTType.png.identifier: png]) }
+      }
+      if q["pdf"] == "1" {
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { ctx in
+          ctx.beginPage(); ("A pasted document" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+        }
+        items.append([UTType.pdf.identifier: pdf])
+      }
+      if let text = q["text"] { items.append([UTType.utf8PlainText.identifier: text]) }
+      UIPasteboard.general.items = items
+      AppLog.shared.write("info", "debug driver: clip \(items.count) items")
+    case "/editpaste":
+      // What choosing Paste in the field's menu does, after asking whether the menu offers it.
+      guard let r = firstResponder(in: app) else { break }
+      let offered = r.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil)
+      AppLog.shared.write("info", "debug driver: paste offered \(offered)")
+      if offered {
+        r.perform(#selector(UIResponderStandardEditActions.paste(_:)), with: nil)
+      }
     case "/menu":
       Menus.shared.debugPick(Int(num("pick", 0)))
     case "/webscroll":

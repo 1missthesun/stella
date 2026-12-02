@@ -433,7 +433,7 @@ pub unsafe extern "C" fn sme_web_event(node: u32, json: *const u8, len: usize) {
 
 /// A native text field's event, as JSON: `{"e":"input","value":…,"start":…,"end":…}`,
 /// `{"e":"focus","focused":bool}`, `{"e":"submit"}`, `{"e":"key","key":"Enter",…}`,
-/// `{"e":"height","height":pt}`.
+/// `{"e":"height","height":pt}`, `{"e":"paste","files":[path…],"text":…}`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sme_field_event(node: u32, json: *const u8, len: usize) {
     if json.is_null() {
@@ -470,6 +470,12 @@ fn field_event(s: &mut Win, tx: &mut rune::Tx, n: u32, v: serde_json::Value) {
         "submit" => {
             let value = s.inputs.get(&n).map(|st| st.edit.text.clone()).unwrap_or_default();
             engine::element_event(n, "submit", json!({ "value": value }), Some(tx));
+        }
+        "paste" => {
+            // Pictures and files pasted into the field, staged as picked ones: the desktop's paste event.
+            let files = v.get("files").cloned().unwrap_or_else(|| json!([]));
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").to_owned();
+            engine::element_event(n, "paste", json!({ "files": files, "image": null, "text": text }), Some(tx));
         }
         "key" => {
             let mut extra = v.clone();

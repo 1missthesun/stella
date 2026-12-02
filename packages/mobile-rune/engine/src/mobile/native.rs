@@ -274,6 +274,7 @@ pub fn describe(n: u32, p: &Props, value: &str) {
         "minLines": p.min_lines,
         "keys": p.keys,
         "submit": p.listens("submit"),
+        "pasteFiles": p.listens("paste"),
         "align": p.text_align,
         "dir": p.dir,
         "label": p.label,

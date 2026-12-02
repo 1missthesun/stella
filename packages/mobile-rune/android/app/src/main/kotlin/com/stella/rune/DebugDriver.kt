@@ -99,6 +99,34 @@ object DebugDriver {
         val e = et.selectionEnd.coerceAtLeast(0)
         et.text.replace(minOf(s, e), maxOf(s, e), text)
       }
+      "/clip" -> {
+        // Puts what someone copies on the clipboard: `images=N` pictures (as a browser or the
+        // gallery shares them, by content URI), `text=` text.
+        val ctx = NativeFields.container?.context ?: return true
+        val dir = File(ctx.cacheDir, "debug-clip").also { it.deleteRecursively(); it.mkdirs() }
+        val colors = intArrayOf(0xFF30B0C7.toInt(), 0xFFFF9500.toInt(), 0xFFAF52DE.toInt(), 0xFF34C759.toInt())
+        var clip: android.content.ClipData? = null
+        for (i in 0 until (u.getQueryParameter("images")?.toIntOrNull() ?: 0)) {
+          val bmp = android.graphics.Bitmap.createBitmap(1200, 900, android.graphics.Bitmap.Config.ARGB_8888)
+          val c = android.graphics.Canvas(bmp)
+          c.drawColor(colors[i % colors.size])
+          c.drawText("Pasted ${i + 1}", 80f, 500f, android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 150f; isFakeBoldText = true })
+          val file = File(dir, "pasted-${i + 1}.png")
+          file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+          val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+          val item = android.content.ClipData.Item(uri)
+          if (clip == null) clip = android.content.ClipData("Pasted", arrayOf("image/png"), item) else clip!!.addItem(item)
+        }
+        u.getQueryParameter("text")?.let { t -> if (clip == null) clip = android.content.ClipData.newPlainText("text", t) else clip!!.addItem(android.content.ClipData.Item(t)) }
+        clip?.let { ctx.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(it) }
+        AppLog.write("info", "debug driver: clip ${clip?.itemCount ?: 0} items")
+      }
+      "/editpaste" -> {
+        // What choosing Paste in the field's menu does.
+        val et = NativeFields.focused() ?: return true
+        AppLog.write("info", "debug driver: paste offered ${et.canPaste()}")
+        et.onTextContextMenuItem(android.R.id.paste)
+      }
       "/key" -> {
         val et = NativeFields.focused() ?: return true
         val code = if (u.getQueryParameter("name") == "backspace") KeyEvent.KEYCODE_DEL else KeyEvent.KEYCODE_ENTER

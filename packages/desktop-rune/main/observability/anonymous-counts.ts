@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, open, readFile, readdir, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   ANONYMOUS_COUNTS_ENABLED,
@@ -29,6 +30,7 @@ import {
   type AnonymousCountPlatform,
   type AnonymousCountRequest,
   type AnonymousCountsBatch,
+  type TurnErrorKind,
   type LinuxDesktop,
   type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
@@ -52,7 +54,31 @@ type CountsState = {
   turnErrorDay?: string;
   turnErrorsThatDay?: number;
   queue: AnonymousCountItem[];
+  /** The newest intents already merged into this state (their IDs), so a spool file merged twice counts once. */
+  applied?: string[];
 };
+
+/**
+ * A count as it was asked for, before the counts state decides whether it
+ * counts (sent once, the day's cap, the first day): written to the spool by
+ * itself first, so a quit, or a counts file held by another program, can't
+ * lose it. Its IDs become the counts' event IDs.
+ */
+type Intent = {
+  id: string;
+  /** The second count's ID, for a failure's cause. */
+  causeId?: string;
+  atMs: number;
+  rule: IntentRule;
+};
+type IntentRule =
+  /** Once per install (first_run, engine_chosen, first_reply, setup_step, install_source). */
+  | { kind: "once"; event: AnonymousCountEvent }
+  /** Once per install, and only for an install whose first run was counted (plan_connected, signed_in). */
+  | { kind: "new-install-once"; event: AnonymousCountEvent }
+  | { kind: "day1"; engine: AnonymousCountEngine }
+  | { kind: "turn-error"; errorKind: TurnErrorKind; cause?: string; engine: AnonymousCountEngine }
+  | { kind: "active-day"; event: AnonymousCountEvent };
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -194,8 +220,132 @@ const MAX_EVENT_AGE_MS = 30 * DAY_MS;
 const SETTLE_MS = 30_000;
 /** Waits before sending again after the worker couldn't be reached or asked for a later try. */
 const RETRY_DELAYS_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000, TICK_MS];
-/** Counts asked for while the counts file couldn't be read, tried again on the next round. */
-const MAX_PENDING = 20;
+/** Intents that couldn't even be written to the spool, kept in memory for the next round. */
+const MAX_UNSPOOLED = 50;
+/** How many merged intent IDs the state remembers. */
+const MAX_APPLIED = 500;
+const SPOOL_DIR = "anonymous-counts-spool";
+
+const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? "";
+
+/**
+ * Writes `text` to `file` whole or not at all: a private temporary file,
+ * flushed to disk, then renamed over. Throws CountsUnavailable when it can't
+ * (the file held by another program, a full disk): nothing is changed then.
+ */
+const writeDurable = async (file: string, text: string): Promise<void> => {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const handle = await open(temporary, "wx", 0o600);
+    try {
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, file);
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw new CountsUnavailable(`write ${path.basename(file)}: ${errorCode(error) || String(error)}`);
+  }
+};
+
+/**
+ * The counts setting as preferences.json says it, read for each decision:
+ * "on" (the default, also with no preferences file yet), "off", or "unknown"
+ * when the file is there but can't be read or parsed right now. Unknown never
+ * sends: what is asked for meanwhile is only written down here, and goes once
+ * the setting reads "on" (or is thrown away when it reads "off").
+ */
+export const readAnonymousCountsConsent = (stellaDataDir: string): "on" | "off" | "unknown" => {
+  let text: string;
+  try {
+    text = readFileSync(path.join(stellaDataDir, "preferences.json"), "utf8");
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? "on" : "unknown";
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "unknown";
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
+  const prefs = parsed as { anonymousCountsEnabled?: unknown; telemetryEnabled?: unknown };
+  if (typeof prefs.anonymousCountsEnabled === "boolean") return prefs.anonymousCountsEnabled ? "on" : "off";
+  return prefs.telemetryEnabled === false ? "off" : "on";
+};
+
+const cloneState = (state: CountsState): CountsState => structuredClone(state);
+
+/**
+ * Applies one intent to `state` (a copy being prepared), adding the counts it
+ * makes to the queue. False when it counts nothing (already counted, over a
+ * cap, not a new install).
+ */
+const applyIntent = (state: CountsState, intent: Intent): boolean => {
+  const push = (eventId: string, event: AnonymousCountEvent) => {
+    state.queue.push({ eventId, occurredAtMs: intent.atMs, event });
+  };
+  const rule = intent.rule;
+  switch (rule.kind) {
+    case "once":
+    case "new-install-once": {
+      const key = onceKey(rule.event);
+      if (!key || state.recorded[key]) return false;
+      if (rule.kind === "new-install-once" && state.firstRunAtMs === undefined) {
+        // An install whose first run wasn't counted as new (an update): mark it, never count it.
+        if (state.recorded.first_run) state.recorded[key] = true;
+        return false;
+      }
+      state.recorded[key] = true;
+      if (rule.event.type === "first_run" && !rule.event.existingInstall) state.firstRunAtMs = intent.atMs;
+      push(intent.id, rule.event);
+      return true;
+    }
+    case "day1": {
+      const firstRunAt = state.firstRunAtMs;
+      if (firstRunAt === undefined || intent.atMs - firstRunAt > DAY_MS) return false;
+      const n = (state.day1Messages ?? 0) + 1;
+      if (n > DAY1_MESSAGE_CAP) return false;
+      state.day1Messages = n;
+      push(intent.id, { type: "day1_message", n, engine: rule.engine });
+      return true;
+    }
+    case "turn-error": {
+      const day = localDay(new Date(intent.atMs));
+      const count = state.turnErrorDay === day ? (state.turnErrorsThatDay ?? 0) : 0;
+      if (count >= TURN_ERRORS_PER_DAY) return false;
+      state.turnErrorDay = day;
+      state.turnErrorsThatDay = count + 1;
+      const kind = rule.errorKind;
+      push(intent.id, { type: "turn_error", kind, engine: rule.engine });
+      if (rule.cause && isTurnErrorCause(rule.cause) && intent.causeId) {
+        push(intent.causeId, { type: "turn_error_cause", kind, cause: rule.cause, engine: rule.engine });
+      }
+      return true;
+    }
+    case "active-day": {
+      const day = localDay(new Date(intent.atMs));
+      if (state.lastActiveDay === day) return false;
+      state.lastActiveDay = day;
+      push(intent.id, rule.event);
+      return true;
+    }
+  }
+};
+
+const isIntent = (value: unknown): value is Intent => {
+  const item = value as Partial<Intent> | null;
+  return (
+    Boolean(item && typeof item === "object") &&
+    isAnonymousCountsInstallId(item!.id) &&
+    (item!.causeId === undefined || isAnonymousCountsInstallId(item!.causeId)) &&
+    Number.isSafeInteger(item!.atMs) &&
+    Boolean(item!.rule && typeof item!.rule === "object" && typeof item!.rule.kind === "string")
+  );
+};
 
 /**
  * The queue as kept: counts older than the worker takes are dropped, and when
@@ -285,8 +435,9 @@ export class AnonymousCounts {
   private sending = false;
   /** Aborts a send in flight when the counts are turned off. */
   private inFlight: AbortController | null = null;
-  /** Counts asked for while the counts file couldn't be read. */
-  private pending: Array<() => Promise<boolean>> = [];
+  /** Intents the spool couldn't take yet (its folder unwritable), written on the next round. */
+  private unspooled: Intent[] = [];
+  private readonly spoolDir: string;
   private readonly environment: AnonymousCountsOptions["environment"];
 
   constructor(private readonly options: AnonymousCountsOptions) {
@@ -296,14 +447,25 @@ export class AnonymousCounts {
       "telemetry",
       "anonymous-counts.json",
     );
+    this.spoolDir = path.join(options.stellaDataDirPath, "telemetry", SPOOL_DIR);
   }
 
   private available(): boolean {
     return ANONYMOUS_COUNTS_ENABLED && platform() !== null && !this.options.isSelfHosted();
   }
 
+  /** Sending and merging: only while the setting reads "on" from disk. */
   private active(): boolean {
-    return this.available() && getAnonymousCountsEnabled(this.options.stellaDataDirPath);
+    return this.available() && this.consent() === "on";
+  }
+
+  /** Writing a count down: also while the setting can't be read (it is sent only once it reads "on"). */
+  private writable(): boolean {
+    return this.available() && this.consent() !== "off";
+  }
+
+  private consent(): "on" | "off" | "unknown" {
+    return readAnonymousCountsConsent(this.options.stellaDataDirPath);
   }
 
   status(): AnonymousCountsStatus {
@@ -317,7 +479,8 @@ export class AnonymousCounts {
     if (!this.available() || this.timer) return;
     // first_run is written down at once, so a quit in the first seconds can't lose it;
     // it is sent with the rest a few seconds in (or on the next start).
-    if (this.active()) void this.ensureFirstRun().catch(() => undefined);
+    if (this.writable()) void this.note(() => this.firstRunIntents()).catch(() => undefined);
+    else void this.discardIfOff();
     const tick = () => void this.tick();
     setTimeout(tick, START_DELAY_MS).unref();
     this.timer = setInterval(tick, TICK_MS);
@@ -336,7 +499,7 @@ export class AnonymousCounts {
     if (!enabled) {
       // Turned off: nothing more leaves, including what was waiting or on its way.
       this.inFlight?.abort();
-      this.pending = [];
+      this.unspooled = [];
       if (this.retryTimer) clearTimeout(this.retryTimer);
       this.retryTimer = null;
       await this.clearQueue();
@@ -347,55 +510,15 @@ export class AnonymousCounts {
     return this.status();
   }
 
-  async record(request: AnonymousCountRequest): Promise<void> {
-    if (!this.active()) return;
-    const queued = await this.attempt(async () => {
-      await this.ensureFirstRun();
-      const planQueued = await this.notePlan();
-      const signInQueued = await this.noteSignedIn();
-      const resolved = await this.resolve(request);
-      return resolved || planQueued || signInQueued;
-    });
-    if (queued) void this.flush();
-  }
-
-  /**
-   * Runs `work`; when the counts file can't be read right now, keeps it to run
-   * again on the next round (a tick or a retry) instead of losing the count.
-   */
-  private async attempt(work: () => Promise<boolean>): Promise<boolean> {
-    try {
-      return await work();
-    } catch (error) {
-      if (!(error instanceof CountsUnavailable)) throw error;
-      if (this.pending.length < MAX_PENDING) this.pending.push(work);
-      this.scheduleRetry();
-      return false;
-    }
-  }
-
-  /** Runs the counts held back while the counts file couldn't be read. */
-  private async runPending(): Promise<void> {
-    const waiting = this.pending;
-    this.pending = [];
-    for (const [index, work] of waiting.entries()) {
-      if (!this.active()) return;
-      try {
-        await work();
-      } catch (error) {
-        // Still unreadable: keep this one and the rest, in order, for the next round.
-        this.pending = [...waiting.slice(index), ...this.pending].slice(0, MAX_PENDING);
-        if (!(error instanceof CountsUnavailable)) throw error;
-        return;
-      }
-    }
-  }
-
   private async clearQueue(): Promise<void> {
     await this.serial(async () => {
+      const names = await readdir(this.spoolDir).catch(() => [] as string[]);
+      await Promise.all(names.map((name) => unlink(path.join(this.spoolDir, name)).catch(() => undefined)));
+      // Nothing counted here yet: nothing to clear (and no install id to make).
+      if (!this.state && !(await stat(this.statePath).catch(() => null))) return;
       const state = await this.load();
-      state.queue = [];
-      await this.save(state);
+      if (state.queue.length === 0) return;
+      await this.save({ ...cloneState(state), queue: [] });
     }).catch(async (error: unknown) => {
       if (!(error instanceof CountsUnavailable)) throw error;
       // Can't read it now: try again shortly, so turning the counts off always empties the queue.
@@ -403,20 +526,69 @@ export class AnonymousCounts {
     });
   }
 
-  /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
-  private notePlan(): Promise<boolean> {
-    const plan = connectedPlan(this.options.stellaDataDirPath);
-    return plan ? this.planConnected(plan) : Promise.resolve(false);
+  async record(request: AnonymousCountRequest): Promise<void> {
+    if (!this.writable()) return;
+    const queued = await this.note(async () => [
+      ...this.firstRunIntents(),
+      ...this.planIntents(),
+      ...this.signedInIntents(),
+      ...(await this.requestIntents(request)),
+    ]);
+    if (queued) void this.flush();
   }
 
-  /** Counted for installs whose first run was counted, so updating installs that already had a plan don't show up. */
-  private planConnected(plan: InstallSourcePlan): Promise<boolean> {
-    return this.enqueueWhen((state) => {
-      const key = `plan_connected:${plan}`;
-      if (state.firstRunAtMs === undefined || state.recorded[key]) return null;
-      state.recorded[key] = true;
-      return { type: "plan_connected", plan };
+  /** The account changed: count a new install's first sign-in as it happens. */
+  async accountChanged(): Promise<void> {
+    if (!this.writable()) return;
+    if (await this.note(() => [...this.firstRunIntents(), ...this.signedInIntents()])) void this.flush();
+  }
+
+  /** The stella.sh guide this install was downloaded from, once. */
+  async recordInstallSource(guide: string): Promise<void> {
+    if (!this.writable() || !isInstallGuideId(guide)) return;
+    const queued = await this.note(() => [
+      ...this.firstRunIntents(),
+      ...this.wanted("install_source", { kind: "once", event: { type: "install_source", guide } }),
+    ]);
+    if (queued) void this.flush();
+  }
+
+  /**
+   * Writes what was asked for to the spool (each call's intents in a file of
+   * their own, flushed to disk) and then merges the spool into the counts
+   * state. Resolves whether anything new was queued to send.
+   */
+  private async note(make: () => Intent[] | Promise<Intent[]>): Promise<boolean> {
+    const intents = await make();
+    if (intents.length > 0) await this.spool(intents);
+    return await this.merge();
+  }
+
+  private intent(rule: IntentRule, withCause = false): Intent {
+    return { id: randomUUID(), ...(withCause ? { causeId: randomUUID() } : {}), atMs: Date.now(), rule };
+  }
+
+  /**
+   * The intent unless the state in memory already shows it counted. With no
+   * state in memory (its file couldn't be read) it is written down anyway:
+   * the merge drops it if it was.
+   */
+  private wanted(key: string, rule: IntentRule): Intent[] {
+    return this.state?.recorded[key] ? [] : [this.intent(rule)];
+  }
+
+  private firstRunIntents(): Intent[] {
+    return this.wanted("first_run", {
+      kind: "once",
+      event: { type: "first_run", existingInstall: getOnboardingCompleted(this.options.stellaDataDirPath) },
     });
+  }
+
+  /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
+  private planIntents(plan = connectedPlan(this.options.stellaDataDirPath)): Intent[] {
+    if (!plan) return [];
+    if (this.state && this.state.firstRunAtMs === undefined && this.state.recorded.first_run) return [];
+    return this.wanted(`plan_connected:${plan}`, { kind: "new-install-once", event: { type: "plan_connected", plan } });
   }
 
   /**
@@ -424,33 +596,10 @@ export class AnonymousCounts {
    * installs whose first run was counted, so updating installs that were
    * already signed in don't show up.
    */
-  private noteSignedIn(): Promise<boolean> {
-    if (!this.options.hasAccount()) return Promise.resolve(false);
-    return this.enqueueWhen((state) => {
-      if (state.firstRunAtMs === undefined || state.recorded.signed_in) return null;
-      state.recorded.signed_in = true;
-      return { type: "signed_in" };
-    });
-  }
-
-  /** The account changed: count a new install's first sign-in as it happens. */
-  async accountChanged(): Promise<void> {
-    if (!this.active()) return;
-    const queued = await this.attempt(async () => {
-      await this.ensureFirstRun();
-      return await this.noteSignedIn();
-    });
-    if (queued) void this.flush();
-  }
-
-  /** The stella.sh guide this install was downloaded from, once. */
-  async recordInstallSource(guide: string): Promise<void> {
-    if (!this.active() || !isInstallGuideId(guide)) return;
-    const queued = await this.attempt(async () => {
-      await this.ensureFirstRun();
-      return await this.enqueueOnce({ type: "install_source", guide });
-    });
-    if (queued) void this.flush();
+  private signedInIntents(): Intent[] {
+    if (!this.options.hasAccount()) return [];
+    if (this.state && this.state.firstRunAtMs === undefined && this.state.recorded.first_run) return [];
+    return this.wanted("signed_in", { kind: "new-install-once", event: { type: "signed_in" } });
   }
 
   private async engine(): Promise<AnonymousCountEngine> {
@@ -460,99 +609,149 @@ export class AnonymousCounts {
     );
   }
 
-  private async resolve(request: AnonymousCountRequest): Promise<boolean> {
+  private async requestIntents(request: AnonymousCountRequest): Promise<Intent[]> {
     switch (request?.type) {
       case "engine_chosen":
       case "first_reply":
-        return await this.enqueueOnce({ type: request.type, engine: await this.engine() });
+        return this.state?.recorded[request.type]
+          ? []
+          : [this.intent({ kind: "once", event: { type: request.type, engine: await this.engine() } })];
       case "setup_step":
         return isSetupStep(request.step)
-          ? await this.enqueueOnce({ type: "setup_step", step: request.step })
-          : false;
+          ? this.wanted(`setup_step:${request.step}`, { kind: "once", event: { type: "setup_step", step: request.step } })
+          : [];
       case "plan_connected":
-        return isInstallSourcePlan(request.plan) ? await this.planConnected(request.plan) : false;
+        return isInstallSourcePlan(request.plan) ? this.planIntents(request.plan) : [];
       case "message_sent": {
-        const engine = await this.engine();
-        return await this.enqueueWhen((state) => {
-          const firstRunAt = state.firstRunAtMs;
-          if (firstRunAt === undefined || Date.now() - firstRunAt > DAY_MS) return null;
-          const n = (state.day1Messages ?? 0) + 1;
-          if (n > DAY1_MESSAGE_CAP) return null;
-          state.day1Messages = n;
-          return { type: "day1_message", n, engine };
-        });
+        const state = this.state;
+        if (state && (state.firstRunAtMs === undefined || Date.now() - state.firstRunAtMs > DAY_MS)) return [];
+        return [this.intent({ kind: "day1", engine: await this.engine() })];
       }
       case "turn_error": {
-        if (!isTurnErrorKind(request.kind)) return false;
-        const kind = request.kind;
-        const engine = await this.engine();
-        const counted = await this.enqueueWhen((state) => {
-          const today = localDay();
-          const count = state.turnErrorDay === today ? (state.turnErrorsThatDay ?? 0) : 0;
-          if (count >= TURN_ERRORS_PER_DAY) return null;
-          state.turnErrorDay = today;
-          state.turnErrorsThatDay = count + 1;
-          return { type: "turn_error", kind, engine };
-        });
-        if (counted && isTurnErrorCause(request.cause)) {
-          const cause = request.cause;
-          await this.enqueueWhen(() => ({ type: "turn_error_cause", kind, cause, engine }));
-        }
-        return counted;
+        if (!isTurnErrorKind(request.kind)) return [];
+        const cause = isTurnErrorCause(request.cause) ? request.cause : undefined;
+        return [
+          this.intent(
+            { kind: "turn-error", errorKind: request.kind, ...(cause ? { cause } : {}), engine: await this.engine() },
+            Boolean(cause),
+          ),
+        ];
       }
       default:
-        return false;
+        return [];
     }
   }
 
-  private async ensureFirstRun(): Promise<void> {
-    await this.enqueueOnce({
-      type: "first_run",
-      existingInstall: getOnboardingCompleted(this.options.stellaDataDirPath),
-    });
+  /** Counts turned off (in Settings or in preferences.json): what was written down or queued here goes. */
+  private async discardIfOff(): Promise<void> {
+    if (this.available() && this.consent() === "off") await this.clearQueue().catch(() => undefined);
   }
 
   private async tick(): Promise<void> {
-    if (!this.active()) return;
-    await this.attempt(async () => {
-      await this.ensureFirstRun();
-      await this.notePlan();
-      await this.noteSignedIn();
-      const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
-      const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
-      return await this.enqueueWhen((state) => {
-        const today = localDay();
-        if (state.lastActiveDay === today) return null;
-        state.lastActiveDay = today;
-        return { type: "active_day", ...linuxSession(), ...engine };
-      });
+    if (!this.writable()) return await this.discardIfOff();
+    await this.note(async () => {
+      const today = localDay();
+      const dayDone = this.state?.lastActiveDay === today;
+      const engine = dayDone ? {} : await appEngine(this.options.getStellaAppDir?.());
+      return [
+        ...this.firstRunIntents(),
+        ...this.planIntents(),
+        ...this.signedInIntents(),
+        ...(dayDone ? [] : [this.intent({ kind: "active-day", event: { type: "active_day", ...linuxSession(), ...engine } })]),
+      ];
     }).catch(() => false);
     await this.flush();
   }
 
-  private enqueueOnce(event: AnonymousCountEvent): Promise<boolean> {
-    return this.enqueueWhen((state) => {
-      const key = onceKey(event);
-      if (!key || state.recorded[key]) return null;
-      state.recorded[key] = true;
-      if (event.type === "first_run" && !event.existingInstall) state.firstRunAtMs = Date.now();
-      return event;
-    });
+  /**
+   * Writes intents to a spool file of their own, whole or not at all. When even
+   * that fails they wait in memory (and are written on the next round).
+   */
+  private async spool(intents: Intent[]): Promise<void> {
+    const waiting = [...this.unspooled, ...intents];
+    this.unspooled = [];
+    try {
+      const first = waiting[0]!;
+      await writeDurable(
+        path.join(this.spoolDir, `${String(first.atMs).padStart(15, "0")}-${first.id}.json`),
+        JSON.stringify(waiting),
+      );
+    } catch (error) {
+      if (!(error instanceof CountsUnavailable)) throw error;
+      this.unspooled = waiting.slice(-MAX_UNSPOOLED);
+      this.scheduleRetry();
+    }
   }
 
-  private enqueueWhen(
-    decide: (state: CountsState) => AnonymousCountEvent | null,
-  ): Promise<boolean> {
+  /**
+   * Merges the spool into the counts state: a copy of the state gets every
+   * intent (in the order they were asked for, each once), is written whole, and
+   * only then replaces the state in memory and the spool files go. While the
+   * state can't be read or written the spool waits, so nothing is lost and
+   * nothing is half-counted. With the counts off the spool is thrown away.
+   */
+  private merge(): Promise<boolean> {
     return this.serial(async () => {
-      const state = await this.load();
-      const event = decide(state);
-      if (!event) return false;
-      if (state.queue.length < MAX_QUEUE || onceKey(event) !== null) {
-        state.queue.push({ eventId: randomUUID(), occurredAtMs: Date.now(), event });
-        state.queue = trimQueue(state.queue);
+      const consent = this.consent();
+      if (consent === "unknown" || !this.available()) return false;
+      if (this.unspooled.length > 0) await this.spool([]);
+      const names = (await readdir(this.spoolDir).catch(() => [] as string[]))
+        .filter((name) => name.endsWith(".json"))
+        .sort();
+      if (consent === "off") {
+        await Promise.all(names.map((name) => unlink(path.join(this.spoolDir, name)).catch(() => undefined)));
+        const held = this.state;
+        if (held && held.queue.length > 0) await this.save({ ...cloneState(held), queue: [] }).catch(() => undefined);
+        return false;
       }
-      await this.save(state);
-      return true;
+      if (names.length === 0) return false;
+      let state: CountsState;
+      try {
+        state = await this.load();
+      } catch (error) {
+        if (!(error instanceof CountsUnavailable)) throw error;
+        this.scheduleRetry();
+        return false;
+      }
+      const files: { name: string; intents: Intent[] }[] = [];
+      for (const name of names) {
+        const file = path.join(this.spoolDir, name);
+        let text: string;
+        try {
+          text = await readFile(file, "utf8");
+        } catch {
+          continue; // held right now: next round
+        }
+        try {
+          const parsed: unknown = JSON.parse(text);
+          files.push({ name, intents: Array.isArray(parsed) ? parsed.filter(isIntent) : [] });
+        } catch {
+          // Written whole by rename, so this is damage: kept aside, not merged.
+          await rename(file, `${file}.damaged`).catch(() => undefined);
+        }
+      }
+      if (files.length === 0) return false;
+      const next = cloneState(state);
+      const applied = new Set(next.applied ?? []);
+      let queued = false;
+      for (const intent of files.flatMap((file) => file.intents).sort((a, b) => a.atMs - b.atMs)) {
+        if (applied.has(intent.id)) continue;
+        applied.add(intent.id);
+        if (intent.atMs < Date.now() - MAX_EVENT_AGE_MS) continue;
+        if (applyIntent(next, intent)) queued = true;
+      }
+      next.applied = [...applied].slice(-MAX_APPLIED);
+      next.queue = trimQueue(next.queue);
+      try {
+        await this.save(next);
+      } catch (error) {
+        if (!(error instanceof CountsUnavailable)) throw error;
+        this.scheduleRetry();
+        return false;
+      }
+      // Merged and written: the spool files can go (a file that stays is merged again, as a no-op).
+      await Promise.all(files.map((file) => unlink(path.join(this.spoolDir, file.name)).catch(() => undefined)));
+      return queued;
     });
   }
 
@@ -570,7 +769,8 @@ export class AnonymousCounts {
     let release: string | undefined;
     let again = false;
     try {
-      await this.runPending();
+      // What was asked for while the counts file was held goes into the state first.
+      await this.merge();
       // Counts held back in this round: sent again on the next one, never blocking the ones behind them.
       const later = new Set<string>();
       while (this.active()) {
@@ -598,8 +798,7 @@ export class AnonymousCounts {
         if (done.size > 0) {
           await this.serial(async () => {
             const latest = await this.load();
-            latest.queue = latest.queue.filter((item) => !done.has(item.eventId));
-            await this.save(latest);
+            await this.save({ ...cloneState(latest), queue: latest.queue.filter((item) => !done.has(item.eventId)) });
           });
         }
       }
@@ -759,6 +958,9 @@ export class AnonymousCounts {
       ...(typeof parsed?.turnErrorsThatDay === "number"
         ? { turnErrorsThatDay: parsed.turnErrorsThatDay }
         : {}),
+      ...(Array.isArray(parsed?.applied)
+        ? { applied: parsed.applied.filter((id): id is string => typeof id === "string").slice(-MAX_APPLIED) }
+        : {}),
       queue: Array.isArray(parsed?.queue)
         ? trimQueue(
             parsed.queue.filter(
@@ -771,17 +973,20 @@ export class AnonymousCounts {
           )
         : [],
     };
-    this.state = state;
     // installId stays mirrored here for launchers from before install-id.
     if (!parsed || parsed.installId !== state.installId) await this.save(state);
+    else this.state = state;
     return state;
   }
 
+  /**
+   * Writes `state` whole (flushed, then renamed over the file) and only then
+   * makes it the state in memory: a write that fails (the file held by an
+   * antivirus or indexer) leaves both as they were and throws CountsUnavailable,
+   * so memory never claims a count the file doesn't have.
+   */
   private async save(state: CountsState): Promise<void> {
+    await writeDurable(this.statePath, JSON.stringify(state));
     this.state = state;
-    await mkdir(path.dirname(this.statePath), { recursive: true });
-    const temporary = `${this.statePath}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
-    await rename(temporary, this.statePath);
   }
 }

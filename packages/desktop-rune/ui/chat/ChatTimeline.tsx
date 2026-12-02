@@ -200,7 +200,6 @@ function WorkingIndicatorRow({ indicator, onVacated }: { indicator: InlineWorkin
 
 type TimelineRowProps = {
   item: TimelineListItem;
-  index: number;
   conversationId: string | null | undefined;
   latestMedia: boolean;
   liveViews: string;
@@ -243,9 +242,9 @@ function useSentRowOpening(arrivedAt: number | undefined): boolean {
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
-  function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
+  function TimelineRow({ item, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
     const opening = useSentRowOpening(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
-    const body = (
+    return (
       <col
         id={`chat-row:${item.id}`}
         w="full"
@@ -271,13 +270,11 @@ const TimelineRow = memo(
         {item.gapAfter > 0 ? <box h={item.gapAfter} /> : null}
       </col>
     );
-    return liveViews ? <ChatRowIndexContext.Provider value={index}>{body}</ChatRowIndexContext.Provider> : body;
   },
   (a, b) =>
     a.conversationId === b.conversationId &&
     a.latestMedia === b.latestMedia &&
     a.liveViews === b.liveViews &&
-    (!a.liveViews || a.index === b.index) &&
     a.indicator === b.indicator &&
     a.onVacated === b.onVacated &&
     sameItem(a.item, b.item),
@@ -546,17 +543,19 @@ export const ChatTimeline = memo(function ChatTimeline({
               </col>
             ) : null}
             <list {...column} estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
+              {/* Keep the row index outside the memoized content. Any nested View (a card or a fenced
+                  widget in reply text) can then pause offscreen without redrawing ordinary rows. */}
               {listItems.map((item, index) => (
-                <TimelineRow
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  conversationId={conversationId}
-                  latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
-                  liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
-                  indicator={item.type === "working-indicator" ? indicator : undefined}
-                  onVacated={setIndicatorVacated}
-                />
+                <ChatRowIndexContext.Provider key={item.id} value={index}>
+                  <TimelineRow
+                    item={item}
+                    conversationId={conversationId}
+                    latestMedia={item.type === "message" && item.row.id === latestMediaRowId}
+                    liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
+                    indicator={item.type === "working-indicator" ? indicator : undefined}
+                    onVacated={setIndicatorVacated}
+                  />
+                </ChatRowIndexContext.Provider>
               ))}
               {tail ? (
                 <col key={TAIL_ROW_KEY} id={TAIL_ROW_KEY} w="full" arrivesWhole>

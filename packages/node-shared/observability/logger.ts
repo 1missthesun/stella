@@ -142,14 +142,20 @@ export const createObservabilityLogger = (
   const truncatedChannels = new Set<LogChannel>();
   const openFiles = new Map<LogChannel, number>();
 
-  const closeAllFiles = (): void => {
-    closed = true;
+  // Closes the open files only: the next write opens them again (a new day's files, say).
+  const closeOpenFiles = (): void => {
     for (const fd of openFiles.values()) {
       try {
         closeSync(fd);
       } catch {}
     }
     openFiles.clear();
+  };
+
+  // For good: the logger's owner is gone (a host generation was swapped out), so nothing is written after this.
+  const closeLogger = (): void => {
+    closed = true;
+    closeOpenFiles();
   };
 
   const ensureDir = (): boolean => {
@@ -207,7 +213,7 @@ export const createObservabilityLogger = (
     if (stamp === currentStamp) return;
     currentStamp = stamp;
     truncatedChannels.clear();
-    closeAllFiles();
+    closeOpenFiles();
     sweepRetention(now);
   };
 
@@ -320,6 +326,6 @@ export const createObservabilityLogger = (
     warn: (event, fields) => write("process", "warn", event, fields),
     error: (event, fields) => write("error", "error", event, fields),
     crash,
-    close: closeAllFiles,
+    close: closeLogger,
   };
 };

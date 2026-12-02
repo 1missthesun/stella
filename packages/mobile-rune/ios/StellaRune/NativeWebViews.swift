@@ -129,9 +129,18 @@ final class NativeWebViews: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
       return
     }
     let shape = (page.view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+    // The cuts as one shape first: a button over a glass bar (the Inbox circle beside the
+    // composer, an icon on its glass) overlaps the bar's cut, and under even-odd a spot covered
+    // twice would show the page again.
+    var holes: CGPath?
+    for (r, k) in page.cuts {
+      let cut = CGMutablePath()
+      addRoundedRect(cut, r, k)
+      holes = holes.map { $0.union(cut) } ?? cut
+    }
     let path = CGMutablePath()
     path.addRect(page.view.bounds)
-    for (r, k) in page.cuts { addRoundedRect(path, r, k) }
+    if let holes { path.addPath(holes) }
     shape.frame = page.view.bounds
     shape.fillRule = .evenOdd
     shape.path = path

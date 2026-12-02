@@ -79,6 +79,8 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.h = None;
             inner.id = None;
             root = crate::style::paint(root, &inner);
+            #[cfg(feature = "webview")]
+            crate::view::set_web_floor(eng, node);
             root = crate::view::children(s, eng, node, n, root);
             for l in eng.tree.lifted_in(node) {
                 #[cfg(feature = "webview")]

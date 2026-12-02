@@ -77,6 +77,7 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
             inner.h = None;
             inner.id = None;
             root = crate::style::paint(root, &inner);
+            crate::view::set_web_floor(eng, node);
             root = crate::view::children(s, eng, node, n, root);
             // A layer lifted above one showing a page (a popover or the persistent bottom bar,
             // raised above a webview regardless of mount order) paints over the page, as CSS would.

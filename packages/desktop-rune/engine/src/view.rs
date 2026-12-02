@@ -18,6 +18,9 @@ pub fn rune_key(n: u32, p: &Props) -> String {
 thread_local! {
     /// Building an element painted over a webview: its painting descendants mark where they draw.
     static OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The lowest window-layer order a page of the window being built paints at (`web_floor`),
+    /// when it has pages.
+    static WEB_FLOOR: std::cell::Cell<Option<i16>> = const { std::cell::Cell::new(None) };
     /// Building inside a `style::lands_whole` element: what sets no `enter`/`exit` lands whole too.
     static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The size each `size` listener last reported, so a rect that only moved (content scrolling
@@ -102,9 +105,10 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
         }
         let p = &child.props;
         let positioned = p.absolute.is_some() || p.inset.is_some() || paint_order(p) != 0;
-        let over = positioned
+        let over = (positioned
             && !toward_web.iter().any(|(j, _)| *j == i)
-            && toward_web.iter().any(|(j, order)| paint_order(p) > *order || (paint_order(p) == *order && i > *j));
+            && toward_web.iter().any(|(j, order)| paint_order(p) > *order || (paint_order(p) == *order && i > *j)))
+            || (!eng.tree.web_above.contains(c) && raised_over_web(p));
         let mut ce = if over { build_over(s, eng, *c) } else { build(s, eng, *c) };
         if rides && p.enter.is_none() && p.exit.is_none() {
             ce = crate::fx::ride(ce, *c);
@@ -168,6 +172,47 @@ fn inner_layout(p: &Props) -> Props {
 /// A riding menu itself, its content's layout left to the box inside (`inner_layout`).
 fn outer_layout(p: &Props) -> Props {
     Props { pad: None, px: None, py: None, pt: None, pr: None, pb: None, pl: None, gap: None, row_gap: None, align: None, justify: None, center: false, wrap: false, columns: None, ..crate::fx::without_chrome(p) }
+}
+
+/// Before building `window`: the lowest layer order its pages paint at. A page's order is that of
+/// its nearest lifted (`fixed`, anchored) or layer-raised (`raise: { order }`) ancestor; one in the
+/// window's own flow paints under every layer.
+pub fn set_web_floor(eng: &Engine, window: u32) {
+    let floor = if eng.tree.web_above.is_empty() {
+        None
+    } else {
+        eng.tree
+            .live
+            .iter()
+            .filter(|&&l| eng.tree.get(l).is_some_and(|n| n.kind == Kind::Webview) && eng.tree.window_of(l) == Some(window))
+            .map(|&l| web_layer_order(eng, l))
+            .min()
+    };
+    WEB_FLOOR.set(floor);
+}
+
+fn web_layer_order(eng: &Engine, web: u32) -> i16 {
+    let mut id = web;
+    for _ in 0..4096 {
+        let Some(n) = eng.tree.get(id) else { break };
+        if n.props.lifted() || matches!(n.props.raise, Some(crate::props::RaiseP::Layer { .. })) {
+            return paint_order(&n.props);
+        }
+        if n.parent == 0 || n.kind == Kind::Window {
+            break;
+        }
+        id = n.parent;
+    }
+    i16::MIN
+}
+
+/// Whether `p` is raised to a window layer (`raise: { order }`, keeping its place in the tree)
+/// above a page of its window: CSS would paint it over that page, as it does a `fixed` layer.
+fn raised_over_web(p: &Props) -> bool {
+    match (p.raise.as_ref(), WEB_FLOOR.get()) {
+        (Some(crate::props::RaiseP::Layer { order }), Some(floor)) => *order > floor,
+        _ => false,
+    }
 }
 
 /// Builds an element CSS would paint over a webview (a positioned later sibling of the

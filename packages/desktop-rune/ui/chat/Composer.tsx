@@ -37,6 +37,8 @@ import { useRealtimeVoiceToggle } from "./realtime-voice-toggle";
 import { useViewport } from "../kit/viewport";
 import { useComputerModelKnown } from "../settings/model-preferences";
 
+import { CHAT_GLIDE } from "./glide";
+import { COMPOSER_INBOX_SIZE, ComposerInboxButton, PHONE_COMPOSER_INBOX_SIZE } from "./ComposerInboxButton";
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
 
@@ -46,7 +48,8 @@ const PHONE_PILL_H = 56;
 /** How far the phone's composer text follows a larger system text size. */
 const PHONE_TEXT_SCALE = 1.6;
 const EXPANDED_RADIUS = 20;
-const SHELL_SPRING = { dur: 0.35, bounce: 0 };
+/** The shell resizes on the timeline's growth spring, so the chat above glides in lockstep with it. */
+const SHELL_SPRING = CHAT_GLIDE;
 const LINE = fontSize.md * 1.5;
 /** packages/mobile's composer TextInput: Manrope 16, -0.2 tracking, a 22 pt line in the pill and 24 once expanded. */
 const PHONE_TEXT = { size: 16, tracking: -0.2, pillLine: 22, expandedLine: 24 } as const;
@@ -307,6 +310,7 @@ function ComposerImpl({
       : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: phone ? 10 : 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
+  const inbox = variant === "full";
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
   // The desktop's + is a raised glass droplet inside the pill; the phone's keeps the pill's own glass.
   const insetGlassAdd = !sidebar && !viewer && !phone;
@@ -354,7 +358,7 @@ function ComposerImpl({
     </box>
   );
   const rightControls = (
-    <row key="right" shrink={false} align="center" gap={8}>
+    <row key="right" shrink={false} align="center" gap={8} matched={`${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
       {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
@@ -383,10 +387,18 @@ function ComposerImpl({
   return (
     <col w="full" shrink={false} align="center" justify="end" {...column} textScale={PHONE_TEXT_SCALE} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
+      {/* The chat's composer has its Inbox outside the pill's left edge (desktop master's layout),
+          bottom-aligned with the pill as it grows; the + stays inside the pill. */}
+      <row w="full" maxW={shellMaxW} align="end" gap={phone ? 8 : 10}>
+      {inbox ? (
+        <box key="outer-inbox" shrink={false} pb={(pillH - (phone ? PHONE_COMPOSER_INBOX_SIZE : COMPOSER_INBOX_SIZE)) / 2}>
+          <ComposerInboxButton />
+        </box>
+      ) : null}
       <col
         id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}
-        w="full"
-        maxW={shellMaxW}
+        grow={1}
+        minW={0}
         minH={pillH}
         pad={1}
         radius={radius}
@@ -394,12 +406,13 @@ function ComposerImpl({
         fill={chromeGlass(tokens).composer.fill ?? (viewer || overViewer ? "transparent" : undefined)}
         border={isDragOver ? look.dragBorder : chromeGlass(tokens).composer.border}
         shadows={isDragOver ? look.dragRing : undefined}
-        // On the phone the field is a native text view placed over this box each frame; a box that
-        // springs to its new height would hold the view short of its text (pasted lines scrolling
-        // under its top edge) for the spring's length, so it changes size in the frame its text
-        // does, as the React Native app's composer does.
-        motion={phone ? undefined : SHELL_SPRING}
-        layout={phone ? undefined : SHELL_SPRING.dur}
+        // The shell grows and shrinks on the chat's glide (glide.ts), the end-clearance row above
+        // it on the same spring, so the messages move with its top edge. On the phone the field
+        // is a native text view placed at its drawn box every frame (NativeFields), so it rides
+        // the spring with the glass: its text stays put against the bottom while the top edge
+        // rises over it.
+        motion={SHELL_SPRING}
+        layout={SHELL_SPRING.dur}
         onSize={phone && variant === "full" ? (r) => notePhoneComposerPill(r.h + column.pb) : undefined}
       >
         {hasAttachedChips ? (
@@ -408,11 +421,10 @@ function ComposerImpl({
           </row>
         ) : null}
         <BrowserAttachmentTray />
-        {/* The phone's shell takes its new size in one frame (above), so what changes inside it
-            does too: without this, controls that move between the pill row and the expanded
-            toolbar fade out where they were (below a shell that has already shrunk to the pill)
-            while their new copies fade in. */}
-        <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer" instant={phone}>
+        {/* The controls move between the pill row and the expanded toolbar (a remount): `matched`
+            carries each from where it was drawn on the shell's spring, so it never jumps a frame
+            ahead of the glass or fades out under a shell that has already changed. */}
+        <col w="full" gap={isExpanded ? 8 : 0} role="form" label="chat-composer">
           <row
             w="full"
             align="center"
@@ -422,7 +434,11 @@ function ComposerImpl({
             pl={isExpanded ? 0 : insetGlassAdd ? 5 : sidebar ? 6 : 8}
             pr={isExpanded ? 0 : sidebar ? 6 : 8}
           >
-            {isExpanded ? hiddenFileInput : <box key="add">{addMenu}</box>}
+            {isExpanded ? hiddenFileInput : (
+              <box key="add" matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
+                {addMenu}
+              </box>
+            )}
             {field}
             {isExpanded ? null : hiddenFileInput}
             {isExpanded ? null : rightControls}
@@ -430,7 +446,7 @@ function ComposerImpl({
           {/* packages/mobile's dictation takes the toolbar's place: no plus, its own controls in one row. */}
           {isExpanded && !(phone && dictationBelow) ? (
             <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
-              <row align="center" gap={4}>
+              <row align="center" gap={4} matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
                 {addMenu}
               </row>
               {rightControls}
@@ -450,6 +466,7 @@ function ComposerImpl({
           ) : null}
         </col>
       </col>
+      </row>
       {previewScreenshot && previewScreenshotIndex !== null ? <ScreenshotPreviewOverlay screenshot={previewScreenshot} index={previewScreenshotIndex} onClose={() => setPreviewScreenshotIndex(null)} /> : null}
       {modelMentionTrigger && suggestionsActive ? (
         <ComposerModelMentionMenu ref={modelMentionMenuRef} trigger={modelMentionTrigger} anchorTo={`${inputId}-box`} onSelect={selectModelMention} onDismiss={() => setModelMentionTrigger(null)} />

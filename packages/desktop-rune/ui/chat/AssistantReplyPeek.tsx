@@ -5,6 +5,8 @@ import { chromeGlass, GlassSheen } from "../shell/glass";
 import { derive, fontSize, mixOklch, useTokens } from "../theme";
 
 export type AssistantReplyPeekProps = { text: string; onJumpToBottom: () => void; onDismiss: () => void };
+/** How much higher than its resting 6 pt the pill floats (points): over what sits above the composer. */
+type PeekLift = { lift?: number };
 
 /** Height of the peek pill; its ends are fully round, like the composer pill under it. */
 const PEEK_H = 40;
@@ -17,7 +19,7 @@ const DISMISS_ICON = withStroke(Icons.stella.X, 2);
  * opaque pill of the same tint under Reduce Transparency). Pressing the text jumps to the reply;
  * the round × at the end dismisses it.
  */
-export function AssistantReplyPeek({ text, onJumpToBottom, onDismiss }: AssistantReplyPeekProps) {
+export function AssistantReplyPeek({ text, onJumpToBottom, onDismiss, lift = 0 }: AssistantReplyPeekProps & PeekLift) {
   const t = useT();
   const tokens = useTokens();
   const m = chromeGlass(tokens).composer;
@@ -25,7 +27,7 @@ export function AssistantReplyPeek({ text, onJumpToBottom, onDismiss }: Assistan
   const r = PEEK_H / 2;
   return (
     <row
-      absolute={{ left: 0, right: 0, bottom: 6 }}
+      absolute={{ left: 0, right: 0, bottom: 6 + lift }}
       raise={30}
       role="status"
       h={PEEK_H}

@@ -28,7 +28,8 @@ import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
-import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
+import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
+import { CHAT_GLIDE } from "./glide";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
@@ -90,8 +91,11 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
 });
 
 const AboveComposerCards = memo(function AboveComposerCards({ conversationId, flags }: { conversationId: string | null; flags: ChatScrollFlagStore }) {
-  // The phone's chat scrolls behind this stack: its quiet line shows only at the chat's end.
-  const away = useChatScrollFlag(flags, "showScrollButton") && onPhone();
+  // The phone's chat scrolls behind this stack: its quiet line shows only at the chat's end. Over
+  // the full-bleed viewer no chat shows behind it, so the line stays (its room is kept either way,
+  // and an empty band would open between the viewer's row and the composer).
+  const overViewer = Boolean(useFileViewer().fileId);
+  const away = useChatScrollFlag(flags, "showScrollButton") && onPhone() && !overViewer;
   return (
     <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
@@ -384,10 +388,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
       if (Math.abs(before - r.h) < 0.5) return;
       stackHRef.current = r.h;
       const state = list.ref.current?.getState();
-      if (before > 0 && r.h > before && state && state.contentLength - state.scrollLength - state.scroll <= KEEP_END_PX) keepEndRef.current = true;
+      // A list following its end rides the end-clearance row as it glides (ChatTimeline); one
+      // resting just short of it is put there.
+      if (before > 0 && r.h > before && state && !flags.get().isFollowingLatest && state.contentLength - state.scrollLength - state.scroll <= KEEP_END_PX) keepEndRef.current = true;
       setComposerStackH(r.h);
     },
-    [list.ref],
+    [list.ref, flags],
   );
   useEffect(() => {
     if (!keepEndRef.current) return;
@@ -395,7 +401,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     scrollToBottom("instant");
   }, [composerStackH, scrollToBottom]);
   // packages/mobile's chat list sits 12 pt from the screen's sides (CHAT_HORIZONTAL_INSET).
-  const contentStyle = useMemo<LegendContentStyle>(() => ({ ...FULL_CHAT_CONTENT_STYLE, ...(onPhone() ? { paddingLeft: 12, paddingRight: 12 } : {}), paddingBottom: CONTENT_PAD_BOTTOM + composerStackH + composerBottom - COMPOSER_OVERLAP }), [composerStackH, composerBottom]);
+  const contentStyle = useMemo<LegendContentStyle>(() => (onPhone() ? { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: 12, paddingRight: 12 } : FULL_CHAT_CONTENT_STYLE), []);
+  // The composer stack's room at the list's end rides the list as its last row and glides on the
+  // composer shell's spring (TimelineEndClearanceContext), so as the composer grows or shrinks
+  // (more lines, dictation, a card above it) the messages move with its top edge; only the fixed
+  // part stays as viewport padding.
+  const endClearance = composerStackH + composerBottom - COMPOSER_OVERLAP;
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext, conversationId });
 
   const replyComposerRef = useRef(composer);
@@ -475,6 +486,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>
+                  <TimelineEndClearanceContext.Provider value={endClearance}>
                   <ConversationEvents
                     messages={messages}
                     conversationId={conversationId}
@@ -490,21 +502,27 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                     estimatedItemSize={140}
                     extraTail={chatTail}
                   />
+                  </TimelineEndClearanceContext.Provider>
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
+          {/* Two layers. The outer rides the keyboard over a viewer and takes no spring: on an
+              element with `motion` every prop change eases on it, the keyboard's per-frame lift
+              too, and the composer trailed the keyboard. On the desktop it resizes on the
+              timeline's growth spring, so the cards above the composer and the end-clearance
+              row move with its glass in lockstep (the phone's shell glides on its own, its stack
+              moving with the keyboard). The inner carries the immersive fade. */}
           <col
             absolute={{ left: 0, right: 0, bottom: overViewer ? barBase : composerBottom }}
             fixed={overViewer}
             keyboard={overViewer ? { lift: barBase } : undefined}
             raise={overViewer ? PHONE_VIEWER_COMPOSER_RAISE : 2}
-            opacity={viewerImmersive ? 0 : 1}
-            motion={overViewer ? IMMERSIVE_FADE : undefined}
-            inert={viewerImmersive}
+            motion={onPhone() ? undefined : CHAT_GLIDE}
             onLayout={onComposerStackLayout}
           >
+          <col w="full" opacity={viewerImmersive ? 0 : 1} motion={overViewer ? IMMERSIVE_FADE : undefined} inert={viewerImmersive}>
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} flags={flags} />
@@ -520,6 +538,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(null)}
             </col>
+          </col>
           </col>
           <ScrollToBottomSlot
             flags={flags}

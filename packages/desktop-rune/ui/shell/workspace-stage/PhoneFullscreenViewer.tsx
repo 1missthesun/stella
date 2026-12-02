@@ -22,7 +22,7 @@ import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { chromeGlass, GlassSheen } from "../glass";
-import { notePhoneMoment, phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { notePhoneMoment, notePhoneViewerRowTop, phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -1092,6 +1092,14 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const isVisualMedia = shown?.kind === "image" || shown?.kind === "video";
   const immersive = Boolean(open && isVisualMedia && chromeHidden);
   const chromeGone = useDelayedHidden(!immersive, 220);
+  // Where the bottom row starts, for the chat's new-reply peek to sit above (ChatColumn); none
+  // while it is away (closed, or faded for immersive media).
+  const rowShown = Boolean(shown && open && !immersive);
+  const noteRowTop = useCallback((r: { y: number }) => notePhoneViewerRowTop(r.y), []);
+  useEffect(() => {
+    if (!rowShown) notePhoneViewerRowTop(null);
+  }, [rowShown]);
+  useEffect(() => () => notePhoneViewerRowTop(null), []);
 
   const { detail: meta } = useViewerItem(shown?.id ?? null);
   const { items: siblings, index: siblingIndex, sets: siblingSets, set: siblingSet } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
@@ -1251,6 +1259,10 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
 
       {/* 2. Bottom floating Liquid Glass thumb-zone stack above the persistent bottom tab bar: on-demand filmstrip + 3-element row + full-width composer. */}
       {shown && open ? (
+        // Two layers: the outer rides the keyboard and takes no spring, so the lift lands in the
+        // frame the engine computes it (on an element with `motion` every prop change, the
+        // keyboard's per-frame `y` too, eases on it: the row trailed the keyboard); the inner
+        // carries the immersive fade and slide on its spring.
         <col
           id="phone-viewer-bottom-stack"
           absolute={{ left: 0, right: 0, bottom: 0 }}
@@ -1259,12 +1271,16 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           raise={CHROME_RAISE}
           enter={NO_PRESENCE}
           exit={NO_PRESENCE}
+        >
+        <col
+          w="full"
           opacity={immersive ? 0 : 1}
           y={immersive ? 18 : 0}
           fadeThrough
           motion={justOpened ? INSTANT : { dur: 0.22, bounce: 0 }}
           hidden={chromeGone}
           inert={immersive}
+          onLayout={noteRowTop}
         >
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} viewportWidth={geo.viewportWidth} /> : null}
           <FloatingThumbBar
@@ -1281,6 +1297,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
             onClose={() => fileViewer.close()}
             onStatus={flashStatus}
           />
+        </col>
         </col>
       ) : null}
     </col>

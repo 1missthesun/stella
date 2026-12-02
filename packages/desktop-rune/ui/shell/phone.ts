@@ -183,5 +183,26 @@ const subscribeComposerReach = (listener: () => void) => {
 const readComposerReach = () => composerReach;
 /** How far the chat's composer reaches up from its bottom edge (its pill, or the cards above it); 0 before it has laid out. */
 export const usePhoneComposerReach = () => useSyncExternalStore(subscribeComposerReach, readComposerReach, readComposerReach);
+/**
+ * The top edge (window points) of the full-bleed viewer's bottom row (its close / title / turn
+ * controls, and the filmstrip when open) while it shows over the chat's composer; null otherwise.
+ * The chat's new-reply peek, which floats over the composer stack, sits above it instead of on it.
+ */
+let viewerRowTop: number | null = null;
+const viewerRowListeners = new Set<() => void>();
+export const notePhoneViewerRowTop = (top: number | null) => {
+  const next = top === null ? null : Math.round(top);
+  if (next === viewerRowTop) return;
+  viewerRowTop = next;
+  for (const listener of viewerRowListeners) listener();
+};
+const subscribeViewerRow = (listener: () => void) => {
+  viewerRowListeners.add(listener);
+  return () => {
+    viewerRowListeners.delete(listener);
+  };
+};
+const readViewerRowTop = () => viewerRowTop;
+export const usePhoneViewerRowTop = () => useSyncExternalStore(subscribeViewerRow, readViewerRowTop, readViewerRowTop);
 /** Paint order of the chat's composer while the phone's full-bleed viewer is open: over the viewer (44) and its row (46), under the tab bar (48). */
 export const PHONE_VIEWER_COMPOSER_RAISE = 47;

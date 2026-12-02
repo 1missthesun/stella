@@ -25,10 +25,12 @@ export type IconProps = {
   id?: string;
   title?: string;
   opacity?: number;
+  /** Its colour while its nearest hover group is hovered. */
+  hoverColor?: string;
 };
 
 /** A catalog icon drawn by the engine, tinted with `color` (currentColor) unless it names its own colours. */
-export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity }: IconProps) {
+export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor }: IconProps) {
   const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
-  return <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} spin={spin} title={title} opacity={opacity} />;
+  return <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} spin={spin} title={title} opacity={opacity} />;
 }

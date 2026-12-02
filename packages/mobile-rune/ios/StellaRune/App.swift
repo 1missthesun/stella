@@ -457,14 +457,27 @@ final class KeyboardWatch {
     }
     let dur = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
     let curve = (info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+    // A move that starts before the last one has landed (the keyboard called back up while it is
+    // still going down, or put away again as it settles) starts from where the riders are drawn
+    // now, on a probe with nothing else on it. Animated from its current state instead, UIKit
+    // stacked the new animation (additive) on the old one, which runs ahead by `timeOffset` and
+    // so shows its start values again in its last moments: until the new one was committed the
+    // pair read as nonsense for a frame or two (the composer leaping hundreds of points ahead of
+    // the keyboard, or dropping to the bottom under it, then snapping back).
+    let from = live
+    probe.layer.removeAllAnimations()
+    UIView.performWithoutAnimation {
+      probe.frame = CGRect(x: 0, y: from, width: 1, height: 1)
+    }
     guard dur > 0 else {
-      probe.layer.removeAllAnimations()
-      probe.frame = CGRect(x: 0, y: end, width: 1, height: 1)
+      UIView.performWithoutAnimation {
+        probe.frame = CGRect(x: 0, y: end, width: 1, height: 1)
+      }
       until = CACurrentMediaTime() + 0.05
       App.shared.rune?.wake()
       return
     }
-    UIView.animate(withDuration: dur, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
+    UIView.animate(withDuration: dur, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16)]) {
       self.probe.frame = CGRect(x: 0, y: end, width: 1, height: 1)
     }
     // A frame drawn on a tick is committed then, composited by the render server on the next
@@ -495,8 +508,11 @@ final class KeyboardWatch {
         fromScrub = true
       } else {
         fromScrub = false
-        // Until the animation is committed there is no presentation layer; the model value then
-        // is where the keyboard ends up, not where it is: keep the last value for that tick.
+        // Until the animation is committed (the commit gives it its begin time, which can land a
+        // tick or two after the notification while UIKit sets the keyboard up) the presentation
+        // doesn't say where the keyboard is: keep the last value for that tick. The keyboard
+        // hasn't moved yet either.
+        if uncommitted() { return }
         guard let p = probe.layer.presentation()?.frame.minY else { return }
         // An animation run ahead by `timeOffset` wraps back to its start for its last
         // `timeOffset` (Core Animation plays offset → end, then start → offset): past its end,
@@ -550,6 +566,14 @@ final class KeyboardWatch {
     scrub.timeOffset = local
     CATransaction.commit()
     return scrub.presentation()?.frame.minY
+  }
+
+  /// Whether the probe has an animation the commit hasn't given its begin time yet.
+  private func uncommitted() -> Bool {
+    for key in probe.layer.animationKeys() ?? [] {
+      if let a = probe.layer.animation(forKey: key), a.beginTime <= 0 { return true }
+    }
+    return false
   }
 
   private func landed() -> Bool {

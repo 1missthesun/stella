@@ -14,10 +14,12 @@ import {
   historyQueryStatement,
   historyRecordTokens,
   historySearchPlan,
+  historyTermIdf,
+  historyTermScore,
   OWN_READ_RECORDS_MAX,
+  pageHistoryStems,
   rankHistoryMatches,
   type HistoryRecord,
-  type HistorySearchKind,
   type HistorySearchPlan,
   type OwnHistoryEngine,
   type OwnHistoryRow,
@@ -100,6 +102,7 @@ const addEntries = (db: Database, entries: readonly EntryRecord[]): void => {
   const insertRecord = db.query("INSERT OR REPLACE INTO history_records (seq, kind, token_count) VALUES (?, ?, ?)");
   const insertStems = db.query("INSERT INTO history_terms (rowid, stems) VALUES (?, ?)");
   const setAfter = db.query("UPDATE history_state SET after = ? WHERE singleton = 1");
+  const stemsOf = pageHistoryStems();
   const addRow = (row: OwnHistoryRow) => {
     if (isRemoved.get(row.seq)) return;
     insertRow.run(row.seq, row.kind, row.turnId, row.createdAtMs, row.role, JSON.stringify(row.payload));
@@ -108,7 +111,7 @@ const addEntries = (db: Database, entries: readonly EntryRecord[]): void => {
     const kind = agentHistoryKind(row.role, text);
     if (!kind || !text) return;
     insertText.run(row.seq, text, row.turnId, kind, row.createdAtMs);
-    const { tokens } = historyRecordTokens(text);
+    const tokens = stemsOf(text);
     insertRecord.run(row.seq, kind, tokens.length);
     insertStems.run(row.seq, tokens.map((token) => token || EMPTY_STEM).join(" "));
   };
@@ -168,29 +171,48 @@ const kindFilter = (plan: HistorySearchPlan): { sql: string; params: SQLQueryBin
 const indexEngine = (db: Database): OwnHistoryEngine => ({
   search: (text, options) => {
     const plan = historySearchPlan(text, options);
+    if (!plan.limit) return [];
     const filter = kindFilter(plan);
-    const corpus = db
-      .query(`SELECT COUNT(*) AS documents, COALESCE(SUM(r.token_count), 0) AS tokens FROM history_records r WHERE 1${filter.sql}`)
-      .get(...filter.params) as { documents: number; tokens: number };
-    const phrases = plan.terms.map((phrase) => `"${phrase.join(" ")}"`).join(" AND ");
-    const found = db
-      .query(
-        `SELECT r.seq AS seq, r.kind AS kind, f.text AS text, f.turn_id AS turnId, f.created_at AS createdAtMs
-         FROM history_terms t
-         JOIN history_records r ON r.seq = t.rowid
-         JOIN journal_fts f ON f.rowid = t.rowid
-         WHERE history_terms MATCH ?${filter.sql}
-         ORDER BY r.seq`,
-      )
-      .all(phrases, ...filter.params) as Array<{
-      seq: number;
-      kind: HistorySearchKind;
-      text: string;
-      turnId: string;
-      createdAtMs: number;
-    }>;
-    const tokenized = found.map((record: HistoryRecord) => ({ record, ...historyRecordTokens(record.text) }));
-    return rankHistoryMatches(plan, tokenized, corpus);
+    const newest = plan.order === "newest";
+    const corpus = newest
+      ? { documents: 0, tokens: 0 }
+      : db.query<{ documents: number; tokens: number }, SQLQueryBindings[]>(
+          `SELECT COUNT(*) AS documents, COALESCE(SUM(r.token_count), 0) AS tokens FROM history_records r WHERE 1${filter.sql}`,
+        ).get(...filter.params)!;
+    const columns = "r.seq AS seq, r.kind AS kind, f.text AS text, f.turn_id AS turnId, f.created_at AS createdAtMs";
+    let found: HistoryRecord[];
+    let matching: number | undefined;
+    if (!newest && plan.terms.length === 1 && plan.terms[0]!.length === 1) {
+      // fts5vocab is a read-only view of the existing positions, not a second index. Rank without
+      // reading or tokenizing the messages, then fetch only the winners for the normal snippet rendering.
+      db.run("CREATE VIRTUAL TABLE temp.word_positions USING fts5vocab(main, history_terms, instance)");
+      const counts = db.query<{ seq: number; length: number; frequency: number }, SQLQueryBindings[]>(
+        `SELECT v.doc AS seq, r.token_count AS length, COUNT(*) AS frequency
+         FROM word_positions v JOIN history_records r ON r.seq = v.doc
+         WHERE v.term = ?${filter.sql} GROUP BY v.doc`,
+      ).all(plan.terms[0]![0]!, ...filter.params);
+      matching = counts.length;
+      if (!matching) return [];
+      const idf = historyTermIdf(corpus.documents, matching);
+      const average = corpus.tokens / Math.max(1, corpus.documents);
+      const winners = counts
+        .map(({ seq, frequency, length }) => ({ seq, score: historyTermScore(idf, frequency, length, average) }))
+        .sort((a, b) => b.score - a.score || b.seq - a.seq)
+        .slice(0, plan.limit);
+      found = db.query<HistoryRecord, number[]>(
+        `SELECT ${columns} FROM history_records r JOIN journal_fts f ON f.rowid = r.seq
+         WHERE r.seq IN (${winners.map(() => "?").join(", ")})`,
+      ).all(...winners.map(({ seq }) => seq));
+    } else {
+      const phrases = plan.terms.map((phrase) => `"${phrase.join(" ")}"`).join(" AND ");
+      found = db.query<HistoryRecord, SQLQueryBindings[]>(
+        `SELECT ${columns} FROM history_terms t
+         JOIN history_records r ON r.seq = t.rowid JOIN journal_fts f ON f.rowid = t.rowid
+         WHERE history_terms MATCH ?${filter.sql}${newest ? " ORDER BY t.rowid DESC LIMIT ?" : ""}`,
+      ).all(phrases, ...filter.params, ...(newest ? [plan.limit] : []));
+    }
+    const tokenized = found.map((record) => ({ record, ...historyRecordTokens(record.text) }));
+    return rankHistoryMatches(plan, tokenized, { ...corpus, matching });
   },
   read: (fromSeq, toSeq) => {
     const rows = db

@@ -196,10 +196,32 @@ export const historySearchPlan = (text: string, options: HistorySearchOptions = 
   };
 };
 
+const HISTORY_WORDS = /[\p{L}\p{N}]+/gu;
+const historyWordStem = (word: string): string => stem(historyTokens(word)[0] ?? "");
+
+/** For index builds: reuse normalized words within one page, without retaining message text across queries. */
+export const pageHistoryStems = () => {
+  const cache = new Map<string, string>();
+  return (text: string): string[] =>
+    (text.match(HISTORY_WORDS) ?? []).map((word) => {
+      const cached = cache.get(word);
+      if (cached !== undefined) return cached;
+      const value = historyWordStem(word);
+      if (cache.size < 4096) cache.set(word, value);
+      return value;
+    });
+};
+
+export const historyTermIdf = (documents: number, containing: number): number =>
+  Math.log(1 + (Math.max(1, documents) - containing + 0.5) / (containing + 0.5));
+
+export const historyTermScore = (idf: number, frequency: number, length: number, averageLength: number): number =>
+  (idf * frequency * 2.2) / (frequency + 1.2 * (0.25 + 0.75 * (length / averageLength)));
+
 /** A record's words as search compares them: one stem per letter-and-digit run, in order (empty where a run normalizes to nothing). */
 export const historyRecordTokens = (text: string): { raw: RegExpMatchArray[]; tokens: string[] } => {
-  const raw = [...text.matchAll(/[\p{L}\p{N}]+/gu)];
-  return { raw, tokens: raw.map((match) => stem(historyTokens(match[0])[0] ?? "")) };
+  const raw = [...text.matchAll(HISTORY_WORDS)];
+  return { raw, tokens: raw.map((match) => historyWordStem(match[0])) };
 };
 
 export const searchHistoryRecords = (
@@ -228,7 +250,7 @@ export const searchHistoryRecords = (
 export const rankHistoryMatches = (
   plan: HistorySearchPlan,
   tokenized: ReadonlyArray<{ record: HistoryRecord; raw: RegExpMatchArray[]; tokens: string[] }>,
-  corpus: { documents: number; tokens: number },
+  corpus: { documents: number; tokens: number; matching?: number },
 ): HistorySearchHit[] => {
   const { terms, limit } = plan;
   const positions = (tokens: string[], phrase: string[]): number[] => {
@@ -242,16 +264,10 @@ export const rankHistoryMatches = (
     .map((entry) => ({ ...entry, hits: terms.map((phrase) => positions(entry.tokens, phrase)) }))
     .filter((entry) => entry.hits.every((found) => found.length > 0));
   const averageLength = corpus.tokens / Math.max(1, corpus.documents);
-  const documents = Math.max(1, corpus.documents);
-  const idfs = terms.map((_, index) => {
-    const containing = matches.filter((other) => other.hits[index]!.length > 0).length;
-    return Math.log(1 + (documents - containing + 0.5) / (containing + 0.5));
-  });
+  // All candidates in `matches` contain every phrase. An index may already have selected the top results.
+  const idf = historyTermIdf(corpus.documents, corpus.matching ?? matches.length);
   const score = (entry: (typeof matches)[number]): number =>
-    entry.hits.reduce((sum, found, index) => {
-      const frequency = found.length;
-      return sum + (idfs[index]! * frequency * 2.2) / (frequency + 1.2 * (0.25 + 0.75 * (entry.tokens.length / averageLength)));
-    }, 0);
+    entry.hits.reduce((sum, found) => sum + historyTermScore(idf, found.length, entry.tokens.length, averageLength), 0);
   const scores = new Map(plan.order === "newest" ? [] : matches.map((entry) => [entry, score(entry)]));
   const ranked =
     plan.order === "newest"

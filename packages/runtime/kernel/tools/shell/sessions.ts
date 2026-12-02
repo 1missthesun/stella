@@ -87,7 +87,6 @@ export type ShellExitSnapshot = {
 };
 
 export type ManagedShellRecord = ShellRecord & {
-  unreadOutput: string;
   outputBuffer: HeadTailOutputBuffer;
   unreadOutputBuffer: HeadTailOutputBuffer;
   outputVersion: number;
@@ -251,7 +250,6 @@ export const drainUnreadOutput = (
   const cursorStart = record.unreadCursorStart;
   const cursorEnd = record.outputCursorBytes;
   record.unreadCursorStart = cursorEnd;
-  record.unreadOutput = "";
   return {
     text: unread.text,
     originalLength: unread.totalBytes,
@@ -263,23 +261,17 @@ export const drainUnreadOutput = (
   };
 };
 
-const refreshShellOutputText = (record: ManagedShellRecord): void => {
-  record.output = record.outputBuffer.snapshot().text;
-  record.unreadOutput = record.unreadOutputBuffer.snapshot().text;
-};
-
 const appendShellOutput = (
   record: ManagedShellRecord,
   text: string,
 ): { text: string; cursorStart: number; cursorEnd: number } | undefined => {
   if (!text) return undefined;
   const cursorStart = record.outputCursorBytes;
-  const byteLength = Buffer.byteLength(text, "utf8");
-  const cursorEnd = cursorStart + byteLength;
-  record.outputBuffer.pushText(text);
-  record.unreadOutputBuffer.pushText(text);
+  const chunk = Buffer.from(text, "utf8");
+  const cursorEnd = cursorStart + chunk.length;
+  record.outputBuffer.push(chunk);
+  record.unreadOutputBuffer.push(chunk);
   record.outputCursorBytes = cursorEnd;
-  refreshShellOutputText(record);
   return { text, cursorStart, cursorEnd };
 };
 
@@ -625,7 +617,6 @@ export const startShell = (
       exitCode,
       startedAt: Date.now(),
       completedAt: Date.now(),
-      unreadOutput: safeLaunchError,
       unreadOutputBuffer: new HeadTailOutputBuffer(RAW_SHELL_OUTPUT_MAX_BYTES),
       outputVersion: 1,
       waiters: new Set(),
@@ -657,13 +648,16 @@ export const startShell = (
     id,
     command,
     cwd,
-    output: "",
+    // Only an explicit status read or background-exit snapshot needs the full text.
+    // Normal progress and the final interaction use the delta or the unread buffer.
+    get output() {
+      return this.outputBuffer.snapshot().text;
+    },
     outputBuffer: new HeadTailOutputBuffer(RAW_SHELL_OUTPUT_MAX_BYTES),
     running: true,
     exitCode: null,
     startedAt: Date.now(),
     completedAt: null,
-    unreadOutput: "",
     unreadOutputBuffer: new HeadTailOutputBuffer(RAW_SHELL_OUTPUT_MAX_BYTES),
     outputVersion: 0,
     waiters: new Set(),

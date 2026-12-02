@@ -450,8 +450,9 @@ export const AGENT_PAGES: AgentPage[] = [
 ];
 
 const SUMMARY = [
-  "> Stella is a personal AI assistant that uses your computer, browses the web, works with your",
-  "> files and makes images, video, music and 3D, all from one ongoing chat. It runs on Mac,",
+  "> Stella is a personal AI assistant and the easiest way to use a ChatGPT, Claude or Gemini plan on",
+  "> your computer: sign in with the plan, and Stella uses your computer, browses the web, works with",
+  "> your files and makes images, video, music and 3D, all from one ongoing chat. It runs on Mac,",
   "> Windows, Linux (including Arch and Omarchy), iPhone, Android and the web.",
   "",
   "Key facts:",

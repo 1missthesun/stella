@@ -53,7 +53,7 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
         <section className={h.section} aria-labelledby="why-title" id="why">
           <div className={h.sectionHead}>
             <h2 id="why-title" className={h.h2}>
-              Better than a browser chat.
+              {page.whyTitle ?? "Better than a browser chat."}
             </h2>
           </div>
           <div className={h.whyList}>
@@ -114,7 +114,7 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
           </h2>
         </div>
         <ul className={h.niches}>
-          {ANSWER_PAGES.filter((other) => other.kind === "model" && other.slug !== page.slug).map((other) => (
+          {ANSWER_PAGES.filter((other) => other.kind === page.kind && other.demo && other.slug !== page.slug).map((other) => (
             <li key={other.slug}>
               <Link href={`/ai/${other.slug}`}>{answerTitle(other)}</Link>
             </li>

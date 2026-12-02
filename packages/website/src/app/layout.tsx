@@ -13,7 +13,7 @@ import "./globals.css";
 
 const siteUrl = getSiteUrl();
 const description =
-  "Stella is a personal AI assistant that uses your computer, browses the web, works with your files and makes images and video, all from one chat. For Mac, Windows, Linux, iPhone, Android and the web. Free with the ChatGPT, Claude or Gemini plan you already have. Open source.";
+  "Stella is the easiest way to use ChatGPT, Claude or Gemini on your computer: sign in with your plan, and it uses your computer, browses the web and works with your files, all from one chat. For Mac, Windows, Linux, iPhone, Android and the web. Free with the plan you already have. Open source.";
 const sans = Manrope({
   variable: "--font-sans",
   subsets: ["latin"],
@@ -43,7 +43,7 @@ const mono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   metadataBase: siteUrl,
   title: {
-    default: "Stella — The AI assistant that uses your computer. Free.",
+    default: "Stella — Use ChatGPT, Claude or Gemini on your computer. Free.",
     template: "%s | Stella",
   },
   description,

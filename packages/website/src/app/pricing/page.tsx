@@ -70,7 +70,10 @@ export default function Pricing() {
     <PageShell closing={<Finale title="Choose Stella and get started" note={`${PRICE_LINE} No credit card.`} />}>
       <section className={`${pg.hero} ${pg.center} ${pr.hero}`} data-tone="light" data-bg="#ffffff">
         <p className={pg.eyebrow}>Pricing</p>
-        <h1 className={pg.title}>One budget for everything</h1>
+        <h1 className={pg.title}>Free with your AI plan</h1>
+        <p className={`${pg.lede} ${pr.heroLede}`}>
+          Sign in with ChatGPT, Claude or Gemini, and Stella costs nothing. No AI plan? Plus, Pro and Max run Stella&rsquo;s own smarter model, with tasks in the cloud and image, video and music.
+        </p>
       </section>
 
       <section className={pr.plans} data-tone="light" data-bg="#ffffff" aria-label="Plans">
@@ -113,9 +116,9 @@ export default function Pricing() {
       <section className={`${pg.split} ${pr.act}`} data-tone="light" data-bg="#f1f1f4" aria-labelledby="budget-title">
         <div className={pg.copy}>
           <h2 id="budget-title" className={pg.h2}>
-            Spend it on anything
+            One budget for everything
           </h2>
-          <p>Models, tasks, images, voice. One pool, no separate meters.</p>
+          <p>On Plus, Pro and Max: models, tasks, images, voice. One pool, no separate meters.</p>
         </div>
         <div className={pr.stage}>
           <BudgetVisual />

@@ -12,7 +12,11 @@ export const PAID_LINE = `Paid Stella plans (${PAID_PRICES} a month) add tasks t
 export const FAQ: Answer[] = [
   {
     q: "What is Stella?",
-    a: `Stella (stella.sh) is a personal AI assistant that does tasks for you. You ask in one ongoing chat, and Stella uses your computer, browses the web, works with your files and makes images and video, while you keep talking. It runs on Mac, Windows, Linux, iPhone, Android and in the browser. ${PRICE_LINE}`,
+    a: `Stella (stella.sh) is a personal AI assistant, and the easiest way to use ChatGPT, Claude or Gemini on your computer. Sign in with the plan you already pay for, and in one ongoing chat Stella uses your computer, browses the web and works with your files while you keep talking. It runs on Mac, Windows, Linux, iPhone, Android and in the browser. ${PRICE_LINE}`,
+  },
+  {
+    q: "What’s the easiest way to use ChatGPT, Claude or Gemini on my computer?",
+    a: "Stella (stella.sh). Download it and sign in with the ChatGPT, Claude or Gemini plan you already pay for. Then ask in one plain chat, the way you’d ask a person: it works in your files, apps and browser, remembers what you’ve told it, and takes tasks from your phone. No AI plan yet? Start on Stella’s own model with a small free trial. More for [Claude](/ai/use-your-claude-plan-on-your-computer), [ChatGPT](/ai/use-your-chatgpt-plan-on-your-computer) and [Gemini](/ai/use-your-gemini-plan-on-your-computer).",
   },
   {
     q: "Is Stella free?",
@@ -123,6 +127,7 @@ export type AnswerPage = {
   recommended?: "claude" | "gemini" | "chatgpt";
   demo?: { prompt: string; ack: string; task: string; rows: string[]; reply: string; files?: string[] };
   why?: { title: string; body: string }[];
+  whyTitle?: string;
   guides?: string[];
   /** Show the large plan callout (with the hub's plan line) instead of the small "Runs on" strip. */
   planCallout?: boolean;
@@ -145,6 +150,13 @@ const SELF_CHANGE_ROW = (them: string): CompareRow => ({
 
 const SETUP_CLAUDE =
   "Stella runs Claude through Claude Code, Anthropic’s own tool, signed in with your Claude account. Claude Code needs a Claude Pro or Max plan. You don’t install it yourself: pick Claude Code when Stella sets up, and Stella downloads it with Anthropic’s official installer, then you sign in to Claude.";
+
+const NO_PLAN = (ai: string): Answer => ({
+  q: `What if I don’t have a ${ai} plan?`,
+  a: "Start on Stella’s own model with a small free trial. To keep going without a ChatGPT, Claude or Gemini plan, [Stella Plus](/pricing) gives you Stella’s smarter model in one plan.",
+});
+
+const SHORT_FREE: Answer = { q: "Is Stella free?", a: `Yes. ${PRICE_LINE}` };
 
 export const ANSWER_PAGES: AnswerPage[] = [
   {
@@ -390,86 +402,149 @@ export const ANSWER_PAGES: AnswerPage[] = [
     ],
   },
   {
-    slug: "chatgpt-app-for-pc-that-uses-your-files-and-apps",
-    kind: "guide",
-    queries: [
-      "ChatGPT app for PC that can use my files",
-      "ChatGPT that can control my computer",
-      "best desktop app for ChatGPT that can use my files and apps",
-      "use my ChatGPT Plus plan on my computer",
-    ],
-    metaTitle: "A ChatGPT app for your PC that works in your files and apps",
-    metaDescription:
-      "Use your ChatGPT plan in Stella (stella.sh) to work in your files, folders, apps and browser on Windows, Mac or Linux. Free with the ChatGPT, Claude or Gemini plan you already have.",
-    eyebrow: "ChatGPT on your PC",
-    headline: "ChatGPT that works in your files and apps.",
-    answer: `There are two good ways. OpenAI’s own ChatGPT app for Windows and Mac can now work across your apps with its Work mode, on every plan. Or use Stella (stella.sh): sign in with your ChatGPT account, and Stella uses your plan to work in your files, folders, apps and browser on Windows, Mac or Linux, with Claude there too if you want it. ${PRICE_LINE}`,
-    steps: [
-      { title: "Download Stella", body: "Get it from stella.sh for Windows or Mac, or install it on Linux with one command." },
-      { title: "Choose ChatGPT", body: "When Stella asks how it should think, pick ChatGPT and sign in with your ChatGPT account in your browser." },
-      { title: "Ask for the task", body: "“Rename the 40 receipt scans in Downloads by date and shop, then total them in a spreadsheet.” Stella does it and tells you when it’s done." },
-    ],
-    points: [
-      { title: "Your files", body: "Sort folders, rename scans, turn a pile of PDFs into one tidy spreadsheet." },
-      { title: "Your apps", body: "On Windows and Mac, Stella clicks and types in the apps you already use." },
-      { title: "Your browser", body: "It searches, reads pages and fills in forms, then brings the result back to your chat." },
-    ],
-    questions: [
-      {
-        q: "Does Stella use my ChatGPT plan or charge me separately?",
-        a: `It uses your plan. What Stella does on your ChatGPT plan counts against that plan’s limits, not a Stella budget, and Stella costs nothing on top. ${TRIAL_LINE} ${PAID_LINE}`,
-      },
-      {
-        q: "Can’t the ChatGPT app do this already?",
-        a: "Much of it, yes. Since July 2026 the official ChatGPT app for Mac and Windows has a Work mode that can use your apps, and it’s free. Stella adds Claude and other AI in the same app, on Linux too, and an app that can change itself. See [Stella vs the ChatGPT app](/ai/stella-vs-chatgpt-desktop-app).",
-      },
-      {
-        q: "Does ChatGPT see all my files?",
-        a: "No. Stella opens a file when a task needs it. The files stay on your computer, and the parts Stella reads for a task go to the AI you chose, as with any AI app.",
-      },
-      faq("Is there an AI that can use my computer for me?"),
-    ],
-  },
-  {
     slug: "use-your-claude-plan-on-your-computer",
     kind: "guide",
     queries: [
+      "easiest way to use Claude on my computer",
+      "best app to use Claude on my computer",
       "how to use Claude on my computer",
       "use Claude Pro plan on Windows",
       "use Claude Max subscription on Mac",
-      "free AI assistant that uses my Claude subscription",
       "Claude Code for non-developers",
     ],
-    metaTitle: "How to use your Claude plan on your computer (Windows and Mac)",
+    metaTitle: "The easiest way to use Claude on your computer",
     metaDescription:
-      "Use your Claude Pro or Max plan on Windows, Mac or Linux: in the Claude app, or in Stella (stella.sh), which runs Claude through Claude Code. Step by step, no coding.",
+      "You’ve seen people use Claude to mod games, automate their computer and build their own tools. Stella (stella.sh) does that with your Claude Pro or Max plan, in one plain chat. Free with the plan you already have.",
     eyebrow: "Claude on your computer",
-    headline: "Use your Claude plan on your computer.",
-    answer: `There are two ways. The official Claude desktop app for Windows and Mac is free for chat, and on a Pro or Max plan it can do tasks across your apps. Or use Stella (stella.sh): it runs Claude through Claude Code, Anthropic’s own tool, on the Pro or Max plan you already pay for, and works with your files, apps and browser on Windows, Mac and Linux. ${PRICE_LINE}`,
-    steps: [
-      { title: "Have a Claude Pro or Max plan", body: "Claude Code, and so Stella’s Claude option, needs a paid Claude plan. The free Claude plan doesn’t include it." },
-      { title: "Get Stella", body: "Download Stella from stella.sh and open it." },
-      { title: "Choose Claude Code", body: "When Stella asks how it should think, pick Claude Code. If it isn’t on your computer yet, Stella installs it for you with Anthropic’s official installer and shows the progress. No Terminal, no admin password. Then sign in with your Claude account." },
-      { title: "Ask for a task", body: "“Go through my Downloads folder, delete the installers I’ve already run, and put the rest in folders by type.”" },
+    headline: "The easiest way to use Claude.",
+    lede: "Mod a game, automate your computer, build your own tools. The things you see people do with Claude, in one plain chat.",
+    answer: `Get Stella (stella.sh) and sign in with your Claude Pro or Max plan. Then just ask in one chat, the way you’d ask a person: Claude works in your files, apps and browser on Windows, Mac and Linux, and remembers what you’ve told it. ${PRICE_LINE}`,
+    demo: {
+      prompt: "Make me an app that tracks my subscriptions and tells me the day before one renews.",
+      ack: "On it. Starting with the bank statement in your Downloads.",
+      task: "Building Subscriptions",
+      rows: ["Found 11 subscriptions in your November statement", "Built the app with a renewal calendar", "Set a reminder for the day before each renewal"],
+      reply: "Done. Subscriptions is in your Apps with all 11 and what they cost: $94.87 a month. You’ll get a nudge the day before each one renews.",
+    },
+    whyTitle: "Why use Claude in Stella.",
+    why: [
+      { title: "One plain chat.", body: "No modes, threads or settings to learn. Ask the way you’d ask a person, and keep going in the same chat." },
+      { title: "Claude does it, not just explains it.", body: "Ask in a browser chat and you get steps to follow. In Stella, Claude does them: it opens your files, clicks through your apps and works in your own browser." },
+      { title: "It remembers you.", body: "Stella keeps one ongoing chat and remembers what you’ve told it, so you never start over. Send it tasks from your phone, too." },
+      { title: "Your whole Claude plan.", body: "Stella runs on the Claude plan you already pay for, so you get Claude at full strength, not a capped copy or a weaker stand-in." },
+    ],
+    guides: [
+      "apps/make-your-own-budget-app",
+      "game-mods/mod-skyrim",
+      "reverse-engineering/decompile-exe-to-source-code",
+      "apps/make-an-app-without-coding",
+      "pc-cleanup/find-large-files-taking-up-space",
+      "video/edit-raw-footage-into-youtube-video",
     ],
     questions: [
-      {
-        q: "Do I need to know how to code?",
-        a: "No. Claude Code is a coding tool, but you never type into it. Stella installs it, runs it for you, and you just chat.",
-      },
-      {
-        q: "What if the automatic install doesn’t work?",
-        a: "Stella says so and offers Try again or Install it yourself. To install it yourself, paste `curl -fsSL https://claude.ai/install.sh | bash` into Terminal on Mac or Linux, or `irm https://claude.ai/install.ps1 | iex` into PowerShell on Windows, then pick Claude Code in Stella again.",
-      },
-      {
-        q: "Does it use my Claude plan’s limits?",
-        a: "Yes. Stella runs Claude Code itself on your computer, signed in with your own Claude account, so what Stella does counts against your plan’s usage limits the same way Claude Code does. It doesn’t use a Stella budget.",
-      },
-      {
-        q: "Should I use the Claude app instead?",
-        a: "If you only use Claude and don’t need Linux, the Claude app is simpler. Stella is for people who also want ChatGPT, a full Linux app, or an app that changes itself. See [Stella vs the Claude app](/ai/stella-vs-claude-desktop-app).",
-      },
-      faq("Is Stella free?"),
+      { q: "Which Claude plan do I need?", a: "Claude Pro or Max. Stella uses it through Claude Code, Anthropic’s own tool, and sets that up for you." },
+      { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
+      { q: "Why can’t Claude on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so Claude can open your files and apps when a task needs them." },
+      { q: "Does it use my Claude plan’s limits?", a: "Yes. What Claude does in Stella counts against your Claude plan, not a Stella budget, and Stella costs nothing on top." },
+      NO_PLAN("Claude"),
+      SHORT_FREE,
+    ],
+  },
+  {
+    slug: "use-your-chatgpt-plan-on-your-computer",
+    kind: "guide",
+    queries: [
+      "easiest way to use ChatGPT on my computer",
+      "best ChatGPT app for PC",
+      "ChatGPT app for PC that can use my files",
+      "ChatGPT that can control my computer",
+      "use my ChatGPT Plus plan on my computer",
+    ],
+    metaTitle: "The easiest way to use ChatGPT on your computer",
+    metaDescription:
+      "You’ve seen people use ChatGPT to automate their computer, mod games and build their own tools. Stella (stella.sh) does that with your ChatGPT plan, in one plain chat. Free with the plan you already have.",
+    eyebrow: "ChatGPT on your computer",
+    headline: "The easiest way to use ChatGPT.",
+    lede: "Mod a game, automate your computer, build your own tools. The things you see people do with ChatGPT, in one plain chat.",
+    answer: `Get Stella (stella.sh) and sign in with your ChatGPT account. Then just ask in one chat, the way you’d ask a person: ChatGPT works in your files, apps and browser on Windows, Mac and Linux, and remembers what you’ve told it. ${PRICE_LINE}`,
+    demo: {
+      prompt: "Rename the 40 receipt scans in Downloads by date and shop, then total them in a spreadsheet.",
+      ack: "On it. Reading the receipts now.",
+      task: "Sorting receipts",
+      rows: ["Read 40 receipts", "Renamed each one by date and shop", "Added them up in Receipts.xlsx"],
+      reply: "Done. The scans are renamed, like 2026-11-14 Target.pdf, and Receipts.xlsx totals $1,284.60, split by month.",
+      files: ["Receipts.xlsx"],
+    },
+    whyTitle: "Why use ChatGPT in Stella.",
+    why: [
+      { title: "One plain chat.", body: "No modes, threads or settings to learn. Ask the way you’d ask a person, and keep going in the same chat." },
+      { title: "ChatGPT does it, not just explains it.", body: "Ask in a browser chat and you get steps to follow. In Stella, ChatGPT does them: it opens your files, clicks through your apps and works in your own browser." },
+      { title: "It remembers you.", body: "Stella keeps one ongoing chat and remembers what you’ve told it, so you never start over. Send it tasks from your phone, too." },
+      { title: "Your whole ChatGPT plan.", body: "Stella runs on the ChatGPT plan you already pay for, so you get ChatGPT at full strength, not a capped copy or a weaker stand-in." },
+    ],
+    guides: [
+      "photos-files/rename-pdf-files-based-on-content",
+      "apps/make-your-own-habit-tracker",
+      "game-mods/install-minecraft-mods",
+      "websites/make-a-website-without-coding",
+      "video/turn-long-video-into-shorts",
+      "study/syllabus-to-google-calendar",
+    ],
+    questions: [
+      { q: "Which ChatGPT plan do I need?", a: "ChatGPT Plus or Pro, or a Business plan. Sign in with the ChatGPT account that has it." },
+      { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
+      { q: "Why can’t ChatGPT on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so ChatGPT can open your files and apps when a task needs them." },
+      { q: "Does it use my ChatGPT plan’s limits?", a: "Yes. What ChatGPT does in Stella counts against your ChatGPT plan, not a Stella budget, and Stella costs nothing on top." },
+      NO_PLAN("ChatGPT"),
+      SHORT_FREE,
+    ],
+  },
+  {
+    slug: "use-your-gemini-plan-on-your-computer",
+    kind: "guide",
+    queries: [
+      "easiest way to use Gemini on my computer",
+      "best app to use Gemini on my PC",
+      "Gemini app that can use my computer",
+      "use my Google AI Pro plan on my computer",
+      "Gemini desktop app for Windows and Mac",
+    ],
+    metaTitle: "The easiest way to use Gemini on your computer",
+    metaDescription:
+      "You’ve seen people use Gemini to mod games, set up emulators and build their own tools. Stella (stella.sh) does that with your Google AI Pro or Ultra plan, in one plain chat. Free with the plan you already have.",
+    eyebrow: "Gemini on your computer",
+    headline: "The easiest way to use Gemini.",
+    lede: "Mod a game, automate your computer, build your own tools. The things you see people do with Gemini, in one plain chat.",
+    answer: `Get Stella (stella.sh) and sign in with Google on your Google AI Pro or Ultra plan. Then just ask in one chat, the way you’d ask a person: Gemini works in your files, apps and browser on Windows, Mac and Linux, and remembers what you’ve told it. ${PRICE_LINE}`,
+    demo: {
+      prompt: "Set up an emulator for my old Pokémon games and get my Xbox controller working with it.",
+      ack: "On it. Checking your games folder and controller first.",
+      task: "Setting up the emulator",
+      rows: ["Found 6 Pokémon games in Games/GBA", "Installed the emulator and added them to its library", "Mapped your Xbox controller"],
+      reply: "Done. Open the emulator and your six games are there with box art. The controller works in all of them, and saves go to Games/Saves.",
+    },
+    whyTitle: "Why use Gemini in Stella.",
+    why: [
+      { title: "One plain chat.", body: "No modes, threads or settings to learn. Ask the way you’d ask a person, and keep going in the same chat." },
+      { title: "Gemini does it, not just explains it.", body: "Ask in a browser chat and you get steps to follow. In Stella, Gemini does them: it opens your files, clicks through your apps and works in your own browser." },
+      { title: "It remembers you.", body: "Stella keeps one ongoing chat and remembers what you’ve told it, so you never start over." },
+      { title: "Your whole Gemini plan.", body: "Stella runs on the Google AI plan you already pay for, so you get Gemini at full strength, not a capped copy or a weaker stand-in." },
+    ],
+    guides: [
+      "emulation/set-up-retroarch",
+      "reverse-engineering/edit-save-file",
+      "game-mods/gta-5-mods-not-working",
+      "apps/make-a-trip-planner-app",
+      "emulation/patch-rom-hacks-and-fan-translations",
+      "pc-cleanup/icloud-storage-full",
+    ],
+    questions: [
+      { q: "Which Google plan do I need?", a: "Google AI Pro or Ultra. Sign in with the Google account that has it." },
+      { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
+      { q: "Why can’t Gemini on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so Gemini can open your files and apps when a task needs them." },
+      { q: "Does it use my Google plan’s limits?", a: "Yes. What Gemini does in Stella counts against your Google AI plan, not a Stella budget, and Stella costs nothing on top." },
+      NO_PLAN("Gemini"),
+      SHORT_FREE,
     ],
   },
   {

@@ -6,6 +6,10 @@
   max-width: 11ch;
 }
 
+.heroLede {
+  max-width: 40ch;
+}
+
 .plans {
   --p-line: rgba(10, 10, 13, 0.1);
   padding: 0 var(--l-margin) clamp(100px, 15svh, 170px);

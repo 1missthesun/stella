@@ -186,7 +186,7 @@ export const SCHEDULE_LIST_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
   label: "List schedules",
   workingText: "Checking schedules",
   description:
-    "Index of every schedule (reminders, tasks, watches) and conversation heartbeat check-in, one line each: jobId, name, kind, next fire, its one-line description, enabled:false when paused, failing when its last run failed. Pass jobId to see one entry in full (its message or prompt, schedule, delivery, last finding and error), or query to keep only the entries whose name, description or id has all those words.",
+    "Index of every schedule (reminders, tasks, watches) and conversation heartbeat check-in, one line each: jobId | name | kind | next fire | its one-line description, then paused or failing when it is. Pass jobId to see one entry in full (its message or prompt, schedule, delivery, last finding and error), or query to keep only the entries whose name, description or id has all those words.",
   parameters: {
     type: "object",
     properties: {
@@ -382,7 +382,7 @@ export type ScheduleListRow = {
   waitingForComputerSince?: string;
 };
 
-const compactScheduleRow = (row: object): string =>
+const compactScheduleRow = (row: ScheduleListRow): string =>
   JSON.stringify(
     Object.fromEntries(
       Object.entries(row).filter(([, value]) => value !== undefined && value !== ""),
@@ -390,7 +390,7 @@ const compactScheduleRow = (row: object): string =>
   );
 
 /** How much of a description, or of the message or prompt standing in for a missing one, an index line carries. */
-const INDEX_ABOUT_CHARS = 120;
+const INDEX_ABOUT_CHARS = 90;
 
 const clipLine = (value: string | undefined, max: number): string | undefined => {
   const line = value?.replace(/\s+/gu, " ").trim();
@@ -399,22 +399,30 @@ const clipLine = (value: string | undefined, max: number): string | undefined =>
 };
 
 /** An ISO time to the minute, which is all an index needs. */
-const minuteOf = (iso: string | undefined): string | undefined =>
-  iso && /^\d{4}-\d\d-\d\dT\d\d:\d\d/u.test(iso) ? `${iso.slice(0, 16)}Z` : iso;
+const minuteOf = (iso: string): string =>
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d/u.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}Z` : iso;
 
-const indexRow = (row: ScheduleListRow): Record<string, unknown> => {
+const cell = (value: string): string => value.replace(/\s*\|\s*/gu, " / ");
+
+/** One index line: jobId | name | kind | next fire or event | description, then any of paused, failing, and where it runs. */
+const indexLine = (row: ScheduleListRow): string => {
   const about = clipLine(row.description || row.message || row.prompt, INDEX_ABOUT_CHARS);
-  return {
-  jobId: row.jobId,
-  name: row.name,
-  kind: row.kind,
-  ...(row.next ? { next: minuteOf(row.next) } : row.on ? { when: row.when } : {}),
-  ...(about && about !== row.name ? { about } : {}),
-  ...(row.enabled ? {} : { enabled: false }),
-  ...(row.lastError ? { failing: true } : {}),
-  ...(row.runsOn ? { runsOn: row.runsOn } : {}),
-  ...(row.waitingForComputerSince ? { waitingForComputer: true } : {}),
-  };
+  const flags = [
+    ...(row.enabled ? [] : ["paused"]),
+    ...(row.lastError ? ["failing"] : []),
+    ...(row.runsOn ? [`runs on ${row.runsOn}`] : []),
+    ...(row.waitingForComputerSince ? ["waiting for the computer"] : []),
+  ];
+  return [
+    row.jobId,
+    clipLine(row.name, 80) ?? "",
+    row.kind,
+    row.next ? minuteOf(row.next) : row.on ? row.when : "-",
+    about && about !== row.name ? about : "",
+    ...flags,
+  ]
+    .map(cell)
+    .join(" | ");
 };
 
 const matchesQuery = (row: ScheduleListRow, words: readonly string[]): boolean => {
@@ -457,13 +465,13 @@ export const formatScheduleList = (
     return words.length > 0 ? `No schedule entry matches "${args.query}".` : "No schedule entries.";
   }
   const sections = [
-    words.length > 0 ? `entries matching "${args.query}" (${shown.length} of ${entries.length}):` : `entries (${entries.length}):`,
-    ...shown.map((row) => compactScheduleRow(indexRow(row))),
+    `${words.length > 0 ? `entries matching "${args.query}" (${shown.length} of ${entries.length})` : `entries (${entries.length})`}, one per line: jobId | name | kind | next fire (UTC) or event | description | flags`,
+    ...shown.map(indexLine),
   ];
   if (beats.length > 0) {
     sections.push(
       `heartbeats (${beats.length}):`,
-      ...beats.map((row) => compactScheduleRow(indexRow(row))),
+      ...beats.map(indexLine),
     );
   }
   if (spent.length > 0 && words.length === 0) {

@@ -867,18 +867,34 @@ static int run_cmd(char *const argv[], const char *cwd, char *const envp[], cons
         return -1;
     }
 
+    /* EOF on both pipes can precede waitpid(..., WNOHANG) by just a few microseconds.
+     * Sleeping 100 ms in that gap adds up across the git commands before every launch.
+     * Poll the child's exit alongside its output, also when output goes straight to a log.
+     * Keep the old bounded polling on kernels or sandboxes without pidfd_open. */
+    int exit_fd = -1;
+#ifdef SYS_pidfd_open
+    exit_fd = (int)syscall(SYS_pidfd_open, pid, 0);
+#endif
     for (;;) {
-        struct pollfd fds[2];
+        struct pollfd fds[3];
         int nfds = 0, wait_ms = 200;
         char buf[16384];
         pid_t w;
         if (outp[0] >= 0) { fds[nfds].fd = outp[0]; fds[nfds].events = POLLIN; nfds++; }
         if (errp[0] >= 0) { fds[nfds].fd = errp[0]; fds[nfds].events = POLLIN; nfds++; }
+        if (exit_fd >= 0) {
+            fds[nfds++] = (struct pollfd){.fd = exit_fd, .events = POLLIN};
+            if (deadline > 0) {
+                double left_ms = (deadline - now_seconds()) * 1000;
+                wait_ms = left_ms <= 0 ? 0 : left_ms >= INT_MAX - 1 ? INT_MAX : (int)left_ms + 1;
+            } else wait_ms = -1;
+        }
         if (nfds > 0) {
             int i;
             if (poll(fds, (nfds_t)nfds, wait_ms) > 0) {
                 for (i = 0; i < nfds; i++) {
                     ssize_t n;
+                    if (fds[i].fd == exit_fd) continue; /* waitpid below reaps it */
                     if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
                     n = read(fds[i].fd, buf, sizeof(buf));
                     if (n > 0) {
@@ -920,6 +936,7 @@ static int run_cmd(char *const argv[], const char *cwd, char *const envp[], cons
             deadline = 0;
         }
     }
+    if (exit_fd >= 0) close(exit_fd);
     r->code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     r->out_len = out_len;
     if (output_file) {

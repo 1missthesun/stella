@@ -368,6 +368,11 @@ export class ViewSession {
   private unsubscribeStorageProblems: (() => void) | null = null;
   /** Storage changes heard while no run was there to take them (one is starting), newest per key. */
   private storageWhileStarting = new Map<string, unknown>();
+  /**
+   * Replies (and progress) for calls the starting run made before `vm.start` handed it over: its first render
+   * and effects run inside the start, and a call answered at once (a refusal) would otherwise find no run.
+   */
+  private repliesWhileStarting: ViewMessage[] = [];
   /** The run started from the last one's state, and should start fresh instead if that state breaks it. */
   private freshIfStateBreaks = false;
   /** When the user last pressed, submitted or keyed in the view (null before their first). */
@@ -522,6 +527,7 @@ export class ViewSession {
     const previous = this.run;
     this.run = null;
     previous?.stop();
+    this.repliesWhileStarting = [];
     this.frameWanted = false;
     this.frameParked = false;
     this.lastFrame = null;
@@ -573,6 +579,12 @@ export class ViewSession {
       if (this.storageWhileStarting.size > 0) {
         run.deliver([...this.storageWhileStarting].map(([key, value]) => ({ t: "storage", key, value }) as const));
         this.storageWhileStarting.clear();
+      }
+      // And the answers to calls it made while starting.
+      if (this.repliesWhileStarting.length > 0) {
+        const replies = this.repliesWhileStarting;
+        this.repliesWhileStarting = [];
+        run.deliver(replies);
       }
       // Likewise its data: live data that came while it was starting had no run to reach.
       if (this.data !== input.data) run.deliver([{ t: "data", data: this.data }]);
@@ -718,14 +730,18 @@ export class ViewSession {
   }
 
   private async answer(id: number, method: ViewCallMethod, args: unknown[]) {
-    // Progress reaches only the run that made the call: a swapped-in run has calls of its own.
-    const run = this.run;
+    // The reply and progress reach only the run that made the call (a swapped-in run has calls of its own),
+    // even one still starting: calls come from its first render and effects, before `start` has it.
+    const token = this.runToken;
+    const toCaller = (message: ViewMessage) => {
+      if (token !== this.runToken) return;
+      if (this.run) this.run.deliver([message]);
+      else this.repliesWhileStarting.push(message);
+    };
     const context: ViewCallContext = {
       viewId: this.id,
       title: this.options.title,
-      progress: (v) => {
-        if (this.run === run) this.deliver({ t: "progress", id, v: v === undefined ? null : v });
-      },
+      progress: (v) => toCaller({ t: "progress", id, v: v === undefined ? null : v }),
     };
     try {
       let value: unknown;
@@ -747,9 +763,9 @@ export class ViewSession {
         this.takeGesture(method);
         value = await capability(args, context);
       }
-      this.deliver({ t: "reply", id, ok: true, v: value === undefined ? null : value });
+      toCaller({ t: "reply", id, ok: true, v: value === undefined ? null : value });
     } catch (caught) {
-      this.deliver({ t: "reply", id, ok: false, e: caught instanceof Error ? caught.message : String(caught) });
+      toCaller({ t: "reply", id, ok: false, e: caught instanceof Error ? caught.message : String(caught) });
     }
   }
 

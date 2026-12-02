@@ -8,11 +8,9 @@ import {
 } from "react";
 import { deriveComposerState } from "@/features/chat/composer-context";
 import { canSubmitDraft } from "@/features/chat/chat-column-types";
-import { useConversationActivity } from "@/features/chat/hooks/use-conversation-activity";
 import { newestSequence, placeInConversation } from "@/features/chat/lib/message-order";
 import { useConversationDisplayMessages } from "@/features/chat/hooks/use-conversation-display-messages";
-import { useConversationFiles } from "@/features/chat/hooks/use-conversation-files";
-import { useConversationMessages } from "@/features/chat/hooks/use-conversation-messages";
+import { useLocalConversationFeeds } from "@/features/chat/hooks/use-local-conversation-feeds";
 import {
   useComposerMessageSelector,
   useComposerMessageStore,
@@ -222,15 +220,10 @@ export function useFullShellChat({
       composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
     });
   }, [activeConversationId, composerMessageStore]);
-  const localMessageFeed = useConversationMessages(
-    ownConversationId ?? undefined,
-  );
+  const { localMessageFeed, localActivityFeed, localFileFeed } =
+    useLocalConversationFeeds(ownConversationId ?? undefined);
   const { messages: localPersistedMessages } = localMessageFeed;
-  const localActivityFeed = useConversationActivity(
-    ownConversationId ?? undefined,
-  );
   const { activities: localActivities } = localActivityFeed;
-  const localFileFeed = useConversationFiles(ownConversationId ?? undefined);
   const { files: localPersistedFiles } = localFileFeed;
   const { records: threadActivityRecords } = useThreadActivity(
     ownConversationId ?? undefined,

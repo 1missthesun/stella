@@ -9,6 +9,7 @@ import { Icon, Icons } from "../icons";
 import { Press, type DomEvent } from "./press";
 import { BODY_TEXT, TextScope } from "./scope";
 import { DismissLayer } from "../dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../menu-switch";
 import { Ink, T } from "./text";
 
 type OpenState = { open: boolean; setOpen: (open: boolean) => void; id: string };
@@ -190,6 +191,8 @@ export function FloatingTrigger({ asChild, children, disabled, className: _c, ..
     if (!disabled) setOpen(!open);
     return e;
   };
+  useMenuAnchor(anchor);
+  useMenuTriggerPress(anchor, disabled ? undefined : () => setOpen(true));
   const only = Children.toArray(children)[0];
   if (asChild && isValidElement(only)) {
     const child = only as TriggerChild;
@@ -262,6 +265,7 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
       {...menuSurface(t)}
       {...style}
     >
+      <MenuSwitchTargets self={`fl${id}-trigger`} close={() => setOpen(false)} />
       <col w="full" minH={0} shrink scrollY>
         <DismissLayer.Provider value={() => setOpen(false)}>
           <TextScope base={BODY_TEXT}>{children}</TextScope>
@@ -305,6 +309,7 @@ function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, ancho
       pad={1}
       {...style}
     >
+      <MenuSwitchTargets self={anchorTo ? [anchorTo, `fl${id}-trigger`] : `fl${id}-trigger`} close={() => setOpen(false)} />
       <DismissLayer.Provider value={() => setOpen(false)}>
         <SettingsScreenScope.Provider value={false}>
           <TextScope base={BODY_TEXT}>{children}</TextScope>

@@ -46,6 +46,7 @@ import { currentStepText, plainLine, type TaskStep } from "@stella/contracts/bac
 import { useChatMessages } from "@/context/use-chat-messages";
 import { BoardFold, BoardItemRow, BoardSectionHead, OpenAction, Reveal, StepChecklist, useActivityBoard, useRowControls } from "./ActivityBoard";
 import { dismissFromBoard, hiddenTaskIds, useBoardDismissals } from "./board-dismissals";
+import { InboxEmailRows, InboxNeedsYouHead, useInboxEmailItems } from "./InboxEmailRows";
 
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
@@ -460,19 +461,74 @@ const scheduleEntryToAffectedRef = (entry: ScheduleEntry, conversationId: string
 /** desktop-ui's `WorkspaceSections`: what needs you, running and recent activity, matching files, and what's scheduled next. */
 const BOARD_FADE = { top: { size: 16, linear: true }, bottom: { size: 32, linear: true } };
 
+/** A Progress-popover section head that folds its rows: label, count and a chevron; Done keeps its Clear. */
+/** The Progress popover's top line while no task runs, above a folded Done (or alone for a new user). */
+export const NOTHING_IN_PROGRESS = "Nothing currently in progress";
+
+function ProgressFoldHead({
+  label,
+  count,
+  open,
+  first,
+  action,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  first?: boolean;
+  action?: { label: string; onPress: () => void };
+  onToggle: () => void;
+}) {
+  const tk = useTokens();
+  const l = stripLook(tk);
+  const s = useActivityScale();
+  const text = useActivityText();
+  const labelColor = mixOklch(tk.c.foreground, 44, "transparent");
+  return (
+    <row minH={Math.round(s.label * 1.45)} mt={first ? 0 : s.sectionMt} mb={s.sectionMb} align="center" gap={8}>
+      <row role="button" focusable label={label} expanded={open} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onToggle}>
+        <text {...text.label} color={labelColor} hoverColor={tk.c.textStrong} nowrap truncate>
+          {label}
+        </text>
+        {count > 0 ? (
+          <text {...text.label} color={tk.c.textWeak} nowrap>
+            {String(count)}
+          </text>
+        ) : null}
+        <box rotate={open ? Math.PI : 0} motion={{ dur: 0.24 }}>
+          <Icon icon={Icons.stella.ChevronDown} size={s.label} strokeWidth={1.5} color={tk.c.textWeak} />
+        </box>
+      </row>
+      {action ? (
+        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
+          <text {...text.label} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
+            {action.label}
+          </text>
+        </box>
+      ) : null}
+    </row>
+  );
+}
+
 export const WorkspaceSections = memo(function WorkspaceSections({
   query = "",
   variant = "strip",
   searchMode = "complete",
   renderEmpty,
   onNavigate,
+  focus,
 }: {
   query?: string;
   variant?: "strip" | "overview";
   searchMode?: "complete" | "quick";
   renderEmpty?: () => ReactNode;
   onNavigate?: () => void;
+  /** Dock popovers: `inbox` shows only `Needs you` (with the connected Email page's `Needs you` items); `progress` only `Working` and `Done`. */
+  focus?: "inbox" | "progress";
 } = {}) {
+  const inboxEmails = focus === "inbox";
+  const emailItems = useInboxEmailItems();
   const t = useT();
   const tk = useTokens();
   const s = useActivityScale();
@@ -541,7 +597,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
 
   const messages = useChatMessages();
   const board = useActivityBoard(conversationId, allTasks);
-  const showBoard = !searching && board.itemCount > 0;
+  const showBoard = !searching && (board.itemCount > 0 || focus !== undefined);
   const [openBoardItems, setOpenBoardItems] = useState<ReadonlySet<string>>(() => new Set());
   const toggleBoardItem = useCallback((id: string, next: boolean) => {
     setOpenBoardItems((prev) => {
@@ -552,6 +608,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     });
   }, []);
   const [openFolds, setOpenFolds] = useState<{ older: boolean; earlier: boolean }>({ older: false, earlier: false });
+  // Progress popover folds: Working follows the running count (open for 1–3, folded for 4+) until the
+  // user toggles it; Done starts folded.
+  const [progressFolds, setProgressFolds] = useState<{ working: boolean | null; done: boolean }>({ working: null, done: false });
 
   const dismissals = useBoardDismissals();
   // Task rows the user cleared off the board on this computer.
@@ -740,12 +799,22 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     ) : null;
 
   if (showBoard) {
-    const workingCount = boardWorking.length + runningRows.length;
-    const needsCount = visibleBrowserInteractions.length + boardNeedsYou.length;
-    const doneCount = boardDone.length + visibleActivity.done.length;
-    const hasDone = doneCount > 0 || boardEarlierDone.length > 0;
+    const showNeeds = focus !== "progress";
+    const showProgress = focus !== "inbox";
+    const showParked = focus === undefined && hasParked;
+    const workingCount = showProgress ? boardWorking.length + runningRows.length + visibleActivity.paused.length : 0;
+    const emailCount = inboxEmails ? emailItems.length : 0;
+    const needsCount = showNeeds ? visibleBrowserInteractions.length + boardNeedsYou.length + emailCount : 0;
+    const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
+    const hasDone = doneCount > 0 || (showProgress && boardEarlierDone.length > 0);
+    const showSchedule = focus === undefined && hasSchedule;
+    // The Progress popover folds its sections so a long run of tasks doesn't scroll forever.
+    const foldProgress = focus === "progress";
+    const workingOpen = progressFolds.working ?? workingCount <= 3;
+    // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
+    if (focus !== undefined && !foldProgress && needsCount === 0 && workingCount === 0 && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.
-    const sections = [needsCount > 0, workingCount > 0, hasParked, hasDone].filter(Boolean).length;
+    const sections = [needsCount > 0, workingCount > 0, showParked, hasDone].filter(Boolean).length;
     const heads: string[] = [];
     const head = (label: string, action?: { label: string; onPress: () => void }) => {
       // Done keeps its line for its Clear even alone.
@@ -761,27 +830,52 @@ export const WorkspaceSections = memo(function WorkspaceSections({
           <col shrink={false} pt={s.pad.top} px={s.pad.x} pb={s.pad.bottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>
-                {head("Needs you")}
+                {inboxEmails ? (heads.push("Needs you"), <InboxNeedsYouHead first onNavigate={onNavigate} />) : head("Needs you")}
                 {visibleBrowserInteractions.length > 0 ? <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} /> : null}
                 {boardNeedsYou.map((item) => boardRow(item, true))}
+                {inboxEmails ? <InboxEmailRows items={emailItems} onNavigate={onNavigate} /> : null}
               </col>
+            ) : null}
+            {foldProgress && workingCount === 0 ? (
+              <row id="progress-nothing-running" w="full" px={8} pt={8} pb={hasDone ? 4 : 8} align="center">
+                <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
+                  {NOTHING_IN_PROGRESS}
+                </text>
+              </row>
             ) : null}
             {workingCount > 0 ? (
               <col role="list" label="Working" gap={2}>
-                {head("Working")}
-                {boardWorking.map((item) => boardRow(item))}
-                {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
-                {visibleActivity.paused.map((group) => (
-                  <col key={group.key} mt={6}>
-                    <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
-                      {agentPauseLabel(group.pause)}
-                    </text>
-                    {list(group.rows)}
+                {foldProgress ? (
+                  (heads.push("Working"),
+                  (
+                    <ProgressFoldHead
+                      label="Working"
+                      count={workingCount}
+                      open={workingOpen}
+                      first={heads.length === 1}
+                      onToggle={() => setProgressFolds((prev) => ({ ...prev, working: !workingOpen }))}
+                    />
+                  ))
+                ) : (
+                  head("Working")
+                )}
+                <Reveal open={!foldProgress || workingOpen}>
+                  <col gap={2} minW={0}>
+                    {boardWorking.map((item) => boardRow(item))}
+                    {visibleActivity.active.length > 0 ? list(visibleActivity.active) : null}
+                    {visibleActivity.paused.map((group) => (
+                      <col key={group.key} mt={6}>
+                        <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
+                          {agentPauseLabel(group.pause)}
+                        </text>
+                        {list(group.rows)}
+                      </col>
+                    ))}
                   </col>
-                ))}
+                </Reveal>
               </col>
             ) : null}
-            {hasParked ? (
+            {showParked ? (
               <col role="list" label="Parked" gap={2}>
                 {head("Parked")}
                 {boardParked.map((item) => boardRow(item))}
@@ -794,18 +888,36 @@ export const WorkspaceSections = memo(function WorkspaceSections({
             ) : null}
             {hasDone ? (
               <col role="list" label="Done" gap={2}>
-                {head("Done", clearDoneAction)}
-                {boardDone.map((item) => boardRow(item))}
-                {visibleActivity.done.length > 0 ? list(visibleActivity.done) : null}
-                {boardEarlierDone.length > 0 ? (
-                  <BoardFold label={`Earlier · ${boardEarlierDone.length}`} open={openFolds.earlier} onToggle={() => setOpenFolds((prev) => ({ ...prev, earlier: !prev.earlier }))}>
-                    {boardEarlierDone.map((item) => boardRow(item))}
-                  </BoardFold>
-                ) : null}
+                {foldProgress ? (
+                  (heads.push("Done"),
+                  (
+                    <ProgressFoldHead
+                      label="Done"
+                      count={doneCount + boardEarlierDone.length}
+                      open={progressFolds.done}
+                      first={heads.length === 1}
+                      action={clearDoneAction}
+                      onToggle={() => setProgressFolds((prev) => ({ ...prev, done: !prev.done }))}
+                    />
+                  ))
+                ) : (
+                  head("Done", clearDoneAction)
+                )}
+                <Reveal open={!foldProgress || progressFolds.done}>
+                  <col gap={2} minW={0}>
+                    {boardDone.map((item) => boardRow(item))}
+                    {visibleActivity.done.length > 0 ? list(visibleActivity.done) : null}
+                    {boardEarlierDone.length > 0 ? (
+                      <BoardFold label={`Earlier · ${boardEarlierDone.length}`} open={openFolds.earlier} onToggle={() => setOpenFolds((prev) => ({ ...prev, earlier: !prev.earlier }))}>
+                        {boardEarlierDone.map((item) => boardRow(item))}
+                      </BoardFold>
+                    ) : null}
+                  </col>
+                </Reveal>
               </col>
             ) : null}
           </col>
-          {hasSchedule ? (
+          {showSchedule ? (
             <WorkspaceSection title="Schedule" sectionId="schedule">
               <col gap={2}>
                 {upNext.map((entry) => (

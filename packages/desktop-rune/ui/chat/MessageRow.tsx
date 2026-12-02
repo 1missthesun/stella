@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
+import { useBubblePressGuard } from "./bubble-press-guard";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { dropAttachmentOnlyLines, extractFileLinkTargets } from "@stella/contracts/local-file-links";
@@ -282,6 +283,7 @@ export const UserMessageRow = memo(
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN);
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
+    const guardPress = useBubblePressGuard();
     const { text, windowLabel, attachments, channelEnvelope } = row;
     const copyAttachment = useMemo(() => primaryCopyAttachment(attachments), [attachments]);
     const appSelectionLabels = (row.appSelectionLabels ?? []).map((label) => label.trim()).filter((label) => label.length > 0);
@@ -355,6 +357,7 @@ export const UserMessageRow = memo(
                 fill={tokens.c.chatUserBubbleFill}
                 loop={pop.loop}
                 onContextMenu={userMenu}
+                onPress={guardPress}
               >
                 {reaction ? (
                   <box
@@ -434,6 +437,7 @@ export const AssistantMessageRow = memo(
     const emoteLookup = useEmoteLookup();
     const pop = useBubblePop(row.arrivedAt, ASSISTANT_POP_ORIGIN);
     useReplyArrival(pop.fresh, !row.isIntraTurn);
+    const guardPress = useBubblePressGuard();
     const text = row.text;
     const hasText = text.trim().length > 0;
     const hasMapArtifacts = (row.mapArtifacts?.length ?? 0) > 0;
@@ -556,7 +560,7 @@ export const AssistantMessageRow = memo(
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
-              <col w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} onContextMenu={menu}>
+              <col w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} onContextMenu={menu} onPress={guardPress}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
                   {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}

@@ -41,7 +41,7 @@ const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: 
   );
 });
 
-/** Top-right merged Liquid Glass pill (Model · Device + Account), plus Window controls on Windows & Linux. */
+/** Top-right merged Liquid Glass pill (Engine · Account), plus Window controls on Windows & Linux. */
 const TopBarRightControls = memo(function TopBarRightControls({
   isMac,
   onSignIn,
@@ -66,7 +66,7 @@ const TopBarRightControls = memo(function TopBarRightControls({
  * Full-window floating Liquid Glass top bar (`feat/liquid-glass-v66`):
  * - Left: Window controls (macOS only) + paired Notifications & Schedule pill
  * - Center: slightly larger circular Liquid Glass Stella bubble (icon only)
- * - Right: merged Model · Device + Account pill + Window controls (Windows & Linux)
+ * - Right: merged Engine · Account pill + Window controls (Windows & Linux)
  */
 export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onSignIn?: () => void }) {
   const platform = getPlatform();

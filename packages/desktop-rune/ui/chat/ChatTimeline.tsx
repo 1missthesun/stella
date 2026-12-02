@@ -25,6 +25,7 @@ import { viewLiveKey } from "@stella/views/paths";
 import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
 import { hasPendingContextMenu } from "./context-menu";
 import { minimizedTray } from "../shell/dock/minimized-tray-store";
+import { CHAT_GLIDE } from "./glide";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -67,15 +68,31 @@ function FollowingScrollBox({ flags, ...box }: BoxProps & { id?: string; childre
  * (use-chat-scroll-management's follow). Rows still ease their height so the pinned viewport glides,
  * but draw whole, unclipped and unfeathered, so a message never reads as growing open.
  */
-const MESSAGE_GROWTH = { edge: "none", clip: false } as const;
+// Rows (and the composer end-clearance row) ease on the spring the composer shell shares.
+const MESSAGE_GROWTH = { ...CHAT_GLIDE, edge: "none", clip: false } as const;
 
 /** The timeline runs under floating glass chrome at both ends, so it shows there instead of fading out. */
 export const UnderGlassContext = createContext(false);
+
+/**
+ * Room the list keeps clear at its end for chrome floating over it (the docked composer stack).
+ * It rides the list as its last row instead of viewport padding, so as the composer grows or
+ * shrinks the row's height glides on the growth spring and the pinned viewport follows it: the
+ * messages ease up with the composer instead of jumping to the new end.
+ */
+export const TimelineEndClearanceContext = createContext(0);
+
+/** The end-clearance row: only it reads the clearance, so a composer resize re-renders nothing else. */
+function EndClearanceRow() {
+  const clearance = Math.max(0, Math.round(useContext(TimelineEndClearanceContext)));
+  return <box id={END_CLEARANCE_ROW_KEY} w="full" h={clearance} arrivesWhole inert />;
+}
 
 /** The cards under the last message (usage limit, safeguard, waiting messages) ride the list as its
  *  last row: the pinned viewport follows the rows' eased heights only, so anything below them in
  *  layout would pull it straight to the final end. */
 const TAIL_ROW_KEY = "chat-row:chat-timeline:tail";
+const END_CLEARANCE_ROW_KEY = "chat-row:chat-timeline:end-clearance";
 
 export const CHAT_DRAW_DISTANCE_COLD_PX = 300;
 export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
@@ -516,6 +533,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                   {tail}
                 </col>
               ) : null}
+              {underGlass ? <EndClearanceRow key={END_CLEARANCE_ROW_KEY} /> : null}
             </list>
           </>,
         )}

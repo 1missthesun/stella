@@ -26,7 +26,8 @@ import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
 import { STARTER_CHIPS_AVAILABLE, StarterChips } from "@/features/welcome/StarterChips";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
-import { UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
+import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
+import { CHAT_GLIDE } from "./glide";
 import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
@@ -37,21 +38,27 @@ import type { Layout } from "../../host/rune-jsx/props";
 import type { HostElement } from "../../host/reconciler";
 import type { ChatScrollThumb, ChatScrollThumbHandle } from "./use-chat-scroll-management";
 import { useStaticHomeLook } from "./static-home";
-import { ComposerActivityRow } from "./ComposerActivityRow";
 import { ComposerStackPeek } from "./ComposerLeadRow";
-import { DockActionButtons } from "../shell/dock/BottomDock";
+import { LeftGlassRail } from "../shell/dock/BottomDock";
 
 export type { ChatColumnProps };
 
 const CONTENT_PAD_BOTTOM = 28;
 const CHAT_COLUMN_MAX_W = 16 * 50;
 
+// Declared before the content style that reads it: read earlier, it is undefined and the column
+// loses its right padding (bubbles touch the window's right edge).
+const CHAT_PAD_X = 24;
+// The floating left glass rail (16 pt margin + 44 pt collapsed) plus a breathing gap: on narrow
+// windows the column's left padding grows so its content never slides under the rail.
+const LEFT_RAIL_CLEARANCE = 16 + 44 + 16;
+
 const FULL_CHAT_CONTENT_STYLE: LegendContentStyle = {
   maxWidth: "min(50rem, 100%)",
   marginLeft: "auto",
   marginRight: "auto",
-  paddingLeft: 24,
-  paddingRight: 24,
+  paddingLeft: CHAT_PAD_X,
+  paddingRight: CHAT_PAD_X,
   paddingTop: SHELL_TOPBAR_HEIGHT + 112,
   paddingBottom: CONTENT_PAD_BOTTOM,
 };
@@ -60,6 +67,14 @@ const reportColumn = (r: Layout) => {
   const w = Math.min(CHAT_COLUMN_MAX_W, r.w);
   const left = r.x + (r.w - w) / 2;
   reportChatColumnEdges({ left, right: left + w });
+};
+
+/** Left padding that keeps the column's content clear of the left rail; the plain 24 pt once
+ *  the centered column's own margin already clears it. */
+const railSafePadLeft = (r: Layout) => {
+  const w = Math.min(CHAT_COLUMN_MAX_W, r.w);
+  const left = r.x + (r.w - w) / 2;
+  return Math.max(CHAT_PAD_X, Math.ceil(LEFT_RAIL_CLEARANCE - left));
 };
 const COMPOSER_OVERLAP = 12;
 const COMPOSER_BOTTOM = 10;
@@ -304,11 +319,20 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     ],
   );
   const composerArea = useComposerAreaReport();
-  const [composerStackH, setComposerStackH] = useState(64);
+  const [padLeft, setPadLeft] = useState(CHAT_PAD_X);
+  const onColumnLayout = useCallback((r: Layout) => {
+    reportColumn(r);
+    const next = railSafePadLeft(r);
+    setPadLeft((p) => (p === next ? p : next));
+  }, []);
   const contentStyle = useMemo<LegendContentStyle>(
-    () => ({ ...FULL_CHAT_CONTENT_STYLE, paddingBottom: CONTENT_PAD_BOTTOM + composerStackH + COMPOSER_BOTTOM - COMPOSER_OVERLAP }),
-    [composerStackH],
+    () => (padLeft === CHAT_PAD_X ? FULL_CHAT_CONTENT_STYLE : { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: padLeft }),
+    [padLeft],
   );
+  const [composerStackH, setComposerStackH] = useState(64);
+  // The composer stack's room at the list's end glides with it (see TimelineEndClearanceContext);
+  // only the fixed part stays as viewport padding.
+  const endClearance = composerStackH + COMPOSER_BOTTOM - COMPOSER_OVERLAP;
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
 
   const replyComposerRef = useRef(composer);
@@ -378,40 +402,37 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} onLayout={onColumnLayout}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>
-                  <ConversationEvents
-                    messages={messages}
-                    conversationId={conversationId}
-                    pendingUserMessageId={conversation.streaming.pendingUserMessageId}
-                    indicator={undefined}
-                    hasOlderMessages={conversation.history.hasOlderMessages}
-                    isLoadingOlder={conversation.history.isLoadingOlder}
-                    isLoadingHistory={conversation.history.isInitialLoading}
-                    historyNotice={conversation.history.notice}
-                    list={list}
-                    className="session-content"
-                    contentContainerStyle={contentStyle}
-                    estimatedItemSize={140}
-                    extraTail={chatTail}
-                  />
+                  <TimelineEndClearanceContext.Provider value={endClearance}>
+                    <ConversationEvents
+                      messages={messages}
+                      conversationId={conversationId}
+                      pendingUserMessageId={conversation.streaming.pendingUserMessageId}
+                      indicator={indicatorProps}
+                      hasOlderMessages={conversation.history.hasOlderMessages}
+                      isLoadingOlder={conversation.history.isLoadingOlder}
+                      isLoadingHistory={conversation.history.isInitialLoading}
+                      historyNotice={conversation.history.notice}
+                      list={list}
+                      className="session-content"
+                      contentContainerStyle={contentStyle}
+                      estimatedItemSize={140}
+                      extraTail={chatTail}
+                    />
+                  </TimelineEndClearanceContext.Provider>
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
             </box>
-            <ConversationFocusOverlay conversationId={conversationId} />
+            <ConversationFocusOverlay conversationId={conversationId} bottomClearance={composerStackH + COMPOSER_BOTTOM} />
           </box>
-          <col absolute={{ left: 0, right: 0, bottom: COMPOSER_BOTTOM }} raise={2} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+          {/* The composer stack (cards, peek, composer) resizes on the timeline's growth spring, so what sits above the composer and the end-clearance row move with its glass in lockstep. */}
+          <col absolute={{ left: 0, right: 0, bottom: COMPOSER_BOTTOM }} raise={2} motion={CHAT_GLIDE} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} starters={showStarters} />
-              <ComposerActivityRow
-                indicator={indicatorProps}
-                surface="glass"
-                align="start"
-                trailing={<DockActionButtons popoverAlign="end" />}
-              />
             </col>
             <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
               {renderComposer(null)}
@@ -426,6 +447,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
         </col>
         <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />
       </row>
+      <LeftGlassRail />
     </row>
   );
 });

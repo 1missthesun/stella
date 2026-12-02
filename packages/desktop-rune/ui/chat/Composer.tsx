@@ -25,6 +25,7 @@ import { ComposerContextRow } from "./ComposerContextRow";
 import { ComposerLeadRow } from "./ComposerLeadRow";
 import type { AssistantReplyPeekProps } from "./AssistantReplyPeek";
 import { ComposerAddMenu } from "./ComposerAddMenu";
+import { COMPOSER_INBOX_SIZE, ComposerInboxButton } from "./ComposerActivityRow";
 import { ComposerMicButton, ComposerRealtimeVoiceButton, ComposerSubmitButton, ComposerTextarea } from "./ComposerPrimitives";
 import { ScreenshotPreviewOverlay, useScreenshotPreview } from "./ScreenshotPreview";
 import { BrowserAttachmentTray } from "./BrowserAttachmentTray";
@@ -32,6 +33,7 @@ import { panelSurface } from "./surfaces";
 import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
 import { useComputerModelKnown } from "../settings/model-preferences";
+import { CHAT_GLIDE } from "./glide";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -39,7 +41,8 @@ const MemoComposerSubmitButton = memo(ComposerSubmitButton);
 export const COMPOSER_MAX_W = 800;
 export const MIN_COMPOSER_SHELL_HEIGHT = 46;
 const EXPANDED_RADIUS = 20;
-const SHELL_SPRING = { dur: 0.35, bounce: 0 };
+/** The shell resizes on the timeline's growth spring, so the chat above glides in lockstep with it. */
+const SHELL_SPRING = CHAT_GLIDE;
 const LINE = fontSize.md * 1.5;
 const PILL_INPUT_PAD_X = 4;
 export const COMPOSER_NARROW_W = 600;
@@ -250,7 +253,7 @@ function ComposerImpl({
   const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
   const column = { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
-  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} outerGlass />;
+  const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
     <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
@@ -290,8 +293,10 @@ function ComposerImpl({
       />
     </box>
   );
+  // The controls move between the pill row and the expanded bottom row (a remount): `matched`
+  // carries each from where it was drawn on the shell's spring, so it never jumps a frame ahead.
   const rightControls = (
-    <row key="right" shrink={false} align="center" gap={8}>
+    <row key="right" shrink={false} align="center" gap={8} matched={`${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
       {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
@@ -317,8 +322,8 @@ function ComposerImpl({
     <col w="full" shrink={false} align="center" justify="end" {...column} onSize={(r) => setNarrow(r.w > 0 && r.w < COMPOSER_NARROW_W)}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
       <row w="full" maxW={shellMaxW} align="end" gap={10}>
-        <box key="outer-add" shrink={false} pb={1}>
-          {addMenu}
+        <box key="outer-inbox" shrink={false} pb={(MIN_COMPOSER_SHELL_HEIGHT - COMPOSER_INBOX_SIZE) / 2}>
+          <ComposerInboxButton />
         </box>
         <col
           id={COMPOSER_GLASS_ID}
@@ -347,15 +352,22 @@ function ComposerImpl({
               gap={8}
               minH={isExpanded ? undefined : 44}
               py={isExpanded ? 0 : 5}
-              pl={isExpanded ? 0 : 14}
-              pr={isExpanded ? 0 : 8}
+              px={isExpanded ? 0 : 8}
             >
+              {isExpanded ? hiddenFileInput : (
+                <box key="add" matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
+                  {addMenu}
+                </box>
+              )}
               {field}
-              {hiddenFileInput}
+              {isExpanded ? null : hiddenFileInput}
               {isExpanded ? null : rightControls}
             </row>
             {isExpanded ? (
-              <row w="full" align="center" justify="end" pt={2} px={8} pb={6}>
+              <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
+                <row align="center" gap={4} matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
+                  {addMenu}
+                </row>
                 {rightControls}
               </row>
             ) : null}

@@ -9,6 +9,7 @@ import { StellaCharacter } from "../kit/StellaCharacter";
 import { fontSize, look, useTokens } from "../theme";
 import { BODY_TEXT, TextScope } from "../kit/compat";
 import { useViewport } from "../kit/viewport";
+import { useMenuTriggerPress } from "../kit/menu-switch";
 import { Panel } from "./topbar/chrome";
 import { CHAT_ACTIVITY_SHIMMER_GROUP, TextShimmer } from "../chat/TextShimmer";
 import { useUiState } from "@/context/ui-state";
@@ -63,6 +64,7 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
 
   const [open, setOpen] = useState(false);
+  useMenuTriggerPress("shell-topbar-activity-trigger", hasActivity ? () => setOpen(true) : undefined);
   const menuW = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).w, open);
   const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.desktop, w, h).maxH, open);
   const closeMenu = useCallback(() => {

@@ -17,7 +17,7 @@ import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } fr
 import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
 import { Icons, type IconData } from "../kit";
 import { fontSize, look, mix, radius, useTokens, derive } from "../theme";
-import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
+import { GroupIcon } from "./topbar/chrome";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
@@ -29,10 +29,18 @@ const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
 
 const TRIGGER_LABEL = "Where Stella works";
 
+/** The cloud mark for the Cloud row of the Engine popover. */
+export const CLOUD_ICON: IconData = {
+  name: "topbar-models/cloud",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></g>`,
+};
+
 const moveErrorMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/u, "");
 
-const OPTION_TEXT = look(16, 400, { lh: 1.5, em: 0 });
+const OPTION_TEXT = look(fontSize.sm, 400, { lh: 1.4, em: 0 });
+const SECTION_LABEL = look(fontSize.xs, 500, { lh: 1.2 });
 const OPTION_SMALL = look(fontSize.xs, 400);
 
 /** `.execution-target-option`: icon, label, then a check or a small note. */
@@ -41,12 +49,12 @@ function TargetOption({ id, icon, label, trailing, disabled, onPress }: { id: st
   const hover = derive(t, "exec-target:hover", (t) => mix(t.c.foreground, 6, "transparent"));
   const color = disabled ? t.c.textWeak : t.c.textBase;
   return (
-    <row id={id} role="menuitem" focusable={!disabled} disabled={disabled} w="full" minH={36} px={9} py={7} gap={9} align="center" radius={radius.md} hover={disabled ? undefined : hover} opacity={disabled ? 0.65 : undefined} onPress={disabled ? undefined : onPress}>
+    <row id={id} role="menuitem" focusable={!disabled} disabled={disabled} w="full" minH={30} px={9} py={4} gap={9} align="center" radius={radius.md} hover={disabled ? undefined : hover} opacity={disabled ? 0.65 : undefined} onPress={disabled ? undefined : onPress}>
       <box w={18} align="start">
-        <GroupIcon icon={icon} size={16} color={color} />
+        <GroupIcon icon={icon} size={15} color={color} />
       </box>
       <text {...OPTION_TEXT} color={color} grow={1} shrink minW={0} truncate>{label}</text>
-      {trailing ? "check" in trailing ? <GroupIcon icon={Icons.stella.Check} size={15} color={color} /> : <text {...OPTION_SMALL} color={t.c.textWeak}>{trailing.note}</text> : <box />}
+      {trailing ? "check" in trailing ? <GroupIcon icon={Icons.stella.Check} size={14} color={color} /> : <text {...OPTION_SMALL} color={t.c.textWeak}>{trailing.note}</text> : <box />}
     </row>
   );
 }
@@ -61,14 +69,17 @@ function AwayNote({ text }: { text: string }) {
   );
 }
 
-/** desktop-ui's `GlobalExecutionTargetControl`: where Stella works (this computer, cloud, another computer). */
-export function GlobalExecutionTargetControl({ align = "end", roomy = false }: { align?: "start" | "end"; roomy?: boolean }) {
+/**
+ * desktop-ui's `GlobalExecutionTargetControl` body: where Stella works (this computer, cloud, another
+ * computer), as a compact section of the top-right Engine popover. Choosing a place keeps the popover
+ * open so the model can be switched right after; sign-in and "Enable a computer…" close it via `onClose`.
+ */
+export function ExecutionTargetSection({ active, onClose }: { active: boolean; onClose: () => void }) {
   const isPrivate = useChatStorageMode() === "local";
-  const strong = useTokens().c.textStrong;
+  const palette = useTokens();
   const { isCloudConversationReady: authCloudReady } = useCloudConversationSession();
   const isCloudConversationReady = !isPrivate && authCloudReady;
   const { hasConnectedAccount } = useAuthSessionState();
-  const [open, setOpen] = useState(false);
   const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
   const storedTarget = useExecutionTarget();
   const movesBrain = conversationBrainAvailable();
@@ -84,7 +95,7 @@ export function GlobalExecutionTargetControl({ align = "end", roomy = false }: {
   const [destinations, setDestinations] = useState<DeviceDestination[] | undefined>(undefined);
 
   useExecutionDeviceList({
-    httpOrigin: open && isCloudConversationReady && hasConnectedAccount ? httpOrigin : null,
+    httpOrigin: active && isCloudConversationReady && hasConnectedAccount ? httpOrigin : null,
     onDevices: (devices) => setDestinations(devices),
   });
 
@@ -106,7 +117,6 @@ export function GlobalExecutionTargetControl({ align = "end", roomy = false }: {
   const hasDeviceToEnable = otherDevices.some((device) => !device.remoteExecutionEnabled);
 
   const choose = (next: DesktopExecutionTarget) => {
-    setOpen(false);
     if (!movesBrain) {
       if (!httpOrigin) {
         executionTargetStore.set(next);
@@ -127,56 +137,52 @@ export function GlobalExecutionTargetControl({ align = "end", roomy = false }: {
   if (isPrivate) return null;
 
   return (
-    <>
-      <TopbarButton id="execution-target-button" label={TRIGGER_LABEL} title={awayNote ?? TRIGGER_LABEL} active={open} roomy={roomy} onPress={() => setOpen(!open)}>
-        {(color) => <GroupIcon icon={running.mode === "cloud" ? Icons.stella.Globe : Icons.stella.Monitor} size={17} strokeWidth={1.6} color={color} hoverColor={strong} opacity={moving || cloudBrain.moving ? 0.6 : 1} />}
-      </TopbarButton>
-      <Panel id="execution-target-popover" anchor="execution-target-button" align={align} open={open} onClose={() => setOpen(false)} w={280} label={TRIGGER_LABEL}>
-        <col w="full" gap={2} pad={12} focusGroup>
-          <TargetOption id="execution-target-automatic" icon={platformCapabilities.website ? Icons.stella.Globe : Icons.stella.Monitor} label={platformCapabilities.automaticExecutionLabel} trailing={target.mode === "automatic" ? { check: true } : undefined} onPress={() => choose({ mode: "automatic" })} />
+    <col id="execution-target-section" w="full" gap={1} focusGroup opacity={moving || cloudBrain.moving ? 0.7 : undefined} label={TRIGGER_LABEL}>
+      <box w="full" px={9} pb={4}>
+        <text {...SECTION_LABEL} color={palette.c.textWeak}>{TRIGGER_LABEL}</text>
+      </box>
+      <TargetOption id="execution-target-automatic" icon={platformCapabilities.website ? Icons.stella.Globe : Icons.stella.Monitor} label={platformCapabilities.automaticExecutionLabel} trailing={target.mode === "automatic" ? { check: true } : undefined} onPress={() => choose({ mode: "automatic" })} />
+      <TargetOption
+        id="execution-target-cloud"
+        icon={CLOUD_ICON}
+        label="Cloud"
+        trailing={!hasConnectedAccount ? { note: "Sign in" } : target.mode === "cloud" ? { check: true } : undefined}
+        onPress={() => {
+          if (hasConnectedAccount) {
+            choose({ mode: "cloud" });
+            return;
+          }
+          onClose();
+          SIGN_IN_TOAST_ACTION.onClick();
+        }}
+      />
+      {otherDevices.map((device) => {
+        const blocker = executionDeviceBlocker(device);
+        const isChosen = target.mode === "device" && target.deviceId === device.deviceId;
+        return (
           <TargetOption
-            id="execution-target-cloud"
-            icon={Icons.stella.Globe}
-            label="Cloud"
-            trailing={!hasConnectedAccount ? { note: "Sign in" } : target.mode === "cloud" ? { check: true } : undefined}
-            onPress={() => {
-              if (hasConnectedAccount) {
-                choose({ mode: "cloud" });
-                return;
-              }
-              setOpen(false);
-              SIGN_IN_TOAST_ACTION.onClick();
-            }}
+            key={device.deviceId}
+            id={`execution-target-${device.deviceId}`}
+            icon={Icons.stella.Monitor}
+            label={device.label ?? "Computer"}
+            disabled={!isExecutionDeviceSelectable(device)}
+            trailing={isChosen && isAway ? { check: true } : blocker ? { note: BLOCKER_LABELS[blocker] } : isChosen ? { check: true } : undefined}
+            onPress={() => choose({ mode: "device", deviceId: device.deviceId })}
           />
-          {otherDevices.map((device) => {
-            const blocker = executionDeviceBlocker(device);
-            const isChosen = target.mode === "device" && target.deviceId === device.deviceId;
-            return (
-              <TargetOption
-                key={device.deviceId}
-                id={`execution-target-${device.deviceId}`}
-                icon={Icons.stella.Monitor}
-                label={device.label ?? "Computer"}
-                disabled={!isExecutionDeviceSelectable(device)}
-                trailing={isChosen && isAway ? { check: true } : blocker ? { note: BLOCKER_LABELS[blocker] } : isChosen ? { check: true } : undefined}
-                onPress={() => choose({ mode: "device", deviceId: device.deviceId })}
-              />
-            );
-          })}
-          {hasConnectedAccount && hasDeviceToEnable ? (
-            <TargetOption
-              id="execution-target-enable"
-              icon={Icons.stella.Monitor}
-              label="Enable a computer…"
-              onPress={() => {
-                setOpen(false);
-                openConnectDialog();
-              }}
-            />
-          ) : null}
-          {awayNote ? <AwayNote text={awayNote} /> : null}
-        </col>
-      </Panel>
-    </>
+        );
+      })}
+      {hasConnectedAccount && hasDeviceToEnable ? (
+        <TargetOption
+          id="execution-target-enable"
+          icon={Icons.stella.Monitor}
+          label="Enable a computer…"
+          onPress={() => {
+            onClose();
+            openConnectDialog();
+          }}
+        />
+      ) : null}
+      {awayNote ? <AwayNote text={awayNote} /> : null}
+    </col>
   );
 }

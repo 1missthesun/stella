@@ -10,6 +10,7 @@ import { derive, fontSize, look, mixOklch, useTokens } from "../../theme";
 import { GroupIcon, Panel } from "./chrome";
 import { WorkList } from "../sidebar-sections/FilesSection";
 import { useViewport } from "../../kit/viewport";
+import { useMenuTriggerPress } from "../../kit/menu-switch";
 
 const PLACE_ICON: Record<string, IconData> = {
   files: Icons.stella.Folder,
@@ -84,6 +85,7 @@ export const NewTabMenu = memo(function NewTabMenu({ open, onOpenChange, anchorF
   const t = useTokens();
   const panelW = useViewport((w) => Math.min(360, w - 24), open);
   const listMaxH = useViewport((_, h) => Math.min(480, h - 96), open);
+  useMenuTriggerPress("topbar-tabs-new", () => onOpenChange(true));
   return (
     <>
       <box

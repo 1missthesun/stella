@@ -67,7 +67,7 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
 }
 
 /** Standalone circular Liquid Glass + button sitting outside to the left of the composer pill. */
-export const COMPOSER_OUTER_ADD_SIZE = 44;
+export const COMPOSER_OUTER_ADD_SIZE = 40;
 /** Legacy alias kept for call sites that reference inset size. */
 export const COMPOSER_INSET_ADD_SIZE = 34;
 
@@ -113,7 +113,7 @@ export function ComposerAddButton({
       >
         <GlassSheen radius={r} />
         <box hoverColor={disabled ? undefined : tokens.c.textStrong} center>
-          {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={outerGlass ? 17 : 16} color={tokens.c.textBase} />}
+          {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textBase} />}
         </box>
       </box>
     );

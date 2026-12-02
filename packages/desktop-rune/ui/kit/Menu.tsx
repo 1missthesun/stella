@@ -1,5 +1,6 @@
 import { createContext, isValidElement, useContext, useState, type ReactNode } from "react";
 import { DismissLayer } from "./dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "./menu-switch";
 import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, type Tokens, useTokens } from "../theme";
 import { MENU_GLASS_RADIUS, menuGlass, POPOVER_GLASS_RADIUS } from "./menu-glass";
 import { Icon, Icons, type IconData } from "./icons";
@@ -58,6 +59,8 @@ export type DropdownMenuProps = {
 export function DropdownMenu({ id, open, onOpenChange, trigger, side = "bottom", align = "start", sideOffset = 4, minW = 180, maxW, maxH, matchTriggerWidth, returnFocus, anchorTo, livePages, replace, children }: DropdownMenuProps) {
   const triggerId = `${id}-trigger`;
   const close = () => onOpenChange(false);
+  useMenuAnchor(triggerId);
+  useMenuTriggerPress(triggerId, () => onOpenChange(true));
   return (
     <>
       {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
@@ -102,6 +105,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
       pad={6 + 1}
       {...menuSurface(t, replace)}
     >
+      <MenuSwitchTargets self={triggerId} close={close} />
       <col w="full" minH={0} shrink scrollY>
         <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
       </col>
@@ -337,6 +341,8 @@ export type PopoverProps = {
 export function Popover({ id, open, onOpenChange, trigger, side = "bottom", align = "center", sideOffset = 4, width, padded = true, children }: PopoverProps) {
   const triggerId = `${id}-trigger`;
   const close = () => onOpenChange(false);
+  useMenuAnchor(triggerId);
+  useMenuTriggerPress(triggerId, () => onOpenChange(true));
   return (
     <>
       {trigger({ id: triggerId, open, toggle: () => onOpenChange(!open) })}
@@ -374,6 +380,7 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, c
       shadows={g.shadows}
       pad={padded ? 12 + 1 : 1}
     >
+      <MenuSwitchTargets self={triggerId} close={close} />
       <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
     </col>
   );

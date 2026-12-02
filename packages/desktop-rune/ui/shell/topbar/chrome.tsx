@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { AppModeScope, layer, mixOklch, radius, derive, type Tokens, useTokens } from "../../theme";
+import { AppModeScope, layer, mixOklch, derive, type Tokens, useTokens } from "../../theme";
 import { menuGlass, POPOVER_GLASS_RADIUS } from "../../kit/menu-glass";
 import { MenuCloseProvider } from "./menu-close";
 import { DismissLayer } from "../../kit/dismiss-layer";
+import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../../kit/menu-switch";
 import { withStroke, type IconData } from "../../kit";
 
 /** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
@@ -23,6 +24,11 @@ type TopbarButtonProps = {
   active?: boolean;
   icon?: boolean;
   roomy?: boolean;
+  /** Overrides the button's width (icon buttons) and right padding (labelled buttons) for tight segments inside a shared capsule. */
+  w?: number;
+  pr?: number;
+  /** Deepens the fill and shrinks a touch while pressed. */
+  pressFeedback?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   onHover?: (inside: boolean) => void;
@@ -30,9 +36,10 @@ type TopbarButtonProps = {
 };
 
 /** Concentric pill button inside the 32pt (`radius: 16`) top-bar capsules: 26pt tall, 3pt inset, `radius: 13`. */
-export function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
+export function TopbarButton({ id, label, title, active = false, icon = true, roomy = false, w, pr, pressFeedback = false, disabled, onPress, onHover, children }: TopbarButtonProps) {
   const t = useTokens();
   const l = topbarLook(t);
+  useMenuTriggerPress(id, disabled ? undefined : onPress);
   return (
     <row
       id={id}
@@ -44,14 +51,17 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
       disabled={disabled}
       noWindowDrag
       h={26}
-      w={icon ? (roomy ? 34 : 26) : undefined}
+      w={icon ? (w ?? (roomy ? 34 : 26)) : undefined}
       px={icon ? 0 : 10}
+      pr={icon || pr === undefined ? undefined : pr}
       gap={6}
       align="center"
       justify="center"
       radius={13}
       fill={active ? l.open : undefined}
       hover={active ? l.open : l.hover}
+      press={pressFeedback ? l.open : undefined}
+      pressScale={pressFeedback ? 0.92 : undefined}
       hoverGroup
       focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 13 }}
       motion={{ dur: 0.12 }}
@@ -87,6 +97,7 @@ export type PanelProps = {
 
 /** desktop-ui's `PopoverContent` as Liquid Glass (`menuGlass`), in the app's own mode even when its trigger's capsule took the other; grows out of its anchor and back into it. */
 export function Panel(props: PanelProps) {
+  useMenuAnchor(props.anchor);
   if (!props.open) return null;
   return (
     <AppModeScope>
@@ -126,6 +137,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
+        {modal ? <MenuSwitchTargets self={anchor} close={onClose} /> : null}
         <col w="full" grow={1} minH={0} shrink clip={r - 1}>
           <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
         </col>

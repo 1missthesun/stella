@@ -23,10 +23,12 @@ import { useModelDestination } from "@/features/execution-placement/use-model-de
 import { getDeviceIdOrNull } from "@/platform/desktop/device";
 import { useUiState } from "@/context/ui-state";
 import { useT } from "@/shared/i18n";
-import { Icons, Switch, type IconData } from "../kit";
-import { fontSize, look, useTokens } from "../theme";
+import { Switch, type IconData } from "../kit";
+import { fontSize, look, mix, useTokens } from "../theme";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
+import { BrandIcon } from "../kit/compat";
 import { GroupIcon, Panel, TopbarButton } from "./topbar/chrome";
+import { ExecutionTargetSection } from "./GlobalExecutionTargetControl";
 import { useViewport } from "../kit/viewport";
 import { useChatComputer } from "../global/devices/use-devices";
 import { followModelChat, modelPreferences } from "../settings/model-preferences";
@@ -39,18 +41,6 @@ const AgentModelPicker = lazyScreen(
 type LocalModelPreferences = NonNullable<
   Awaited<ReturnType<NonNullable<NonNullable<NonNullable<typeof window.desktop>["system"]>["getLocalModelPreferences"]>>>
 >;
-
-/** Pure monochrome cutout Stella silhouette derived from Icons.mark.stella (works on both light & dark glass). */
-const MONOCHROME_STELLA_ICON: IconData = (() => {
-  const paths = [...Icons.mark.stella.body.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
-  // paths[0] is the outer body (paths[1] is duplicate core gradient), paths[2] & paths[3] are the two eyes.
-  const combined = paths.length >= 4 ? `${paths[0]} ${paths[2]} ${paths[3]}` : paths[0] ?? "";
-  return {
-    name: "topbar/stella-mono",
-    view: Icons.mark.stella.view,
-    body: `<g transform="translate(7.4 7.48)"><path fill="currentColor" fill-rule="evenodd" d="${combined}"/></g>`,
-  };
-})();
 
 const BRAND_KEY_ALIASES: Record<string, string> = {
   claude: "anthropic",
@@ -65,11 +55,9 @@ const BRAND_KEY_ALIASES: Record<string, string> = {
   "github-copilot": "githubcopilot",
 };
 
-function monochromeProviderIcon(brand: string): IconData {
-  if (brand === "stella") return MONOCHROME_STELLA_ICON;
-  const key = BRAND_KEY_ALIASES[brand] ?? brand;
-  const brands = Icons.brand as Record<string, IconData>;
-  return brands[key] ?? MONOCHROME_STELLA_ICON;
+/** The provider key BrandIcon knows, so the corner badge draws the provider's own logo in its brand colours. */
+function providerBrandKey(brand: string): string {
+  return BRAND_KEY_ALIASES[brand] ?? brand;
 }
 
 function getModelBrandKey(modelId: string, providersById: Map<string, string>): string {
@@ -94,11 +82,27 @@ function cleanDeviceName(raw: string | undefined): string {
   return (raw ?? "").trim().replace(/\.local$/iu, "");
 }
 
+/** Lucide's `monitor`: the AI button's mark while Stella works on a computer, at the Account gear's size and stroke. */
+const DEVICE_ICON: IconData = {
+  name: "topbar/ai-device-monitor",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></g>`,
+};
+/** Lucide's `cloud`: the AI button's mark while Stella works in the Cloud. */
+const CLOUD_ICON: IconData = {
+  name: "topbar/ai-device-cloud",
+  view: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></g>`,
+};
+const ENGINE_LABEL = "AI";
+const BADGE_SIZE = 9;
+
 let cachedTopbarPreferences: LocalModelPreferences | null = null;
 
 /**
- * Top-bar Models + Device trigger inside the merged top-right Liquid Glass pill:
- * monochrome provider logo + model name + muted device name (e.g. `Ember · omarchy`).
+ * The top-right pill's single AI segment: the active device mark (monitor or cloud) + "AI" with the active provider's
+ * logo in its brand colours as a tiny corner badge, and "model · place" in its tooltip. It opens one glass
+ * popover with "Where Stella works" on top and the Models picker right below.
  */
 export function GlobalModelsControl({ visible = true }: { visible?: boolean; placement?: "footer" | "topbar" }) {
   const t = useTokens();
@@ -109,7 +113,7 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
   const ready = useLazyReady(open && visible, AgentModelPicker);
   const narrow = useViewport((w) => w <= 760);
   const panelW = useViewport((w) => Math.min(380, w * 0.92), open);
-  const panelH = useViewport((_, h) => Math.min(560, h * 0.72), open);
+  const panelH = useViewport((_, h) => Math.min(475, h * 0.8), open);
   const conversationId = useUiState().state.conversationId;
   const computer = useChatComputer(conversationId);
   const computerId = computer?.id ?? null;
@@ -217,7 +221,7 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
           : getModelPickerDisplayLabel(resolvedId, modelNamesById);
   const modelLabel = shortenModelName(rawModelLabel);
   const brandKey = isStellaPlanModel ? "stella" : getModelBrandKey(resolvedId, modelProvidersById);
-  const providerIcon = monochromeProviderIcon(brandKey);
+  const providerBrand = providerBrandKey(brandKey);
 
   const localDeviceLabel = useMemo(() => {
     if (thisDeviceId && devicesList?.devices) {
@@ -238,44 +242,45 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
 
   if (!visible) return null;
 
-  const fullTitle = deviceLabel ? `${modelLabel} · ${deviceLabel}` : modelLabel;
+  const deviceIcon = destination.kind === "cloud" ? CLOUD_ICON : DEVICE_ICON;
+  const badgeIcon = <BrandIcon brand={providerBrand} size={BADGE_SIZE} />;
+  const close = () => engineOverlay.setOpen(false);
 
   return (
     <>
       <TopbarButton
         id="work-models-button"
-        label={fullTitle}
-        title={narrow ? fullTitle : undefined}
+        label={`${ENGINE_LABEL}, ${modelLabel}, ${deviceLabel}`}
+        title={`${modelLabel} · ${deviceLabel}`}
         icon={narrow}
+        pr={narrow ? undefined : 15}
         active={open}
         onPress={() => engineOverlay.setOpen(!open)}
         onHover={(inside) => inside && preloadModelsPicker()}
       >
-        {(color) => (
-          <>
-            <GroupIcon icon={providerIcon} size={14} color={color} hoverColor={t.c.textStrong} />
-            {narrow ? null : (
-              <row align="center" gap={5} minW={0} shrink inert>
-                <text {...look(fontSize.sm, 500, { lh: 1 })} nowrap truncate maxW={130} color={color} hoverColor={t.c.textStrong}>
-                  {modelLabel}
+        {(color) =>
+          narrow ? (
+            <box inert>
+              <GroupIcon icon={deviceIcon} size={15} strokeWidth={1.75} color={color} hoverColor={t.c.textStrong} />
+              <box absolute={{ top: -4, right: -6 }}>{badgeIcon}</box>
+            </box>
+          ) : (
+            <>
+              <GroupIcon icon={deviceIcon} size={15} strokeWidth={1.75} color={color} hoverColor={t.c.textStrong} />
+              <box inert>
+                <text {...look(fontSize.sm, 500, { lh: 1 })} nowrap color={color} hoverColor={t.c.textStrong}>
+                  {ENGINE_LABEL}
                 </text>
-                {deviceLabel ? (
-                  <>
-                    <text {...look(fontSize.sm, 400, { lh: 1 })} nowrap color={t.c.textWeaker}>
-                      ·
-                    </text>
-                    <text {...look(fontSize.sm, 400, { lh: 1 })} nowrap truncate maxW={110} color={t.c.textWeak} hoverColor={t.c.textBase}>
-                      {deviceLabel}
-                    </text>
-                  </>
-                ) : null}
-              </row>
-            )}
-          </>
-        )}
+                <box absolute={{ top: -5, right: -(BADGE_SIZE + 2) }}>{badgeIcon}</box>
+              </box>
+            </>
+          )
+        }
       </TopbarButton>
-      <Panel id="models-popover" anchor="work-models-button" open={open && ready} onClose={() => engineOverlay.setOpen(false)} w={panelW} h={panelH} label={tr("shell.models.title")}>
+      <Panel id="models-popover" anchor="work-models-button" open={open && ready} onClose={close} w={panelW} h={panelH} label={ENGINE_LABEL}>
         <col grow={1} minH={0} pad={12}>
+          <ExecutionTargetSection active={open} onClose={close} />
+          <box w="full" h={1} my={8} fill={mix(t.c.foreground, 8, "transparent")} />
           <col grow={1} minH={0} minW={0} clip={0}>
             <AgentModelPicker active={open} focusSection={focus} />
           </col>

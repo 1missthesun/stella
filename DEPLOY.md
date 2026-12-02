@@ -765,7 +765,13 @@ after the app-source publish; stella.sh after the website deploy.
    to `app-bundles/<namespace>/<commit>/app-<platform>-<sha256>.tar.gz`
    (immutable, named by content), each platform's entry beside them
    (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`
-   and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it. A
+   and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it, but only
+   once the commit has every platform the live manifest offers: a platform's
+   live bundle is only ever replaced by a finished, verified one, never by the
+   clone path while its build runs. Until then `assemble` publishes the
+   commit's catalog, leaves the manifest on the last complete commit and says
+   which platforms it waits on; run it again after their uploads
+   (`--withdraw <platform>` drops one on purpose). A
    manifest left on an older commit still installs: the app then offers the
    newer version as an update. `assemble` also publishes the commit's git
    history as one pack (`<commit>/history-<sha256>.pack`, `history.json`

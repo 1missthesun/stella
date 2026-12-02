@@ -8,7 +8,9 @@ name: Publish App Bundles
 # from before the channel split read) for main (packages/contracts/app-source-channel.ts).
 # Platforms built elsewhere (`build --upload` on a machine of that platform) keep their entries:
 # assemble gathers every platform published for the commit, stops with nothing moved when a read
-# fails, and drops a platform the commit already offered only when `withdraw` names it.
+# fails, and drops a platform the commit already offered only when `withdraw` names it. The
+# manifest moves only once the commit has every platform the live manifest offers; until then it
+# stays on the last complete commit (assemble again after the other machines upload).
 
 on:
   workflow_dispatch:

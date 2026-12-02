@@ -24,7 +24,9 @@
 // commit's current catalog, revalidated) and the namespace's app-bundle.json, the manifest the
 // backend's APP_BUNDLE_MANIFEST_URL names. A platform without an entry keeps the clone install. A
 // read that fails (timeout, 5xx) stops assemble with nothing moved; only a 404 means "not
-// published", and a platform this commit already offers leaves only through --withdraw. It also
+// published", and a platform this commit already offers leaves only through --withdraw. The
+// namespace's manifest moves to <commit> only once it has every platform the live manifest offers
+// (else the catalog is published and the manifest stays on the last complete commit). It also
 // publishes <commit>'s whole history as one git pack (history-<sha256>.pack, the manifest's
 // `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
 // a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
@@ -403,10 +405,11 @@ if (mode === "assemble") {
   // What this commit already offers: its current catalog and, when it points here, the branch's
   // moving manifest. A platform either lists may only leave through --withdraw.
   const readLocal = (file) => (fs.existsSync(file) ? readJson(file) : null);
-  const offered = new Set();
-  for (const previous of local
+  const [catalogNow, live] = local
     ? [readLocal(path.join(local, commit, "app-bundle.json")), readLocal(path.join(local, MANIFEST))]
-    : [await getJson(`${baseUrl}/${commit}/app-bundle.json`), await getJson(`${baseUrl}/${MANIFEST}`)]) {
+    : [await getJson(`${baseUrl}/${commit}/app-bundle.json`), await getJson(`${baseUrl}/${MANIFEST}`)];
+  const offered = new Set();
+  for (const previous of [catalogNow, live]) {
     if (previous?.commit === commit) for (const key of Object.keys(previous.platforms ?? {})) offered.add(key);
   }
   const platforms = {};
@@ -458,6 +461,14 @@ if (mode === "assemble") {
       r2Put(`${prefix}/${commit}/history.json`, path.join(target, commit, "history.json"), "application/json", "no-cache");
     }
   }
+  // The moving manifest only moves once this commit covers every platform it offers now: a
+  // platform's live bundle is replaced by a finished, verified one, never by the clone path while
+  // its build is still running (#67's win-x64 sent first Windows installs down the clone for ~8
+  // minutes). Until then the commit's catalog is published and the manifest stays on the last
+  // complete commit, whose installs update to this one. --withdraw lets a platform leave on purpose.
+  const waitingOn = live && live.commit !== commit
+    ? Object.keys(live.platforms ?? {}).filter((key) => !platforms[key] && !withdrawn.has(key))
+    : [];
   const manifest = { format: 1, commit, history, platforms };
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   // The immutable catalog is named by its own content: assembling the same commit again with
@@ -466,12 +477,16 @@ if (mode === "assemble") {
   const catalog = `app-bundle-${createHash("sha256").update(text).digest("hex").slice(0, 16)}.json`;
   fs.writeFileSync(path.join(target, commit, catalog), text);
   fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
-  fs.writeFileSync(path.join(target, MANIFEST), text);
+  if (!waitingOn.length) fs.writeFileSync(path.join(target, MANIFEST), text);
   if (!local) {
     r2Put(`${prefix}/${commit}/${catalog}`, path.join(target, commit, catalog), "application/json", IMMUTABLE);
     r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", "no-cache");
-    r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "public, max-age=60");
+    if (!waitingOn.length) r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "public, max-age=60");
     fs.rmSync(target, { recursive: true, force: true });
+  }
+  if (waitingOn.length) {
+    log(`${namespace} ${MANIFEST} stays on ${live.commit.slice(0, 12)}: ${commit.slice(0, 12)} has ${found.join(", ")} but not yet ${waitingOn.join(", ")}, which the live manifest offers. Assemble again once they're uploaded (or --withdraw them on purpose).`);
+    process.exit(0);
   }
   log(`${namespace} ${MANIFEST} → ${commit.slice(0, 12)}: ${found.join(", ")}${missing.length ? `; still cloning on ${missing.join(", ")}` : ""}`);
   log(`APP_BUNDLE_MANIFEST_URL${branch === "main" ? "" : `_${branch.toUpperCase()}`} = ${local ? path.join(target, MANIFEST) : `${baseUrl}/${MANIFEST}`}`);

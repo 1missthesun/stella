@@ -500,21 +500,27 @@ export class Sandbox extends DurableObject<Env> {
     return this.env.SANDBOX_SNAPSHOTS === "1";
   }
 
-  async #start(boot: SandboxBoot): Promise<void> {
+  async #start(
+    boot: SandboxBoot,
+    ensureTimings?: { openMeterMs: number; capLeaseMs: number },
+  ): Promise<void> {
     const container = this.#container;
     const image = container.images.sandbox!;
     const world = this.#world(boot);
+    const snapshotLookupStartedAt = Date.now();
     const stored =
       this.#snapshotsEnabled && world
         ? await world.containerSnapshot(diskClass(boot.size)).catch(() => null)
         : null;
+    const snapshotLookupMs = Date.now() - snapshotLookupStartedAt;
     const snapshot = stored?.image === image ? stored : undefined;
     const startedAt = Date.now();
     let bootMs = 0;
+    let bootDetail = { configureMs: 0, readyProbeMs: 0, readyAttempts: 0 };
     let restored = false;
     if (snapshot) {
       try {
-        await this.#boot(boot, { containerSnapshot: { id: snapshot.id } });
+        bootDetail = await this.#boot(boot, { containerSnapshot: { id: snapshot.id } });
         restored = true;
       } catch (error) {
         await world
@@ -529,13 +535,14 @@ export class Sandbox extends DurableObject<Env> {
         );
       }
     }
-    if (!restored) await this.#boot(boot, { image });
+    if (!restored) bootDetail = await this.#boot(boot, { image });
     bootMs = Date.now() - startedAt;
     this.ctx.storage.kv.delete(DEPENDENCY_BASELINE_KEY);
     const installing = this.#installCode(boot).then(
       (code) => ({ code }),
       (error: unknown) => ({ error }),
     );
+    const depsStartedAt = Date.now();
     if (restored) {
       await this.#run(["rm", "-rf", "--", PROCESS_ROOT]);
       const latest = await world
@@ -550,6 +557,7 @@ export class Sandbox extends DurableObject<Env> {
     } else if (boot.workload === "world" && boot.world) {
       await this.#restoreDependencies(boot.world, boot.size);
     }
+    const depsMs = Date.now() - depsStartedAt;
     const preparedMs = Date.now() - startedAt;
     const installed = await installing;
     if ("error" in installed) {
@@ -603,6 +611,12 @@ export class Sandbox extends DurableObject<Env> {
               codeInstallMs: code.installMs,
             }
           : {}),
+        ...(ensureTimings ?? {}),
+        snapshotLookupMs,
+        configureMs: bootDetail.configureMs,
+        readyProbeMs: bootDetail.readyProbeMs,
+        readyAttempts: bootDetail.readyAttempts,
+        depsMs,
         bootMs,
         preparedMs,
         readyMs: Date.now() - startedAt,
@@ -661,7 +675,7 @@ export class Sandbox extends DurableObject<Env> {
   async #boot(
     boot: SandboxBoot,
     from: { image: string } | { containerSnapshot: { id: string } },
-  ): Promise<void> {
+  ): Promise<{ configureMs: number; readyProbeMs: number; readyAttempts: number }> {
     const container = this.#container;
     const startedAt = Date.now();
     const egress = this.#egress(boot);
@@ -681,10 +695,15 @@ export class Sandbox extends DurableObject<Env> {
     if (egress) this.ctx.storage.kv.put(BOOTED_EGRESS_KEY, egress);
     else this.ctx.storage.kv.delete(BOOTED_EGRESS_KEY);
     try {
+      const configureStartedAt = Date.now();
       await this.#configure(boot);
+      const configureMs = Date.now() - configureStartedAt;
       // `start()` returns before the container accepts commands.
+      const probeStartedAt = Date.now();
+      let readyAttempts = 0;
       let delayMs = 25;
       while (true) {
+        readyAttempts += 1;
         try {
           const probe = await container.exec(["true"]);
           if ((await probe.exitCode) === 0) break;
@@ -697,6 +716,11 @@ export class Sandbox extends DurableObject<Env> {
         await scheduler.wait(delayMs);
         delayMs = Math.min(500, delayMs * 2);
       }
+      return {
+        configureMs,
+        readyProbeMs: Date.now() - probeStartedAt,
+        readyAttempts,
+      };
     } catch (error) {
       await container.destroy().catch(() => undefined);
       throw error;
@@ -741,10 +765,14 @@ export class Sandbox extends DurableObject<Env> {
     const booting: Promise<void> = (async () => {
       this.ctx.storage.kv.delete(SPARE_KEY);
       this.ctx.storage.kv.delete(ADOPTING_KEY);
+      const openMeterStartedAt = Date.now();
       await this.#openMeter(world);
+      const openMeterMs = Date.now() - openMeterStartedAt;
       try {
+        const capLeaseStartedAt = Date.now();
         await this.#admitCapLease(sandbox);
-        await this.#start(world);
+        const capLeaseMs = Date.now() - capLeaseStartedAt;
+        await this.#start(world, { openMeterMs, capLeaseMs });
       } catch (error) {
         if (this.ctx.container?.running) await this.#container.destroy().catch(() => undefined);
         // A start that failed with its container still up stays on the running meter: the meter tick bills what runs
@@ -755,7 +783,20 @@ export class Sandbox extends DurableObject<Env> {
         throw error;
       }
       if (world.spare) this.ctx.storage.kv.put(SPARE_KEY, sandboxCode().sha256);
+      const baselineStartedAt = Date.now();
       await this.#freshBootBaseline().catch(() => undefined);
+      const baselineMs = Date.now() - baselineStartedAt;
+      if (baselineMs > 0) {
+        console.log(
+          JSON.stringify({
+            level: "info",
+            event: "sandbox_fresh_boot_baseline",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+            baselineMs,
+          }),
+        );
+      }
     })().finally(() => {
       if (this.#booting === booting) this.#booting = null;
       if (this.#bootingSpare === booting) this.#bootingSpare = null;
@@ -822,12 +863,22 @@ export class Sandbox extends DurableObject<Env> {
       );
       kv.put("boot", { ...owned, idleTimeoutMs });
       try {
+        const adoptStartedAt = Date.now();
         await this.#container.setInactivityTimeout(idleTimeoutMs);
+        const timeoutMs = Date.now() - adoptStartedAt;
         // One reading ends the spare's interval and starts the owner's, so CPU the spare used is never the owner's.
+        const readCpuStartedAt = Date.now();
         const handoffCpuUsec = await this.#readCpu();
+        const readCpuMs = Date.now() - readCpuStartedAt;
+        const closeMeterStartedAt = Date.now();
         await this.#closeMeter(Date.now(), handoffCpuUsec, "succeeded");
+        const closeMeterMs = Date.now() - closeMeterStartedAt;
+        const reinstallStartedAt = Date.now();
         const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
+        const reinstallMs = Date.now() - reinstallStartedAt;
+        const openMeterStartedAt = Date.now();
         await this.#openMeter(owned);
+        const openMeterMs = Date.now() - openMeterStartedAt;
         this.#meterStarting();
         this.#meterBaseline({ handoffCpuUsec });
         kv.delete(ADOPTING_KEY);
@@ -838,6 +889,12 @@ export class Sandbox extends DurableObject<Env> {
             sandbox: this.ctx.id.toString().slice(0, 12),
             ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
             instanceSize: owned.size,
+            timeoutMs,
+            readCpuMs,
+            closeMeterMs,
+            reinstallMs,
+            openMeterMs,
+            totalMs: Date.now() - adoptStartedAt,
             ...(reinstalled ? { codeReinstalled: true, codeInstallMs: reinstalled.installMs } : {}),
           }),
         );

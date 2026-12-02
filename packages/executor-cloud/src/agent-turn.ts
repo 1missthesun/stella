@@ -965,16 +965,17 @@ export const runAgentTurn = (
                 ...(brief ? { task: brief } : {}),
                 turn: () => turnInputs.filter((text) => text !== brief),
               },
-              ...(await claudeKeeper.then((client) =>
-                client
+              ...(await claudeKeeper.then((client) => {
+                markTurnStep("claudeKeeperReady");
+                return client
                   ? {
                       keeper: {
                         client,
                         toolCatalogHash: claudeToolMcpHost.toolCatalogHash,
                       },
                     }
-                  : {},
-              )),
+                  : {};
+              })),
             }),
           };
         } catch (error) {

@@ -161,7 +161,10 @@ export type ClaudeCodeToolMcpHost = {
    */
   openControlChannel: (
     write: (line: string) => void,
-    options?: { listed?: boolean },
+    options?: {
+      listed?: boolean;
+      onPreToolUse?: (input: { toolName: string; toolUseId?: string }) => void;
+    },
   ) => ClaudeCodeToolControlChannel;
   openJsonRpcChannel: (write: (message: JSONRPCMessage) => void) => {
     handle: (message: JSONRPCMessage) => void;
@@ -656,9 +659,13 @@ export const createClaudeCodeToolMcpHost = async (
   type ControlChannelState = { server: Server; close: () => void };
   const channels = new Set<ControlChannelState>();
   const aliases = legacyClaudeCodeToolAliases(stellaNames);
+  const PRE_TOOL_USE_CALLBACK_ID = "stella-pre-tool-use";
   const openControlChannel = (
     write: (line: string) => void,
-    channelOptions?: { listed?: boolean },
+    channelOptions?: {
+      listed?: boolean;
+      onPreToolUse?: (input: { toolName: string; toolUseId?: string }) => void;
+    },
   ): ClaudeCodeToolControlChannel => {
     let listed = channelOptions?.listed === true;
     if (listed) announceClientReady();
@@ -670,6 +677,18 @@ export const createClaudeCodeToolMcpHost = async (
         subtype: "initialize",
         sdkMcpServers: [CLAUDE_CODE_STELLA_SERVER_NAME],
         toolAliases: aliases,
+        ...(channelOptions?.onPreToolUse
+          ? {
+              hooks: {
+                PreToolUse: [
+                  {
+                    matcher: ".*",
+                    hookCallbackIds: [PRE_TOOL_USE_CALLBACK_ID],
+                  },
+                ],
+              },
+            }
+          : {}),
       },
     });
     const server = new Server(
@@ -760,8 +779,48 @@ export const createClaudeCodeToolMcpHost = async (
       }
       if (event.type !== "control_request") return false;
       const request = event.request as
-        | { subtype?: unknown; server_name?: unknown; message?: unknown }
+        | {
+            subtype?: unknown;
+            server_name?: unknown;
+            message?: unknown;
+            callback_id?: unknown;
+            input?: unknown;
+            tool_use_id?: unknown;
+          }
         | undefined;
+      if (
+        request?.subtype === "hook_callback" &&
+        request.callback_id === PRE_TOOL_USE_CALLBACK_ID
+      ) {
+        const requestId =
+          typeof event.request_id === "string" ? event.request_id : "";
+        const hookInput =
+          request.input && typeof request.input === "object"
+            ? (request.input as { tool_name?: unknown })
+            : undefined;
+        const toolName =
+          typeof hookInput?.tool_name === "string" ? hookInput.tool_name : "";
+        const toolUseId =
+          typeof request.tool_use_id === "string"
+            ? request.tool_use_id
+            : undefined;
+        try {
+          channelOptions?.onPreToolUse?.({ toolName, toolUseId });
+        } catch {
+          // Observational hook must never block tool execution.
+        }
+        write(
+          JSON.stringify({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: requestId,
+              response: {},
+            },
+          }),
+        );
+        return true;
+      }
       if (
         request?.subtype !== "mcp_message" ||
         request.server_name !== CLAUDE_CODE_STELLA_SERVER_NAME

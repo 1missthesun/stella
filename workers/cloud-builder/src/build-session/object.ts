@@ -308,15 +308,20 @@ export class BuildSessionObject extends DurableObject<Env> {
         throw error;
       }
     }
+    const receivedAt = Date.now();
+    const admitStarted = performance.now();
     const gate = await admitAgentTurnThroughOwnerGate(this.host, turn);
     if (!gate.ok) return gate.response;
+    const admitMs = Math.round(performance.now() - admitStarted);
     try {
+      const fenceStarted = performance.now();
       delete turn.ownerPurgeGeneration;
       delete turn.ownerPurgeLeaseId;
       turn.ownerPurgeGeneration = await this.host.registerTurn(turn);
       await this.host.assertTurnWritable(turn);
       this.host.assertAgentTurnIdentity(turn);
-      return await acceptAgentTurn(this.host, turn);
+      const fenceMs = Math.round(performance.now() - fenceStarted);
+      return await acceptAgentTurn(this.host, turn, { receivedAt, admitMs, fenceMs });
     } catch (error) {
       await this.host.unregisterTurn(turn);
       await this.host.releaseOwnerGate(turn);

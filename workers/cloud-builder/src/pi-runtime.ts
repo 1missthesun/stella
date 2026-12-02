@@ -1169,7 +1169,12 @@ export class PiConversationRuntime {
         this.#runStarted(run.threadId);
         this.#notify(active.sessionId);
         this.#options.heartbeat();
-        this.#options.log("pi_agent_run_started", { threadId: run.threadId, turnId });
+        this.#options.log("pi_agent_run_started", {
+          conversationId: authority.conversationId,
+          threadId: run.threadId,
+          turnId,
+          startedAt: active.startedAt,
+        });
         void this.#lease(run.agentConversationId as ConversationId, active, context).catch((error: unknown) =>
           this.#options.report(error),
         );
@@ -1456,14 +1461,18 @@ export class PiConversationRuntime {
   }
 
   async #attachedTool(call: PiAttachedToolCall, context: Context): Promise<SerializedAgentToolResult> {
+    const toolRequestedAt = Date.now();
+    const toolT0 = performance.now();
     const { harness } = await this.open();
     const agentConversationId = call.conversationId as ConversationId;
     const sessionId = await this.#providerSession(harness, agentConversationId, context);
     const active = await this.#agentRun(sessionId, context.abortSignal);
+    const leaseStart = performance.now();
     const held = await this.#lease(agentConversationId, active, context).catch((error: unknown) => {
       const budget = containerBudgetMessage(error);
       throw budget ? new Error(budget) : error;
     });
+    const isFirstTool = !held.used;
     held.inFlight += 1;
     const signal = context.abortSignal;
     const stop = () => {
@@ -1473,7 +1482,26 @@ export class PiConversationRuntime {
     try {
       signal?.throwIfAborted();
       held.used = true;
-      return await held.lease.call({ toolCallId: call.callId, toolName: call.toolName, params: call.params });
+      await held.lease.ready;
+      const leaseReadyAt = Date.now();
+      const leaseWaitMs = Math.round(performance.now() - leaseStart);
+      const callStart = performance.now();
+      const result = await held.lease.call({ toolCallId: call.callId, toolName: call.toolName, params: call.params });
+      if (isFirstTool) {
+        this.#options.log("pi_agent_first_tool_timing", {
+          conversationId: active.authority.conversationId,
+          threadId: active.run.threadId,
+          turnId: active.turnId,
+          toolName: call.toolName,
+          requestedAt: toolRequestedAt,
+          leaseReadyAt,
+          finishedAt: Date.now(),
+          leaseWaitMs,
+          callMs: Math.round(performance.now() - callStart),
+          totalMs: Math.round(performance.now() - toolT0),
+        });
+      }
+      return result;
     } catch (error) {
       void this.#dropLease(agentConversationId, held).catch((dropError: unknown) => this.#options.report(dropError));
       const budget = containerBudgetMessage(error);

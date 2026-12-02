@@ -429,7 +429,9 @@ const projectAgentTurnStart = async (
 export const acceptAgentTurn = async (
   host: AdmissionHost,
   turn: TurnRequest,
+  timing?: { receivedAt: number; admitMs: number; fenceMs: number },
 ): Promise<Response> => {
+  const acceptStarted = performance.now();
   type Admission =
     | { response: Response }
     | {
@@ -443,6 +445,7 @@ export const acceptAgentTurn = async (
         orphan?: PendingTerminal;
         orphanTurn?: TurnRequest;
       };
+  const spareStarted = performance.now();
   const pinnedContainerId = turn.threadId
     ? await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)
     : undefined;
@@ -459,6 +462,7 @@ export const acceptAgentTurn = async (
     !pinnedContainerId &&
     !(await host.ctx.storage.get("turn"));
   const spareClaim = claimsSpare ? await claimAgentSpare(host, turn) : null;
+  const spareClaimMs = Math.round(performance.now() - spareStarted);
   const spareContainerId = spareClaim?.sandboxId ?? null;
   const agentContainerId = turn.threadId
     ? (orchestratorContainerId ??
@@ -466,6 +470,7 @@ export const acceptAgentTurn = async (
       spareContainerId ??
       (await agentSandboxId(turn.ownerId, turn.threadId)))
     : undefined;
+  const storageStarted = performance.now();
   const admission = await host.ctx.blockConcurrencyWhile(
     async (): Promise<Admission> => {
       const current = await host.ctx.storage.get<TurnRequest>("turn");
@@ -666,7 +671,29 @@ export const acceptAgentTurn = async (
       Math.min(watchdogDeadlineAt, Date.now() + AGENT_TURN_HEARTBEAT_MS),
     );
   });
+  const storageMs = Math.round(performance.now() - storageStarted);
+  const projectStarted = performance.now();
   await projectAgentTurnStart(host, turn);
+  const projectStartMs = Math.round(performance.now() - projectStarted);
+  log("info", "agent_turn_admitted", {
+    conversationId: turn.conversationId ?? null,
+    threadId: turn.threadId ?? null,
+    turnId: turn.turnId,
+    role: turn.agentRole ?? "agent",
+    attemptGeneration: turn.attemptGeneration ?? 1,
+    sandbox: sandboxId?.slice(0, 16) ?? null,
+    spareClaimed: Boolean(spareContainerId && sandboxId === spareContainerId),
+    receivedAt: timing?.receivedAt ?? Date.now(),
+    admitMs: timing?.admitMs ?? 0,
+    fenceMs: timing?.fenceMs ?? 0,
+    spareClaimMs,
+    storageMs,
+    projectStartMs,
+    totalMs:
+      (timing?.admitMs ?? 0) +
+      (timing?.fenceMs ?? 0) +
+      Math.round(performance.now() - acceptStarted),
+  });
   host.ctx.waitUntil(
     host.startAgentTurn(turn, sandboxId).catch(() => undefined),
   );

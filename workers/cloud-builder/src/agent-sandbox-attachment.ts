@@ -24,6 +24,12 @@ import type { InstanceSize } from "./instance-size.js";
 export type AttachBoot = Readonly<{
   coldStartMs: number;
   restoreMs: number;
+  dirMs?: number;
+  brokerMs?: number;
+  inputMs?: number;
+  daemonStartMs?: number;
+  daemonWaitMs?: number;
+  daemonWaitAttempts?: number;
 }>;
 
 export type SandboxAttachment = Readonly<{
@@ -412,11 +418,11 @@ export const createAgentSandboxAttachment = (
     session: ExecutionSession,
     daemon: Process | undefined,
     socketPath: string,
-  ): Promise<void> => {
+  ): Promise<number> => {
     for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt += 1) {
       deps.context.assertActive();
       const listening = await session.exec(`test -S ${quoted([socketPath])}`);
-      if (listening.success) return;
+      if (listening.success) return attempt + 1;
       const status = await bounded(daemon?.getStatus?.(), "running");
       if (DAEMON_TERMINAL_STATUSES.has(status)) {
         throw await daemonFailure(
@@ -513,6 +519,7 @@ export const createAgentSandboxAttachment = (
       daemonDirectory = args.daemonDirectory;
       const paths = attachedToolPathsForDirectory(args.daemonDirectory);
       deps.context.assertActive();
+      const dirStarted = performance.now();
       const directory = await world.session.exec(
         `mkdir -p ${quoted([paths.directory])} && chown 0:0 ${quoted([
           paths.directory,
@@ -523,17 +530,23 @@ export const createAgentSandboxAttachment = (
           "The workspace bridge directory could not be prepared.",
         );
       }
+      const dirMs = Math.round(performance.now() - dirStarted);
       deps.context.assertActive();
+      const brokerStarted = performance.now();
       const handoff = await deps.prepareBrokerHandoff({
         session: world.session,
       });
+      const brokerMs = Math.round(performance.now() - brokerStarted);
       deps.context.assertActive();
+      const inputStarted = performance.now();
       await writeProtected(
         world.session,
         paths.hostInput,
         JSON.stringify(handoff),
       );
+      const inputMs = Math.round(performance.now() - inputStarted);
       deps.context.assertActive();
+      const daemonStarted = performance.now();
       const daemonCommand = `exec setsid --fork --wait ${quoted([
         ...DAEMON_ARGV,
         "--dir",
@@ -544,12 +557,25 @@ export const createAgentSandboxAttachment = (
         cwd: EXECUTOR_ROOT,
         processId,
       });
+      const daemonStartMs = Math.round(performance.now() - daemonStarted);
       daemonLossReported = false;
       daemonLost = false;
-      await waitForDaemon(world.session, daemon, paths.socket);
+      const waitStarted = performance.now();
+      const daemonWaitAttempts = await waitForDaemon(
+        world.session,
+        daemon,
+        paths.socket,
+      );
+      const daemonWaitMs = Math.round(performance.now() - waitStarted);
       return {
         coldStartMs: world.coldContainerStartMs,
         restoreMs: world.restoreMs,
+        dirMs,
+        brokerMs,
+        inputMs,
+        daemonStartMs,
+        daemonWaitMs,
+        daemonWaitAttempts,
       };
     },
 

@@ -530,10 +530,13 @@ export const runContainerAgentTurn = async (
     attemptGeneration: turn.attemptGeneration!,
   }).directory;
   log("info", "agent_turn_started", {
+    conversationId: turn.conversationId ?? null,
     turnId: turn.turnId,
     threadId: turn.threadId,
+    role: turn.agentRole ?? "agent",
     sessionId: host.ctx.id.toString(),
     sandbox: sandboxId.slice(0, 16),
+    startedAt: turnStartedAt,
   });
   let prewarmed: Promise<void> | undefined;
   try {
@@ -798,8 +801,10 @@ const completeAgentTurn = async (
   await settleAdmittedMessages(host.env, turn, attempt.result.admitted);
   if (attempt.result.timings) {
     log("info", "agent_turn_timing", {
+      conversationId: turn.conversationId ?? null,
       turnId: turn.turnId,
       threadId: turn.threadId,
+      role: turn.agentRole ?? "agent",
       turnStartedAt,
       executor: attempt.result.timings,
     });
@@ -1707,6 +1712,7 @@ export const attachAgentWorld = async (
   restoreMs = phaseMs(restoreStarted);
 
   let nativeRestoreMs = 0;
+  let clearStateMs = 0;
   let nativeRestore: "current" | "restored" | undefined;
   let adoptedSession: { sessionId: string; cliVersion: string; hydrated?: true } | undefined;
   const orchestratorSpec =
@@ -1722,9 +1728,11 @@ export const attachAgentWorld = async (
   if (turn.execution?.engine === "anthropic" && !nativeArchive) {
     const stateRoot = cloudNativeStateRoot(await nativeStateThreadHash(turn));
     const clear = async () => {
+      const clearStarted = performance.now();
       const cleared = await session.exec(`rm -rf -- ${stateRoot}`, {
         timeout: args.commandTimeoutMs,
       });
+      clearStateMs += phaseMs(clearStarted);
       if (!cleared.success) {
         throw new AgentTurnError(
           "Stella could not rebuild this thread's Claude session.",
@@ -1798,12 +1806,15 @@ export const attachAgentWorld = async (
     turnExecution.assertActive();
   }
   log("info", "agent_world_attached", {
+    conversationId: turn.conversationId ?? null,
     turnId: turn.turnId,
     threadId: turn.threadId,
+    role: turn.agentRole ?? "agent",
     coldContainerStartMs,
     worldNameMs,
     initialNormalizeMs,
     materializationMs,
+    clearStateMs,
     nativeRestoreMs,
     ...(nativeRestore ? { nativeRestore } : {}),
     restoreConfirmationMs: phaseMs(confirmationStarted),
@@ -1992,6 +2003,7 @@ export const runAgentAttempt = async (
     const [devicesSection, rulesSection] = orchestrator
       ? [undefined, undefined]
       : await Promise.all([agentDevicesSection(host.env, turn), agentRulesSection(host.env, turn)]);
+    setupStep("devicesRules");
     let roleInput: CloudCliTurnRoleInput = {
       role: "agent",
       systemPrompt: [
@@ -2082,9 +2094,12 @@ export const runAgentAttempt = async (
     );
     turnExecution.assertActive();
     log("info", "agent_executor_admission_started", {
+      conversationId: turn.conversationId ?? null,
       turnId: turn.turnId,
       threadId: turn.threadId,
+      role: turn.agentRole ?? "agent",
       attemptGeneration: turn.attemptGeneration,
+      sandboxReadyAt: Date.now(),
       coldContainerStartMs,
       restoreMs,
       setupMs,

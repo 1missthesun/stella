@@ -229,7 +229,9 @@ export const openPiComputeLease = async (
   const attachWorld = async (target: { sandboxId: string; sessionId: string }) => {
     const started = Date.now();
     // Held as this attempt's (its session), so an earlier attempt's late release leaves this one's hold in place.
+    const slotStarted = performance.now();
     await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
+    const slotMs = Math.round(performance.now() - slotStarted);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
       const egress = await egressForConversation(host.env as Cloudflare.Env, owner.conversationId);
@@ -242,11 +244,16 @@ export const openPiComputeLease = async (
       commandTimeoutMs: COMMAND_TIMEOUT_MS,
       env: executorSessionEnvironment(),
     };
+    const openSessionStarted = performance.now();
     const session: ExecutionSession = await openAgentSession(sandbox, options);
+    const openSessionMs = Math.round(performance.now() - openSessionStarted);
     context.assertActive();
     const coldContainerStartMs = Date.now() - started;
     const restoring = Date.now();
+    const normalizeStarted = performance.now();
     await normalizeToolWorkspaceRoot(session, WORLD_ROOT);
+    const normalizeMs = Math.round(performance.now() - normalizeStarted);
+    const materializeStarted = performance.now();
     const materialized = await materializeAgentWorld(session, {
       secret: builderServiceSecret(host.env),
       origin: publicOrigin(host),
@@ -257,6 +264,7 @@ export const openPiComputeLease = async (
       ttlMs: CREDENTIAL_TTL_MS,
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
+    const materializeMs = Math.round(performance.now() - materializeStarted);
     if (!materialized.ok) {
       host.log("pi_agent_world_materialize_failed", {
         threadId,
@@ -282,10 +290,16 @@ export const openPiComputeLease = async (
     }
     context.assertActive();
     host.log("pi_agent_world_attached", {
+      conversationId: owner.conversationId,
       threadId,
       turnId,
       attemptGeneration,
+      sandbox: target.sandboxId.slice(0, 16),
       instanceSize: size,
+      slotMs,
+      openSessionMs,
+      normalizeMs,
+      materializeMs,
       containerWaitMs: coldContainerStartMs,
       ...(container.spare ? { spare: true } : {}),
       ms: Date.now() - started,
@@ -370,15 +384,28 @@ export const openPiComputeLease = async (
   let bootNotice: string | undefined;
   const ready = (async () => {
     const booted = await attachment.boot(target);
+    const bootReportStarted = performance.now();
+    const report = await attachment.control({ sandboxId: record.sandboxId, control: "boot_report", ...identity });
+    const bootReportMs = Math.round(performance.now() - bootReportStarted);
     host.log("pi_agent_workspace_ready", {
+      conversationId: owner.conversationId,
       threadId,
       turnId,
       attemptGeneration,
+      sandbox: record.sandboxId.slice(0, 16),
       containerWaitMs: booted.coldStartMs,
+      restoreMs: booted.restoreMs,
+      dirMs: booted.dirMs ?? 0,
+      brokerMs: booted.brokerMs ?? 0,
+      inputMs: booted.inputMs ?? 0,
+      daemonStartMs: booted.daemonStartMs ?? 0,
+      daemonWaitMs: booted.daemonWaitMs ?? 0,
+      daemonWaitAttempts: booted.daemonWaitAttempts ?? 0,
+      bootReportMs,
       ...(container.spare ? { spare: true } : {}),
+      readyAt: Date.now(),
       readyMs: Date.now() - leaseOpened,
     });
-    const report = await attachment.control({ sandboxId: record.sandboxId, control: "boot_report", ...identity });
     const notices = [
       ...(environmentNotice ? [environmentNotice] : []),
       ...(report.status === "boot_report" ? report.notices : []),

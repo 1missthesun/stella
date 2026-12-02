@@ -523,7 +523,7 @@ export const cloudClaudeRoleProfile = (args: {
         sessionKey: `stella-cloud:claude:${args.threadId}`,
         agentType: "general",
         cwd: WORLD_ROOT,
-        includePartialMessages: false,
+        includePartialMessages: true,
         nativeTools: args.nativeTools ?? [],
         autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
       };
@@ -849,6 +849,7 @@ export const runCloudClaude = async (options: {
     threadKey: profile.sessionKey,
     fresh: !(options.keeper && inbox),
   }).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+  markTurnStep("claudeSandboxPrepared");
   const escaped =
     typeof sandbox === "string"
       ? `FAIL prepare: ${sandbox}`
@@ -940,9 +941,25 @@ export const runCloudClaude = async (options: {
   let kept: KeptClaude | undefined;
   let handedOn = false;
   let stdin: { write(data: string): void; end(): void } | undefined;
+  const stellaToolNames = new Set(options.toolHost.claudeToolNames);
   const toolChannel = options.toolHost.openControlChannel(
     (line) => stdin?.write(`${line}\n`),
-    { listed: keeperReused },
+    {
+      listed: keeperReused,
+      onPreToolUse: ({ toolName }) => {
+        markTurnStep("claudeFirstToolStart");
+        if (
+          toolName &&
+          !toolName.startsWith("mcp__") &&
+          !stellaToolNames.has(toolName)
+        ) {
+          markTurnStep("claudeFirstNativeToolStart");
+        }
+        if (toolName === "Bash") {
+          markTurnStep("claudeFirstShellStart");
+        }
+      },
+    },
   );
   // The turn's prompt carries a uuid the CLI replays (--replay-user-messages)
   // when it takes it up. Before that, a resumed or picked-up CLI can run a
@@ -1085,7 +1102,10 @@ export const runCloudClaude = async (options: {
           catch: (failure) => failure,
         }).pipe(
           Effect.match({
-            onSuccess: send,
+            onSuccess: () => {
+              markTurnStep("claudeToolsListed");
+              send();
+            },
             onFailure: () => {
               if (cancellation.aborted) return;
               markTurnStep("claudeToolsNotListed");
@@ -1144,7 +1164,6 @@ export const runCloudClaude = async (options: {
     };
     const onJson = (event: ClaudeStreamJsonEvent): void => {
         if (toolChannel.handle(event)) {
-          if (toolChannel.listed()) markTurnStep("claudeToolsListed");
           return;
         }
         options.onStreamEvent?.(event);
@@ -1190,6 +1209,26 @@ export const runCloudClaude = async (options: {
           }
           return;
         }
+        if (type === "stream_event" && promptSent) {
+          const source =
+            event.event && typeof event.event === "object"
+              ? (event.event as Record<string, unknown>)
+              : undefined;
+          if (source?.type === "message_start") {
+            markTurnStep("claudeFirstMessageStart");
+          } else if (source?.type === "content_block_start") {
+            markTurnStep("claudeFirstModelToken");
+            const block =
+              source.content_block && typeof source.content_block === "object"
+                ? (source.content_block as Record<string, unknown>)
+                : undefined;
+            if (block?.type === "tool_use") {
+              markTurnStep("claudeFirstToolUseStart");
+            }
+          } else if (source?.type === "content_block_delta") {
+            markTurnStep("claudeFirstModelToken");
+          }
+        }
         if (type === "user") {
           if (
             !promptReplayed &&
@@ -1200,6 +1239,20 @@ export const runCloudClaude = async (options: {
             markTurnStep("claudePromptReplayed");
             judgeInit();
             return;
+          }
+          if (event.isReplay !== true) {
+            const content = (event.message as { content?: unknown } | undefined)?.content;
+            if (
+              Array.isArray(content) &&
+              content.some(
+                (block) =>
+                  block &&
+                  typeof block === "object" &&
+                  (block as { type?: unknown }).type === "tool_result",
+              )
+            ) {
+              markTurnStep("claudeFirstToolResult");
+            }
           }
           const message =
             event.isReplay === true && typeof event.uuid === "string"
@@ -1243,6 +1296,18 @@ export const runCloudClaude = async (options: {
         }
         if (type === "assistant") {
           markTurnStep("claudeFirstAssistant");
+          const content = (event.message as { content?: unknown } | undefined)?.content;
+          if (
+            Array.isArray(content) &&
+            content.some(
+              (block) =>
+                block &&
+                typeof block === "object" &&
+                (block as { type?: unknown }).type === "tool_use",
+            )
+          ) {
+            markTurnStep("claudeFirstToolUse");
+          }
           llmCalls += 1;
           if (options.handoff && event.parent_tool_use_id == null) {
             const usage = (event.message as { usage?: Record<string, unknown> } | undefined)?.usage ?? {};

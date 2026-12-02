@@ -673,7 +673,9 @@ export const runOrchestratorTurn = async (args: {
     toolArgs: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<ToolResult> => {
+    markTurnStep("firstToolWaitStart");
     await assembler.waitForToolUse(toolCallId, signal);
+    markTurnStep("firstToolWaitDone");
     const request: CloudOrchestratorToolCallRequest = {
       toolCallId,
       name,
@@ -681,13 +683,15 @@ export const runOrchestratorTurn = async (args: {
     };
     let response: Response;
     try {
-      response = await lane.enqueue(() =>
-        postToBrokerWithRetry(
+      response = await lane.enqueue(() => {
+        markTurnStep("firstToolBrokerSent");
+        return postToBrokerWithRetry(
           broker,
           CLOUD_ORCHESTRATOR_BROKER_PATHS.tool,
           request,
-        ),
-      );
+        );
+      });
+      markTurnStep("firstToolBrokerDone");
     } catch (error) {
       const lost =
         lane.failure ??
@@ -726,6 +730,7 @@ export const runOrchestratorTurn = async (args: {
       `Stella couldn't prepare this chat turn's tools: ${asError(error).message}`,
     );
   }
+  markTurnStep("mcpHostReady");
 
   let inbox: AgentInbox | undefined;
   if (args.inbox && !spec.compact) {
@@ -738,6 +743,7 @@ export const runOrchestratorTurn = async (args: {
       );
     }
   }
+  markTurnStep("inboxOpened");
 
   // The chat's Claude Code waits parked in this warm container between turns,
   // as an agent thread's does, and the next turn continues in it when its
@@ -745,6 +751,7 @@ export const runOrchestratorTurn = async (args: {
   const keeperClient = inbox
     ? await openClaudeKeeper(input.threadId)
     : undefined;
+  markTurnStep("claudeKeeperReady");
 
   let finalText = "";
   let error: string | undefined;

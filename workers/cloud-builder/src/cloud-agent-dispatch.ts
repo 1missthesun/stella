@@ -359,6 +359,8 @@ export const dispatchCloudAgentTurn = async (args: {
   signal?: AbortSignal;
 }): Promise<CloudAgentControlReceipt> => {
   const { dependencies, caller, attempt } = args;
+  const startedAt = Date.now();
+  const t0 = performance.now();
   const agentDepth = caller.agentDepth + 1;
   if (agentDepth > MAX_AGENT_DEPTH) {
     throw new Error(CLOUD_AGENT_DEPTH_LIMIT_ERROR);
@@ -369,6 +371,7 @@ export const dispatchCloudAgentTurn = async (args: {
     conversationId: caller.conversationId,
     expectedGeneration: caller.ownerGeneration,
   });
+  const admitMs = Math.round(performance.now() - t0);
   if (!admission.ok) {
     throw admission.retryable
       ? new Error(admission.message)
@@ -414,6 +417,7 @@ export const dispatchCloudAgentTurn = async (args: {
         },
       },
     };
+    const piDispatchStarted = performance.now();
     try {
       await (dependencies.startPiThread
         ? dependencies.startPiThread(start)
@@ -425,8 +429,32 @@ export const dispatchCloudAgentTurn = async (args: {
         `Starting the agent failed: ${errorMessage(error)}`.slice(0, 400),
       );
     }
-    return await projectSpawnedAttempt(dependencies, caller, attempt, agentDepth);
+    const dispatchMs = Math.round(performance.now() - piDispatchStarted);
+    const eventsStarted = performance.now();
+    const receipt = await projectSpawnedAttempt(dependencies, caller, attempt, agentDepth);
+    console.log(
+      JSON.stringify({
+        level: "info",
+        event: "cloud_agent_dispatch_timing",
+        conversationId: caller.conversationId,
+        parentTurnId: caller.parentTurnId ?? null,
+        threadId: attempt.threadId,
+        turnId: attempt.turnId,
+        attemptGeneration: attempt.attemptGeneration,
+        engine: attempt.execution.engine,
+        model: attempt.execution.model,
+        mode: "pi",
+        startedAt,
+        admitMs,
+        capsMs: 0,
+        dispatchMs,
+        deliverEventsMs: Math.round(performance.now() - eventsStarted),
+        totalMs: Math.round(performance.now() - t0),
+      }),
+    );
+    return receipt;
   }
+  const capsStarted = performance.now();
   try {
     await checkContainerCaps(dependencies.env as never);
   } catch (error) {
@@ -434,6 +462,7 @@ export const dispatchCloudAgentTurn = async (args: {
     if (error instanceof CloudAgentCapError) throw new CloudAgentDispatchRefused(error.message);
     throw error;
   }
+  const capsMs = Math.round(performance.now() - capsStarted);
   const publicOrigin = (dependencies.env.CLOUD_BUILDER_PUBLIC_URL ?? "")
     .trim()
     .replace(/\/+$/, "");
@@ -469,6 +498,7 @@ export const dispatchCloudAgentTurn = async (args: {
     ...(attempt.workspace ? { workspace: attempt.workspace } : {}),
   };
   let response: Response;
+  const dispatchStarted = performance.now();
   try {
     response = await dependencies.env.BUILD_SESSIONS.getByName(
       attempt.threadId,
@@ -529,7 +559,30 @@ export const dispatchCloudAgentTurn = async (args: {
       `${attempt.threadId} was continued while this request was in flight. Refresh its status and try again.`,
     );
   }
-  return await projectSpawnedAttempt(dependencies, caller, attempt, agentDepth);
+  const dispatchMs = Math.round(performance.now() - dispatchStarted);
+  const eventsStarted = performance.now();
+  const receipt = await projectSpawnedAttempt(dependencies, caller, attempt, agentDepth);
+  console.log(
+    JSON.stringify({
+      level: "info",
+      event: "cloud_agent_dispatch_timing",
+      conversationId: caller.conversationId,
+      parentTurnId: caller.parentTurnId ?? null,
+      threadId: attempt.threadId,
+      turnId: attempt.turnId,
+      attemptGeneration: attempt.attemptGeneration,
+      engine: attempt.execution.engine,
+      model: attempt.execution.model,
+      mode: "container",
+      startedAt,
+      admitMs,
+      capsMs,
+      dispatchMs,
+      deliverEventsMs: Math.round(performance.now() - eventsStarted),
+      totalMs: Math.round(performance.now() - t0),
+    }),
+  );
+  return receipt;
 };
 
 const projectSpawnedAttempt = async (

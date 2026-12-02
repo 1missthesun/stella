@@ -362,7 +362,9 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
       endStep: () => false,
     });
     host.log("claude_code_attempt_dispatched", {
+      conversationId: turn.conversationId,
       turnId: turn.turnId,
+      cliTurnId: identity.turnId,
       attemptGeneration,
       threadId: identity.threadId,
       promptChars: spec.prompt.length,
@@ -372,6 +374,7 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
       startFresh,
       compact: Boolean(spec.compact),
       textOnly: Boolean(spec.textOnly),
+      dispatchedAt: Date.now(),
       dispatchMs: Math.round(performance.now() - started),
     });
     return await result;
@@ -448,12 +451,24 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
         };
         attempt.calls.set(forward.toolCallId, call);
       }
+      const toolStartedAt = Date.now();
+      const toolT0 = performance.now();
       let outcome: ClaudeCodeToolOutcome;
       try {
         outcome = await call.outcome;
       } catch (error) {
         outcome = { content: [{ type: "text", text: errorText(error) }], isError: true };
       }
+      host.log("claude_code_tool_forward", {
+        conversationId: attempt.turn.conversationId,
+        turnId: attempt.turn.turnId,
+        cliTurnId: attempt.identity.turnId,
+        toolName: forward.name,
+        toolCallId: forward.toolCallId,
+        receivedAt: toolStartedAt,
+        durationMs: Math.round(performance.now() - toolT0),
+        isError: outcome.isError === true,
+      });
       if (host.inlineImages) {
         outcome = { ...outcome, content: [...(await host.inlineImages(outcome.content))] };
       }

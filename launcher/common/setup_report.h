@@ -159,4 +159,75 @@ static int setup_strip_startup(char *json) {
     return stripped;
 }
 
+/* ---- The install id and setup attempts ----
+ *
+ * The anonymous counts' install id is a random v4 UUID, nothing derived from the
+ * computer or the person, in <data>/telemetry/install-id ("<id>\n"). The app
+ * (packages/desktop-rune/main/observability/install-identity.ts) and the three
+ * launchers keep the same rules:
+ * - Written once, never rewritten: published only by an exclusive create (a
+ *   finished temporary file hard-linked, or moved without replacing, into place),
+ *   so the first writer wins and every reader sees a whole id.
+ * - Made only when the file is not there. Any other read failure (an antivirus
+ *   or indexer holding it, a permission hiccup) is "can't tell right now": the
+ *   queued counts wait, and no id is made. So a retry, a relaunch, an update or a
+ *   reinstall in the same data folder keeps the id.
+ * - With no install-id yet, the id an older install counted under
+ *   (anonymous-counts.json's installId) is carried over; while that file can't be
+ *   read either, nothing is decided.
+ * - A file with no id in it, left that way for SETUP_ID_SETTLE_MS, is damaged:
+ *   it is moved aside and replaced (by the older id when there is one).
+ * - anonymous-counts.json mirrors the id for apps and launchers from before
+ *   install-id; a launcher creates it only when it is not there.
+ * Each install:started also claims the next attempt number: the lowest n in
+ * 1..SETUP_ATTEMPTS_MAX whose <data>/telemetry/setup-attempts/<n> this process
+ * creates exclusively, SETUP_ATTEMPTS_MAX once all are taken, none (left out of
+ * the count) when the folder can't be written. Only while the counts are on. */
+
+#define SETUP_ID_SETTLE_MS 30000LL
+#define SETUP_ATTEMPTS_MAX 99
+#define SETUP_ATTEMPT_MARK ",\"attempt\":"
+
+/* A lowercase v4 UUID, as the telemetry worker takes (isAnonymousCountsInstallId). */
+static int setup_is_install_id(const char *id) {
+    static const char *const shape = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx";
+    size_t i;
+    if (!id || strlen(id) != 36) return 0;
+    for (i = 0; i < 36; i++) {
+        char c = id[i], want = shape[i];
+        int hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (want == '-' ? c != '-' : want == '4' ? c != '4' : want == 'y' ? !(c == '8' || c == '9' || c == 'a' || c == 'b') : !hex)
+            return 0;
+    }
+    return 1;
+}
+
+/* The id in an install-id file's text (trailing whitespace allowed), into out[37]; 0 if none. */
+static int setup_install_id_text(const char *text, size_t len, char out[37]) {
+    while (len && (text[len - 1] == '\n' || text[len - 1] == '\r' || text[len - 1] == ' ' || text[len - 1] == '\t')) len--;
+    if (len != 36) return 0;
+    memcpy(out, text, 36);
+    out[36] = 0;
+    return setup_is_install_id(out);
+}
+
+/* Drops the attempt number from generated lines (digits only) for a legacy worker's 400. */
+static int setup_strip_attempt(char *json) {
+    int stripped = 0;
+    char *start = json;
+    while ((start = strstr(start, SETUP_ATTEMPT_MARK))) {
+        char *end = start + strlen(SETUP_ATTEMPT_MARK);
+        while (*end >= '0' && *end <= '9') end++;
+        memmove(start, end, strlen(end) + 1);
+        stripped = 1;
+    }
+    return stripped;
+}
+
+/* Everything a legacy worker refuses: the startup object and the attempt number. */
+static int setup_strip_newer(char *json) {
+    int startup = setup_strip_startup(json);
+    return setup_strip_attempt(json) | startup;
+}
+
 #endif

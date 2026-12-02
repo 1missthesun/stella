@@ -6875,25 +6875,138 @@ static bool setupCountsEnabled() {
     return on;
 }
 
-// The install id of Stella's anonymous counts (<data>\telemetry\anonymous-counts.json);
-// a first install that has none yet gets one Stella then keeps. Empty if there is none.
-static string setupInstallId(bool create) {
-    wstring folder = setupDataDir() + L"\\telemetry", path = folder + L"\\anonymous-counts.json";
-    string text;
-    if (readFile(path, text)) {
-        mj_value *json = mj_parse(text.data(), text.size());
-        const char *id = mj_get_string(json, "installId");
-        string out = id && strlen(id) == 36 ? string(id) : string();
-        mj_free(json);
-        return out;
+// What a read of an id file found (setup_report.h has the rules).
+enum SetupIdRead { SetupIdFound = 1, SetupIdMissing = 0, SetupIdUnknown = -1, SetupIdDamaged = -2 };
+
+// A file's text; SetupIdMissing when it is not there, SetupIdUnknown when it can't be read now
+// (held by an antivirus or indexer, a permission hiccup).
+static int setupReadText(const wstring &path, string &out) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? SetupIdMissing : SetupIdUnknown;
     }
-    if (!create) return string();
-    string id = uuidV4();
-    if (id.empty()) return string();
+    out.clear();
+    char buf[65536];
+    DWORD n = 0;
+    BOOL ok;
+    while ((ok = ReadFile(h, buf, sizeof(buf), &n, nullptr)) && n > 0) out.append(buf, n);
+    CloseHandle(h);
+    return ok ? SetupIdFound : SetupIdUnknown;
+}
+
+// A file that holds no id: damaged once it has stayed that way a while, else maybe being written.
+static int setupIdSettled(const wstring &path) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return SetupIdUnknown;
+    ULARGE_INTEGER t;
+    t.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    long long writtenMs = (long long)(t.QuadPart / 10000ULL) - 11644473600000LL;
+    return wallMs() - writtenMs >= SETUP_ID_SETTLE_MS ? SetupIdDamaged : SetupIdUnknown;
+}
+
+static int setupReadInstallId(const wstring &path, string &id) {
+    string text;
+    int read = setupReadText(path, text);
+    if (read != SetupIdFound) return read;
+    char out[37];
+    if (!setup_install_id_text(text.data(), text.size(), out)) return setupIdSettled(path);
+    id = out;
+    return SetupIdFound;
+}
+
+// anonymous-counts.json's id, from installs before install-id.
+static int setupReadLegacyId(const wstring &path, string &id) {
+    string text;
+    int read = setupReadText(path, text);
+    if (read != SetupIdFound) return read;
+    mj_value *json = mj_parse(text.data(), text.size());
+    if (!json) return setupIdSettled(path);
+    const char *found = mj_get_string(json, "installId");
+    int result = found && setup_is_install_id(found) ? SetupIdFound : SetupIdMissing;
+    if (result == SetupIdFound) id = found;
+    mj_free(json);
+    return result;
+}
+
+// Puts body at path only if nothing is there: 1 if this call did, 0 if something was, -1 on failure.
+static int setupPublish(const wstring &path, const string &body) {
+    wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + wide(uuidV4()) + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    DWORD written = 0;
+    bool ok = WriteFile(h, body.data(), (DWORD)body.size(), &written, nullptr) && written == body.size() &&
+              FlushFileBuffers(h);
+    CloseHandle(h);
+    int result = -1;
+    // Without MOVEFILE_REPLACE_EXISTING the move never replaces what is there.
+    if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) return 1;
+    if (ok) {
+        DWORD error = GetLastError();
+        result = error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ? 0 : -1;
+    }
+    DeleteFileW(tmp.c_str());
+    return result;
+}
+
+// This install's id (<data>\telemetry\install-id), made on first use; empty when it can't be read
+// or made right now (the counts then wait).
+static string setupInstallId() {
+    wstring folder = setupDataDir() + L"\\telemetry", path = folder + L"\\install-id",
+            legacyPath = folder + L"\\anonymous-counts.json";
+    string id, legacy, out;
+    int found = setupReadInstallId(path, id), fromLegacy = SetupIdMissing;
+    if (found == SetupIdFound) out = id;
+    else if (found != SetupIdUnknown) fromLegacy = setupReadLegacyId(legacyPath, legacy);
+    // A damaged anonymous-counts.json has no id to give; one that can't be read yet may.
+    if (out.empty() && found != SetupIdUnknown && fromLegacy != SetupIdUnknown) {
+        bool clear = found == SetupIdMissing;
+        if (found == SetupIdDamaged) {
+            // Kept beside it for a look later; looked at once more first, in case another process just replaced it.
+            int again = setupReadInstallId(path, id);
+            if (again == SetupIdFound) out = id;
+            clear = again == SetupIdDamaged &&
+                    MoveFileExW(path.c_str(), (path + L".damaged-" + std::to_wstring(wallMs())).c_str(), 0);
+            if (clear) LOG("counts: install id file held no id; moved aside");
+        }
+        if (clear) {
+            mkdirs(folder);
+            id = fromLegacy == SetupIdFound ? legacy : uuidV4();
+            int made = id.empty() ? -1 : setupPublish(path, id + "\n");
+            if (made == 1) {
+                out = id;
+                LOG("counts: install id %s",
+                    fromLegacy == SetupIdFound ? "carried over" : found == SetupIdDamaged ? "replaced" : "made");
+            } else if (made == 0 && setupReadInstallId(path, id) == SetupIdFound) {
+                out = id; // another process made it first
+            }
+        }
+    }
+    // Apps and launchers from before install-id read it from anonymous-counts.json.
+    string text;
+    if (!out.empty() && setupReadText(legacyPath, text) == SetupIdMissing)
+        setupPublish(legacyPath, "{\"installId\":\"" + out + "\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}");
+    return out;
+}
+
+// The next attempt number of this install's setup, or 0 when the folder can't be written.
+static int setupClaimAttempt() {
+    wstring folder = setupDataDir() + L"\\telemetry\\setup-attempts";
     mkdirs(folder);
-    if (!writeFileAtomic(path, "{\"installId\":\"" + id + "\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}"))
-        return string();
-    return id;
+    if (!isDir(folder)) return 0;
+    for (int n = 1; n <= SETUP_ATTEMPTS_MAX; n++) {
+        HANDLE h = CreateFileW((folder + L"\\" + std::to_wstring(n)).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            return n;
+        }
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return 0;
+    }
+    return SETUP_ATTEMPTS_MAX;
 }
 
 // One POST with short timeouts; 0 when the worker can't be reached.
@@ -6950,7 +7063,7 @@ static bool setupCountsFlushBatch() {
         DeleteFileW(setupQueueFile().c_str());
         return false;
     }
-    string id = setupInstallId(false);
+    string id = setupInstallId();
     if (id.empty()) return false;
     vector<string> lines = setupQueuedLines(text);
     if (lines.size() > 20) lines.resize(20);
@@ -6973,7 +7086,7 @@ static bool setupCountsFlushBatch() {
         endpoint = production ? L"https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
                               : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
     DWORD status = setupPost(endpoint, payload);
-    if (status == 400 && setup_strip_startup(payload.data())) {
+    if (status == 400 && setup_strip_newer(payload.data())) {
         payload.resize(strlen(payload.c_str()));
         status = setupPost(endpoint, payload);
     }
@@ -7004,7 +7117,7 @@ static void setupCountsFlushLater() {
 }
 
 static void setupCount(const char *stage, const char *outcome, const string &step, const char *cause, long long ms,
-                       const SetupStartup *startup = nullptr) {
+                       const SetupStartup *startup = nullptr, int attempt = 0) {
     if (!setupCountsEnabled()) return;
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7LL * 24 * 3600) seconds = 7LL * 24 * 3600;
@@ -7014,13 +7127,14 @@ static void setupCount(const char *stage, const char *outcome, const string &ste
     if (!step.empty()) line += ",\"step\":\"" + step + "\"";
     if (cause) line += string(",\"cause\":\"") + cause + "\"";
     line += format(",\"seconds\":%lld", seconds);
+    if (attempt > 0) line += format(SETUP_ATTEMPT_MARK "%d", attempt);
     if (startup) line += format(SETUP_STARTUP_FORMAT, startup->phase ? startup->app_release : "none",
                                 startup->phase ? startup->engine_version : "none",
                                 startup->phase ? startup->termination : "none",
                                 startup->phase ? startup->phase : "not-started");
     line += "}}";
-    LOG("counts: setup %s %s%s%s%s%s after %llds", stage, outcome, step.empty() ? "" : " at ", step.c_str(),
-        cause ? " " : "", cause ? cause : "", seconds);
+    LOG("counts: setup %s %s%s%s%s%s after %llds%s", stage, outcome, step.empty() ? "" : " at ", step.c_str(),
+        cause ? " " : "", cause ? cause : "", seconds, attempt > 0 ? format(" (attempt %d)", attempt).c_str() : "");
     std::lock_guard<std::mutex> lock(gSetupSendLock);
     string text;
     readFile(setupQueueFile(), text);
@@ -7040,6 +7154,7 @@ static void setupStageSave(int stage) {
 }
 
 static void setupBegin(int stage, const char *step) {
+    int attempt = 0;
     {
         std::lock_guard<std::mutex> lock(gSetupLock);
         if (gSetup[stage].active) return;
@@ -7047,12 +7162,15 @@ static void setupBegin(int stage, const char *step) {
         gSetup[stage].startedMs = wallMs();
         gSetup[stage].step = setup_step_name(step);
         setupStageSave(stage);
-        // The install id Stella will count under, from the start.
-        if (stage == SetupInstall && setupCountsEnabled()) setupInstallId(true);
+        // The install id Stella will count under, from the start, and which start this is.
+        if (stage == SetupInstall && setupCountsEnabled()) {
+            setupInstallId();
+            attempt = setupClaimAttempt();
+        }
     }
     // Counted as it starts, so an install that never says how it ended still shows.
     if (stage == SetupInstall) {
-        setupCount(kSetupStageNames[SetupInstall], "started", string(), nullptr, 0);
+        setupCount(kSetupStageNames[SetupInstall], "started", string(), nullptr, 0, nullptr, attempt);
         setupCountsFlushLater();
     }
 }

@@ -142,28 +142,171 @@ final class SetupReport {
         return true
     }
 
-    /// The install id of Stella's anonymous counts (<data>/telemetry/anonymous-counts.json); a
-    /// first install that has none yet gets one Stella then keeps.
-    private func installId(create: Bool) -> String? {
-        let folder = dataDir.appendingPathComponent("telemetry")
-        let file = folder.appendingPathComponent("anonymous-counts.json")
-        if let data = try? Data(contentsOf: file) {
-            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            guard let id = json?["installId"] as? String, id.count == 36 else { return nil }
-            return id
+    // ---- The install id and setup attempts (rules in launcher/common/setup_report.h) ----
+
+    private enum IdRead {
+        case found(String), missing, unknown, damaged
+    }
+
+    private static let settleMs: Int64 = 30_000
+    private static let attemptsMax = 99
+
+    /// A lowercase v4 UUID, as the telemetry worker takes.
+    static func isInstallId(_ id: String) -> Bool {
+        let bytes = Array(id.utf8)
+        guard bytes.count == 36 else { return false }
+        let hex: (UInt8) -> Bool = { (48...57).contains($0) || (97...102).contains($0) }
+        for (i, c) in bytes.enumerated() {
+            switch i {
+            case 8, 13, 18, 23: if c != 45 { return false }
+            case 14: if c != 52 { return false }
+            case 19: if !(c == 56 || c == 57 || c == 97 || c == 98) { return false }
+            default: if !hex(c) { return false }
+            }
         }
-        guard create else { return nil }
-        let id = UUID().uuidString.lowercased()
-        let body = "{\"installId\":\"\(id)\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}"
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try Data(body.utf8).write(to: file, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-        } catch {
+        return true
+    }
+
+    /// A file's bytes; nil with missing set when it is not there (other failures leave it false).
+    private static func readBytes(_ path: String, missing: inout Bool) -> Data? {
+        missing = false
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        if fd < 0 {
+            missing = errno == ENOENT || errno == ENOTDIR
             return nil
         }
-        return id
+        defer { close(fd) }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            if n < 0 { return nil }
+            if n == 0 { return data }
+            data.append(buffer, count: n)
+        }
+    }
+
+    /// A file that holds no id: damaged once it has stayed that way a while, else maybe being written.
+    private static func settled(_ path: String) -> IdRead {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return .unknown }
+        let writtenMs = Int64(info.st_mtimespec.tv_sec) * 1000 + Int64(info.st_mtimespec.tv_nsec) / 1_000_000
+        return nowMs() - writtenMs >= settleMs ? .damaged : .unknown
+    }
+
+    private static func readInstallId(_ path: String) -> IdRead {
+        var missing = false
+        guard let data = readBytes(path, missing: &missing) else { return missing ? .missing : .unknown }
+        let id = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return isInstallId(id) ? .found(id) : settled(path)
+    }
+
+    /// anonymous-counts.json's id, from installs before install-id.
+    private static func readLegacyId(_ path: String) -> IdRead {
+        var missing = false
+        guard let data = readBytes(path, missing: &missing) else { return missing ? .missing : .unknown }
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return settled(path) }
+        if let id = json["installId"] as? String, isInstallId(id) { return .found(id) }
+        return .missing
+    }
+
+    /// Puts body at path only if nothing is there: 1 if this call did, 0 if something was, -1 on failure.
+    private static func publish(_ path: String, _ body: String) -> Int {
+        let tmp = "\(path).\(getpid()).\(UUID().uuidString.lowercased()).tmp"
+        let bytes = Array(body.utf8)
+        let fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return -1 }
+        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let ok = written == bytes.count && fsync(fd) == 0
+        close(fd)
+        defer { unlink(tmp) }
+        guard ok else { return -1 }
+        // A hard link never replaces what is there.
+        if link(tmp, path) == 0 { return 1 }
+        if errno == EEXIST { return 0 }
+        guard [EPERM, ENOTSUP, EXDEV, ENOSYS, EOPNOTSUPP].contains(errno) else { return -1 }
+        // No hard links on this volume: create it exclusively instead.
+        let direct = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        if direct < 0 { return errno == EEXIST ? 0 : -1 }
+        let done = bytes.withUnsafeBytes { write(direct, $0.baseAddress, $0.count) } == bytes.count
+        fsync(direct)
+        close(direct)
+        return done ? 1 : -1
+    }
+
+    /// This install's id (<data>/telemetry/install-id), made on first use; nil when it can't be read
+    /// or made right now (the counts then wait).
+    private func installId() -> String? {
+        let folder = dataDir.appendingPathComponent("telemetry").path
+        let path = folder + "/install-id", legacyPath = folder + "/anonymous-counts.json"
+        var out: String?
+        let found = Self.readInstallId(path)
+        switch found {
+        case .found(let id): out = id
+        case .unknown: break
+        case .missing, .damaged:
+            let legacy = Self.readLegacyId(legacyPath)
+            // A damaged anonymous-counts.json has no id to give; one that can't be read yet may.
+            if case .unknown = legacy { break }
+            var clear = true
+            if case .damaged = found {
+                // Kept beside it for a look later; looked at once more first, in case another process just replaced it.
+                let again = Self.readInstallId(path)
+                if case .found(let id) = again { out = id }
+                if case .damaged = again {
+                    clear = rename(path, "\(path).damaged-\(Self.nowMs())") == 0
+                    if clear { log("counts: install id file held no id; moved aside") }
+                } else {
+                    clear = false
+                }
+            }
+            guard clear else { break }
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            var adopted = false
+            var id = UUID().uuidString.lowercased()
+            if case .found(let older) = legacy {
+                id = older
+                adopted = true
+            }
+            let made = Self.publish(path, id + "\n")
+            if made == 1 {
+                out = id
+                if case .damaged = found, !adopted { log("counts: install id replaced") }
+                else { log("counts: install id \(adopted ? "carried over" : "made")") }
+            } else if made == 0, case .found(let theirs) = Self.readInstallId(path) {
+                out = theirs // another process made it first
+            }
+        }
+        // Apps and launchers from before install-id read it from anonymous-counts.json.
+        var missing = false
+        if let out, Self.readBytes(legacyPath, missing: &missing) == nil, missing {
+            _ = Self.publish(legacyPath, "{\"installId\":\"\(out)\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}")
+        }
+        return out
+    }
+
+    /// The next attempt number of this install's setup, or nil when the folder can't be written.
+    private func claimAttempt() -> Int? {
+        let folder = dataDir.appendingPathComponent("telemetry/setup-attempts").path
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        for n in 1...Self.attemptsMax {
+            let fd = open("\(folder)/\(n)", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+            if fd >= 0 {
+                close(fd)
+                return n
+            }
+            if errno != EEXIST { return nil }
+        }
+        return Self.attemptsMax
+    }
+
+    /// Drops the attempt number (digits only) for a legacy worker's 400.
+    static func withoutAttempt(_ line: String) -> String {
+        guard let start = line.range(of: ",\"attempt\":") else { return line }
+        let end = line[start.upperBound...].firstIndex { !$0.isNumber } ?? line.endIndex
+        return String(line[..<start.lowerBound]) + line[end...]
     }
 
     private func save(_ stage: Stage, _ run: Run) {
@@ -180,12 +323,16 @@ final class SetupReport {
         let run = Run(step: Self.stepName(step), startedMs: Self.nowMs())
         runs[stage] = run
         save(stage, run)
-        // The install id Stella will count under, from the start.
-        if stage == .install && enabled { _ = installId(create: true) }
+        // The install id Stella will count under, from the start, and which start this is.
+        var attempt: Int?
+        if stage == .install && enabled {
+            _ = installId()
+            attempt = claimAttempt()
+        }
         lock.unlock()
         // Counted as it starts, so an install that never says how it ended still shows.
         guard stage == .install else { return }
-        count(stage.rawValue, "started", step: nil, cause: nil, ms: 0)
+        count(stage.rawValue, "started", step: nil, cause: nil, ms: 0, attempt: attempt)
         flushLater()
     }
 
@@ -251,17 +398,19 @@ final class SetupReport {
         }
     }
 
-    private func count(_ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64, startup: SetupStartup? = nil) {
+    private func count(_ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64, startup: SetupStartup? = nil,
+                       attempt: Int? = nil) {
         guard enabled else { return }
         let seconds = min(max((ms + 500) / 1000, 0), 7 * 24 * 3600)
         var event = "{\"type\":\"setup_outcome\",\"stage\":\"\(stage)\",\"outcome\":\"\(outcome)\""
         if let step { event += ",\"step\":\"\(step)\"" }
         if let cause { event += ",\"cause\":\"\(cause)\"" }
         event += ",\"seconds\":\(seconds)"
+        if let attempt { event += ",\"attempt\":\(attempt)" }
         if stage == "install", outcome == "failed" { event += SetupStartup.json(startup) }
         event += "}"
         let line = "{\"eventId\":\"\(UUID().uuidString.lowercased())\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
-        log("counts: setup \(stage) \(outcome)\(step.map { " at \($0)" } ?? "")\(cause.map { " \($0)" } ?? "") after \(seconds)s")
+        log("counts: setup \(stage) \(outcome)\(step.map { " at \($0)" } ?? "")\(cause.map { " \($0)" } ?? "") after \(seconds)s\(attempt.map { " (attempt \($0))" } ?? "")")
         sendLock.lock()
         // A computer that is never online keeps at most a few.
         writeQueue(Array((queuedLines() + [line]).suffix(20)))
@@ -289,7 +438,7 @@ final class SetupReport {
             writeQueue([])
             return false
         }
-        guard let id = installId(create: false) else { return false }
+        guard let id = installId() else { return false }
         let prefix = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
         let configured = ProcessInfo.processInfo.environment["STELLA_ANONYMOUS_COUNTS_ENDPOINT"]?
@@ -313,8 +462,8 @@ final class SetupReport {
             return status
         }
         var status = post(lines)
-        if status == 400, lines.contains(where: { $0.contains(SetupStartup.key) }) {
-            status = post(lines.map(SetupStartup.withoutDetails))
+        if status == 400, lines.contains(where: { $0.contains(SetupStartup.key) || $0.contains(",\"attempt\":") }) {
+            status = post(lines.map { Self.withoutAttempt(SetupStartup.withoutDetails($0)) })
         }
         log("counts: \(lines.count) setup event(s) to \(endpoint): HTTP \(status)")
         // Sent, or refused for good (an older worker): either way not again.

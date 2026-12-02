@@ -6200,26 +6200,194 @@ static int setup_counts_enabled(void) {
     return on;
 }
 
-/* The install id of Stella's anonymous counts (<data>/telemetry/anonymous-counts.json);
- * a first install that has none yet gets one Stella then keeps. NULL if there is none. */
-static char *setup_install_id(int create) {
-    char *dir = setup_data_dir(), *folder = xasprintf("%s/telemetry", dir);
-    char *path = xasprintf("%s/anonymous-counts.json", folder), *text = read_file(path, NULL), *id = NULL;
-    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
-    const char *existing = mj_get_string(json, "installId");
-    if (existing && strlen(existing) == 36) {
-        id = xstrdup(existing);
-    } else if (create && !text) {
-        gchar *fresh = g_uuid_string_random();
-        char *body = xasprintf("{\"installId\":\"%s\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}", fresh);
-        mkdirs(folder, 0700);
-        if (write_file_atomic(path, body, strlen(body), 0600) == 0) id = xstrdup(fresh);
-        free(body);
-        g_free(fresh);
+/* What a read of an id file found (setup_report.h has the rules). */
+enum { SETUP_ID_FOUND = 1, SETUP_ID_MISSING = 0, SETUP_ID_UNKNOWN = -1, SETUP_ID_DAMAGED = -2 };
+
+/* A file's text, or NULL with *missing set when it is not there (other failures leave it 0). */
+static char *setup_read_small(const char *path, size_t *len, int *missing) {
+    char *out = NULL;
+    size_t got = 0, cap = 0;
+    ssize_t n = 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    *missing = 0;
+    if (fd < 0) {
+        *missing = errno == ENOENT || errno == ENOTDIR;
+        return NULL;
+    }
+    for (;;) {
+        if (cap - got < 4096) {
+            cap = cap ? cap * 2 : 8192;
+            out = realloc(out, cap + 1);
+            if (!out) abort();
+        }
+        n = read(fd, out + got, cap - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    if (n < 0) { free(out); return NULL; }
+    out[got] = 0;
+    *len = got;
+    return out;
+}
+
+/* A file that holds no id: damaged once it has stayed that way a while, else maybe being written. */
+static int setup_id_settled(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return SETUP_ID_UNKNOWN;
+    return wall_ms() - ((long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000) >= SETUP_ID_SETTLE_MS
+               ? SETUP_ID_DAMAGED
+               : SETUP_ID_UNKNOWN;
+}
+
+static int setup_read_install_id(const char *path, char out[37]) {
+    size_t len = 0;
+    int missing, found;
+    char *text = setup_read_small(path, &len, &missing);
+    if (!text) return missing ? SETUP_ID_MISSING : SETUP_ID_UNKNOWN;
+    found = setup_install_id_text(text, len, out);
+    free(text);
+    return found ? SETUP_ID_FOUND : setup_id_settled(path);
+}
+
+/* anonymous-counts.json's id, from installs before install-id. */
+static int setup_read_legacy_id(const char *path, char out[37]) {
+    size_t len = 0;
+    int missing, found = SETUP_ID_MISSING;
+    char *text = setup_read_small(path, &len, &missing);
+    mj_value *json;
+    const char *id;
+    if (!text) return missing ? SETUP_ID_MISSING : SETUP_ID_UNKNOWN;
+    json = mj_parse(text, len);
+    if (!json) {
+        free(text);
+        return setup_id_settled(path);
+    }
+    id = mj_get_string(json, "installId");
+    if (id && setup_is_install_id(id)) {
+        memcpy(out, id, 37);
+        found = SETUP_ID_FOUND;
     }
     mj_free(json);
-    free(text); free(path); free(folder); free(dir);
-    return id;
+    free(text);
+    return found;
+}
+
+/* Puts body at path only if nothing is there: 1 if this call did, 0 if something was, -1 on failure. */
+static int setup_publish(const char *path, const char *body) {
+    gchar *nonce = g_uuid_string_random();
+    char *tmp = xasprintf("%s.%d.%s.tmp", path, (int)getpid(), nonce);
+    size_t len = strlen(body), off = 0;
+    int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600), rc = -1;
+    g_free(nonce);
+    if (fd >= 0) {
+        while (off < len) {
+            ssize_t w = write(fd, body + off, len - off);
+            if (w <= 0) break;
+            off += (size_t)w;
+        }
+        if (off == len && fsync(fd) == 0) rc = 0;
+        close(fd);
+    }
+    if (rc == 0) {
+        /* A hard link never replaces what is there. */
+        if (link(tmp, path) == 0) rc = 1;
+        else if (errno == EEXIST) rc = 0;
+        else if (errno == EPERM || errno == ENOTSUP || errno == EXDEV || errno == ENOSYS || errno == EOPNOTSUPP) {
+            /* No hard links on this volume: create it exclusively instead. */
+            fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+            if (fd < 0) rc = errno == EEXIST ? 0 : -1;
+            else {
+                rc = write(fd, body, len) == (ssize_t)len ? 1 : -1;
+                fsync(fd);
+                close(fd);
+            }
+        } else rc = -1;
+    }
+    unlink(tmp);
+    free(tmp);
+    return rc;
+}
+
+/* This install's id (<data>/telemetry/install-id), made on first use; NULL when it can't be
+ * read or made right now (the counts then wait). */
+static char *setup_install_id(void) {
+    char *dir = setup_data_dir(), *folder = xasprintf("%s/telemetry", dir);
+    char *path = xasprintf("%s/install-id", folder), *legacy_path = xasprintf("%s/anonymous-counts.json", folder);
+    char id[37], legacy[37], *out = NULL;
+    int found = setup_read_install_id(path, id), from_legacy, made = 0;
+    if (found == SETUP_ID_FOUND) {
+        out = xstrdup(id);
+        goto done;
+    }
+    if (found == SETUP_ID_UNKNOWN) goto done;
+    from_legacy = setup_read_legacy_id(legacy_path, legacy);
+    /* A damaged anonymous-counts.json has no id to give; one that can't be read yet may. */
+    if (from_legacy == SETUP_ID_UNKNOWN) goto done;
+    if (found == SETUP_ID_DAMAGED) {
+        /* Kept beside it for a look later; looked at once more first, in case another process just replaced it. */
+        char *aside = xasprintf("%s.damaged-%lld", path, wall_ms());
+        int again = setup_read_install_id(path, id), moved = again == SETUP_ID_DAMAGED && rename(path, aside) == 0;
+        free(aside);
+        if (again == SETUP_ID_FOUND) out = xstrdup(id);
+        if (!moved) goto done;
+        LOG("counts: install id file held no id; moved aside");
+    }
+    mkdirs(folder, 0700);
+    {
+        char *body;
+        gchar *fresh = NULL;
+        if (from_legacy == SETUP_ID_FOUND) memcpy(id, legacy, 37);
+        else {
+            fresh = g_uuid_string_random();
+            snprintf(id, sizeof id, "%s", fresh);
+            g_free(fresh);
+        }
+        body = xasprintf("%s\n", id);
+        made = setup_publish(path, body);
+        free(body);
+    }
+    if (made == 1) {
+        out = xstrdup(id);
+        LOG("counts: install id %s", from_legacy == SETUP_ID_FOUND ? "carried over" : found == SETUP_ID_DAMAGED ? "replaced" : "made");
+    } else if (made == 0 && setup_read_install_id(path, id) == SETUP_ID_FOUND) {
+        out = xstrdup(id); /* another process made it first */
+    }
+done:
+    /* Apps and launchers from before install-id read it from anonymous-counts.json. */
+    if (out) {
+        int missing;
+        size_t len;
+        char *text = setup_read_small(legacy_path, &len, &missing);
+        if (!text && missing) {
+            char *body = xasprintf("{\"installId\":\"%s\",\"recorded\":{},\"lastActiveDay\":null,\"queue\":[]}", out);
+            setup_publish(legacy_path, body);
+            free(body);
+        }
+        free(text);
+    }
+    free(dir); free(folder); free(path); free(legacy_path);
+    return out;
+}
+
+/* The next attempt number of this install's setup, or 0 when the folder can't be written. */
+static int setup_claim_attempt(void) {
+    char *dir = setup_data_dir(), *folder = xasprintf("%s/telemetry/setup-attempts", dir);
+    int n, claimed = 0;
+    if (mkdirs(folder, 0700) == 0) {
+        for (n = 1; n <= SETUP_ATTEMPTS_MAX && !claimed; n++) {
+            char *path = xasprintf("%s/%d", folder, n);
+            int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+            free(path);
+            if (fd >= 0) {
+                close(fd);
+                claimed = n;
+            } else if (errno != EEXIST) break;
+        }
+        if (!claimed && n > SETUP_ATTEMPTS_MAX) claimed = SETUP_ATTEMPTS_MAX;
+    }
+    free(dir); free(folder);
+    return claimed;
 }
 
 /* Sends one batch of what waits in the queue; keeps it when the worker can't be
@@ -6234,7 +6402,7 @@ static int setup_counts_flush_batch(void) {
     pthread_mutex_lock(&setup_send_lock);
     queue = setup_queue_file();
     text = read_file(queue, NULL);
-    if (!text || !*text || !setup_counts_enabled() || !(id = setup_install_id(0))) {
+    if (!text || !*text || !setup_counts_enabled() || !(id = setup_install_id())) {
         if (text && *text && !setup_counts_enabled()) unlink(queue);
         goto out;
     }
@@ -6271,7 +6439,7 @@ static int setup_counts_flush_batch(void) {
         if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
             run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) {
             int status = atoi(r.out);
-            if (status == 400 && setup_strip_startup(payload)) {
+            if (status == 400 && setup_strip_newer(payload)) {
                 cmd_free(&r);
                 status = 0;
                 if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
@@ -6326,26 +6494,30 @@ static void setup_counts_flush_later(void) {
     if (pthread_create(&thread, NULL, setup_flush_main, NULL) == 0) pthread_detach(thread);
 }
 
-static void setup_count(const char *stage, const char *outcome, const char *step, const char *cause, long long ms,
-                        const SetupStartup *startup) {
+static void setup_count_attempt(const char *stage, const char *outcome, const char *step, const char *cause,
+                                long long ms, const SetupStartup *startup, int attempt) {
     gchar *event_id;
-    char *line, *queue, *old, *fields = NULL;
+    char *line, *queue, *old, *fields = NULL, numbered[32] = "", wire[32] = "";
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7 * 24 * 3600) seconds = 7 * 24 * 3600;
     if (!setup_counts_enabled()) return;
     event_id = g_uuid_string_random();
+    if (attempt > 0) {
+        snprintf(wire, sizeof wire, SETUP_ATTEMPT_MARK "%d", attempt);
+        snprintf(numbered, sizeof numbered, " (attempt %d)", attempt);
+    }
     if (startup) fields = xasprintf(SETUP_STARTUP_FORMAT, startup->phase ? startup->app_release : "none",
                                     startup->phase ? startup->engine_version : "none",
                                     startup->phase ? startup->termination : "none",
                                     startup->phase ? startup->phase : "not-started");
     line = xasprintf("{\"eventId\":\"%s\",\"occurredAtMs\":%lld,\"event\":{\"type\":\"setup_outcome\",\"stage\":\"%s\","
-                     "\"outcome\":\"%s\"%s%s%s%s%s%s,\"seconds\":%lld%s}}\n",
+                     "\"outcome\":\"%s\"%s%s%s%s%s%s,\"seconds\":%lld%s%s}}\n",
                      event_id, wall_ms(), stage, outcome, step ? ",\"step\":\"" : "", step ? step : "", step ? "\"" : "",
-                     cause ? ",\"cause\":\"" : "", cause ? cause : "", cause ? "\"" : "", seconds, fields ? fields : "");
+                     cause ? ",\"cause\":\"" : "", cause ? cause : "", cause ? "\"" : "", seconds, wire, fields ? fields : "");
     free(fields);
     g_free(event_id);
-    LOG("counts: setup %s %s%s%s%s%s after %llds", stage, outcome, step ? " at " : "", step ? step : "",
-        cause ? " " : "", cause ? cause : "", seconds);
+    LOG("counts: setup %s %s%s%s%s%s after %llds%s", stage, outcome, step ? " at " : "", step ? step : "",
+        cause ? " " : "", cause ? cause : "", seconds, numbered);
     pthread_mutex_lock(&setup_send_lock);
     queue = setup_queue_file();
     old = read_file(queue, NULL);
@@ -6362,6 +6534,11 @@ static void setup_count(const char *stage, const char *outcome, const char *step
     }
     pthread_mutex_unlock(&setup_send_lock);
     free(old); free(queue); free(line);
+}
+
+static void setup_count(const char *stage, const char *outcome, const char *step, const char *cause, long long ms,
+                        const SetupStartup *startup) {
+    setup_count_attempt(stage, outcome, step, cause, ms, startup, 0);
 }
 
 static void setup_stage_save(int stage) {
@@ -6382,16 +6559,19 @@ static void setup_begin(int stage, const char *step) {
         g_setup[stage].step = setup_step_name(step);
         setup_stage_save(stage);
         if (stage == SETUP_INSTALL) {
-            /* The install id Stella will count under, from the start. */
-            char *id = setup_counts_enabled() ? setup_install_id(1) : NULL;
-            free(id);
-            began = 1;
+            /* The install id Stella will count under, from the start, and which start this is. */
+            if (setup_counts_enabled()) {
+                char *id = setup_install_id();
+                free(id);
+                began = setup_claim_attempt();
+            }
+            if (!began) began = -1;
         }
     }
     pthread_mutex_unlock(&setup_lock);
     /* Counted as it starts, so an install that never says how it ended still shows. */
     if (began) {
-        setup_count(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL);
+        setup_count_attempt(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL, began > 0 ? began : 0);
         setup_counts_flush_later();
     }
 }

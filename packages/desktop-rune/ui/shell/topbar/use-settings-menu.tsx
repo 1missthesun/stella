@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { usePostOnboardingHint } from "@/global/onboarding/post-onboarding-hints";
 import { platformCapabilities } from "@/platform/capabilities";
 import { feedbackDialog } from "@/shell/sidebar-sections/feedback-dialog-store";
+import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { settingsDialog } from "@/shell/settings-dialog-store";
 import { Icons, type IconData } from "../../kit";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
@@ -58,6 +59,7 @@ export function useSettingsMenu(anchor: string) {
         pendingPopoverRef.current = "connectors";
         void ConnectorsPopover.preload();
       } },
+    { id: "whats-new", label: "What's new", icon: Icons.stella.Sparkles, onSelect: () => whatsNewDialog.open() },
     { id: "feedback", label: "Send feedback", icon: Icons.stella.CircleQuestionMark, onSelect: () => feedbackDialog.open() },
   ];
 

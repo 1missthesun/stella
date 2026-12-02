@@ -876,7 +876,10 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showNeeds = focus !== "progress";
     const showProgress = focus !== "inbox";
     const showParked = focus === undefined && hasParked;
-    const workingCount = showProgress ? boardWorking.length + runningRows.length + visibleActivity.paused.length : 0;
+    // What spins under Working (its topics, then running tasks no topic stands for), the number the
+    // activity pill shows (`workingEntries`). Paused tasks sit below it under their own pause labels.
+    const workingCount = showProgress ? boardWorking.length + runningRows.filter((row) => !getActivityRowPause(row)).length : 0;
+    const hasWorking = showProgress && (workingCount > 0 || runningRows.length > 0);
     const emailCount = inboxEmails ? emailItems.length : 0;
     const needsCount = showNeeds ? visibleBrowserInteractions.length + boardNeedsYou.length + emailCount : 0;
     const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
@@ -889,9 +892,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const stepsOpenByDefault = foldProgress && workingCount <= 3;
     const isWorkingTaskExpanded = (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault;
     // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
-    if (focus !== undefined && !foldProgress && needsCount === 0 && workingCount === 0 && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
+    if (focus !== undefined && !foldProgress && needsCount === 0 && !hasWorking && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.
-    const sections = [needsCount > 0, workingCount > 0, showParked, hasDone].filter(Boolean).length;
+    const sections = [needsCount > 0, hasWorking, showParked, hasDone].filter(Boolean).length;
     const heads: string[] = [];
     const head = (label: string, action?: { label: string; onPress: () => void }) => {
       // Done keeps its line for its Clear even alone.
@@ -915,14 +918,14 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {inboxEmails && shown.emails.length > 0 ? <InboxEmailRows items={shown.emails} onNavigate={onNavigate} /> : null}
               </col>
             ) : null}
-            {foldProgress && workingCount === 0 ? (
+            {foldProgress && !hasWorking ? (
               <row id="progress-nothing-running" w="full" px={8} pt={8} pb={hasDone ? 4 : 8} align="center">
                 <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
                   {NOTHING_IN_PROGRESS}
                 </text>
               </row>
             ) : null}
-            {workingCount > 0 ? (
+            {hasWorking ? (
               <col role="list" label="Working" gap={2}>
                 {foldProgress ? (
                   (heads.push("Working"),

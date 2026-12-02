@@ -70,6 +70,8 @@ export type ChatScrollThumbHandle = (thumb: ChatScrollThumb) => void;
 /** A row the list can bring into view without it being built: `scroll_key_to` in the engine. */
 export type ChatListRef = LegendListRef & {
   scrollToKey: (key: string, viewPosition?: number) => void;
+  /** Lands the row keyed `key` `at` points below the top of the viewport, at once. */
+  scrollToKeyAt: (key: string, at: number) => void;
 };
 
 /**
@@ -495,6 +497,10 @@ export function useChatScrollManagement({
         markProgrammatic();
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
       },
+      scrollToKeyAt: (key: string, at: number) => {
+        markProgrammatic();
+        void engine().scroll.toKey(scrollId, key, at);
+      },
       getScrollableNode: () => null,
     } as unknown as ChatListRef;
     return { current: ref as ChatListRef | null };
@@ -540,6 +546,9 @@ export function useChatScrollManagement({
     return m ? Math.max(0, m.maxY - m.y) : null;
   };
   const getShouldFollowSend = useCallback(() => {
+    // A phone holding a reply's start in view (`followStop`) is on the latest, not reading back up:
+    // a send goes down with it, as one from the end does.
+    if (replyHeldRef.current || restingShortRef.current) return true;
     const d = distanceFromBottom();
     return d === null ? followRef.current : shouldFollowSend({ distanceFromBottomPx: d, isFollowingLatest: followRef.current });
   }, []);

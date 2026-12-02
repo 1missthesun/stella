@@ -108,6 +108,11 @@ interface UseDictationResult {
   isRecording: boolean;
   isRecordingVisible: boolean;
   isTranscribing: boolean;
+  /**
+   * Send was pressed while recording or transcribing: the message goes the moment the transcript
+   * lands, filled in and cleared in one go, so the composer can already show itself as sent.
+   */
+  isSendPending: boolean;
   showControls: boolean;
   state: DictationSessionState;
   toggle: () => void;
@@ -155,6 +160,8 @@ export const useDictation = ({
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
   const sendAfterCommitRef = useRef(false);
+  /** `sendAfterCommitRef` for rendering: a send was asked for and goes as soon as the transcript lands. */
+  const [sendPending, setSendPending] = useState(false);
   const warmedRef = useRef(false);
   const awaitingKeyRef = useRef(false);
   const pendingStartRef = useRef<{ stopRequested: boolean } | null>(null);
@@ -169,6 +176,7 @@ export const useDictation = ({
   const fireCommitIfPending = useCallback(() => {
     if (!sendAfterCommitRef.current) return;
     sendAfterCommitRef.current = false;
+    setSendPending(false);
     onCommitRef.current?.();
   }, []);
 
@@ -203,6 +211,7 @@ export const useDictation = ({
 
   const cancel = useCallback(() => {
     sendAfterCommitRef.current = false;
+    setSendPending(false);
     if (pendingStartRef.current) pendingStartRef.current.stopRequested = true;
     const session = sessionRef.current;
     if (!session) return;
@@ -356,12 +365,14 @@ export const useDictation = ({
     const current = stateRef.current;
     if (current === "listening" || current === "starting") {
       sendAfterCommitRef.current = false;
+      setSendPending(false);
       dictationApiOf(apiRef)?.playSound({ sound: "stopRecording" });
       void stop();
     } else if (current === "transcribing") {
       return;
     } else {
       sendAfterCommitRef.current = false;
+      setSendPending(false);
       const captureId = armedRef.current ?? crypto.randomUUID();
       armedRef.current = null;
       void start("button", captureId);
@@ -404,11 +415,13 @@ export const useDictation = ({
     const current = stateRef.current;
     if (current === "listening" || current === "starting") {
       sendAfterCommitRef.current = true;
+      setSendPending(true);
       void stop();
       return;
     }
     if (current === "transcribing") {
       sendAfterCommitRef.current = true;
+      setSendPending(true);
       return;
     }
     onCommitRef.current?.();
@@ -433,12 +446,17 @@ export const useDictation = ({
           if (current === "starting" || current === "listening") {
             discardNativeCapture(startId);
             sendAfterCommitRef.current = commitOnShortcutStopRef.current;
+            setSendPending(sendAfterCommitRef.current);
             void stop();
           } else if (current === "transcribing") {
             discardNativeCapture(startId);
-            if (commitOnShortcutStopRef.current) sendAfterCommitRef.current = true;
+            if (commitOnShortcutStopRef.current) {
+              sendAfterCommitRef.current = true;
+              setSendPending(true);
+            }
           } else {
             sendAfterCommitRef.current = false;
+            setSendPending(false);
             void start("shortcut", startId);
           }
         },
@@ -477,6 +495,7 @@ export const useDictation = ({
     isRecording: state === "listening",
     isRecordingVisible: state === "listening" && showRecordingBar,
     isTranscribing: state === "transcribing",
+    isSendPending: sendPending && (state === "starting" || state === "listening" || state === "transcribing"),
     showControls,
     state,
     toggle,

@@ -197,15 +197,24 @@ function ComposerImpl({
   const composerState = deriveComposerState({ message, chatContext, selectedText, conversationId, requireConversationId: true });
   const placeholder = t(composerState.placeholderKey);
   const dictationInFlight = dictation.isRecording || dictation.isTranscribing;
-  const canSubmitWithDictation = canSubmit || dictationInFlight;
+  // Send pressed mid-dictation: the message goes the moment the transcript lands (filled in and
+  // cleared in one commit), so until then the composer already shows itself as sent, the empty
+  // pill. Drawing the transcribing state instead held it in a two-row shape for those frames and
+  // then snapped it to the pill as the send landed: an expand-then-collapse flicker.
+  const sentFromDictation = dictation.isSendPending;
+  const dictationShown = dictationInFlight && !sentFromDictation;
+  const transcribingShown = dictation.isTranscribing && !sentFromDictation;
+  const canSubmitWithDictation = canSubmit || dictationShown;
   useDictationPaste({ active: dictationInFlight, setMessage, setChatContext });
   const hasText = message.trim().length > 0;
-  const dictationBelow = dictation.isRecordingVisible;
+  const dictationBelow = dictation.isRecordingVisible && !sentFromDictation;
   const dictationOwnsControls = dictationBelow && dictation.showControls;
   const modelPinned = useComposerModelPinned();
   // Another computer's chat shows the model that computer runs, once it has said which.
   const computerChat = useComputerModelKnown(conversationId);
-  const isExpanded = pill.expanded || dictation.isRecordingVisible || modelPinned;
+  // Transcribing keeps the dictation's expanded shape until the text lands, so a long transcript
+  // doesn't collapse the composer to the pill and grow it straight back a moment later.
+  const isExpanded = pill.expanded || dictationBelow || transcribingShown || modelPinned;
 
   useEffect(() => {
     if (!focusRequestId || dictation.isRecording) return;
@@ -242,7 +251,7 @@ function ComposerImpl({
   );
 
   const hasAttachedChips = hasAttachedComposerChips(chatContext, selectedText);
-  const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationInFlight;
+  const showRealtimeVoice = voiceVisible && Boolean(conversationId) && !hasText && !hasAttachedChips && !dictationShown;
   const toggleRealtimeVoice = useCallback(() => {
     window.desktop?.voice?.toggleRtc?.();
   }, []);
@@ -309,16 +318,18 @@ function ComposerImpl({
   );
   // The controls move between the pill row and the expanded bottom row (a remount): `matched`
   // carries each from where it was drawn on the shell's spring, so it never jumps a frame ahead.
+  // While dictation owns the controls this row is empty: matched from there, the buttons would
+  // grow out of a zero-width frame, so they fade in where they land instead.
   const rightControls = (
-    <row key="right" shrink={false} align="center" gap={8} matched={`${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
+    <row key="right" shrink={false} align="center" gap={8} matched={dictationOwnsControls ? undefined : `${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
       {modelPinned || computerChat ? <MiniModelPicker /> : null}
       {dictationOwnsControls ? null : (
         <>
           <row align="center" gap={2}>
-            {dictation.isTranscribing ? <DictationCancelButton onClick={dictation.cancel} /> : null}
+            {transcribingShown ? <DictationCancelButton onClick={dictation.cancel} /> : null}
             <MemoComposerMicButton
-              isTranscribing={dictation.isTranscribing}
-              disabled={dictation.isTranscribing}
+              isTranscribing={transcribingShown}
+              disabled={transcribingShown}
               onPress={dictation.toggle}
               onHover={(inside) => inside && dictation.prewarm({ microphone: true })}
               onFocus={(isFocused) => isFocused && dictation.prewarm({ microphone: true })}
@@ -387,8 +398,10 @@ function ComposerImpl({
                 {rightControls}
               </row>
             ) : null}
+            {/* `exit="none"`: fading out, the bar kept its room while the shell shrank, so it
+                drew below the glass and the shell snapped shut when it went. */}
             {isExpanded && dictationBelow ? (
-              <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule}>
+              <row w="full" align="center" gap={8} pt={6 + 1} px={12} pb={8} borderSides={[1, 0, 0, 0]} border={look.dictationRule} exit="none">
                 <DictationRecordingBar
                   readLevel={dictation.readLevel}
                   elapsedMs={dictation.elapsedMs}

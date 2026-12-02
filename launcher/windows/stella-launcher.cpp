@@ -6834,6 +6834,7 @@ struct SetupRun {
     string step;
     long long startedMs = 0;
     string eventId; // what its ending is counted under
+    string gen;     // the counts generation it started in
 };
 static SetupRun gSetup[SetupStages];
 static std::atomic<bool> gInstallFailed{false};
@@ -6909,6 +6910,31 @@ static int setupCountsState() {
     }
     mj_free(prefs);
     return state;
+}
+
+// The counts generation now (setup_queue.h): true with gen set, or false while it can't be
+// read. Only read, and with every share flag, so Stella's rename over it never fails on us.
+static bool setupCountsGen(string &gen) {
+    string text;
+    int read = setupReadText(setupDataDir() + L"\\telemetry\\anonymous-counts-consent", text);
+    gen.clear();
+    if (read == SetupIdMissing) return true; // no file: the first generation
+    if (read != SetupIdFound) return false;
+    char out[SETUP_GEN_MAX + 1];
+    if (!setup_gen_parse(text.data(), text.size(), out)) return false;
+    gen = out;
+    return true;
+}
+
+// The generation a stage starts in, read again a few times before it counts as unknown
+// (what it counts then is never sent: it can't be shown to be from after a turn-off).
+static string setupStageGen() {
+    string gen;
+    for (int tries = 0; tries < 4; tries++) {
+        if (setupCountsGen(gen)) return gen;
+        Sleep(50);
+    }
+    return SETUP_GEN_UNKNOWN;
 }
 
 // A file that holds no id: damaged once it has stayed that way a while, else maybe being written.
@@ -7130,16 +7156,26 @@ static bool setupWriteDurable(const wstring &path, const string &data) {
     return false;
 }
 
-// Saves line in the queue (once per event id), on disk before it returns. With the queue locked.
-static bool setupQueueAddLocked(const string &line) {
-    string text;
+static void setupQueueLogDropped(int dropped, int stale) {
+    if (stale) LOG("counts: left out %d setup event(s) counted before anonymous counts were last turned off", stale);
+    if (dropped > stale)
+        LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)",
+            dropped - stale);
+}
+
+// Saves line, counted in generation gen, in the queue (once per event id), on disk before it
+// returns; left out if the counts were turned off since. With the queue locked.
+static bool setupQueueAddLocked(const string &line, const string &gen) {
+    string text, now;
     readFile(setupQueueFile(), text);
-    int dropped = 0;
-    char *next = setup_queue_compact(text.c_str(), line.c_str(), wallMs(), &dropped);
+    bool known = setupCountsGen(now);
+    int dropped = 0, stale = 0;
+    char *next = setup_queue_compact(text.c_str(), line.c_str(), gen.c_str(), wallMs(), known ? now.c_str() : nullptr,
+                                     &dropped, &stale);
     bool ok = true;
     if (text != next && !(ok = setupWriteDurable(setupQueueFile(), next)))
         LOG("counts: could not save a setup event (error %lu)", GetLastError());
-    if (dropped) LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+    setupQueueLogDropped(dropped, stale);
     free(next);
     return ok;
 }
@@ -7157,6 +7193,8 @@ static long long setupCountsRound() {
     long long now = wallMs(), wake = 0, retryAfter = 0;
     if (!s->seed) s->seed = (unsigned)now ^ (unsigned)GetCurrentProcessId();
     int state = setupCountsState();
+    string gen;
+    bool known = false;
     SetupQueueBatch b;
     memset(&b, 0, sizeof b);
     struct BatchFree {
@@ -7175,25 +7213,29 @@ static long long setupCountsRound() {
             }
             return -1;
         }
-        int dropped = 0;
-        char *kept = setup_queue_compact(text.c_str(), nullptr, now, &dropped);
+        // What was counted before the last turn-off goes, once the generation can be read.
+        known = setupCountsGen(gen);
+        int dropped = 0, stale = 0;
+        char *kept = setup_queue_compact(text.c_str(), nullptr, nullptr, now, known ? gen.c_str() : nullptr, &dropped, &stale);
         string queued = kept;
         free(kept);
         if (dropped) {
             setupWriteDurable(setupQueueFile(), queued);
-            LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+            setupQueueLogDropped(dropped, stale);
         }
         if (queued.empty()) return -1;
-        if (state != SetupCountsOn) {
-            LOG("counts: can't read whether anonymous counts are on; setup events wait");
+        if (state != SetupCountsOn || !known) {
+            LOG("counts: can't read whether anonymous counts are on%s; setup events wait", known ? "" : " (or since when)");
             return setup_queue_backoff(s, 0);
         }
-        setup_queue_pick(queued.c_str(), s, now, &b, &wake);
+        setup_queue_pick(queued.c_str(), gen.c_str(), s, now, &b, &wake);
     }
     if (!b.count) return wake ? wake - now : -1;
-    // Looked at again just before anything leaves, with the install id.
-    string id = setupInstallId();
-    if (id.empty() || setupCountsState() != SetupCountsOn) return setup_queue_backoff(s, 0);
+    // Looked at again just before anything leaves, with the install id: still on, and not
+    // turned off (and maybe on again) since the batch was picked.
+    string id = setupInstallId(), genNow;
+    if (id.empty() || setupCountsState() != SetupCountsOn || !setupCountsGen(genNow) || genNow != gen)
+        return setup_queue_backoff(s, 0);
     bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
     string payload = format("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%llu\","
                             "\"platform\":\"win32\",\"events\":[%s]}",
@@ -7285,9 +7327,9 @@ static void setupStageSave(int stage, const string &pending = string()) {
         free(quoted);
     }
     setupWriteDurable(setupStageFile(stage),
-                      format("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%lu,\"eventId\":\"%s\"%s}\n",
+                      format("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%lu,\"eventId\":\"%s\",\"gen\":\"%s\"%s}\n",
                              gSetup[stage].step.c_str(), gSetup[stage].startedMs, wallMs(), GetCurrentProcessId(),
-                             gSetup[stage].eventId.c_str(), extra.c_str()));
+                             gSetup[stage].eventId.c_str(), gSetup[stage].gen.c_str(), extra.c_str()));
 }
 
 static void setupBegin(int stage, const char *step) {
@@ -7298,6 +7340,7 @@ static void setupBegin(int stage, const char *step) {
         gSetup[stage].startedMs = wallMs();
         gSetup[stage].step = setup_step_name(step);
         gSetup[stage].eventId = uuidV4();
+        gSetup[stage].gen = setupStageGen();
         if (stage != SetupInstall) {
             setupStageSave(stage);
         } else {
@@ -7312,7 +7355,7 @@ static void setupBegin(int stage, const char *step) {
             SetupQueueLock queue;
             if (!line.empty()) {
                 setupStageSave(stage, line);
-                setupQueueAddLocked(line);
+                setupQueueAddLocked(line, gSetup[stage].gen);
             }
             setupStageSave(stage);
         }
@@ -7351,7 +7394,7 @@ static void setupEnd(int stage, const char *outcome, const string &failure = str
                                   failed ? setup_failure_cause(failure.c_str()) : nullptr, wallMs() - gSetup[stage].startedMs,
                                   stage == SetupInstall && failed ? &gSetupStartup : nullptr);
         SetupQueueLock queue;
-        if (!line.empty()) setupQueueAddLocked(line);
+        if (!line.empty()) setupQueueAddLocked(line, gSetup[stage].gen);
         setupWriteDurable(setupStageFile(stage), string());
     }
     setupCountsFlushLater();
@@ -7370,18 +7413,33 @@ static void setupNoteAbandoned() {
             mj_value *json = mj_parse(text.data(), text.size());
             if (json && state != SetupCountsOff) {
                 const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
+                const mj_value *named = mj_get(json, "gen");
                 double started = 0, at = 0;
                 mj_get_number(json, "startedAtMs", &started);
                 mj_get_number(json, "atMs", &at);
-                if (pending) setupQueueAddLocked(pending);
-                string queued, eventId = ended && setup_is_install_id(ended) ? string(ended) : uuidV4();
-                readFile(setupQueueFile(), queued);
-                if (setup_queue_has(queued.c_str(), eventId.c_str()))
-                    LOG("counts: setup %s had ended before the launcher stopped; its count waits", kSetupStageNames[stage]);
-                else
-                    setupQueueAddLocked(setupCountLine(eventId, kSetupStageNames[stage], "abandoned",
-                                                       setup_step_name(mj_get_string(json, "step")), nullptr,
-                                                       (long long)(at - started)));
+                // The generation it started in (none: a stage file from before them, the first);
+                // nothing is counted for it if the counts were turned off since.
+                string gen, now;
+                if (named && (named->type != MJ_STRING || strlen(named->string) > SETUP_GEN_MAX ||
+                              strpbrk(named->string, "\t\r\n")))
+                    gen = SETUP_GEN_UNKNOWN;
+                else if (named)
+                    gen = named->string;
+                if (setupCountsGen(now) && now != gen) {
+                    LOG("counts: setup %s started before anonymous counts were last turned off; not counted",
+                        kSetupStageNames[stage]);
+                } else {
+                    if (pending) setupQueueAddLocked(pending, gen);
+                    string queued, eventId = ended && setup_is_install_id(ended) ? string(ended) : uuidV4();
+                    readFile(setupQueueFile(), queued);
+                    if (setup_queue_has(queued.c_str(), eventId.c_str()))
+                        LOG("counts: setup %s had ended before the launcher stopped; its count waits", kSetupStageNames[stage]);
+                    else
+                        setupQueueAddLocked(setupCountLine(eventId, kSetupStageNames[stage], "abandoned",
+                                                           setup_step_name(mj_get_string(json, "step")), nullptr,
+                                                           (long long)(at - started)),
+                                            gen);
+                }
             }
             mj_free(json);
             setupWriteDurable(setupStageFile(stage), string());

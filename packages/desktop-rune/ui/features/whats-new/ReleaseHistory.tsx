@@ -1,7 +1,7 @@
 // The release history inside What's New (rail of releases, the chosen release's notes): its own
 // module so the release catalogue loads when the dialog opens, not at boot.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   noteProduct,
   noteText,
@@ -20,8 +20,10 @@ import { useLocale, useT } from "@/shared/i18n";
 import { useWhatsNewSelected, whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { useSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
+import { prefersReducedMotion } from "@/shared/lib/device-perf";
+import { demoPoster } from "./demo-posters.gen";
 import { useTokens } from "../../theme";
-import { DEMO_RADIUS, useWhatsNew } from "./whats-new.styles";
+import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, RAIL_WIDTH, useWhatsNew } from "./whats-new.styles";
 
 const PRODUCT_LABEL: Record<StellaReleaseProduct, string> = {
   Mobile: "shell.whatsNew.product.mobile",
@@ -67,11 +69,26 @@ const DEMO_READY_MS = 4000;
  * motion, and leaves no gap when it can't load.
  */
 const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
-  const s = useWhatsNew();
   const tokens = useTokens();
   const { reduceMotion } = useInterfacePreferences();
+  const theme = tokens.dark ? "dark" : "light";
+  const reduced = reduceMotion === "on" || (reduceMotion === "system" && prefersReducedMotion());
+  const url = releaseDemoUrl(demo, { ...(DEMO_ORIGIN ? { origin: DEMO_ORIGIN } : {}), theme, motion: reduced ? "reduce" : "full" });
+  return <DemoFrame key={url} demo={demo} url={`${url}&play=on-show`} theme={theme} reduced={reduced} />;
+};
+
+const DemoFrame = ({ demo, url, theme, reduced }: { demo: StellaReleaseDemo; url: string; theme: "dark" | "light"; reduced: boolean }) => {
+  const s = useWhatsNew();
+  // Until the first size notification, use the dialog's 8pt outer margins, rail,
+  // detail padding and hairline so even a narrow opening frame has the right composition.
+  const [width, setWidth] = useState(() => Math.min(DETAIL_WIDTH, window.innerWidth - 16 - RAIL_WIDTH - 2 * DETAIL_PADDING) - 2);
+  const poster = demoPoster(demo.id, theme, reduced, width);
   const [failed, setFailed] = useState(false);
   const [gone, setGone] = useState(false);
+  // A page that never answers (or fails its last load) gives way to its poster, still in place;
+  // without one the demo leaves.
+  const [stopped, setStopped] = useState(false);
+  const giveUp = () => (poster ? setStopped(true) : setGone(true));
   const ready = useRef(false);
   const [shown, setShown] = useState(false);
   const readyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -83,14 +100,17 @@ const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
     const timer = setTimeout(() => setFailed(false), 600);
     return () => clearTimeout(timer);
   }, [attempt]);
-  const theme = tokens.dark ? "dark" : "light";
-  const motion = reduceMotion === "on" ? "reduce" : reduceMotion === "off" ? "full" : undefined;
-  const url = useMemo(() => releaseDemoUrl(demo, { ...(DEMO_ORIGIN ? { origin: DEMO_ORIGIN } : {}), theme, ...(motion ? { motion } : {}) }), [demo, theme, motion]);
   const frameId = `whats-new-demo-${demo.id}-${attempt}`;
-  if (failed || gone) return null;
+  useEffect(() => {
+    if (shown) void stella.engine.webview.post(frameId, { stellaDemo: "show" });
+  }, [shown, frameId]);
+  if (gone) return null;
   return (
-    <box {...s.whatsNewDemo}>
-      <webview
+    <box {...s.whatsNewDemo} onSize={({ w }) => setWidth(w - 2)}>
+      {/* Keep the actual first frame behind the webview, including the compositor's
+          gap between releasing an overlaid cover and presenting the first page surface. */}
+      {poster ? <image src={poster} absolute={{ left: 1, top: 1, right: 1, bottom: 1 }} fit="stretch" radius={DEMO_RADIUS - 1} enter={{}} exit={{}} inert /> : null}
+      {!failed && !stopped && <webview
         key={attempt}
         id={frameId}
         // Inset by the frame's hairline, which the page would otherwise cover.
@@ -98,30 +118,47 @@ const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
         corners={[DEMO_RADIUS - 1, DEMO_RADIUS - 1, DEMO_RADIUS - 1, DEMO_RADIUS - 1]}
         url={url}
         label={demo.label}
-        fill={s.whatsNewDemo.fill}
+        transparent
         onLoad={(e) => {
           if (e.phase !== "finished") return;
-          ready.current = false;
-          setShown(false);
+          // A native webview can finish twice for the same URL. Handshake with
+          // each document without restoring the cover over an already visible one.
           void stella.engine.webview.post(frameId, { stellaDemo: "ping" });
           clearTimeout(readyTimer.current);
           readyTimer.current = setTimeout(() => {
-            if (!ready.current) setGone(true);
+            if (!ready.current) giveUp();
           }, DEMO_READY_MS);
         }}
         onMessage={(m) => {
-          if ((m.data as { stellaDemo?: unknown } | null)?.stellaDemo !== "ready") return;
+          const phase = (m.data as { stellaDemo?: unknown } | null)?.stellaDemo;
+          if (phase === "ready") {
+            void stella.engine.webview.post(frameId, { stellaDemo: "prepare" });
+            return;
+          }
+          if (phase !== "painted") return;
+          if (ready.current) void stella.engine.webview.post(frameId, { stellaDemo: "show" });
           ready.current = true;
+          clearTimeout(readyTimer.current);
           setShown(true);
         }}
         onError={() => {
-          setFailed(true);
-          if (attempt + 1 < DEMO_LOAD_TRIES) setAttempt(attempt + 1);
+          ready.current = false;
+          setShown(false);
+          clearTimeout(readyTimer.current);
+          if (attempt + 1 < DEMO_LOAD_TRIES) {
+            setFailed(true);
+            setAttempt(attempt + 1);
+          } else giveUp();
         }}
-      />
+      />}
       {/* A cover: the pointer and wheel stay with the notes, as the site's frame takes none, and it
-          hides the page until it answers that it's a working demo. */}
-      <box absolute={{ left: 1, top: 1, right: 1, bottom: 1 }} {...(shown ? {} : { fill: s.whatsNewDemo.fill, radius: DEMO_RADIUS - 1 })} />
+          hides the page until it has painted its first frame. It stops a point short of the page's
+          bottom edge while it covers: the engine hides a native view that one element covers
+          entirely, and a hidden page draws no frames to report. That row is the page's own
+          background, the cover's colour. */}
+      <box absolute={{ left: 1, top: 1, right: 1, bottom: shown || stopped ? 1 : 2 }} {...(!shown ? { fill: s.whatsNewDemo.fill, radius: DEMO_RADIUS - 1, clip: DEMO_RADIUS - 1 } : {})}>
+        {!shown && poster ? <image src={poster} absolute={{ left: 0, top: 0, right: 0, bottom: stopped ? 0 : -1 }} fit="stretch" radius={DEMO_RADIUS - 1} enter={{}} exit={{}} inert /> : null}
+      </box>
     </box>
   );
 };

@@ -2,12 +2,15 @@ import { font, fontSize, mixOklch, sheet } from "../../theme";
 
 /** A release demo's corner radius (the frame and the page inside it). */
 export const DEMO_RADIUS = 14;
+export const DETAIL_WIDTH = 600;
+export const DETAIL_PADDING = 48;
+export const RAIL_WIDTH = 252;
 
 export const useWhatsNew = sheet((c, t) => ({
   whatsNewDialog: { align: "stretch", h: "full", clip: 24 },
   whatsNewDialogClose: { absolute: { top: 14, right: 14 }, raise: true },
   whatsNew: { grow: 1, shrink: true, minH: 0, w: "full" },
-  whatsNewRail: { w: 252, minH: 0, border: c.borderWeak, borderSides: [0, 1, 0, 0], fill: mixOklch(c.foreground, 2.5, "transparent") },
+  whatsNewRail: { w: RAIL_WIDTH, minH: 0, border: c.borderWeak, borderSides: [0, 1, 0, 0], fill: mixOklch(c.foreground, 2.5, "transparent") },
   whatsNewTitle: { pt: 20, pb: 12, px: 20, family: font.display, size: fontSize.lg, weight: 600, em: -0.02, lh: 1.3, color: c.textStrong, grow: 0 },
   whatsNewList: { grow: 1, shrink: true, minH: 0, gap: 2, pb: 12, px: 10, scrollY: true },
   whatsNewItem: { py: 8, px: 10, gap: 2, w: "full", radius: 8, color: c.textBase, textAlign: "start", hover: mixOklch(c.foreground, 5, "transparent"), hoverColor: c.textStrong, focusRing: { width: 2, offset: 0, color: mixOklch(c.ring, 50, "transparent"), radius: 8 } },
@@ -15,8 +18,8 @@ export const useWhatsNew = sheet((c, t) => ({
   whatsNewItemTitle: { size: fontSize.base, weight: 500, lh: 1.35, maxLines: 2, truncate: true },
   whatsNewItemDate: { size: fontSize.sm, lh: 1.35, color: c.textWeak },
   whatsNewItemDateActive: { color: mixOklch(c.selectText, 62, "transparent") },
-  whatsNewPane: { grow: 1, shrink: true, minW: 0, minH: 0, pt: 44, pb: 40, px: 48, scrollY: true },
-  whatsNewDetail: { maxW: 600, w: "full" },
+  whatsNewPane: { grow: 1, shrink: true, minW: 0, minH: 0, pt: 44, pb: 40, px: DETAIL_PADDING, scrollY: true },
+  whatsNewDetail: { maxW: DETAIL_WIDTH, w: "full" },
   whatsNewDetailDate: { mb: 6, size: fontSize.sm, color: c.textWeak },
   whatsNewDetailTitle: { mb: 22, family: font.display, size: fontSize["2xl"], weight: 600, em: -0.03, lh: 1.2, color: c.textStrong, role: "heading", balance: true },
   // A release demo: 16:10, the page's own background behind it while it loads.

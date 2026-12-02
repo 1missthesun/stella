@@ -12,6 +12,7 @@ import { useCloudApps } from "@/features/cloud/use-cloud-apps";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
+import { LibraryRows } from "../../apps/LibraryRows";
 import { openIndexedView } from "../../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { useViewIcon } from "../../views/ViewRenderer";
@@ -289,6 +290,22 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
   const statusOf = (filePath: string): string | undefined =>
     openPath === filePath ? "Open" : minimizedPaths.has(filePath) ? "Minimized" : undefined;
 
+  const viewRows = (items: typeof views) => (
+    <LibraryRows height={32} gap={1}>
+      {items.map((view) => (
+        <IndexedViewPopoverRow
+          key={view.id}
+          view={view}
+          status={statusOf(view.filePath)}
+          onPick={() => {
+            onClose();
+            void openIndexedView(view);
+          }}
+        />
+      ))}
+    </LibraryRows>
+  );
+
   const hasAny = appsList.length > 0 || viewsList.length > 0 || cloudApps.apps.length > 0;
 
   return (
@@ -305,17 +322,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
         <EmptyState id="dock-apps-empty" motif="apps" size="compact" title="No apps or views yet" body="Ask Stella to build an app or report." />
       ) : (
         <col w="full" maxH={320} scrollY gap={1}>
-          {appsList.map((view) => (
-            <IndexedViewPopoverRow
-              key={view.id}
-              view={view}
-              status={statusOf(view.filePath)}
-              onPick={() => {
-                onClose();
-                void openIndexedView(view);
-              }}
-            />
-          ))}
+          {viewRows(appsList)}
           {cloudApps.apps.map((app) => (
             <PopoverItem
               key={app.appId}
@@ -331,17 +338,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
           {(appsList.length > 0 || cloudApps.apps.length > 0) && viewsList.length > 0 ? (
             <box w="full" h={1} my={4} fill={l.sep} />
           ) : null}
-          {viewsList.map((view) => (
-            <IndexedViewPopoverRow
-              key={view.id}
-              view={view}
-              status={statusOf(view.filePath)}
-              onPick={() => {
-                onClose();
-                void openIndexedView(view);
-              }}
-            />
-          ))}
+          {viewRows(viewsList)}
         </col>
       )}
     </col>

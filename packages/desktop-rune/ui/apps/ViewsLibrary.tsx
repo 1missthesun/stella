@@ -12,6 +12,7 @@ import { Icon, IconButton, Icons } from "../kit";
 import { Press, T, tx } from "../kit/compat";
 import { useAppsSection } from "../global/shared/apps-section.styles";
 import { useViewIcon } from "../views/ViewRenderer";
+import { LibraryRows } from "./LibraryRows";
 import { openIndexedView } from "./open-indexed-view";
 import { setViewKind, viewKindOf } from "./view-kind";
 
@@ -69,9 +70,9 @@ export function ViewsLibrary({ views }: { views: readonly IndexedView[] }) {
   return (
     <col w="full" {...s.cloudAppsLibrary} borderSides={[0, 0, 0, 0]}>
       <col {...s.appsSectionGrid} {...s.cloudAppsLibraryGrid}>
-        {views.map((view) => (
-          <ViewCard key={view.id} view={view} />
-        ))}
+        <LibraryRows height={40} gap={2}>
+          {views.map((view) => <ViewCard key={view.id} view={view} />)}
+        </LibraryRows>
       </col>
     </col>
   );

@@ -362,17 +362,15 @@ export const minimizedTray = {
   /** Closes an item completely (closes its viewer/stage if open AND removes it from the tray). */
   closeItem(id: string): void {
     ensureSubscribed();
-    const found = state.items.find((entry) => entry.id === id);
-    const isActive = state.activeId === id;
+    // What is on screen decides, not `activeId`: a stage stays open under a viewer and shows again when the
+    // viewer closes, while `activeId` still names the viewer or nothing.
+    const openSection = activeSectionTab();
+    const showingViewer = fileViewer.getSnapshot().fileId === id;
+    const showingSection = openSection !== null && sectionItemId(openSection.section) === id;
     suppressingAutoSync = true;
     try {
-      if (isActive) {
-        if (found?.kind === "section" || id.startsWith("section:")) {
-          displayTabs.setPanelOpen(false);
-        } else {
-          fileViewer.close();
-        }
-      }
+      if (showingViewer) fileViewer.close();
+      else if (showingSection) displayTabs.setPanelOpen(false);
       const nextItems = state.items.filter((entry) => entry.id !== id);
       const nextLast =
         state.lastActive?.id === id
@@ -380,12 +378,14 @@ export const minimizedTray = {
           : state.lastActive;
       emit({
         items: nextItems,
-        activeId: isActive ? null : state.activeId,
+        activeId: state.activeId === id ? null : state.activeId,
         lastActive: nextLast,
       });
     } finally {
       suppressingAutoSync = false;
     }
+    // What shows now (the stage a closed viewer sat over) is the active item.
+    syncFromStores();
   },
 
   /** Alias for closeItem. */

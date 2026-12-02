@@ -320,6 +320,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       let kind = isViewKind(args.kind) ? args.kind : undefined;
       // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
       let shown: FoundView | null = null;
+      // A helper a task wrote by hand beside its App, brought along when Stella shows it.
+      let carried = false;
       let moved = "";
       // The newest source of a view, wherever it was made, to edit it from; nothing changes.
       if (args.read === true) {
@@ -373,13 +375,14 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         // A view a task wrote by hand (no `view` tool) sits in the flat views folder.
         const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
         shown = await findView(at, context.conversationId, slug, options.lookup);
-        const byHand = !shown && at !== flat;
-        if (byHand) shown = await findView(flat, "", slug, undefined);
+        const byHand = at === flat ? null : await findView(flat, "", slug, undefined);
+        shown ??= byHand;
         if (!shown) return { error: `This chat has no view with slug "${slug}". Give the slug a task reported, or write the view with title and source.` };
         title ||= shown.title || slug;
         source = shown.source;
         // A desktop App written by hand keeps the helper beside it, so it comes along as an App.
-        const helper = byHand && options.rendersHere ? await readViewHelper(flat) : null;
+        const handHelper = byHand?.source === source && options.rendersHere ? await readViewHelper(flat) : null;
+        const helper = handHelper && handHelper.source !== (await readViewHelper(at))?.source ? handHelper : null;
         args = { slug, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}), ...(helper ? { helper } : {}) };
         // Showing it with a kind moves it there for the user.
         if (kind && options.setKind && context.conversationId) {
@@ -388,7 +391,10 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
             .then(() => ` It is in the user's ${kind === "app" ? "Apps" : "Views"} now.`)
             .catch((error: unknown) => ` It couldn't be moved to ${kind === "app" ? "Apps" : "Views"} (${error instanceof Error ? error.message : String(error)}).`);
         }
-        if (args.helper) kind ??= "app";
+        if (helper) {
+          carried = true;
+          kind ??= "app";
+        }
       }
       if (!title) return { error: "title is required." };
       if (!source.trim()) return { error: "source is required." };
@@ -418,7 +424,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         if ("error" in parsed) return { error: `View "${title}" wasn't saved: ${parsed.error}` };
         if (!options.rendersHere) return { error: `View "${title}" wasn't saved: a helper runs only in a desktop App, made by a task on the user's computer.` };
         if (kind !== "app" && !(await viewHelperExists(filePath))) return { error: `View "${title}" wasn't saved: a helper belongs to a desktop App, so give kind "app" with it.` };
-        const broken = await checkViewHelper(parsed);
+        // One written by hand is already on disk; the App reports its errors when it runs.
+        const broken = carried ? null : await checkViewHelper(parsed);
         if (broken) return { error: `View "${title}" wasn't saved: ${broken.setup ? "" : "its helper has problems.\n"}${broken.message}` };
         helper = parsed;
       }

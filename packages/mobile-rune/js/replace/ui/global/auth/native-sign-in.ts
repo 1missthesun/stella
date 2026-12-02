@@ -133,7 +133,48 @@ async function keepAppleGrant(code: string, clientId: string | undefined): Promi
 
 const LINK_POLL_INTERVAL_MS = 2_500;
 const LINK_TIMEOUT_MS = 2 * 60_000;
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * After the user comes back from the Custom Tab, how long a sign-in still pending gets before it
+ * counts as cancelled: the backend completes the request before the browser leaves its Continue
+ * page, so this only covers backing out while that POST (up to its 2.5 s twin-submit wait) is in flight.
+ */
+const LINK_RETURN_GRACE_MS = 8_000;
+const LINK_RETURN_POLL_MS = 1_000;
+
+/**
+ * The Custom Tab covers the app (`app.visible` → `visibilitychange`); coming back to the app
+ * without finishing is how a cancel looks on Android, since the tab has no result of its own.
+ */
+function watchReturn() {
+  let left = document.visibilityState === "hidden";
+  let returnedAt: number | null = null;
+  let wake: (() => void) | null = null;
+  const onVisibility = () => {
+    if (document.visibilityState === "hidden") {
+      left = true;
+      returnedAt = null;
+    } else if (left && returnedAt === null) {
+      returnedAt = Date.now();
+      wake?.();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return {
+    returnedAt: () => returnedAt,
+    /** Waits `ms`, or less when the user comes back to the app meanwhile. */
+    wait: (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(done, ms);
+        function done() {
+          clearTimeout(timer);
+          wake = null;
+          resolve();
+        }
+        wake = done;
+      }),
+    stop: () => document.removeEventListener("visibilitychange", onVisibility),
+  };
+}
 
 /** Android: Google in a Custom Tab, through the backend's sign-in request (`desktop-social`) that the app polls and claims. */
 async function linkSignIn(loginHint: string | null | undefined): Promise<NativeSignInResult> {
@@ -156,18 +197,29 @@ async function linkSignIn(loginHint: string | null | undefined): Promise<NativeS
   })) as SocialResult;
   const url = result?.data?.url;
   if (result?.error || !url) return { error: errorOf(result, startFailed) };
-  phonePost({ cmd: "openURL", url, inApp: true });
+  const away = watchReturn();
+  try {
+    phonePost({ cmd: "openURL", url, inApp: true });
+    return await pollLink(base, request.requestId, claimSecret, away);
+  } finally {
+    away.stop();
+  }
+}
+
+async function pollLink(base: string, requestId: string, claimSecret: string, away: ReturnType<typeof watchReturn>): Promise<NativeSignInResult> {
   const deadline = Date.now() + LINK_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    await wait(LINK_POLL_INTERVAL_MS);
-    const response = await fetchWithDeadline(fetch, `${base}/api/auth/link/status?requestId=${encodeURIComponent(request.requestId)}`, {}, { label: "sign-in status", timeoutMs: REQUEST_BUDGET_MS.lookup }).catch((error: unknown) => {
+    const returnedAt = away.returnedAt();
+    if (returnedAt !== null && Date.now() - returnedAt > LINK_RETURN_GRACE_MS) return { canceled: true };
+    await away.wait(returnedAt === null ? LINK_POLL_INTERVAL_MS : LINK_RETURN_POLL_MS);
+    const response = await fetchWithDeadline(fetch, `${base}/api/auth/link/status?requestId=${encodeURIComponent(requestId)}`, {}, { label: "sign-in status", timeoutMs: REQUEST_BUDGET_MS.lookup }).catch((error: unknown) => {
       if (isTransientRequestError(error)) return null;
       throw error;
     });
     if (!response?.ok) continue;
     const status = ((await response.json().catch(() => null)) as { status?: string } | null)?.status;
     if (status === "completed") {
-      const token = await claimSessionToken(base, request.requestId, claimSecret);
+      const token = await claimSessionToken(base, requestId, claimSecret);
       if (!token) return { error: t("global.auth.googleNoSession") };
       await applyAndVerifyAccountSessionToken(token);
       return signedIn() ? { ok: true } : { error: t("global.auth.googleNoSession") };

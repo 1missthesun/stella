@@ -73,6 +73,24 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-02",
+    title: "A new look on your computer",
+    summary: "Stella's desktop app has a lighter glass look, with what's running at the top and your Inbox beside the message box.",
+    tags: ["New"],
+    highlights: [
+      "The top bar shows what's running and what's done; tap it to see each task.",
+      "Files, Apps and Search sit in a floating rail on the left, and your Inbox sits beside the message box.",
+      "Apps Stella builds for you can run a small helper on your computer, checked when they're saved.",
+      "A new chat offers three starters, and you can connect Claude, ChatGPT or Gemini at no extra cost.",
+      "Dictation starts as soon as your microphone hears you on Windows and Linux.",
+    ],
+    more: [
+      "On Windows, Stella's character keeps moving when Windows animations are off, and Settings › Reduce motion works.",
+      "On Linux and Mac, closing the window keeps Stella running, and it reopens where you left it.",
+      "Files and Search no longer list Stella's own hidden folders.",
+    ],
+  },
+  {
     date: "2026-12-01",
     title: "Sign in through your browser",
     summary: "Signing in to Stella on your computer now opens your browser, with Google, Apple or an email link.",

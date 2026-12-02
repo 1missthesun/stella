@@ -1,6 +1,9 @@
 import { font, fontSize, mixOklch, sheet } from "../../theme";
 
-export const useWhatsNew = sheet((c) => ({
+/** A release demo's corner radius (the frame and the page inside it). */
+export const DEMO_RADIUS = 14;
+
+export const useWhatsNew = sheet((c, t) => ({
   whatsNewDialog: { align: "stretch", h: "full", clip: 24 },
   whatsNewDialogClose: { absolute: { top: 14, right: 14 }, raise: true },
   whatsNew: { grow: 1, shrink: true, minH: 0, w: "full" },
@@ -16,6 +19,8 @@ export const useWhatsNew = sheet((c) => ({
   whatsNewDetail: { maxW: 600, w: "full" },
   whatsNewDetailDate: { mb: 6, size: fontSize.sm, color: c.textWeak },
   whatsNewDetailTitle: { mb: 22, family: font.display, size: fontSize["2xl"], weight: 600, em: -0.03, lh: 1.2, color: c.textStrong, role: "heading", balance: true },
+  // A release demo: 16:10, the page's own background behind it while it loads.
+  whatsNewDemo: { w: "full", aspect: 16 / 10, mb: 26, radius: DEMO_RADIUS, clip: DEMO_RADIUS, fill: t.dark ? "#1c1c1e" : "#ffffff", border: c.borderWeak },
   whatsNewNotesHighlights: { gap: 14 },
   whatsNewNotesMore: { gap: 9 },
   whatsNewNote: { pl: 18, w: "full" },

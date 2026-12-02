@@ -2,6 +2,18 @@ export type StellaReleaseProduct = "Launcher" | "Mobile" | "Backend";
 
 export type StellaReleaseNote = string | { text: string; product: StellaReleaseProduct };
 
+/**
+ * A short animated demo of a release, drawn in code from Stella's real interface. Each one is a small
+ * page served from stella.sh (`packages/website/whats-new-demos/scenes/<id>.ts`, built to
+ * `/whats-new/demos/<id>.html`) that the app's What's New and stella.sh load only when the release is
+ * shown. Add one only where there's something worth seeing.
+ */
+export type StellaReleaseDemo = {
+  id: string;
+  /** What the demo shows, for screen readers. */
+  label: string;
+};
+
 export type StellaRelease = {
   date: string;
   from?: string;
@@ -9,8 +21,24 @@ export type StellaRelease = {
   era?: string;
   summary?: string;
   tags?: string[];
+  demos?: StellaReleaseDemo[];
   highlights?: StellaReleaseNote[];
   more?: StellaReleaseNote[];
+};
+
+/**
+ * Where a release demo plays, in the given look. `motion` is the app's own setting: "reduce" holds
+ * the demo still on its last frame, "full" plays it whatever the system asks; left out, the page
+ * follows the system.
+ */
+export const releaseDemoUrl = (
+  demo: StellaReleaseDemo,
+  options: { origin?: string; theme?: "dark" | "light"; motion?: "reduce" | "full" } = {},
+): string => {
+  const origin = (options.origin ?? "https://stella.sh").replace(/\/+$/, "");
+  const query = new URLSearchParams({ theme: options.theme ?? "dark" });
+  if (options.motion) query.set("motion", options.motion);
+  return `${origin}/whats-new/demos/${encodeURIComponent(demo.id)}.html?${query}`;
 };
 
 export const releaseKey = (release: StellaRelease): string =>
@@ -77,6 +105,10 @@ export const stellaReleases: readonly StellaRelease[] = [
     title: "A new look on your computer",
     summary: "Stella's desktop app has a lighter glass look, with what's running at the top and your Inbox beside the message box.",
     tags: ["New"],
+    demos: [
+      { id: "stella-bubble", label: "Stella's bubble at the top widens while a task runs and opens into Working and Done." },
+      { id: "inbox", label: "A dot lands on the Inbox beside the message box, which opens into what needs you." },
+    ],
     highlights: [
       "The top bar shows what's running and what's done; tap it to see each task.",
       "Files, Apps and Search sit in a floating rail on the left, and your Inbox sits beside the message box.",
@@ -133,6 +165,7 @@ export const stellaReleases: readonly StellaRelease[] = [
     title: "Models on your own computer",
     summary: "Models you run on your computer, like Ollama or LM Studio, now show up in the model picker by themselves.",
     tags: ["New"],
+    demos: [{ id: "local-models", label: "Searching the model picker finds models from Ollama on this computer, under Local." }],
     highlights: [
       "Pick a model you've installed locally and chat with it; if its server isn't running, Stella says so plainly.",
       "Cloud chats and tasks start sooner, and a task that's already running keeps going while Stella updates.",
@@ -151,6 +184,7 @@ export const stellaReleases: readonly StellaRelease[] = [
     title: "Connect your plan right when you need it",
     summary: "When a job needs Claude, ChatGPT or Gemini, Stella says so and puts the connect buttons right in the chat.",
     tags: ["New"],
+    demos: [{ id: "connect-plan", label: "Stella offers ChatGPT, Claude and Gemini in the chat; one tap signs in and the request carries on." }],
     highlights: [
       "Tap one, sign in, and the same request carries on with your plan.",
       "Download Stella from a guide on stella.sh, and its first message starts on that job.",

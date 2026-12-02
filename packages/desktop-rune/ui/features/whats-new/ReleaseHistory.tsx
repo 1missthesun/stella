@@ -1,22 +1,27 @@
 // The release history inside What's New (rail of releases, the chosen release's notes): its own
 // module so the release catalogue loads when the dialog opens, not at boot.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   noteProduct,
   noteText,
   releaseDateLabel,
   releaseHeadline,
+  releaseDemoUrl,
   releaseKey,
   stellaReleases,
   type StellaRelease,
+  type StellaReleaseDemo,
   type StellaReleaseNote,
   type StellaReleaseProduct,
 } from "@stella/contracts/stella-releases";
 import { DialogTitle, Press, T, tx } from "../../kit/compat";
 import { useLocale, useT } from "@/shared/i18n";
 import { useWhatsNewSelected, whatsNewDialog } from "@/features/whats-new/whats-new-store";
-import { useWhatsNew } from "./whats-new.styles";
+import { useSelfHostedServer } from "@/platform/backend/server-discovery";
+import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
+import { useTokens } from "../../theme";
+import { DEMO_RADIUS, useWhatsNew } from "./whats-new.styles";
 
 const PRODUCT_LABEL: Record<StellaReleaseProduct, string> = {
   Mobile: "shell.whatsNew.product.mobile",
@@ -51,16 +56,90 @@ const Notes = ({ notes, variant }: { notes: readonly StellaReleaseNote[]; varian
   );
 };
 
+const DEMO_ORIGIN = import.meta.env.VITE_STELLA_WEB_URL?.trim() || undefined;
+const DEMO_LOAD_TRIES = 3;
+/** How long a loaded page has to answer that it's a working demo (not an error page) before it's hidden. */
+const DEMO_READY_MS = 4000;
+
+/**
+ * A release's short demo: a small page from stella.sh (`packages/website/whats-new-demos`), loaded
+ * only while its release is shown. It plays on screen in the app's look, holds still under Reduce
+ * motion, and leaves no gap when it can't load.
+ */
+const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
+  const s = useWhatsNew();
+  const tokens = useTokens();
+  const { reduceMotion } = useInterfacePreferences();
+  const [failed, setFailed] = useState(false);
+  const [gone, setGone] = useState(false);
+  const ready = useRef(false);
+  const [shown, setShown] = useState(false);
+  const readyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(readyTimer.current), []);
+  // A frame mounted while its window is still opening (What's New restored at launch) fails once.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (attempt === 0) return;
+    const timer = setTimeout(() => setFailed(false), 600);
+    return () => clearTimeout(timer);
+  }, [attempt]);
+  const theme = tokens.dark ? "dark" : "light";
+  const motion = reduceMotion === "on" ? "reduce" : reduceMotion === "off" ? "full" : undefined;
+  const url = useMemo(() => releaseDemoUrl(demo, { ...(DEMO_ORIGIN ? { origin: DEMO_ORIGIN } : {}), theme, ...(motion ? { motion } : {}) }), [demo, theme, motion]);
+  const frameId = `whats-new-demo-${demo.id}-${attempt}`;
+  if (failed || gone) return null;
+  return (
+    <box {...s.whatsNewDemo}>
+      <webview
+        key={attempt}
+        id={frameId}
+        // Inset by the frame's hairline, which the page would otherwise cover.
+        absolute={{ left: 1, top: 1, right: 1, bottom: 1 }}
+        corners={[DEMO_RADIUS - 1, DEMO_RADIUS - 1, DEMO_RADIUS - 1, DEMO_RADIUS - 1]}
+        url={url}
+        label={demo.label}
+        fill={s.whatsNewDemo.fill}
+        onLoad={(e) => {
+          if (e.phase !== "finished") return;
+          ready.current = false;
+          setShown(false);
+          void stella.engine.webview.post(frameId, { stellaDemo: "ping" });
+          clearTimeout(readyTimer.current);
+          readyTimer.current = setTimeout(() => {
+            if (!ready.current) setGone(true);
+          }, DEMO_READY_MS);
+        }}
+        onMessage={(m) => {
+          if ((m.data as { stellaDemo?: unknown } | null)?.stellaDemo !== "ready") return;
+          ready.current = true;
+          setShown(true);
+        }}
+        onError={() => {
+          setFailed(true);
+          if (attempt + 1 < DEMO_LOAD_TRIES) setAttempt(attempt + 1);
+        }}
+      />
+      {/* A cover: the pointer and wheel stay with the notes, as the site's frame takes none, and it
+          hides the page until it answers that it's a working demo. */}
+      <box absolute={{ left: 1, top: 1, right: 1, bottom: 1 }} {...(shown ? {} : { fill: s.whatsNewDemo.fill, radius: DEMO_RADIUS - 1 })} />
+    </box>
+  );
+};
+
 const ReleaseDetail = ({ release }: { release: StellaRelease }) => {
   const s = useWhatsNew();
   const t = useT();
   const locale = useLocale();
   const highlights = release.highlights ?? [];
   const more = release.more ?? [];
+  const demos = useSelfHostedServer() ? [] : (release.demos ?? []);
   return (
     <col {...s.whatsNewDetail}>
       <T {...s.whatsNewDetailDate}>{releaseDateLabel(release, locale)}</T>
       <T w="full" {...s.whatsNewDetailTitle}>{releaseHeadline(release)}</T>
+      {demos.map((demo) => (
+        <ReleaseDemo key={`${releaseKey(release)}:${demo.id}`} demo={demo} />
+      ))}
       {highlights.length > 0 ? <Notes notes={highlights} variant="highlights" /> : null}
       {more.length > 0 ? (
         <col {...s.whatsNewMore}>

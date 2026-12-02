@@ -14,7 +14,7 @@ export const WhatsNewDialogHost = memo(function WhatsNewDialogHost() {
   if (!open || !ready) return null;
   return (
     <Dialog open onOpenChange={(next) => whatsNewDialog.setOpen(next)}>
-      <DialogContent size="xl" {...s.whatsNewDialog} aria-describedby={undefined}>
+      <DialogContent size="page" {...s.whatsNewDialog} aria-describedby={undefined}>
         <DialogCloseButton {...s.whatsNewDialogClose} />
         <ReleaseHistory />
       </DialogContent>

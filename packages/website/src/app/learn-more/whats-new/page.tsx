@@ -4,6 +4,7 @@ import {
   releaseAnchor,
   noteText,
   releaseDateLabel,
+  releaseDemoUrl,
   releaseHeadline,
   releaseKey,
   stellaReleases,
@@ -69,6 +70,16 @@ export default function WhatsNew() {
                   </span>
                 </div>
                 <div className={w.body}>
+                  {(entry.demos ?? []).map((demo) => (
+                    <figure key={demo.id} className={w.demo}>
+                      <iframe
+                        src={releaseDemoUrl(demo, { origin: "" })}
+                        title={demo.label}
+                        loading="lazy"
+                        tabIndex={-1}
+                      />
+                    </figure>
+                  ))}
                   {highlights.length > 0 ? (
                     <ul className={w.highlights}>
                       {highlights.map((item, idx) => (

@@ -3061,7 +3061,6 @@
         "expandPanel": "Udvid panelet",
         "itemActions": "Handlinger for emnet",
         "missing": "Filen er ikke længere tilgængelig.",
-        "revealInFinder": "Vis i Finder",
         "save": "Gem",
         "saveFailed": "Kunne ikke gemme",
         "saved": "Gemt",
@@ -3084,7 +3083,6 @@
         "livePreview": "Direkte forhåndsvisning",
         "loadFailed": "Kunne ikke indlæse denne forhåndsvisning",
         "preparing": "Forbereder forhåndsvisning...",
-        "revealInFinder": "Vis i Finder",
         "sessionError": "Forhåndsvisningssessionen rapporterede en fejl.",
         "sheetCount": {
           "one": "{count} ark",

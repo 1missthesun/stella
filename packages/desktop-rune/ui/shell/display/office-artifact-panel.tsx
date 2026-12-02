@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useViewport } from "../../kit/viewport";
 import type { OfficePreviewFormat, OfficePreviewRef, OfficePreviewSnapshot } from "@stella/contracts/office-preview";
 import { useT, useTPlural } from "@/shared/i18n";
+import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 import { useOfficePreview } from "@/features/chat/office-preview-store";
 import { useFilePreviewActions } from "@/features/chat/hooks/use-file-preview-actions";
 import { useRegisterViewerNav, useViewerDetailReporter } from "@/shell/workspace-stage/viewer-item-context";
@@ -242,7 +243,7 @@ export function OfficeArtifactPanel({ previewRef }: { previewRef: OfficePreviewR
               trigger={{ h: 28, px: 7 + 1, fill: tokens.c.surfaceInset, hover: tone.hover, color: tokens.c.textBase }}
             />
           </box>
-          <HeaderAction id={`${frameId}-reveal`} label={t("shell.display.office.revealInFinder")} icon={Icons.stella.FolderOpen} onPress={() => window.desktop?.system?.showItemInFolder?.(previewRef.sourcePath)} />
+          <HeaderAction id={`${frameId}-reveal`} label={revealLabel()} icon={Icons.stella.FolderOpen} onPress={() => revealInFolder(previewRef.sourcePath)} />
           <HeaderAction id={`${frameId}-save`} label={t("common.save")} icon={Icons.stella.Download} onPress={handleSave} />
           <HeaderAction id={`${frameId}-copy`} label={t("common.copy")} icon={Icons.stella.Copy} onPress={handleCopy} />
         </row>

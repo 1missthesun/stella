@@ -3061,7 +3061,6 @@
         "expandPanel": "Förstora panelen",
         "itemActions": "Objektåtgärder",
         "missing": "Filen är inte längre tillgänglig.",
-        "revealInFinder": "Visa i Finder",
         "save": "Spara",
         "saveFailed": "Det gick inte att spara",
         "saved": "Sparad",
@@ -3084,7 +3083,6 @@
         "livePreview": "Live-förhandsvisning",
         "loadFailed": "Det gick inte att läsa in den här förhandsvisningen",
         "preparing": "Förbereder förhandsvisning...",
-        "revealInFinder": "Visa i Finder",
         "sessionError": "Förhandsvisningssessionen rapporterade ett fel.",
         "sheetCount": {
           "one": "{count} blad",

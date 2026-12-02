@@ -3074,7 +3074,6 @@
         "expandPanel": "Ampliar el panel",
         "itemActions": "Acciones del elemento",
         "missing": "El archivo ya no está disponible.",
-        "revealInFinder": "Mostrar en Finder",
         "save": "Guardar",
         "saveFailed": "No se pudo guardar",
         "saved": "Guardado",
@@ -3097,7 +3096,6 @@
         "livePreview": "Vista previa en vivo",
         "loadFailed": "No se pudo cargar esta vista previa",
         "preparing": "Preparando la vista previa...",
-        "revealInFinder": "Mostrar en Finder",
         "sessionError": "La sesión de vista previa informó de un error.",
         "sheetCount": {
           "many": "{count} hojas",

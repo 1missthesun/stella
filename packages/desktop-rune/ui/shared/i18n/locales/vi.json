@@ -3046,7 +3046,6 @@
         "expandPanel": "Mở rộng bảng",
         "itemActions": "Thao tác với mục",
         "missing": "Tệp không còn khả dụng.",
-        "revealInFinder": "Hiện trong Finder",
         "save": "Lưu",
         "saveFailed": "Không thể lưu",
         "saved": "Đã lưu",
@@ -3069,7 +3068,6 @@
         "livePreview": "Xem trước trực tiếp",
         "loadFailed": "Không tải được bản xem trước này",
         "preparing": "Đang chuẩn bị bản xem trước...",
-        "revealInFinder": "Hiện trong Finder",
         "sessionError": "Phiên xem trước báo lỗi.",
         "sheetCount": {
           "other": "{count} trang tính"

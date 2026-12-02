@@ -3074,7 +3074,6 @@
         "expandPanel": "הרחבת הפאנל",
         "itemActions": "פעולות על הפריט",
         "missing": "הקובץ כבר לא זמין.",
-        "revealInFinder": "הצג ב-Finder",
         "save": "שמור",
         "saveFailed": "לא ניתן היה לשמור",
         "saved": "נשמר",
@@ -3097,7 +3096,6 @@
         "livePreview": "תצוגה מקדימה חיה",
         "loadFailed": "לא ניתן היה לטעון את התצוגה המקדימה הזו",
         "preparing": "מכין תצוגה מקדימה...",
-        "revealInFinder": "הצג ב-Finder",
         "sessionError": "הפעלת התצוגה המקדימה דיווחה על שגיאה.",
         "sheetCount": {
           "one": "גיליון {count}",

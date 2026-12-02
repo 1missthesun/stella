@@ -3046,7 +3046,6 @@
         "expandPanel": "패널 확대",
         "itemActions": "항목 작업",
         "missing": "파일을 더 이상 사용할 수 없습니다.",
-        "revealInFinder": "Finder에서 보기",
         "save": "저장",
         "saveFailed": "저장할 수 없습니다",
         "saved": "저장됨",
@@ -3069,7 +3068,6 @@
         "livePreview": "실시간 미리보기",
         "loadFailed": "이 미리보기를 불러오지 못했습니다",
         "preparing": "미리보기 준비 중...",
-        "revealInFinder": "Finder에서 보기",
         "sessionError": "미리보기 세션에서 오류가 보고되었습니다.",
         "sheetCount": {
           "other": "시트 {count}개"

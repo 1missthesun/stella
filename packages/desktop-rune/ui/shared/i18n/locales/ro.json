@@ -3074,7 +3074,6 @@
         "expandPanel": "Extinde panoul",
         "itemActions": "Acțiuni pentru element",
         "missing": "Fișierul nu mai este disponibil.",
-        "revealInFinder": "Afișează în Finder",
         "save": "Salvează",
         "saveFailed": "Nu s-a putut salva",
         "saved": "Salvat",
@@ -3097,7 +3096,6 @@
         "livePreview": "Previzualizare live",
         "loadFailed": "Această previzualizare nu a putut fi încărcată",
         "preparing": "Se pregătește previzualizarea...",
-        "revealInFinder": "Afișează în Finder",
         "sessionError": "Sesiunea de previzualizare a raportat o eroare.",
         "sheetCount": {
           "few": "{count} foi",

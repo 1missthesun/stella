@@ -3061,7 +3061,6 @@
         "expandPanel": "Paneli genişlet",
         "itemActions": "Öge işlemleri",
         "missing": "Dosya artık kullanılamıyor.",
-        "revealInFinder": "Finder'da göster",
         "save": "Kaydet",
         "saveFailed": "Kaydedilemedi",
         "saved": "Kaydedildi",
@@ -3084,7 +3083,6 @@
         "livePreview": "Canlı önizleme",
         "loadFailed": "Bu önizleme yüklenemedi",
         "preparing": "Önizleme hazırlanıyor...",
-        "revealInFinder": "Finder'da göster",
         "sessionError": "Önizleme oturumu bir hata bildirdi.",
         "sheetCount": {
           "one": "{count} sayfa",

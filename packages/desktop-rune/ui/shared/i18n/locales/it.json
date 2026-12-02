@@ -3074,7 +3074,6 @@
         "expandPanel": "Espandi il pannello",
         "itemActions": "Azioni dell'elemento",
         "missing": "File non più disponibile.",
-        "revealInFinder": "Mostra nel Finder",
         "save": "Salva",
         "saveFailed": "Impossibile salvare",
         "saved": "Salvato",
@@ -3097,7 +3096,6 @@
         "livePreview": "Anteprima dal vivo",
         "loadFailed": "Impossibile caricare questa anteprima",
         "preparing": "Preparazione dell'anteprima...",
-        "revealInFinder": "Mostra nel Finder",
         "sessionError": "La sessione di anteprima ha segnalato un errore.",
         "sheetCount": {
           "many": "{count} fogli",

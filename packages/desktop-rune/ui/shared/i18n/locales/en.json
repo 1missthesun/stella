@@ -3068,7 +3068,6 @@
         "expandPanel": "Expand panel",
         "itemActions": "Item actions",
         "missing": "File no longer available.",
-        "revealInFinder": "Reveal in Finder",
         "save": "Save",
         "saveFailed": "Could not save",
         "saved": "Saved",
@@ -3091,7 +3090,6 @@
         "livePreview": "Live preview",
         "loadFailed": "Couldn't load this preview",
         "preparing": "Preparing preview...",
-        "revealInFinder": "Reveal in Finder",
         "sessionError": "The preview session reported an error.",
         "sheetCount": {
           "one": "{count} sheet",

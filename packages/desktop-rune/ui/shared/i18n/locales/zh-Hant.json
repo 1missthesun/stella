@@ -3046,7 +3046,6 @@
         "expandPanel": "展開面板",
         "itemActions": "項目操作",
         "missing": "檔案已無法使用。",
-        "revealInFinder": "在 Finder 中顯示",
         "save": "儲存",
         "saveFailed": "無法儲存",
         "saved": "已儲存",
@@ -3069,7 +3068,6 @@
         "livePreview": "即時預覽",
         "loadFailed": "無法載入此預覽",
         "preparing": "正在準備預覽...",
-        "revealInFinder": "在 Finder 中顯示",
         "sessionError": "預覽工作階段回報了錯誤。",
         "sheetCount": {
           "other": "{count} 個工作表"

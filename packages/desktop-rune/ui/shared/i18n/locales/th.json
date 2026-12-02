@@ -3046,7 +3046,6 @@
         "expandPanel": "ขยายแผง",
         "itemActions": "การดำเนินการกับรายการ",
         "missing": "ไฟล์นี้ใช้ไม่ได้อีกต่อไป",
-        "revealInFinder": "แสดงใน Finder",
         "save": "บันทึก",
         "saveFailed": "บันทึกไม่สำเร็จ",
         "saved": "บันทึกแล้ว",
@@ -3069,7 +3068,6 @@
         "livePreview": "ตัวอย่างแบบสด",
         "loadFailed": "โหลดตัวอย่างนี้ไม่สำเร็จ",
         "preparing": "กำลังเตรียมตัวอย่าง...",
-        "revealInFinder": "แสดงใน Finder",
         "sessionError": "เซสชันตัวอย่างรายงานข้อผิดพลาด",
         "sheetCount": {
           "other": "{count} ชีต"

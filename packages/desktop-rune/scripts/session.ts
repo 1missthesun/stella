@@ -484,6 +484,10 @@ async function start() {
     STELLA_V2_DEV_USER_DATA_DIR: userDataDir,
     STELLA_RUNE_USER_DATA_DIR: userDataDir,
     STELLA_RUNTIME_IPC_DIR: RUN_DIR,
+    // The browser bridge's sockets (agent-<thread id>.sock) need a short folder: under the run's own
+    // runtime folder (xdg/stella-browser/i-<hash>) they pass the 103-byte socket-path limit, and every
+    // agent browser call (draft previews included) failed with "Socket path ... is too long".
+    ...(process.platform !== "win32" ? { STELLA_BROWSER_SOCKET_DIR: path.join(RUN_DIR, "b") } : {}),
     STELLA_SAVED_VALUES_STORE: "protected_file",
     STELLA_SKIP_BROWSER_HYDRATE: "1",
     STELLA_CLAUDE_CLI_UPDATES: "off",

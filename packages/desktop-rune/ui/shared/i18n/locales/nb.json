@@ -3061,7 +3061,6 @@
         "expandPanel": "Utvid panelet",
         "itemActions": "Elementhandlinger",
         "missing": "Filen er ikke lenger tilgjengelig.",
-        "revealInFinder": "Vis i Finder",
         "save": "Lagre",
         "saveFailed": "Kunne ikke lagre",
         "saved": "Lagret",
@@ -3084,7 +3083,6 @@
         "livePreview": "Direkte forhåndsvisning",
         "loadFailed": "Kunne ikke laste inn denne forhåndsvisningen",
         "preparing": "Klargjør forhåndsvisning...",
-        "revealInFinder": "Vis i Finder",
         "sessionError": "Forhåndsvisningsøkten meldte om en feil.",
         "sheetCount": {
           "one": "{count} ark",

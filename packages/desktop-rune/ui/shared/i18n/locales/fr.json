@@ -3074,7 +3074,6 @@
         "expandPanel": "Agrandir le panneau",
         "itemActions": "Actions sur l’élément",
         "missing": "Fichier non disponible.",
-        "revealInFinder": "Afficher dans le Finder",
         "save": "Enregistrer",
         "saveFailed": "Impossible d’enregistrer",
         "saved": "Enregistré",
@@ -3097,7 +3096,6 @@
         "livePreview": "Aperçu en direct",
         "loadFailed": "Impossible de charger cet aperçu",
         "preparing": "Préparation de l’aperçu...",
-        "revealInFinder": "Afficher dans le Finder",
         "sessionError": "La session d’aperçu a signalé une erreur.",
         "sheetCount": {
           "many": "{count} feuilles",

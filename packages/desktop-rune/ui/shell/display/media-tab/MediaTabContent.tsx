@@ -11,6 +11,7 @@ import { useMediaStream } from "@/shared/hooks/use-media-stream-url";
 import { copyImageBlob } from "@/shell/media-clipboard";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT } from "@/shared/i18n";
+import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
 import { ViewerItemContext, useRegisterViewerActions } from "@/shell/workspace-stage/viewer-item-context";
 import { Button, EmptyState, useRetainedSurfaceActive } from "../../../kit";
 import { look, useTokens } from "../../../theme";
@@ -361,7 +362,7 @@ function DownloadView({ filePath, label, variant, viewer }: { filePath: string; 
           copyText={filePath}
           extra={[
             ...(!viewer ? [{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }] : []),
-            { label: t("shell.display.media.revealInFinder"), run: () => window.desktop?.system?.showItemInFolder?.(filePath) },
+            { label: revealLabel(), run: () => revealInFolder(filePath) },
           ]}
         />
       </col>

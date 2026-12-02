@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_REASONING_EFFORT,
   normalizeReasoningEffortLevel,
+  parseReasoningEffortLevel,
   type ReasoningEffortLevel,
 } from "@stella/contracts/reasoning-effort";
 import {
@@ -542,12 +543,22 @@ export const getModelOverride = (
   return prefs.modelOverrides[agentType];
 };
 
+/**
+ * The effort an agent runs at: its own setting, else the effort picked for the engine it runs
+ * on. Picking an effort on Claude Code or ChatGPT stores it as that engine's effort (and clears
+ * the conversation agents' own), so without the engine's effort here Stella and her tasks fell
+ * back to the default (medium) whatever was picked.
+ */
 export const getReasoningEffort = (
   stellaDataDir: string,
   agentType: string,
 ): ReasoningEffort => {
   const prefs = loadLocalPreferences(stellaDataDir);
-  return normalizeReasoningEffort(prefs.reasoningEfforts[agentType]);
+  const own = parseReasoningEffortLevel(prefs.reasoningEfforts[agentType]);
+  if (own) return own;
+  if (prefs.agentRuntimeEngine === "claude_code_local") return prefs.claudeCodeReasoningEffort;
+  if (prefs.agentRuntimeEngine === "codex_cli") return prefs.codexReasoningEffort;
+  return DEFAULT_REASONING_EFFORT;
 };
 
 export const getAgentRuntimeEngine = (stellaDataDir: string): AgentEngine => {

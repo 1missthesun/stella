@@ -3046,7 +3046,6 @@
         "expandPanel": "パネルを拡大",
         "itemActions": "項目の操作",
         "missing": "ファイルは利用できなくなりました。",
-        "revealInFinder": "Finder に表示",
         "save": "保存",
         "saveFailed": "保存できませんでした",
         "saved": "保存しました",
@@ -3069,7 +3068,6 @@
         "livePreview": "ライブプレビュー",
         "loadFailed": "このプレビューを読み込めませんでした",
         "preparing": "プレビューを準備中...",
-        "revealInFinder": "Finder に表示",
         "sessionError": "プレビューのセッションでエラーが報告されました。",
         "sheetCount": {
           "other": "{count} 枚のシート"

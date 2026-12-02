@@ -3087,7 +3087,6 @@
         "expandPanel": "Rozbalit panel",
         "itemActions": "Akce položky",
         "missing": "Soubor už není k dispozici.",
-        "revealInFinder": "Zobrazit ve Finderu",
         "save": "Uložit",
         "saveFailed": "Nepodařilo se uložit",
         "saved": "Uloženo",
@@ -3110,7 +3109,6 @@
         "livePreview": "Živý náhled",
         "loadFailed": "Tento náhled se nepodařilo načíst",
         "preparing": "Příprava náhledu...",
-        "revealInFinder": "Zobrazit ve Finderu",
         "sessionError": "Relace náhledu ohlásila chybu.",
         "sheetCount": {
           "few": "{count} listy",

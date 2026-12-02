@@ -3061,7 +3061,6 @@
         "expandPanel": "पैनल बड़ा करें",
         "itemActions": "आइटम क्रियाएँ",
         "missing": "फ़ाइल अब उपलब्ध नहीं है।",
-        "revealInFinder": "Finder में दिखाएँ",
         "save": "सहेजें",
         "saveFailed": "सहेजा नहीं जा सका",
         "saved": "सहेजा गया",
@@ -3084,7 +3083,6 @@
         "livePreview": "लाइव पूर्वावलोकन",
         "loadFailed": "यह पूर्वावलोकन लोड नहीं हो सका",
         "preparing": "पूर्वावलोकन तैयार हो रहा है...",
-        "revealInFinder": "Finder में दिखाएँ",
         "sessionError": "पूर्वावलोकन सत्र में त्रुटि आई।",
         "sheetCount": {
           "one": "{count} शीट",

@@ -13,23 +13,15 @@ import {
 } from "@/features/chat/lib/stella-web-links";
 import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
 import { showToast } from "@/ui/toast";
+import { revealInFolder, revealLabel } from "@/shared/lib/reveal-in-folder";
+export { revealLabel };
+
 import {
   registerContextMenu,
   type MenuAction,
   type MenuContext,
   type MenuSection,
 } from "./context-menu";
-
-const platform = (): string =>
-  window.desktop?.platform ??
-  (/Mac/i.test(navigator.platform) ? "darwin" : "linux");
-
-export const revealLabel = (): string => {
-  const os = platform();
-  if (os === "darwin") return t("contextMenu.showInFinder");
-  if (os === "win32") return t("contextMenu.showInExplorer");
-  return t("contextMenu.showInFolder");
-};
 
 const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
@@ -140,10 +132,6 @@ const saveAs = async (path: string): Promise<void> => {
   if (result && !result.canceled && !result.ok) failed(result.error);
 };
 
-const reveal = (path: string): void => {
-  window.desktop?.system?.showItemInFolder?.(path);
-};
-
 export const openInStellaBrowser = async (url: string): Promise<void> => {
   const api = window.desktop?.browserView;
   const opened = api
@@ -203,7 +191,7 @@ export const fileMenu =
           label: t("contextMenu.openWithDefaultApp"),
           run: () => openWithDefaultApp(path),
         },
-        { label: revealLabel(), run: () => reveal(path) },
+        { label: revealLabel(), run: () => revealInFolder(path) },
         { label: t("contextMenu.copyPath"), run: () => copyText(path) },
       ]);
       const keep: MenuSection = [

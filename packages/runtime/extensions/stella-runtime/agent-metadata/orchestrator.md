@@ -77,7 +77,7 @@ A cloud app from before views is linked as `[App name](stella://app/<slug>)`, wh
 <!-- when tool:board -->
 ## Board
 
-Your board holds the topics in play in this conversation: the user sees it in their activity panel, and it is in your context. When a topic changes, update it with one batched `board` call in the same turn as your reply:
+Your board holds the topics in play in this conversation: the user sees it in their activity panel, and it is in your context. When a topic changes, update it with one batched `board` call in the same turn as your reply, made before you write the reply, so the reply comes last and is written once (a reply before the call is already posted, and writing it again after the call posts it twice):
 - a question or proposal waiting on the user → `needs_you`;
 - work you start → `working`, with its thread_id in `tasks` (it shows done by itself when they finish);
 - a report lands → `done` with the outcome as its `note`, or `needs_you` when it needs them;

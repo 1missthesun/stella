@@ -3074,7 +3074,6 @@
         "expandPanel": "Expandir o painel",
         "itemActions": "Ações do item",
         "missing": "Arquivo não está mais disponível.",
-        "revealInFinder": "Mostrar no Finder",
         "save": "Salvar",
         "saveFailed": "Não foi possível salvar",
         "saved": "Salvo",
@@ -3097,7 +3096,6 @@
         "livePreview": "Prévia ao vivo",
         "loadFailed": "Não foi possível carregar esta prévia",
         "preparing": "Preparando a prévia...",
-        "revealInFinder": "Mostrar no Finder",
         "sessionError": "A sessão de prévia relatou um erro.",
         "sheetCount": {
           "many": "{count} planilhas",

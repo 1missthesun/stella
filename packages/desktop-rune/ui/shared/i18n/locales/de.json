@@ -3061,7 +3061,6 @@
         "expandPanel": "Panel erweitern",
         "itemActions": "Objektaktionen",
         "missing": "Datei nicht mehr verfügbar.",
-        "revealInFinder": "Im Finder zeigen",
         "save": "Speichern",
         "saveFailed": "Speichern nicht möglich",
         "saved": "Gespeichert",
@@ -3084,7 +3083,6 @@
         "livePreview": "Live-Vorschau",
         "loadFailed": "Diese Vorschau konnte nicht geladen werden",
         "preparing": "Vorschau wird vorbereitet...",
-        "revealInFinder": "Im Finder zeigen",
         "sessionError": "Die Vorschau-Sitzung hat einen Fehler gemeldet.",
         "sheetCount": {
           "one": "{count} Blatt",

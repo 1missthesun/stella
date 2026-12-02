@@ -3046,7 +3046,6 @@
         "expandPanel": "Perbesar panel",
         "itemActions": "Tindakan item",
         "missing": "Berkas tidak tersedia lagi.",
-        "revealInFinder": "Tampilkan di Finder",
         "save": "Simpan",
         "saveFailed": "Tidak dapat menyimpan",
         "saved": "Tersimpan",
@@ -3069,7 +3068,6 @@
         "livePreview": "Pratinjau langsung",
         "loadFailed": "Tidak dapat memuat pratinjau ini",
         "preparing": "Menyiapkan pratinjau...",
-        "revealInFinder": "Tampilkan di Finder",
         "sessionError": "Sesi pratinjau melaporkan kesalahan.",
         "sheetCount": {
           "other": "{count} lembar"

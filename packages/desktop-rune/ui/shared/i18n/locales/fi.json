@@ -3061,7 +3061,6 @@
         "expandPanel": "Laajenna paneeli",
         "itemActions": "Kohteen toiminnot",
         "missing": "Tiedosto ei ole enää saatavilla.",
-        "revealInFinder": "Näytä Finderissa",
         "save": "Tallenna",
         "saveFailed": "Ei voitu tallentaa",
         "saved": "Tallennettu",
@@ -3084,7 +3083,6 @@
         "livePreview": "Live-esikatselu",
         "loadFailed": "Tätä esikatselua ei voitu ladata",
         "preparing": "Valmistellaan esikatselua...",
-        "revealInFinder": "Näytä Finderissa",
         "sessionError": "Esikatseluistunto ilmoitti virheestä.",
         "sheetCount": {
           "one": "{count} taulukko",

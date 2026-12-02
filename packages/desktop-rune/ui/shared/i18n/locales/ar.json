@@ -3113,7 +3113,6 @@
         "expandPanel": "توسيع اللوحة",
         "itemActions": "إجراءات العنصر",
         "missing": "الملف لم يعد متاحًا.",
-        "revealInFinder": "أظهِر في Finder",
         "save": "حفظ",
         "saveFailed": "تعذّر الحفظ",
         "saved": "تم الحفظ",
@@ -3136,7 +3135,6 @@
         "livePreview": "معاينة مباشرة",
         "loadFailed": "تعذّر تحميل هذه المعاينة",
         "preparing": "جارٍ تجهيز المعاينة...",
-        "revealInFinder": "أظهِر في Finder",
         "sessionError": "أبلغت جلسة المعاينة عن خطأ.",
         "sheetCount": {
           "few": "{count} أوراق",

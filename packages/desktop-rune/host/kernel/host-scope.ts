@@ -11,6 +11,13 @@ import * as nodeNet from "node:net";
 
 type Disposer = () => void;
 
+// Runtime patches land on a builtin's default export (installFdSockets replaces `net.Socket` there so
+// the launcher's fd-3 channel works under Bun), not on its frozen module namespace. The scoped
+// facades read through to that live object, and answer `default` with themselves, so code in a
+// host generation sees the same patched module, with tracking, however it imports it.
+const liveBuiltin = <M extends object>(namespace: M): M =>
+  ((namespace as { default?: M }).default ?? namespace) as M;
+
 // Captured at module load before ui-scope patches globalThis timers (zero stack-walk overhead).
 const nativeSetTimeout = globalThis.setTimeout;
 const nativeClearTimeout = globalThis.clearTimeout;
@@ -520,13 +527,15 @@ export class HostGenerationScope {
       return statWatcher;
     }) as typeof nodeFs.watchFile;
 
-    return new Proxy(nodeFs, {
+    const facade: typeof nodeFs = new Proxy(liveBuiltin(nodeFs), {
       get(t, prop) {
+        if (prop === "default") return facade;
         if (prop === "watch") return watchWrapped;
         if (prop === "watchFile") return watchFileWrapped;
         return Reflect.get(t, prop, t);
       },
     });
+    return facade;
   }
 
   /** Creates a generation-scoped facade over `node:net` (tracks `createServer`). */
@@ -544,12 +553,14 @@ export class HostGenerationScope {
       server.once("close", untrack);
       return server;
     }) as typeof nodeNet.createServer;
-    return new Proxy(nodeNet, {
+    const facade: typeof nodeNet = new Proxy(liveBuiltin(nodeNet), {
       get(t, prop) {
+        if (prop === "default") return facade;
         if (prop === "createServer") return createServerWrapped;
         return Reflect.get(t, prop, t);
       },
     });
+    return facade;
   }
 
   /** Creates a generation-scoped facade over `node:http` (tracks `createServer`). */
@@ -570,12 +581,14 @@ export class HostGenerationScope {
       server.once("close", untrack);
       return server;
     }) as typeof nodeHttp.createServer;
-    return new Proxy(nodeHttp, {
+    const facade: typeof nodeHttp = new Proxy(liveBuiltin(nodeHttp), {
       get(t, prop) {
+        if (prop === "default") return facade;
         if (prop === "createServer") return createServerWrapped;
         return Reflect.get(t, prop, t);
       },
     });
+    return facade;
   }
 
   /** Wraps an unsubscribe-returning subscription call (e.g. `onEngineEvent`, `hostWindows.subscribe`, `serveInBrowser`) for THIS generation. */

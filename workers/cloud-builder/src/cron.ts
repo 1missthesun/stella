@@ -40,6 +40,11 @@ export async function runScheduled(
       async () => (await import("./billing/anon-trial.js")).pruneAnonTrialUsage(env as unknown as Cloudflare.Env),
     ],
     [
+      "voice hang-up refunds",
+      async () =>
+        (await import("./billing/voice-hangup-refund-sweep.js")).wakeVoiceHangupRefundOwners(env as unknown as Cloudflare.Env),
+    ],
+    [
       "device pairings",
       async () => (await import("./selfhost/pairing.js")).sweepDevicePairings(env as unknown as Cloudflare.Env),
     ],

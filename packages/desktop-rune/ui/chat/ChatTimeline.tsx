@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
@@ -23,6 +23,8 @@ import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
 import { viewLiveKey } from "@stella/views/paths";
 import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
+import { hasPendingContextMenu } from "./context-menu";
+import { minimizedTray } from "../shell/dock/minimized-tray-store";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -66,6 +68,9 @@ function FollowingScrollBox({ flags, ...box }: BoxProps & { id?: string; childre
  * but draw whole, unclipped and unfeathered, so a message never reads as growing open.
  */
 const MESSAGE_GROWTH = { edge: "none", clip: false } as const;
+
+/** The timeline runs under floating glass chrome at both ends, so it shows there instead of fading out. */
+export const UnderGlassContext = createContext(false);
 
 /** The cards under the last message (usage limit, safeguard, waiting messages) ride the list as its
  *  last row: the pinned viewport follows the rows' eased heights only, so anything below them in
@@ -378,6 +383,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   }, [dataKey, onReady]);
   useEffect(markReady, [markReady]);
   const padding = contentPadding(contentContainerStyle);
+  const underGlass = useContext(UnderGlassContext);
   const contextVariant = useContext(ChatVariantContext);
   const surfaceVariant = variant ?? contextVariant;
   const maxW = contentMaxWidth(contentContainerStyle);
@@ -400,6 +406,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   // border-box `max-width` does, so the rows keep their width once the padding moves to the viewport.
   const column = { w: "full", maxW: maxW === undefined ? undefined : Math.max(0, maxW - padding.pl - padding.pr), selfAlign: "center" } as const;
 
+  const onEmptyCanvasContextMenu = useCallback(() => {
+    if (surfaceVariant === "sidebar") return;
+    setTimeout(() => {
+      if (hasPendingContextMenu()) return;
+      minimizedTray.toggleLast();
+    }, 0);
+  }, [surfaceVariant]);
+
   const fallback = (children: ReactNode, status?: { role: "status"; label: string }) => (
     <col
       id={scrollId}
@@ -410,6 +424,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       justify="center"
       align="center"
       {...status}
+      onContextMenu={onEmptyCanvasContextMenu}
       onLayout={() => {
         laidOutRef.current = true;
         markReady();
@@ -427,8 +442,9 @@ export const ChatTimeline = memo(function ChatTimeline({
       h="full"
       scrollY
       selectionGroup
-      scrollFade={{ top: { size: SESSION_TOP_FADE, linear: true }, ...(padding.pb > 0 ? { bottom: { size: padding.pb, stops: SESSION_END_FADE_STOPS } } : {}) }}
+      scrollFade={underGlass ? undefined : { top: { size: SESSION_TOP_FADE, linear: true }, ...(padding.pb > 0 ? { bottom: { size: padding.pb, stops: SESSION_END_FADE_STOPS } } : {}) }}
       onScroll={list?.onScroll}
+      onContextMenu={onEmptyCanvasContextMenu}
       onLayout={() => {
         laidOutRef.current = true;
         markReady();

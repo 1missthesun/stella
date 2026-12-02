@@ -354,6 +354,7 @@ export const UserMessageRow = memo(
                 radius={surface.user.radius}
                 fill={tokens.c.chatUserBubbleFill}
                 loop={pop.loop}
+                onContextMenu={userMenu}
               >
                 {reaction ? (
                   <box
@@ -541,7 +542,7 @@ export const AssistantMessageRow = memo(
     if (!assistantRowHasVisibleContent(row)) return null;
     const menu = contextMenu(withEmoteReports(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }), hasBody ? bodyText : "", emoteLookup));
     return (
-      <col w="full" hoverGroup onContextMenu={menu}>
+      <col w="full" hoverGroup>
         <col w="full" gap={PART_GAP} loop={pop.loop}>
           {row.voiceSession ? <VoiceSessionCard durationMs={row.voiceSession.durationMs} /> : null}
           {conversationId && (pillRefs.length > 0 || pillCompletions.length > 0) ? <ReplyPreview refs={pillRefs} completions={pillCompletions} conversationId={conversationId} /> : null}

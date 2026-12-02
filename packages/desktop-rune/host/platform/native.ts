@@ -201,18 +201,30 @@ const writeClipboardItems = async (items: ClipboardItem[]) => {
 class NativeTheme extends EventEmitter {
   private systemDark = process.env.STELLA_RUNE_THEME ? process.env.STELLA_RUNE_THEME === "dark" : true;
   private source: "system" | "light" | "dark" = "system";
+  prefersReducedTransparency = false;
+  shouldUseHighContrastColors = false;
+  inForcedColorsMode = false;
   constructor() { super(); this.setMaxListeners(0); }
   get shouldUseDarkColors() { return this.source === "system" ? this.systemDark : this.source === "dark"; }
-  setSystemAppearance(dark: boolean) {
-    if (this.systemDark === dark) return;
-    this.systemDark = dark;
+  get shouldUseDarkColorsForSystemIntegratedUI() { return this.systemDark; }
+  get themeSource() { return this.source; }
+  set themeSource(next: "system" | "light" | "dark") {
+    if (this.source === next) return;
+    this.source = next;
+    this.emit("updated");
+  }
+  get systemPrefersDark() { return this.systemDark; }
+  setSystemAppearance(a: { dark: boolean; reduceTransparency?: boolean; increaseContrast?: boolean; forcedColors?: boolean }) {
+    const next = { systemDark: a.dark, prefersReducedTransparency: Boolean(a.reduceTransparency), shouldUseHighContrastColors: Boolean(a.increaseContrast || a.forcedColors), inForcedColorsMode: Boolean(a.forcedColors) };
+    if (this.systemDark === next.systemDark && this.prefersReducedTransparency === next.prefersReducedTransparency && this.shouldUseHighContrastColors === next.shouldUseHighContrastColors && this.inForcedColorsMode === next.inForcedColorsMode) return;
+    Object.assign(this, next);
     this.emit("updated");
   }
 }
 
 export const nativeTheme = new NativeTheme();
 
-onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event.dark));
+onEngine("appearance", (event) => nativeTheme.setSystemAppearance(event));
 
 // Electron's powerMonitor: the engine's `App::on_power` (logind on Linux, NSWorkspace on macOS,
 // WM_POWERBROADCAST and session changes on Windows) sends `suspend`, `resume`, `lock-screen` and

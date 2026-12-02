@@ -32,14 +32,16 @@ import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, Re
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
 import { SHELL_TOPBAR_HEIGHT } from "../metrics";
+import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
 import { addContextMenu } from "../../platform/context-menu/context-menu";
-import { useOpenTabNotch } from "../topbar/open-tab-notch";
+import { SIDEBAR_SECTION_META } from "@/shell/sidebar-sections/section-meta";
 import { SidebarSectionBody } from "../sidebar-sections/SidebarSectionBody";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { ViewerStrip } from "./ViewerStrip";
 import { stepViewer } from "./sibling-nav";
 import { startViewerDrag, viewerTear, type HeldViewer } from "./viewer-drag";
+import { minimizedTray, sectionItemId } from "../dock/minimized-tray-store";
 
 type ChatAppSelection = NonNullable<ChatContext["appSelections"]>[number];
 
@@ -51,7 +53,8 @@ export interface WorkspaceStageHandle {
 
 const STAGE_INSET = 20;
 const STAGE_RADIUS = 14;
-const STAGE_TOP = SHELL_TOPBAR_HEIGHT - 1;
+/** A stage-mode viewer is a card hanging below the glass top bar, as far under its capsules as the composer is below it. */
+const STAGE_TOP = SHELL_TOPBAR_HEIGHT + 9;
 /** `@container file-viewer (min-width: 760px)`: the strip moves to the left edge and stands up. */
 /** `@container file-viewer (min-width: 760px)`, against the viewer's content box (inside its 1px border). */
 const WIDE_VIEWER = 760;
@@ -87,14 +90,85 @@ const stageRect = (geo: Geometry): FileViewerRect => ({
   height: geo.viewportHeight - STAGE_TOP - stageBottom(geo),
 });
 
-/** The stage's top edge opens where the topbar's open tab stands on it. */
-function StageEdge({ fill }: { fill: string }) {
-  const notch = useOpenTabNotch();
-  if (!notch) return null;
-  const left = Math.max(0, notch.left - STAGE_INSET);
-  const right = Math.max(0, notch.right - STAGE_INSET);
-  if (right <= left) return null;
-  return <box absolute={{ left, top: -1 }} w={right - left} h={1} fill={fill} inert />;
+const STAGE_SECTION_ICONS: Record<string, IconData> = {
+  files: Icons.stella.Folder,
+  apps: Icons.stella.AppWindowMac,
+  browser: Icons.stella.Globe,
+  schedule: Icons.stella.Clock,
+  updates: Icons.stella.RotateCcw,
+  email: Icons.stella.Mail,
+  takeover: Icons.stella.Lock,
+};
+
+/** The window behind a shown stage, up to its top, so the chat running under the glass top bar doesn't show around it. */
+function StageBackdrop({ visible, geo }: { visible: boolean; geo: Geometry }) {
+  const t = useTokens();
+  return <box absolute={{ left: 0, top: 0, right: 0, bottom: stageBottom(geo) }} fill={t.c.background} opacity={visible ? 1 : 0} motion={{ dur: visible ? 0.16 : 0.12 }} inert />;
+}
+
+function StageHeader({
+  activeTab,
+  stage,
+  onDrag,
+  onToggleMode,
+}: {
+  activeTab: SidebarTab | null;
+  stage: boolean;
+  onDrag: (d: DragEvent) => void;
+  onToggleMode: () => void;
+}) {
+  const tk = useTokens();
+  const title = activeTab ? SIDEBAR_SECTION_META[activeTab.kind]?.label ?? activeTab.kind : "Workspace";
+  const icon = (activeTab && STAGE_SECTION_ICONS[activeTab.kind]) || Icons.stella.Folder;
+  return (
+    <row
+      id="workspace-stage-header"
+      h={40}
+      shrink={false}
+      align="center"
+      gap={8}
+      pl={14}
+      pr={6}
+      border={tk.c.borderWeak}
+      borderSides={[0, 0, 1, 0]}
+      cursor={stage ? undefined : "grab"}
+      onDrag={onDrag}
+      onDoublePress={onToggleMode}
+    >
+      <Icon icon={withStroke(icon, 1.65)} size={15} color={tk.c.textWeak} />
+      <text {...look(12, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0}>
+        {title}
+      </text>
+      <box grow={1} />
+      <row gap={2} align="center" shrink={false} noWindowDrag>
+        {activeTab ? (
+          <HeaderButton
+            id="workspace-stage-minimize"
+            label="Minimize"
+            onPress={() => minimizedTray.minimizeSection(activeTab.kind, title)}
+            icon={withStroke(Icons.stella.Minus, 1.85)}
+          />
+        ) : null}
+        <HeaderButton
+          id="workspace-stage-mode"
+          label={stage ? "Shrink to a floating window" : "Expand"}
+          onPress={onToggleMode}
+          icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
+        />
+        <HeaderButton
+          id="workspace-stage-close"
+          label="Close"
+          shortcut="Esc"
+          onPress={() => {
+            if (activeTab) minimizedTray.closeItem(sectionItemId(activeTab.kind));
+            else displayTabs.setPanelOpen(false);
+          }}
+          icon={withStroke(Icons.stella.X, 1.75)}
+          size={16}
+        />
+      </row>
+    </row>
+  );
 }
 
 const useDelayedHidden = (visible: boolean, ms: number) => {
@@ -110,41 +184,155 @@ const useDelayedHidden = (visible: boolean, ms: number) => {
   return hidden;
 };
 
-function TabStage({ visible }: { visible: boolean }) {
+const defaultStageFloatRect = (geo: Geometry): FileViewerRect => {
+  const availW = Math.max(FLOAT_MIN_WIDTH, geo.viewportWidth - 40);
+  const availH = Math.max(FLOAT_MIN_HEIGHT, geo.floor - STAGE_TOP - 8);
+  const width = Math.min(920, Math.round(availW * 0.72));
+  const height = Math.min(660, Math.round(availH * 0.88));
+  return clampFloatRect(
+    {
+      x: Math.round((geo.viewportWidth - width) / 2),
+      y: Math.round(STAGE_TOP + Math.max(0, (availH - height) / 2)),
+      width,
+      height,
+    },
+    geo,
+  );
+};
+
+const stageEdgeBox = (edge: ResizeEdge) => {
+  switch (edge) {
+    case "n":
+      return { absolute: { left: 14, right: 14, top: -5 }, h: 10 };
+    case "s":
+      return { absolute: { left: 14, right: 14, bottom: -5 }, h: 10 };
+    case "e":
+      return { absolute: { top: 14, bottom: 14, right: -5 }, w: 10 };
+    case "w":
+      return { absolute: { top: 14, bottom: 14, left: -5 }, w: 10 };
+    case "ne":
+      return { absolute: { top: -4, right: -4 }, w: 16, h: 16 };
+    case "nw":
+      return { absolute: { top: -4, left: -4 }, w: 16, h: 16 };
+    case "se":
+      return { absolute: { bottom: -4, right: -4 }, w: 16, h: 16 };
+    case "sw":
+      return { absolute: { bottom: -4, left: -4 }, w: 16, h: 16 };
+  }
+};
+
+function TabStage({ visible, activeTab }: { visible: boolean; activeTab: SidebarTab | null }) {
   const t = useTokens();
   const l = stageLook(t);
   const geo = useGeometry();
   const hidden = useDelayedHidden(visible, 120);
   const { tabs } = useDisplayTabList();
-  // desktop-ui keeps every section mounted. Here they mount once the stage or any tab opens, so a
-  // cold home stays light while an app tab opened from chat still gets the Apps section's app list.
-  // The chat's own tab is there from the first frame (routes/root.tsx), so it doesn't count.
   const [opened, setOpened] = useState(visible);
   if ((visible || tabs.length > 0) && !opened) setOpened(true);
-  // The stage follows the window's geometry (every live-resize step moves the composer); the same
-  // element keeps that from re-rendering every mounted section, shown or not.
+
+  const [mode, setMode] = useState<FileViewerMode>("float");
+  const [savedRect, setSavedRect] = useState<FileViewerRect | null>(null);
+  const [live, setLive] = useState<FileViewerRect | null>(null);
+  const resizeGesture = useRef<{ start: FileViewerRect; stage: boolean } | null>(null);
+  const moveGesture = useRef<FileViewerRect | null>(null);
+  const stage = mode === "stage";
+  const floatRect = useMemo(() => clampFloatRect(savedRect ?? defaultStageFloatRect(geo), geo), [geo, savedRect]);
+  const shown = live ?? floatRect;
+
+  const toggleMode = useCallback(() => {
+    setMode((m) => (m === "stage" ? "float" : "stage"));
+  }, []);
+
+  const onHeaderDrag = useCallback(
+    (d: DragEvent) => {
+      if (stage) return;
+      if (d.phase === "start") {
+        moveGesture.current = floatRect;
+        setLive(floatRect);
+        return;
+      }
+      const start = moveGesture.current;
+      if (!start) return;
+      const next = clampFloatRect({ ...start, x: start.x + d.dx, y: start.y + d.dy }, geo);
+      if (d.phase === "end" || d.phase === "cancel") {
+        moveGesture.current = null;
+        setLive(null);
+        setSavedRect(next);
+        return;
+      }
+      setLive(next);
+    },
+    [floatRect, geo, stage],
+  );
+
+  const onResize = (edge: ResizeEdge) => (d: DragEvent) => {
+    if (d.phase === "start") {
+      const start = stage ? clampFloatRect(stageRect(geo), geo) : floatRect;
+      resizeGesture.current = { start, stage };
+      setLive(start);
+      return;
+    }
+    const g = resizeGesture.current;
+    if (!g) return;
+    const ended = d.phase === "end" || d.phase === "cancel";
+    if (g.stage && !ended) {
+      if (Math.hypot(d.dx, d.dy) < RESIZE_SLOP) return;
+      g.stage = false;
+      setMode("float");
+      setSavedRect(g.start);
+    }
+    const next = clampFloatRect(resized(edge, g.start, d.dx, d.dy), geo);
+    if (ended) {
+      resizeGesture.current = null;
+      setLive(null);
+      if (!g.stage) setSavedRect(next);
+      return;
+    }
+    setLive(next);
+  };
+
   const body = useMemo(() => (opened ? <SidebarSectionBody /> : null), [opened]);
+  const rest = visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 8, scale: 0.985 };
+  const frame = stage
+    ? { absolute: stageInsets(geo), ...rest }
+    : { absolute: { left: shown.x, top: shown.y }, w: shown.width, h: shown.height, ...rest };
+
   return (
-    <col
-      id="workspace-stage"
-      absolute={stageInsets(geo)}
-      fill={t.c.background}
-      border={l.edge}
-      radius={STAGE_RADIUS}
-      pad={1}
-      opacity={visible ? 1 : 0}
-      motion={{ dur: visible ? 0.16 : 0.12 }}
-      hidden={hidden}
-      inert={!visible}
-      label={visible ? undefined : ""}
-    >
-      <col id="workspace-stage-body" grow={1} minH={0} clip={STAGE_RADIUS - 1}>
-        <RetainedSurface active={visible} grow={1}>
-          {body}
-        </RetainedSurface>
+    <>
+      {visible && stage ? <StageBackdrop visible geo={geo} /> : null}
+      <col
+        id="workspace-stage"
+        {...frame}
+        fill={t.c.background}
+        border={l.edge}
+        shadows={stage ? undefined : t.shadow.overlay}
+        pad={1}
+        radius={STAGE_RADIUS}
+        motion={{ dur: visible ? 0.18 : 0.12 }}
+        instant={Boolean(live) || !visible}
+        hidden={hidden}
+        inert={!visible}
+        label={visible ? undefined : ""}
+      >
+        <col id="workspace-stage-body" grow={1} minH={0} minW={0} clip={STAGE_RADIUS - 1}>
+          <StageHeader activeTab={activeTab} stage={stage} onDrag={onHeaderDrag} onToggleMode={toggleMode} />
+          <TopInsetContext.Provider value={0}>
+            <RetainedSurface active={visible} grow={1}>
+              {body}
+            </RetainedSurface>
+          </TopInsetContext.Provider>
+        </col>
+        {RESIZE_EDGES.map((edge) => (
+          <box
+            key={edge}
+            id={`workspace-stage-resize-${edge}`}
+            {...stageEdgeBox(edge)}
+            cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"}
+            onDrag={onResize(edge)}
+          />
+        ))}
       </col>
-      <StageEdge fill={t.c.background} />
-    </col>
+    </>
   );
 }
 
@@ -218,7 +406,7 @@ const errorText = (err: unknown, fallback: string): string => (err instanceof Er
 
 type Placement = FileViewerMode | "window";
 
-function ViewerHeader({ item, placement, onDrag, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
+function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, onClose, onDock }: { item: DisplayTab; placement: Placement; narrow: boolean; onDrag?: (d: DragEvent) => void; onMinimize?: () => void; onDetach: (() => void) | null; onClose: () => void; onDock?: () => void }) {
   const t = useT();
   const tk = useTokens();
   const l = stageLook(tk);
@@ -474,6 +662,9 @@ function ViewerHeader({ item, placement, onDrag, onDetach, onClose, onDock }: { 
           )}
         />
         <box w={1} h={16} mx={4} fill={l.divider} />
+        {!detached && onMinimize ? (
+          <HeaderButton id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />
+        ) : null}
         {detached ? (
           <HeaderButton id={`${idBase}-dock`} label={t("contextMenu.dockViewer")} onPress={() => onDock?.()} icon={DockIcon} />
         ) : (
@@ -484,6 +675,9 @@ function ViewerHeader({ item, placement, onDrag, onDetach, onClose, onDock }: { 
             icon={stage ? MinimizeIcon : withStroke(Icons.stella.Maximize2, 1.75)}
           />
         )}
+        {!detached && onDetach && !narrow ? (
+          <HeaderButton id={`${idBase}-detach-btn`} label={t("contextMenu.detachViewer")} onPress={onDetach} icon={PopOutIcon} />
+        ) : null}
         {detached && window.desktop?.platform === "darwin" ? null : (
           <HeaderButton id={`${idBase}-close`} label="Close" {...(detached ? {} : { shortcut: "Esc" })} onPress={onClose} icon={withStroke(Icons.stella.X, 1.75)} size={16} />
         )}
@@ -719,36 +913,41 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
       : { absolute: { left: shown.x, top: shown.y }, w: shown.width, h: shown.height, ...rest };
 
   return (
-    <col
-      id="file-viewer-docked"
-      role="dialog"
-      label={item?.title}
-      {...frame}
-      fill={t.c.background}
-      border={l.edge}
-      pad={1}
-      radius={STAGE_RADIUS}
-      clip={STAGE_RADIUS}
-      hidden={hidden}
-      inert={hidden}
-      motion={{ dur: opening ? 0.18 : 0.26 }}
-      instant={Boolean(held || live) || !item}
-      onContextMenu={item ? (at) => itemMenu(item.id, at) : undefined}
-    >
-      {framed ? (
-        <ViewerHeader
-          item={framed}
-          placement={mode}
-          narrow={width <= NARROW_VIEWER}
-          onDrag={onHeaderDrag}
-          onDetach={detachable ? () => void popOutViewer(framed.id, floatRect) : null}
-          onClose={() => fileViewer.close()}
-        />
-      ) : null}
-      <ViewerMain item={framed} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" />
-      {RESIZE_EDGES.map((edge) => <box key={edge} id={`file-viewer-resize-${edge}`} {...edgeBox(edge)} cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"} onDrag={onResize(edge)} />)}
-      {stage ? <StageEdge fill={t.c.background} /> : null}
-    </col>
+    <>
+      {stage && item && !hidden ? <StageBackdrop visible geo={geo} /> : null}
+      <col
+        id="file-viewer-docked"
+        role="dialog"
+        label={item?.title}
+        {...frame}
+        fill={t.c.background}
+        border={l.edge}
+        shadows={stage ? undefined : t.shadow.overlay}
+        pad={1}
+        radius={STAGE_RADIUS}
+        hidden={hidden}
+        inert={hidden}
+        motion={{ dur: opening ? 0.18 : 0.26 }}
+        instant={Boolean(held || live) || !item}
+        onContextMenu={item ? (at) => itemMenu(item.id, at) : undefined}
+      >
+        <col grow={1} minH={0} minW={0} clip={STAGE_RADIUS - 1}>
+          {framed ? (
+            <ViewerHeader
+              item={framed}
+              placement={mode}
+              narrow={width <= NARROW_VIEWER}
+              onDrag={onHeaderDrag}
+              onMinimize={() => minimizedTray.minimizeViewer(framed.id)}
+              onDetach={detachable ? () => void popOutViewer(framed.id, floatRect) : null}
+              onClose={() => minimizedTray.closeItem(framed.id)}
+            />
+          ) : null}
+          <ViewerMain item={framed} bodies={bodies} surface={DOCKED} wide={width - 2 >= WIDE_VIEWER} idBase="file-viewer-docked" />
+        </col>
+        {RESIZE_EDGES.map((edge) => <box key={edge} id={`file-viewer-resize-${edge}`} {...edgeBox(edge)} cursor={edge === "n" || edge === "s" ? "nsResize" : edge === "e" || edge === "w" ? "ewResize" : edge === "ne" || edge === "sw" ? "neswResize" : "nwseResize"} onDrag={onResize(edge)} />)}
+      </col>
+    </>
   );
 }
 
@@ -912,15 +1111,15 @@ function Viewers({ hiddenForExclusiveTab }: { hiddenForExclusiveTab: boolean }) 
 
   return (
     <>
-      {hasDocked ? <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
-      {detached.map(({ name, fileId: id }) => {
-        const shown = itemOf(id);
-        return shown && detachedWindows.has(name) ? (
-          <ViewerSurfaceContext key={name} value={name}>
-            <DetachedViewerFrame name={name} item={shown} bodies={bodies} />
-          </ViewerSurfaceContext>
-        ) : null;
-      })}
+        {hasDocked ? <DockedViewer item={item} carried={carried} bodies={bodies} hiddenForExclusiveTab={hiddenForExclusiveTab} /> : null}
+        {detached.map(({ name, fileId: id }) => {
+          const shown = itemOf(id);
+          return shown && detachedWindows.has(name) ? (
+            <ViewerSurfaceContext key={name} value={name}>
+              <DetachedViewerFrame name={name} item={shown} bodies={bodies} />
+            </ViewerSurfaceContext>
+          ) : null;
+        })}
     </>
   );
 }
@@ -1001,11 +1200,13 @@ export const WorkspaceStage = memo(
       const viewerState = fileViewer.getSnapshot();
       if (e.chord === "Escape") {
         if (viewerState.fileId) {
-          fileViewer.close();
+          minimizedTray.closeItem(viewerState.fileId);
           return;
         }
         if (!displayTabs.getLayoutSnapshot().panelOpen) return false;
-        displayTabs.setPanelOpen(false);
+        const openSection = sidebarSections.getActiveTab();
+        if (openSection) minimizedTray.closeItem(sectionItemId(openSection.kind));
+        else displayTabs.setPanelOpen(false);
         return;
       }
       if (!viewerState.fileId) return false;
@@ -1014,7 +1215,7 @@ export const WorkspaceStage = memo(
 
     return (
       <>
-        <TabStage visible={tabStageVisible} />
+        <TabStage visible={tabStageVisible} activeTab={activeTab} />
         <Viewers hiddenForExclusiveTab={exclusiveTabShown} />
       </>
     );

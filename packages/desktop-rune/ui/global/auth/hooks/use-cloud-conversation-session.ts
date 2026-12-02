@@ -39,7 +39,7 @@ export function useCloudConversationSession() {
     if (session.isLoading) return;
     setBackendAccount(accountKey, accountKey ? ownerSubject : null, !session.hasSession);
   }, [accountKey, ownerSubject, session.isLoading, session.hasSession]);
-  const { identity } = useOwnerIdentity(
+  const { identity, error: ownerError } = useOwnerIdentity(
     accountKey,
     accountKey ? readActiveCloudConversationIdCache(session.cacheScope) : null,
   );
@@ -66,9 +66,15 @@ export function useCloudConversationSession() {
       rememberOwnerGeneration(session.cacheScope, confirmedOwnerGeneration);
     }
   }, [confirmedOwnerGeneration, session.cacheScope]);
+  const awaitingOwner =
+    typeof window !== "undefined" &&
+    Boolean(window.desktop?.cloudConversationCache) &&
+    shouldConfirmIdentity &&
+    !identityConfirmed &&
+    ownerError?.retryable !== false;
   const pausedOwnerGeneration =
-    authBootstrap.status === "reauth_required" &&
-    session.hasSession &&
+    (authBootstrap.status === "reauth_required" || awaitingOwner) &&
+    session.hasConnectedAccount &&
     Boolean(expectedSubject) &&
     isAccountScope(session.cacheScope)
       ? readOwnerGeneration(session.cacheScope)

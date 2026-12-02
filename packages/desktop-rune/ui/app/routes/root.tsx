@@ -11,6 +11,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { useShellConversationSource } from "@/global/auth/hooks/use-shell-conversation-source";
 import { cloudConversationBelongsToOwnerSubject, resolveCloudConversationForShell, resolveCloudConversationRoute } from "@/features/cloud/cloud-conversation-selection";
 import { readActiveCloudConversationIdCache, writeActiveCloudConversationIdCache } from "@/features/cloud/cloud-conversation-cache";
+import { readOwnerGeneration } from "@/features/cloud/paused-account";
 import { retireCloudConversationClientAuthority } from "@/features/cloud/conversation-store";
 import { provideRemoteConversations } from "@stella/contracts/remote-conversations";
 import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
@@ -221,19 +222,28 @@ export function RootLayout() {
   const shellConversationSelectionIsLoading =
     cloudConversations === undefined ||
     (isOnChatRoute ? routeOwnershipIsLoading : mainOwnershipIsLoading);
-  const pausedConversationId =
-    !isPrivate && cloudSession.isCloudConversationPaused
-      ? readActiveCloudConversationIdCache(accountScope)
+  const awaitingCloudSelection = isAuthLoading || shellConversationSelectionIsLoading;
+  const canResumeSavedConversation =
+    !isPrivate &&
+    (cloudSession.isCloudConversationPaused ||
+      (platformCapabilities.nativeBridges &&
+        isCloudConversationReady &&
+        awaitingCloudSelection &&
+        cloudSession.ownerGeneration === readOwnerGeneration(accountScope)));
+  const savedConversationId = canResumeSavedConversation
+    ? readActiveCloudConversationIdCache(accountScope)
+    : null;
+  const cachedConversationId =
+    authBootstrapStatus === "reauth_required" ||
+    !routerConversationId ||
+    routerConversationId === savedConversationId
+      ? savedConversationId
       : null;
   const conversationId = isPrivate
     ? privateSelection?.intent === routeIntent
       ? privateSelection.id
       : null
-    : pausedConversationId
-      ? pausedConversationId
-      : !isAuthLoading &&
-        isCloudConversationReady &&
-        !shellConversationSelectionIsLoading
+    : isCloudConversationReady && !awaitingCloudSelection
       ? resolveCloudConversationForShell({
           isOnChatRoute,
           conversations: ownedCloudConversationCandidates,
@@ -241,7 +251,7 @@ export function RootLayout() {
           mainConversationId: mainCloudConversationId,
           ownerSubject,
         })
-      : null;
+      : cachedConversationId;
 
   const settledAccountScope = cloudSession.sessionGate.sessionIsLoading
     ? null

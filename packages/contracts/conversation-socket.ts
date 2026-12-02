@@ -193,6 +193,7 @@ export class ConversationSocket {
   private headSeq = -1;
   private windowStartSeq = 0;
   private floorSeq = 0;
+  private openingResetHandled = false;
   private readonly ahead = new Map<number, JournalRecord>();
   private gapPending = false;
   private noProgressBackfills = 0;
@@ -519,6 +520,7 @@ export class ConversationSocket {
   }
 
   private attach(socket: ConversationChannel): void {
+    this.openingResetHandled = false;
     this.socket = socket;
     this.options.onReadiness?.("socket-created");
     this.lastFrameAtMs = steadyNow();
@@ -649,6 +651,8 @@ export class ConversationSocket {
   }
 
   private handleFrame(frame: ServerFrame): void {
+    const openingResetHandled = this.openingResetHandled;
+    this.openingResetHandled = false;
     switch (frame.type) {
       case "ready":
         this.handleReady(frame);
@@ -670,7 +674,9 @@ export class ConversationSocket {
         });
         return;
       case "reset":
-        this.resetStream(frame.reason);
+        // The opening reset immediately follows ready. If ready already invalidated
+        // the cursor, clearing again discards the newly adopted journal metadata.
+        if (!openingResetHandled) this.resetStream(frame.reason);
         return;
       case "tool":
       case "agents":
@@ -710,11 +716,13 @@ export class ConversationSocket {
     }
 
     const epochChanged = this.epoch !== null && this.epoch !== ready.epoch;
+    const rewound = this.lastSeq > ready.headSeq;
     const unbridgeable =
       this.lastSeq >= 0 && ready.windowStartSeq > this.lastSeq + 1;
     this.epoch = ready.epoch;
-    if (epochChanged || unbridgeable) {
-      this.resetStream(epochChanged ? "epoch" : "window");
+    if (epochChanged || rewound || unbridgeable) {
+      this.resetStream(epochChanged || rewound ? "epoch" : "window");
+      this.openingResetHandled = true;
     }
 
     if (

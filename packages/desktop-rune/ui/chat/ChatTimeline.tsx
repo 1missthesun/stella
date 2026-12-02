@@ -266,9 +266,14 @@ function sentRowRevealDelay(rowH: number, gapAfter: number): number {
     return rowH * (1 - (1 + omega * t) * Math.exp(-omega * t));
   };
   const bubbleBottom = rowH - gapAfter;
+  // The phone packs rows 12 pt apart, less than the pop's 14 pt rise, so no opening held the
+  // dropped bubble and every phone send waited out the 1.2 s cap. Its pop may drop into the
+  // desktop's turn gap instead: shown at the desktop's moment (about 200 ms for a line), it hangs
+  // at most 8 pt into the row below, over that row's empty top, for the pop's first frames.
+  const hang = onPhone() ? Math.max(0, ROW_GAP - gapAfter) : 0;
   for (let delay = 0; delay < SENT_ROW_OPENING_MS; delay += 4) {
     let holds = true;
-    for (let ms = 0; ms <= BUBBLE_POP_MS && holds; ms += 10) holds = opened(delay + ms) >= bubbleBottom + bubblePopDrop(ms) - 0.5;
+    for (let ms = 0; ms <= BUBBLE_POP_MS && holds; ms += 10) holds = opened(delay + ms) >= bubbleBottom + bubblePopDrop(ms) - hang - 0.5;
     if (holds) return delay;
   }
   return SENT_ROW_OPENING_MS;

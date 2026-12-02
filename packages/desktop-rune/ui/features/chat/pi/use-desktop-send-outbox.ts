@@ -39,21 +39,35 @@ export function useDesktopSendOutbox(args: {
   return useMemo(() => {
     if (!enabled || !conversationId) return optimistic;
     const mine = queued.filter((entry) => entry.conversationId === conversationId);
-    if (mine.length === 0 && !optimistic.some((event) => desktopSendOutbox.wasRemoved(event._id))) {
+    if (
+      mine.length === 0 &&
+      !optimistic.some(
+        (event) =>
+          desktopSendOutbox.wasRemoved(event._id) ||
+          desktopSendOutbox.currentId(event._id) !== event._id,
+      )
+    ) {
       return optimistic;
     }
     const byId = new Map(mine.map((entry) => [entry.requestId, entry]));
+    const accepted = acceptedUserMessageIds(persisted);
+    // A message a Retry sent again under a fresh id has arrived once any of its ids is in the transcript.
+    const arrived = (requestId: string) =>
+      desktopSendOutbox.idsOf(requestId).some((id) => accepted.has(id));
     const shown = new Set<string>();
     const events: EventRecord[] = [];
     for (const event of optimistic) {
       if (desktopSendOutbox.wasRemoved(event._id)) continue;
-      const entry = byId.get(event._id);
-      shown.add(event._id);
-      events.push(entry ? { ...event, payload: { ...event.payload, ...markOf(entry) } } : event);
+      // Shown under the id it goes by now, so its Retry and Remove act on the send that is waiting.
+      const id = desktopSendOutbox.currentId(event._id);
+      if (id !== event._id && arrived(event._id)) continue;
+      const entry = byId.get(id);
+      shown.add(id);
+      const current = id === event._id ? event : { ...event, _id: id };
+      events.push(entry ? { ...current, payload: { ...current.payload, ...markOf(entry) } } : current);
     }
-    const accepted = acceptedUserMessageIds(persisted);
     for (const entry of mine) {
-      if (shown.has(entry.requestId) || accepted.has(entry.requestId)) continue;
+      if (shown.has(entry.requestId) || arrived(entry.requestId)) continue;
       const attachments = entry.send?.attachments;
       events.push({
         _id: entry.requestId,

@@ -331,16 +331,20 @@ export const submitPiChat = async (
 };
 
 // A send offered before without an answer (the runtime restarted mid-request, say) is looked up by its
-// request id before it is offered again, so a reply lost on the way doesn't become a second turn.
+// request id before it is offered again, so a reply lost on the way doesn't become a second turn. One a
+// Retry gave a fresh id is looked up under every id it went out under before.
 desktopSendOutbox.setRecheck(async (entry) => {
   const chat = api();
   if (!chat) throw new Error("Stella's runtime is not available.");
-  const result = (await chat.request({
-    op: "journaled",
-    conversationId: entry.conversationId,
-    requestId: entry.requestId,
-  })) as { journaled?: unknown } | undefined;
-  return result?.journaled === true;
+  for (const requestId of [...(entry.predecessors ?? []), entry.requestId]) {
+    const result = (await chat.request({
+      op: "journaled",
+      conversationId: entry.conversationId,
+      requestId,
+    })) as { journaled?: unknown } | undefined;
+    if (result?.journaled === true) return true;
+  }
+  return false;
 });
 
 desktopSendOutbox.setDeliver(async (entry) => {

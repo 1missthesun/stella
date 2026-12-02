@@ -12,6 +12,13 @@ export type QueuedSend = {
   /** Offered to the runtime at least once without a definite answer (its reply was lost, say): before
    *  offering it again, the runtime is asked whether it already has it. */
   offered?: boolean;
+  /** Set when the runtime took it and later reported it couldn't run (`send_failed`): its request id is
+   *  spent on a dispatch that has ended, which answers the same id again with that same ending. An
+   *  explicit Retry sends it under a fresh id instead; a send turned down outright keeps its id. */
+  lateFailure?: boolean;
+  /** Earlier request ids this message went out under, oldest first: before it goes again, and when the
+   *  transcript is read, any of them showing up means the message already arrived. */
+  predecessors?: string[];
 };
 
 type Deliver = (entry: QueuedSend) => Promise<unknown>;
@@ -82,6 +89,33 @@ const rerun = new Set<string>();
  */
 const recentlyTaken = new Map<string, QueuedSend>();
 const RECENTLY_TAKEN = 32;
+/** A request id a Retry replaced, and the id that replaced it (in memory: what shows the old id, an
+ *  optimistic row, lives only as long as this window does). */
+const successor = new Map<string, string>();
+
+/** The id this send goes by now, following every Retry that gave it a fresh one. */
+const currentId = (requestId: string): string => {
+  let id = requestId;
+  for (let hops = 0; hops < 64; hops += 1) {
+    const next = successor.get(id);
+    if (!next) break;
+    id = next;
+  }
+  return id;
+};
+
+/** Every id one message went out under: this one, the ones it replaced and the ones that replaced it. */
+const idsOf = (requestId: string): string[] => {
+  const latest = currentId(requestId);
+  const entry =
+    entries.find((queued) => queued.requestId === latest) ?? recentlyTaken.get(latest);
+  const ids = new Set<string>([...(entry?.predecessors ?? []), requestId, latest]);
+  for (let id = requestId; successor.has(id); ) {
+    id = successor.get(id)!;
+    ids.add(id);
+  }
+  return [...ids];
+};
 
 const rememberTaken = (requestId: string) => {
   const entry = entries.find((queued) => queued.requestId === requestId);
@@ -156,12 +190,17 @@ const attempting = (requestId: string) => {
 const isWaiting = (requestId: string) =>
   entries.some((entry) => entry.requestId === requestId && !entry.failed);
 
-const markFailed = (requestId: string, reason: string) => {
+const markFailed = (requestId: string, reason: string, late = false) => {
   disarmDeadline(requestId);
   overdue.delete(requestId);
   const entry = entries.find((queued) => queued.requestId === requestId);
   if (!entry) return;
-  const failed = { ...entry, failed: reason.slice(0, 500) || "Not sent." };
+  const { lateFailure: _late, ...rest } = entry;
+  const failed: QueuedSend = {
+    ...rest,
+    failed: reason.slice(0, 500) || "Not sent.",
+    ...(late ? { lateFailure: true } : {}),
+  };
   write(failed);
   emit(entries.map((queued) => (queued.requestId === requestId ? failed : queued)));
 };
@@ -200,6 +239,15 @@ const settled = (requestId: string) => {
   delivering.delete(requestId);
   if (!overdue.delete(requestId)) return;
   if (isWaiting(requestId)) markFailed(requestId, NOT_TAKEN);
+};
+
+/** The runtime answered yes to this offer. A send it already reported as failed while that answer was on
+ *  its way (its dispatch ended before the reply came back) stays shown as not sent, with Retry. */
+const acknowledged = (requestId: string) => {
+  const entry = entries.find((queued) => queued.requestId === requestId);
+  if (!entry || entry.lateFailure) return;
+  rememberTaken(requestId);
+  erase(requestId);
 };
 
 const scheduleRetry = () => {
@@ -266,9 +314,7 @@ export const desktopSendOutbox = {
     return true;
   },
   taken(requestId: string): void {
-    if (!entries.some((entry) => entry.requestId === requestId)) return;
-    rememberTaken(requestId);
-    erase(requestId);
+    acknowledged(requestId);
   },
   /** The runtime turned this send down for good: it stays in the chat as not sent, with Retry. */
   fail(requestId: string, reason: string): void {
@@ -280,15 +326,23 @@ export const desktopSendOutbox = {
    */
   failedLater(requestId: string, reason: string): boolean {
     load();
+    // An id a Retry already replaced: the message goes on under its new id, so there is nothing to revive.
+    if (successor.has(requestId)) return true;
     const queued = entries.find((entry) => entry.requestId === requestId);
     if (queued) {
-      if (!queued.failed) markFailed(requestId, reason);
+      // Marked even while its offer is still on its way: the answer that follows doesn't erase it.
+      if (!queued.failed || !queued.lateFailure) markFailed(requestId, reason, true);
       return true;
     }
     const taken = recentlyTaken.get(requestId);
     if (!taken || removed.has(requestId)) return false;
     recentlyTaken.delete(requestId);
-    const failed = { ...taken, offered: true, failed: reason.slice(0, 500) || "Not sent." };
+    const failed: QueuedSend = {
+      ...taken,
+      offered: true,
+      lateFailure: true,
+      failed: reason.slice(0, 500) || "Not sent.",
+    };
     write(failed);
     emit([...entries, failed].sort(inSendOrder));
     return true;
@@ -304,23 +358,56 @@ export const desktopSendOutbox = {
     return index > 0 || (index === -1 && queue.length > 0);
   },
   shownNotSent(requestId: string): boolean {
+    // Replaced by a Retry under a fresh id: the outbox has it, so its old offer's outcome is handled.
+    if (successor.has(requestId)) return entries.some((entry) => entry.requestId === currentId(requestId));
     return entries.some((entry) => entry.requestId === requestId && entry.failed !== undefined);
+  },
+  /** The id this send goes by now (a Retry may have given it a fresh one). */
+  currentId(requestId: string): string {
+    return currentId(requestId);
+  },
+  /** Every id this message went out under, so an answer to any of them counts as it arriving. */
+  idsOf(requestId: string): string[] {
+    load();
+    return idsOf(requestId);
   },
   isQueued(requestId: string): boolean {
     return entries.some((entry) => entry.requestId === requestId && !entry.failed);
   },
   remove(requestId: string): void {
-    removed.add(requestId);
-    erase(requestId);
+    const id = currentId(requestId);
+    for (const known of idsOf(id)) removed.add(known);
+    erase(id);
   },
   retry(requestId: string): void {
-    const entry = entries.find((queued) => queued.requestId === requestId);
+    const id = currentId(requestId);
+    const entry = entries.find((queued) => queued.requestId === id);
     if (!entry) return;
-    const { failed: _failed, ...rest } = entry;
-    write(rest);
+    const { failed: _failed, lateFailure, ...rest } = entry;
     // A fresh deadline once it is offered again.
-    disarmDeadline(requestId);
-    emit(entries.map((queued) => (queued.requestId === requestId ? rest : queued)));
+    disarmDeadline(id);
+    if (!lateFailure) {
+      write(rest);
+      emit(entries.map((queued) => (queued.requestId === id ? rest : queued)));
+    } else {
+      // Its id belongs to a dispatch that has ended: offered again under it, the runtime would only be
+      // told that ending once more. It goes under a fresh id, kept from here on (automatic retries
+      // included), and the ids before it are asked about first so a message that arrived after all
+      // isn't sent twice. Its place in the chat and its content stay as they were.
+      const fresh: QueuedSend = {
+        ...rest,
+        requestId: crypto.randomUUID(),
+        predecessors: [...(entry.predecessors ?? []), id].slice(-16),
+        offered: true,
+      };
+      if (!write(fresh)) return;
+      try {
+        storage()?.removeItem(PREFIX + id);
+      } catch {}
+      successor.set(id, fresh.requestId);
+      recentlyTaken.delete(id);
+      emit(entries.map((queued) => (queued.requestId === id ? fresh : queued)));
+    }
     attempt = 0;
     void this.flush(entry.conversationId);
   },
@@ -354,8 +441,7 @@ export const desktopSendOutbox = {
           }
           await send(entry);
           attempt = 0;
-          rememberTaken(entry.requestId);
-          erase(entry.requestId);
+          acknowledged(entry.requestId);
         } catch (error) {
           if (runtimeUnavailable(error)) {
             // The retry owns this chat's queue now; it comes back through flush.

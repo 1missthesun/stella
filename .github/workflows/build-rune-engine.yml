@@ -53,6 +53,11 @@ jobs:
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             exe: .exe
+        # Pushes skip macOS: Stella's darwin engines are built on the Mac, and hosted macOS runners are often
+        # unavailable ("not acquired"), which turned every push run red. Run the workflow by hand for all six.
+        exclude:
+          - platform: ${{ github.event_name == 'push' && 'darwin-arm64' || 'none' }}
+          - platform: ${{ github.event_name == 'push' && 'darwin-x64' || 'none' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -142,6 +147,9 @@ jobs:
   linux-launch:
     name: launch (linux-x64, headless sway + lavapipe)
     needs: engine
+    # Runs on its own platform's engine even when another platform's build failed or lost its runner;
+    # a missing engine fails the download step.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -281,6 +289,9 @@ jobs:
   windows-launch:
     name: launch (win-x64, WebView2)
     needs: engine
+    # Runs on its own platform's engine even when another platform's build failed or lost its runner;
+    # a missing engine fails the download step.
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -388,6 +399,8 @@ jobs:
             runner: ubuntu-24.04
           - os: macos
             runner: macos-15
+        exclude:
+          - os: ${{ github.event_name == 'push' && 'macos' || 'none' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

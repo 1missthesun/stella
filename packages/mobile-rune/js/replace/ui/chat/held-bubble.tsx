@@ -37,7 +37,7 @@ export function HeldBubble({ message, bubble, children }: { message: HeldMessage
   };
   return (
     <>
-      <col id={id} role="article" {...bubble} opacity={rect ? 0 : 1} pressScale={MESSAGE_PRESS_SCALE} pressMotion={PRESS_MOTION} holdAfter={MESSAGE_HOLD_SECS} onPress={NOTHING} onContextMenu={open}>
+      <col id={id} role="article" {...bubble} opacity={rect ? 0 : (bubble.opacity ?? 1)} pressScale={MESSAGE_PRESS_SCALE} pressMotion={PRESS_MOTION} holdAfter={MESSAGE_HOLD_SECS} onPress={NOTHING} onContextMenu={open}>
         {children(false)}
       </col>
       {rect ? (

@@ -23,6 +23,10 @@ import {
 } from "@/features/dictation/services/native-microphone";
 import { prewarmDictationSocket } from "@/features/dictation/services/dictation-stream";
 import {
+  joinTranscriptOntoBase,
+  type VoiceSendTarget,
+} from "@/features/dictation/services/voice-sends";
+import {
   DICTATION_KEY_SAVED_EVENT,
   requestDictationKey,
 } from "@/features/dictation/components/DictationKeyDialog";
@@ -95,6 +99,12 @@ interface UseDictationOptions {
   onError?: (error: string) => void;
   onTranscriptCommitted?: () => void;
   onCommit?: () => void;
+  /**
+   * Send pressed mid-dictation: takes the draft as a sent voice bubble (`voiceSends`) and returns
+   * where the transcript goes, so the composer is free at once. Null keeps the dictation here and
+   * sends once the transcript is in.
+   */
+  onSendVoice?: () => VoiceSendTarget | null;
   commitOnShortcutStop?: boolean;
   surfaceRef?: RefObject<HTMLElement | null>;
   /** The composer's window (`DEFAULT_DICTATION_SCOPE` unless it draws into another window). */
@@ -124,19 +134,13 @@ interface UseDictationResult {
   error: string | null;
 }
 
-const joinTranscriptOntoBase = (base: string, transcript: string): string => {
-  if (!transcript) return base;
-  if (!base) return transcript;
-  const trimmedBase = base.replace(/\s+$/, "");
-  return `${trimmedBase} ${transcript}`;
-};
-
 export const useDictation = ({
   setMessage,
   disabled = false,
   onError,
   onTranscriptCommitted,
   onCommit,
+  onSendVoice,
   commitOnShortcutStop = false,
   surfaceRef,
   scope = DEFAULT_DICTATION_SCOPE,
@@ -156,6 +160,10 @@ export const useDictation = ({
   const onErrorRef = useRef(onError);
   const onTranscriptCommittedRef = useRef(onTranscriptCommitted);
   const onCommitRef = useRef(onCommit);
+  const onSendVoiceRef = useRef(onSendVoice);
+  onSendVoiceRef.current = onSendVoice;
+  /** Sessions handed to a voice bubble: what they do next is no longer this composer's. */
+  const handedOffRef = useRef(new WeakSet<DictationSession>());
   const commitOnShortcutStopRef = useRef(commitOnShortcutStop);
   const stateRef = useRef<DictationSessionState>("idle");
   const disabledRef = useRef(disabled);
@@ -361,6 +369,7 @@ export const useDictation = ({
           },
         }, { route, captureId });
       } catch (err) {
+        if (handedOffRef.current.has(session)) return;
         const errMessage = (err as Error).message;
         setError(errMessage);
         onErrorRef.current?.(errMessage);
@@ -433,8 +442,64 @@ export const useDictation = ({
     window.addEventListener("pointercancel", settle, true);
   }, []);
 
+  /**
+   * Hands the running dictation to a sent voice bubble: the bubble shows now, the session finishes
+   * on its own and its transcript (or failure) goes to the bubble, and this composer is back to
+   * ready for the next message.
+   */
+  const handOffToVoiceBubble = useCallback((): boolean => {
+    const session = sessionRef.current;
+    const current = stateRef.current;
+    if (!session || pendingStartRef.current) return false;
+    if (current !== "starting" && current !== "listening" && current !== "transcribing") return false;
+    const target = onSendVoiceRef.current?.();
+    if (!target) return false;
+    handedOffRef.current.add(session);
+    let settled = false;
+    session.handOff({
+      onFinalTranscript: (transcript) => {
+        settled = true;
+        target.deliver(transcript);
+      },
+      onStateChange: (next, errMessage) => {
+        if (settled) return;
+        if (next === "idle") {
+          settled = true;
+          target.deliver("");
+        } else if (next === "error") {
+          settled = true;
+          console.warn("[dictation] sent dictation failed:", errMessage);
+          const retry = session.retranscriber();
+          target.fail(errMessage ?? "", retry);
+          if (!retry) {
+            showToast({
+              title: t("features.dictation.failedTitle"),
+              description: t("features.dictation.failedBody"),
+              variant: "error",
+            });
+          }
+        }
+      },
+    });
+    if (current !== "transcribing") {
+      dictationApiOf(apiRef)?.playSound({ sound: "stopRecording" });
+      void session.stop().catch((err: Error) => {
+        console.debug("[dictation] stop failed:", err.message);
+      });
+    }
+    dictationApiOf(apiRef)?.activeChanged({ active: false });
+    sessionRef.current = null;
+    sendAfterCommitRef.current = false;
+    setSendPending(false);
+    setShowControls(false);
+    setShowRecordingBar(false);
+    setState("idle");
+    return true;
+  }, [t]);
+
   const commitAndSend = useCallback(() => {
     const current = stateRef.current;
+    if (handOffToVoiceBubble()) return;
     if (current === "listening" || current === "starting") {
       sendAfterCommitRef.current = true;
       setSendPending(true);
@@ -447,7 +512,7 @@ export const useDictation = ({
       return;
     }
     onCommitRef.current?.();
-  }, [stop]);
+  }, [handOffToVoiceBubble, stop]);
 
   useEffect(
     () =>

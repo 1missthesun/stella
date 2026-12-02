@@ -1,4 +1,5 @@
 import type { HistoryBound } from "@/features/cloud/history-bound";
+import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
 import type { ChatListBinding } from "@/shell/use-chat-scroll-management";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type {
@@ -80,6 +81,8 @@ export type ChatColumnComposer = {
   focusRequestId?: number;
   requestFocus?: () => void;
   onSend: () => void;
+  /** Send pressed on a dictation: takes the draft as a sent voice bubble (null: send once transcribed). */
+  onSendVoice?: () => VoiceSendTarget | null;
   onStop: () => void;
 };
 

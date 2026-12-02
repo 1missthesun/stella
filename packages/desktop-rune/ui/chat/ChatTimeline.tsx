@@ -277,6 +277,7 @@ const TimelineRow = memo(
   function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated, rowKey, followStop }: TimelineRowProps) {
     const userRow = item.type === "message" && item.row.kind === "user";
     const rising = useSentRowRising(userRow ? item.row.arrivedAt : undefined);
+    const leaving = item.type === "message" && item.row.kind === "user" && item.row.voice === "leaving";
     const body = (
       <col
         id={`chat-row:${rowKey}`}
@@ -284,6 +285,9 @@ const TimelineRow = memo(
         arrivesWhole={item.type === "message"}
         followStop={followStop}
         raise={rising || undefined}
+        // A sent dictation with nothing to send closes its row on the growth spring as its bubble
+        // fades (`voiceSends`), so the chat settles back before the row goes.
+        h={leaving ? 0 : undefined}
       >
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />

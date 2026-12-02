@@ -148,6 +148,8 @@ export type CloudConversationView = {
     context?: CloudTurnContext,
     files?: readonly RemoteTurnFile[],
     onQueued?: (queued: QueuedSend | null) => void,
+    /** The message's id when its bubble already shows under it (a sent dictation, `voiceSends`). */
+    clientMsgId?: string,
   ) => Promise<void>;
   /** The account's outbox has loaded what it kept, so a send made now is kept too. */
   outboxReady: boolean;
@@ -715,12 +717,13 @@ export const useConversation = (
       context: CloudTurnContext | undefined,
       files: readonly RemoteTurnFile[] | undefined,
       tell: (queued: QueuedSend | null) => void,
+      requestedClientMsgId?: string,
     ): Promise<void> => {
       if (remote) {
         if (!authority || !conversationId) return;
         const text = prompt.trim();
         if (!text && !files?.length) return;
-        const clientMsgId = newClientMsgId();
+        const clientMsgId = requestedClientMsgId ?? newClientMsgId();
         const entry = remotePendingPrompts.add(authority, clientMsgId, text, conversationId, {
           requestedConversationId: conversationId,
           prompt: text,
@@ -748,7 +751,7 @@ export const useConversation = (
       ) {
         return;
       }
-      const clientMsgId = newClientMsgId();
+      const clientMsgId = requestedClientMsgId ?? newClientMsgId();
       const selectedExecution =
         getCloudExecutionSelectionSnapshot() ?? cloudSelection ?? null;
       if (!authority) return;
@@ -803,6 +806,7 @@ export const useConversation = (
       context?: CloudTurnContext,
       files?: readonly RemoteTurnFile[],
       onQueued?: (queued: QueuedSend | null) => void,
+      clientMsgId?: string,
     ): Promise<void> => {
       let told = false;
       const tell = (queued: QueuedSend | null) => {
@@ -811,7 +815,7 @@ export const useConversation = (
         onQueued?.(queued);
       };
       try {
-        await sendNow(prompt, context, files, tell);
+        await sendNow(prompt, context, files, tell, clientMsgId);
       } finally {
         tell(null);
       }

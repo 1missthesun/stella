@@ -8,6 +8,7 @@ import { attachPastedText, shouldAttachPastedText } from "@/features/chat/lib/pa
 import { PASTE_AS_ATTACHMENT_MIN_CHARS, PASTE_AS_ATTACHMENT_MIN_LINES } from "@stella/contracts/pasted-text";
 import { findDelegatedModelMentions } from "@stella/contracts/model-mentions";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
+import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
 import { useDictationPaste } from "@/features/dictation/hooks/use-dictation-paste";
 import { nativeMicrophoneSupported } from "@/features/dictation/services/native-microphone";
 import { DictationCancelButton, DictationRecordingBar } from "./DictationRecordingBar";
@@ -106,6 +107,8 @@ type ComposerProps = {
   focusRequestId?: number;
   conversationId: string | null;
   onSend: () => void;
+  /** Send pressed on a dictation: the draft goes as a sent voice bubble at once (`voiceSends`). */
+  onSendVoice?: () => VoiceSendTarget | null;
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
@@ -241,6 +244,7 @@ function ComposerImpl({
   focusRequestId,
   conversationId,
   onSend,
+  onSendVoice,
   onStop,
   isDragOver = false,
   replyPeek,
@@ -273,6 +277,8 @@ function ComposerImpl({
 
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
+  const onSendVoiceRef = useRef(onSendVoice);
+  onSendVoiceRef.current = onSendVoice;
   const focusInput = useCallback(() => void rune().focus(inputId), [inputId]);
 
   // packages/mobile's composer never takes the keyboard back after dictation, and a send puts it away.
@@ -280,6 +286,7 @@ function ComposerImpl({
     setMessage,
     onTranscriptCommitted: onPhone() ? undefined : focusInput,
     onCommit: () => onSendRef.current(),
+    onSendVoice: () => onSendVoiceRef.current?.() ?? null,
   });
 
   // On the phone, dictating leaves the keyboard as it was: up stays up, down stays down. The mic

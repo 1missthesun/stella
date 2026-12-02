@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
@@ -43,6 +43,8 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { UserMessageBody } from "./UserMessageBody";
+import { useVoiceMorph, VoiceFailedMark, VoiceRetry, VoiceWave } from "./VoiceSendBubble";
+import { CHAT_GLIDE } from "./glide";
 import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
 import { UserAskRecordCard } from "./UserAskRecordCard";
@@ -289,8 +291,39 @@ function AttachmentImage({ attachment, index, safeUrl }: { attachment: Attachmen
   return <ImageAttachmentChip thumbnailUrl={safeUrl} fullImageUrl={safeUrl} alt={attachment.name ?? t("app.chat.messageRow.attachmentAlt")} title={t("app.chat.messageRow.clickToEnlarge", { label })} />;
 }
 
+/**
+ * `target`, eased there over `durMs` one frame at a time (an ease-out cubic). A chat row snaps the
+ * heights inside it to their layout, so a height that should glide is set on every frame.
+ */
+function useEasedHeight(target: number | undefined, durMs: number): number | undefined {
+  const [shown, setShown] = useState(target);
+  const shownRef = useRef(target);
+  shownRef.current = shown;
+  useEffect(() => {
+    const start = shownRef.current;
+    if (target === undefined || start === undefined || start === target) {
+      setShown(target);
+      return undefined;
+    }
+    const t0 = performance.now();
+    let frame = 0;
+    const step = () => {
+      const p = Math.min(1, (performance.now() - t0) / durMs);
+      setShown(start + (target - start) * (1 - (1 - p) ** 3));
+      if (p < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target, durMs]);
+  return shown;
+}
+
 /** desktop-ui pops a sent bubble from its bottom right (`transform-origin: right bottom`) and a reply from its bottom left. */
 const USER_POP_ORIGIN: [number, number] = [1, 1];
+/** A sent dictation's text fading in as its bubble lands (`useVoiceMorph`). */
+const TEXT_IN = { dur: 0.2, bounce: 0 } as const;
+/** The phone's sent dictation bubble resizing from its waveform to its text (`useVoiceMorph`). */
+const VOICE_RESIZE_S = 0.32;
 const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
 
 const reactionLook = (t: ReturnType<typeof useTokens>) => derive(t, "reaction", (k) => ({ fill: k.c.surfaceInset, border: k.c.background }));
@@ -303,6 +336,22 @@ export const UserMessageRow = memo(
     // Opaque from its first frame: a sent bubble rises over the composer's notice and glass
     // (`useSentRowRising`), and fading in would show them through it. It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
+    // A dictation sent before its transcript (`voiceSends`): its bubble shows a waveform, which
+    // fades out where it is once the transcript lands; then the text's bubble flies from the
+    // waveform's (`matched`), so its fill springs to the text's width and height as one shape. A
+    // growth row's contents snap to their height, so a resize in place would jump.
+    const voice = row.voice;
+    const { wasVoice, waveFading, textHeld } = useVoiceMorph(voice);
+    const showsVoice = Boolean(voice) || waveFading;
+    const phone = onPhone();
+    // The phone's dictated bubble sets its own height while it turns into text, so the height
+    // springs like the width does (a chat row snaps its contents' heights).
+    const [voiceTextH, setVoiceTextH] = useState(0);
+    const voiceLineH = surface.text.lineHeight;
+    const bubbleH = useEasedHeight(
+      !phone || !wasVoice ? undefined : showsVoice || voiceTextH === 0 ? voiceLineH + surface.user.py * 2 : voiceTextH + surface.user.py * 2,
+      VOICE_RESIZE_S * 1000,
+    );
     const reply = useMessageReply();
     const { text, windowLabel, attachments, channelEnvelope } = row;
     const copyAttachment = useMemo(() => primaryCopyAttachment(attachments), [attachments]);
@@ -370,13 +419,116 @@ export const UserMessageRow = memo(
         <PhotoGallery.Provider value={photoUrls}>
           <AttachmentTileRow items={tiles} align="end" maxW="85%" />
         </PhotoGallery.Provider>
-        {text.trim() || chips.length > 0 || tiles.length > 0 ? (
+        {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
-            {onPhone() ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
-            {text.trim() ? (
+            {onPhone() || showsVoice ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
+            {phone && (text.trim() || voice) ? (
+              // The phone keeps one bubble from waveform to text: it resizes in place on a spring
+              // (`layout`) while its text waits, then fades in. A `matched` flight inside the
+              // chat's growth row starts from the wrong place there and crossfades two shapes.
               <HeldBubble
+                key="bubble"
+                message={{ role: "user", messageKey: row.id, text: voice ? "" : text, shown: text, onReply: reply, readAloud: false }}
+                bubble={{
+                  maxW: surface.user.maxW,
+                  minW: 0,
+                  w: "fit",
+                  mt: reaction ? 14 : 0,
+                  py: surface.user.py,
+                  px: surface.user.px,
+                  radius: surface.user.radius,
+                  fill: tokens.c.chatUserBubbleFill,
+                  loop: pop.loop,
+                  layout: wasVoice ? VOICE_RESIZE_S : undefined,
+                  h: bubbleH,
+                  clip: wasVoice && !reaction ? surface.user.radius : undefined,
+                  opacity: voice === "leaving" ? 0 : 1,
+                  scale: voice === "leaving" ? 0.84 : 1,
+                  origin: USER_POP_ORIGIN,
+                  motion: wasVoice ? CHAT_GLIDE : undefined,
+                }}
+              >
+                {(lifted) =>
+                  voice === "failed" ? (
+                    <VoiceRetry id={row.id} />
+                  ) : showsVoice ? (
+                    <VoiceWave fading={waveFading} />
+                  ) : (
+                    <>
+                      {reaction && !lifted ? (
+                        <box
+                          key={reaction}
+                          absolute={{ top: -14, left: -12 }}
+                          raise={1}
+                          minW={28}
+                          h={28}
+                          px={5}
+                          center
+                          radius={radius.full}
+                          fill={reactionLook(tokens).fill}
+                          border={reactionLook(tokens).border}
+                          borderWidth={2}
+                          shadow={[1, 3, "#0000001f"]}
+                          role="img"
+                          label={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
+                          title={t("app.chat.messageRow.stellaReaction", { emoji: reaction })}
+                          enter={freshReaction ? { opacity: 0, scale: 0.4, dur: 0.32, bounce: 0.15 } : undefined}
+                        >
+                          <text size={15} lineHeight={15}>
+                            {reaction}
+                          </text>
+                        </box>
+                      ) : null}
+                      <box key="text" w="full" minW={0} shrink={false} opacity={textHeld && !lifted ? 0 : 1} motion={wasVoice ? TEXT_IN : undefined} onSize={wasVoice && !lifted ? (r) => setVoiceTextH(Math.round(r.h)) : undefined}>
+                        <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
+                          <UserMessageBody text={text} />
+                        </ChatTextColor.Provider>
+                      </box>
+                    </>
+                  )
+                }
+              </HeldBubble>
+            ) : showsVoice ? (
+              <col
+                key="voice"
+                matched={`voice-bubble:${row.id}`}
+                matchedInPlace
+                motion={CHAT_GLIDE}
+                maxW={surface.user.maxW}
+                minW={0}
+                w="fit"
+                py={surface.user.py}
+                px={surface.user.px}
+                radius={surface.user.radius}
+                fill={tokens.c.chatUserBubbleFill}
+                loop={pop.loop}
+                opacity={voice === "leaving" ? 0 : 1}
+                scale={voice === "leaving" ? 0.84 : 1}
+                origin={USER_POP_ORIGIN}
+              >
+                {voice === "failed" ? <VoiceRetry id={row.id} /> : <VoiceWave fading={waveFading} />}
+              </col>
+            ) : text.trim() ? (
+              <HeldBubble
+                key="text"
                 message={{ role: "user", messageKey: row.id, text, shown: text, onReply: reply, readAloud: false }}
-                bubble={{ maxW: surface.user.maxW, minW: 0, w: "fit", mt: reaction ? 14 : 0, py: surface.user.py, px: surface.user.px, radius: surface.user.radius, fill: tokens.c.chatUserBubbleFill, loop: pop.loop, onContextMenu: onPhone() ? undefined : userMenu }}
+                bubble={{
+                  maxW: surface.user.maxW,
+                  minW: 0,
+                  w: "fit",
+                  mt: reaction ? 14 : 0,
+                  py: surface.user.py,
+                  px: surface.user.px,
+                  radius: surface.user.radius,
+                  fill: tokens.c.chatUserBubbleFill,
+                  loop: pop.loop,
+                  // Grown out of its waveform's bubble (`useVoiceMorph`): one shape springing to the text's size.
+                  matched: wasVoice ? `voice-bubble:${row.id}` : undefined,
+                  matchedInPlace: wasVoice || undefined,
+                  origin: USER_POP_ORIGIN,
+                  motion: wasVoice ? CHAT_GLIDE : undefined,
+                  onContextMenu: onPhone() ? undefined : userMenu,
+                }}
               >
                 {(lifted) => (
                   <>
@@ -404,15 +556,18 @@ export const UserMessageRow = memo(
                         </text>
                       </box>
                     ) : null}
-                    <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                      <UserMessageBody text={text} />
-                    </ChatTextColor.Provider>
+                    <box key="text" w="full" minW={0} opacity={textHeld && !lifted ? 0 : 1} motion={wasVoice ? TEXT_IN : undefined}>
+                      <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
+                        <UserMessageBody text={text} />
+                      </ChatTextColor.Provider>
+                    </box>
                   </>
                 )}
               </HeldBubble>
             ) : null}
           </row>
         ) : null}
+        {voice === "failed" ? <VoiceFailedMark id={row.id} /> : null}
         {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : null}
       </col>
     );

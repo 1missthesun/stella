@@ -41,7 +41,13 @@ import { showToast } from "@/ui/toast";
 import { useT, useTPlural } from "@/shared/i18n";
 import { cloudSendFromSendArgs, useCloudChatBridge } from "@/features/cloud/use-cloud-chat-bridge";
 import { TURN_CONTEXT_TEXT_MAX_CHARS } from "@stella/contracts/turn-plane/turn-start";
-import { useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
+import { hasUnsentBrowserAttachments, useHasUnsentBrowserAttachments } from "@/features/cloud/browser-chat-attachments";
+import {
+  useVoiceSends,
+  voiceSendEvent,
+  voiceSends,
+  type VoiceSendTarget,
+} from "@/features/dictation/services/voice-sends";
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
@@ -642,10 +648,28 @@ export function useFullShellChat({
   const loadOlderFiles = isPrivateChat
     ? localFileFeed.loadOlder
     : cloudChat.conversation.loadOlder;
+  // Dictations sent before their transcript is in show as sent bubbles after the chat's own sends,
+  // each until the message sent under its id (`clientMessageId`) is there to take its place.
+  const voiceEntries = useVoiceSends();
+  const shownOptimisticEvents = useMemo(() => {
+    const own = voiceEntries.filter((entry) => entry.conversationId === activeConversationId);
+    if (own.length === 0) return optimisticEvents;
+    const present = new Set(optimisticEvents.map((event) => event._id));
+    for (const message of persistedMessages) present.add(message._id);
+    const bubbles = own.filter((entry) => !present.has(entry.id)).map(voiceSendEvent);
+    return bubbles.length > 0 ? [...optimisticEvents, ...bubbles] : optimisticEvents;
+  }, [activeConversationId, optimisticEvents, persistedMessages, voiceEntries]);
+  useEffect(() => {
+    const present = new Set(optimisticEvents.map((event) => event._id));
+    for (const message of persistedMessages) present.add(message._id);
+    for (const entry of voiceEntries) {
+      if (entry.status === "sending" && present.has(entry.id)) voiceSends.remove(entry.id);
+    }
+  }, [optimisticEvents, persistedMessages, voiceEntries]);
   const displayMessages = useConversationDisplayMessages({
     conversationId: activeConversationId,
     persistedMessages,
-    optimisticEvents,
+    optimisticEvents: shownOptimisticEvents,
   });
   useEffect(() => {
     if (!isOnChatRoute) return;
@@ -798,6 +822,69 @@ export function useFullShellChat({
     setMessage,
     setSelectedText,
   ]);
+  // Send pressed on a dictation: the draft leaves the composer now, as a sent bubble that shows a
+  // waveform until the transcript is in (`voiceSends`), and the composer is ready for the next
+  // message. Only where a send goes straight out: a held, queued or signed-out send waits for the
+  // transcript in the composer as before, and so does one with browser uploads still in its tray.
+  const voiceSendsHere = sendMessage === sendWithConsent;
+  const handleSendVoice = useCallback((): VoiceSendTarget | null => {
+    const conversationId = activeConversationId;
+    if (!voiceSendsHere || !conversationId || hasUnsentBrowserAttachments()) return null;
+    const shouldFollowSend = welcomeOnlyRef.current || getShouldFollowSend();
+    const { target } = voiceSends.begin(conversationId, {
+      text: composerMessageStore.getSnapshot(),
+      selectedText,
+      chatContext,
+    });
+    setMessage("");
+    setSelectedText(null);
+    setChatContext(null);
+    if (shouldFollowSend) followAfterSend();
+    else if (!isStreamingRef.current) releaseFollow();
+    return target;
+  }, [
+    activeConversationId,
+    chatContext,
+    composerMessageStore,
+    followAfterSend,
+    getShouldFollowSend,
+    releaseFollow,
+    selectedText,
+    setChatContext,
+    setMessage,
+    setSelectedText,
+    voiceSendsHere,
+  ]);
+  // A sent dictation whose transcript is in goes out from its own chat, under the bubble's id, so
+  // the bubble grows into the message in place. One that doesn't go returns to the composer.
+  useEffect(() => {
+    for (const entry of voiceEntries) {
+      if (entry.status !== "ready" || entry.conversationId !== activeConversationId) continue;
+      voiceSends.sending(entry.id);
+      const id = entry.id;
+      const putBack = () => {
+        if (!voiceSends.get(id)) return;
+        voiceSends.remove(id);
+        if (activeConversationIdRef.current !== entry.conversationId) return;
+        setMessage((current) => (current.trim() ? current : entry.text));
+        setSelectedText((current) => current ?? entry.draft.selectedText);
+        setChatContext((current) => current ?? entry.draft.chatContext);
+      };
+      void sendMessage({
+        text: entry.text,
+        selectedText: entry.draft.selectedText,
+        chatContext: entry.draft.chatContext,
+        clientMessageId: id,
+        onClear: () => undefined,
+        onRestore: putBack,
+      }).then(
+        (sent) => {
+          if (!sent) putBack();
+        },
+        putBack,
+      );
+    }
+  }, [activeConversationId, sendMessage, setChatContext, setMessage, setSelectedText, voiceEntries]);
   const hasUnsentAttachments = useHasUnsentBrowserAttachments();
   // The draft's text is left to the composer (it follows the draft anyway): following it here
   // would re-render the whole chat on the first character and on clearing the draft.
@@ -925,6 +1012,7 @@ export function useFullShellChat({
       focusRequestId: composerFocusRequestId,
       requestFocus: () => setComposerFocusRequestId((id) => id + 1),
       onSend: handleSend,
+      onSendVoice: handleSendVoice,
       onStop: cancelCurrentStream,
     }),
     [
@@ -937,6 +1025,7 @@ export function useFullShellChat({
       submittable,
       composerFocusRequestId,
       handleSend,
+      handleSendVoice,
       cancelCurrentStream,
     ],
   );

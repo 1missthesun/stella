@@ -12,6 +12,10 @@ export type ScheduleRoute = "orchestrator" | "agent";
 export const WATCH_SCRIPT_MAX_CHARS = 64_000;
 export const WATCH_STATE_MAX_BYTES = 64_000;
 export const WATCH_MIN_INTERVAL_MS = 5 * 60_000;
+/** Live schedules one account (or one computer, for schedules kept on it) may have; one-time ones that already ran don't count. */
+export const SCHEDULES_MAX = 300;
+/** A schedule's one-line description, shown beside its name in schedule_list's index. */
+export const SCHEDULE_ABOUT_MAX_CHARS = 200;
 
 export type WatchCheckResult =
   | { ok: true; found: string; durationMs: number }
@@ -36,7 +40,10 @@ export type ScheduleRow = {
   nextRunAt: number;
   lastRunAt?: number;
   status: ScheduleStatus;
+  /** The schedule's name (the column predates names, hence its own name). */
   description: string;
+  /** What it is for, in one line, when it was given one. */
+  about?: string;
   lastError?: string;
   lastErrorAt?: number;
   computerOnly?: true;
@@ -67,7 +74,10 @@ export type ScheduleCalls = {
       on?: CloudEventSource;
       /** With `on` and a script: a sample of what the source delivers (a webhook's body, a mail). The script runs on it once and `check` says what it found; nothing is delivered or kept. */
       testEvent?: unknown;
+      /** The name. */
       description?: string;
+      /** What it is for, in one line. */
+      about?: string;
       conversationId?: string;
       targetDeviceId?: string;
       route?: ScheduleRoute;
@@ -92,7 +102,10 @@ export type ScheduleCalls = {
       on?: CloudEventSource;
       /** Tries the watch's script (the new one, or the one it has) on a sample event, as in create. */
       testEvent?: unknown;
+      /** The name. */
       description?: string;
+      /** What it is for, in one line ("" clears it). */
+      about?: string;
       status?: "active" | "paused";
       route?: ScheduleRoute;
       targetThreadId?: string;

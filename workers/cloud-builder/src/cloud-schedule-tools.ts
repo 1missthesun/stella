@@ -12,6 +12,7 @@ import {
   eventSourceWhen,
   formatScheduleList,
   resolveScheduleTarget,
+  scheduleListArgsOf,
   scheduleTargetLabel,
   shownNextRun,
   type ScheduleListRow,
@@ -51,6 +52,7 @@ type ScheduleRow = {
   lastRunAt?: number;
   status: string;
   description: string;
+  about?: string;
   lastError?: string;
   lastErrorAt?: number;
   computerOnly?: boolean;
@@ -97,6 +99,7 @@ const listRow = (row: ScheduleRow): ScheduleListRow => {
     jobId: row.scheduleId,
     name: row.description || (message ?? row.prompt).slice(0, 60),
     kind: message !== undefined ? "reminder" : watch ? "watch" : "task",
+    ...(row.about ? { description: row.about } : {}),
     when: row.on ? eventSourceWhen(row.on) : describeSchedule(parseStoredSchedule(row.schedule)),
     ...(row.on ? { on: row.on } : {}),
     enabled: row.status === "active",
@@ -141,7 +144,7 @@ const summarizeRow = (row: ScheduleRow): Record<string, unknown> => {
     enabled: row.status === "active",
     ...(row.conversationId ? { conversationId: row.conversationId } : {}),
     ...(iso(shownNextRun(row.nextRunAt)) ? { nextRunAt: iso(shownNextRun(row.nextRunAt)) } : {}),
-    ...(row.description ? { description: row.description } : {}),
+    ...(row.about ? { description: row.about } : {}),
     ...(message !== null ? { message } : { prompt: row.prompt }),
     ...(row.lastError ? { lastStatus: "failed", lastError: row.lastError } : {}),
     ...(iso(row.lastRunAt) ? { lastRunAt: iso(row.lastRunAt) } : {}),
@@ -352,13 +355,16 @@ export const createCloudScheduleTools = (
           throw new Error('kind must be "reminder", "task", or "watch".');
         }
         const schedule = on ? undefined : scheduleFromArgs(args.schedule, kind);
-        const description = asTrimmedString(args.description) || name;
+        // The stored `description` is the name; `about` is the one-line description.
+        const description = name || asTrimmedString(args.description);
+        const about = name ? asTrimmedString(args.description) : "";
         const payload = await post(
           "create",
           {
             kind,
             prompt,
             description,
+            ...(about ? { about } : {}),
             conversationId:
               asTrimmedString(args.conversationId) || context.conversationId,
             ...(schedule ? { schedule } : {}),
@@ -389,11 +395,11 @@ export const createCloudScheduleTools = (
         return failure((error as Error).message);
       }
     }),
-    tool(SCHEDULE_LIST_TOOL_DESCRIPTOR, async (toolCallId, _params, signal) => {
+    tool(SCHEDULE_LIST_TOOL_DESCRIPTOR, async (toolCallId, params, signal) => {
       try {
         const payload = await post("list", {}, toolCallId, signal);
         const rows = rowsOf(payload).map(listRow);
-        return result(formatScheduleList(rows), {
+        return result(formatScheduleList(rows, [], scheduleListArgsOf(isRecord(params) ? params : undefined)), {
           action: "list",
           count: rows.length,
         });
@@ -430,8 +436,8 @@ export const createCloudScheduleTools = (
           ...(target?.kind === "thread" ? { targetThreadId: target.threadId } : {}),
           ...(typeof args.once === "boolean" ? { once: args.once } : {}),
         };
-        const description =
-          asTrimmedString(args.description) || asTrimmedString(args.name);
+        const description = asTrimmedString(args.name);
+        const about = typeof args.description === "string" ? args.description.trim() : undefined;
         const status =
           typeof args.enabled === "boolean"
             ? args.enabled
@@ -440,7 +446,7 @@ export const createCloudScheduleTools = (
             : undefined;
         const schedule =
           args.schedule === undefined ? undefined : scheduleFromArgs(args.schedule);
-        if (!nextPrompt && !description && !status && !schedule && Object.keys(watch).length === 0) {
+        if (!nextPrompt && !description && about === undefined && !status && !schedule && Object.keys(watch).length === 0) {
           throw new Error(
             "Pass at least one field to change: name, schedule, on, message/prompt, script, deliverTo, threadId, once, description, or enabled.",
           );
@@ -451,6 +457,7 @@ export const createCloudScheduleTools = (
             scheduleId: jobId,
             ...(nextPrompt ? { prompt: nextPrompt } : {}),
             ...(description ? { description } : {}),
+            ...(about !== undefined ? { about } : {}),
             ...(status ? { status } : {}),
             ...(schedule ? { schedule } : {}),
             ...watch,

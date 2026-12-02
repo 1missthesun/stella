@@ -1,5 +1,6 @@
 import {
   getCronTriggerKind,
+  isSpentOneShot,
   type LocalCronJobRecord,
   type LocalCronPayload,
   type LocalCronSchedule,
@@ -14,6 +15,7 @@ import {
   sampleCheckNote,
   eventSourceWhen,
   formatScheduleList,
+  scheduleListArgsOf,
   shownNextRun,
   resolveScheduleTarget,
   scheduleTargetLabel,
@@ -151,6 +153,7 @@ const summarizeJob = (record: LocalCronJobRecord): ScheduleListRow => {
     jobId: record.id,
     name: record.name,
     kind: getCronTriggerKind(payload),
+    ...(record.description ? { description: record.description } : {}),
     when: on ? eventSourceWhen(on) : describeSchedule(record.schedule),
     ...(on ? { on } : {}),
     enabled: record.enabled,
@@ -409,6 +412,7 @@ const watchCheckNote = (record: LocalCronJobRecord): string => {
 
 export const handleScheduleList = async (
   scheduleApi: ScheduleToolApi | undefined,
+  args: Record<string, unknown>,
   _context: ToolContext,
 ): Promise<ToolResult> => {
   const api = requireScheduleApi(scheduleApi);
@@ -418,8 +422,10 @@ export const handleScheduleList = async (
   ]);
   return {
     result: formatScheduleList(
-      jobs.map(summarizeJob),
+      jobs.filter((job) => !isSpentOneShot(job)).map(summarizeJob),
       heartbeats.map(summarizeHeartbeat),
+      scheduleListArgsOf(args),
+      jobs.filter(isSpentOneShot).map(summarizeJob),
     ),
     details: { action: "list", count: jobs.length + heartbeats.length },
   };

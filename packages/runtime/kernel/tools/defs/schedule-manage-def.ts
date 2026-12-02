@@ -104,7 +104,7 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
   label: "Add schedule",
   workingText: "Adding schedule",
   description:
-    "Create a reminder (message, delivered as written with no AI), a task (an agent runs prompt at each fire and reports back, or an existing agent thread is messaged with it) or a watch (an AI-free check script on a repeating schedule, in the cloud or with runsOn 'computer' here; only a finding or failure wakes AI). A watch can run on events instead of a clock: give it on (a webhook, new mail, a command, a file, a stream, an MCP server) and it wakes within about a second of the event, with nothing running in between; its script, optional then, sees each event and stays silent unless it returns a finding. Limits: repeats at least 15 minutes apart (watches 5), at most 25 schedules, a daily budget of scheduled runs, and at most 12 wakes an hour per event watch (events past that arrive together in the next wake). A cloud watch script is run once before saving and the first result is returned. On a computer signed out of Stella, or one keeping chats only on itself (cloud sync off), every schedule lives only on that computer (a watch then needs runsOn 'computer'). On a plan without cloud runs (Free), tasks and a watch's findings run only on the user's computer: if it is off or asleep when one is due, the user is told and it runs once the computer is back. An agent that schedules a task or watch gets it on its own thread by default: at fire time it resumes with its whole context, and its report goes where its reports always go, without waking Stella first.",
+    "Create a reminder (message, delivered as written with no AI), a task (an agent runs prompt at each fire and reports back, or an existing agent thread is messaged with it) or a watch (an AI-free check script on a repeating schedule, in the cloud or with runsOn 'computer' here; only a finding or failure wakes AI). A watch can run on events instead of a clock: give it on (a webhook, new mail, a command, a file, a stream, an MCP server) and it wakes within about a second of the event, with nothing running in between; its script, optional then, sees each event and stays silent unless it returns a finding. Limits: repeats at least 15 minutes apart (watches 5), at most 300 schedules (one-time ones that already ran don't count), a daily budget of scheduled runs, and at most 12 wakes an hour per event watch (events past that arrive together in the next wake). A cloud watch script is run once before saving and the first result is returned. On a computer signed out of Stella, or one keeping chats only on itself (cloud sync off), every schedule lives only on that computer (a watch then needs runsOn 'computer'). On a plan without cloud runs (Free), tasks and a watch's findings run only on the user's computer: if it is off or asleep when one is due, the user is told and it runs once the computer is back. An agent that schedules a task or watch gets it on its own thread by default: at fire time it resumes with its whole context, and its report goes where its reports always go, without waking Stella first.",
   parameters: {
     type: "object",
     properties: {
@@ -164,7 +164,7 @@ export const SCHEDULE_ADD_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
       },
       description: {
         type: "string",
-        description: "Optional explanation shown in schedule_list.",
+        description: "One line on what it is for, shown beside its name in schedule_list's index.",
       },
       conversationId: {
         type: "string",
@@ -186,8 +186,20 @@ export const SCHEDULE_LIST_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
   label: "List schedules",
   workingText: "Checking schedules",
   description:
-    "List every scheduled trigger (reminders, tasks, watches, plus any legacy entries) and every conversation heartbeat check-in, with ids, schedules, next fire times, and last-run status.",
-  parameters: { type: "object", properties: {} },
+    "Index of every schedule (reminders, tasks, watches) and conversation heartbeat check-in, one line each: jobId, name, kind, next fire, its one-line description, enabled:false when paused, failing when its last run failed. Pass jobId to see one entry in full (its message or prompt, schedule, delivery, last finding and error), or query to keep only the entries whose name, description or id has all those words.",
+  parameters: {
+    type: "object",
+    properties: {
+      jobId: {
+        type: "string",
+        description: "Show this entry in full instead of the index.",
+      },
+      query: {
+        type: "string",
+        description: "Words that must all appear in an entry's name, description or id (any case).",
+      },
+    },
+  },
 };
 
 export const SCHEDULE_UPDATE_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
@@ -235,7 +247,7 @@ export const SCHEDULE_UPDATE_TOOL_DESCRIPTOR: ScheduleToolDescriptor = {
         type: "boolean",
         description: "Watch entries: stop after the first finding is handed over.",
       },
-      description: { type: "string" },
+      description: { type: "string", description: "New one-line description." },
       enabled: {
         type: "boolean",
         description: "Pause (false) or resume (true) the entry.",
@@ -351,6 +363,8 @@ export type ScheduleListRow = {
   jobId: string;
   name: string;
   kind: string;
+  /** Its one-line description. */
+  description?: string;
   when: string;
   /** An event watch's source, with a webhook's URL and never its secret. */
   on?: ScheduleEventSource;
@@ -368,29 +382,93 @@ export type ScheduleListRow = {
   waitingForComputerSince?: string;
 };
 
-const compactScheduleRow = (row: ScheduleListRow): string =>
+const compactScheduleRow = (row: object): string =>
   JSON.stringify(
     Object.fromEntries(
       Object.entries(row).filter(([, value]) => value !== undefined && value !== ""),
     ),
   );
 
+/** How much of a description, or of the message or prompt standing in for a missing one, an index line carries. */
+const INDEX_ABOUT_CHARS = 120;
+
+const clipLine = (value: string | undefined, max: number): string | undefined => {
+  const line = value?.replace(/\s+/gu, " ").trim();
+  if (!line) return undefined;
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** An ISO time to the minute, which is all an index needs. */
+const minuteOf = (iso: string | undefined): string | undefined =>
+  iso && /^\d{4}-\d\d-\d\dT\d\d:\d\d/u.test(iso) ? `${iso.slice(0, 16)}Z` : iso;
+
+const indexRow = (row: ScheduleListRow): Record<string, unknown> => {
+  const about = clipLine(row.description || row.message || row.prompt, INDEX_ABOUT_CHARS);
+  return {
+  jobId: row.jobId,
+  name: row.name,
+  kind: row.kind,
+  ...(row.next ? { next: minuteOf(row.next) } : row.on ? { when: row.when } : {}),
+  ...(about && about !== row.name ? { about } : {}),
+  ...(row.enabled ? {} : { enabled: false }),
+  ...(row.lastError ? { failing: true } : {}),
+  ...(row.runsOn ? { runsOn: row.runsOn } : {}),
+  ...(row.waitingForComputerSince ? { waitingForComputer: true } : {}),
+  };
+};
+
+const matchesQuery = (row: ScheduleListRow, words: readonly string[]): boolean => {
+  const text = `${row.jobId} ${row.name} ${row.kind} ${row.description ?? ""}`.toLowerCase();
+  return words.every((word) => text.includes(word));
+};
+
+export type ScheduleListArgs = {
+  jobId?: string;
+  query?: string;
+};
+
+export const scheduleListArgsOf = (args: Record<string, unknown> | undefined): ScheduleListArgs => {
+  const jobId = typeof args?.jobId === "string" ? args.jobId.trim() : "";
+  const query = typeof args?.query === "string" ? args.query.trim() : "";
+  return { ...(jobId ? { jobId } : {}), ...(query ? { query } : {}) };
+};
+
+/**
+ * schedule_list's answer. By default a compact index, one short line an entry, so it stays small with hundreds of
+ * schedules; `jobId` shows one entry in full, and `query` narrows the index. `spent` entries (one-time ones that
+ * already ran) are left out of the index but can still be looked up by id.
+ */
 export const formatScheduleList = (
   entries: readonly ScheduleListRow[],
   heartbeats: readonly ScheduleListRow[] = [],
+  args: ScheduleListArgs = {},
+  spent: readonly ScheduleListRow[] = [],
 ): string => {
-  if (entries.length === 0 && heartbeats.length === 0) {
-    return "No schedule entries.";
+  if (args.jobId) {
+    const found = [...entries, ...heartbeats, ...spent].find((row) => row.jobId === args.jobId);
+    return found
+      ? compactScheduleRow(found)
+      : `No schedule entry ${args.jobId}. schedule_list without jobId lists them.`;
+  }
+  const words = args.query ? args.query.toLowerCase().split(/\s+/u).filter(Boolean) : [];
+  const shown = words.length > 0 ? entries.filter((row) => matchesQuery(row, words)) : entries;
+  const beats = words.length > 0 ? heartbeats.filter((row) => matchesQuery(row, words)) : heartbeats;
+  if (shown.length === 0 && beats.length === 0) {
+    return words.length > 0 ? `No schedule entry matches "${args.query}".` : "No schedule entries.";
   }
   const sections = [
-    `entries (${entries.length}):`,
-    ...entries.map(compactScheduleRow),
+    words.length > 0 ? `entries matching "${args.query}" (${shown.length} of ${entries.length}):` : `entries (${entries.length}):`,
+    ...shown.map((row) => compactScheduleRow(indexRow(row))),
   ];
-  if (heartbeats.length > 0) {
+  if (beats.length > 0) {
     sections.push(
-      `heartbeats (${heartbeats.length}):`,
-      ...heartbeats.map(compactScheduleRow),
+      `heartbeats (${beats.length}):`,
+      ...beats.map((row) => compactScheduleRow(indexRow(row))),
     );
   }
+  if (spent.length > 0 && words.length === 0) {
+    sections.push(`(${spent.length} one-time ${spent.length === 1 ? "entry that already ran is" : "entries that already ran are"} left out.)`);
+  }
+  sections.push("schedule_list({ jobId }) shows one in full.");
   return sections.join("\n");
 };

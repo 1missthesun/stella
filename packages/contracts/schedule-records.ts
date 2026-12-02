@@ -65,7 +65,7 @@ export const cronJobOfScheduleRow = (row: ScheduleRow): LocalCronJobRecord => ({
   id: row.scheduleId,
   conversationId: row.conversationId ?? "",
   name: row.description,
-  description: row.description,
+  ...(row.about ? { description: row.about } : {}),
   enabled: row.status === "active",
   schedule: JSON.parse(row.schedule) as LocalCronSchedule,
   ...(row.zone ? { zone: row.zone } : {}),
@@ -84,10 +84,8 @@ export const scheduleUpdateArgsOf = (
   scheduleId: string,
   patch: LocalCronJobUpdatePatch,
 ): Omit<ScheduleCalls["schedules.update"]["args"], "requestId"> => {
-  const description =
-    patch.name !== undefined || patch.description !== undefined
-      ? (patch.name ?? patch.description)
-      : undefined;
+  const description = patch.name;
+  const about = patch.description;
   return {
     scheduleId,
     ...(patch.payload
@@ -95,6 +93,7 @@ export const scheduleUpdateArgsOf = (
       : {}),
     ...(patch.schedule && !(patch.payload && cloudEventSourceOf(patch.payload)) ? { schedule: patch.schedule } : {}),
     ...(description !== undefined ? { description } : {}),
+    ...(about !== undefined ? { about } : {}),
     ...(patch.enabled !== undefined
       ? { status: patch.enabled ? ("active" as const) : ("paused" as const) }
       : {}),

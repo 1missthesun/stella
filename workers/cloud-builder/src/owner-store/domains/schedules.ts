@@ -4,6 +4,8 @@ import type { LocalCronSchedule } from "@stella/contracts/scheduling";
 import type { DeviceDestination } from "@stella/contracts/turn-plane/placement";
 import {
   WATCH_MIN_INTERVAL_MS,
+  SCHEDULE_ABOUT_MAX_CHARS,
+  SCHEDULES_MAX,
   WATCH_SCRIPT_MAX_CHARS,
   type ScheduleCalls,
   type ScheduleKind,
@@ -94,7 +96,6 @@ const reminderReturnJobId = (fireId: string): string => `reminder:${fireId}`;
 
 export const SCHEDULE_NOTICE_JOB = "schedules.notice";
 
-const MAX_SCHEDULES = 25;
 const MIN_INTERVAL_MS = 15 * 60_000;
 const MAX_PROMPT_CHARS = 4_000;
 const MAX_DESCRIPTION_CHARS = 200;
@@ -392,6 +393,12 @@ export const SCHEDULES_EVENTS_MIGRATION = {
   ],
 };
 
+/** A schedule's one-line description; `description` has always held its name. */
+export const SCHEDULES_ABOUT_MIGRATION = {
+  id: "schedules.17-about",
+  statements: [`ALTER TABLE schedules ADD COLUMN about TEXT`],
+};
+
 type Row = {
   schedule_id: string;
   kind: string;
@@ -418,6 +425,7 @@ type Row = {
   last_run_at: number | null;
   status: string;
   description: string;
+  about: string | null;
   last_error: string | null;
   last_error_at: number | null;
   failure_count: number;
@@ -576,7 +584,7 @@ const toScheduleKind = (value: string): ScheduleKind =>
 
 const toRoute = (value: string): ScheduleRoute => (value === "agent" ? "agent" : "orchestrator");
 
-const toScheduleRow = (row: Row, ownerZone?: string, computerOnly = false, publicUrl?: string): ScheduleRow => ({
+const toScheduleRow = (row: ListedRow, ownerZone?: string, computerOnly = false, publicUrl?: string): ScheduleRow => ({
   scheduleId: row.schedule_id,
   kind: toScheduleKind(row.kind),
   route: toRoute(row.route),
@@ -594,6 +602,7 @@ const toScheduleRow = (row: Row, ownerZone?: string, computerOnly = false, publi
   ...(row.last_run_at !== null ? { lastRunAt: row.last_run_at } : {}),
   status: row.status as ScheduleStatus,
   description: row.description,
+  ...(row.about ? { about: row.about } : {}),
   ...(row.last_error ? { lastError: row.last_error } : {}),
   ...(row.last_error_at !== null ? { lastErrorAt: row.last_error_at } : {}),
   ...(computerOnly ? { computerOnly: true as const } : {}),
@@ -697,16 +706,25 @@ const postNotice = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
 const computerOnly = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): boolean =>
   !cloudSandboxAccess(ctx).enabled;
 
+type ListedRow = Omit<Row, "script" | "state_json" | "pending_finding">;
+const LISTED_COLUMNS = [
+  "schedule_id", "kind", "route", "target_thread_id", "once", "last_check_at", "last_finding", "conversation_id",
+  "target_device_id", "prompt", "schedule_json", "trigger_json", "next_run_at", "last_run_at", "status", "description",
+  "about", "last_error", "last_error_at", "waiting_since", "created_at", "updated_at",
+].join(", ");
+
 const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }): ScheduleRow[] => {
   const { db } = ctx;
   const { zone } = readZone(db);
   const onComputer = computerOnly(ctx);
+  // Every column the row shows and none it doesn't: a watch's script and state are up to 64 KB each, and this view
+  // is read again after every write to the table (each watch check), so reading them would scale with the scripts.
   return db
-    .all<Row>(
-      `SELECT * FROM schedules WHERE status IN ('active', 'paused')
+    .all<ListedRow>(
+      `SELECT ${LISTED_COLUMNS} FROM schedules WHERE status IN ('active', 'paused')
         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, next_run_at
         LIMIT ?`,
-      MAX_SCHEDULES * 2,
+      SCHEDULES_MAX * 2,
     )
     .map((row) => toScheduleRow(row, zone, onComputer, ctx.env.CLOUD_BUILDER_PUBLIC_URL));
 };
@@ -940,6 +958,12 @@ const cleanDescription = (value: string | undefined, prompt: string): string => 
     : description;
 };
 
+const cleanAbout = (value: string | undefined): string | null => {
+  const about = (value ?? "").trim().replace(/\s+/gu, " ");
+  if (!about) return null;
+  return about.length > SCHEDULE_ABOUT_MAX_CHARS ? `${about.slice(0, SCHEDULE_ABOUT_MAX_CHARS - 1)}…` : about;
+};
+
 const parseStored = (json: string): LocalCronSchedule => {
   try {
     return normalizeSchedule(JSON.parse(json));
@@ -1013,6 +1037,7 @@ type CreateInput = {
   on?: CloudEventSource;
   testEvent?: unknown;
   description?: string;
+  about?: string;
   conversationId?: string;
   targetDeviceId?: string;
   route?: ScheduleRoute;
@@ -1107,6 +1132,7 @@ const createSchedule = async (
     ? { kind: "at", atMs: ctx.now }
     : followingOwner(ctx.db, normalizeSchedule(input.schedule));
   const description = cleanDescription(input.description, prompt);
+  const about = cleanAbout(input.about);
   const conversationId = input.conversationId?.trim() || null;
   const targetDeviceId = kind === "reminder" ? null : input.targetDeviceId?.trim() || null;
   const route: ScheduleRoute = kind === "reminder" ? "orchestrator" : (input.route ?? "orchestrator");
@@ -1125,6 +1151,7 @@ const createSchedule = async (
     prompt,
     schedule: on ? null : schedule,
     description,
+    ...(about ? { about } : {}),
     conversationId,
     targetDeviceId,
     route,
@@ -1176,8 +1203,8 @@ const createSchedule = async (
         ctx.db.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM schedules WHERE status IN ('active', 'paused')",
         )?.n ?? 0;
-      if (live >= MAX_SCHEDULES) {
-        bad(`You already have ${MAX_SCHEDULES} schedules. Remove one before adding another.`);
+      if (live >= SCHEDULES_MAX) {
+        bad(`You already have ${SCHEDULES_MAX} schedules. Remove one before adding another.`);
       }
       const row: Row = {
         schedule_id: scheduleId,
@@ -1205,6 +1232,7 @@ const createSchedule = async (
         last_run_at: null,
         status: "active",
         description,
+        about,
         last_error: null,
         last_error_at: null,
         failure_count: 0,
@@ -1260,6 +1288,7 @@ type UpdateInput = {
   on?: CloudEventSource;
   testEvent?: unknown;
   description?: string;
+  about?: string;
   status?: "active" | "paused";
   route?: ScheduleRoute;
   targetThreadId?: string;
@@ -1335,6 +1364,7 @@ const updateSchedule = async (
       prompt: prompt ?? null,
       schedule: schedule ?? null,
       description: input.description === undefined ? null : input.description.trim(),
+      ...(input.about !== undefined ? { about: input.about.trim() } : {}),
       status: input.status ?? null,
       route: input.route ?? null,
       script: dropScript ? "" : (script ?? null),
@@ -1386,6 +1416,7 @@ const updateSchedule = async (
         status,
         description:
           input.description === undefined ? row.description : cleanDescription(input.description, nextPrompt),
+        about: input.about === undefined ? row.about : cleanAbout(input.about),
         route: nextRoute,
         target_thread_id: nextThread,
         once: kind === "watch" && input.once !== undefined ? (input.once ? 1 : 0) : row.once,
@@ -1419,7 +1450,7 @@ const updateSchedule = async (
       ctx.db.run(
         `UPDATE schedules SET prompt = ?, schedule_json = ?, trigger_json = ?, next_run_at = ?, status = ?, revision = ?,
                 retry_of = ?, retry_attempt = ?,
-                description = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
+                description = ?, about = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
                 last_check_at = ?, last_finding = ?, failing_since = ?, repair_sent_at = ?, last_error = ?,
                 last_error_at = ?, waiting_since = ?, updated_at = ? WHERE schedule_id = ?`,
         next.prompt,
@@ -1431,6 +1462,7 @@ const updateSchedule = async (
         next.retry_of,
         next.retry_attempt,
         next.description,
+        next.about,
         next.route,
         next.target_thread_id,
         next.once,
@@ -1457,6 +1489,7 @@ const updateSchedule = async (
         next.prompt !== row.prompt ||
         next.schedule_json !== row.schedule_json ||
         next.description !== row.description ||
+        next.about !== row.about ||
         next.route !== row.route ||
         next.target_thread_id !== row.target_thread_id ||
         next.once !== row.once ||
@@ -1651,18 +1684,24 @@ export const offerMailEvent = async (
   const rows = ctx.db
     .all<Row>("SELECT * FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL")
     .filter((row) => triggerOf(row)?.source === "gmail");
+  // Watches with the same Gmail search share one answer per mail, so many of them cost one search, not one each.
+  const answers = new Map<string, Promise<boolean>>();
   for (const row of rows) {
     const trigger = triggerOf(row);
     if (trigger?.source !== "gmail" || !gmailMatchesLocally(trigger, mail.account, mail)) continue;
     if (trigger.query) {
-      const matched = await matchesQuery(trigger.query).catch((error: unknown) => {
-        log("error", "schedule_mail_query_failed", {
-          scheduleId: row.schedule_id,
-          message: error instanceof Error ? error.message : String(error),
+      let answer = answers.get(trigger.query);
+      if (!answer) {
+        answer = matchesQuery(trigger.query).catch((error: unknown) => {
+          log("error", "schedule_mail_query_failed", {
+            scheduleId: row.schedule_id,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          return false;
         });
-        return false;
-      });
-      if (!matched) continue;
+        answers.set(trigger.query, answer);
+      }
+      if (!(await answer)) continue;
     }
     const current = readRow(ctx.db, row.schedule_id);
     if (!current || current.status !== "active" || current.trigger_json !== row.trigger_json) continue;
@@ -1682,6 +1721,7 @@ const toolParser = object({
   scheduleId: optional(string({ max: 128, pattern: ID_PATTERN })),
   prompt: optional(string({ max: MAX_PROMPT_CHARS * 2 })),
   description: optional(string({ max: 1_000 })),
+  about: optional(string({ max: 1_000 })),
   conversationId: optional(string({ max: 128 })),
   status: optional(literal("active", "paused")),
   schedule: optional(scheduleParser),
@@ -1709,6 +1749,7 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         ...(args.on ? { on: args.on } : {}),
         ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
         ...(args.description !== undefined ? { description: args.description } : {}),
+        ...(args.about !== undefined ? { about: args.about } : {}),
         ...(args.conversationId !== undefined ? { conversationId: args.conversationId } : {}),
         ...(args.route !== undefined ? { route: args.route } : {}),
         ...(args.targetThreadId !== undefined ? { targetThreadId: args.targetThreadId } : {}),
@@ -1739,6 +1780,7 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         ...(args.on !== undefined ? { on: args.on } : {}),
         ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
         ...(args.description !== undefined ? { description: args.description } : {}),
+        ...(args.about !== undefined ? { about: args.about } : {}),
         ...(args.status !== undefined ? { status: args.status } : {}),
         ...(args.route !== undefined ? { route: args.route } : {}),
         ...(args.targetThreadId !== undefined ? { targetThreadId: args.targetThreadId } : {}),
@@ -3447,6 +3489,7 @@ const createArgs = object({
   on: optional(eventSourceParser),
   testEvent: optional(json({ maxBytes: 64 * 1024 })),
   description: optional(string({ max: 1_000 })),
+  about: optional(string({ max: 1_000 })),
   conversationId: optional(string({ max: 128 })),
   targetDeviceId: optional(string({ max: 256 })),
   route: optional(literal("orchestrator", "agent")),
@@ -3464,6 +3507,7 @@ const updateArgs = object({
   on: optional(eventSourceParser),
   testEvent: optional(json({ maxBytes: 64 * 1024 })),
   description: optional(string({ max: 1_000 })),
+  about: optional(string({ max: 1_000 })),
   status: optional(literal("active", "paused")),
   route: optional(literal("orchestrator", "agent")),
   targetThreadId: optional(string({ max: 128, pattern: ID_PATTERN })),
@@ -3495,6 +3539,7 @@ export const schedulesDomain = {
     SCHEDULES_FIRE_CLAIMS_MIGRATION,
     SCHEDULES_REMINDER_ACTIONS_MIGRATION,
     SCHEDULES_EVENTS_MIGRATION,
+    SCHEDULES_ABOUT_MIGRATION,
   ],
   views: {
     "schedules.list": {

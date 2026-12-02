@@ -89,7 +89,9 @@ export const createCloudSchedules = (options: {
   ): Promise<LocalCronJobRecord> => {
     const prompt = promptFor(input.payload);
     const deviceId = options.getDeviceId();
+    // The cloud's `description` is the name; `about` is the one-line description.
     const description = input.name || input.description;
+    const about = input.name ? input.description?.trim() : undefined;
     const row = await client().call("schedules.create", {
       requestId: `desk-${randomUUID()}`,
       kind: kindFor(input.payload),
@@ -97,6 +99,7 @@ export const createCloudSchedules = (options: {
       prompt,
       ...(cloudEventSourceOf(input.payload) ? {} : { schedule: input.schedule }),
       ...(description ? { description } : {}),
+      ...(about ? { about } : {}),
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(deviceId ? { targetDeviceId: deviceId } : {}),
       ...(input.createdByThreadId ? { createdByThreadId: input.createdByThreadId } : {}),

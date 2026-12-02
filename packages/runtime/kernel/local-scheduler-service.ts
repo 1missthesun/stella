@@ -50,6 +50,7 @@ import {
 import type { StellaHostRunnerTarget } from '@stella/node-shared/lifecycle-targets.js'
 import type { RuntimeAutomationTurnResult } from '@stella/contracts/protocol'
 import { savedAgeMs } from '@stella/contracts/server-clock'
+import { SCHEDULES_MAX } from '@stella/contracts/backend/schedules'
 import {
   SCHEDULE_THREAD_ID_MAX_CHARS,
   scheduledThreadFallbackNote,
@@ -70,6 +71,7 @@ import type {
   LocalWatchCheck,
   ScheduledConversationEvent,
 } from '@stella/contracts/scheduling'
+import { isSpentOneShot } from '@stella/contracts/scheduling'
 
 const DEFAULT_HEARTBEAT_PROMPT =
   'Read the heartbeat checklist if provided. Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply with just <no-reply/>: that sends nothing.'
@@ -1029,6 +1031,10 @@ export class LocalSchedulerService {
       ? { kind: 'at', atMs: now }
       : assertValidSchedule(input.schedule)
     const enabled = input.enabled !== false
+    const live = this.state.cronJobs.filter((entry) => !isSpentOneShot(entry)).length
+    if (live >= SCHEDULES_MAX) {
+      throw new Error(`You already have ${SCHEDULES_MAX} schedules on this computer. Remove one before adding another.`)
+    }
 
     const job: LocalCronJobRecord = {
       id: `cron:${crypto.randomUUID()}`,

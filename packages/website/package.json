@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "predev": "bun run build:chat && bun run build:demos",
+    "predev": "bun run build:chat && bun run build:demos --dev",
     "dev": "next dev",
     "prebuild": "bun run build:chat && bun run build:demos",
     "build": "next build --webpack",

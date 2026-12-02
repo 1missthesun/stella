@@ -1,5 +1,5 @@
 // #66: the Stella bubble widens while a task runs, and opens into the Working and Done panel.
-import { at, boxSpring, BUBBLE, chatBubble, demo, div, EASE_OUT, font, GLASS_CLOSE, GLASS_OPEN, icon, LAYOUT, measure, panelSurface, press, spinner, text, topBar, v, WINDOW, type Box } from "../kit";
+import { at, boxSpring, BUBBLE, bubblePop, chatBubble, demo, div, font, foldIntoControl, GLASS_OPEN, icon, LAYOUT, measure, panelSurface, press, spinner, text, topBar, v, WINDOW, type Box } from "../kit";
 
 const TASK = "Compare five budget laptops under $700";
 const PANEL = { w: 424, h: 92 };
@@ -14,13 +14,14 @@ demo({
     const ask = chatBubble(root, "user", "Find the best laptops under $700 and compare them on one page", 150);
     const reply = chatBubble(root, "assistant", "On it. I'll check current prices and put the best five side by side.", ask.y + ask.h + 26);
     const done = chatBubble(root, "assistant", "Here's your comparison. The Acer Swift Go 14 is the best value.", reply.y + reply.h + 16);
-    for (const b of [ask, reply, done]) b.el.style.opacity = "0";
+    // The request is already in the chat, so the very first frame is the app, not an empty window.
+    for (const b of [reply, done]) b.el.style.opacity = "0";
 
     // The panel the bubble opens into (activity-rows ACTIVITY_SCALE.desktop: 424 wide, 14/12 text).
     const working = div(
       { ...at(0, 0, PANEL.w, PANEL.h) },
       text("Working 1", { ...at(22, 13), ...font(12, 400, 16), color: v("text-weak") }),
-      div({ ...at(26, 44, 15, 15) }, spinner(15, reduced)),
+      div({ ...at(26, 44, 15, 15) }, spinner(scene.clock, 15)),
       text(TASK, { ...at(51, 41), ...font(14, 500, 20), color: v("text-strong") }),
     );
     const finished = div(
@@ -36,17 +37,12 @@ demo({
   },
   async play({ clock }, r) {
     const bubble = r.bar.bubble;
-    const pop = (el: HTMLElement) =>
-      clock.animate(el, [{ opacity: 0, transform: "translateY(10px) scale(0.96)" }, { opacity: 1, transform: "none" }], { duration: 380, easing: EASE_OUT });
-
-    await clock.wait(250);
-    pop(r.ask.el);
-    await clock.wait(600);
-    pop(r.reply.el);
+    await clock.wait(500);
+    bubblePop(clock, r.reply.el, "assistant");
     await clock.wait(400);
 
-    // A task starts: the bubble widens into "✦ 1 task running" (layout 0.26 s).
-    const label = "1 task running";
+    // A task starts: the bubble widens into "✦ 1 task in progress" (layout 0.26 s).
+    const label = "1 task in progress";
     bubble.label.textContent = label;
     const wide = 9 + BUBBLE.mark + 8 + measure(label, 13, 500) + 15;
     const round: Box = { x: WINDOW.w / 2 - BUBBLE.size / 2, y: BUBBLE.y, w: BUBBLE.size, h: BUBBLE.size, r: BUBBLE.size / 2 };
@@ -72,23 +68,19 @@ demo({
 
     // The task finishes: its row leaves Working and Done counts it.
     clock.animate(r.working, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }], { duration: 220, easing: "ease-in" });
-    clock.animate(r.finished, [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 260, delay: 160, easing: "ease-out" });
+    // Opacity only: a sub-pixel slide that ends on "none" re-rasterises the text 1px off at its last frame.
+    clock.animate(r.finished, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 160, easing: "ease-out" });
     bubble.mark.setState("idle");
     await clock.wait(1000);
 
-    // The panel folds back into the round, idle bubble (close spring, jelly landing).
-    // Its content is gone before the glass narrows enough to cut it.
-    clock.animate(r.content, [{ opacity: 1 }, { opacity: 0 }], { duration: 70, easing: "ease-out" });
-    await clock.wait(45);
-    const close = boxSpring(open, round, GLASS_CLOSE);
-    clock.animate(r.panel, close.frames, { duration: close.duration });
-    clock.animate(bubble.label, [{ opacity: 1 }, { opacity: 0 }], { duration: 1 });
-    clock.animate(bubble.el, [{ ...frameOf(round), opacity: 0 }, { ...frameOf(round), opacity: 0 }], { duration: 1 });
-    await clock.wait(close.duration * 0.72);
-    clock.animate(bubble.el, [{ ...frameOf(round), opacity: 0 }, { ...frameOf(round), opacity: 1 }], { duration: 120 });
-    clock.animate(r.panel, [{ opacity: 1 }, { opacity: 0 }], { duration: 120 });
+    // Reset the hidden trigger geometry, then return its glyph inside the folding glass.
+    clock.animate(bubble.label, [{ opacity: 0 }, { opacity: 0 }], { duration: 0 });
+    clock.animate(bubble.el, [frameOf(round), frameOf(round)], { duration: 0 });
+    await foldIntoControl(clock, r.panel, r.content, bubble.el, open, round);
+    // Idle again: no label, just the mark in the 38pt circle.
+    bubble.label.textContent = "";
     await clock.wait(300);
-    pop(r.done.el);
+    bubblePop(clock, r.done.el, "assistant");
     await clock.wait(600);
   },
 });

@@ -1,7 +1,11 @@
 // #61: models you run on your own computer (Ollama, LM Studio) show up in the model picker by themselves.
-import { at, demo, div, EASE_OUT, font, icon, press, text, topBar, v, WINDOW, type IconName } from "../kit";
+import { at, chatBubble, composer, demo, div, EASE_OUT, font, panelSurface, icon, press, text, topBar, v, WINDOW, type IconName } from "../kit";
 
-const PICKER = { w: 379, h: 474 };
+// The whole window, small enough that the picker fits the frame: the app sizes it min(380, 92% of
+// the width) × min(475, 80% of the height), and its list scrolls inside above "Show in composer".
+// 720 wide keeps the app's 560px What's New frame on the wide window (narrow starts below 518).
+const WIN = { w: 720, h: 450 };
+const PICKER = { w: 380, h: Math.min(475, Math.round(WIN.h * 0.8)) };
 const QUERY = "llama";
 
 function section(name: IconName, label: string, open: boolean) {
@@ -17,12 +21,19 @@ function section(name: IconName, label: string, open: boolean) {
 const item = (label: string) => div({ height: 31, margin: "0 8px", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 22px 0 30px", ...font(13, 500, 18), color: v("text-strong"), position: "relative", borderRadius: 8 }, text(label));
 
 demo({
-  camera: { x: 560, y: 0, w: 640, h: 400 },
-  focus: { y: 200 },
+  world: WIN,
+  camera: { x: 0, y: 0, w: WIN.w, h: WIN.h },
+  focus: { y: 225 },
+  // Keep the top capsules and bottom composer wholly in frame, including square phones.
+  narrowHeight: WIN.h,
   build(scene) {
     const { root, marks, reduced } = scene;
+    // The chat it's in, there from the first frame.
+    const ask = chatBubble(root, "user", "Turn my notes from today's call into a short email to the team", 196, 420);
+    chatBubble(root, "assistant", "Here's a draft you can send. I kept it to three short paragraphs.", ask.y + ask.h + 14, 420);
+    composer(root);
     const bar = topBar(root, marks, reduced, "right");
-    const ai = bar.right.firstElementChild as HTMLElement;
+    const { ai, badge } = bar;
     const right = WINDOW.w - 16 - 32 - 9 - 151 + 58;
 
     const row = (name: IconName, label: string, checked: boolean) =>
@@ -48,8 +59,14 @@ demo({
     pick.append(check);
     const found = div({ paddingTop: "10px", position: "absolute", left: "0", right: "0", top: "0", opacity: "0" }, section("Box", "Local", true), pick, item("qwen3:8b"));
     const list = div({ position: "relative" }, all, found);
-    const picker = div(
-      { ...at(Math.max(8, right - PICKER.w), 49, Math.min(PICKER.w, WINDOW.w - 16), PICKER.h), borderRadius: 18, background: v("panel"), boxShadow: `inset 0 0 0 1px ${v("panel-rim")}, ${v("panel-shadow")}`, overflow: "hidden", opacity: "0", transformOrigin: "85% 0", zIndex: "8" },
+    // Show in composer, with its switch off (kit/Switch: 28×16, the thumb at the left).
+    const toggle = div(
+      { position: "relative", width: 28, height: 16, borderRadius: 6, background: v("hover"), boxShadow: `inset 0 0 0 1px ${v("border")}`, flex: "none" },
+      div({ ...at(0, 0, 16, 16), borderRadius: 4, background: v("bg"), boxShadow: `inset 0 0 0 1px ${v("border")}, 0 1px 2px rgba(0,0,0,0.12)` }),
+    );
+    const footer = div({ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "8px 22px 14px", flex: "none" }, text("Show in composer", { ...font(12, 400, 20), color: v("text-weak") }), toggle);
+    const body = div(
+      { flex: "1 1 auto", minHeight: 0, overflow: "hidden" },
       text("Where Stella works", { display: "block", padding: "18px 22px 6px", ...font(11.5, 500, 16), color: v("text-weak") }),
       row("Monitor", "This computer", true),
       row("Cloud", "Cloud", false),
@@ -58,8 +75,17 @@ demo({
       search,
       list,
     );
+    const picker = div(
+      { ...at(Math.max(8, right - PICKER.w), 49, Math.min(PICKER.w, WINDOW.w - 16), PICKER.h), borderRadius: 18, ...panelSurface(), opacity: "0", transformOrigin: "85% 0", zIndex: "8", display: "flex", flexDirection: "column" },
+      body,
+      footer,
+    );
     root.append(picker);
-    return { ai, picker, typed, caret, placeholder, all, found, pick, check };
+    // Once you pick a local model, the AI button's corner shows it (a local model has no brand: the box).
+    const localBadge = div({ position: "absolute", inset: "0", display: "flex", color: v("text-base"), opacity: "0" }, icon("Box", 9));
+    badge.append(localBadge);
+    const stellaBadge = badge.firstElementChild as HTMLElement;
+    return { ai, picker, typed, caret, placeholder, all, found, pick, check, stellaBadge, localBadge };
   },
   async play({ clock, reduced }, r) {
     await clock.wait(500);
@@ -82,6 +108,14 @@ demo({
     r.pick.style.background = v("hover");
     press(clock, r.pick);
     clock.animate(r.check, [{ opacity: 0, transform: "scale(0.6)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: 80, easing: EASE_OUT });
-    await clock.wait(1300);
+    clock.animate(r.stellaBadge, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.6)" }], { duration: 160, delay: 120, easing: "ease-in" });
+    clock.animate(r.localBadge, [{ opacity: 0, transform: "scale(0.6)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: 260, easing: EASE_OUT });
+    // Under reduced motion the demo holds still here, on the pick.
+    if (reduced) return;
+    await clock.wait(900);
+
+    // Picked: the picker closes the way it opened, back to the conversation, now on the local model.
+    clock.animate(r.picker, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.96) translateY(-6px)" }], { duration: 180, easing: "ease-in" });
+    await clock.wait(700);
   },
 });

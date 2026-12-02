@@ -8,6 +8,8 @@ export type Clock = {
   /** Element.animate that follows the clock: paused off screen, the final frame under reduced motion. */
   animate(el: Element, frames: Keyframe[], options: KeyframeAnimationOptions & { duration: number }): Animation;
   readonly reduced: boolean;
+  /** Apply visibility changes to the waits and their animations together. */
+  sync(): void;
   /** Stops every pending wait of this run (the loop restarts with a fresh clock). */
   cancel(): void;
 };
@@ -15,55 +17,61 @@ export type Clock = {
 type Waiter = { at: number; resolve: () => void };
 
 export function createClock(reduced: boolean, running: () => boolean): Clock {
-  let now = 0;
-  let last = performance.now();
+  // Waits use the document timeline, just like WAAPI. No timer/animation drift after a
+  // slow frame, and no 250 ms polling window in which hidden content still advances.
+  const time = () => Number(document.timeline.currentTime ?? performance.now());
+  let elapsed = 0;
+  let since = time();
+  let on = running();
   let cancelled = false;
+  let frame = 0;
   const waiters: Waiter[] = [];
   const animations = new Set<Animation>();
-  let wasRunning = true;
-
-  const tick = (t: number) => {
-    if (cancelled) return;
-    const on = running();
-    if (on !== wasRunning) {
-      wasRunning = on;
-      for (const a of animations) {
-        if (on) a.play();
-        else a.pause();
-      }
-    }
-    if (on) now += Math.min(t - last, 100);
-    last = t;
+  const now = () => elapsed + (on ? Math.max(0, time() - since) : 0);
+  const schedule = () => {
+    if (!cancelled && on && waiters.length && !frame) frame = requestAnimationFrame(tick);
+  };
+  function tick() {
+    frame = 0;
+    const t = now();
     for (let i = waiters.length - 1; i >= 0; i--) {
       const w = waiters[i]!;
-      if (w.at <= now) {
-        waiters.splice(i, 1);
-        w.resolve();
-      }
+      if (w.at <= t) { waiters.splice(i, 1); w.resolve(); }
     }
-    requestAnimationFrame(tick);
-  };
-  if (!reduced) requestAnimationFrame(tick);
-
+    schedule();
+  }
   return {
     reduced,
+    sync() {
+      if (cancelled || on === running()) return;
+      elapsed = now();
+      since = time();
+      on = running();
+      for (const a of animations) {
+        if (a.playState === "finished") continue;
+        if (on) a.play(); else a.pause();
+      }
+      schedule();
+    },
     wait(ms) {
-      if (reduced || cancelled) return cancelled ? new Promise(() => {}) : Promise.resolve();
-      return new Promise((resolve) => waiters.push({ at: now + ms, resolve }));
+      if (reduced) return Promise.resolve();
+      return new Promise((resolve) => {
+        if (cancelled) return;
+        waiters.push({ at: now() + ms, resolve });
+        schedule();
+      });
     },
     animate(el, frames, options) {
       const a = el.animate(frames, { fill: "both", ...options, ...(reduced ? { duration: 0, delay: 0, endDelay: 0 } : {}) });
-      if (reduced) {
-        a.finish();
-        return a;
-      }
+      if (reduced) { a.finish(); return a; }
       animations.add(a);
-      a.addEventListener("finish", () => animations.delete(a));
-      if (!running()) a.pause();
+      a.addEventListener("finish", () => animations.delete(a), { once: true });
+      if (!on) a.pause();
       return a;
     },
     cancel() {
       cancelled = true;
+      cancelAnimationFrame(frame);
       waiters.length = 0;
       for (const a of animations) a.cancel();
       animations.clear();

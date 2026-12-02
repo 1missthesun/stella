@@ -31,6 +31,8 @@ export type DemoSpec<R> = {
   camera: Camera;
   /** The height to keep in view on a narrow screen, where the window itself narrows. */
   focus?: { y: number };
+  /** Minimum vertical composition to keep intact when fitting a narrow page. */
+  narrowHeight?: number;
   build(scene: Scene): R;
   play(scene: Scene, refs: R): Promise<void>;
 };
@@ -38,8 +40,8 @@ export type DemoSpec<R> = {
 const HOLD_MS = 2200;
 /** Text is never drawn smaller than this share of its size. */
 const MIN_SCALE = 0.72;
-/** Narrowest window a phone frame lays out (Stella's own narrow window, reflowed). */
-const NARROW_MIN_W = 400;
+/** A fixed narrow layout keeps the composition (and its first-frame poster) in register. */
+const NARROW_W = 420;
 
 export function demo<R>(spec: DemoSpec<R>) {
   const params = new URLSearchParams(location.search);
@@ -47,84 +49,131 @@ export function demo<R>(spec: DemoSpec<R>) {
   const motion = params.get("motion");
   const reduced = motion === "reduce" || (motion !== "full" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   applyTheme(mode);
+  // Read by the poster builder so its responsive cutover follows the live composition.
+  document.documentElement.dataset.camera = JSON.stringify(spec.camera);
+  document.documentElement.dataset.narrowBelow = String(spec.camera.w * MIN_SCALE);
 
   const wide = spec.world ?? { w: 1200, h: 750 };
   // A frame too narrow for the camera at a readable size shows the app in a narrow window instead
   // of cropping through the wide one: the chat, the message box and the panels reflow as they do.
-  const isNarrow = () => window.innerWidth < spec.camera.w * MIN_SCALE;
-  const narrow = isNarrow();
-  const narrowScale = Math.min(0.9, Math.max(MIN_SCALE, window.innerWidth / 420));
-  const world = narrow ? { w: Math.max(NARROW_MIN_W, Math.round(window.innerWidth / narrowScale)), h: wide.h } : wide;
-  setWindow(world.w, world.h);
-  const stage = div({ position: "absolute", left: "0", top: "0", width: `${world.w}px`, height: `${world.h}px`, transformOrigin: "0 0", overflow: "hidden" });
-  document.body.append(stage);
+  const layout = () => {
+    const vw = window.innerWidth;
+    const narrow = vw < spec.camera.w * MIN_SCALE;
+    return { narrow, w: narrow ? NARROW_W : wide.w, h: wide.h };
+  };
+  let world = layout();
+  const stage = div({ position: "absolute", left: "0", top: "0", transformOrigin: "0 0", overflow: "hidden" });
+  (document.body ?? document.documentElement).append(stage);
 
   const fit = () => {
-    if (isNarrow() !== narrow) return location.reload();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const clamp = (t: number, view: number, size: number, scale: number) => (view >= size * scale ? (view - size * scale) / 2 : Math.min(0, Math.max(view - size * scale, t)));
-    let scale: number;
-    let cx: number;
-    let cy: number;
-    if (narrow) {
-      scale = vw / world.w;
-      cx = world.w / 2;
-      cy = spec.focus?.y ?? spec.camera.y + spec.camera.h / 2;
-    } else {
-      const cam = spec.camera;
-      scale = Math.max(Math.min(vw / cam.w, vh / cam.h), MIN_SCALE);
-      cx = cam.x + cam.w / 2;
-      cy = vh / scale < cam.h && spec.focus ? spec.focus.y : cam.y + cam.h / 2;
-    }
-    const tx = clamp(vw / 2 - cx * scale, vw, world.w, scale);
-    const ty = clamp(vh / 2 - cy * scale, vh, world.h, scale);
-    stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    const cam = spec.camera;
+    const scale = world.narrow ? Math.min(vw / world.w, vh / (spec.narrowHeight ?? NARROW_W)) : Math.max(Math.min(vw / cam.w, vh / cam.h), MIN_SCALE);
+    const cx = world.narrow ? world.w / 2 : cam.x + cam.w / 2;
+    const cy = (world.narrow || vh / scale < cam.h) && spec.focus ? spec.focus.y : cam.y + cam.h / 2;
+    const offset = (center: number, view: number, size: number) => view >= size * scale ? (view - size * scale) / 2 : Math.min(0, Math.max(view - size * scale, view / 2 - center * scale));
+    stage.style.width = `${world.w}px`;
+    stage.style.height = `${world.h}px`;
+    stage.style.transform = `translate(${offset(cx, vw, world.w)}px, ${offset(cy, vh, world.h)}px) scale(${scale})`;
   };
-  fit();
-  addEventListener("resize", fit);
 
-  // The app's What's New asks each page it loads whether it's a working demo, and hides one that
-  // doesn't answer (an error page, say).
+  let inView = !("IntersectionObserver" in window);
+  // A native preview holds its matching first frame until its local poster is removed.
+  let revealed = params.get("play") !== "on-show";
+  const running = () => revealed && inView && document.visibilityState === "visible";
+  let active: ReturnType<typeof build> | undefined;
+  let outgoing: ReturnType<typeof build> | undefined;
+  const sync = () => {
+    active?.scene.clock.sync();
+    for (const m of active?.scene.marks.all ?? []) {
+      if (running() && !reduced) m.resume(); else m.pause();
+    }
+  };
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => { inView = !!entry?.isIntersecting; sync(); }).observe(document.documentElement);
+  }
+  document.addEventListener("visibilitychange", sync);
+
+  function build() {
+    setWindow(world.w, world.h);
+    const all: StellaMarkHandle[] = [];
+    const marks: Marks = { all, add: (m) => (all.push(m), m) };
+    const clock = createClock(reduced, running);
+    // Opaque layers: dissolving between identical chrome leaves it completely steady. Each run is its
+    // own stacking context, so a raised part of the outgoing run (a panel, the Stella bubble, a rising
+    // message) dissolves with the rest of it instead of painting over the incoming run until removed.
+    const root = div({ position: "absolute", inset: "0", background: "var(--bg)", isolation: "isolate", zIndex: "0" });
+    stage.append(root);
+    const scene: Scene = { root, clock, marks, reduced, mode, win: world };
+    const refs = spec.build(scene);
+    return { scene, refs, dispose() { root.remove(); clock.cancel(); all.forEach((m) => m.destroy()); } };
+  }
+
+  let requestedReady = false;
+  const announce = () => window.parent.postMessage({ stellaDemo: "ready" }, "*");
   addEventListener("message", (e) => {
-    if ((e.data as { stellaDemo?: unknown } | null)?.stellaDemo === "ping") window.parent.postMessage({ stellaDemo: "ready" }, "*");
+    const message = (e.data as { stellaDemo?: unknown } | null)?.stellaDemo;
+    if (message === "prepare") {
+      // Loading a document does not mean WebKit has committed a composited frame yet.
+      // Keep the scene parked until the host has displayed that frame over its poster.
+      requestAnimationFrame(() => requestAnimationFrame(() => window.parent.postMessage({ stellaDemo: "painted" }, "*")));
+      return;
+    }
+    if (message === "show") { revealed = true; sync(); return; }
+    if (message !== "ping") return;
+    requestedReady = true;
+    if (document.documentElement.dataset.demoReady) announce();
   });
 
-  let inView = true;
-  if ("IntersectionObserver" in window) {
-    inView = false;
-    new IntersectionObserver((entries) => {
-      for (const e of entries) inView = e.isIntersecting;
-    }, { threshold: 0.35 }).observe(document.documentElement);
-  }
-  const running = () => inView && document.visibilityState === "visible";
-
-  const start = async () => {
-    await document.fonts?.load("400 15px Manrope").catch(() => undefined);
-    for (let first = true; ; first = false) {
-      const all: StellaMarkHandle[] = [];
-      const marks: Marks = { all, add: (m) => (all.push(m), m) };
-      const clock = createClock(reduced, running);
-      const root = div({ position: "absolute", inset: "0", opacity: first ? "1" : "0" });
-      stage.replaceChildren(root);
-      const scene: Scene = { root, clock, marks, reduced, mode, win: world };
-      const refs = spec.build(scene);
-      const gate = setInterval(() => all.forEach((m) => (running() ? m.resume() : m.pause())), 250);
-      if (!first) clock.animate(root, [{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
-      await spec.play(scene, refs);
+  const play = async (transition = false) => {
+    for (;;) {
+      const current = build();
+      active = current;
+      sync();
+      const { scene, refs } = current;
+      const { clock } = scene;
+      if (transition) {
+        clock.animate(scene.root, [{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-in-out" });
+        await clock.wait(440);
+        if (active !== current) return;
+        outgoing?.dispose();
+        outgoing = undefined;
+      }
+      const playing = spec.play(scene, refs);
+      if (reduced) await playing;
+      if (active !== current) return;
+      if (!document.documentElement.dataset.demoReady) {
+        document.documentElement.dataset.demoReady = "1";
+        if (requestedReady) announce();
+      }
       if (reduced) {
-        clearInterval(gate);
-        all.forEach((m) => m.pause());
+        scene.marks.all.forEach((m) => m.pause());
         document.documentElement.dataset.done = "1";
         return;
       }
+      await playing;
       await clock.wait(HOLD_MS);
-      clock.animate(root, [{ opacity: 1 }, { opacity: 0 }], { duration: 360, easing: "ease-in" });
-      await clock.wait(380);
-      clearInterval(gate);
-      clock.cancel();
-      all.forEach((m) => m.destroy());
+      if (active !== current) return;
+      scene.marks.all.forEach((m) => m.pause());
+      outgoing = current;
+      transition = true;
     }
   };
-  void start();
+  const resize = () => {
+    const next = layout();
+    const rebuild = next.w !== world.w || next.narrow !== world.narrow;
+    world = next;
+    fit();
+    if (active && rebuild) {
+      active.dispose(); outgoing?.dispose(); outgoing = undefined;
+      void play();
+    }
+  };
+  resize();
+  addEventListener("resize", resize);
+  // The generated page supplies its typeface before this script. Build in the same
+  // task as parsing so its first painted frame is already laid out with that face.
+  if (document.fonts.check("400 15px Manrope")) void play();
+  else void document.fonts.load("400 15px Manrope").catch(() => undefined).then(() => play());
 }

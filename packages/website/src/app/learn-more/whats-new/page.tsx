@@ -11,6 +11,7 @@ import {
   type StellaReleaseNote,
 } from "@stella/contracts/stella-releases";
 import Link from "next/link";
+import posterManifest from "../../../../whats-new-demos/posters/manifest.json";
 import { PageShell } from "@/components/landing/page-shell";
 import pg from "@/components/landing/page.module.css";
 import w from "./whats-new.module.css";
@@ -21,6 +22,50 @@ export const metadata: Metadata = {
     "Every Stella release, in plain English. Each version's highlights up top, the rest tucked just below.",
   alternates: { canonical: "/learn-more/whats-new" },
 };
+
+/**
+ * A demo's first frame (whats-new-demos/posters.ts), shown under its frame until the page inside
+ * paints the same frame; a few-dozen-pixel copy inlined under it is there from the first paint. Below the scene's narrowBelow the demo lays out its narrow window, so the
+ * frame turns square and shows the phone poster; reduced motion opens on the held frame instead.
+ */
+const DEMO_SCENES: Record<string, { narrowBelow: number; tiny?: Record<string, string | undefined> }> = posterManifest.scenes;
+const POSTER_VARIANTS = ["wide-full", "wide-reduce", "phone-full", "phone-reduce"] as const;
+
+function demoLayoutCss(ids: string[]): string {
+  return ids
+    .filter((id) => DEMO_SCENES[id])
+    .map((id) => {
+      const scene = `.${w.demo}[data-demo="${id}"]`;
+      const narrow = `@container (width < ${DEMO_SCENES[id]!.narrowBelow}px)`;
+      return (
+        `${narrow}{${scene}{aspect-ratio:1/1}${scene} .${w.wide}{display:none}${scene} .${w.phone}.${w.full}{display:block}}` +
+        `@media (prefers-reduced-motion: reduce){${narrow}{${scene} .${w.phone}.${w.full}{display:none}${scene} .${w.phone}.${w.reduce}{display:block}}}`
+      );
+    })
+    .join("");
+}
+
+function DemoPosters({ id }: { id: string }) {
+  if (!DEMO_SCENES[id]) return null;
+  return POSTER_VARIANTS.map((variant) => {
+    const [layout, motion] = variant.split("-") as ["wide" | "phone", "full" | "reduce"];
+    const tiny = DEMO_SCENES[id]!.tiny?.[variant];
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- a first frame that must match the page pixel for pixel
+      <img
+        key={variant}
+        className={`${w.poster} ${w[layout]} ${w[motion]}`}
+        src={`/whats-new/demos/posters/${id}-${variant}.webp`}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        style={tiny ? { backgroundImage: `url(${tiny})` } : undefined}
+      />
+    );
+  });
+}
 
 const PRODUCT_LABEL = { Mobile: "Phone", Launcher: "Installer", Backend: "Cloud" } as const;
 
@@ -35,8 +80,10 @@ function ChangeRow({ item }: { item: StellaReleaseNote }) {
 }
 
 export default function WhatsNew() {
+  const demoIds = [...new Set(stellaReleases.flatMap((entry) => (entry.demos ?? []).map((demo) => demo.id)))];
   return (
     <PageShell>
+      <style>{demoLayoutCss(demoIds)}</style>
       <section className={pg.hero} data-tone="light" data-bg="#ffffff">
         <p className={pg.eyebrow}>
           <Link href="/learn-more" className={w.crumb}>
@@ -71,7 +118,8 @@ export default function WhatsNew() {
                 </div>
                 <div className={w.body}>
                   {(entry.demos ?? []).map((demo) => (
-                    <figure key={demo.id} className={w.demo}>
+                    <figure key={demo.id} className={w.demo} data-demo={demo.id}>
+                      <DemoPosters id={demo.id} />
                       <iframe
                         src={releaseDemoUrl(demo, { origin: "" })}
                         title={demo.label}

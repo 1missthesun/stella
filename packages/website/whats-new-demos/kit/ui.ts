@@ -4,6 +4,7 @@
 
 import { createStellaMark, type StellaMarkHandle } from "../../../desktop-rune/ui/ui/stella-character/rig";
 import { ICONS, ICON_TINT, type IconName } from "./icons";
+import { boxSpring, GLASS_CLOSE, type Box, type Clock } from "./motion";
 import { v } from "./theme";
 
 export type Style = Partial<Record<keyof CSSStyleDeclaration, string | number>>;
@@ -90,7 +91,7 @@ export type Marks = { add(mark: StellaMarkHandle): StellaMarkHandle; all: Stella
 
 export function mark(marks: Marks, size: number, state: "idle" | "working" = "idle", reduced = false): { el: HTMLElement; handle: StellaMarkHandle } {
   const host = div({ width: size, height: size, flex: "none", display: "inline-flex" });
-  const handle = marks.add(createStellaMark(host, { size, state, eyeColor: "var(--bg)", glow: false, paused: reduced }));
+  const handle = marks.add(createStellaMark(host, { size, state, eyeColor: "var(--bg)", glow: false, paused: reduced, paintOnCreate: true }));
   return { el: host, handle };
 }
 
@@ -110,14 +111,16 @@ function capsuleButton(name: IconName, label?: string, extra?: Node) {
  */
 export function topBar(root: HTMLElement, marks: Marks, reduced: boolean, focus: "bubble" | "right" = "bubble") {
   const left = div({ ...at(16, 12, 76, 32), ...glass(), borderRadius: 16, display: "flex", alignItems: "center", padding: "0 3px", gap: 2 }, capsuleButton("Bell"), capsuleButton("Clock"));
-  const badge = div({ position: "absolute", right: 3, top: 2, width: 5, height: 5, borderRadius: 3, background: v("primary") });
+  // The AI button's corner badge is the active model's brand (GlobalModelsControl, BADGE_SIZE 9):
+  // Stella's mark while Stella's own AI answers.
+  const badge = div({ position: "absolute", left: 10 + 15 + 6 + measure("AI", 12.5, 500) + 2, top: 2, width: 9, height: 9, display: "flex" }, icon("stellaMark", 9));
   const ai = capsuleButton("Monitor", "AI", badge);
   const right = div({ ...at(WINDOW.w - 16 - 32 - 9 - 151, 12, 151, 32), ...glass(), borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 3px" }, ai, capsuleButton("Settings", "Account"));
   const windowBtn = div({ ...at(WINDOW.w - 16 - 32, 12, 32, 32), ...glass(), borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", color: v("text-base") }, icon("AppWindowMac", 15));
   root.append(left, right, windowBtn);
   const bubble = stellaBubble(root, marks, reduced);
   if (WINDOW.w < 600) for (const el of focus === "bubble" ? [left, right, windowBtn] : [bubble.el]) el.style.display = "none";
-  return { left, right, windowBtn, bubble };
+  return { left, right, windowBtn, bubble, ai, badge };
 }
 
 /** The Stella bubble: a 38pt glass circle with Stella's mark, which widens into `N tasks running`. */
@@ -125,7 +128,7 @@ export function stellaBubble(root: HTMLElement, marks: Marks, reduced: boolean) 
   const m = mark(marks, BUBBLE.mark, "idle", reduced);
   const label = text("", { ...font(13, 500), color: v("text-strong"), opacity: "0" });
   const el = div(
-    { ...at(WINDOW.w / 2 - BUBBLE.size / 2, BUBBLE.y, BUBBLE.size, BUBBLE.size), ...glass(), borderRadius: BUBBLE.size / 2, display: "flex", alignItems: "center", gap: 8, paddingLeft: 8, overflow: "hidden", zIndex: "5" },
+    { ...at(WINDOW.w / 2 - BUBBLE.size / 2, BUBBLE.y, BUBBLE.size, BUBBLE.size), ...glass(), borderRadius: BUBBLE.size / 2, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 8, paddingLeft: 8, overflow: "hidden", zIndex: "5" },
     m.el,
     label,
   );
@@ -147,13 +150,14 @@ export function chatBubble(root: HTMLElement, side: "user" | "assistant", conten
     background: side === "user" ? v("user") : v("assistant"),
     color: side === "user" ? v("user-text") : v("assistant-text"),
     ...font(15, 400, 23),
-    transformOrigin: side === "user" ? "100% 100%" : "0% 0%",
+    transformOrigin: side === "user" ? "100% 100%" : "0% 100%",
   });
   el.textContent = content;
   root.append(el);
-  const lines = Math.max(1, Math.ceil(measure(content, 15) / (Math.min(maxW, col.w - (side === "user" ? 40 : 24)) - 28)));
-  if (lines > 1) el.style.borderRadius = "20px";
-  return { el, y, h: lines * 23 + 15 };
+  // Word wrapping, not total glyph width, determines the following row’s position.
+  const h = el.offsetHeight;
+  if (h > 38) el.style.borderRadius = "20px";
+  return { el, y, h };
 }
 
 let ctx: CanvasRenderingContext2D | null = null;
@@ -196,12 +200,70 @@ export function leftRail(root: HTMLElement, marks: Marks, reduced: boolean, y = 
   return { rail, items };
 }
 
-/** The spinning ring the activity rows show for a running task. */
-export function spinner(size = 15, reduced = false, color = v("text-weak")) {
+/**
+ * The spinning ring the app draws for something running (`spin={0.8}`: a turn every 0.8 s). It turns
+ * on the scene's clock, so it stops with everything else off screen and holds still under reduced motion.
+ */
+export function spinner(clock: Pick<Clock, "animate" | "reduced">, size = 15, color = v("text-weak")) {
   const s = icon("LoaderCircle", size, color);
   s.style.opacity = "0.9";
-  if (!reduced) s.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 900, iterations: Infinity });
+  if (!clock.reduced) clock.animate(s, [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 800, iterations: Infinity, easing: "linear" });
   return s;
+}
+
+/** `--bubble-spring` (chat/bubble-pop.ts): the stops of the app's message entrance curve. */
+const BUBBLE_SPRING = [0, 0.069, 0.222, 0.403, 0.577, 0.725, 0.841, 0.924, 0.979, 1.012, 1.029, 1.034, 1.033, 1.028, 1.022, 1.016, 1.011, 1.006, 1];
+
+/**
+ * A chat message arriving as the app's bubble-pop does: it rises 14px and grows from 84% about its
+ * bottom corner over 360 ms on the bubble spring. The reply fades in over its first 120 ms; your own
+ * message is opaque from its first frame (it rises over the message box) and only grows in.
+ */
+export function bubblePop(clock: Pick<Clock, "animate">, el: HTMLElement, side: "user" | "assistant", rise = 14) {
+  const fadeIn = (t: number) => (t >= 1 ? 1 : 1 - Math.pow(1 - t, 2.2));
+  const frames: Keyframe[] = [];
+  for (let ms = 0; ms <= 360; ms += 10) {
+    const x = (ms / 360) * (BUBBLE_SPRING.length - 1);
+    const i = Math.min(BUBBLE_SPRING.length - 2, Math.floor(x));
+    const p = BUBBLE_SPRING[i]! + (BUBBLE_SPRING[i + 1]! - BUBBLE_SPRING[i]!) * (x - i);
+    frames.push({ offset: ms / 360, opacity: side === "user" ? 1 : fadeIn(ms / 120), transform: `translateY(${(rise * (1 - p)).toFixed(2)}px) scale(${(0.84 + 0.16 * p).toFixed(4)})` });
+  }
+  el.style.transformOrigin = side === "user" ? "100% 100%" : "0% 100%";
+  return clock.animate(el, frames, { duration: 360, easing: "linear" });
+}
+
+/** One continuous surface on close: the panel's text shrinks and yields to the real trigger
+ * glyph while the glass is still moving. No empty shell and no second translucent button. */
+export async function foldIntoControl(clock: Clock, panel: HTMLElement, content: HTMLElement, control: HTMLElement, from: Box, to: Box) {
+  const glyph = control.firstElementChild!;
+  const b = getComputedStyle(control);
+  // The glyph keeps the control's own colour and opacity while it rides in the panel, so handing it
+  // back is not a visible change.
+  const seat = div({ position: "absolute", inset: "0", display: "grid", placeItems: "center", color: b.color, opacity: "0" }, glyph);
+  panel.append(seat);
+  const close = boxSpring(from, to, GLASS_CLOSE);
+  // The panel's text shrinks out as the glyph comes in on the same frames: the two overlap, so
+  // the surface is never empty between them.
+  const scaleAt = (f: Keyframe) => Math.min(1, parseFloat(String(f.width)) / from.w, parseFloat(String(f.height)) / from.h);
+  const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+  content.style.transformOrigin = "0 0";
+  clock.animate(content, close.frames.map((f) => {
+    const k = scaleAt(f);
+    return { offset: f.offset, transform: `scale(${k})`, opacity: clamp01((k - 0.5) / 0.5) };
+  }), { duration: close.duration });
+  clock.animate(seat, close.frames.map((f) => ({ offset: f.offset, opacity: f.offset === 0 ? 0 : clamp01((0.9 - scaleAt(f)) / 0.4) })), { duration: close.duration });
+  clock.animate(panel, close.frames, { duration: close.duration });
+  // Take on the idle control's glass (its sheen and backdrop) while moving, and match its rim and
+  // tint by the end, before trading the settled shell for that control.
+  const a = getComputedStyle(panel);
+  panel.style.backgroundImage = b.backgroundImage;
+  panel.style.backdropFilter = b.backdropFilter;
+  (panel.style as unknown as Record<string, string>).webkitBackdropFilter = (b as unknown as Record<string, string>).webkitBackdropFilter ?? b.backdropFilter;
+  clock.animate(panel, [{ backgroundColor: a.backgroundColor, boxShadow: a.boxShadow }, { backgroundColor: b.backgroundColor, boxShadow: b.boxShadow }], { duration: close.duration });
+  await clock.wait(close.duration + 16);
+  control.prepend(glyph);
+  clock.animate(control, [{ opacity: 1 }, { opacity: 1 }], { duration: 0 });
+  panel.style.display = "none";
 }
 
 /** A press on a glass control: it squeezes slightly and flashes, peaking 40% of the way in. */

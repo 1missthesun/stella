@@ -97,6 +97,8 @@ export interface CreateStellaMarkOptions {
   followPointer?: boolean;
   interactive?: boolean;
   paused?: boolean;
+  /** Draw the initial pose before returning, even if frame callbacks are suspended. */
+  paintOnCreate?: boolean;
 
   visibilityGate?: boolean;
   maxFps?: number;
@@ -1116,7 +1118,10 @@ export function createStellaMark(
     env.t = activity ? 1 : 0;
   }
   syncBounce();
-  wake();
+  if (o.paintOnCreate) {
+    running = true;
+    frame(performance.now());
+  } else wake();
 
   return {
     el: frameEl,

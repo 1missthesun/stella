@@ -10,6 +10,7 @@ import { CloudAppViewer } from "@/features/cloud/CloudAppViewer";
 import { cloudAppTitles } from "@/features/cloud/cloud-app-title-store";
 import { cloudAppIdFromLocation } from "@/features/cloud/open-cloud-app-panel";
 import { createElement } from "react";
+import { translateNow } from "@/shared/i18n/active-translator";
 import { uiState } from "@/platform/ui-state";
 import type {
   DisplayPayload,
@@ -130,10 +131,27 @@ const filePathForMediaItem = (item: GeneratedMediaItem): string | undefined => {
 const basename = (filePath: string): string =>
   filePath.split(/[\\/]/).pop() || filePath;
 
+/** A file named by its job (a UUID or a long hex id, maybe with `_<n>`) says nothing to a person. */
+const MACHINE_NAME = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9]{20,})(?:[_-]\d+)?(?:\.[A-Za-z0-9]+)?$/i;
+const MEDIA_TITLE_MAX = 60;
+
+const mediaKindLabel = (asset: GeneratedMediaItem["asset"]): string | null => {
+  switch (asset.kind) {
+    case "image": return translateNow("app.media.studio.categoryImage");
+    case "video": return translateNow("app.media.studio.categoryVideo");
+    case "audio": return translateNow("app.media.studio.categoryAudio");
+    default: return null;
+  }
+};
+
+/** A generated file's title: what it was made from (its prompt), else its file name, else what it is. */
 const titleForMediaItem = (item: GeneratedMediaItem): string => {
+  const prompt = item.prompt?.trim().split("\n")[0]?.trim();
+  if (prompt) return prompt.length > MEDIA_TITLE_MAX ? `${prompt.slice(0, MEDIA_TITLE_MAX - 1).trimEnd()}…` : prompt;
   const filePath = filePathForMediaItem(item);
-  if (filePath) return basename(filePath);
-  return item.prompt?.trim() || "Text";
+  const name = filePath ? basename(filePath) : "";
+  if (name && !MACHINE_NAME.test(name)) return name;
+  return mediaKindLabel(item.asset) ?? (name || "Text");
 };
 
 const toFileEntry = (item: GeneratedMediaItem): FileEntry => {
@@ -421,7 +439,7 @@ const localPayloadToTabSpec = (
 
     case "media": {
       if (payload.cloudDrivePath) {
-        const item: GeneratedMediaItem = { id: idForMediaPayload(payload), asset: payload.asset, createdAt: payload.createdAt };
+        const item: GeneratedMediaItem = { id: idForMediaPayload(payload), asset: payload.asset, createdAt: payload.createdAt, ...(payload.prompt ? { prompt: payload.prompt } : {}) };
         return { id: item.id, kind: displayTabKindForPayload(payload), title: titleForMediaItem(item),
           render: () => createElement(MediaTabContent, { item }) };
       }

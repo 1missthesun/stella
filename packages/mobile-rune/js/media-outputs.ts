@@ -82,9 +82,24 @@ const saveOutput = (url: string, fileName: string): Promise<SaveResult> => {
   return saving;
 };
 
+const SAVED_IN = "/media-outputs/";
+
+/** Where a saved file is now. iOS moves the app's data folder on an update (and a reinstall), so a
+ * path remembered before it (an open viewer, a chat's card) names the old folder: the file is found
+ * by its name in today's. */
+const currentPath = (path: string): string | null => {
+  if (path.includes("/../")) return null;
+  if (path.startsWith(`${folder()}/`)) return path;
+  const at = path.lastIndexOf(SAVED_IN);
+  if (at < 0) return null;
+  const name = path.slice(at + SAVED_IN.length);
+  return name && safeName(name) === name ? `${folder()}/${name}` : null;
+};
+
 /** A file this saved, for the card to show; null for any other path (those are read from the Drive). */
-const read = (path: string, maxBytes?: number): ReadResult | null => {
-  if (!path.startsWith(`${folder()}/`) || path.includes("/../")) return null;
+const read = (remembered: string, maxBytes?: number): ReadResult | null => {
+  const path = currentPath(remembered);
+  if (!path) return null;
   const size = __native.fileSize(path);
   if (size <= 0) return null;
   const limit = maxBytes !== undefined && maxBytes < size ? maxBytes : size;

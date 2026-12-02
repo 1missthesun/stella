@@ -41,6 +41,9 @@ const easeOut = (t: number) => {
   return by((lo + hi) / 2);
 };
 
+/** How far below its resting place the entrance draws the bubble `ms` into it (the rise still to go). */
+export const bubblePopDrop = (ms: number) => RISE * (1 - spring(ms / BUBBLE_POP_MS));
+
 /** The entrance from `fromMs` into it (a row that mounts late picks it up where Electron's negative delay would). */
 export function bubblePopLoop(fromMs: number, origin: [number, number]): Loop {
   const start = Math.min(BUBBLE_POP_MS - STEP_MS, Math.max(0, Math.round(fromMs / STEP_MS) * STEP_MS));
@@ -56,12 +59,13 @@ export function bubblePopLoop(fromMs: number, origin: [number, number]): Loop {
 /**
  * The bubble-pop loop for a row that arrived at `arrivedAt` (`performance.now()`), while it plays.
  * `fresh` stays true for a row that arrived within the entrance, as desktop-ui's `useEntrance`
- * reports a non-null delay.
+ * reports a non-null delay. `null` holds the entrance back (the row isn't shown yet): it starts
+ * from its first frame at the time it is given next.
  */
-export function useBubblePop(arrivedAt: number | undefined, origin: [number, number]): { fresh: boolean; loop: Loop | undefined } {
+export function useBubblePop(arrivedAt: number | null | undefined, origin: [number, number]): { fresh: boolean; loop: Loop | undefined } {
   const [pop, setPop] = useState<{ arrivedAt: number; loop: Loop | undefined; endsAt: number } | null>(null);
   let current = pop;
-  if (arrivedAt !== undefined && pop?.arrivedAt !== arrivedAt) {
+  if (arrivedAt != null && pop?.arrivedAt !== arrivedAt) {
     const elapsed = performance.now() - arrivedAt;
     current = { arrivedAt, loop: elapsed < BUBBLE_POP_MS - STEP_MS ? bubblePopLoop(elapsed, origin) : undefined, endsAt: arrivedAt + BUBBLE_POP_MS };
     setPop(current);
@@ -75,5 +79,5 @@ export function useBubblePop(arrivedAt: number | undefined, origin: [number, num
     return () => clearTimeout(timer);
   }, [playing, endsAt]);
   const live = current && current.arrivedAt === arrivedAt ? current : null;
-  return { fresh: Boolean(live?.loop), loop: live?.loop };
+  return { fresh: arrivedAt === null || Boolean(live?.loop), loop: arrivedAt === null ? undefined : live?.loop };
 }

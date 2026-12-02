@@ -12,6 +12,7 @@ const MAX_HELD_BYTES = 60 * 32_000;
 
 export type CaptureEvent =
   | { event: "live" }
+  | { event: "signal" }
   | { event: "ended" }
   | { event: "failed"; message: string };
 
@@ -48,6 +49,9 @@ export class MacHelperMicrophoneCapture {
   prepare(): boolean {
     return this.isAllowed() && this.ensureChild() !== null;
   }
+
+  /** The helper opens CoreAudio on its `start` in ~35 ms: nothing to open ahead. */
+  warm(): void {}
 
   open(id: string, unclaimedMs: number): boolean {
     if (this.current?.id === id) return true;

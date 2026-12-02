@@ -301,8 +301,8 @@ function ComposerImpl({
               isTranscribing={dictation.isTranscribing}
               disabled={dictation.isTranscribing}
               onPress={dictation.toggle}
-              onHover={(inside) => inside && dictation.prewarm()}
-              onFocus={(isFocused) => isFocused && dictation.prewarm()}
+              onHover={(inside) => inside && dictation.prewarm({ microphone: true })}
+              onFocus={(isFocused) => isFocused && dictation.prewarm({ microphone: true })}
               title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
             />
             {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={Boolean(uiState.isVoiceRtcActive)} onPress={toggleRealtimeVoice} /> : null}

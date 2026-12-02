@@ -488,6 +488,12 @@ export const createDictationApi = (options) => {
                     captureReady = payload?.ready === true;
                     return { native: captureReady && capture.prepare() };
                 },
+                captureWarm: notify(
+                    /** @type {() => unknown} */ (() => {
+                        if (captureReady)
+                            capture.warm();
+                    }),
+                ),
                 captureArm: notify(
                     /** @type {(payload: { captureId: string }) => unknown} */ ((payload) => {
                         if (typeof payload?.captureId === "string" && payload.captureId)

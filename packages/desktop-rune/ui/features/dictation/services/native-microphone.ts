@@ -4,6 +4,8 @@ const DRAIN_TIMEOUT_MS = 500;
 
 type NativeCaptureHandlers = {
   onAudio: (pcm: Int16Array) => void;
+  /** The device delivered sound: the microphone works, however quiet the audio so far. */
+  onSignal: () => void;
   onFailed: (message: string) => void;
 };
 
@@ -44,6 +46,9 @@ export const reportDictationReady = async (ready: boolean): Promise<void> => {
 export const armNativeMicrophone = (captureId: string): void =>
   api()?.captureArm?.({ captureId });
 
+/** A dictation is likely soon: the host opens the device ahead of the press where that is slow. */
+export const warmNativeMicrophone = (): void => api()?.captureWarm?.();
+
 export const discardNativeCapture = (captureId: string): void => {
   if (!captures.has(captureId)) api()?.captureClose?.({ captureId, discard: true });
 };
@@ -82,6 +87,10 @@ export class NativeCapture {
 
   handleEvent(event: DictationCaptureEvent): void {
     if (this.over || event.event === "live") return;
+    if (event.event === "signal") {
+      this.handlers.onSignal();
+      return;
+    }
     const expected = this.settleDrain !== null || !this.opened;
     this.finish();
     if (!expected) this.handlers.onFailed(event.message ?? "The microphone stopped.");

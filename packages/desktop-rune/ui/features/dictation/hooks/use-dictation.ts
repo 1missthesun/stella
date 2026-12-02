@@ -102,7 +102,8 @@ interface UseDictationOptions {
 }
 
 interface UseDictationResult {
-  prewarm: () => void;
+  /** `microphone`: the pointer or focus is on the microphone button (a press is likely next). */
+  prewarm: (intent?: { microphone?: boolean }) => void;
   arm: (event: { button: number }) => void;
   isRecording: boolean;
   isRecordingVisible: boolean;
@@ -462,12 +463,12 @@ export const useDictation = ({
     [],
   );
 
-  const prewarm = useCallback(() => {
+  const prewarm = useCallback((intent: { microphone?: boolean } = {}) => {
     const route = cachedDictationRoute();
     if (route === "streaming") prewarmDictationSocket();
     else prewarmDictation();
     if (!disabledRef.current && route !== null && route !== "needs-key") {
-      warmDictationAudio();
+      warmDictationAudio(intent);
     }
   }, []);
 

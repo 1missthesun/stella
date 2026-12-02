@@ -16,6 +16,7 @@ import {
   NativeCapture,
   nativeMicrophoneReady,
   nativeMicrophoneSupported,
+  warmNativeMicrophone,
 } from "./native-microphone";
 import { onDeviceDictationAvailable, OnDeviceDictationStream } from "./on-device-dictation";
 import { PcmRecording } from "./pcm-recording";
@@ -348,8 +349,10 @@ export async function ensureDictationSuperFastWarm(): Promise<void> {
   await setDictationSuperFastModeEnabled(true);
 }
 
-export function warmDictationAudio(): void {
+/** `microphone`: the pointer or focus is on the microphone button, so a press is likely next. */
+export function warmDictationAudio(intent: { microphone?: boolean } = {}): void {
   if (!nativeMicrophoneReady()) warmCapture.warmForIntent();
+  else if (intent.microphone) warmNativeMicrophone();
 }
 
 export function armBrowserMicrophone(): void {
@@ -573,6 +576,13 @@ export class DictationSession {
             native.discard();
             void this.onNativeFailed("It delivered only silence.");
           }
+        },
+        // Sound below one 16-bit step still proves the microphone works (a Windows array's
+        // effects chain hands over little else for its first ~0.6 s).
+        onSignal: () => {
+          if (this.heard) return;
+          this.heard = true;
+          this.markLive();
         },
         onFailed: (message) => void this.onNativeFailed(message),
       });

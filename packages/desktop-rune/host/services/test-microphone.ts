@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 
-export type MicEvent = { gen: number; kind: "live" | "audio" | "ended" | "failed"; pcm?: string; message?: string };
+export type MicEvent = { gen: number; kind: "live" | "signal" | "audio" | "ended" | "failed"; pcm?: string; message?: string };
 
 export type MicSource = {
   start(gen: number): void;

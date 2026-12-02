@@ -232,7 +232,7 @@ export type EngineEvent =
   /** A global input event in uiohook's shape (see engine/src/inputhook.rs). */
   | ({ t: "inputhook"; type: InputHookType } & InputHookEvent)
   | { t: "audio"; id: string; kind: "ended" | "error"; message?: string }
-  | { t: "mic"; gen: number; kind: "live" | "audio" | "ended" | "failed"; ms?: number; pcm?: string; message?: string }
+  | { t: "mic"; gen: number; kind: "live" | "signal" | "audio" | "ended" | "failed"; ms?: number; pcm?: string; message?: string }
   /** A Stella View's run (engine/src/views.rs): one wake-up's posts, a warning, or how it ended. */
   | { t: "views"; id: string; gen: number; kind: "posts" | "warning" | "exit"; posts?: unknown[]; message?: string; exit?: "finished" | "failed" | "stopped" }
   /** The display frame `views.frame` asked for (id ""): epoch ms it was encoded, began and is due on screen, and the refresh rate. */
@@ -524,6 +524,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     mic: {
       start: (gen: number) => command({ cmd: "mic.start", gen }),
       stop: (gen: number) => command({ cmd: "mic.stop", gen }),
+      /** Opens the default input ahead of a `start` without starting it (Windows; engines with the `mic-prepare` feature). */
+      prepare: () => command({ cmd: "mic.prepare" }),
     },
     /** Where the device is, from the OS location service (GeoClue on Linux); rejects where there is none. Accuracy in metres. */
     location: (timeoutMs?: number) => request<{ latitude: number; longitude: number; accuracy: number; source: string }>("location.get", timeoutMs ? { timeoutMs } : {}),

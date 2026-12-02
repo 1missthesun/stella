@@ -166,7 +166,8 @@ export type OnDeviceTranscript = { text: string; words: TranscriptWord[] };
 
 export type DictationCaptureEvent = {
   captureId: string;
-  event: "live" | "ended" | "failed";
+  /** `signal`: the device delivered sound (a sample that isn't exactly zero), so the microphone works. */
+  event: "live" | "signal" | "ended" | "failed";
   message?: string;
 };
 

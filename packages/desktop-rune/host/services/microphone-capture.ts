@@ -1,13 +1,22 @@
 // The dictation microphone. main/services/microphone-capture.ts streams the mic
 // through the macOS-only `mic_capture` helper; on Linux and Windows the engine captures the
 // default input (engine/src/mic.rs) in the same format, so a dictation opens no WebView. macOS
-// keeps that helper.
+// keeps that helper. Besides the audio, the engine reports `signal` once the device delivered
+// sound, which tells a working microphone from one the system mutes (zeros) sooner than the
+// 16-bit audio can: a Windows laptop array's effects chain hands over sound below one 16-bit step
+// for its first ~0.6 s.
 
 import { MacHelperMicrophoneCapture, type CaptureEvent, type CaptureSink } from "../../main/services/microphone-capture";
 import { engine, onEngine } from "../platform/engine";
 import { testMicrophone, type MicEvent, type MicSource } from "./test-microphone";
 
 const MAX_HELD_BYTES = 60 * 32_000;
+
+/** Whether the running engine opens the input ahead of a start (`mic.prepare`); older engines don't know it. */
+const enginePreparesMic = () => (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("mic-prepare");
+
+/** What a capture reports before its end: they replay to a window that claims it late. */
+const progress = (event: CaptureEvent) => event.event === "live" || event.event === "signal";
 
 type Capture = {
   id: string;
@@ -40,6 +49,14 @@ export class MicrophoneCapture {
     return this.isAllowed() && this.mic() !== null;
   }
 
+  /** A dictation is likely soon (the pointer is on the microphone button): the engine opens the
+   * input now, unstarted, so the press doesn't wait for the device (~0.8 s for a Windows laptop's
+   * array after it sat idle). */
+  warm(): void {
+    if (this.test || this.current || !this.isAllowed() || !enginePreparesMic()) return;
+    engine()?.mic.prepare();
+  }
+
   open(id: string, unclaimedMs: number): boolean {
     if (this.current?.id === id) return true;
     const mic = this.mic();
@@ -68,11 +85,11 @@ export class MicrophoneCapture {
     capture.unclaimedTimer = null;
     capture.sink = sink;
     const events = capture.heldEvents.splice(0);
-    const ended = events.filter((event) => event.event !== "live");
-    if (events.length > ended.length) sink.event({ event: "live" });
+    if (events.some((event) => event.event === "live")) sink.event({ event: "live" });
     for (const pcm of capture.held.splice(0)) sink.audio(pcm);
     capture.heldBytes = 0;
-    for (const event of ended) this.deliver(capture, event);
+    if (events.some((event) => event.event === "signal")) sink.event({ event: "signal" });
+    for (const event of events) if (!progress(event)) this.deliver(capture, event);
     return true;
   }
 
@@ -129,7 +146,7 @@ export class MicrophoneCapture {
       capture.heldEvents.push(event);
       return;
     }
-    if (event.event !== "live") this.forget(capture);
+    if (!progress(event)) this.forget(capture);
     capture.sink.event(event);
   }
 
@@ -137,7 +154,7 @@ export class MicrophoneCapture {
     const capture = this.current;
     if (!capture || capture.generation !== event.gen) return;
     if (event.kind === "audio" && event.pcm) this.onAudio(capture, Buffer.from(event.pcm, "base64"));
-    else if (event.kind === "live" || event.kind === "ended") this.deliver(capture, { event: event.kind });
+    else if (event.kind === "live" || event.kind === "signal" || event.kind === "ended") this.deliver(capture, { event: event.kind });
     else if (event.kind === "failed") this.deliver(capture, { event: "failed", message: event.message ?? "The microphone could not be opened." });
   }
 

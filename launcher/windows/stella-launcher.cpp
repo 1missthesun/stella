@@ -232,9 +232,15 @@ static string isoNow() {
 struct LauncherError {
     string message;
     bool retryDownload = false;
+    bool retryBundle = false;
 };
 [[noreturn]] static void fail(const string &message) { throw LauncherError{message}; }
 [[noreturn]] static void downloadFailed(const string &message) { throw LauncherError{message, true}; }
+[[noreturn]] static void bundleDownloadFailed(const string &message) { throw LauncherError{message, false, true}; }
+
+static bool hexDigest(const string &s, size_t n) {
+    return s.size() == n && s.find_first_not_of("0123456789abcdefABCDEF") == string::npos;
+}
 
 static bool retryableHttpStatus(DWORD status) {
     return status == 408 || status == 429 || (status >= 500 && status <= 599);
@@ -619,22 +625,26 @@ static double envSeconds(const wchar_t *name, double fallback) {
 enum class SetupConnection { Normal, Prefetch, Foreground, Hydrate };
 static thread_local SetupConnection tSetupConnection = SetupConnection::Normal;
 static std::atomic<bool> gCancelConnectionWait{false}, gHydrationConnectionWaiting{false};
-static constexpr char kWaitingForConnection[] = "Waiting for your connection…";
+enum class SetupWait { None, Connection, Bundle };
+static const char *setupWaitText(SetupWait waiting) {
+    return waiting == SetupWait::Connection ? "Waiting for your connection…" : "Retrying Stella’s download…";
+}
 struct SetupConnectionScope {
     SetupConnection before = tSetupConnection;
     explicit SetupConnectionScope(SetupConnection lane) { tSetupConnection = lane; }
     ~SetupConnectionScope() { tSetupConnection = before; }
 };
 struct SetupConnectionCancelled {};
-static void setupConnectionWaiting(bool waiting);
+static void setSetupWait(SetupWait waiting);
 
 class SetupBackoff {
 public:
     SetupBackoff() : lastProgress_(GetTickCount64()) {}
-    ~SetupBackoff() { if (waiting_) setupConnectionWaiting(false); }
+    ~SetupBackoff() { if (waiting_ != SetupWait::None) setSetupWait(SetupWait::None); }
 
     bool wait(const LauncherError &e, bool madeProgress = false) {
-        if (!e.retryDownload || tSetupConnection == SetupConnection::Prefetch || tSetupConnection == SetupConnection::Normal)
+        if ((!e.retryDownload && !e.retryBundle) || tSetupConnection == SetupConnection::Prefetch ||
+            tSetupConnection == SetupConnection::Normal)
             return false;
         const ULONGLONG now = GetTickCount64();
         if (madeProgress) { lastProgress_ = now; round_ = 0; }
@@ -647,8 +657,11 @@ public:
         static const DWORD delays[] = {2000, 5000, 10000, 20000, 40000, 60000};
         const size_t last = sizeof(delays) / sizeof(*delays) - 1;
         const DWORD waitMs = (DWORD)std::min<ULONGLONG>(delays[std::min(round_++, last)], budget - elapsed);
-        if (!waiting_) { setupConnectionWaiting(true); waiting_ = true; }
-        LOG("%s: waiting for connection; retry in %.1fs (%s)", hydrate ? "hydrate" : "install", waitMs / 1000.0, e.message.c_str());
+        const SetupWait next = e.retryDownload ? SetupWait::Connection : SetupWait::Bundle;
+        if (waiting_ != next) { setSetupWait(next); waiting_ = next; }
+        LOG("%s: %s; retry in %.1fs (%s)", hydrate ? "hydrate" : "install",
+            next == SetupWait::Connection ? "waiting for connection" : "waiting for the published bundle",
+            waitMs / 1000.0, e.message.c_str());
         const ULONGLONG until = now + waitMs;
         for (ULONGLONG at = GetTickCount64(); at < until; at = GetTickCount64()) {
             if (!hydrate && gCancelConnectionWait) throw SetupConnectionCancelled{};
@@ -661,7 +674,7 @@ public:
 private:
     ULONGLONG lastProgress_;
     size_t round_ = 0;
-    bool waiting_ = false;
+    SetupWait waiting_ = SetupWait::None;
 };
 
 template <typename Work> static auto retrySetupNetwork(Work work) -> decltype(work()) {
@@ -1510,7 +1523,7 @@ static unsigned long long downloadBytes(const wstring &path) {
                ? ((unsigned long long)info.nFileSizeHigh << 32) | info.nFileSizeLow : 0;
 }
 
-static void downloadOnce(const string &url, const wstring &dest, const string &sha256) {
+static void downloadOnce(const string &url, const wstring &dest, const string &sha256, bool bundle) {
     wstring staging = dest + L".download";
     unsigned long long offset = downloadBytes(staging);
     if (!offset || _stricmp(sha256File(staging).c_str(), sha256.c_str()) != 0) {
@@ -1522,12 +1535,15 @@ static void downloadOnce(const string &url, const wstring &dest, const string &s
         if (r.status != 200 && r.status != 206) {
             const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
             if (retryableHttpStatus(r.status)) downloadFailed(reason);
+            if (bundle && (r.status == 404 || r.status == 410)) bundleDownloadFailed(reason);
             fail(reason);
         }
         string actual = sha256File(staging);
         if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
             DeleteFileW(staging.c_str());
-            fail("Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".");
+            const string reason = "Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".";
+            if (bundle) bundleDownloadFailed(reason);
+            fail(reason);
         }
     }
     if (!MoveFileExW(staging.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -1539,7 +1555,7 @@ static void downloadOnce(const string &url, const wstring &dest, const string &s
 // GitHub release downloads answer 502/504 or time out (error 12002) for
 // minutes at a time, so a GitHub asset is fetched from Stella's mirror of it
 // first.
-static void download(const string &url, const wstring &dest, const string &sha256) {
+static void download(const string &url, const wstring &dest, const string &sha256, bool bundle = false) {
     if (exists(dest) && _stricmp(sha256File(dest).c_str(), sha256.c_str()) == 0) return;
     static const string kGitHub = "https://github.com/";
     vector<string> sources;
@@ -1562,7 +1578,7 @@ static void download(const string &url, const wstring &dest, const string &sha25
             const auto &source = sources[i];
             try {
                 ULONGLONG started = GetTickCount64();
-                downloadOnce(source, dest, sha256);
+                downloadOnce(source, dest, sha256, bundle);
                 unsigned long long size = downloadBytes(dest);
                 size_t hostStart = source.find("://");
                 hostStart = hostStart == string::npos ? 0 : hostStart + 3;
@@ -1574,12 +1590,12 @@ static void download(const string &url, const wstring &dest, const string &sha25
                 return;
             } catch (const LauncherError &e) {
                 logLine("install: " + e.message);
-                if (e.retryDownload) transient = e;
+                if (e.retryDownload || e.retryBundle) transient = e;
                 else skip[i] = true; // A missing mirror can still fall back to the pinned origin.
                 lastError = e;
             }
         }
-        if (!transient.retryDownload) throw lastError;
+        if (!transient.retryDownload && !transient.retryBundle) throw lastError;
         if (!backoff.wait(transient, downloadBytes(partial) > before)) throw transient;
     }
 }
@@ -1794,7 +1810,7 @@ public:
     virtual Choice idle() = 0;
     virtual void starting(const string &status, double from, double to, bool show) = 0;
     virtual void running() = 0;
-    virtual void waitingForConnection(bool waiting) = 0;
+    virtual void setupWait(SetupWait waiting) = 0;
     virtual Choice failed(const Recovery &recovery) = 0;
     virtual Choice changed(const OutsideChanges &changes, bool hasKnownGood) = 0;
     virtual void installInfo(const string &version, bool hasKnownGood) {}
@@ -1986,8 +2002,8 @@ public:
         if (show) gProgress.show(status);
     }
     void running() override { gProgress.hide(); }
-    void waitingForConnection(bool waiting) override {
-        gProgress.show(waiting ? kWaitingForConnection : status_);
+    void setupWait(SetupWait waiting) override {
+        gProgress.show(waiting == SetupWait::None ? status_ : setupWaitText(waiting));
     }
 private:
     string status_;
@@ -2542,9 +2558,9 @@ public:
     void hideHold(bool painted) override { PostMessageW(hwnd_, WM_UI_HOLD_HIDE, painted, 0); }
     void holdIncoming(DWORD pid) override { PostMessageW(hwnd_, WM_UI_HOLD_INCOMING, pid, 0); }
 
-    void waitingForConnection(bool waiting) override {
-        update([&] { waitingForConnection_ = waiting; });
-        if (waiting) setVisible(true);
+    void setupWait(SetupWait waiting) override {
+        update([&] { setupWait_ = waiting; });
+        if (waiting != SetupWait::None) setVisible(true);
     }
 
     void running() override {
@@ -2663,7 +2679,8 @@ private:
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
     bool hasKnownGood_ = false, wantVisible_ = false;
-    bool startingCaptured_ = false, toured_ = false, waitingForConnection_ = false;
+    bool startingCaptured_ = false, toured_ = false;
+    SetupWait setupWait_ = SetupWait::None;
     Choice command_ = Choice::None;
     int captureRequests_ = 0, capturesDone_ = 0;
 
@@ -3280,8 +3297,8 @@ private:
                 cond_.notify_all();
                 return;
             }
-            if (waitingForConnection_) {
-                LOG("ui: closed while waiting for connection; cancelling setup");
+            if (setupWait_ != SetupWait::None) {
+                LOG("ui: closed while waiting for a download; cancelling setup");
                 gCancelConnectionWait = true;
             }
             wantVisible_ = false;
@@ -3310,7 +3327,7 @@ private:
             LuiState st;
             memset(&st, 0, sizeof(st));
             st.phase = luiPhase(phase_);
-            st.status = starting && waitingForConnection_ ? kWaitingForConnection : status_.c_str();
+            st.status = starting && setupWait_ != SetupWait::None ? setupWaitText(setupWait_) : status_.c_str();
             st.reason = reason_.c_str();
             st.title = failed ? title_.c_str() : "";
             st.version = version_.c_str();
@@ -3776,10 +3793,6 @@ static DWORD parentProcessId(DWORD pid) {
     return parent;
 }
 
-// The app bundle the backend offers a first install: bootstrap's "channels.rune.bundle", else its
-// "bundle" (main's).
-static string gBundleManifest;
-
 static bool electronForced();
 
 // Whether this install follows rune, whose versions have no Electron: only where a version without
@@ -3861,7 +3874,10 @@ template <typename Body> static void withUpstreamBranch(Body body) {
     }
 }
 
-static void bootstrapAccess(string &remote, string &token, bool setup = false) {
+// The app bundle offered by a valid bootstrap reply: channels.rune.bundle, or main's bundle.
+// A malformed reply is not evidence the backend doesn't serve a bundle.
+static void bootstrapAccess(string &remote, string &token, bool setup = false,
+                            string *manifestOut = nullptr, bool requireBundle = false) {
     wstring base = backendURL();
     while (!base.empty() && base.back() == L'/') base.pop_back();
     wstring url = base + L"/api/app-source/bootstrap";
@@ -3871,31 +3887,38 @@ static void bootstrapAccess(string &remote, string &token, bool setup = false) {
         if (response.status != 200) {
             const string reason = format("The app source bootstrap returned HTTP %lu.", response.status);
             if (retryableHttpStatus(response.status)) downloadFailed(reason);
+            if (requireBundle && (response.status == 404 || response.status == 410)) bundleDownloadFailed(reason);
             fail(reason);
         }
-        return response;
+        std::unique_ptr<mj_value, decltype(&mj_free)> json(mj_parse(response.body.data(), response.body.size()), mj_free);
+        auto badReply = [&](const string &reason) {
+            if (manifestOut) bundleDownloadFailed(reason);
+            fail(reason);
+        };
+        if (!json || json->type != MJ_OBJECT) badReply("The app source bootstrap returned an unexpected body.");
+        const mj_value *body = mj_get(json.get(), "upstream");
+        if (!body) body = json.get();
+        const char *rm = mj_get_string(body, "remote"), *tk = mj_get_string(body, "token");
+        if (!rm || !*rm || !tk) badReply("The app source bootstrap response has no remote and token.");
+        if (manifestOut) {
+            auto readOffer = [&](const mj_value *envelope) -> const char * {
+                const mj_value *offer = mj_get(envelope, "bundle");
+                if (!offer || offer->type == MJ_NULL) return nullptr;
+                const char *manifest = mj_get_string(offer, "manifest");
+                if (!manifest || !*manifest) bundleDownloadFailed("The app source bootstrap returned an invalid bundle offer.");
+                return manifest;
+            };
+            const char *manifest = followedUpstreamBranch() == kRuneUpstreamBranch
+                ? readOffer(mj_get(mj_get(json.get(), "channels"), kRuneUpstreamBranch)) : nullptr;
+            if (!manifest) manifest = readOffer(json.get());
+            if (!manifest && requireBundle) bundleDownloadFailed("Stella has no published bundle offer yet.");
+            *manifestOut = manifest ? manifest : "";
+        }
+        remote = rm;
+        token = tk;
     };
-    HttpResponse r = setup ? retrySetupNetwork(get) : get();
-    mj_value *json = mj_parse(r.body.data(), r.body.size());
-    if (!json) fail("The app source bootstrap returned an unexpected body.");
-    {
-        const char *manifest =
-            followedUpstreamBranch() == kRuneUpstreamBranch
-                ? mj_get_string(mj_get(mj_get(mj_get(json, "channels"), kRuneUpstreamBranch), "bundle"), "manifest")
-                : nullptr;
-        if (!manifest || !*manifest) manifest = mj_get_string(mj_get(json, "bundle"), "manifest");
-        gBundleManifest = manifest ? manifest : "";
-    }
-    const mj_value *body = mj_get(json, "upstream");
-    if (!body) body = json;
-    const char *rm = mj_get_string(body, "remote"), *tk = mj_get_string(body, "token");
-    if (!rm || !tk) {
-        mj_free(json);
-        fail("The app source bootstrap response has no remote and token.");
-    }
-    remote = rm;
-    token = tk;
-    mj_free(json);
+    if (setup) retrySetupNetwork(get);
+    else get();
 }
 
 static void cloneSource() {
@@ -6217,15 +6240,17 @@ static void resetInstallState() {
 }
 
 static void reinstall() {
+    if (hydrationRunning()) fail("Stella is still finishing setup. Try again once it has finished.");
     if (exists(P.app())) {
         wstring aside = P.installRoot() + L"\\app.previous-" + std::to_wstring((long long)time(nullptr));
         if (!MoveFileExW(P.app().c_str(), aside.c_str(), 0))
             fail(format("could not move the old checkout aside (error %lu)", GetLastError()));
         LOG("recovery: moved the old checkout to %s", utf8(aside).c_str());
     }
-    cloneSource();
-    signHead("");
+    // Let the normal first-install path select the bundle rather than fetching
+    // a new checkout here. The previous checkout is still beside the new one.
     resetInstallState();
+    hydrationRetire();
 }
 
 static bool isAncestor(const string &ancestor, const string &of) {
@@ -7167,36 +7192,49 @@ static void startBundleEnginePrefetch(const mj_value *engine) {
 }
 
 // Stage 1's download: leaves P.app() holding the bundle and S.bundleCommit set.
-static void bundleInstall(const string &manifest) {
-    string text;
-    if (isURL(manifest)) {
-        text = retrySetupNetwork([&] {
+// False means the manifest was valid and genuinely has no bundle for this platform.
+static bool bundleInstall(const string &manifest) {
+    using Json = std::unique_ptr<mj_value, decltype(&mj_free)>;
+    const string key = enginePlatformKey();
+    Json json = retrySetupNetwork([&]() -> Json {
+        string text;
+        if (isURL(manifest)) {
             HttpResponse r = http(wide(manifest), L"GET", string(), L"");
             if (r.status != 200) {
-                const string reason = format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status);
+                const string reason = format("Could not fetch the app bundle manifest %s (HTTP %lu).", manifest.c_str(), r.status);
                 if (retryableHttpStatus(r.status)) downloadFailed(reason);
+                if (r.status == 404 || r.status == 410) bundleDownloadFailed(reason);
                 fail(reason);
             }
-            return std::move(r.body);
-        });
-    } else if (!readFile(wide(manifest), text)) {
-        fail("could not read the app bundle manifest " + manifest);
+            text = std::move(r.body);
+        } else if (!readFile(wide(manifest), text)) {
+            bundleDownloadFailed("Could not read the app bundle manifest " + manifest);
+        }
+        Json result(mj_parse(text.data(), text.size()), mj_free);
+        const mj_value *platforms = mj_get(result.get(), "platforms");
+        const char *commit = mj_get_string(result.get(), "commit");
+        if (!platforms || platforms->type != MJ_OBJECT || !commit || (!hexDigest(commit, 40) && !hexDigest(commit, 64)))
+            bundleDownloadFailed("Invalid app bundle manifest " + manifest);
+        if (const mj_value *platform = mj_get(platforms, key.c_str())) {
+            const char *file = mj_get_string(platform, "url");
+            if (!file || !*file) file = mj_get_string(platform, "file");
+            const char *sha = mj_get_string(platform, "sha256");
+            if (!file || !*file || !sha || !hexDigest(sha, 64))
+                bundleDownloadFailed("Invalid " + key + " entry in the app bundle manifest " + manifest);
+        }
+        return result;
+    });
+    const mj_value *platform = mj_get(mj_get(json.get(), "platforms"), key.c_str());
+    if (!platform) {
+        LOG("install: the published manifest offers no %s bundle; using the app source", key.c_str());
+        return false;
     }
-    mj_value *json = mj_parse(text.data(), text.size());
-    if (!json) fail("could not read the app bundle manifest " + manifest);
-    string key = enginePlatformKey();
-    const mj_value *platform = mj_get(mj_get(json, "platforms"), key.c_str());
-    const char *commitV = mj_get_string(json, "commit");
-    const char *fileV = mj_get_string(platform, "url");
-    if (!fileV) fileV = mj_get_string(platform, "file");
-    const char *shaV = mj_get_string(platform, "sha256");
-    if (!commitV || !fileV || !shaV) {
-        mj_free(json);
-        fail("the app bundle manifest has no " + key + " bundle");
-    }
-    string commit = commitV, url = bundleResolve(manifest, fileV), sha = shaV, historyUrl, historySha;
+    const char *file = mj_get_string(platform, "url");
+    if (!file || !*file) file = mj_get_string(platform, "file");
+    string commit = mj_get_string(json.get(), "commit"), url = bundleResolve(manifest, file);
+    string sha = mj_get_string(platform, "sha256"), historyUrl, historySha;
     {
-        const mj_value *history = mj_get(json, "history");
+        const mj_value *history = mj_get(json.get(), "history");
         const char *historyFile = mj_get_string(history, "url");
         if (!historyFile) historyFile = mj_get_string(history, "file");
         const char *historyShaV = mj_get_string(history, "sha256");
@@ -7206,7 +7244,6 @@ static void bundleInstall(const string &manifest) {
         }
     }
     startBundleEnginePrefetch(mj_get(platform, "engine"));
-    mj_free(json);
 
     ULONGLONG started = GetTickCount64();
     progress("Downloading Stella…", 0.05, 0.60);
@@ -7215,10 +7252,20 @@ static void bundleInstall(const string &manifest) {
     wstring staging = P.appStaging();
     try {
         if (isURL(url)) {
-            download(url, archive, sha);
+            download(url, archive, sha, true);
         } else {
-            if (!CopyFileW(wide(url).c_str(), archive.c_str(), FALSE)) fail("could not copy the app bundle " + url);
-            if (_stricmp(sha256File(archive).c_str(), sha.c_str()) != 0) fail("Checksum mismatch for " + url + ".");
+            retrySetupNetwork([&] {
+                if (!CopyFileW(wide(url).c_str(), archive.c_str(), FALSE)) {
+                    const DWORD error = GetLastError();
+                    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+                        bundleDownloadFailed("The app bundle is not available at " + url);
+                    fail(format("Could not copy the app bundle %s (error %lu).", url.c_str(), error));
+                }
+                if (_stricmp(sha256File(archive).c_str(), sha.c_str()) != 0) {
+                    DeleteFileW(archive.c_str());
+                    bundleDownloadFailed("Checksum mismatch for " + url + ".");
+                }
+            });
         }
         ULONGLONG unpacking = GetTickCount64();
         removeTree(staging);
@@ -7242,6 +7289,7 @@ static void bundleInstall(const string &manifest) {
         S.save();
     }
     LOG("install: app bundle in place in %.1fs", (GetTickCount64() - started) / 1000.0);
+    return true;
 }
 
 static std::atomic<bool> gHydrating{false}, gHydrateFinished{false};
@@ -7264,12 +7312,12 @@ static void hydrationWrite(const string &status, const string *error = nullptr) 
     writeFileAtomic(P.hydrationFile(), body);
 }
 
-static void setupConnectionWaiting(bool waiting) {
+static void setSetupWait(SetupWait waiting) {
     if (tSetupConnection == SetupConnection::Hydrate) {
-        gHydrationConnectionWaiting = waiting;
+        gHydrationConnectionWaiting = waiting == SetupWait::Connection;
         hydrationWrite("running");
     } else if (tSetupConnection == SetupConnection::Foreground) {
-        gUi->waitingForConnection(waiting);
+        gUi->setupWait(waiting);
     }
 }
 
@@ -7549,14 +7597,14 @@ static wstring prepareForLaunch() {
         bool waiting = false;
         while (hydrationRunning()) {
             const bool next = gHydrationConnectionWaiting;
-            if (next != waiting) { gUi->waitingForConnection(next); waiting = next; }
+            if (next != waiting) { gUi->setupWait(next ? SetupWait::Connection : SetupWait::None); waiting = next; }
             if (gCancelConnectionWait) {
-                if (waiting) gUi->waitingForConnection(false);
+                if (waiting) gUi->setupWait(SetupWait::None);
                 throw SetupConnectionCancelled{};
             }
             Sleep(250);
         }
-        if (waiting) gUi->waitingForConnection(false);
+        if (waiting) gUi->setupWait(SetupWait::None);
     }
     followServerFile();
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
@@ -7579,25 +7627,15 @@ static wstring prepareForLaunch() {
         bool publishedManifest = manifest.empty() && O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer;
         if (manifest.empty() && O.source.empty()) {
             setupStep("bootstrap");
-            try {
-                string remote, token;
-                bootstrapAccess(remote, token, true);
-                manifest = gBundleManifest;
-            } catch (const LauncherError &e) {
-                if (e.retryDownload) throw;
-                LOG("install: bootstrap failed (%s)", e.message.c_str());
-            }
+            string remote, token;
+            bootstrapAccess(remote, token, true, &manifest, publishedManifest);
         }
         if (!manifest.empty()) {
             setupStep("bundle");
             gSetupPublishedBundle = false;
-            try {
-                bundleInstall(manifest);
-                gSetupPublishedBundle = publishedManifest;
-            } catch (const LauncherError &e) {
-                if (e.retryDownload) throw;
-                LOG("install: the app bundle failed (%s); cloning instead", e.message.c_str());
-            }
+            gSetupPublishedBundle = bundleInstall(manifest) && publishedManifest;
+        } else if (O.source.empty()) {
+            LOG("install: this backend doesn't offer a bundle; using the app source");
         }
     }
     string bundleCommit;
@@ -7791,7 +7829,7 @@ static int run() {
     string lastReason;
     vector<string> lastOutput;
     for (;;) {
-        bool failed = false, triedPullForward = false, profileInUse = false, retryDownload = false;
+        bool failed = false, triedPullForward = false, profileInUse = false, retryDownload = false, retryBundle = false;
         string reason;
         vector<string> output;
         // Not after a recovery choice in the window: what was chosen runs here.
@@ -7816,10 +7854,11 @@ static int run() {
             } else if (next == Choice::Return || next == Choice::Reinstall) {
                 gUi->starting(next == Choice::Return ? "Restoring the last working version…" : "Reinstalling Stella…", 0,
                               next == Choice::Return ? 0.3 : 0.1, false);
-                ensureTools();
                 try {
-                    if (next == Choice::Return) returnToKnownGood(false);
-                    else reinstall();
+                    if (next == Choice::Return) {
+                        ensureTools();
+                        returnToKnownGood(false);
+                    } else reinstall();
                 } catch (const LauncherError &e) {
                     LOG("recovery: %s failed: %s", choiceName(next), e.message.c_str());
                 }
@@ -7946,6 +7985,7 @@ static int run() {
             trialGiveUp(e.message);
             failed = true;
             retryDownload = e.retryDownload;
+            retryBundle = e.retryBundle;
             vector<string> lines = splitLines(e.message);
             reason = lines.empty() ? e.message : lines[0];
             for (size_t i = 1; i < lines.size(); i++) output.push_back(lines[i]);
@@ -7953,7 +7993,7 @@ static int run() {
         }
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
-        if (!triedPullForward && !retryDownload && pullForwardAfterFailure()) {
+        if (!triedPullForward && !retryDownload && !retryBundle && pullForwardAfterFailure()) {
             crashes.clear();
             next = Choice::Retry;
             checkUpdate = false;
@@ -7969,6 +8009,10 @@ static int run() {
         if (retryDownload) {
             output.insert(output.begin(), reason);
             next = recover("Check your connection, then try again. Stella keeps what it already downloaded.",
+                           output, "Couldn't finish downloading Stella", false);
+        } else if (retryBundle) {
+            output.insert(output.begin(), reason);
+            next = recover("The download is missing or didn't pass its check. Try again to get a fresh copy.",
                            output, "Couldn't finish downloading Stella", false);
         } else {
             next = profileInUse ? recover(reason, output, "Stella is already running", false)

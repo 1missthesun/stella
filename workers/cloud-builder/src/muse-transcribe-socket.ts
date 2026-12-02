@@ -24,6 +24,16 @@ export type PreparedSession = {
 
 export class DictationUsageError extends Error {}
 
+/** How a streamed dictation ended, who ended it and why (see CostEndedBy). */
+export type DictationEnding = {
+  outcome: "succeeded" | "failed" | "aborted" | "cancelled";
+  endedBy: "user" | "client" | "provider" | "stella";
+  reason: string;
+};
+
+const NOT_STARTED: DictationEnding = { outcome: "cancelled", endedBy: "user", reason: "cancelled_before_start" };
+const PROVIDER_UNAVAILABLE: DictationEnding = { outcome: "failed", endedBy: "provider", reason: "provider_unavailable" };
+
 export type MuseControl = {
   prepare(sessionId: string): Promise<PreparedSession>;
   extend(usage: { sessionId: string; audioBytes: number }): Promise<number>;
@@ -31,7 +41,7 @@ export type MuseControl = {
     sessionId: string;
     audioBytes: number;
     durationMs: number;
-    success: boolean;
+    ending: DictationEnding;
   }): Promise<void>;
 };
 
@@ -120,7 +130,7 @@ type ProviderStart =
       reportUsage: (
         audioBytes: number,
         durationMs: number,
-        success: boolean,
+        ending: DictationEnding,
       ) => Promise<void>;
       handshakeSentAt: number;
       early: EarlyUpstreamFrame[];
@@ -222,7 +232,7 @@ const startProvider = async (
   const reportUsage = async (
     audioBytes: number,
     durationMs: number,
-    success: boolean,
+    ending: DictationEnding,
   ) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -230,7 +240,7 @@ const startProvider = async (
           sessionId: prepared.sessionId,
           audioBytes,
           durationMs,
-          success,
+          ending,
         });
         return;
       } catch {
@@ -242,7 +252,7 @@ const startProvider = async (
   if (!upstream || upstreamClosed) {
     if (upstream) closeSocket(upstream, 1011, "Muse transcription failed");
     else await upstreamResponse?.body?.cancel().catch(() => undefined);
-    args.waitUntil(reportUsage(0, 0, false));
+    args.waitUntil(reportUsage(0, 0, PROVIDER_UNAVAILABLE));
     return {
       ok: false,
       status: 502,
@@ -280,28 +290,40 @@ const bridge = (
   let sawFinalTranscript = false;
   let sawUpstreamError = false;
   const startedAt = Date.now();
-  const settle = (success: boolean): void => {
+  // The first side to end the session says why; the provider's close only settles it.
+  let ending: DictationEnding | null = null;
+  const endWith = (next: DictationEnding) => {
+    ending ??= next;
+  };
+  const settle = (fallback: DictationEnding): void => {
     if (settled) return;
     settled = true;
     cancelDeadline?.();
-    args.waitUntil(reportUsage(audioBytes, Date.now() - startedAt, success));
+    args.waitUntil(reportUsage(audioBytes, Date.now() - startedAt, ending ?? fallback));
   };
 
-  const closeBoth = (code: number, reason: string) => {
+  const closeBoth = (code: number, reason: string, why: DictationEnding) => {
+    endWith(why);
     closing = true;
     closeSocket(upstream, code, reason);
     closeSocket(gateway, code, reason);
   };
+  const providerFailed = (reason: string): DictationEnding => ({ outcome: "failed", endedBy: "provider", reason });
+  const clientFailed = (reason: string): DictationEnding => ({ outcome: "failed", endedBy: "client", reason });
   const endInput = () => {
     if (inputEnded || closing || settled) return;
     inputEnded = true;
     cancelDeadline?.();
     if (!trySend(upstream, JSON.stringify({ type: "endStream" }))) {
-      closeBoth(1011, "Muse transcription failed");
+      closeBoth(1011, "Muse transcription failed", providerFailed("provider_send_failed"));
       return;
     }
     cancelDeadline = forkAbortTimer(10_000, () => {
-      closeBoth(1011, "Transcription took too long to finish");
+      closeBoth(1011, "Transcription took too long to finish", {
+        outcome: "failed",
+        endedBy: "stella",
+        reason: "finish_timeout",
+      });
     });
   };
   cancelDeadline = forkAbortTimer(
@@ -350,7 +372,7 @@ const bridge = (
     if (frame.byteLength > 0) {
       audioBytes += frame.byteLength;
       if (!trySend(upstream, frame)) {
-        closeBoth(1011, "Muse transcription failed");
+        closeBoth(1011, "Muse transcription failed", providerFailed("provider_send_failed"));
         return;
       }
     }
@@ -376,7 +398,7 @@ const bridge = (
     }
     if (data instanceof ArrayBuffer) {
       if (data.byteLength === 0 || data.byteLength > MAX_FRAME_BYTES) {
-        closeBoth(1008, "Invalid audio frame");
+        closeBoth(1008, "Invalid audio frame", clientFailed("invalid_audio_frame"));
         return;
       }
       if (waiting.length > 0) {
@@ -396,7 +418,7 @@ const bridge = (
       else endInput();
       return;
     }
-    closeBoth(1008, "Invalid transcription frame");
+    closeBoth(1008, "Invalid transcription frame", clientFailed("invalid_frame"));
   };
   gateway.addEventListener("message", (event) =>
     onClientFrame(event.data as ArrayBuffer | string),
@@ -423,7 +445,13 @@ const bridge = (
       } catch {
       }
     }
-    if (!trySend(gateway, data)) closeBoth(1001, "Client went away");
+    if (!trySend(gateway, data)) {
+      closeBoth(1001, "Client went away", {
+        outcome: sawFinalTranscript ? "succeeded" : "aborted",
+        endedBy: "client",
+        reason: "client_went_away",
+      });
+    }
   };
   start.detach();
   upstream.addEventListener("message", (event) =>
@@ -431,17 +459,28 @@ const bridge = (
   );
   upstream.addEventListener("close", (event) => {
     settle(
-      !closing &&
-        !sawUpstreamError &&
-        (event.code === 1000 || sawFinalTranscript),
+      sawUpstreamError
+        ? providerFailed("provider_error")
+        : event.code === 1000 || sawFinalTranscript
+          ? { outcome: "succeeded", endedBy: "provider", reason: "completed" }
+          : providerFailed(inputEnded ? "provider_no_final" : "provider_closed_mid_stream"),
     );
     closeSocket(gateway, event.code, event.reason);
   });
   upstream.addEventListener("error", () => {
-    closeBoth(1011, "Muse transcription failed");
-    settle(false);
+    closeBoth(1011, "Muse transcription failed", providerFailed("provider_socket_error"));
+    settle(providerFailed("provider_socket_error"));
   });
   gateway.addEventListener("close", (event) => {
+    // The app closed first: after the final it simply finished; before the end of the recording the person
+    // cancelled it; after the end but before the final the app stopped waiting (its batch transcription won).
+    endWith(
+      sawFinalTranscript
+        ? { outcome: "succeeded", endedBy: "client", reason: "client_closed_after_final" }
+        : !inputEnded
+          ? { outcome: "cancelled", endedBy: "user", reason: "cancelled_while_recording" }
+          : { outcome: "aborted", endedBy: "client", reason: "client_closed_before_final" },
+    );
     closing = true;
     closeSocket(upstream, event.code, event.reason);
   });
@@ -516,7 +555,7 @@ const handleDeferredStart = (
     }
     if (phase === "closed") {
       closeSocket(start.upstream, 1000, "Dictation cancelled");
-      args.waitUntil(start.reportUsage(0, 0, false));
+      args.waitUntil(start.reportUsage(0, 0, NOT_STARTED));
       return;
     }
     phase = "live";

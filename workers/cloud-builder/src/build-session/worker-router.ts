@@ -1219,14 +1219,15 @@ app.all("/dictation/socket", socketOnly, async (c) => {
     { purpose: "dictation", resource: "" },
   );
   if (!auth.ok) return auth.response;
-  const [{ handleMuseTranscribeSocket }, { ownerDictationControl }] = await Promise.all([
+  const [{ handleMuseTranscribeSocket }, { ownerDictationControl }, { requestPlatform }] = await Promise.all([
     import("../muse-transcribe-socket.js"),
     import("../voice/routes.js"),
+    import("../billing/cost-ending.js"),
   ]);
   return await handleMuseTranscribeSocket({
     request: c.req.raw,
     env: c.env,
-    control: ownerDictationControl(c.env, auth.caller.ownerId),
+    control: ownerDictationControl(c.env, auth.caller.ownerId, requestPlatform(c.req.raw)),
     waitUntil: (promise) => c.executionCtx.waitUntil(promise),
     timing: {
       requestId: c.var.requestId,

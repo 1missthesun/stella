@@ -933,9 +933,9 @@ export const recordCost = (
   if (ctx.db.one("SELECT 1 AS seen FROM billing_cost_ledger WHERE id = ?", entry.id)) return false;
   ctx.db.run(
     `INSERT INTO billing_cost_ledger
-       (id, at, category, provider, sku, quantity_json, provider_cost, basis, outcome, attempt, request_id,
-        charged, from_credit, tariff_version, plan, identity_level)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, at, category, provider, sku, quantity_json, provider_cost, basis, outcome, ended_by, reason, platform,
+        attempt, request_id, charged, from_credit, tariff_version, plan, identity_level)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     entry.id,
     ctx.now,
     entry.category,
@@ -945,6 +945,9 @@ export const recordCost = (
     providerCost,
     entry.basis,
     entry.outcome,
+    entry.endedBy ?? null,
+    entry.reason ?? null,
+    entry.platform ?? null,
     entry.attempt ?? 1,
     entry.requestId ?? null,
     charged,
@@ -965,6 +968,7 @@ export const recordCost = (
     charged,
     fromCredit,
   });
+  rollUpOutcome(ctx, entry, charged);
   allocateFixedInfra(ctx, currentPlan, level);
   scheduleCostExport(ctx);
   if (Math.random() < 0.01) {
@@ -1184,6 +1188,57 @@ export const VOICE_HANGUP_REFUND_JOB = "billing.voiceHangupRefund";
 const VOICE_HANGUP_REFUND_RECEIPT = "refund:voice-hangup-overcharge";
 const VOICE_HANGUP_CREDIT_ID = "admin:voice-hangup-overcharge";
 const VOICE_HANGUP_ROWS = "category = 'voice' AND id LIKE 'voice:%:hangup' AND charged > 0";
+
+/** Who ended each attempt and why, and where it came from, plus a daily rollup of attempts by that. */
+export const BILLING_COST_OUTCOME_MIGRATION = {
+  id: "billing.10-cost-outcome",
+  statements: [
+    "ALTER TABLE billing_cost_ledger ADD COLUMN ended_by TEXT",
+    "ALTER TABLE billing_cost_ledger ADD COLUMN reason TEXT",
+    "ALTER TABLE billing_cost_ledger ADD COLUMN platform TEXT",
+    `CREATE TABLE billing_outcome_daily (
+       day TEXT NOT NULL,
+       category TEXT NOT NULL,
+       provider TEXT NOT NULL,
+       sku TEXT NOT NULL,
+       outcome TEXT NOT NULL,
+       ended_by TEXT NOT NULL,
+       reason TEXT NOT NULL,
+       platform TEXT NOT NULL,
+       attempts INTEGER NOT NULL,
+       charged INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL,
+       exported_at INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (day, category, provider, sku, outcome, ended_by, reason, platform)
+     )`,
+  ],
+};
+
+/** Categories whose attempts the outcome rollup counts: what a person starts and waits on. */
+const OUTCOME_CATEGORIES = new Set(["media", "tts", "dictation", "voice"]);
+
+const rollUpOutcome = (ctx: OwnerContext, entry: CostEntry, charged: number): void => {
+  if (!OUTCOME_CATEGORIES.has(entry.category)) return;
+  ctx.db.run(
+    `INSERT INTO billing_outcome_daily
+       (day, category, provider, sku, outcome, ended_by, reason, platform, attempts, charged, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+     ON CONFLICT(day, category, provider, sku, outcome, ended_by, reason, platform) DO UPDATE SET
+       attempts = attempts + 1,
+       charged = charged + excluded.charged,
+       updated_at = MAX(excluded.updated_at, updated_at + 1)`,
+    utcDay(ctx.now),
+    entry.category,
+    entry.provider,
+    entry.sku ?? "",
+    entry.outcome,
+    entry.endedBy ?? "",
+    entry.reason ?? "",
+    entry.platform ?? "",
+    charged,
+    ctx.now,
+  );
+};
 
 export const BILLING_VOICE_HANGUP_REFUND_MIGRATION = {
   id: "billing.9-voice-hangup-refund",
@@ -2432,6 +2487,7 @@ export const billingDomain = {
     BILLING_CHECKOUT_MIGRATION,
     BILLING_PAYMENT_ADJUSTMENT_MIGRATION,
     BILLING_VOICE_HANGUP_REFUND_MIGRATION,
+    BILLING_COST_OUTCOME_MIGRATION,
   ],
   calls: {
     "billing.checkout": {

@@ -33,6 +33,7 @@ import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDomain, OwnerPurgeMode } from "../registry.js";
 import { billingAccess, billingPlan, releaseSpend, reserveSpend, settleSpend } from "./billing.js";
 import { cancelSpendExpiry, expireSpendAt, spendExpiryJobs } from "./spend-expiry.js";
+import { costEnding, costEndingArgs, type CostEnding } from "../../billing/cost-ending.js";
 
 const VOICE_SESSION_RATE = { count: 10, windowMs: 60_000 };
 const LEASE_TTL_MS = 10_000;
@@ -180,6 +181,26 @@ const leaseMaxMs = (lease: Pick<LeaseRow, "max_ms">): number =>
   Math.min(SESSION_MAX_MS, lease.max_ms ?? SESSION_MAX_MS);
 const leaseDeadline = (lease: Pick<LeaseRow, "created_at" | "max_ms">): number => lease.created_at + leaseMaxMs(lease);
 /** Why a session ended at its deadline: its own allowance-bounded length, or the usual cap. */
+/** Who closed a live voice lease, from its close reason. */
+const voiceEnding = (reason: string): CostEnding => {
+  const code = reason.replace(/[^a-z0-9_]/g, "_").slice(0, 48) || "unknown";
+  if (reason.startsWith("openai_")) return { endedBy: "provider", reason: code };
+  switch (reason) {
+    case "ended":
+      return { endedBy: "user", reason: "hung_up" };
+    case "superseded":
+      return { endedBy: "user", reason: "new_call" };
+    case "allowance_reached":
+      return { endedBy: "limit", reason: code };
+    case "idle":
+    case "session_expired":
+      return { endedBy: "stella", reason: code };
+    default:
+      // lost, expired, lease_expired, connect_unconfirmed: the app's connection went away or never came up.
+      return { endedBy: "client", reason: code };
+  }
+};
+
 const deadlineReason = (lease: Pick<LeaseRow, "max_ms">): string =>
   leaseMaxMs(lease) < SESSION_MAX_MS ? "allowance_reached" : "session_expired";
 
@@ -278,7 +299,7 @@ const voiceEnvelope = (lease: LeaseRow, until: number): number => {
 const chargeLease = (
   ctx: OwnerContext,
   lease: LeaseRow,
-  input: { until: number; receipt: "final"; outcome: CostOutcome; release: boolean },
+  input: { until: number; receipt: "final"; outcome: CostOutcome; ending?: CostEnding; release: boolean },
 ): number => {
   const residual = Math.max(0, voiceEnvelope(lease, input.until) - lease.charged);
   const id = `${voiceSpendId(lease.lease_id)}:${input.receipt}`;
@@ -300,6 +321,7 @@ const chargeLease = (
               providerCostMicroCents: residual,
               basis: "estimated",
               outcome: input.outcome,
+              ...costEnding(input.ending ?? {}),
               requestId: lease.lease_id,
               tariffVersion: TARIFF_VERSION,
             } satisfies CostEntry,
@@ -386,7 +408,13 @@ const closeLeaseNow = (
     lease.lease_id,
   );
   const outcome: CostOutcome = reason.startsWith("openai_") ? "failed" : reason === "ended" ? "succeeded" : "aborted";
-  const residual = chargeLease(ctx, lease, { until: closedAt, receipt: "final", outcome, release: releaseHold });
+  const residual = chargeLease(ctx, lease, {
+    until: closedAt,
+    receipt: "final",
+    outcome,
+    ending: voiceEnding(reason),
+    release: releaseHold,
+  });
   log("info", "voice_lease_closed", {
     leaseId: lease.lease_id,
     reason,
@@ -773,9 +801,19 @@ const ttsSku = (vendor: TtsVendor): string => (vendor === "openai" ? "gpt-4o-min
 
 const settleTts = (
   ctx: OwnerContext,
-  input: { id: string; vendor: TtsVendor; chars: number; audioSeconds: number; outcome: CostOutcome },
+  input: {
+    id: string;
+    vendor: TtsVendor;
+    chars: number;
+    audioSeconds: number;
+    outcome: CostOutcome;
+  } & CostEnding,
 ): number => {
-  const charge = input.chars > 0 ? ttsCostMicroCents(input.vendor, input.chars) : 0;
+  const providerCost = input.chars > 0 ? ttsCostMicroCents(input.vendor, input.chars) : 0;
+  // A read-aloud that failed on the provider's or Stella's side costs the listener nothing; one they (or their
+  // app) stopped is charged for the text already sent.
+  const failedOnUs = input.outcome === "failed" || input.endedBy === "provider" || input.endedBy === "stella";
+  const charge = input.outcome === "succeeded" || !failedOnUs ? providerCost : 0;
   settleSpend(
     { ...ctx, now: Date.now() },
     {
@@ -791,9 +829,10 @@ const settleTts = (
               provider: input.vendor,
               sku: ttsSku(input.vendor),
               quantity: { chars: input.chars, audioSeconds: Math.round(input.audioSeconds) },
-              providerCostMicroCents: charge,
+              providerCostMicroCents: providerCost,
               basis: "estimated",
               outcome: input.outcome,
+              ...costEnding(input),
               tariffVersion: TARIFF_VERSION,
             } satisfies CostEntry,
           }
@@ -842,7 +881,17 @@ const synthesize = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
   const vendor = ttsVendor(job.vendor);
   if (streamStatus(ctx, job.id) !== "synthesizing" || !ttsProvider(ctx.env) || !ctx.env.MEDIA) {
     ctx.db.run("UPDATE tts_streams SET status = 'error' WHERE id = ? AND status = 'synthesizing'", job.id);
-    settleTts(ctx, { id: job.id, vendor, chars: 0, audioSeconds: 0, outcome: "cancelled" });
+    settleTts(ctx, {
+      id: job.id,
+      vendor,
+      chars: 0,
+      audioSeconds: 0,
+      outcome: "cancelled",
+      ...(streamStatus(ctx, job.id) === "synthesizing"
+        ? { endedBy: "stella", reason: "not_configured" }
+        : { endedBy: "user", reason: "listener_stopped" }),
+      platform: "phone",
+    });
     return;
   }
   const startedAt = Date.now();
@@ -877,6 +926,13 @@ const synthesize = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
       chars: usage.sentChars,
       audioSeconds: usage.audioSeconds,
       outcome: status === "done" ? "succeeded" : status === "canceled" ? "cancelled" : "failed",
+      ...(status === "done"
+        ? { endedBy: "provider", reason: "completed" }
+        : status === "canceled"
+          ? { endedBy: "user", reason: "listener_stopped" }
+          : { endedBy: "provider", reason: "provider_error" }),
+      // Only the phone reads aloud through HLS.
+      platform: "phone",
     });
   }
 };
@@ -958,10 +1014,12 @@ const extendDictation = (ctx: OwnerContext, raw: unknown) => {
 };
 
 const settleDictation = (ctx: OwnerContext, raw: unknown) => {
-  const { sessionId, audioBytes, success } = object({
+  const { sessionId, audioBytes, success, outcome, ...ending } = object({
     sessionId: string({ pattern: DICTATION_SESSION_ID }),
     audioBytes: number({ int: true, min: 0, max: MUSE_MAX_SESSION_SECONDS * PCM_BYTES_PER_SECOND }),
     success: optional(literal(true, false)),
+    outcome: optional(literal("succeeded", "failed", "aborted", "cancelled")),
+    ...costEndingArgs,
   })(raw);
   const costMicroCents = museCost(audioBytes);
   const id = dictationSpendId(sessionId);
@@ -980,7 +1038,8 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
             quantity: { audioSeconds: Math.round(audioBytes / PCM_BYTES_PER_SECOND) },
             providerCostMicroCents: costMicroCents,
             basis: "estimated",
-            outcome: success === false ? "failed" : "succeeded",
+            outcome: outcome ?? (success === false ? "failed" : "succeeded"),
+            ...costEnding(ending),
             requestId: sessionId,
             tariffVersion: TARIFF_VERSION,
           } satisfies CostEntry,
@@ -1238,6 +1297,7 @@ export const voiceDomain = {
         chars: number({ int: true, min: 0, max: TTS_MAX_INPUT_CHARS }),
         pcmBytes: number({ int: true, min: 0, max: 1_000_000_000 }),
         outcome: literal("succeeded", "failed", "aborted"),
+        ...costEndingArgs,
       })(raw);
       return {
         chargedMicroCents: settleTts(ctx, { ...input, vendor: ttsVendor(vendor), audioSeconds: pcmBytes / 48_000 }),

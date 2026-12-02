@@ -34,6 +34,7 @@ import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 import { billingAccess, reserveSpend, settleSpend } from "./billing.js";
+import { costEnding, type CostEnding } from "../../billing/cost-ending.js";
 
 export const MEDIA_DOCS_URL = "https://stella.sh/docs/media";
 export const MEDIA_POLL_JOB = "media.poll";
@@ -511,6 +512,20 @@ const lateOutcome = (row: JobRow): CostOutcome =>
       ? "expired"
       : "failed";
 
+/** Who ended a media job and why, from its outcome and the error it recorded. */
+const mediaEnding = (row: Pick<JobRow, "error_json">, outcome: CostOutcome, reachedProvider: boolean): CostEnding => {
+  if (outcome === "succeeded") return { endedBy: "provider", reason: "completed" };
+  if (outcome === "cancelled") return { endedBy: "user", reason: "cancelled" };
+  const code = parseJson<MediaJobError>(row.error_json)?.code?.toLowerCase() ?? "";
+  if (outcome === "expired" || code === "timeout") return { endedBy: "stella", reason: "timeout" };
+  if (code === OUTPUT_STORE_FAILED || code === ARTIFACT_MISSING || code === "submission_lost") {
+    return { endedBy: "stella", reason: code };
+  }
+  if (/content_policy|moderation|nsfw|safety/.test(code)) return { endedBy: "provider", reason: "moderation_refused" };
+  if (code) return { endedBy: "provider", reason: code.replace(/[^a-z0-9_]/g, "_").slice(0, 48) };
+  return reachedProvider ? { endedBy: "provider", reason: "provider_error" } : { endedBy: "stella", reason: "not_submitted" };
+};
+
 const settleJob = (
   ctx: OwnerContext,
   jobId: string,
@@ -545,6 +560,7 @@ const settleJob = (
               providerCostMicroCents: providerCost,
               basis: "estimated",
               outcome: input.outcome,
+              ...costEnding(mediaEnding(row, input.outcome, input.reachedProvider)),
               attempt: 1,
               requestId: row.provider_request_id ?? jobId,
               tariffVersion: TARIFF_VERSION,

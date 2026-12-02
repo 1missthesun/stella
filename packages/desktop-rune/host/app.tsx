@@ -79,9 +79,16 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
     });
   }
 
-  // A bundler that died before building gets one fresh process before the launch fails.
-  let app = await loadApp().catch((error: unknown) => {
+  // A bundler that died before building gets one fresh process before the launch fails. A first
+  // install opens from its app bundle before the launcher has installed the packages; when it has
+  // to build the UI from source then, that build waits for them instead of failing on the imports.
+  let app = await loadApp().catch(async (error: unknown) => {
     console.error("[ui] first load failed, building again:", error instanceof Error ? error.message : error);
+    const hydration = await import("@stella/node-shared/integrations/app-hydration");
+    if (hydration.appHydrationInProgress()) {
+      console.error("[ui] waiting for the launcher to finish installing Stella before building the UI");
+      await hydration.waitForAppHydration().catch((wait: unknown) => console.error("[ui] install did not finish:", wait instanceof Error ? wait.message : wait));
+    }
     return loadApp();
   });
   bootMark("ui-loaded");

@@ -83,7 +83,7 @@ export function DownloadOptions() {
     {
       id: "windows",
       name: "Windows",
-      detail: "Signed by FromYou, LLC",
+      detail: "Signed by FromYou, LLC. Open the .exe when it downloads.",
       platforms: ["windows"],
       desktop: true,
       action: <DesktopLink href="/download/windows" label="Download" phone={phone} />,
@@ -148,11 +148,15 @@ export function DownloadOptions() {
       <section id="get" className={`${pg.hero} ${pg.center} ${d.hero}`} data-tone="light" data-bg="#ffffff">
         <p className={pg.eyebrow}>Download</p>
         <h1 className={pg.title}>Get Stella.</h1>
-        <p className={pg.lede}>The best way to use ChatGPT, Claude or Gemini on your computer. Free with the plan you already pay for.</p>
+        <p className={pg.lede}>The best way to use ChatGPT, Claude or Gemini on your computer. Free with the plan you already pay for, or try Stella&rsquo;s own model first.</p>
         <div className={pg.cta}>
           <DownloadButton />
         </div>
-        <p className={pg.reassure}>No credit card, no trial.</p>
+        <p className={pg.reassure}>
+          {platform === "windows"
+            ? "Open the .exe when it downloads. The first launch reaches the app in about 10 to 15 seconds while setup finishes in the background."
+            : "No credit card needed."}
+        </p>
       </section>
 
       <section className={d.list} data-tone="light" data-bg="#ffffff" aria-labelledby="all-downloads">
@@ -175,8 +179,7 @@ export function DownloadOptions() {
           ))}
         </ul>
         <p className={d.after}>
-          The first launch sets Stella up on your computer, which can take a few minutes. After that it opens straight
-          away.
+          The first launch finishes setting Stella up in the background. After that it opens straight away.
         </p>
       </section>
     </>

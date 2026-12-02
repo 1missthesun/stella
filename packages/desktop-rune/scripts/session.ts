@@ -220,7 +220,8 @@ const pinnedEngine = async (): Promise<EngineChoice> => {
     mkdirSync(staging, { recursive: true });
     const zipPath = path.join(staging, "engine.zip");
     writeFileSync(zipPath, zip);
-    const unpack = MAC ? spawnSync("ditto", ["-x", "-k", zipPath, staging]) : WIN ? spawnSync("tar", ["-xf", zipPath, "-C", staging]) : spawnSync("unzip", ["-q", "-o", zipPath, "-d", staging]);
+    // Windows' own tar reads zips; Git Bash puts GNU tar first on PATH, which takes "C:" for a remote host.
+    const unpack = MAC ? spawnSync("ditto", ["-x", "-k", zipPath, staging]) : WIN ? spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zipPath, "-C", staging]) : spawnSync("unzip", ["-q", "-o", zipPath, "-d", staging]);
     if (unpack.status !== 0) return fail(`could not unpack ${zipPath}: ${unpack.stderr?.toString() ?? unpack.error?.message}`);
     rmSync(zipPath);
     if (!WIN && !asset.app) chmodSync(path.join(staging, asset.member ?? ENGINE_EXE), 0o755);

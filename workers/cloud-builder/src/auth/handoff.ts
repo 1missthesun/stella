@@ -697,6 +697,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
             headers: new Headers({ origin: config.backendUrl }),
           });
         } catch (error) {
+          if (error instanceof APIError && error.statusCode === 429) throw error;
           console.error("[auth] Failed to send magic link:", error instanceof Error ? error.message : String(error));
           return fail(500, "Failed to send sign-in email.");
         }

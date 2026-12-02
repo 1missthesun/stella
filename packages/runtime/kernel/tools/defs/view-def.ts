@@ -52,7 +52,7 @@ export const VIEW_TOOL_PARAMETERS: Record<string, unknown> = {
     helper: {
       type: "object",
       description:
-        "Desktop Apps only (kind 'app'): a local companion script for what a view can't do itself (the user's folders and files, ffmpeg, other programs on this computer). Stella starts it when the App opens and stops it when the App closes, with env PORT (serve HTTP on 127.0.0.1 there), STELLA_HELPER_TOKEN (the App's requests carry it as header X-Stella-Helper-Token) and STELLA_HELPER_DATA (its own folder). In the view, `await stella.helper()` gives its URL for fetch; `stella.pickFolder()` and a picked file's `path` give it local paths.",
+        "Desktop Apps only (kind 'app'): a local companion script for what a view can't do itself (the user's files and folders, programs installed on this computer). Stella starts it when the App opens and stops it when the App closes, with env PORT (serve HTTP on 127.0.0.1 there), STELLA_HELPER_TOKEN (the App's requests carry it as header X-Stella-Helper-Token) and STELLA_HELPER_DATA (its own folder). In the view, `await stella.helper()` gives its URL for fetch; `stella.pickFolder()` and a picked file's `path` give it local paths.",
       properties: {
         language: { type: "string", enum: ["python", "bun"], description: "python: Python 3 standard library only; bun: TypeScript run by Bun." },
         source: { type: "string", description: "The whole script." },

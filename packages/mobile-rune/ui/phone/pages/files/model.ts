@@ -1,6 +1,7 @@
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 
 // packages/mobile's FilesPage model: what a file is called and what type it is, where it came
 // from, which Drive folder holds it, and the sections and tile rows the page lays out.
@@ -109,7 +110,8 @@ export function fileRows(local: readonly FileEntry[], drive: readonly DriveListi
   for (const file of drive) {
     const entry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
     const payload = { ...entry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
-    rows.push(row(`drive:${file.path}`, file.name, file.path, file.path, file.updatedAt, payload, null));
+    // A chat upload by the name it was attached with, not its stored one ("1f0f19f4-photo.png").
+    rows.push(row(`drive:${file.path}`, chatAttachmentDisplayName(file.path, file.name), file.path, file.path, file.updatedAt, payload, null));
   }
   return rows;
 }

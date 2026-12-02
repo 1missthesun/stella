@@ -16,6 +16,7 @@ import type {
   DisplayTabPayload,
 } from "@stella/contracts/desktop/display-payload";
 import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payload";
+import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 import {
   UrlTabContent,
   MarkdownTabContent,
@@ -458,6 +459,8 @@ export const payloadToTabSpec = (payload: DisplayTabPayload): DisplayTabSpec => 
   const cloudSpec = {
     ...spec,
     id: owner ? `drive:${owner}:${spec.id}` : `drive:${spec.id}`,
+    // A chat upload's name as it was attached, without the upload's prefix ("1f0f19f4-").
+    title: chatAttachmentDisplayName(path, spec.title),
     render: nativeDriveCanvas
       ? spec.render
       : () => createElement(CloudFileSource, { path, owner, children: spec.render() }),

@@ -3,6 +3,25 @@ import path from "path";
 import { readFileSync } from "fs";
 import { MOVED_ANSWER_SLUGS } from "./src/lib/moved-answers";
 import { MOVED_FIX_PAGES } from "./src/lib/problems/moved-fix";
+import { MERGED_PAGES, REMOVED_FIX_PAGES, REMOVED_GUIDES, REMOVED_HUBS } from "./src/lib/problems/removed-pages";
+
+// Removed guides answer 410 Gone from app/gone, one rule per hub: the guide itself, its
+// subpaths (opengraph image, start.json) and its .md copy.
+const removedByHub = Object.entries(
+  REMOVED_GUIDES.reduce<Record<string, string[]>>((hubs, id) => {
+    const [hub, guide] = id.split("/");
+    (hubs[hub] ??= []).push(guide);
+    return hubs;
+  }, {}),
+);
+const GONE_REWRITES = [
+  ...REMOVED_HUBS.map((hub) => ({ source: `/how/${hub}/:rest+`, destination: "/gone" })),
+  ...removedByHub.flatMap(([hub, guides]) => [
+    { source: `/how/${hub}/:guide(${guides.join("|")})/:rest*`, destination: "/gone" },
+    { source: `/how/${hub}/:guide(${guides.join("|")}).md`, destination: "/gone" },
+  ]),
+  { source: `/fix/:page(${REMOVED_FIX_PAGES.join("|")})`, destination: "/gone" },
+];
 
 // The desktop app's public VITE_* settings (packages/desktop-rune/.env and its mode/local files).
 const desktopPublicEnv = ((dir: string, mode: string) => {
@@ -86,24 +105,36 @@ const nextConfig: NextConfig = {
         destination: to,
         permanent: true,
       })),
+      { source: "/fix", destination: "/how", permanent: true },
+      ...REMOVED_HUBS.flatMap((hub) => [
+        { source: `/how/${hub}`, destination: "/how", permanent: true },
+        { source: `/how/${hub}.md`, destination: "/how.md", permanent: true },
+      ]),
+      ...Object.entries(MERGED_PAGES).flatMap(([from, to]) => [
+        { source: from, destination: to, permanent: true },
+        ...(from.startsWith("/how/") ? [{ source: `${from}.md`, destination: `${to}.md`, permanent: true }] : []),
+      ]),
     ];
   },
   async rewrites() {
-    return [
-      { source: "/ai/:slug([a-z0-9-]+).md", destination: "/ai-md/:slug" },
-      { source: "/docs/:topic([a-z0-9-]+).md", destination: "/docs-md/:topic" },
-      { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+).md", destination: "/how-md/:niche/:problem" },
-      { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+)/start.json", destination: "/how-start/:niche/:problem" },
-      { source: "/how/:niche([a-z0-9-]+).md", destination: "/how-md/:niche" },
-      ...(stellaBackendUrl
-        ? [
-            {
-              source: "/chat-app/u/:fork/:tree/:path*",
-              destination: `${stellaBackendUrl}/web-renderer/:fork/:tree/:path*`,
-            },
-          ]
-        : []),
-    ];
+    return {
+      beforeFiles: GONE_REWRITES,
+      afterFiles: [
+        { source: "/ai/:slug([a-z0-9-]+).md", destination: "/ai-md/:slug" },
+        { source: "/docs/:topic([a-z0-9-]+).md", destination: "/docs-md/:topic" },
+        { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+).md", destination: "/how-md/:niche/:problem" },
+        { source: "/how/:niche([a-z0-9-]+)/:problem([a-z0-9-]+)/start.json", destination: "/how-start/:niche/:problem" },
+        { source: "/how/:niche([a-z0-9-]+).md", destination: "/how-md/:niche" },
+        ...(stellaBackendUrl
+          ? [
+              {
+                source: "/chat-app/u/:fork/:tree/:path*",
+                destination: `${stellaBackendUrl}/web-renderer/:fork/:tree/:path*`,
+              },
+            ]
+          : []),
+      ],
+    };
   },
   async headers() {
     return [

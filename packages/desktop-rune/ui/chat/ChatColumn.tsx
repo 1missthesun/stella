@@ -31,7 +31,7 @@ import { derive, mix, useTokens } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_GLIDE } from "./glide";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
+import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, PHONE_COMPOSER_ABOVE_ID, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
@@ -133,9 +133,13 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
+/** Where the button sits: `bottom` points over the chat column's bottom edge, or (`overTop`, the
+ *  phone's, inside the composer stack) this far above the stack's top edge, so it rides the stack's
+ *  glide frame for frame instead of following its measured height a commit later. */
+type ScrollButtonPlace = { bottom: number } | { overTop: number };
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, place, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; place: ScrollButtonPlace; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />;
+  return <ScrollToBottomButton shown={show && !hidden} place={place} onPress={onPress} />;
 });
 
 /**
@@ -143,7 +147,7 @@ const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bot
  * off it, and sinks back into it (one glass group, `composerGroupGlass`); under Reduce Transparency
  * it's a solid button that fades. Its holder stays mounted so the button can morph back as it goes.
  */
-function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPress: () => void; bottom: number }) {
+function ScrollToBottomButton({ shown, onPress, place }: { shown: boolean; onPress: () => void; place: ScrollButtonPlace }) {
   const t = useT();
   const tokens = useTokens();
   const glass = composerGroupGlass(tokens, true);
@@ -152,7 +156,17 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
   // Over the phone's plain chat background the bare glass all but vanishes; packages/mobile rings it, lifts it and tints the chevron.
   const phone = onPhone();
   return (
-    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+    <box
+      absolute={
+        "bottom" in place
+          ? { bottom: place.bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }
+          : { top: -(place.overTop + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP + SCROLL_BUTTON_SIZE), left: 0, right: 0 }
+      }
+      raise={2}
+      h={SCROLL_BUTTON_SIZE}
+      center
+      inert={!shown}
+    >
       {shown ? (
         <box
           role="button"
@@ -450,6 +464,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
 
   const jumpToBottom = useCallback(() => scrollToBottom("smooth"), [scrollToBottom]);
   const { visible: replyPeekVisible, previewText: replyPeekText, dismiss: dismissReplyPeek } = assistantReplyPeek;
+  const scrollButtonHidden = assistantReplyPeek.visible || timelineAway || scroll.isOpeningScroll || Boolean(focus);
   const chatReplyPeek = useMemo(
     () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: jumpToBottom, onDismiss: dismissReplyPeek } : null),
     [dismissReplyPeek, jumpToBottom, replyPeekText, replyPeekVisible],
@@ -514,12 +529,21 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               (PhoneRoot), which carries it up with the viewer's row. */}
           <col
             absolute={{ left: 0, right: 0, bottom: composerBottom }}
+            h={onPhone() ? 0 : undefined}
+            justify={onPhone() ? "end" : undefined}
             raise={overViewer ? { order: PHONE_VIEWER_COMPOSER_RAISE } : 2}
             motion={onPhone() ? undefined : CHAT_GLIDE}
-            onLayout={onComposerStackLayout}
+            onLayout={onPhone() ? undefined : onComposerStackLayout}
           >
-          <col w="full">
-            <col w="full" onLayout={composerArea.chatAbove}>
+          {/* On the phone the outer layer is a zero-height line on the keyboard and the stack
+              stands on it, gliding: a frame springs against its parent's top, and a
+              content-sized parent pinned by its bottom moves its top the instant the stack
+              grows, so the glass's height eased down from a top that had already risen and its
+              bottom edge bounced. Against a parent that doesn't move, the stack's top and height
+              ease together and its bottom stays on the keyboard. */}
+          <col w="full" shrink={false} motion={onPhone() ? CHAT_GLIDE : undefined} onLayout={onPhone() ? onComposerStackLayout : undefined}>
+            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} /> : null}
+            <col id={onPhone() ? PHONE_COMPOSER_ABOVE_ID : undefined} w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} flags={flags} />
               {onPhone() ? null : (
@@ -536,12 +560,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </col>
           </col>
           </col>
-          <ScrollToBottomSlot
-            flags={flags}
-            hidden={assistantReplyPeek.visible || timelineAway || scroll.isOpeningScroll || Boolean(focus)}
-            bottom={composerStackH + composerBottom}
-            onPress={jumpToBottom}
-          />
+          {onPhone() ? null : <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ bottom: composerStackH + composerBottom }} onPress={jumpToBottom} />}
         </col>
         {onPhone() ? <PhoneScrollIndicator scrollId={(list as unknown as RuneChatListBinding).scrollId} bottomInset={composerStackH} /> : <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />}
       </row>

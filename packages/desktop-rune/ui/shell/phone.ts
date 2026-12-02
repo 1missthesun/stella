@@ -144,9 +144,13 @@ export const notePhoneComposerStack = (r: Rect) => {
   republishComposerReach();
 };
 export const notePhoneComposerAbove = (h: number) => {
+  const flipped = h >= 0.5 !== composerAboveH >= 0.5;
   composerAboveH = h;
   republishComposerReach();
+  if (flipped) for (const listener of composerListeners) listener();
 };
+/** The id of the column above the phone composer's pill (the reply peek and cards). */
+export const PHONE_COMPOSER_ABOVE_ID = "phone-composer-above";
 /** The pill's top over the composer's bottom edge: its height and the padding under it. */
 export const notePhoneComposerPill = (reach: number) => {
   composerPillReach = reach;
@@ -161,6 +165,9 @@ const subscribeComposerReach = (listener: () => void) => {
 const readComposerReach = () => composerReach;
 /** How far the chat's composer reaches up from its bottom edge (its pill, or the cards above it); 0 before it has laid out. */
 export const usePhoneComposerReach = () => useSyncExternalStore(subscribeComposerReach, readComposerReach, readComposerReach);
+const readComposerHasAbove = () => composerAboveH >= 0.5;
+/** Whether anything stands above the phone composer's pill (`PHONE_COMPOSER_ABOVE_ID` has height). */
+export const usePhoneComposerHasAbove = () => useSyncExternalStore(subscribeComposerReach, readComposerHasAbove, readComposerHasAbove);
 /**
  * The top edge (window points) of the full-bleed viewer's bottom row (its close / title / turn
  * controls, and the filmstrip when open) while it shows over the chat's composer; null otherwise.

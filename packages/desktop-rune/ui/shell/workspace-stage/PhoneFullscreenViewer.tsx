@@ -21,8 +21,9 @@ import { Icon, Icons, RetainedSurface, withStroke, type IconData } from "../../k
 import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
-import { chromeGlass, GlassSheen } from "../glass";
-import { notePhoneMoment, notePhoneViewerRowTop, phoneBottomBarBase, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { chromeGlass, COMPOSER_GLASS_ID, GlassSheen } from "../glass";
+import { CHAT_GLIDE } from "../../chat/glide";
+import { notePhoneMoment, notePhoneViewerRowTop, PHONE_COMPOSER_ABOVE_ID, phoneBottomBarBase, setPhoneViewerCovers, usePhoneComposerHasAbove, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -1126,6 +1127,11 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   // (several lines, attachments, cards above it), with the same keyboard lift.
   const barBase = phoneBottomBarBase(safeBottom);
   const reach = usePhoneComposerReach();
+  const composerHasAbove = usePhoneComposerHasAbove();
+  // Once the composer has laid out, the row stands on its drawn top edge (the cards above the pill,
+  // else the pill's glass), which the engine reads every frame as the composer glides; before
+  // that, on its measured reach.
+  const rowAnchor = reach > 0 ? (composerHasAbove ? PHONE_COMPOSER_ABOVE_ID : COMPOSER_GLASS_ID) : null;
   const composerTop = barBase + (reach > 0 ? reach : COMPOSER_PILL_H + 10);
   const rowBottom = composerTop + ROW_GAP;
   // Top is completely free of chrome — inset only clears the status bar cleanly.
@@ -1239,21 +1245,36 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
 
       {/* 2. Bottom floating Liquid Glass thumb-zone stack above the persistent bottom tab bar: on-demand filmstrip + 3-element row + full-width composer. */}
       {shown && open ? (
-        // Two layers: the outer rides the keyboard and takes no spring, so the lift lands in the
+        // Three layers. The outer rides the keyboard and takes no spring, so the lift lands in the
         // frame the engine computes it (on an element with `motion` every prop change, the
-        // keyboard's per-frame `y` too, eases on it: the row trailed the keyboard); the inner
-        // carries the filmstrip's spring.
+        // keyboard's per-frame `y` too, eases on it: the row trailed the keyboard). The middle
+        // stands on the chat composer's drawn top edge (`rowAnchor`), placed by the engine every
+        // frame, so as the composer glides (lines, dictation, cards) the row rides that edge
+        // frame for frame; an anchored box keeps 8 pt inside the window, so it is 16 pt narrower
+        // and its content reaches back out. Until the composer has laid out it stands `rowBottom`
+        // over the outer, a zero-height line (a frame springs against its parent's top, and a
+        // parent that grew from its bottom would move that top at once). The inner carries the
+        // filmstrip's spring.
         <col
           id="phone-viewer-bottom-stack"
           absolute={{ left: 0, right: 0, bottom: 0 }}
-          pb={rowBottom}
+          h={0}
+          justify="end"
           keyboard={{ lift: barBase }}
           raise={CHROME_RAISE}
           enter={NO_PRESENCE}
           exit={NO_PRESENCE}
         >
         <col
-          w="full"
+          w={rowAnchor ? geo.viewportWidth - 16 : "full"}
+          shrink={false}
+          pb={rowAnchor ? 0 : rowBottom}
+          anchor={rowAnchor ? { to: rowAnchor, side: "top", align: "center", gap: ROW_GAP } : undefined}
+          motion={rowAnchor ? undefined : justOpened ? INSTANT : CHAT_GLIDE}
+        >
+        <col
+          w={rowAnchor ? geo.viewportWidth : "full"}
+          ml={rowAnchor ? -8 : undefined}
           motion={justOpened ? INSTANT : { dur: 0.22, bounce: 0 }}
           onLayout={noteRowTop}
         >
@@ -1272,6 +1293,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
             onClose={() => fileViewer.close()}
             onStatus={flashStatus}
           />
+        </col>
         </col>
         </col>
       ) : null}

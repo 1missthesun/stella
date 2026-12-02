@@ -9,6 +9,7 @@ import { VIEW_FILE_RE } from "@stella/views/paths";
 export type ViewHelperArgs = { language: "python" | "bun"; source: string };
 
 const EXTENSIONS = ["py", "ts", "js", "mjs"] as const;
+const SYNTAX_MARK = "@@stella-helper-check@@ ";
 const extensionOf = (language: ViewHelperArgs["language"]) => (language === "python" ? "py" : "ts");
 const helperPath = (viewFile: string, ext: string) => `${viewFile.replace(VIEW_FILE_RE, "")}.helper.${ext}`;
 
@@ -34,8 +35,9 @@ const run = (command: string, args: string[], input: string): Promise<{ ok: bool
     child.stdin?.end(input);
   });
 
-/** Syntax problems in the script, or null. Python is parsed by the computer's Python 3; TypeScript by Bun's transpiler. */
-export async function checkViewHelper(helper: ViewHelperArgs): Promise<string | null> {
+/** What stops the helper being saved, or null: a syntax problem in the script, or (setup) this computer can't run its language.
+ * Python is parsed by the computer's Python 3; TypeScript by Bun's transpiler. */
+export async function checkViewHelper(helper: ViewHelperArgs): Promise<{ setup: boolean; message: string } | null> {
   if (helper.language === "python") {
     const [command, ...pre] = process.platform === "win32" ? ["py", "-3"] : ["python3"];
     const check = [
@@ -43,12 +45,20 @@ export async function checkViewHelper(helper: ViewHelperArgs): Promise<string | 
       "try:",
       "    ast.parse(sys.stdin.read(), '<helper>')",
       "except SyntaxError as e:",
-      "    print(f'line {e.lineno}: {e.msg}' + (f'\\n    {e.text.rstrip()}' if e.text else ''))",
+      "    print(f'{MARK}line {e.lineno}: {e.msg}' + (f'\\n    {e.text.rstrip()}' if e.text else ''))",
       "    sys.exit(1)",
-    ].join("\n");
+      "print(MARK + 'ok')",
+    ].join("\n").replaceAll("MARK", JSON.stringify(SYNTAX_MARK));
     const parsed = await run(command!, [...pre, "-c", check], helper.source);
-    if (parsed.missing) return "Python 3 isn't installed on this computer: write the helper for bun instead.";
-    return parsed.ok ? null : parsed.output.split("\n").slice(-6).join("\n");
+    if (parsed.missing) return { setup: true, message: "Python 3 isn't installed on this computer: write the helper for bun instead." };
+    const at = parsed.output.indexOf(SYNTAX_MARK);
+    if (at < 0) {
+      // Python itself didn't run (a broken shim or install): the script was never read.
+      const tail = parsed.output.split("\n").slice(-4).join("\n");
+      return { setup: true, message: `python3 couldn't run on this computer${tail ? `:\n${tail}` : "."}` };
+    }
+    const verdict = parsed.output.slice(at + SYNTAX_MARK.length);
+    return parsed.ok && verdict.startsWith("ok") ? null : { setup: false, message: verdict.split("\n").slice(0, 6).join("\n") };
   }
   const bun = (globalThis as { Bun?: { Transpiler: new (o: { loader: string }) => { transformSync(s: string): string } } }).Bun;
   if (!bun) return null;
@@ -56,7 +66,7 @@ export async function checkViewHelper(helper: ViewHelperArgs): Promise<string | 
     new bun.Transpiler({ loader: "ts" }).transformSync(helper.source);
     return null;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return { setup: false, message: error instanceof Error ? error.message : String(error) };
   }
 }
 

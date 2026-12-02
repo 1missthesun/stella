@@ -414,7 +414,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         if (!options.rendersHere) return { error: `View "${title}" wasn't saved: a helper runs only in a desktop App, made by a task on the user's computer.` };
         if (kind !== "app" && !(await viewHelperExists(filePath))) return { error: `View "${title}" wasn't saved: a helper belongs to a desktop App, so give kind "app" with it.` };
         const broken = await checkViewHelper(parsed);
-        if (broken) return { error: `View "${title}" wasn't saved: its helper has problems.\n${broken}` };
+        if (broken) return { error: `View "${title}" wasn't saved: ${broken.setup ? "" : "its helper has problems.\n"}${broken.message}` };
         helper = parsed;
       }
 

@@ -275,9 +275,25 @@ export function PendingCaptureTile() {
   );
 }
 
-type ImageAttachmentChipProps = { thumbnailUrl: string; fullImageUrl: string; alt: string; title: string; removeLabel?: string; onRemove?: () => void };
+type ImageAttachmentChipProps = {
+  thumbnailUrl: string;
+  fullImageUrl: string;
+  alt: string;
+  title: string;
+  /** The image's size when it is known up front (a composer attachment): the tile takes its width from it at once. */
+  natural?: { width: number; height: number };
+  removeLabel?: string;
+  onRemove?: () => void;
+};
 
-export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, removeLabel, onRemove }: ImageAttachmentChipProps) {
+const IMAGE_TILE_H = TILE_SIZE - 2;
+const IMAGE_TILE_MAX_W = 180 - 2;
+
+/** The thumbnail's drawn width for an image of `natural` size at the tile's height, within the tile's bounds. */
+const imageTileWidth = (natural: { width: number; height: number } | undefined): number | undefined =>
+  natural && natural.width > 0 && natural.height > 0 ? Math.min(IMAGE_TILE_MAX_W, Math.max(40 - 2, Math.round((IMAGE_TILE_H * natural.width) / natural.height))) : undefined;
+
+export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, natural, removeLabel, onRemove }: ImageAttachmentChipProps) {
   const t = useTokens();
   const id = useId();
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -296,7 +312,7 @@ export function ImageAttachmentChip({ thumbnailUrl, fullImageUrl, alt, title, re
       )}
     >
       <box role="button" focusable label={alt} title={title} h={TILE_SIZE} minW={40} maxW={180} pad={1} radius={12} clip={12} border={look.border} fill={look.fill} hoverBorder={look.hoverBorder} hoverFill={look.hoverFill} center onPress={() => setPreviewOpen(true)}>
-        <image src={thumbnailUrl} h={TILE_SIZE - 2} maxW={180 - 2} fit="contain" radius={11} />
+        <image src={thumbnailUrl} w={imageTileWidth(natural)} h={IMAGE_TILE_H} maxW={IMAGE_TILE_MAX_W} fit="contain" radius={11} />
       </box>
       <ImageLightbox id={`image-chip:${id}`} open={previewOpen} onOpenChange={setPreviewOpen} src={fullImageUrl} alt={alt} />
     </ChipShell>
@@ -309,6 +325,7 @@ export function ScreenshotContextChip({ screenshot, index, setChatContext }: { s
     <ImageAttachmentChip
       thumbnailUrl={screenshot.previewUrl ?? screenshot.dataUrl}
       fullImageUrl={screenshot.dataUrl}
+      natural={screenshot}
       alt={t("app.chat.contextChips.screenshotAlt", { index: index + 1 })}
       title={t("app.chat.contextChips.screenshotEnlargeTitle")}
       removeLabel={t("app.chat.contextChips.removeScreenshot", { index: index + 1 })}

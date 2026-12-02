@@ -129,13 +129,14 @@ object Ota {
     failed("${m.optString("reason", "failed")}: ${m.optString("message")}")
   }
 
-  /** The UI's first content is up (`firstContent`, main thread): once it stays up for `settle`, this launch is good. */
+  /** A frame showing the UI's first content was drawn (RuneView.onContentDrawn, main thread): once
+   *  it stays up for `settle`, this launch is good. Only a drawn frame starts this, never the JS's
+   *  word alone, so the watchdog's deadline holds until the UI is really on screen. */
   fun contentVisible() {
-    if (running == null || trialOver || settleTask != null || !onScreen) return
+    if (running == null || trialOver || settleTask != null || !onScreen || App.contentDrawnMs == 0.0) return
     val t = Runnable {
       settleTask = null
-      // Content sent but nothing drawn yet: wait for the first frame.
-      if (App.firstFrameMs == 0.0) contentVisible() else passed()
+      passed()
     }
     settleTask = t
     main.postDelayed(t, (settle * 1000).toLong())
@@ -150,7 +151,7 @@ object Ota {
     if (on) {
       update { it.put("inFlight", id) }
       armWatchdog()
-      if (App.firstContentMs > 0) contentVisible()
+      if (App.contentDrawnMs > 0) contentVisible()
     } else {
       // Off screen before the trial ended: a kill in the background isn't the bundle's doing.
       watchdog?.let { main.removeCallbacks(it) }

@@ -40,6 +40,23 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   private val density get() = resources.displayMetrics.density
   var onFirstFrame: (() -> Unit)? = null
   private var drewFirst = false
+  /** The first frame drawn after the UI's first content reached the engine (`contentRendered`). */
+  var onContentDrawn: (() -> Unit)? = null
+  private var contentSent = false
+  private var contentDrawn = false
+
+  /** The JS has rendered its first content (`firstContent`): the next frame drawn shows it. */
+  fun contentRendered() {
+    if (contentSent) return
+    contentSent = true
+    wake()
+  }
+
+  /** The JS is starting over on an empty tree (a reload): its next first content counts again. */
+  fun contentReset() {
+    contentSent = false
+    contentDrawn = false
+  }
 
   /** Frames presented and their CPU cost, for measurements (`perf.start` / `perf.stop`). */
   var frames = 0
@@ -157,6 +174,10 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
       if (!drewFirst) {
         drewFirst = true
         onFirstFrame?.invoke()
+      }
+      if (contentSent && !contentDrawn) {
+        contentDrawn = true
+        onContentDrawn?.invoke()
       }
     }
     if (animating) {

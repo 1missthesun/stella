@@ -66,6 +66,8 @@ object App : Engine.Callbacks {
   var accent = Color.rgb(0x5b, 0x6c, 0xff)
   var firstFrameMs = 0.0
   var firstContentMs = 0.0
+  /** When a frame showing the UI's first content was drawn (the OTA trial's proof the UI is up). */
+  var contentDrawnMs = 0.0
   /** Insets in dp, kept until the engine's host exists. */
   var safeArea = floatArrayOf(0f, 0f, 0f, 0f)
   var keyboard = 0f
@@ -163,6 +165,7 @@ object App : Engine.Callbacks {
     old.onAppCommand = null
     old.stop()
     Engine.nativeResetTree()
+    rune?.contentReset()
     reloads += 1
     NativeFields.removeAll()
     val next = JSRuntime(appContext)
@@ -283,7 +286,8 @@ object App : Engine.Callbacks {
           firstContentMs = SystemClock.uptimeMillis() - processStartMs
           AppLog.write("info", String.format("first content %.1f ms after process start", firstContentMs))
         }
-        Ota.contentVisible()
+        // Not on screen until a frame shows it: the OTA trial counts from that frame (onContentDrawn).
+        rune?.contentRendered()
       }
       "perf.start" -> {
         rune?.resetRecording()
@@ -409,6 +413,15 @@ class MainActivity : ComponentActivity() {
         AppLog.write("info", String.format("first frame %.1f ms after process start", App.firstFrameMs))
       }
     }
+    rune.onContentDrawn = {
+      if (App.contentDrawnMs == 0.0) {
+        App.contentDrawnMs = SystemClock.uptimeMillis() - App.processStartMs
+        AppLog.write("info", String.format("first content drawn %.1f ms after process start", App.contentDrawnMs))
+      }
+      Ota.contentVisible()
+    }
+    // A recreated activity's view: the JS sent its first content to the one before.
+    if (App.firstContentMs > 0) rune.contentRendered()
     if (!firstBoot) AppLog.write("info", "activity recreated; showing the running engine and JS again")
 
     // Opened by a link (a computer's pairing QR code): TS hears it once the bundle has run. A

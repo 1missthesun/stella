@@ -42,9 +42,10 @@ export type UpdateIntent = {
    */
   autoDone: string[];
   /**
-   * The version an automatic update is taking right now, saved before it starts. A try that ends Stella before its
-   * outcome is recorded (an emergency relaunch after a host swap that couldn't be put back, a crash) leaves it here,
-   * and the next start counts it as done, so Stella never keeps restarting into the same broken update.
+   * The version an automatic update is taking right now, saved before it starts. A try whose outcome its own generation
+   * never records (a host swap, which hands over to a new generation; an emergency relaunch after a swap that couldn't
+   * be put back; a crash) leaves it here, and the next generation or start counts it as done, so Stella never keeps
+   * restarting into the same broken update.
    */
   autoTaking?: string | null;
   /** This computer's copy of the account's automatic-updates switch (its own while signed out). */

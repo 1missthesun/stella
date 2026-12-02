@@ -1,3 +1,5 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { app, type BrowserWindow } from "../../host/platform/index.ts";
 import { UiStateStore } from "@stella/node-shared/ui-state/store";
 import {
@@ -22,8 +24,80 @@ const sharedAcrossWindows = (changes: UiStateChanges): UiStateChanges =>
     Object.entries(changes).filter(([key]) => !key.startsWith(VIEW_STATE_KEY_PREFIX)),
   );
 
+/**
+ * What a window restores after Stella went down without quitting (a crash, the engine or its
+ * display connection lost): what the person wrote and read, never what was open. A dialog, viewer,
+ * panel or page that was open may be what took Stella down, and reopening it on every start is a
+ * crash loop. Every other `view.` key (open dialogs, viewers, panels, menus, detached windows) is
+ * dropped, so a new kind of surface is dropped too.
+ */
+const KEPT_AFTER_CRASH = new Set([
+  "composer.owner",
+  "composer.tabs",
+  "composer-inbox-seen-ids",
+  "chat.attachmentsExpanded",
+  "showStella.hintsShown",
+  "settings.tab",
+  "whatsNew.selected",
+  // Scroll positions and unsent text in fields (`data-view-key`).
+  "dom",
+]);
+
+const keptAfterCrash = (key: string, value: string): boolean => {
+  const name = key.slice(VIEW_STATE_KEY_PREFIX.length);
+  if (KEPT_AFTER_CRASH.has(name)) return true;
+  // The chat a person was in stays; any other page (an app, a view, a settings page) doesn't.
+  if (name === "route") {
+    try {
+      const route = JSON.parse(value);
+      return typeof route === "string" && /^\/chat(?:[/?#]|$)/.test(route);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
+
+/**
+ * `<data dir>/ui-state.open` holds the host's pid while Stella runs and goes when it quits (any
+ * quit, an update's relaunch included). Found at start with another pid, the last run ended without
+ * quitting, so what it had open isn't restored.
+ */
+const markSessionOpen = (store: UiStateStore, stellaDataDirPath: string) => {
+  const marker = path.join(stellaDataDirPath, "ui-state.open");
+  let previous: string | null = null;
+  try {
+    previous = readFileSync(marker, "utf8").trim();
+  } catch {}
+  if (previous && previous !== String(process.pid)) {
+    const dropped: UiStateChanges = {};
+    for (const [key, value] of Object.entries(store.snapshot())) {
+      if (key.startsWith(VIEW_STATE_KEY_PREFIX) && !keptAfterCrash(key, value)) dropped[key] = null;
+    }
+    const names = Object.keys(dropped).map((key) => key.slice(VIEW_STATE_KEY_PREFIX.length));
+    if (names.length) {
+      store.apply(dropped);
+      store.flushSync();
+    }
+    console.warn(
+      `[ui-state] Stella didn't quit last time (host ${previous}); starting without what was open${names.length ? `: ${names.join(", ")}` : ""}`,
+    );
+  }
+  try {
+    writeFileSync(marker, `${process.pid}\n`, { mode: 0o600 });
+  } catch (error) {
+    console.warn(`[ui-state] couldn't write ${marker}:`, error);
+  }
+  app.on("quit", () => {
+    try {
+      rmSync(marker, { force: true });
+    } catch {}
+  });
+};
+
 export const createUiStateKvApi = (options: UiStateKvApiOptions) => {
   const store = new UiStateStore(options.stellaDataDirPath);
+  markSessionOpen(store, options.stellaDataDirPath);
 
   bindUiStateLocale(store);
 

@@ -126,13 +126,24 @@ const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
   );
 };
 
+/**
+ * On Linux a web frame is a Wayland subsurface on the engine's own connection, and before engine
+ * feature `webview-sync-safe` NVIDIA's explicit sync made the first page shown a protocol error
+ * that closed that connection: opening a release with a demo took Stella down. Older engines on
+ * Linux get the notes without demos.
+ */
+const DEMO_FRAMES_SAFE =
+  typeof process === "undefined" ||
+  process.platform !== "linux" ||
+  (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("webview-sync-safe");
+
 const ReleaseDetail = ({ release }: { release: StellaRelease }) => {
   const s = useWhatsNew();
   const t = useT();
   const locale = useLocale();
   const highlights = release.highlights ?? [];
   const more = release.more ?? [];
-  const demos = useSelfHostedServer() ? [] : (release.demos ?? []);
+  const demos = useSelfHostedServer() || !DEMO_FRAMES_SAFE ? [] : (release.demos ?? []);
   return (
     <col {...s.whatsNewDetail}>
       <T {...s.whatsNewDetailDate}>{releaseDateLabel(release, locale)}</T>

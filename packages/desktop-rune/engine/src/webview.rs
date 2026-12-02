@@ -767,9 +767,19 @@ fn ensure_gtk(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) ->
     // NVIDIA's GL driver crashes the page's process (SIGFPE in libnvidia-eglcore, under GStreamer's
     // GL framebuffer) when WebKit plays a video through its GL sink, in any WebKitGTK app on X11 or
     // Wayland; without the GL sink the video plays.
-    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
+    let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
+    if nvidia && std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
         // SAFETY: on the UI thread before GTK and any page's process start; they read it later.
         unsafe { std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1") };
+    }
+    // NVIDIA's EGL on Wayland gives the surface WebKitGTK draws a page into explicit sync
+    // (wp_linux_drm_syncobj_surface_v1), and GTK 3 then commits that surface without an acquire
+    // point: protocol error 4, which ends the whole Wayland connection. GTK shares the engine's
+    // connection, so the first page shown took Stella down (driver 615, egl-wayland 1.1.24, any
+    // page, also in a plain WebKitGTK window). Implicit sync draws the same pages.
+    if nvidia && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
+        // SAFETY: on the UI thread before GTK opens its EGL display; NVIDIA's EGL reads it there.
+        unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
     }
     crate::webview_wayland::share_data_device(display);
     crate::webview_wayland::adopt(display, surface);

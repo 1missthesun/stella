@@ -349,6 +349,8 @@ export class OwnerStore {
         );
       });
       if (needs > floor) floor = needs;
+      // A migration may queue a job (raw INSERT INTO owner_jobs, unseen by noteWrite): re-arm the alarm for it.
+      this.deadlinesDirty = true;
     }
     this.raiseWriterFloor(floor);
     this.schemaReady = true;

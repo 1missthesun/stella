@@ -94,6 +94,17 @@ type Slot = {
 const loadModeFor = (kind: CompanionWindowKind) =>
   kind === "mark" ? ("companion" as const) : ("companion-panel" as const);
 
+const moveWithWorkAreaEdge = (
+  point: number,
+  previousStart: number,
+  previousSize: number,
+  nextStart: number,
+  nextSize: number,
+): number => {
+  const offset = point - previousStart;
+  return nextStart + offset + (offset > previousSize / 2 ? nextSize - previousSize : 0);
+};
+
 const sameActivity = (a: CompanionActivity, b: CompanionActivity) =>
   a.hovered === b.hovered &&
   a.panelActive === b.panelActive &&
@@ -120,6 +131,7 @@ export class CompanionWindowController {
   private destroyed = false;
   private visible = false;
   private anchor: CompanionAnchor | null = null;
+  private anchorDisplay: Display | null = null;
   private drag: { offsetX: number; offsetY: number } | null = null;
   private state: CompanionState = EMPTY_COMPANION_STATE;
   private displayHandler: (() => void) | null = null;
@@ -446,7 +458,7 @@ export class CompanionWindowController {
   private attachDisplayListeners(): void {
     if (this.displayHandler) return;
     this.displayHandler = () => {
-      this.anchor = this.clampAnchor(this.resolveAnchor());
+      this.anchor = this.repositionAnchor(this.resolveAnchor());
       this.applyBounds();
       if (this.hypr) {
         void this.refreshHyprlandMonitors().then(() => {
@@ -504,8 +516,26 @@ export class CompanionWindowController {
     };
   }
 
-  private clampAnchor(anchor: CompanionAnchor): CompanionAnchor {
-    const area = this.workAreaFor(screen.getDisplayNearestPoint(anchor));
+  private repositionAnchor(anchor: CompanionAnchor): CompanionAnchor {
+    // A Windows DPI change resizes the same monitor in DIP. Keep the inset to
+    // the nearest work-area edges rather than clamping the old DIP coordinate.
+    const previous = this.anchorDisplay;
+    if (process.platform !== "win32" || !previous) return this.clampAnchor(anchor);
+    const current = screen.getAllDisplays().find(({ id }) => id === previous.id);
+    if (!current) return this.clampAnchor(anchor);
+    const before = previous.workArea;
+    const after = current.workArea;
+    return this.clampAnchor({
+      x: moveWithWorkAreaEdge(anchor.x, before.x, before.width, after.x, after.width),
+      y: moveWithWorkAreaEdge(anchor.y, before.y, before.height, after.y, after.height),
+    }, current);
+  }
+
+  private clampAnchor(
+    anchor: CompanionAnchor,
+    display = screen.getDisplayNearestPoint(anchor),
+  ): CompanionAnchor {
+    const area = this.workAreaFor(display);
     const half = COMPANION_MARK_SIZE / 2;
     return {
       x: Math.round(
@@ -566,6 +596,7 @@ export class CompanionWindowController {
 
   private applyBounds(): void {
     const anchor = this.resolveAnchor();
+    this.anchorDisplay = screen.getDisplayNearestPoint(anchor);
     for (const slot of [this.panel, this.mark]) {
       const win = this.live(slot);
       if (!win) continue;

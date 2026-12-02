@@ -10,8 +10,9 @@ import { useModelCatalog } from "@/global/settings/hooks/use-model-catalog";
 import { getStellaResolvedModelName } from "@/global/settings/lib/model-catalog";
 import { buildModelDefaultsMap, buildResolvedModelDefaultsMap, getConfigurableAgents, getLocalModelDefaults, getModelPickerDisplayLabel, normalizeModelOverrides } from "@/global/settings/lib/model-defaults";
 import { buildEngineReasoningPatch, buildRecentModelSelectionPatch, getActiveEngineModelId, isStellaModelId } from "@/global/settings/lib/engine-model-routing";
-import { listReasoningEffortOptions } from "@/global/settings/lib/reasoning-effort-options";
-import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
+import { listReasoningEffortOptions, reasoningLevelsForModel } from "@/global/settings/lib/reasoning-effort-options";
+import { normalizeReasoningEffortLevel, reasoningEffortRunsAt } from "@stella/contracts/reasoning-effort";
+import { useAntigravity } from "@/features/antigravity/use-antigravity";
 import { buildRecentModelRows, createKnownModelIdPredicate, readRecentModels, recordRecentModel } from "@/global/settings/lib/recent-models";
 import { modelBlockedAt, planOfModel, useModelDestination } from "@/features/execution-placement/use-model-destination";
 import { enginePlaceBadge } from "@/features/execution-placement/EnginePlace";
@@ -55,6 +56,7 @@ export function MiniModelPicker() {
   const panel = panelSurface(tokens);
   const l = useMiniPickerLook();
   const { destination } = useModelDestination();
+  const antigravityHere = useAntigravity().status;
   const { isAuthenticated } = useAuthState();
   const billingStatus = useBackendValue("billing.status", isAuthenticated ? {} : "skip");
   const billingPlan = billingStatus ? normalizeBillingPlan(billingStatus.plan) : null;
@@ -121,9 +123,19 @@ export function MiniModelPicker() {
   const labelForModel = (id: string) =>
     isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);
   const triggerLabel = preferences === null ? t("app.chat.miniModelPicker.loading") : isStellaPlanModel ? stellaDefaultLabel : labelForModel(currentId || defaultModelId);
-  const reasoningEffortOptions = listReasoningEffortOptions();
-  const currentReasoningEffort = normalizeReasoningEffortLevel(
-    committedEngine === "codex_cli" ? preferences?.codexReasoningEffort : committedEngine === "claude_code_local" ? preferences?.claudeCodeReasoningEffort : (preferences?.reasoningEfforts?.orchestrator ?? preferences?.reasoningEfforts?.general),
+  // Only the levels the picked model really runs at, with the saved one shown as the level it runs at there.
+  const reasoningLevels = reasoningLevelsForModel({
+    engine: committedEngine,
+    modelId: currentId || defaultModelId,
+    models: allModels,
+    antigravityModels: destination.kind === "here" ? antigravityHere?.models : destination.antigravityModels,
+  });
+  const reasoningEffortOptions = listReasoningEffortOptions(reasoningLevels);
+  const currentReasoningEffort = reasoningEffortRunsAt(
+    normalizeReasoningEffortLevel(
+      committedEngine === "codex_cli" ? preferences?.codexReasoningEffort : committedEngine === "claude_code_local" ? preferences?.claudeCodeReasoningEffort : (preferences?.reasoningEfforts?.orchestrator ?? preferences?.reasoningEfforts?.general),
+    ),
+    reasoningLevels,
   );
   const isKnownModelId = useMemo(() => createKnownModelIdPredicate(new Set(allModels.map((model) => model.id))), [allModels]);
   const recentRows = useMemo(() => buildRecentModelRows({ currentId, recentIds, excludeIds: NO_EXCLUDED_IDS, isKnownModelId, limit: 5 }), [currentId, isKnownModelId, recentIds]);
@@ -212,7 +224,7 @@ export function MiniModelPicker() {
         </row>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} aria-label={t("app.chat.miniModelPicker.popoverLabel")} w={POPOVER_W} minW={0} maxW={POPOVER_W} pad={6 + 1}>
-        {!isStellaPlanModel ? (
+        {!isStellaPlanModel && reasoningEffortOptions.length > 0 ? (
           <row w="full" align="center" gap={6} py={2} px={4}>
             <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textWeak} />
             <row role="radiogroup" label={t("app.chat.miniModelPicker.reasoningEffortLabel")} grow={1} minW={0} gap={2} pad={2} radius={radius.full} scrollX focusGroup>
@@ -253,7 +265,7 @@ export function MiniModelPicker() {
           </row>
         ) : null}
         {recentRows.length > 0 ? (
-          <col role="listbox" label={t("app.chat.miniModelPicker.modelsLabel")} w="full" gap={1} mt={isStellaPlanModel ? 0 : 4} align="stretch" focusGroup>
+          <col role="listbox" label={t("app.chat.miniModelPicker.modelsLabel")} w="full" gap={1} mt={isStellaPlanModel || reasoningEffortOptions.length === 0 ? 0 : 4} align="stretch" focusGroup>
             {recentRows.map((row) => {
               const selected = row.id === currentId;
               const blocked = modelBlockedAt(destination, row.id);

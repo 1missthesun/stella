@@ -7,7 +7,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { JSONRPCMessage } from "@stella/mcp-server";
-import { antigravityModelBase, antigravityModelInUse, antigravityModelName, antigravityModelRemoved, antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { antigravityModelBase, antigravityModelInUse, antigravityModelLevels, antigravityModelName, antigravityModelRemoved, antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { parseReasoningEffortLevel, reasoningEffortRunsAt, type ReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
   createClaudeCodeToolMcpHost,
@@ -203,20 +204,8 @@ type Proc = {
   context?: { used: number; size: number };
 };
 
-const thinkingTier = (level: ModelThinkingLevel): string => {
-  switch (level) {
-    case "off":
-    case "minimal":
-    case "low":
-      return "low";
-    case "medium":
-      return "medium";
-    case "high":
-      return "high";
-    default:
-      return "xhigh";
-  }
-};
+/** Stella's level for a turn; off and minimal take Antigravity's lowest tier. */
+const thinkingTier = (level: ModelThinkingLevel): ReasoningEffortLevel => parseReasoningEffortLevel(level) ?? "low";
 
 const resolveModel = (available: readonly string[], model: string, level: ModelThinkingLevel): { wire?: string; replaced?: string } => {
   if (!model || model === "default") {
@@ -230,14 +219,15 @@ const resolveModel = (available: readonly string[], model: string, level: ModelT
   return listed ? { wire: antigravityWireModel(available, listed, level), replaced: listed } : {};
 };
 
+/** The id `agy` runs `model` at `level` under: the tier nearest the level, the same one Stella's pickers show. */
 export const antigravityWireModel = (available: readonly string[], model: string, level: ModelThinkingLevel): string | undefined => {
   if (!model || model === "default") return undefined;
   if (available.includes(model)) return model;
-  const order = ["xhigh", "high", "medium", "low"];
-  const wanted = thinkingTier(level);
-  for (const tier of [wanted, ...order.slice(order.indexOf(wanted) + 1), ...order]) {
-    const candidate = `${model}-${tier}`;
-    if (available.includes(candidate)) return candidate;
+  const tiers = antigravityModelLevels(available, model);
+  if (tiers && tiers.length > 0) {
+    const tier = reasoningEffortRunsAt(thinkingTier(level), tiers);
+    const candidate = [`${model}-${tier}`, ...(tier === "low" ? [`${model}-minimal`] : [])].find((id) => available.includes(id));
+    if (candidate) return candidate;
   }
   return available.find((id) => id.startsWith(model));
 };

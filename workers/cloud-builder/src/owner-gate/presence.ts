@@ -1,4 +1,4 @@
-import { antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { antigravityReportedOf } from "@stella/contracts/engine-model-catalog";
 import {
   DEVICE_PRESENCE_PROOF_PREFIX,
   type DeviceAvailability,
@@ -100,7 +100,7 @@ export const withReleasedClientSelectability = (
 const antigravityModelsField = (
   reported: unknown,
 ): Pick<DeviceAvailability, "antigravityModels"> => {
-  const antigravityModels = antigravityModelsOf(reported);
+  const antigravityModels = antigravityReportedOf(reported);
   return antigravityModels.length > 0 ? { antigravityModels } : {};
 };
 

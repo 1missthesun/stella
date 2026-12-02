@@ -1,3 +1,5 @@
+import { reasoningEffortLadder, type ReasoningEffortLevel } from "./reasoning-effort.js";
+
 export type EngineModelOption = {
   id: string;
   name: string;
@@ -146,6 +148,41 @@ export const antigravityModelsOf = (reported: unknown): string[] =>
         ),
       ].slice(0, MAX_ANTIGRAVITY_MODELS)
     : [];
+
+const MAX_ANTIGRAVITY_REPORTED = 64;
+const ANTIGRAVITY_TIER = /-(minimal|low|medium|high|xhigh|max)$/u;
+
+/**
+ * Antigravity's models as `agy` reports them, each thinking tier its own id
+ * (`gemini-4-neon-xhigh`). Kept whole so the tiers a model has can be read
+ * back; `antigravityModelsOf` still gives the models without tiers.
+ */
+export const antigravityReportedOf = (reported: unknown): string[] =>
+  Array.isArray(reported)
+    ? [
+        ...new Set(
+          reported.filter(
+            (id): id is string =>
+              typeof id === "string" && antigravityModelsOf([id]).length === 1,
+          ),
+        ),
+      ].slice(0, MAX_ANTIGRAVITY_REPORTED)
+    : [];
+
+/**
+ * The thinking levels `agy` offers for `model`, in ladder order: undefined
+ * when the report doesn't name the model (any level may run), empty when it
+ * names it without tiers (the level changes nothing).
+ */
+export const antigravityModelLevels = (
+  reported: readonly string[] | undefined,
+  model: string,
+): ReasoningEffortLevel[] | undefined => {
+  const base = antigravityModelBase(antigravityModelInUse(model, reported));
+  const ids = antigravityReportedOf(reported).filter((id) => antigravityModelBase(id) === base);
+  if (ids.length === 0) return undefined;
+  return reasoningEffortLadder(ids.map((id) => ANTIGRAVITY_TIER.exec(id)?.[1]));
+};
 
 export const antigravityModelName = (id: string): string =>
   id

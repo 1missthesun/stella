@@ -52,6 +52,28 @@ export const nearestReasoningEffortLevel = <T extends ReasoningEffortLevel>(
   return nearest;
 };
 
+/**
+ * The level a run really takes when `requested` is asked of a model that offers
+ * only `supported`: the nearest it offers, ties going up. Every route maps this
+ * way, and pickers show it, so the level shown is the level that runs. Unknown
+ * support (`undefined`) runs as asked.
+ */
+export const reasoningEffortRunsAt = (
+  requested: ReasoningEffortLevel,
+  supported: readonly ReasoningEffortLevel[] | undefined,
+): ReasoningEffortLevel =>
+  supported && supported.length > 0
+    ? (nearestReasoningEffortLevel(requested, supported) ?? requested)
+    : requested;
+
+/** `levels` in ladder order, without repeats or unknown names. */
+export const reasoningEffortLadder = (
+  levels: readonly unknown[],
+): ReasoningEffortLevel[] =>
+  REASONING_EFFORT_LEVELS.filter((level) =>
+    levels.some((candidate) => parseReasoningEffortLevel(candidate) === level),
+  );
+
 export const REASONING_EFFORT_PASSTHROUGH: Readonly<
   Record<ReasoningEffortLevel, ReasoningEffortLevel>
 > = {

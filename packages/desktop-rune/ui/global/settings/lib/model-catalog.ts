@@ -6,6 +6,7 @@ import {
 } from "@stella/contracts/model-catalog";
 import { getProviderDisplayName } from "@stella/contracts/provider-display";
 import { LOCAL_MODEL_PROVIDER_KEYS } from "./llm-providers";
+import { reasoningEffortLadder, type ReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 
 export type CatalogModelSource = "stella" | "local";
 
@@ -21,6 +22,8 @@ export type CatalogModel = {
   maxTokens?: number;
   input?: Model<Api>["input"];
   reasoning?: boolean;
+  /** The levels a run on this model is really sent at (others go to the nearest); unset when unknown. */
+  reasoningLevels?: readonly ReasoningEffortLevel[];
   runtimeManaged?: boolean;
   runtimeManagedAuth?: boolean;
   runtimeCredentialless?: boolean;
@@ -56,6 +59,7 @@ export type CatalogApiModel = {
   type?: string;
   upstreamModel?: string;
   allowedForAudience?: boolean;
+  reasoningLevels?: unknown[];
 };
 
 export type CatalogApiResponse = {
@@ -106,6 +110,7 @@ export function normalizeStellaCatalogModels(
         providerName: getProviderDisplayName(provider),
         upstreamModel: model.upstreamModel,
         allowedForAudience: model.allowedForAudience,
+        ...(Array.isArray(model.reasoningLevels) ? { reasoningLevels: reasoningEffortLadder(model.reasoningLevels) } : {}),
         source: "stella" as const,
       };
     });
@@ -140,6 +145,7 @@ export function normalizeRuntimeCatalogModels(
       maxTokens: model.maxTokens,
       input: model.input,
       reasoning: model.reasoning,
+      ...(model.reasoningLevels ? { reasoningLevels: model.reasoningLevels } : {}),
       runtimeManaged: runtimeManagedById.has(model.provider),
       runtimeManagedAuth:
         runtimeManagedById.get(model.provider)?.authManaged ?? false,

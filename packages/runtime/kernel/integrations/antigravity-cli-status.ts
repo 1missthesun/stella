@@ -2,7 +2,7 @@ import { savedAgeMs } from "@stella/contracts/server-clock";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { antigravityModelsOf } from "@stella/contracts/engine-model-catalog";
+import { antigravityReportedOf } from "@stella/contracts/engine-model-catalog";
 import { forkTimeoutFiber } from "../cli/effect-runtime.js";
 
 /**
@@ -208,7 +208,7 @@ const readModels = (home: string): ModelsRecord => {
   try {
     const parsed = JSON.parse(readFileSync(modelsFile(home), "utf8")) as Partial<ModelsRecord>;
     return {
-      models: antigravityModelsOf(parsed?.models),
+      models: antigravityReportedOf(parsed?.models),
       told: Array.isArray(parsed?.told) ? parsed.told.filter((id): id is string => typeof id === "string") : [],
     };
   } catch {
@@ -218,8 +218,9 @@ const readModels = (home: string): ModelsRecord => {
 
 export const knownAntigravityModels = (home: string): string[] => readModels(home).models;
 
+/** `agy`'s models with their thinking tiers (`gemini-4-neon-xhigh`), which say what each level runs at. */
 export const noteAntigravityModels = (home: string, reported: readonly string[]): void => {
-  const models = antigravityModelsOf(reported);
+  const models = antigravityReportedOf(reported);
   const last = readModels(home);
   if (models.length === 0 || models.join() === last.models.join()) return;
   writeJson(modelsFile(home), { ...last, models });

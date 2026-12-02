@@ -4,6 +4,7 @@ import { DEFAULT_CODEX_MODEL, type CloudExecutionSelection } from "@stella/contr
 import {
   ANTIGRAVITY_MODEL_IDS,
   antigravityModelInUse,
+  antigravityModelLevels,
   antigravityModelName,
   antigravityModelOptions,
   CLAUDE_CODE_ALIAS_LABELS,
@@ -13,7 +14,12 @@ import {
 } from "@stella/contracts/engine-model-catalog";
 import { isEngineConnectionUsable, isUnsupportedEngineCall, type EngineSettings } from "@stella/contracts/backend/engines";
 import type { BackendClient } from "@stella/contracts/backend/client";
-import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
+import {
+  normalizeReasoningEffortLevel,
+  REASONING_EFFORT_LEVELS,
+  reasoningEffortRunsAt,
+  type ReasoningEffortLevel,
+} from "@stella/contracts/reasoning-effort";
 import {
   isComputerOnlyProviderId,
   type AccountProvider,
@@ -638,9 +644,22 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
   const isStellaDefault =
     execution?.engine === "stella" &&
     (!execution.model || execution.model === "stella/default");
+  // The levels the chosen model really runs at (others go to the nearest); undefined when unknown.
+  const effortLevels = useMemo((): readonly ReasoningEffortLevel[] | undefined => {
+    if (!execution) return undefined;
+    // Claude Code sends each of the five levels to every Claude model as it is.
+    if (execution.engine === "anthropic") return REASONING_EFFORT_LEVELS;
+    if (execution.engine === "provider" && isComputerOnlyProviderId(execution.provider)) {
+      return antigravityModelLevels(antigravityModels, execution.model);
+    }
+    if (execution.engine === "stella") return catalog.models.find((model) => model.id === execution.model)?.reasoningLevels;
+    return undefined;
+  }, [antigravityModels, catalog.models, execution]);
+  const effortShown = reasoningEffortRunsAt(effort, effortLevels);
   const supportsEffortSelection = Boolean(
     execution &&
       !isStellaDefault &&
+      effortLevels?.length !== 0 &&
       (execution.engine !== "provider" || currentProviderModel?.reasoning !== false),
   );
 
@@ -657,7 +676,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       loading,
       refresh,
       label,
-      effort,
+      effort: effortShown,
+      effortLevels,
       supportsEffortSelection,
       connectedProviders,
       computerSignIns,
@@ -686,7 +706,8 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       computerSignIns,
       onComputer,
       antigravityModels,
-      effort,
+      effortShown,
+      effortLevels,
       engine,
       execution,
       label,

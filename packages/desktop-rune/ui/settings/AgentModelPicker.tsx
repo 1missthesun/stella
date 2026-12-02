@@ -15,8 +15,9 @@ import { rediscoverLocalModels, useModelCatalog } from "@/global/settings/hooks/
 import { useClaudeCodeModelCatalog } from "@/global/settings/hooks/use-claude-code-model-catalog";
 import { getStellaResolvedModelName } from "@/global/settings/lib/model-catalog";
 import { buildModelDefaultsMap, buildResolvedModelDefaultsMap, getConfigurableAgents, getDefaultModelOptionLabel, getModelPickerDisplayLabel, getLocalModelDefaults, normalizeModelOverrides, } from "@/global/settings/lib/model-defaults";
-import { listReasoningEffortOptions, type ReasoningEffortOptionId, } from "@/global/settings/lib/reasoning-effort-options";
-import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
+import { listReasoningEffortOptions, reasoningLevelsForModel, type ReasoningEffortOptionId, } from "@/global/settings/lib/reasoning-effort-options";
+import { useAntigravity } from "@/features/antigravity/use-antigravity";
+import { normalizeReasoningEffortLevel, reasoningEffortRunsAt } from "@stella/contracts/reasoning-effort";
 import { recordRecentModel } from "@/global/settings/lib/recent-models";
 import { getPlanLabel, isRestrictedModelOverrideAudience, } from "@/global/billing/audience";
 import { useAuthState } from "@/global/auth/BackendAuthProvider";
@@ -152,6 +153,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
   const sEnginePlace = useEnginePlace();
     const t = useT();
     const { destination, computers } = useModelDestination();
+    const antigravityHere = useAntigravity().status;
     const runsElsewhere = destination.kind !== "here";
     const askToSignInForStella = useStellaModelsSignIn();
     const imageProviderOptions = useByokProviderOptions(IMAGE_PROVIDER_OPTIONS);
@@ -790,15 +792,22 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
             },
         ];
     }, [claudeCodeModels, selectedClaudeCodeModel, t]);
-    const currentReasoningEffort = normalizeReasoningEffortLevel(committedEngine === "codex_cli"
+    // Only the levels the selected model really runs at, the saved one shown as the level it runs at there.
+    const reasoningLevels = reasoningLevelsForModel({
+        engine: engineGovernsActiveTab ? committedEngine : "default",
+        modelId: current,
+        models: allModels,
+        antigravityModels: destination.kind === "here" ? antigravityHere?.models : destination.antigravityModels,
+    });
+    const currentReasoningEffort = reasoningEffortRunsAt(normalizeReasoningEffortLevel(committedEngine === "codex_cli"
         ? preferences?.codexReasoningEffort
         : committedEngine === "claude_code_local"
             ? preferences?.claudeCodeReasoningEffort
             : activeAssistant
                 ? (preferences?.reasoningEfforts?.orchestrator ??
                     preferences?.reasoningEfforts?.general)
-                : preferences?.reasoningEfforts?.[activeAgent]);
-    const reasoningEffortOptions = listReasoningEffortOptions();
+                : preferences?.reasoningEfforts?.[activeAgent]), reasoningLevels);
+    const reasoningEffortOptions = listReasoningEffortOptions(reasoningLevels);
     const reasoningDisabled = pendingAgent !== null ||
         (committedEngine === "codex_cli" &&
             chatGptConnection !== "connected" &&
@@ -806,7 +815,7 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
     const currentBlock = modelBlockedAt(destination, current);
     const currentAnsweredElsewhere = currentBlock === "only-here" ||
         (currentBlock !== undefined && destination.kind === "cloud" && current.startsWith(`${ANTIGRAVITY_SECTION_KEY}/`));
-    const reasoningControl = (<row {...s.agentModelPickerReasoning}>
+    const reasoningControl = reasoningEffortOptions.length === 0 ? null : (<row {...s.agentModelPickerReasoning}>
         <Lightbulb size={14} strokeWidth={1.75} {...s.agentModelPickerReasoningIcon} color={s.agentModelPickerReasoningIcon.color} />
         <row {...s.agentModelPickerReasoningOptions} role="radiogroup" label={t("settings.modelPicker.reasoning.label")}>
           {reasoningEffortOptions.map((option) => (<Press {...s.agentModelPickerReasoningOptions_button} {...(currentReasoningEffort === option.id ? s.agentModelPickerReasoningOptions_buttonActive : null)} {...(reasoningDisabled ? s.agentModelPickerReasoningOptions_buttonDisabled : null)} text={tx(s.agentModelPickerReasoning)} key={option.id} role="radio" checked={currentReasoningEffort === option.id} disabled={reasoningDisabled} onPress={() => void handleReasoningEffortSelect(option.id)}>

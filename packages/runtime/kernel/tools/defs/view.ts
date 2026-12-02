@@ -9,7 +9,7 @@ import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataR
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
-import { checkViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
+import { checkViewHelper, readViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
 import { VIEW_TOOL_DESCRIPTION, VIEW_TOOL_NAME, VIEW_TOOL_PARAMETERS } from "./view-def.js";
 
 /** One version of a task's view, for the user's chat (`@stella/contracts/view-card`). */
@@ -317,7 +317,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       let source = typeof args.source === "string" ? args.source : "";
       const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
       if (args.kind !== undefined && !isViewKind(args.kind)) return { error: 'kind is "app" or "view".' };
-      const kind = isViewKind(args.kind) ? args.kind : undefined;
+      let kind = isViewKind(args.kind) ? args.kind : undefined;
       // Stella shows a view that already exists (a task's, or one of her own) by its slug alone.
       let shown: FoundView | null = null;
       let moved = "";
@@ -372,11 +372,15 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
         // A view a task wrote by hand (no `view` tool) sits in the flat views folder.
         const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
-        shown = (await findView(at, context.conversationId, slug, options.lookup)) ?? (at === flat ? null : await findView(flat, "", slug, undefined));
+        shown = await findView(at, context.conversationId, slug, options.lookup);
+        const byHand = !shown && at !== flat;
+        if (byHand) shown = await findView(flat, "", slug, undefined);
         if (!shown) return { error: `This chat has no view with slug "${slug}". Give the slug a task reported, or write the view with title and source.` };
         title ||= shown.title || slug;
         source = shown.source;
-        args = { slug, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}) };
+        // A desktop App written by hand keeps the helper beside it, so it comes along as an App.
+        const helper = byHand && options.rendersHere ? await readViewHelper(flat) : null;
+        args = { slug, title, source, ...(shown.data !== undefined ? { data: shown.data } : {}), ...(helper ? { helper } : {}) };
         // Showing it with a kind moves it there for the user.
         if (kind && options.setKind && context.conversationId) {
           moved = await options
@@ -384,6 +388,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
             .then(() => ` It is in the user's ${kind === "app" ? "Apps" : "Views"} now.`)
             .catch((error: unknown) => ` It couldn't be moved to ${kind === "app" ? "Apps" : "Views"} (${error instanceof Error ? error.message : String(error)}).`);
         }
+        if (args.helper) kind ??= "app";
       }
       if (!title) return { error: "title is required." };
       if (!source.trim()) return { error: "source is required." };

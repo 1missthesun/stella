@@ -70,6 +70,15 @@ export async function checkViewHelper(helper: ViewHelperArgs): Promise<{ setup: 
   }
 }
 
+/** The helper saved beside a view's file, as the `view` tool's `helper` takes it, or null. */
+export async function readViewHelper(viewFile: string): Promise<ViewHelperArgs | null> {
+  for (const ext of EXTENSIONS) {
+    const source = await fs.readFile(helperPath(viewFile, ext), "utf8").catch(() => null);
+    if (source !== null) return { language: ext === "py" ? "python" : "bun", source };
+  }
+  return null;
+}
+
 /** Writes the helper beside the App's file (replacing one in another language); `putBack` undoes it. */
 export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs): Promise<{ name: string; putBack: () => Promise<void> }> {
   const target = helperPath(viewFile, extensionOf(helper.language));

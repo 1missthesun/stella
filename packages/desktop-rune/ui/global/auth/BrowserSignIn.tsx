@@ -65,9 +65,10 @@ export function BrowserSignIn({ autoStart = false }: { autoStart?: boolean }) {
     };
   }, [phase, settle]);
 
-  // The link from the browser lands in the app directly; this shows how it went.
+  // The link from the browser lands in the app directly; this shows how it went. Optional
+  // call, as in BackendAuthProvider: an older host mid-update doesn't have it.
   useEffect(
-    () => window.desktop?.system.onBrowserSignInResult((result) => settle(result, "waiting")),
+    () => window.desktop?.system.onBrowserSignInResult?.((result) => settle(result, "waiting")),
     [settle],
   );
 

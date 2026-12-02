@@ -1,7 +1,8 @@
 import path from "path";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, writeFileSync } from "fs";
+import { accessSync, chmodSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from "fs";
 import { windowsHiddenSpawnPreloadSource } from "@stella/node-shared/shared/windows-hidden-spawns.js";
 import { buildUnixSecurityShimScript } from "../keychain-guard.js";
+import { buildUnixKeyringDaemonShimScript, KEYRING_DAEMON_COMMANDS } from "../keyring-guard.js";
 
 export type ShellStateOptions = {
   enableShellShims?: boolean;
@@ -314,6 +315,17 @@ const bunDraftGuardSource = (): string =>
     "",
   ].join("\n");
 
+const isOnPathOutside = (command: string, shimDir: string): boolean =>
+  [...(process.env.PATH ?? "").split(path.delimiter), "/usr/bin", "/usr/local/bin"].some((dir) => {
+    if (!dir || path.resolve(dir) === path.resolve(shimDir) || path.basename(dir) === "shell-shims") return false;
+    try {
+      accessSync(path.join(dir, command), fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 export const ensureNodeShim = (
   secretStateRoot: string,
   options?: ShellStateOptions,
@@ -366,6 +378,18 @@ export const ensureNodeShim = (
         const securityShimPath = path.join(shimDir, "security");
         writeFileSync(securityShimPath, buildUnixSecurityShimScript(), "utf-8");
         unixShimPaths.push(securityShimPath);
+      }
+      if (process.platform === "linux") {
+        // Only for daemons this computer has, so `command -v` still tells a test what is installed.
+        for (const command of KEYRING_DAEMON_COMMANDS) {
+          const keyringShimPath = path.join(shimDir, command);
+          if (!isOnPathOutside(command, shimDir)) {
+            rmSync(keyringShimPath, { force: true });
+            continue;
+          }
+          writeFileSync(keyringShimPath, buildUnixKeyringDaemonShimScript(), "utf-8");
+          unixShimPaths.push(keyringShimPath);
+        }
       }
       for (const shim of WINDOWS_CLI_SHIMS) {
         const cliPath = options?.[shim.optionKey];

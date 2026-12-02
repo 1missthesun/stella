@@ -58,7 +58,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { borrowClaudeLogin, ensureSway, installedAppSharingGit, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
+import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
@@ -475,6 +475,9 @@ async function start() {
   }
   Object.assign(env, {
     HOME: homeDir,
+    // Every XDG base folder under the run's home too (the shared rule in isolation.mjs): agent shells export
+    // them pointing at the real home, and a HOME change alone once let a test keyring land in the real one.
+    ...(process.platform === "linux" ? isolatedXdgEnv(homeDir) : {}),
     STELLA_RUNE_ACCOUNT_HOME: realHome,
     NODE_ENV: "development",
     STELLA_DATA_DIR: dataDir,

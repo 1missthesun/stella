@@ -181,3 +181,70 @@ export const removeBorrowedClaudeLogin = (claudeConfigDir) => {
   rmSync(file, { force: true });
   return true;
 };
+
+/**
+ * The real home of this OS user, from the password database rather than $HOME (which a test overrides).
+ * A keyring daemon or any XDG writer whose folders resolve in here writes the user's real data.
+ */
+export const realUserHome = () => {
+  try {
+    return os.userInfo().homedir || os.homedir();
+  } catch {
+    return os.homedir();
+  }
+};
+
+const resolveLoose = (p) => {
+  // realpath of the deepest existing ancestor, so a folder not made yet still resolves through symlinks.
+  let head = path.resolve(p);
+  const tail = [];
+  while (!existsSync(head) && path.dirname(head) !== head) {
+    tail.unshift(path.basename(head));
+    head = path.dirname(head);
+  }
+  try {
+    head = realpathSync(head);
+  } catch {}
+  return path.join(head, ...tail);
+};
+
+const within = (child, parent) => {
+  const rel = path.relative(resolveLoose(parent), resolveLoose(child));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+/**
+ * Every per-user folder a desktop program writes to, all under `home`: HOME and the five XDG base
+ * folders, plus XDG_RUNTIME_DIR when given (the session bus and daemons' sockets live there). Agent
+ * shells on Linux export XDG_DATA_HOME, XDG_CONFIG_HOME and the rest pointing at the real home, so a
+ * test that changes only HOME still writes there (a throwaway gnome-keyring once saved its "login"
+ * keyring into the real ~/.local/share/keyrings this way). Set them all, or start from `env -i`.
+ */
+export const isolatedXdgEnv = (home, runtimeDir) => ({
+  HOME: home,
+  XDG_DATA_HOME: path.join(home, ".local", "share"),
+  XDG_CONFIG_HOME: path.join(home, ".config"),
+  XDG_CACHE_HOME: path.join(home, ".cache"),
+  XDG_STATE_HOME: path.join(home, ".local", "state"),
+  ...(runtimeDir ? { XDG_RUNTIME_DIR: runtimeDir } : {}),
+});
+
+/**
+ * Why a keyring daemon (gnome-keyring-daemon, kwalletd) started with `env` would reach the user's real
+ * keyring, or null when it is isolated: its data folder (XDG_DATA_HOME, else HOME/.local/share) inside
+ * the real home, or the real runtime folder (/run/user/<uid>, where the real daemon's control socket
+ * and the real session bus are), or the real session bus. The same rule guards `gnome-keyring-daemon`
+ * in Stella's agent shells (packages/runtime/kernel/tools/keyring-guard.ts).
+ */
+export const keyringDaemonRefusal = (env = process.env) => {
+  if (process.platform !== "linux") return null;
+  const real = realUserHome();
+  const uid = process.getuid?.();
+  const dataHome = env.XDG_DATA_HOME?.startsWith("/") ? env.XDG_DATA_HOME : path.join(env.HOME || real, ".local", "share");
+  if (within(dataHome, real)) return `its data folder (${dataHome}) is inside the real home ${real}`;
+  const realRuntime = uid === undefined ? null : `/run/user/${uid}`;
+  if (realRuntime && env.XDG_RUNTIME_DIR && within(env.XDG_RUNTIME_DIR, realRuntime)) return `it would use the real runtime folder ${realRuntime}, where the user's keyring daemon listens`;
+  if (realRuntime && (env.DBUS_SESSION_BUS_ADDRESS ?? "").includes(`${realRuntime}/`)) return "it would register on the user's real session bus";
+  if (!env.DBUS_SESSION_BUS_ADDRESS) return "it has no private session bus (DBUS_SESSION_BUS_ADDRESS is unset)";
+  return null;
+};

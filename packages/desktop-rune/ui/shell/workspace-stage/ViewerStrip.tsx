@@ -173,10 +173,13 @@ export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: bo
     [index, item.id, items, nav, set, sets],
   );
 
-  const current = show ? items[index] : null;
+  // Reveal the open item once: when it opens, when another takes its place, and when the strip turns.
+  // Keyed by the tile, not the entry: every chat event and file-index change rebuilds the entries, and
+  // revealing again on each would halt the user's scrolling and pull the strip back to the open item.
+  const currentTile = show ? itemId(items[index]!) : null;
   useEffect(() => {
-    if (current) void stella.engine.scroll.intoView(itemId(current)).catch(() => {});
-  }, [current, vertical]);
+    if (currentTile) void stella.engine.scroll.intoView(currentTile).catch(() => {});
+  }, [currentTile, vertical]);
 
   if (!show) return null;
 
@@ -223,6 +226,10 @@ export function ViewerStrip({ item, vertical }: { item: DisplayTab; vertical: bo
         pad={5}
         scrollX={!vertical}
         scrollY={vertical}
+        // Items joining or leaving (older history loading, a view opened from far back) land at once.
+        // On the viewer frame's spring, scroll anchoring would move the offset at once while the tiles
+        // slid from their old places: the whole strip lurched a tile's height and crept back each time.
+        instant
       >
         {sets.map((run) => {
           const count = run.end - run.start;

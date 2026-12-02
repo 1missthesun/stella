@@ -1,8 +1,9 @@
-// The email item a notification opened (ui/native/push.ts): the Apps tab opens Email for it, and
-// Email expands that item and scrolls to it once its list has it.
+// The email item a notification or the Inbox opened (ui/native/push.ts, js/replace/ui/shell/workspace/open-email.ts):
+// the Apps tab opens Email for it, and Email expands that item and scrolls to it once its list has it.
+// With no item, it only opens Email, and the Apps tab clears it.
 import { useSyncExternalStore } from "react";
 
-let target: { itemId: string } | null = null;
+let target: { itemId: string | null } | null = null;
 const listeners = new Set<() => void>();
 
 const set = (next: typeof target) => {
@@ -11,9 +12,9 @@ const set = (next: typeof target) => {
 };
 
 export const emailTarget = {
-  open: (itemId: string) => set({ itemId }),
+  open: (itemId: string | null) => set({ itemId }),
   /** The item is on screen (or the page gave up on it). */
-  done: (itemId: string) => {
+  done: (itemId: string | null) => {
     if (target?.itemId === itemId) set(null);
   },
 };

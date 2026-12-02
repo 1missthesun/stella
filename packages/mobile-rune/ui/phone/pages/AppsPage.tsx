@@ -19,7 +19,7 @@ import { topBarOverride } from "../topbar-override";
 import { EmptyState } from "./EmptyState";
 import { appsShelf, useAppsShelf } from "./apps-shelf";
 import { EmailPage } from "./email/EmailPage";
-import { useEmailTarget } from "./email/email-target";
+import { emailTarget as emailTargetStore, useEmailTarget } from "./email/email-target";
 
 // packages/mobile's Apps tab (AppsPage): Email at the top, then the account's apps (views kept as
 // apps, and its cloud apps), every row in Email's big type with nothing between them, with its
@@ -183,10 +183,12 @@ export function AppsPage({ active, bottom }: { active: boolean; bottom: number }
   const [email, setEmail] = useState(false);
   const [emailSeen, setEmailSeen] = useState(false);
   const showEmail = email && emailOn;
-  // A notification about an email opens Email over the list (EmailView then shows its item).
+  // A notification or the Inbox opens Email over the list (EmailView then shows the item it's about, if any).
   const emailTarget = useEmailTarget();
   useEffect(() => {
-    if (emailTarget) setEmail(true);
+    if (!emailTarget) return;
+    setEmail(true);
+    if (emailTarget.itemId === null) emailTargetStore.done(null);
   }, [emailTarget]);
 
   // Email is a page pushed over the list: the top bar titles it and its back button returns.

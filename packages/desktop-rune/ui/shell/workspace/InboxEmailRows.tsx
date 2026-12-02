@@ -6,9 +6,9 @@ import { useEmailPageView } from "@/features/email/email-unseen";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../kit";
 import { mixOklch, useTokens } from "../../theme";
-import { minimizedTray } from "../dock/minimized-tray-store";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { Reveal } from "./ActivityBoard";
+import { openEmail } from "./open-email";
 
 const NO_ITEMS: readonly EmailPageItem[] = [];
 
@@ -19,8 +19,6 @@ export function useInboxEmailItems(): readonly EmailPageItem[] {
 }
 
 const MAIL_ICON = Icons.stella.Mail;
-
-const openEmail = () => minimizedTray.openSection("email");
 
 function PillButton({ label, primary, onPress }: { label: string; primary?: boolean; onPress: () => void }) {
   const t = useTokens();
@@ -103,7 +101,7 @@ function InboxEmailRow({ item, onNavigate }: { item: EmailPageItem; onNavigate?:
               onPress={() => {
                 setOpen(false);
                 onNavigate?.();
-                openEmail();
+                openEmail(item.id);
               }}
             />
             {thread ? <PillButton label={tr("email.section.openInGmail")} onPress={() => openExternalUrl(gmailThreadUrl(thread))} /> : null}

@@ -97,6 +97,7 @@ import type {
   RuntimeAutomationTurnResult,
   RuntimeChatPayload,
   RuntimeConfigureParams,
+  RuntimeLocalAgentRequest,
 } from "@stella/contracts/protocol";
 import type { JsonRpcPeer } from "@stella/contracts/protocol/rpc-peer";
 import type { RuntimeClientAttachParams } from "@stella/contracts/protocol/runtime-client";
@@ -2060,6 +2061,20 @@ export class StellaRuntimeHost {
         rpc: AGENT_RUN_RPC_OPTIONS,
       },
     );
+  }
+  /** Runs one agent in this computer's worker until it finishes, with no orchestrator turn around it. */
+  async runBlockingLocalAgent(payload: RuntimeLocalAgentRequest) {
+    return await this.requestWorker<{
+      status: string;
+      finalText?: string;
+      error?: string;
+      threadId?: string;
+    }>(METHOD_NAMES.INTERNAL_WORKER_RUN_BLOCKING_AGENT, payload, {
+      ensureWorker: true,
+      recordActivity: true,
+      retryOnceOnDisconnect: false,
+      rpc: AGENT_RUN_RPC_OPTIONS,
+    });
   }
   async cancelBlockingLocalAgent(
     agentId: string,

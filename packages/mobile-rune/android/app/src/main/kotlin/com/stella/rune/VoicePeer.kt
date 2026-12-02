@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,15 +12,18 @@ import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,11 +41,14 @@ import java.io.File
  *
  * What the page says comes back as `phone.voice` events through the `StellaVoiceHost` bridge. The
  * page loads with an https base URL it never fetches from (a secure origin, for the microphone);
- * TS does every request.
+ * TS does every request. The page is the only thing this WebView runs: the bridge and the
+ * microphone are for that origin in the current call's WebView alone, and it neither navigates nor
+ * loads anything.
  */
 @SuppressLint("StaticFieldLeak")
 object VoicePeer {
   private const val BASE_URL = "https://voice.stella.invalid/"
+  private const val ORIGIN = "https://voice.stella.invalid"
   private val main = Handler(Looper.getMainLooper())
   private var container: FrameLayout? = null
   private var view: WebView? = null
@@ -79,6 +86,9 @@ object VoicePeer {
   private fun open(m: JSONObject) {
     val html = m.optString("html").ifEmpty { return fail(m, "The voice page is missing.", "failed") }
     close()
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+      return fail(m, "Realtime voice needs a newer Android System WebView. Update it in Google Play.", "failed")
+    }
     opening = m
     Mic.ensurePermission { ok, _ ->
       if (opening !== m) return@ensurePermission
@@ -95,7 +105,7 @@ object VoicePeer {
     }
   }
 
-  @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+  @SuppressLint("SetJavaScriptEnabled")
   private fun begin(root: FrameLayout, html: String) {
     // Dictation lets the microphone go while the call has it.
     Mic.holdForVoice()
@@ -108,19 +118,47 @@ object VoicePeer {
     web.isFocusable = false
     web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     web.alpha = 0.01f
-    web.addJavascriptInterface(Bridge(), "StellaVoiceHost")
+    // The page's events, from its own origin's main frame in this call's WebView only: a WebView
+    // being torn down (or anything else it might have loaded) can't speak for the current call.
+    WebViewCompat.addWebMessageListener(web, "StellaVoiceHost", setOf(ORIGIN)) { v, message, source, isMainFrame, _ ->
+      if (v === view && isMainFrame && isPage(source)) message.data?.let { received(it) }
+    }
+    micFile()?.let { b64 ->
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        WebViewCompat.addDocumentStartJavaScript(web, "window.__stellaMicFile = \"$b64\";", setOf(ORIGIN))
+      }
+    }
     web.webChromeClient = object : WebChromeClient() {
-      // The page's microphone is the app's: the person allowed it for Stella already.
+      // The page's microphone is the app's: the person allowed it for Stella already. Only the
+      // voice page in the current call's WebView gets it, and only the microphone.
       override fun onPermissionRequest(request: PermissionRequest) {
         main.post {
           val audio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-          if (audio && Mic.granted(App.appContext)) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny()
+          if (web === view && audio && isPage(request.origin) && Mic.granted(App.appContext)) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+          } else {
+            request.deny()
+          }
         }
       }
     }
     web.webViewClient = object : WebViewClient() {
+      // The page never leaves itself: no link, redirect or script takes this WebView elsewhere.
+      override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+        AppLog.write("warn", "voice: the page tried to open ${request.url.scheme}:… (blocked)")
+        return true
+      }
+
+      // Nor does it load anything but itself (`loadDataWithBaseURL` arrives as its data: URL): its
+      // base URL is never fetched and TS does every request.
+      override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (request.isForMainFrame && request.url.scheme == "data") return null
+        AppLog.write("info", "voice: blocked a ${request.url.scheme}: request")
+        return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+      }
+
       override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) failOpen(error.description?.toString() ?: "error ${error.errorCode}")
+        if (v === view && request.isForMainFrame) failOpen(error.description?.toString() ?: "error ${error.errorCode}")
       }
 
       override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -154,7 +192,7 @@ object VoicePeer {
     val web = view ?: return
     view = null
     web.evaluateJavascript("window.__voice && window.__voice.handle('{\"op\":\"close\"}')", null)
-    web.removeJavascriptInterface("StellaVoiceHost")
+    WebViewCompat.removeWebMessageListener(web, "StellaVoiceHost")
     web.stopLoading()
     (web.parent as? ViewGroup)?.removeView(web)
     // Give the page its close (the tracks stop, the microphone goes) before the renderer goes.
@@ -223,21 +261,16 @@ object VoicePeer {
     fail(o, "The voice page couldn't load: $why", "failed")
   }
 
-  /** The page's side: `postMessage` for its events and, in dev builds, the recording standing in for the room. */
-  private class Bridge {
-    @JavascriptInterface
-    fun postMessage(text: String) {
-      main.post { if (view != null) received(text) }
-    }
+  /** The voice page's own origin (scheme, host and port exactly), not a look-alike. */
+  private fun isPage(origin: Uri?): Boolean =
+    origin != null && origin.scheme == "https" && origin.host == Uri.parse(ORIGIN).host && origin.port == -1
 
-    /** Dev builds' `STELLA_MIC_FILE` (relative to the app's files) as base64, played once the microphone turns on; "" otherwise. */
-    @JavascriptInterface
-    fun micFile(): String {
-      if (!BuildConfig.STELLA_DEV) return ""
-      val path = App.devEnv["STELLA_MIC_FILE"]?.toString()?.ifEmpty { null } ?: return ""
-      val f = File(path).let { if (it.isAbsolute) it else File(App.appContext.filesDir, path) }
-      return try { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } catch (_: Throwable) { "" }
-    }
+  /** Dev builds' `STELLA_MIC_FILE` (relative to the app's files) as base64, played once the microphone turns on, as iOS's. */
+  private fun micFile(): String? {
+    if (!BuildConfig.STELLA_DEV) return null
+    val path = App.devEnv["STELLA_MIC_FILE"]?.toString()?.ifEmpty { null } ?: return null
+    val f = File(path).let { if (it.isAbsolute) it else File(App.appContext.filesDir, path) }
+    return try { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } catch (_: Throwable) { null }
   }
 
   private fun event(e: JSONObject) {

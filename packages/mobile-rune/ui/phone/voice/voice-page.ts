@@ -12,13 +12,13 @@ function voicePage() {
   type Out = Record<string, unknown> & { type: string };
   const w = window as unknown as {
     webkit?: { messageHandlers: { voice: { postMessage(m: string): void } } };
-    StellaVoiceHost?: { postMessage(m: string): void; micFile(): string };
+    StellaVoiceHost?: { postMessage(m: string): void };
     __voice: { handle(raw: string): void };
     __stellaMicFile?: string;
   };
   const host = w.webkit?.messageHandlers.voice ?? w.StellaVoiceHost;
   const post = (m: Out) => host?.postMessage(JSON.stringify(m));
-  const micFile = w.__stellaMicFile || w.StellaVoiceHost?.micFile() || "";
+  const micFile = w.__stellaMicFile || "";
   let pc: RTCPeerConnection | null = null;
   let channel: RTCDataChannel | null = null;
   let stream: MediaStream | null = null;

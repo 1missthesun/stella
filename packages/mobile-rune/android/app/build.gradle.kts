@@ -150,6 +150,8 @@ dependencies {
   implementation("androidx.customview:customview:1.2.0")
   // A picked photo's EXIF orientation (PickedImages.upright).
   implementation("androidx.exifinterface:exifinterface:1.4.2")
+  // Live voice's page bridge (VoicePeer.kt): a message listener and start script scoped to its origin.
+  implementation("androidx.webkit:webkit:1.14.0")
   // Scanning a computer's pairing QR code: Google's code scanner (Play services' own camera UI).
   implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
   // Play services brings Fragment 1.0.0, which predates result launchers and can deliver a picker's

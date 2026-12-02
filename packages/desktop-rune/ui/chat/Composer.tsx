@@ -127,6 +127,10 @@ function usePillExpansion(message: string) {
   const [pillTextH, setPillTextH] = useState(0);
   const typing = message.length > 0;
   if (typing && pillFieldW !== fieldW.current) setPillFieldW(fieldW.current);
+  // The hidden copy goes with the text, and its last height with it: kept from a long draft that
+  // was sent or cleared, it expanded the composer on the next draft's first keystroke and shut it
+  // again a frame later, when the copy measured the one letter.
+  if (!typing && pillTextH !== 0) setPillTextH(0);
   const notePillFieldW = (w: number) => {
     fieldW.current = w;
     if (typing) setPillFieldW(w);
@@ -141,6 +145,42 @@ function usePillExpansion(message: string) {
       </text>
     ) : null;
   return { expanded, measure, notePillFieldW };
+}
+
+/** How far ahead of the text the expanded field opens its next line (as `PILL_EXPAND_EARLY` for the pill). */
+const WRAP_AHEAD = "MM";
+/** The expanded field's text inset (`px`) and the room above and below its lines (`pt`, `pb`). */
+const FIELD_PAD_X = 16;
+const FIELD_PAD_TOP = 10;
+const FIELD_PAD_BOTTOM = 2;
+const FIELD_MIN_H = 36;
+const MAX_LINES = Math.floor((INPUT_MAX_H - FIELD_PAD_TOP - FIELD_PAD_BOTTOM) / LINE);
+
+/**
+ * The expanded field's height, a line ahead of its text. The composer's bottom edge stays put, so
+ * a new line can only open by the top edge rising, and a field that grew only once a word had
+ * wrapped showed the word leaving the end of its line, then rising back in from under the bottom
+ * of the field as the composer caught up: the line being typed dropped and climbed. A hidden copy
+ * of the text with a couple of letters more says when the next word will wrap, and the field
+ * opens that line while the word is still being typed: the composer's top glides up with the
+ * text, and the wrap lands in a line that is already there, with nothing moving.
+ */
+function useWrapReserve(message: string, expanded: boolean) {
+  const [fieldW, setFieldW] = useState(0);
+  const [aheadH, setAheadH] = useState(0);
+  const active = expanded && message.length > 0;
+  if (!active && aheadH !== 0) setAheadH(0);
+  const textW = fieldW - FIELD_PAD_X * 2;
+  const measure =
+    active && textW > 0 ? (
+      <text absolute={{ left: 0, top: 0 }} w={textW} size={fontSize.md} lineHeight={LINE} tracking={APP_TRACKING} hidden inert onSize={(r) => setAheadH(r.h)}>
+        {`${message}${WRAP_AHEAD}`}
+      </text>
+    ) : null;
+  // Lines, not a height: the field's own viewport has to hold the open line too, or the wrapped
+  // word is drawn into a viewport still one line tall and wiped in as that viewport opens.
+  const minLines = active && aheadH > 0 ? Math.max(1, Math.min(MAX_LINES, Math.round(aheadH / LINE))) : 1;
+  return { measure, minLines, noteFieldW: (w: number) => setFieldW((prev) => (Math.abs(prev - w) < 0.5 ? prev : w)) };
 }
 
 function ComposerImpl({
@@ -215,6 +255,7 @@ function ComposerImpl({
   // Transcribing keeps the dictation's expanded shape until the text lands, so a long transcript
   // doesn't collapse the composer to the pill and grow it straight back a moment later.
   const isExpanded = pill.expanded || dictationBelow || transcribingShown || modelPinned;
+  const wrap = useWrapReserve(message, isExpanded);
 
   useEffect(() => {
     if (!focusRequestId || dictation.isRecording) return;
@@ -279,17 +320,19 @@ function ComposerImpl({
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
   const field = (
-    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={isExpanded ? undefined : (r) => pill.notePillFieldW(r.w)}>
+    <box key="field" grow={1} minW={0} w={isExpanded ? "full" : undefined} selfAlign={isExpanded ? "stretch" : "center"} onSize={(r) => (isExpanded ? wrap.noteFieldW(r.w) : pill.notePillFieldW(r.w))}>
       {pill.measure}
+      {wrap.measure}
       <ComposerTextarea
         id={inputId}
         value={message}
         placeholder={placeholder}
         disabled={!conversationId && !platformCapabilities.website}
-        minH={isExpanded ? 36 : 28}
-        pt={isExpanded ? 10 : 3.5}
-        pb={isExpanded ? 2 : 3.5}
-        px={isExpanded ? 16 : PILL_INPUT_PAD_X}
+        minH={isExpanded ? FIELD_MIN_H : 28}
+        minLines={isExpanded ? wrap.minLines : undefined}
+        pt={isExpanded ? FIELD_PAD_TOP : 3.5}
+        pb={isExpanded ? FIELD_PAD_BOTTOM : 3.5}
+        px={isExpanded ? FIELD_PAD_X : PILL_INPUT_PAD_X}
         maxH={INPUT_MAX_H}
         marks={mentionMarks}
         pasteAsEvent={PASTE_AS_ATTACHMENT}

@@ -12,7 +12,7 @@ import {
   isSafeguardBlockText,
   SAFEGUARD_TERMINAL_NOTICE,
 } from "@stella/contracts/safeguard-block";
-import { formatTurnClock } from "@stella/contracts/schedule-zone";
+import { clockStamp } from "@stella/agent/stella/clock-stamp";
 import { attachedFilesText } from "../prompt-context.js";
 import { formatMessageRefTag } from "@stella/contracts/reply-refs";
 import { buildCloudSkillsBlock } from "../cloud-skills.js";
@@ -1165,7 +1165,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
         this.loadChatAttachmentImages(turn, executionSignal),
       ]);
       const { root } = await runtime.open();
-      const clock = formatTurnClock(Date.now(), turn.timeZone);
+      const stamp = await clockStamp(root, Date.now(), turn.timeZone, context);
       const text = turn.hiddenMessage
         ? report.prompt
         : `${report.prompt.replace(/\s+$/u, "")}\n\n${formatMessageRefTag(promptSeq)}`;
@@ -1176,12 +1176,8 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
           requestId: `turn:${turn.turnId}`,
           whenBusy: "followUp",
           content: [
-            {
-              type: "text",
-              text: `<current-time>${clock}</current-time>`,
-              ...hidden,
-            },
             { type: "text", text, ...(turn.hiddenMessage ? hidden : {}) },
+            ...(stamp ? [{ type: "text" as const, text: stamp, ...hidden }] : []),
             ...(turn.context?.text
               ? [{ type: "text" as const, text: turn.context.text, ...hidden }]
               : []),

@@ -50,7 +50,6 @@ import {
   type StoppedClaudeCodeBackground,
 } from "./claude-code-background.js";
 import { clearClaudeCodeQuitting, markClaudeCodeQuitting } from "../../kernel/integrations/claude-code-quitting.js";
-import { piUserReminders } from "./pi-reminders.js";
 import { piModelUsage } from "./pi-usage.js";
 import {
   createRemoteDeviceSigner,
@@ -504,13 +503,6 @@ export const piChatsFor = (
       antigravityCliEngine: antigravity.engine,
       antigravityCliProblem: async () => antigravity.module.antigravityCliProblemFor(session),
       shellEnv: (target) => session.runnerCell.get()?.piTools.shellEnvironment(target),
-      userReminders: ({ text, sentAt, previousUserAt, timezone }) =>
-        piUserReminders(session.config.get().stellaDataDirPath, {
-          text,
-          sentAt,
-          ...(previousUserAt !== undefined ? { previousUserAt } : {}),
-          ...(timezone ? { timezone } : {}),
-        }),
       credentials: {
         apiKey: (provider) => getAccessibleLocalLlmApiKey(session.config.get().stellaDataDirPath, provider),
         oauthToken: (provider) => getAccessibleLocalLlmOAuthApiKey(session.config.get().stellaDataDirPath, provider),

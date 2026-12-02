@@ -37,7 +37,6 @@ import { deviceEngineSignIns, deviceModelRefusal, type ExecutionContextSnapshot,
 import { extractLocalFileLinkPaths } from "@stella/contracts/local-file-links";
 import { splitMessageReplyRefs } from "@stella/contracts/reply-refs";
 import {
-  isPiAgentInput,
   isPiAgentText,
   mergePiEntries,
   piEntriesForClients,
@@ -76,6 +75,7 @@ import {
   stellaModelRef,
 } from "../harness.ts";
 import { fitForHandover } from "../stella/handover.ts";
+import { clockStamp } from "../stella/clock-stamp.ts";
 import {
   isOpusModel,
   isSafeguardBlock,
@@ -282,13 +282,6 @@ export type DesktopChatsOptions = {
   claudeCodeProblem?(): Promise<string | undefined>;
   antigravityCliEngine?: ClaudeCodeEngine;
   antigravityCliProblem?(): Promise<string | undefined>;
-  userReminders?(input: {
-    conversationId: string;
-    text: string;
-    sentAt: number;
-    previousUserAt?: number;
-    timezone?: string;
-  }): Promise<string[]>;
   cloudThreads?(conversationId: string): DesktopEngineAgents | undefined;
   deviceAgents?(conversationId: string): DesktopDeviceAgents | undefined;
   devices?(conversationId: string): DesktopDevices | undefined;
@@ -448,13 +441,6 @@ type Chat = {
   watchers: number;
   idleCheck: ReturnType<typeof setInterval>;
   followCheck: ReturnType<typeof setInterval>;
-  reminderContext?: ReminderContext;
-};
-
-type ReminderContext = {
-  tail: EntryId;
-  previousUserAt?: number;
-  shown: Set<string>;
 };
 
 const context = BACKGROUND_CONTEXT;
@@ -1581,7 +1567,10 @@ export function desktopChats(options: DesktopChatsOptions) {
             const chat = await ready(to);
             await followPickedModel(chat);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
-            await chat.root.submit({ type: "input", content: [note], whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` }, context);
+            await chat.root.submit(
+              { type: "input", content: await withClockStamp(chat.root, [note]), whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` },
+              context,
+            );
             return { outcome: "queued", threadId: to };
           }
           const home = (await threadIndex())[to];
@@ -2045,7 +2034,13 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (!root) return;
                   if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   await root.submit(
-                    { type: "input", content: report.text, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+                    {
+                      type: "input",
+                      content: await withClockStamp(root, report.text),
+                      whenBusy: "followUp",
+                      onAbort: "keep",
+                      requestId: report.requestId,
+                    },
                     context,
                   );
                 },
@@ -2063,7 +2058,10 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (!root) throw new Error("Stella is not reachable from here.");
                   if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
-                  await root.submit({ type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: note.requestId }, context);
+                  await root.submit(
+                    { type: "input", content: await withClockStamp(root, [hidden]), whenBusy: "followUp", onAbort: "keep", requestId: note.requestId },
+                    context,
+                  );
                 },
                 ...(agentReported
                   ? {
@@ -2583,7 +2581,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     const known = await submissionOf(chat, requestId);
     if (known?.type === "input" && withdrawnInput(known)) return { submissionId: null, withdrawn: true as const };
     if (known) return { submissionId: known.id, replayed: true as const };
-    const input = await withQueuedPlace(chat, await withReminders(conversationId, chat, content, sent));
+    const input = await withQueuedPlace(chat, await withClockStamp(chat.root, content, sent.timezone));
     const submission = await chat.root.submit(
       { type: "input", content: input, requestId, whenBusy: "steer" },
       context,
@@ -2640,85 +2638,21 @@ export function desktopChats(options: DesktopChatsOptions) {
     }
   };
 
-  const noteUserMessages = (messages: readonly Message[], into: ReminderContext): void => {
-    for (const message of messages) {
-      if (message.role !== "user") continue;
-      const user = message as unknown as PiUserMessage;
-      if (typeof user.content !== "string") {
-        for (const part of user.content) if (part.type === "text" && part.stella?.hidden) into.shown.add(part.text);
-      }
-      if (piUserView(user).text.trim() && !isPiAgentInput(user)) into.previousUserAt = user.timestamp;
-    }
-  };
-
-  const reminderContextOf = async (chat: Chat): Promise<Pick<ReminderContext, "previousUserAt" | "shown">> => {
-    const latest = (await chat.root.entries({}, 1, undefined, context)).items[0];
-    if (!latest) return { shown: new Set() };
-    const known = chat.reminderContext;
-    if (known && known.tail <= latest.id) {
-      const added: EntryRecord[] = [];
-      let cursor: Cursor | undefined;
-      do {
-        const page = await chat.root.entries(
-          { minEntryId: (known.tail + 1) as EntryId, maxEntryId: latest.id, order: "ascending" },
-          HISTORY_PAGE,
-          cursor,
-          context,
-        );
-        added.push(...page.items);
-        cursor = page.next;
-      } while (cursor !== undefined);
-      if (added.every((entry) => entry.head === undefined && entry.edits === undefined)) {
-        for (const entry of added) noteUserMessages(entry.model ?? [], known);
-        known.tail = latest.id;
-        return known;
-      }
-    }
-    const view = await chat.root.context(context, { at: latest.id });
-    const fresh: ReminderContext = { tail: latest.id, shown: new Set() };
-    noteUserMessages(view.messages, fresh);
-    chat.reminderContext = fresh;
-    return fresh;
-  };
-
   const withQueuedPlace = async (chat: Chat, input: UserInput): Promise<UserInput> => {
     if ((await chat.harness.snapshot(LiveDoc, chat.root.id, context))?.run === undefined) return input;
     const latest = (await chat.root.entries({}, 1, undefined, context)).items[0];
     return latest ? (withSentAfterEntry(input as Parameters<typeof withSentAfterEntry>[0], latest.id) as UserInput) : input;
   };
 
-  const withReminders = async (
-    conversationId: string,
-    chat: Chat,
-    content: UserInput,
-    sent: { timezone?: string } = {},
-  ): Promise<UserInput> => {
-    if (!options.userReminders) return content;
-    const text = typeof content === "string" ? content : piUserView({ role: "user", content, timestamp: 0 } as PiUserMessage).text;
-    if (!text.trim()) return content;
-    const { previousUserAt, shown } = await reminderContextOf(chat);
-    const reminders = (
-      await options
-        .userReminders({
-          conversationId,
-          text,
-          sentAt: Date.now(),
-          ...(previousUserAt !== undefined ? { previousUserAt } : {}),
-          ...(sent.timezone ? { timezone: sent.timezone } : {}),
-        })
-        .catch((error: unknown) => {
-          options.report(error);
-          return [];
-        })
-    ).filter((reminder) => !shown.has(reminder));
-    if (reminders.length === 0) return content;
-    const parts = typeof content === "string" ? [{ type: "text" as const, text: content }] : [...content];
-    const hidden = reminders.map((reminder): TextContent & { stella: { hidden: true } } => ({
-      type: "text",
-      text: reminder,
-      stella: { hidden: true },
-    }));
-    return [...parts, ...hidden];
+  /** `content` with the hidden date-and-time line added when the last one Stella saw is five or more minutes old. */
+  const withClockStamp = async (root: Conversation, content: UserInput, timezone?: string): Promise<UserInput> => {
+    const stamp = await clockStamp(root, Date.now(), timezone, context).catch((error: unknown) => {
+      options.report(error);
+      return undefined;
+    });
+    if (!stamp) return content;
+    const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: stamp, stella: { hidden: true } };
+    return typeof content === "string" ? [{ type: "text", text: content }, hidden] : [...content, hidden];
   };
 
   const safeguardInfoOf = (blocked: AssistantMessage): SafeguardBlockInfo => {
@@ -2999,7 +2933,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       submission = await chat.root.submit(
         {
           type: "input",
-          content: turn.visible ? await withReminders(conversationId, chat, content) : content,
+          content: await withClockStamp(chat.root, content),
           requestId: turn.requestId,
           whenBusy: turn.rejectIfBusy ? "reject" : turn.steers ? "steer" : "followUp",
         },
@@ -3388,9 +3322,10 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(report.agentReport ? { agentReport: report.agentReport } : {}),
         },
       };
+      const content = await withClockStamp(chat.root, [hidden]);
       if (!report.untilPlaced) {
         await chat.root.submit(
-          { type: "input", content: [hidden], whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
+          { type: "input", content, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },
           context,
         );
         return;
@@ -3401,7 +3336,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         const submission = await chat.root.submit(
           {
             type: "input",
-            content: [hidden],
+            content,
             whenBusy: "followUp",
             onAbort: "keep",
             requestId: round === 0 ? report.requestId : `${report.requestId}:again:${round}`,

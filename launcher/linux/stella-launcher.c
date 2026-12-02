@@ -1228,12 +1228,26 @@ static Signer *signer_create(void) {
 
 static char *tree_message(const char *tree) { return xasprintf("stella-tree-v1\n%s\n", tree); }
 
+/* The install's signer, made on first use. Every path that signs or checks a tree goes through
+ * here, so a cold start that never reached prepare_for_launch (Return from the recovery window,
+ * accepting outside changes) signs with the install's key rather than a null one. */
+static Signer *signer(void) {
+    if (!g_signer && !(g_signer = signer_create())) set_error("Stella's signing key couldn't be read or made.");
+    return g_signer;
+}
+
 static char *signer_sign(Signer *s, const char *tree) {
     char *msg = tree_message(tree);
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     size_t siglen = 0;
     unsigned char *sig = NULL;
     char *out = NULL;
+    if (!s) {
+        set_error("Stella's signing key couldn't be read or made.");
+        EVP_MD_CTX_free(ctx);
+        free(msg);
+        return NULL;
+    }
     if (EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, s->key) == 1 &&
         EVP_DigestSign(ctx, NULL, &siglen, (unsigned char *)msg, strlen(msg)) == 1) {
         sig = malloc(siglen);
@@ -1253,7 +1267,7 @@ static int signer_verify(Signer *s, const char *tree, const char *note) {
     char *msg;
     EVP_MD_CTX *ctx;
     int ok = 0;
-    if (!der) return 0;
+    if (!s || !der) { free(der); return 0; }
     msg = tree_message(tree);
     ctx = EVP_MD_CTX_new();
     if (EVP_DigestVerifyInit(ctx, NULL, EVP_sha256(), NULL, s->key) == 1)
@@ -1364,7 +1378,7 @@ static char *sign_head(const char *expected) {
         return NULL;
     }
     tree = GIT("rev-parse", "HEAD^{tree}");
-    note = tree ? signer_sign(g_signer, tree) : NULL;
+    note = tree ? signer_sign(signer(), tree) : NULL;
     if (!note) { free(tree); free(head); return NULL; }
     added = git_run((const char *const[]){"notes", "--ref", NOTES_REF, "add", "-f", "-m", note, head, NULL},
                     P.app, IDENTITY_ENV);
@@ -1394,7 +1408,7 @@ static int commit_signed(const char *commit, const char *tree) {
     int ok;
     if (git_raw((const char *const[]){"notes", "--ref", NOTES_REF, "show", commit, NULL}, P.app, NULL, &note) != 0)
         return 0;
-    ok = note.code == 0 && signer_verify(g_signer, tree, note.out);
+    ok = note.code == 0 && signer_verify(signer(), tree, note.out);
     cmd_free(&note);
     return ok;
 }
@@ -1486,7 +1500,9 @@ static int outside_changes(OutsideChanges *out) {
 static int accept_outside_changes(const OutsideChanges *seen) {
     OutsideChanges now;
     char *head, *head_tree, *signed_head;
-    int found = outside_changes(&now);
+    int found;
+    if (!signer()) return -1; /* before anything moves: nothing left half-done and unsigned */
+    found = outside_changes(&now);
     if (found <= 0) return found;
     if (strcmp(now.head, seen->head) != 0 || strcmp(now.tree, seen->tree) != 0) {
         LOG("outside: the checkout changed while the notice was up; asking again");
@@ -1544,7 +1560,7 @@ static char *sign_commit(const char *commit) {
         free(tree);
         return resolved;
     }
-    note = signer_sign(g_signer, tree);
+    note = signer_sign(signer(), tree);
     if (!note) { free(tree); free(resolved); return NULL; }
     added = git_run((const char *const[]){"notes", "--ref", NOTES_REF, "add", "-f", "-m", note, resolved, NULL},
                     P.app, IDENTITY_ENV);
@@ -5135,6 +5151,9 @@ static int return_to_known_good(int automatic) {
     StrList dirty = {0};
     char *head, *known_tree, *head_tree, *signed_head, *replayed = NULL;
     if (!has_known_good()) return reinstall();
+    /* A Return from the recovery window can come before prepare_for_launch made the signer: make
+     * it before any ref or file moves, so a key that can't be read changes nothing. */
+    if (!signer()) return -1;
     {
         char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}"), *at = GIT("rev-parse", "HEAD");
         if (known && at && strcmp(known, at) != 0 && is_ancestor(known, at)) {

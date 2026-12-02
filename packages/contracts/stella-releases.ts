@@ -102,6 +102,27 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
+    title: "Quicker pictures, steadier sending",
+    summary: "Pictures in Files open faster with less memory, and a message that can't be sent stays in the chat with Retry.",
+    tags: ["Polish", "Fixes"],
+    highlights: [
+      "Photos and screenshots in Files and previews load at the size they're shown, so they open faster and use less memory.",
+      "A message that fails to send stays in the chat marked Not sent, with Retry.",
+      "Your sent message rises out of the message box the moment you send it.",
+      "The message box moves to a new line before a word wraps, and the first key you press no longer makes it jump.",
+    ],
+    more: [
+      "A large collection of saved views opens quickly.",
+      "Chat on the web starts faster, and a picture you send stays in place.",
+      "Dictation's waveform uses less power while you talk.",
+      "Working in the activity panel no longer counts a paused task twice.",
+      "Your first message in a new Stella goes out as soon as you send it.",
+      "Anonymous usage counts are kept until they're safely stored, and turning them off covers counts from before.",
+      { text: "First-time setup waits out a dropped connection and picks up downloads where they stopped.", product: "Launcher" },
+    ],
+  },
+  {
+    date: "2026-12-02",
     title: "Updates while you work",
     summary: "Many updates to Stella now apply while it keeps running, without closing your window.",
     tags: ["New"],

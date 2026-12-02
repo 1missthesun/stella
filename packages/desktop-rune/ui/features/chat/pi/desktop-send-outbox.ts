@@ -76,6 +76,20 @@ const overdue = new Set<string>();
 const draining = new Set<string>();
 /** Chats whose queue changed while their drain was busy: it looks again before it stops. */
 const rerun = new Set<string>();
+/**
+ * Sends the runtime took lately, kept in memory for a while: one it later reports it couldn't run
+ * (`send_failed`, a placement that wasn't taken) comes back as not sent, with Retry, instead of vanishing.
+ */
+const recentlyTaken = new Map<string, QueuedSend>();
+const RECENTLY_TAKEN = 32;
+
+const rememberTaken = (requestId: string) => {
+  const entry = entries.find((queued) => queued.requestId === requestId);
+  if (!entry) return;
+  recentlyTaken.delete(requestId);
+  recentlyTaken.set(requestId, entry);
+  if (recentlyTaken.size > RECENTLY_TAKEN) recentlyTaken.delete(recentlyTaken.keys().next().value!);
+};
 
 const emit = (next: readonly QueuedSend[]) => {
   entries = next;
@@ -252,6 +266,35 @@ export const desktopSendOutbox = {
     return true;
   },
   taken(requestId: string): void {
+    if (!entries.some((entry) => entry.requestId === requestId)) return;
+    rememberTaken(requestId);
+    erase(requestId);
+  },
+  /** The runtime turned this send down for good: it stays in the chat as not sent, with Retry. */
+  fail(requestId: string, reason: string): void {
+    markFailed(requestId, reason);
+  },
+  /**
+   * The runtime says a send it took earlier couldn't run. It comes back as not sent if it is still
+   * queued or was taken lately; false when there is nothing of it left to show.
+   */
+  failedLater(requestId: string, reason: string): boolean {
+    load();
+    const queued = entries.find((entry) => entry.requestId === requestId);
+    if (queued) {
+      if (!queued.failed) markFailed(requestId, reason);
+      return true;
+    }
+    const taken = recentlyTaken.get(requestId);
+    if (!taken || removed.has(requestId)) return false;
+    recentlyTaken.delete(requestId);
+    const failed = { ...taken, offered: true, failed: reason.slice(0, 500) || "Not sent." };
+    write(failed);
+    emit([...entries, failed].sort(inSendOrder));
+    return true;
+  },
+  /** Forgets this send without marking it removed: its sender has taken it back to send another way. */
+  discard(requestId: string): void {
     if (entries.some((entry) => entry.requestId === requestId)) erase(requestId);
   },
   behind(conversationId: string, requestId: string): boolean {
@@ -311,6 +354,7 @@ export const desktopSendOutbox = {
           }
           await send(entry);
           attempt = 0;
+          rememberTaken(entry.requestId);
           erase(entry.requestId);
         } catch (error) {
           if (runtimeUnavailable(error)) {

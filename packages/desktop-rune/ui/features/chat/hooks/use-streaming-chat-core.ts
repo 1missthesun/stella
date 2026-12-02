@@ -18,6 +18,7 @@ import { getComposerAppSelections } from "../composer-context";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
 import { acceptedUserMessageIds } from "../lib/accepted-user-message-ids";
 import { onPiChatEvents } from "@/features/chat/pi/pi-chat-store";
+import { desktopSendOutbox } from "@/features/chat/pi/desktop-send-outbox";
 import { showToast } from "@/ui/toast";
 import { expandShowCaptures } from "@/features/show-stella/use-show-stella";
 import {
@@ -176,7 +177,14 @@ export function useStreamingChatCore({
           continue;
         }
         if (event.type !== "send_failed") continue;
-        clearOptimisticMessage(event.requestId);
+        // Kept in the chat as not sent, with Retry, when the outbox still has it; never just dropped.
+        if (desktopSendOutbox.failedLater(event.requestId, event.message)) {
+          setPendingUserMessageId((current) =>
+            current === event.requestId ? null : current,
+          );
+        } else {
+          clearOptimisticMessage(event.requestId);
+        }
         showToast({
           title: "Message not delivered",
           description: event.message,
@@ -337,6 +345,9 @@ export function useStreamingChatCore({
           if (accepted) dismissHeldSendNotice();
         }
         if (!accepted) {
+          // Turned down but kept in the chat as not sent, with Retry: it isn't put back in the composer
+          // as well (two copies), and the caller treats it as handled.
+          if (desktopSendOutbox.shownNotSent(optimisticUserMessageId)) return true;
           clearOptimisticMessage(optimisticUserMessageId);
           options.onRestore?.();
           return false;

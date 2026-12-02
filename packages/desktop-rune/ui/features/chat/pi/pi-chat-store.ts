@@ -220,6 +220,10 @@ let runtimeReady = true;
 const listen = () => {
   if (unsubscribeEvents) return;
   unsubscribeEvents = api()?.onEvents(({ conversationId, events }) => {
+    // A send the runtime took but couldn't run comes back as not sent, whichever chat is open.
+    for (const event of events) {
+      if (event.type === "send_failed") desktopSendOutbox.failedLater(event.requestId, event.message);
+    }
     const entry = watched.get(conversationId);
     if (!entry || entry.watchers === 0) return;
     presentEvents(conversationId, events);
@@ -317,7 +321,8 @@ export const submitPiChat = async (
     }
     // Already shown as not sent while it hung: the row keeps its Retry instead of vanishing.
     if (kept && desktopSendOutbox.shownNotSent(requestId)) return undefined;
-    desktopSendOutbox.taken(requestId);
+    // Turned down: it stays in the chat as not sent, with Retry, rather than vanishing with a toast.
+    if (kept) desktopSendOutbox.fail(requestId, error instanceof Error ? error.message : String(error));
     throw error;
   } finally {
     desktopSendOutbox.release(requestId);

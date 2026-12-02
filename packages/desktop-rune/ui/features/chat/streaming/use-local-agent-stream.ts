@@ -11,6 +11,7 @@ import {
 } from "./stella-provider-error-classifier";
 import { recordAnonymousCount } from "@/features/anonymous-counts/record-anonymous-count";
 import { abortPiChat, submitPiChat } from "@/features/chat/pi/pi-chat-store";
+import { desktopSendOutbox } from "@/features/chat/pi/desktop-send-outbox";
 import {
   isRetryingHeldSend,
   needsEngineToSend,
@@ -99,6 +100,7 @@ export function useLocalAgentStream({
         setPendingUserMessageId(args.userMessageEventId);
       }
       const attemptId = ++startAttemptRef.current;
+      const requestId = args.userMessageEventId || crypto.randomUUID();
       const startChatAttachments = attachmentsForStartChat(args.attachments);
       const startChatContext = args.chatContext
         ? chatSendContext(args.chatContext)
@@ -110,7 +112,7 @@ export function useLocalAgentStream({
         }
         const placed = await submitPiChat(
           activeConversationId,
-          args.userMessageEventId || crypto.randomUUID(),
+          requestId,
           args.userPrompt ?? "",
           {
             ...(typeof args.selectedText !== "undefined"
@@ -163,14 +165,18 @@ export function useLocalAgentStream({
           });
         }
         if (needsEngineToSend(reason)) {
+          // Held for a sign-in or an engine instead: that hold sends it again, so it isn't shown as not sent too.
+          desktopSendOutbox.discard(requestId);
           presentHeldSendNotice(activeConversationId);
           args.onNeedsEngine?.();
         } else if (isStellaLimitOrAuthReason(reason)) {
           showToast(resolveStellaProviderErrorToast(reason));
         } else if (!isRetryingHeldSend()) {
           const toast = resolveAgentNotReadyToast(reason);
+          // Kept in the chat with Retry: the toast says the message didn't go, not that Stella didn't start.
+          const keptNotSent = desktopSendOutbox.shownNotSent(requestId);
           showToast({
-            title: toast.title,
+            title: keptNotSent && toast.title === "Stella could not start" ? "Message not sent" : toast.title,
             description: toast.description || reason || "Please try again.",
             variant: "error",
           });

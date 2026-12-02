@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ANONYMOUS_COUNTS_ENABLED,
@@ -19,6 +19,8 @@ import {
   isSetupStep,
   isTurnErrorCause,
   isTurnErrorKind,
+  anonymousCountOnceKey,
+  isAnonymousCountsAck,
   type AnonymousCountEngine,
   type AppEngine,
   type AppEngineReason,
@@ -39,6 +41,7 @@ import {
 } from "@stella/node-shared/preferences/local-preferences";
 import { gitRaw } from "@stella/node-shared/app-source/git.js";
 import { releaseLabel } from "./release-info.js";
+import { ensureInstallIdentity } from "./install-identity.js";
 
 type CountsState = {
   installId: string;
@@ -160,23 +163,14 @@ const withoutLaterEvents = (batch: AnonymousCountsBatch): AnonymousCountsBatch |
   return events.length > 0 ? { ...batch, events } : null;
 };
 
-const onceKey = (event: AnonymousCountEvent): string | null => {
-  switch (event.type) {
-    case "first_run":
-    case "engine_chosen":
-    case "first_reply":
-    case "found_via":
-    case "install_source":
-    case "signed_in":
-      return event.type;
-    case "setup_step":
-      return `setup_step:${event.step}`;
-    case "plan_connected":
-      return `plan_connected:${event.plan}`;
-    default:
-      return null;
-  }
-};
+const onceKey = anonymousCountOnceKey;
+
+/**
+ * The counts file or the install id can't be read right now (an antivirus or
+ * indexer holding it, a permission hiccup): nothing is decided, written or
+ * sent until it can, and the queue on disk is kept as it is.
+ */
+class CountsUnavailable extends Error {}
 
 export type AnonymousCountsStatus = { available: boolean; enabled: boolean };
 
@@ -194,6 +188,38 @@ const MAX_QUEUE = 50;
 const TICK_MS = 30 * 60_000;
 const START_DELAY_MS = 5_000;
 const SEND_TIMEOUT_MS = 10_000;
+/** The worker takes counts up to 30 days old; older ones are dropped here too, so nothing waits forever. */
+const MAX_EVENT_AGE_MS = 30 * DAY_MS;
+/** A file this young that doesn't parse may be mid-write; older, it is damaged. */
+const SETTLE_MS = 30_000;
+/** Waits before sending again after the worker couldn't be reached or asked for a later try. */
+const RETRY_DELAYS_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000, TICK_MS];
+/** Counts asked for while the counts file couldn't be read, tried again on the next round. */
+const MAX_PENDING = 20;
+
+/**
+ * The queue as kept: counts older than the worker takes are dropped, and when
+ * it is over its size the oldest repeatable counts go first. Counts an
+ * install sends once (first_run and the rest) are never dropped for room.
+ */
+const trimQueue = (queue: AnonymousCountItem[], now = Date.now()): AnonymousCountItem[] => {
+  const fresh = queue.filter((item) => item.occurredAtMs >= now - MAX_EVENT_AGE_MS);
+  let extra = fresh.length - MAX_QUEUE;
+  if (extra <= 0) return fresh;
+  return fresh.filter((item) => {
+    if (extra > 0 && onceKey(item.event) === null) {
+      extra -= 1;
+      return false;
+    }
+    return true;
+  });
+};
+
+/** What a send got back: taken (with the worker's per-event answer, when it gives one), refused, or try later. */
+type SendResult =
+  | { outcome: "sent"; stored: Set<string> | null; rejected: Set<string>; deferred: Set<string> }
+  | { outcome: "drop" }
+  | { outcome: "retry" };
 
 const localDay = (date = new Date()): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -254,7 +280,13 @@ export class AnonymousCounts {
   private state: CountsState | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private retries = 0;
   private sending = false;
+  /** Aborts a send in flight when the counts are turned off. */
+  private inFlight: AbortController | null = null;
+  /** Counts asked for while the counts file couldn't be read. */
+  private pending: Array<() => Promise<boolean>> = [];
   private readonly environment: AnonymousCountsOptions["environment"];
 
   constructor(private readonly options: AnonymousCountsOptions) {
@@ -283,6 +315,9 @@ export class AnonymousCounts {
 
   start(): void {
     if (!this.available() || this.timer) return;
+    // first_run is written down at once, so a quit in the first seconds can't lose it;
+    // it is sent with the rest a few seconds in (or on the next start).
+    if (this.active()) void this.ensureFirstRun().catch(() => undefined);
     const tick = () => void this.tick();
     setTimeout(tick, START_DELAY_MS).unref();
     this.timer = setInterval(tick, TICK_MS);
@@ -292,16 +327,19 @@ export class AnonymousCounts {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 
   async setEnabled(enabled: boolean): Promise<AnonymousCountsStatus> {
     setAnonymousCountsEnabled(this.options.stellaDataDirPath, enabled);
     if (!enabled) {
-      await this.serial(async () => {
-        const state = await this.load();
-        state.queue = [];
-        await this.save(state);
-      });
+      // Turned off: nothing more leaves, including what was waiting or on its way.
+      this.inFlight?.abort();
+      this.pending = [];
+      if (this.retryTimer) clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+      await this.clearQueue();
     } else {
       this.start();
       void this.tick();
@@ -311,12 +349,58 @@ export class AnonymousCounts {
 
   async record(request: AnonymousCountRequest): Promise<void> {
     if (!this.active()) return;
-    await this.ensureFirstRun();
-    const planQueued = await this.notePlan();
-    const signInQueued = await this.noteSignedIn();
-    const queued = await this.resolve(request);
-    if (!queued && !planQueued && !signInQueued) return;
-    void this.flush();
+    const queued = await this.attempt(async () => {
+      await this.ensureFirstRun();
+      const planQueued = await this.notePlan();
+      const signInQueued = await this.noteSignedIn();
+      const resolved = await this.resolve(request);
+      return resolved || planQueued || signInQueued;
+    });
+    if (queued) void this.flush();
+  }
+
+  /**
+   * Runs `work`; when the counts file can't be read right now, keeps it to run
+   * again on the next round (a tick or a retry) instead of losing the count.
+   */
+  private async attempt(work: () => Promise<boolean>): Promise<boolean> {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof CountsUnavailable)) throw error;
+      if (this.pending.length < MAX_PENDING) this.pending.push(work);
+      this.scheduleRetry();
+      return false;
+    }
+  }
+
+  /** Runs the counts held back while the counts file couldn't be read. */
+  private async runPending(): Promise<void> {
+    const waiting = this.pending;
+    this.pending = [];
+    for (const [index, work] of waiting.entries()) {
+      if (!this.active()) return;
+      try {
+        await work();
+      } catch (error) {
+        // Still unreadable: keep this one and the rest, in order, for the next round.
+        this.pending = [...waiting.slice(index), ...this.pending].slice(0, MAX_PENDING);
+        if (!(error instanceof CountsUnavailable)) throw error;
+        return;
+      }
+    }
+  }
+
+  private async clearQueue(): Promise<void> {
+    await this.serial(async () => {
+      const state = await this.load();
+      state.queue = [];
+      await this.save(state);
+    }).catch(async (error: unknown) => {
+      if (!(error instanceof CountsUnavailable)) throw error;
+      // Can't read it now: try again shortly, so turning the counts off always empties the queue.
+      setTimeout(() => void this.clearQueue().catch(() => undefined), RETRY_DELAYS_MS[0]).unref();
+    });
   }
 
   /** A new install's first Claude, ChatGPT or Gemini plan, however it was connected. */
@@ -352,15 +436,21 @@ export class AnonymousCounts {
   /** The account changed: count a new install's first sign-in as it happens. */
   async accountChanged(): Promise<void> {
     if (!this.active()) return;
-    await this.ensureFirstRun();
-    if (await this.noteSignedIn()) void this.flush();
+    const queued = await this.attempt(async () => {
+      await this.ensureFirstRun();
+      return await this.noteSignedIn();
+    });
+    if (queued) void this.flush();
   }
 
   /** The stella.sh guide this install was downloaded from, once. */
   async recordInstallSource(guide: string): Promise<void> {
     if (!this.active() || !isInstallGuideId(guide)) return;
-    await this.ensureFirstRun();
-    if (await this.enqueueOnce({ type: "install_source", guide })) void this.flush();
+    const queued = await this.attempt(async () => {
+      await this.ensureFirstRun();
+      return await this.enqueueOnce({ type: "install_source", guide });
+    });
+    if (queued) void this.flush();
   }
 
   private async engine(): Promise<AnonymousCountEngine> {
@@ -424,17 +514,19 @@ export class AnonymousCounts {
 
   private async tick(): Promise<void> {
     if (!this.active()) return;
-    await this.ensureFirstRun();
-    await this.notePlan();
-    await this.noteSignedIn();
-    const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
-    const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
-    await this.enqueueWhen((state) => {
-      const today = localDay();
-      if (state.lastActiveDay === today) return null;
-      state.lastActiveDay = today;
-      return { type: "active_day", ...linuxSession(), ...engine };
-    });
+    await this.attempt(async () => {
+      await this.ensureFirstRun();
+      await this.notePlan();
+      await this.noteSignedIn();
+      const recorded = (await this.serial(() => this.load())).lastActiveDay === localDay();
+      const engine = recorded ? {} : await appEngine(this.options.getStellaAppDir?.());
+      return await this.enqueueWhen((state) => {
+        const today = localDay();
+        if (state.lastActiveDay === today) return null;
+        state.lastActiveDay = today;
+        return { type: "active_day", ...linuxSession(), ...engine };
+      });
+    }).catch(() => false);
     await this.flush();
   }
 
@@ -457,23 +549,36 @@ export class AnonymousCounts {
       if (!event) return false;
       if (state.queue.length < MAX_QUEUE || onceKey(event) !== null) {
         state.queue.push({ eventId: randomUUID(), occurredAtMs: Date.now(), event });
+        state.queue = trimQueue(state.queue);
       }
       await this.save(state);
       return true;
     });
   }
 
+  /**
+   * Sends what is queued until the worker has answered for every count. A count
+   * leaves the queue only when the worker stored it (or says it never will take
+   * it); one it couldn't take yet, or a send that didn't get through, is sent
+   * again with the same event ID, so the counts ledger keeps it once.
+   */
   async flush(): Promise<void> {
     if (this.sending || !this.active()) return;
     const currentPlatform = platform();
     if (!currentPlatform) return;
     this.sending = true;
     let release: string | undefined;
+    let again = false;
     try {
+      await this.runPending();
+      // Counts held back in this round: sent again on the next one, never blocking the ones behind them.
+      const later = new Set<string>();
       while (this.active()) {
         const state = await this.serial(() => this.load());
-        const events = state.queue.slice(0, ANONYMOUS_COUNTS_MAX_EVENTS);
-        if (events.length === 0) return;
+        const events = state.queue
+          .filter((item) => !later.has(item.eventId))
+          .slice(0, ANONYMOUS_COUNTS_MAX_EVENTS);
+        if (events.length === 0) break;
         release ??= await releaseLabel(this.options.getStellaAppDir?.());
         const batch: AnonymousCountsBatch = {
           schemaVersion: ANONYMOUS_COUNTS_SCHEMA_VERSION,
@@ -483,51 +588,125 @@ export class AnonymousCounts {
           platform: currentPlatform,
           events,
         };
-        let outcome = await this.send(batch);
-        // An older telemetry worker refuses newer engine and failure values:
-        // send them as it knew them (the same events, under the same IDs).
-        const asOlder = outcome === "drop" ? withOlderValues(batch) : null;
-        if (asOlder) outcome = await this.send(asOlder);
-        const sent = asOlder ?? batch;
-        // An older telemetry worker refuses the newer events: send the rest,
-        // and keep those for a later flush, once the worker knows them.
-        if (outcome === "drop" && sent.events.every((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))) return;
-        const older = outcome === "drop" ? withoutLaterEvents(sent) : null;
-        if (older) outcome = await this.send(older);
-        for (const keep of ["session", "none"] as const) {
-          const stripped = outcome === "drop" ? withoutNewerFields(older ?? sent, keep) : null;
-          if (stripped) outcome = await this.send(stripped);
+        const answer = await this.deliver(batch);
+        if (answer === "retry") {
+          again = true;
+          return;
         }
-        if (outcome === "retry") return;
-        const done = new Set((older && outcome === "sent" ? older : batch).events.map((item) => item.eventId));
-        await this.serial(async () => {
-          const latest = await this.load();
-          latest.queue = latest.queue.filter((item) => !done.has(item.eventId));
-          await this.save(latest);
-        });
-        if (older && outcome === "sent") return;
+        const { done, keep } = answer;
+        for (const id of keep) later.add(id);
+        if (done.size > 0) {
+          await this.serial(async () => {
+            const latest = await this.load();
+            latest.queue = latest.queue.filter((item) => !done.has(item.eventId));
+            await this.save(latest);
+          });
+        }
       }
+      again = later.size > 0;
+      if (!again) this.retries = 0;
+    } catch (error) {
+      again = true;
+      if (!(error instanceof CountsUnavailable)) throw error;
     } finally {
       this.sending = false;
+      if (again) this.scheduleRetry();
     }
   }
 
-  private async send(batch: AnonymousCountsBatch): Promise<"sent" | "drop" | "retry"> {
+  /** The next flush, sooner after a first miss and backing off to the regular round. */
+  private scheduleRetry(): void {
+    if (this.retryTimer || !this.active()) return;
+    const delay = RETRY_DELAYS_MS[Math.min(this.retries, RETRY_DELAYS_MS.length - 1)]!;
+    this.retries += 1;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.flush();
+    }, delay);
+    this.retryTimer.unref();
+  }
+
+  /**
+   * One batch to the worker, and which of its counts are finished with (`done`:
+   * stored, or refused for good) and which wait for a later round (`keep`).
+   * "retry" when the worker couldn't be reached: everything stays.
+   */
+  private async deliver(
+    batch: AnonymousCountsBatch,
+  ): Promise<"retry" | { done: Set<string>; keep: Set<string> }> {
+    const ids = batch.events.map((item) => item.eventId);
+    const answered = (result: SendResult & { outcome: "sent" }, sentIds: string[]) => {
+      // A worker with the counts ledger answers for each count; one from before it took them all.
+      const stored = result.stored ?? new Set(sentIds);
+      const done = new Set([...stored, ...result.rejected].filter((id) => ids.includes(id)));
+      return { done, keep: new Set(ids.filter((id) => !done.has(id))) };
+    };
+    let result = await this.send(batch);
+    if (result.outcome === "retry") return "retry";
+    if (result.outcome === "sent") return answered(result, ids);
+
+    // An older telemetry worker refused the batch. It refuses newer engine and
+    // failure values: send them as it knew them (the same events, under the same IDs).
+    const asOlder = withOlderValues(batch);
+    if (asOlder) result = await this.send(asOlder);
+    if (result.outcome === "retry") return "retry";
+    if (result.outcome === "sent") return answered(result, ids);
+    const sent = asOlder ?? batch;
+    // It refuses newer events: send the rest, and keep those for once the worker knows them.
+    const older = withoutLaterEvents(sent);
+    let attempt = older ?? sent;
+    if (older) result = await this.send(older);
+    for (const keep of ["session", "none"] as const) {
+      if (result.outcome !== "drop") break;
+      const stripped = withoutNewerFields(attempt, keep);
+      if (!stripped) continue;
+      attempt = stripped;
+      result = await this.send(stripped);
+    }
+    if (result.outcome === "retry") return "retry";
+    if (result.outcome === "sent") return answered(result, attempt.events.map((item) => item.eventId));
+    // Still refused. A repeatable count goes; one sent once per install (first_run
+    // and the rest) waits for a worker that takes it, up to the age the worker takes.
+    const done = new Set(
+      batch.events
+        .filter((item) => onceKey(item.event) === null && !ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type))
+        .map((item) => item.eventId),
+    );
+    return { done, keep: new Set(ids.filter((id) => !done.has(id))) };
+  }
+
+  private async send(batch: AnonymousCountsBatch): Promise<SendResult> {
     const endpoint =
       process.env.STELLA_ANONYMOUS_COUNTS_ENDPOINT?.trim() ||
       ANONYMOUS_COUNTS_ENDPOINTS[this.environment];
+    if (!this.active()) return { outcome: "retry" };
+    const controller = new AbortController();
+    this.inFlight = controller;
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(batch),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SEND_TIMEOUT_MS)]),
       });
-      if (response.ok) return "sent";
-      if (response.status === 429 || response.status >= 500) return "retry";
-      return "drop";
+      if (response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        if (!isAnonymousCountsAck(body)) {
+          return { outcome: "sent", stored: null, rejected: new Set(), deferred: new Set() };
+        }
+        return {
+          outcome: "sent",
+          stored: new Set(body.stored),
+          rejected: new Set(body.rejected),
+          deferred: new Set(body.deferred),
+        };
+      }
+      if (response.status === 429 || response.status >= 500) return { outcome: "retry" };
+      return { outcome: "drop" };
     } catch {
-      return "retry";
+      return { outcome: "retry" };
+    } finally {
+      if (this.inFlight === controller) this.inFlight = null;
     }
   }
 
@@ -537,18 +716,39 @@ export class AnonymousCounts {
     return next;
   }
 
+  /**
+   * The counts state, read once and then kept in memory. Throws
+   * CountsUnavailable while the file or the install id can't be read: then
+   * nothing is written, so a passing lock never turns into a new install or an
+   * emptied queue.
+   */
   private async load(): Promise<CountsState> {
     if (this.state) return this.state;
     let parsed: Partial<CountsState> | null = null;
+    let damaged = false;
     try {
       parsed = JSON.parse(await readFile(this.statePath, "utf8")) as Partial<CountsState>;
-    } catch {
+      if (!parsed || typeof parsed !== "object") damaged = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        if (!(error instanceof SyntaxError)) throw new CountsUnavailable("counts file unreadable");
+        // Unparsable: mid-write if it is young, else damaged.
+        const age = await stat(this.statePath).then((info) => Date.now() - info.mtimeMs, () => null);
+        if (age === null || age < SETTLE_MS) throw new CountsUnavailable("counts file not settled");
+        damaged = true;
+      }
+    }
+    // The install id first, before this file is written: an older install's id is read from it.
+    const identity = await ensureInstallIdentity(this.options.stellaDataDirPath);
+    if (!identity) throw new CountsUnavailable("install id unavailable");
+    if (damaged) {
+      // Kept beside it for a look later. What it said was sent once is lost, but the
+      // counts ledger keeps one first_run (and each other once-only count) per install.
+      await rename(this.statePath, `${this.statePath}.damaged-${Date.now()}`).catch(() => undefined);
       parsed = null;
     }
     const state: CountsState = {
-      installId: isAnonymousCountsInstallId(parsed?.installId)
-        ? parsed.installId
-        : randomUUID(),
+      installId: identity.installId,
       recorded:
         parsed?.recorded && typeof parsed.recorded === "object" ? parsed.recorded : {},
       lastActiveDay:
@@ -559,10 +759,21 @@ export class AnonymousCounts {
       ...(typeof parsed?.turnErrorsThatDay === "number"
         ? { turnErrorsThatDay: parsed.turnErrorsThatDay }
         : {}),
-      queue: Array.isArray(parsed?.queue) ? parsed.queue.slice(-MAX_QUEUE) : [],
+      queue: Array.isArray(parsed?.queue)
+        ? trimQueue(
+            parsed.queue.filter(
+              (item) =>
+                Boolean(item && typeof item === "object") &&
+                isAnonymousCountsInstallId(item.eventId) &&
+                Number.isSafeInteger(item.occurredAtMs) &&
+                Boolean(item.event && typeof item.event === "object"),
+            ),
+          )
+        : [],
     };
     this.state = state;
-    if (!parsed) await this.save(state);
+    // installId stays mirrored here for launchers from before install-id.
+    if (!parsed || parsed.installId !== state.installId) await this.save(state);
     return state;
   }
 

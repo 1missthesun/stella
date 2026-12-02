@@ -93,6 +93,9 @@ export const SETUP_FAILURE_CAUSES = [
 ] as const;
 export type SetupFailureCause = (typeof SETUP_FAILURE_CAUSES)[number];
 
+/** An install's `started` counts its try up to here ("99 or more"). */
+export const SETUP_ATTEMPT_MAX = 99;
+
 /** A stage's seconds are capped at a week. */
 export const SETUP_OUTCOME_MAX_SECONDS = 7 * 24 * 60 * 60;
 
@@ -256,6 +259,11 @@ export type AnonymousCountEvent =
       cause?: SetupFailureCause;
       startup?: SetupStartup;
       seconds: number;
+      /**
+       * Which try at installing this computer this is (1 the first, 99 = "99
+       * or more"): only on an install's `started`, from launchers that know it.
+       */
+      attempt?: number;
     };
 
 /** Events an older telemetry worker refuses; a refused batch is resent without them. */
@@ -411,7 +419,7 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       return hasOnlyKeys(value, ["type"]);
     case "setup_outcome":
       return (
-        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds", "startup"]) &&
+        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds", "startup", "attempt"]) &&
         isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
         isOneOf(value.outcome, SETUP_OUTCOMES) &&
         (value.step === undefined || (value.outcome !== "started" && isOneOf(value.step, SETUP_OUTCOME_STEPS))) &&
@@ -422,7 +430,14 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         typeof value.seconds === "number" &&
         Number.isInteger(value.seconds) &&
         value.seconds >= 0 &&
-        value.seconds <= SETUP_OUTCOME_MAX_SECONDS
+        value.seconds <= SETUP_OUTCOME_MAX_SECONDS &&
+        (value.attempt === undefined ||
+          (value.stage === "install" &&
+            value.outcome === "started" &&
+            typeof value.attempt === "number" &&
+            Number.isInteger(value.attempt) &&
+            value.attempt >= 1 &&
+            value.attempt <= SETUP_ATTEMPT_MAX))
       );
     default:
       return false;
@@ -438,9 +453,7 @@ const isItem = (value: unknown): value is AnonymousCountItem =>
   value.occurredAtMs > 0 &&
   isEvent(value.event);
 
-export const isAnonymousCountsBatch = (
-  value: unknown,
-): value is AnonymousCountsBatch =>
+const isEnvelope = (value: unknown): value is Omit<AnonymousCountsBatch, "events"> & { events: unknown[] } =>
   isRecord(value) &&
   hasOnlyKeys(value, [
     "schemaVersion",
@@ -458,8 +471,83 @@ export const isAnonymousCountsBatch = (
   isOneOf(value.platform, ANONYMOUS_COUNT_PLATFORMS) &&
   Array.isArray(value.events) &&
   value.events.length > 0 &&
-  value.events.length <= ANONYMOUS_COUNTS_MAX_EVENTS &&
-  value.events.every(isItem);
+  value.events.length <= ANONYMOUS_COUNTS_MAX_EVENTS;
+
+export const isAnonymousCountsBatch = (
+  value: unknown,
+): value is AnonymousCountsBatch => isEnvelope(value) && value.events.every(isItem);
+
+/**
+ * A batch read event by event: its envelope must be right, but one event the
+ * worker doesn't take never takes the others down with it. `rejected` lists
+ * the IDs of the events it can't take (null when the batch itself is wrong).
+ */
+export const parseAnonymousCountsBatch = (
+  value: unknown,
+): { batch: AnonymousCountsBatch; rejected: string[] } | null => {
+  if (!isEnvelope(value)) return null;
+  const events: AnonymousCountItem[] = [];
+  const rejected: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value.events) {
+    if (isItem(item) && !seen.has(item.eventId)) {
+      seen.add(item.eventId);
+      events.push(item);
+    } else if (isRecord(item) && isAnonymousCountsInstallId(item.eventId)) {
+      if (!seen.has(item.eventId)) rejected.push(item.eventId);
+    }
+  }
+  return { batch: { ...value, events }, rejected };
+};
+
+/**
+ * What the counts worker answers a batch it took (HTTP 202). Every event ID
+ * the app sent is in one list: `stored` are kept for good (written to the
+ * counts ledger now, or already there from an earlier send: the app stops
+ * sending them), `rejected` the worker will never take (too old, or not a
+ * count it knows: the app drops them), `deferred` not yet (dated too far in
+ * the future by this computer's clock: the app sends them again later).
+ * Workers from before the ledger answer only `{ accepted }`.
+ */
+export type AnonymousCountsAck = {
+  accepted: number;
+  stored: string[];
+  rejected: string[];
+  deferred: string[];
+};
+
+export const isAnonymousCountsAck = (value: unknown): value is AnonymousCountsAck =>
+  isRecord(value) &&
+  typeof value.accepted === "number" &&
+  [value.stored, value.rejected, value.deferred].every(
+    (list) => Array.isArray(list) && list.every((id) => typeof id === "string"),
+  );
+
+/**
+ * The count an install sends at most once, as a key ("first_run",
+ * "setup_step:chat", "day1_message:3"), or null for one it may send again
+ * (`active_day`, `turn_error`, a launcher's setup outcome). The counts ledger
+ * keeps one row per install and key, whatever event ID it came under.
+ */
+export const anonymousCountOnceKey = (event: AnonymousCountEvent): string | null => {
+  switch (event.type) {
+    case "first_run":
+    case "engine_chosen":
+    case "first_reply":
+    case "found_via":
+    case "install_source":
+    case "signed_in":
+      return event.type;
+    case "setup_step":
+      return `setup_step:${event.step}`;
+    case "plan_connected":
+      return `plan_connected:${event.plan}`;
+    case "day1_message":
+      return `day1_message:${event.n}`;
+    default:
+      return null;
+  }
+};
 
 export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
   switch (event.type) {
@@ -494,6 +582,10 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
 /** The event's number beside its time: a setup stage's seconds. */
 export const anonymousCountValue = (event: AnonymousCountEvent): number | null =>
   event.type === "setup_outcome" ? event.seconds : null;
+
+/** Which try at installing an install's `started` is, when its launcher says. */
+export const anonymousCountAttempt = (event: AnonymousCountEvent): number | null =>
+  event.type === "setup_outcome" && event.attempt !== undefined ? event.attempt : null;
 
 /**
  * The event's engine column: the model engine for `day1_message` and

@@ -207,25 +207,6 @@ export class WindowManager {
         const window = this.getFullWindow();
         return Boolean(window && !window.isDestroyed() && window.isVisible());
     }
-    minimizeWindow() {
-        const window = this.getFullWindow();
-        if (!window || window.isDestroyed())
-            return;
-        this.hideWindow(window);
-    }
-    restoreWindowVisibility() {
-        const window = this.getFullWindow();
-        if (!window || window.isDestroyed())
-            return;
-        if (this.holdUntilPainted(window, "behind"))
-            return;
-        if (window.isMinimized()) {
-            window.restore();
-        }
-        if (!window.isVisible()) {
-            window.showInactive();
-        }
-    }
     restoreFullSize() {
         this.showWindow();
     }

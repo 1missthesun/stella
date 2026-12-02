@@ -34,6 +34,7 @@ import { attachPathsToContext } from "./attach-paths";
 import { rune } from "./engine";
 import { useComputerModelKnown } from "../settings/model-preferences";
 import { CHAT_GLIDE } from "./glide";
+import { estimateTextWidth } from "@stella/views/format";
 
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
@@ -104,8 +105,19 @@ export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
   }));
 
 /**
+ * How far before the pill field's right edge the composer already expands. The hidden copy's size
+ * comes back a few frames after the text changed, while the field itself rewraps at once: measured
+ * at the full width, the field showed the word that crossed the edge wrapped onto a hidden second
+ * line (gone) for those frames before the composer grew. Two ems is more than a keystroke adds, so
+ * typing expands while the field still has room for the next character.
+ */
+const PILL_EXPAND_EARLY = fontSize.md * 2;
+
+/**
  * desktop-ui's `updateComposerTextareaExpansion`: the field expands once its text would take more
- * than one line in the pill layout, measured by a hidden copy at the pill field's width.
+ * than one line in the pill layout, measured by a hidden copy a little narrower than the pill
+ * field. Text that is plainly more than a line (a newline, a paste, a dictated transcript) expands
+ * in the same render, without waiting for the measurement.
  */
 function usePillExpansion(message: string) {
   // The field's width matters only while there is text to measure: an empty composer keeps it
@@ -119,10 +131,12 @@ function usePillExpansion(message: string) {
     fieldW.current = w;
     if (typing) setPillFieldW(w);
   };
-  const expanded = message.length > 0 && pillFieldW > 0 && pillTextH > LINE + 0.5;
+  const measureW = Math.max(1, pillFieldW - PILL_INPUT_PAD_X * 2 - PILL_EXPAND_EARLY);
+  const plainlyMultiline = message.includes("\n") || estimateTextWidth(message, fontSize.md) > measureW * 1.25;
+  const expanded = message.length > 0 && pillFieldW > 0 && (plainlyMultiline || pillTextH > LINE + 0.5);
   const measure =
     pillFieldW > 0 && message.length > 0 ? (
-      <text absolute={{ left: 0, top: 0 }} w={pillFieldW - PILL_INPUT_PAD_X * 2} size={fontSize.md} lineHeight={LINE} tracking={APP_TRACKING} hidden inert onSize={(r) => setPillTextH(r.h)}>
+      <text absolute={{ left: 0, top: 0 }} w={measureW} size={fontSize.md} lineHeight={LINE} tracking={APP_TRACKING} hidden inert onSize={(r) => setPillTextH(r.h)}>
         {message.endsWith("\n") ? `${message} ` : message}
       </text>
     ) : null;
@@ -363,8 +377,10 @@ function ComposerImpl({
               {isExpanded ? null : hiddenFileInput}
               {isExpanded ? null : rightControls}
             </row>
+            {/* `enter="none"`: this row mounts as the composer expands, and Rune's default fade-in
+                would carry the matched + and send buttons in it from nothing. */}
             {isExpanded ? (
-              <row w="full" align="center" justify="between" pt={2} px={8} pb={6}>
+              <row w="full" align="center" justify="between" pt={2} px={8} pb={6} enter="none" exit="none">
                 <row align="center" gap={4} matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
                   {addMenu}
                 </row>

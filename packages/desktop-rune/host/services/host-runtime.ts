@@ -265,6 +265,7 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
       settle: options.settle ?? null,
       lastPublishedState: state.appSourceService?.getLastPublishedState?.(),
     },
+    uiState: services.uiStateService?.snapshot?.(),
   };
 
   // Detach Kernel facades before releasing generation resources.

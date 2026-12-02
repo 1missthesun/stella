@@ -131,19 +131,6 @@ export const STATIC_MANAGED_MODEL_PRICE_OVERRIDES: Record<
     modalitiesInput: ["text", "image"],
     modalitiesOutput: ["text"],
   },
-  // DeepInfra's FP8 endpoint, which Stella pins first (model.ts); its fallback
-  // (Pearl Research FP8) lists $0.05 input, $0.003 cached and $0.30 output.
-  "deepseek/deepseek-v4.1-flash-1017": {
-    sourceProvider: "openrouter",
-    sourceModelId: "deepseek/deepseek-v4.1-flash-1017",
-    inputPerMillionUsd: 0.098,
-    outputPerMillionUsd: 0.294,
-    cacheReadPerMillionUsd: 0.00294,
-    cacheWritePerMillionUsd: 0,
-    reasoningPerMillionUsd: 0.294,
-    modalitiesInput: ["text", "image"],
-    modalitiesOutput: ["text"],
-  },
   "meta/muse-ember": {
     sourceProvider: "openrouter",
     sourceModelId: "meta/muse-ember",

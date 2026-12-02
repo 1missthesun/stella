@@ -81,25 +81,6 @@ export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
   gateway: { only: ["inference-net"], allow_fallbacks: false },
 };
 
-/** DeepSeek V4.1 Flash's 2026-10-17 release: Stella's own model on every plan's tasks and Free's chat. */
-export const DEEPSEEK_V4_1_FLASH_1017_MODEL = "deepseek/deepseek-v4.1-flash-1017";
-export const DEEPSEEK_V4_1_FLASH_1017_MAX_OUTPUT_TOKENS = 393_216;
-
-/**
- * OpenRouter endpoints by tag, tried in order and never beyond. Quality varies by
- * host for this model, so each is a pinned FP8 deployment; prompt caching is per
- * endpoint, so a conversation only leaves the first when it refuses.
- */
-export const DEEPSEEK_V4_1_FLASH_1017_OPENROUTER_PROVIDERS = ["deepinfra/fp8", "pearl-research/fp8"] as const;
-
-const DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG: ModeConfig = {
-  model: DEEPSEEK_V4_1_FLASH_1017_MODEL,
-  managedGatewayProvider: "openrouter",
-  api: "openai-completions",
-  maxOutputTokens: DEEPSEEK_V4_1_FLASH_1017_MAX_OUTPUT_TOKENS,
-  providerOptions: { openai: { reasoningEffort: "high" } },
-};
-
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
   model: DEEPSEEK_V4_1_FLASH_MODEL,
   managedGatewayProvider: "openrouter",
@@ -129,6 +110,20 @@ export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
  * same $0.10 input, $0.004 cached input and $0.50 output per million.
  */
 export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
+
+/**
+ * Stella's own model on Free's chat and every plan's tasks. Max is Muse Ember's
+ * top effort (Artificial Analysis Intelligence Index 36.1 at max, 34.2 at
+ * xhigh). On Stella's short, heavily cached steps it reasons ~100-250 tokens a
+ * call, so max costs ~18% more per call than medium.
+ */
+const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
+  model: MUSE_EMBER_MODEL,
+  managedGatewayProvider: "openrouter",
+  api: "openai-completions",
+  maxOutputTokens: MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  providerOptions: { openai: { reasoningEffort: "max" } },
+};
 
 export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
 export const GPT_6_1_TERRA_MAX_OUTPUT_TOKENS = 128_000;
@@ -164,7 +159,6 @@ export type OpenRouterProviderRouting = {
 /** OpenRouter's `provider` routing object, sent with every managed request for these models. */
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
-  [DEEPSEEK_V4_1_FLASH_1017_MODEL]: { order: DEEPSEEK_V4_1_FLASH_1017_OPENROUTER_PROVIDERS, allow_fallbacks: false },
   [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
   [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
 };
@@ -197,7 +191,6 @@ export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   Record<string, ManagedGatewayProvider>
 > = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openrouter",
-  [DEEPSEEK_V4_1_FLASH_1017_MODEL]: "openrouter",
   [GPT_6_LUNA_MODEL]: "openrouter",
   [MUSE_EMBER_MODEL]: "openrouter",
   [GPT_6_1_TERRA_MODEL]: "openrouter",
@@ -207,7 +200,6 @@ export const MANAGED_MODEL_API_OVERRIDES: Readonly<
   Record<string, ManagedProtocol>
 > = {
   [DEEPSEEK_V4_1_FLASH_MODEL]: "openai-completions",
-  [DEEPSEEK_V4_1_FLASH_1017_MODEL]: "openai-completions",
   [GPT_6_LUNA_MODEL]: "openai-completions",
   [MUSE_EMBER_MODEL]: "openai-completions",
   [GPT_6_1_TERRA_MODEL]: "openai-completions",
@@ -250,7 +242,6 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [GPT_6_LUNA_MODEL]: effectiveContextWindow(GPT_6_LUNA_MODEL, 1_050_000),
   [GPT_6_1_TERRA_MODEL]: effectiveContextWindow(GPT_6_1_TERRA_MODEL, 1_050_000),
   [DEEPSEEK_V4_1_FLASH_MODEL]: 1_040_000,
-  [DEEPSEEK_V4_1_FLASH_1017_MODEL]: 1_048_576,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 1_048_576,
   [GEMINI_3_1_FLASH_LITE_MODEL]: 1_048_576,
 };
@@ -260,7 +251,6 @@ export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> =
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,
   [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MAX_OUTPUT_TOKENS,
   [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS,
-  [DEEPSEEK_V4_1_FLASH_1017_MODEL]: DEEPSEEK_V4_1_FLASH_1017_MAX_OUTPUT_TOKENS,
   [GEMINI_3_8_FLASH_OFFLINE_RESPONDER_MODEL]: 65_536,
 };
 
@@ -273,17 +263,17 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  priority: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  light: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  builder: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  designer: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  vision: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
-  max: DEEPSEEK_V4_1_FLASH_1017_MODEL_CONFIG,
+  standard: MUSE_EMBER_MODEL_CONFIG,
+  priority: MUSE_EMBER_MODEL_CONFIG,
+  light: MUSE_EMBER_MODEL_CONFIG,
+  builder: MUSE_EMBER_MODEL_CONFIG,
+  designer: MUSE_EMBER_MODEL_CONFIG,
+  vision: MUSE_EMBER_MODEL_CONFIG,
+  max: MUSE_EMBER_MODEL_CONFIG,
 };
 
 /**
- * Paid plans' smarter model is the "standard" mode. "light" stays DeepSeek
+ * Paid plans' smarter model is the "standard" mode. "light" stays Muse Ember
  * everywhere: Free runs on it, every plan's tasks run on it, and paid plans
  * start new conversations on it near a limit.
  */
@@ -302,8 +292,8 @@ const AUDIENCE_MODE_OVERRIDES: Record<
 };
 
 /**
- * The main chat and the tasks it starts, per plan: Free on DeepSeek for both;
- * Plus, Pro and Max with a Terra main chat over DeepSeek tasks, the plans
+ * The main chat and the tasks it starts, per plan: Free on Muse Ember for both;
+ * Plus, Pro and Max with a Terra main chat over Muse Ember tasks, the plans
  * differing only in how much use they include.
  */
 const AUDIENCE_AGENT_MODE_OVERRIDES: Partial<
@@ -339,7 +329,6 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
-  `stella/${DEEPSEEK_V4_1_FLASH_1017_MODEL}`,
   `stella/${GPT_6_1_TERRA_MODEL}`,
 ]);
 
@@ -508,8 +497,7 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-/** Served for conversations already running on them, though no plan starts one there now. */
-export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL, MUSE_EMBER_MODEL] as const;
+export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

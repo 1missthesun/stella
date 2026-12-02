@@ -133,8 +133,8 @@ object App : Engine.Callbacks {
     LegacyMigration.run(appContext)
     val res = Resources.extract(appContext)
     mark("extract.done")
-    AppFonts.register(File(res, "fonts"))
-    mark("fonts.done")
+    // Scan bundled fonts off the main thread: NativeFields only needs them once JS creates a field.
+    AppFonts.registerAsync(File(res, "fonts"))
     Engine.nativeInit(this, appContext)
     mark("engine.init")
     val dm = appContext.resources.displayMetrics
@@ -671,7 +671,7 @@ object Resources {
     val list = a.assets.list(path) ?: return
     if (list.isEmpty()) {
       to.parentFile?.mkdirs()
-      a.assets.open(path).use { input -> to.outputStream().use { input.copyTo(it) } }
+      a.assets.open(path).use { input -> to.outputStream().use { input.copyTo(it, 65536) } }
       return
     }
     to.mkdirs()

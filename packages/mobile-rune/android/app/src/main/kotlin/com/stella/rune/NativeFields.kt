@@ -472,27 +472,45 @@ object AppFonts {
   var sans: String? = "Manrope"
   private val files = HashMap<String, java.io.File>()
   private val cache = HashMap<String, Typeface>()
+  @Volatile private var readyLatch: java.util.concurrent.CountDownLatch? = null
+
+  fun registerAsync(dir: java.io.File) {
+    val latch = java.util.concurrent.CountDownLatch(1)
+    readyLatch = latch
+    val t = Thread({
+      try {
+        register(dir)
+      } finally {
+        latch.countDown()
+      }
+    }, "stella-fonts")
+    t.isDaemon = true
+    t.start()
+  }
 
   fun register(dir: java.io.File) {
     val list = dir.listFiles() ?: return
-    for (f in list) {
-      if (!f.name.endsWith(".ttf") && !f.name.endsWith(".otf")) continue
-      // "ibm-plex-mono-bold.ttf" → "ibmplexmono" (bold), as a family name "IBM Plex Mono" keys.
-      var stem = f.nameWithoutExtension.lowercase()
-      val suffix = listOf("-bold", "-medium", "-semibold", "-regular").firstOrNull { stem.endsWith(it) }
-      if (suffix != null) stem = stem.removeSuffix(suffix)
-      val fam = key(stem)
-      if (suffix == null || suffix == "-regular") files[fam] = f else files.putIfAbsent(fam, f)
+    synchronized(files) {
+      for (f in list) {
+        if (!f.name.endsWith(".ttf") && !f.name.endsWith(".otf")) continue
+        // "ibm-plex-mono-bold.ttf" → "ibmplexmono" (bold), as a family name "IBM Plex Mono" keys.
+        var stem = f.nameWithoutExtension.lowercase()
+        val suffix = listOf("-bold", "-medium", "-semibold", "-regular").firstOrNull { stem.endsWith(it) }
+        if (suffix != null) stem = stem.removeSuffix(suffix)
+        val fam = key(stem)
+        if (suffix == null || suffix == "-regular") files[fam] = f else files.putIfAbsent(fam, f)
+      }
     }
   }
 
   private fun key(name: String) = name.lowercase().filter { it in 'a'..'z' }
 
   fun typeface(family: String?, weight: Int): Typeface {
+    readyLatch?.let { try { it.await() } catch (_: InterruptedException) {} }
     val fam = key((family ?: sans ?: "").split(',').first())
     val key = "$fam/$weight"
     cache[key]?.let { return it }
-    val file = files[fam] ?: files[key(sans ?: "")]
+    val file = synchronized(files) { files[fam] ?: files[key(sans ?: "")] }
     val tf = if (file != null) {
       try {
         Typeface.Builder(file).setFontVariationSettings("'wght' $weight").setWeight(weight.coerceIn(1, 1000)).build()

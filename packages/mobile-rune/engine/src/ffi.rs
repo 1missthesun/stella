@@ -202,7 +202,13 @@ pub unsafe extern "C" fn sme_create_android(window: *mut c_void, w: f32, h: f32,
     let host = unsafe { LayerHost::from_native_window(window, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
-            let mut host = host.with_compositor(crate::fx::Comp::new(None));
+            // Compile frosted glass Vulkan pipelines on a background thread while JS finishes
+            // evaluating; Android surfaces use Rgba8Unorm (a different format builds anew).
+            let comp = match rune::embed::shared_device() {
+                Ok(device) => crate::fx::Comp::prewarmed(None, device, wgpu::TextureFormat::Rgba8Unorm, vec![crate::fx::Comp::frosted_glass()]),
+                Err(_) => crate::fx::Comp::new(None),
+            };
+            let mut host = host.with_compositor(comp);
             host.set_prewarm_effects(rune::PrewarmEffects::ALL);
             Box::into_raw(Box::new(Host { host, window }))
         }

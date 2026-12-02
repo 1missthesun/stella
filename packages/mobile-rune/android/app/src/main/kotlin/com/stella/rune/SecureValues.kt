@@ -33,23 +33,30 @@ object SecureValues {
   /** What was read or written this run, so the JS thread's reads don't each go to the KeyStore. */
   private val cache = ConcurrentHashMap<String, String>()
   private val lock = Any()
+  @Volatile private var cachedKey: SecretKey? = null
 
   fun init(c: Context) {
     context = c.applicationContext
   }
 
-  private fun key(): SecretKey = synchronized(lock) {
-    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: run {
-      val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-      gen.init(
-        KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-          .setKeySize(256)
-          .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-          .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-          .build(),
-      )
-      gen.generateKey()
+  private fun key(): SecretKey {
+    cachedKey?.let { return it }
+    return synchronized(lock) {
+      cachedKey?.let { return it }
+      val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+      val k = (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: run {
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+          KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .build(),
+        )
+        gen.generateKey()
+      }
+      cachedKey = k
+      k
     }
   }
 
@@ -75,6 +82,8 @@ object SecureValues {
       prefs.edit().remove(name).commit()
       null
     } catch (e: KeyPermanentlyInvalidatedException) {
+      // Written under a key this install no longer has: drop the cached handle and item.
+      cachedKey = null
       AppLog.write("warn", "secure key invalidated; dropped")
       prefs.edit().remove(name).commit()
       null

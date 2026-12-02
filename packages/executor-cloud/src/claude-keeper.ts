@@ -2,8 +2,6 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmod, readdir, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
-import { Effect } from "effect";
-import { forkAbortTimer, runToolEffect } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import {
   CLAUDE_KEEPER_IDLE_MS,
   type ClaudeKeeperEvent,
@@ -11,6 +9,14 @@ import {
   type ClaudeKeeperRequest,
   type ClaudeKeeperState,
 } from "./claude-keeper-protocol.js";
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const scheduleTimer = (ms: number, onFire: () => void): (() => void) => {
+  const timer = setTimeout(onFire, ms);
+  return () => clearTimeout(timer);
+};
 
 const socketPath = process.argv[2];
 if (!socketPath || !path.isAbsolute(socketPath)) {
@@ -215,7 +221,7 @@ const park = async (socket: net.Socket, stateRoot: string): Promise<void> => {
   let previous = await fingerprint(stateRoot);
   let stableSince = Date.now();
   while (Date.now() < deadline && Date.now() - stableSince < 150) {
-    await runToolEffect(Effect.sleep(50));
+    await sleepMs(50);
     const next = await fingerprint(stateRoot);
     if (next !== previous) {
       previous = next;
@@ -301,7 +307,7 @@ const server = net.createServer((socket) => {
     if (!current || current.exited || !current.parked || !current.released) {
       shutdown("executor left mid-turn");
     }
-    cancelIdleTimer = forkAbortTimer(CLAUDE_KEEPER_IDLE_MS, () => shutdown("idle"));
+    cancelIdleTimer = scheduleTimer(CLAUDE_KEEPER_IDLE_MS, () => shutdown("idle"));
   });
 });
 
@@ -315,7 +321,7 @@ await new Promise<void>((resolve, reject) => {
 });
 await chmod(socketPath, 0o600);
 await writeFile(`${socketPath}.pid`, `${process.pid}\n`, { mode: 0o600 });
-cancelIdleTimer = forkAbortTimer(30_000, () => {
+cancelIdleTimer = scheduleTimer(30_000, () => {
   if (!attached) shutdown("never attached");
 });
 log("listening", { pid: process.pid });

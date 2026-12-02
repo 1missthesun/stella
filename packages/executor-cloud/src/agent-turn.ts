@@ -113,7 +113,22 @@ import {
   runNativeAgentTurn,
   type CloudClaudeAccountInput,
 } from "./native-agent-turn.js";
-import { runOrchestratorTurn } from "./orchestrator-turn.js";
+import {
+  commitTurnStateBeforeTranscript,
+  createBuilderFallbackAgentTurnResult,
+  previousNativeStateIntegrityKeys,
+  type AgentTurnInput,
+  type AgentTurnResult,
+  type AgentTurnTerminalResult,
+} from "./turn-state-helpers.js";
+export {
+  commitTurnStateBeforeTranscript,
+  createBuilderFallbackAgentTurnResult,
+  previousNativeStateIntegrityKeys,
+  type AgentTurnInput,
+  type AgentTurnResult,
+  type AgentTurnTerminalResult,
+};
 import {
   parseAuthoritativeAgentHistory,
   type AgentHistoryRow,
@@ -139,101 +154,10 @@ import { cloudAgentToolContext } from "./cloud-tool-context.js";
 import { markTurnStep } from "./turn-timing.js";
 import { openClaudeKeeper } from "./claude-keeper-client.js";
 
-export type AgentTurnInput = CloudCliTurnRoleInput & {
-  kind: "agent";
-  ownerId: string;
-  ownerGeneration: string;
-  conversationId: string;
-  threadId: string;
-  turnId: string;
-  attemptGeneration: number;
-  prompt: string;
-  workspaceRestored: boolean;
-  nativeStateIntegrityKey: string;
-  nativeStatePreviousIntegrityKeys?: string[];
-  rebuildNativeSession?: boolean;
-  adoptedNativeSession?: { sessionId: string; cliVersion: string; hydrated?: true };
-  turnBroker: TurnBrokerInput;
-  world: WorldSyncAccess;
-  claudeAccount?: CloudClaudeAccountInput;
-  handoffAtTokens?: number;
-  /**
-   * Optional result fields the Worker that wrote this input accepts. An older Worker rejects a result with a field it
-   * doesn't know, so after a Worker-only rollback a newer executor still running in a container must not send one.
-   */
-  resultFields?: string[];
-  history?: AgentHistoryRow[];
-  execution: CloudExecutionSelection;
-  skills?: GeneralAgentPromptSkills;
-};
-
 /** As many admitted message ids as the owner settles from one receipt. */
 const ADMITTED_RESULT_MAX = 200;
 
-export type AgentTurnTerminalResult = {
-  outcome?: "completed";
-  ok: boolean;
-  finalText: string;
-  error?: string;
-  waitingFor?: string;
-  /**
-   * What can wake it while it waits (its `waitingFor`, as the list it was written from), so the account can tell a
-   * wait only on teammates' possible replies and wake it once none is at work. Sent only to a Worker that lists it.
-   */
-  wakers?: string[];
-  /** A finished task's quiet later turn: it stays finished and no report is filed (`finishedAgainResultJson`). */
-  finished?: true;
-  /**
-   * Ids of steered messages this attempt's model took in: the durable copy of the receipts sent as each one landed, so
-   * one whose receipt didn't get through is still settled once, not offered again. Sent only to a Worker that lists it.
-   */
-  admitted?: string[];
-  checkpointPolicy?: "preserve_prior" | "builder_fallback";
-  usage: { inputTokens: number; outputTokens: number; llmCalls: number };
-  checkpointMs?: number;
-  turnStateCheckpoint?: TurnBrokerTurnStateCheckpointReceipt;
-  builderFallback?: {
-    historyCursor: string;
-    messages: Array<{ ordinal: number; role: string; payloadJson: string }>;
-    nativeCheckpoint?: Awaited<
-      ReturnType<typeof runNativeAgentTurn>
-    >["nativeStateCheckpoint"];
-  };
-};
-
-export type AgentTurnResult = AgentTurnTerminalResult;
-
 export { cloudGeneralToolNames };
-
-export const createBuilderFallbackAgentTurnResult = (args: {
-  finalText: string;
-  notice?: string;
-  error?: string;
-  waitingFor?: string;
-  finished?: true;
-  usage: AgentTurnTerminalResult["usage"];
-  historyCursor: string;
-  messages: NonNullable<AgentTurnTerminalResult["builderFallback"]>["messages"];
-  nativeCheckpoint?: NonNullable<
-    AgentTurnTerminalResult["builderFallback"]
-  >["nativeCheckpoint"];
-}): AgentTurnTerminalResult => ({
-  ok: !args.error,
-  finalText:
-    `${args.finalText || (args.error || args.waitingFor || args.finished ? "" : "The agent finished without a report.")}${args.waitingFor || args.finished ? "" : (args.notice ?? "")}`.trim(),
-  ...(args.error ? { error: args.error } : {}),
-  ...(!args.error && args.waitingFor ? { waitingFor: args.waitingFor } : {}),
-  ...(!args.error && args.finished ? { finished: true as const } : {}),
-  checkpointPolicy: "builder_fallback",
-  usage: args.usage,
-  builderFallback: {
-    historyCursor: args.historyCursor,
-    messages: args.messages,
-    ...(args.nativeCheckpoint
-      ? { nativeCheckpoint: args.nativeCheckpoint }
-      : {}),
-  },
-});
 
 export const prepareCloudToolFilesystem = async (args: {
   workspaceRoot: string;
@@ -305,25 +229,6 @@ export const prepareCloudToolFilesystem = async (args: {
   await proveStrictCloudProcessIsolation();
 };
 
-export const commitTurnStateBeforeTranscript = async (args: {
-  historyCursor: string;
-  nativeCheckpoint?: Awaited<
-    ReturnType<typeof runNativeAgentTurn>
-  >["nativeStateCheckpoint"];
-  broker: Pick<TurnCredentialBrokerClient, "commitTurnStateCheckpoint">;
-  appendTranscript: () => Promise<void>;
-}): Promise<TurnBrokerTurnStateCheckpointReceipt> => {
-  const receipt = await args.broker.commitTurnStateCheckpoint({
-    historyCursor: args.historyCursor,
-    ...(args.nativeCheckpoint
-      ? { nativeCheckpoint: args.nativeCheckpoint }
-      : {}),
-  });
-  markTurnStep("turnStateCommitted");
-  await args.appendTranscript();
-  return receipt;
-};
-
 export const resolveOfficeBinPath = (): string | undefined => {
   const candidate =
     process.env.STELLA_OFFICE_BIN?.trim() ||
@@ -362,18 +267,21 @@ export const hydrateDriveForAgentTurn = async (
 
 export const runAgentTurn = (
   attempt: CloudTurnAttemptPaths,
+  preloadedInput?: AgentTurnInput,
 ): Effect.Effect<AgentTurnResult, Error> =>
   Effect.scoped(
     Effect.gen(function* () {
-      const input = yield* Effect.tryPromise({
-        try: async () => {
-          const raw = await readFile(attempt.input, "utf8");
-          await rm(attempt.input, { force: true });
-          markTurnStep("inputRead");
-          return JSON.parse(raw) as AgentTurnInput;
-        },
-        catch: asError,
-      });
+      const input =
+        preloadedInput ??
+        (yield* Effect.tryPromise({
+          try: async () => {
+            const raw = await readFile(attempt.input, "utf8");
+            await rm(attempt.input, { force: true });
+            markTurnStep("inputRead");
+            return JSON.parse(raw) as AgentTurnInput;
+          },
+          catch: asError,
+        }));
       const broker = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: async () =>
@@ -386,9 +294,14 @@ export const runAgentTurn = (
       );
       markTurnStep("brokerReady");
       if (input.role === "orchestrator") {
-        return yield* Effect.promise(() =>
-          runOrchestratorTurn({ input, broker, inbox: attempt.inbox }),
-        );
+        return yield* Effect.promise(async () => {
+          const { runOrchestratorTurn } = await import("./orchestrator-turn.js");
+          return await runOrchestratorTurn({
+            input,
+            broker,
+            inbox: attempt.inbox,
+          });
+        });
       }
       const promptBody = parseCloudAgentSystemPrompt(input.systemPrompt);
       if (!promptBody) {
@@ -1311,12 +1224,4 @@ const lastAssistantText = (messages: readonly AgentMessage[]): string => {
   return "";
 };
 
-export const previousNativeStateIntegrityKeys = (input: {
-  nativeStatePreviousIntegrityKeys?: unknown;
-}): string[] =>
-  Array.isArray(input.nativeStatePreviousIntegrityKeys)
-    ? input.nativeStatePreviousIntegrityKeys.filter(
-        (key): key is string =>
-          typeof key === "string" && /^[0-9a-f]{64}$/.test(key),
-      )
-    : [];
+

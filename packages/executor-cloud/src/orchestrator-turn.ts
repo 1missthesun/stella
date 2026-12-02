@@ -36,7 +36,7 @@ import {
   previousNativeStateIntegrityKeys,
   type AgentTurnInput,
   type AgentTurnResult,
-} from "./agent-turn.js";
+} from "./turn-state-helpers.js";
 import { parseAuthoritativeAgentHistory } from "./agent-history.js";
 import {
   cloudClaudeRoleProfile,

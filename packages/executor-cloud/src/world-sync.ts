@@ -117,7 +117,7 @@ const isErrno = (error: unknown, code: string): boolean =>
   error instanceof Error && "code" in error && error.code === code;
 
 const WORLD_TREE_SCRIPT = fileURLToPath(
-  new URL("./world-tree.ts", import.meta.url),
+  new URL("./world-tree-cli.ts", import.meta.url),
 );
 
 type WorldTreeHelper = {

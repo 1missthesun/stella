@@ -31,7 +31,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
+import { inflateRawSync } from "node:zlib";
 import { computeRuntimeSourceStamp } from "../kernel/shared/runtime-bytecode.ts";
 import {
   bunSupportsInPlaceAot,
@@ -115,32 +115,33 @@ const releaseLock = () => {
 
 // --- The compiler ------------------------------------------------------------
 
-/** The one member of a (ustar or pax) tar archive, or null. */
-const tarMember = (tar, wanted) => {
-  let offset = 0;
-  let paxPath = null;
-  while (offset + 512 <= tar.length) {
-    const header = tar.subarray(offset, offset + 512);
-    if (header.every((byte) => byte === 0)) break;
-    const field = (start, length) => {
-      const raw = header.subarray(start, start + length);
-      const end = raw.indexOf(0);
-      return raw.subarray(0, end === -1 ? length : end).toString("utf8");
-    };
-    const size = Number.parseInt(field(124, 12).trim() || "0", 8);
-    const type = field(156, 1) || "0";
-    const prefix = field(345, 155);
-    const name = paxPath ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
-    const body = offset + 512;
-    paxPath = null;
-    if (type === "x") {
-      const text = tar.subarray(body, body + size).toString("utf8");
-      const match = /\d+ path=([^\n]*)\n/.exec(text);
-      if (match) paxPath = match[1];
-    } else if ((type === "0" || type === "\0") && name === wanted) {
-      return Buffer.from(tar.subarray(body, body + size));
+/** The one member of a zip archive (Bun's release zips: stored or deflated, no zip64), or null. */
+const zipMember = (zip, wanted) => {
+  let end = -1;
+  for (let at = zip.length - 22; at >= Math.max(0, zip.length - 22 - 0xffff); at--) {
+    if (zip.readUInt32LE(at) === 0x06054b50) {
+      end = at;
+      break;
     }
-    offset = body + Math.ceil(size / 512) * 512;
+  }
+  if (end === -1) return null;
+  const count = zip.readUInt16LE(end + 10);
+  let entry = zip.readUInt32LE(end + 16);
+  for (let index = 0; index < count && zip.readUInt32LE(entry) === 0x02014b50; index++) {
+    const method = zip.readUInt16LE(entry + 10);
+    const compressed = zip.readUInt32LE(entry + 20);
+    const nameLength = zip.readUInt16LE(entry + 28);
+    const next = entry + 46 + nameLength + zip.readUInt16LE(entry + 30) + zip.readUInt16LE(entry + 32);
+    if (zip.toString("utf8", entry + 46, entry + 46 + nameLength) === wanted) {
+      const local = zip.readUInt32LE(entry + 42);
+      if (zip.readUInt32LE(local) !== 0x04034b50) return null;
+      const body = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const data = zip.subarray(body, body + compressed);
+      if (method === 0) return Buffer.from(data);
+      if (method === 8) return inflateRawSync(data);
+      return null;
+    }
+    entry = next;
   }
   return null;
 };
@@ -156,11 +157,10 @@ const installPinnedCompiler = async (pin, bunBinaryPath, log) => {
   const response = await fetch(asset.url);
   if (!response.ok) throw new Error(`AOT compiler download failed: HTTP ${response.status}`);
   const archive = Buffer.from(await response.arrayBuffer());
-  const [algorithm, expected] = String(asset.integrity).split("-", 2);
-  if (!algorithm || !expected) throw new Error("AOT compiler pin has no integrity");
-  const actual = createHash(algorithm).update(archive).digest("base64");
-  if (actual !== expected) throw new Error("AOT compiler download does not match its pinned integrity");
-  const binary = tarMember(gunzipSync(archive), asset.member);
+  if (typeof asset.sha256 !== "string" || !asset.sha256) throw new Error("AOT compiler pin has no sha256");
+  const actual = createHash("sha256").update(archive).digest("hex");
+  if (actual !== asset.sha256) throw new Error("AOT compiler download does not match its pinned sha256");
+  const binary = zipMember(archive, asset.member);
   if (!binary) throw new Error(`AOT compiler archive has no ${asset.member}`);
   mkdirSync(path.dirname(target), { recursive: true });
   const temp = `${target}.${process.pid}.tmp`;

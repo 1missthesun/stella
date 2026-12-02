@@ -33,7 +33,7 @@ import { computeRuntimeSourceStamp } from "./runtime-bytecode.js";
 export const RUNTIME_AOT_DIR_PARTS = [
   "packages",
   "desktop",
-  "dist-electron",
+  "dist",
   "runtime-aot",
 ] as const;
 
@@ -190,7 +190,7 @@ export const isCompiledExecutable = isCompiledWorkerExecutable;
 
 export type RuntimeAotPinAsset = {
   readonly url: string;
-  readonly integrity: string;
+  readonly sha256: string;
   readonly member: string;
 };
 

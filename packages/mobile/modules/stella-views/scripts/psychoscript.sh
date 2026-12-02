@@ -8,13 +8,14 @@
 # Builds are cached per rev in ~/Library/Caches/stella-psychoscript (XDG_CACHE_HOME on Linux), so stages
 # and worktrees reuse them. Needs rustup; the crate's rust-toolchain.toml picks the toolchain. Android
 # needs an NDK (ANDROID_NDK_HOME, or the newest under ANDROID_HOME/ndk) and cargo-ndk.
-# Views need neither the widget encoder nor GPU canvases: built with --no-default-features.
+# Views need neither the widget encoder nor GPU canvases: built with --no-default-features, plus `locale` (ICU
+# toLocale*String and localeCompare, optional since upstream #153).
 set -euo pipefail
 
-# 1missthesun/psychoscript stella-views-perf: anomalyco's 9952eede plus six perf commits from upstream's
-# opencode-carrier branch (the rev desktop-rune/engine/Cargo.toml pins).
+# 1missthesun/psychoscript stella-views-perf: anomalyco dev dec90d1 merged onto our six perf commits from
+# upstream's opencode-carrier branch (the rev desktop-rune/engine/Cargo.toml pins).
 REPO=https://github.com/1missthesun/psychoscript
-REV=69e40da9f68bc412ceceb6349bd1c786dc967312
+REV=afe04d3e371c1f4317da348ab429b4081a952e65
 platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -48,7 +49,7 @@ build_ios() {
   rustup target add "$device" "${sims[@]}" >/dev/null
   export IPHONEOS_DEPLOYMENT_TARGET=15.1
   for triple in "$device" "${sims[@]}"; do
-    cargo rustc -q -p psychoscript-mobile --lib --release --target "$triple" --crate-type staticlib --no-default-features
+    cargo rustc -q -p psychoscript-mobile --lib --release --target "$triple" --crate-type staticlib --no-default-features --features locale
   done
   local gen="$cache/ios-gen"
   rm -rf "$gen" "$out"
@@ -92,7 +93,7 @@ build_android() {
   export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
   for abi in "${abis[@]}"; do
     local name="${abi%%:*}" triple="${abi#*:}"
-    cargo ndk -t "$name" -P 24 rustc -q -p psychoscript-mobile --lib --release --crate-type cdylib --no-default-features
+    cargo ndk -t "$name" -P 24 rustc -q -p psychoscript-mobile --lib --release --crate-type cdylib --no-default-features --features locale
     mkdir -p "$out/jniLibs/$name"
     cp "target/$triple/release/libpsychoscript_mobile.so" "$out/jniLibs/$name/"
   done

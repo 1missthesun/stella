@@ -3,6 +3,7 @@ import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payloa
 import { ChatMessagesContext } from "@/context/chat-messages-context";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import { deriveConversationFiles } from "@/features/workspace-display/derive-conversation-files";
+import { minimizedTray } from "@/shell/dock/minimized-tray-store";
 import { displayTabKindForPayload } from "@/features/workspace-display/payload-kind";
 import { canvasDisplayTabId } from "@/shell/display/canvas-tab/canvas-items";
 import { idForMediaPayload } from "@/shell/display/payload-to-tab-spec";
@@ -10,7 +11,7 @@ import {
   useFileEntries,
   type FileEntry,
 } from "@/features/workspace-display/files-index";
-import { fileViewer } from "@/features/workspace-display/file-viewer-store";
+import { DOCKED, fileViewer } from "@/features/workspace-display/file-viewer-store";
 import {
   openDisplayPayloadTab,
   prefetchDisplayPayload,
@@ -167,5 +168,7 @@ export const showSibling = (fromId: string, entry: FileEntry): void => {
   prefetchDisplayPayload(entry.payload);
   openDisplayPayloadTab(entry.payload, { activate: false });
   const surface = fileViewer.surfaceOf(fromId);
-  if (surface) fileViewer.show(surface, entry.id);
+  // Stepping in the docked viewer swaps its tray slot, so the item left behind doesn't stay minimized.
+  if (surface === DOCKED) minimizedTray.stepViewer(fromId, entry.id);
+  else if (surface) fileViewer.show(surface, entry.id);
 };

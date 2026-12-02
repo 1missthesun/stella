@@ -102,13 +102,14 @@ impl Metrics {
         }
     }
 
-    /// macOS: reports pipelines Rune's Metal backend compiled at runtime because its precompiled
-    /// library lacked them (stale `builtin_native.metallib`), whenever the count grows.
+    /// Reports shaders compiled at runtime because precompiled code lacked them, whenever the count
+    /// grows: macOS, pipelines Metal compiled (stale `builtin_native.metallib`); Windows, shaders
+    /// DX12 compiled with FXC (stale or missing DXBC, Rune's or `src/dxbc`).
     pub fn runtime_compiles(device: &wgpu::Device) {
         static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Some(n) = rune::render::precompiled_misses(device) else { return };
         if n > SEEN.swap(n, std::sync::atomic::Ordering::Relaxed) {
-            METRICS.lock().unwrap_or_else(|e| e.into_inner()).say(serde_json::json!({ "metric": "metal_runtime_compiles", "count": n, "at": epoch_ms() }));
+            METRICS.lock().unwrap_or_else(|e| e.into_inner()).say(serde_json::json!({ "metric": if cfg!(windows) { "dx12_runtime_compiles" } else { "metal_runtime_compiles" }, "count": n, "at": epoch_ms() }));
         }
     }
 

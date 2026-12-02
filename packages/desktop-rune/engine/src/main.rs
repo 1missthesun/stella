@@ -318,6 +318,15 @@ fn main() {
     trim::init();
     #[cfg(unix)]
     block_quit_signals();
+    // DXBC for the engine's own WGSL pipelines (light blit, swap effects), so DX12 doesn't compile
+    // them with FXC on the window thread; Rune's own come with Rune.
+    #[cfg(windows)]
+    {
+        mod dxbc {
+            include!("dxbc/wgpu_dxbc_table.rs");
+        }
+        rune::render::add_precompiled_dxbc(dxbc::SPANS, include_bytes!("dxbc/wgpu_dxbc.bin"));
+    }
     metrics::mark_process_start();
     #[cfg(target_os = "linux")]
     let desktop_fonts = desktop_fonts::start();

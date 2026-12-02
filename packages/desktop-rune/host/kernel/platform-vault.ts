@@ -631,6 +631,11 @@ let activeDesktopApiProvider: RawDesktopApiProvider | null = null;
 let activeDesktopApiScope: HostGenerationScope | null = null;
 const desktopProxyCache = new WeakMap<WebContents, Record<string, any>>();
 
+/** Stateless lookup kept directly in the Kernel so `window.desktop.files.getPathForFile` is always synchronous, even mid-swap. */
+const KERNEL_FILES_API = Object.freeze({
+  getPathForFile: (file: File): string => (file as { path?: string } | null | undefined)?.path ?? "",
+});
+
 /**
  * Resolves a path like `["appSource", "applyDraft"]` on the active generation's DesktopApi
  * for `contents`, creating stable namespace proxies and delegating functions so:
@@ -642,6 +647,7 @@ const desktopProxyCache = new WeakMap<WebContents, Record<string, any>>();
 function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Record<string, any> {
   const childProxies = new Map<string, unknown>();
   const childFunctions = new Map<string, Function>();
+  const lastKinds = new Map<string, string>();
 
   const resolveTarget = (): Record<string, any> | undefined => {
     const root = activeDesktopApiProvider?.(contents);
@@ -662,9 +668,10 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
       const target = resolveTarget();
       const fn = target?.[key];
       if (typeof fn !== "function") {
-        // If a swap is mid-flight, wait for Gen N+1 and retry!
+        // If a swap is mid-flight, preserve the method's sync/send/event/invoke contract!
         if (inFlightGate.swapping) {
-          if (isSub) {
+          const knownKind = lastKinds.get(key);
+          if (knownKind === "event" || (!knownKind && isSub)) {
             let unsub: (() => void) | null = null;
             let canceled = false;
             const cancel = () => {
@@ -690,6 +697,19 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
             });
             return cancel;
           }
+          if (knownKind === "send") {
+            void inFlightGate.waitIfSwapping().then(() => {
+              const nextTarget = resolveTarget();
+              const nextFn = nextTarget?.[key];
+              if (typeof nextFn === "function") {
+                runInHostScope(activeDesktopApiScope, () => nextFn.apply(nextTarget, args));
+              }
+            });
+            return undefined;
+          }
+          if (knownKind === "sync") {
+            throw new Error(`Desktop API sync method "${fullPath}" is temporarily unavailable during host swap.`);
+          }
           return inFlightGate.run(`desktop.${fullPath}`, async () => {
             const nextTarget = resolveTarget();
             const nextFn = nextTarget?.[key];
@@ -703,6 +723,7 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
       }
 
       const kind = (fn as { __stellaApiKind?: string }).__stellaApiKind;
+      if (kind) lastKinds.set(key, kind);
 
       // Event subscription (`subscribe(...)`): runs synchronously on Kernel WebContents.uiEvents
       // and scopes the returned unsubscribe function to the calling UI generation immediately.
@@ -718,20 +739,20 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
         return result;
       }
 
-      // Synchronous or fire-and-forget send
-      if (kind === "sync" || kind === "send") {
-        return runInHostScope(activeDesktopApiScope, () => fn.apply(target, args));
+      // Async invoke: route through InFlightGate.
+      if (kind === "invoke") {
+        return inFlightGate.run(`desktop.${fullPath}`, async () => {
+          const currentTarget = resolveTarget();
+          const currentFn = currentTarget?.[key];
+          if (typeof currentFn !== "function") {
+            throw new Error(`Desktop API method "${fullPath}" is unavailable.`);
+          }
+          return await runInHostScope(activeDesktopApiScope, () => currentFn.apply(currentTarget, args));
+        });
       }
 
-      // Async invoke (or plain async function): route through InFlightGate!
-      return inFlightGate.run(`desktop.${fullPath}`, async () => {
-        const currentTarget = resolveTarget();
-        const currentFn = currentTarget?.[key];
-        if (typeof currentFn !== "function") {
-          throw new Error(`Desktop API method "${fullPath}" is unavailable.`);
-        }
-        return await runInHostScope(activeDesktopApiScope, () => currentFn.apply(currentTarget, args));
-      });
+      // Synchronous (`sync`), fire-and-forget (`send`), or untagged helper: never silently turn sync into a Promise.
+      return runInHostScope(activeDesktopApiScope, () => fn.apply(target, args));
     };
     Object.defineProperty(wrapped, "name", { value: key });
     childFunctions.set(key, wrapped);
@@ -744,7 +765,10 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
         const target = resolveTarget();
         return target ? Reflect.get(target, prop) : undefined;
       }
-      if (prop === "platform" && prefix.length === 0) return process.platform;
+      if (prefix.length === 0) {
+        if (prop === "platform") return process.platform;
+        if (prop === "files") return KERNEL_FILES_API;
+      }
       const target = resolveTarget();
       const value = target?.[prop];
       if (typeof value === "function") {
@@ -768,15 +792,24 @@ function buildDesktopNamespaceProxy(contents: WebContents, prefix: string[]): Re
       return undefined;
     },
     has(_t, prop) {
-      if (prop === "platform" && prefix.length === 0) return true;
+      if (prefix.length === 0 && (prop === "platform" || prop === "files")) return true;
       const target = resolveTarget();
       return target ? prop in target : false;
     },
     ownKeys() {
       const target = resolveTarget();
-      return target ? Reflect.ownKeys(target) : [];
+      const keys = target ? Reflect.ownKeys(target) : [];
+      if (prefix.length === 0) {
+        if (!keys.includes("platform")) keys.push("platform");
+        if (!keys.includes("files")) keys.push("files");
+      }
+      return keys;
     },
     getOwnPropertyDescriptor(_t, prop) {
+      if (prefix.length === 0) {
+        if (prop === "platform") return { configurable: true, enumerable: true, value: process.platform };
+        if (prop === "files") return { configurable: true, enumerable: true, value: KERNEL_FILES_API };
+      }
       const target = resolveTarget();
       if (!target || !(prop in target)) return undefined;
       return { configurable: true, enumerable: true, value: Reflect.get(target, prop) };

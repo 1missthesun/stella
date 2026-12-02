@@ -92,7 +92,12 @@ export function rawDesktopApiFor(contents: WebContents): DesktopApi {
     api = {
       ...(bind(services, { sender: contents }) as UiFacing<DesktopServices>),
       platform: process.platform,
-      files: { getPathForFile: (file: File) => (file as { path?: string }).path ?? "" },
+      files: {
+        getPathForFile: tagKind(
+          (file: File): string => (file as { path?: string } | null | undefined)?.path ?? "",
+          "sync",
+        ),
+      },
     };
     apis.set(contents, api);
     contents.once("destroyed", () => { apis.delete(contents); });

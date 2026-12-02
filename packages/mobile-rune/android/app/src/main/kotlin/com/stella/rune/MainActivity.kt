@@ -657,13 +657,14 @@ class MainActivity : ComponentActivity() {
 /** The APK's assets (app.js, fonts, images) as files, which the JS side and the engine read by path. */
 object Resources {
   fun extract(a: Context): File {
-    val stamp = a.packageManager.getPackageInfo(a.packageName, 0).lastUpdateTime
+    val apk = File(a.applicationInfo.sourceDir)
+    val stamp = "${apk.length()}:${apk.lastModified()}"
     val dir = File(a.filesDir, "res")
     val mark = File(dir, ".stamp")
-    if (mark.isFile && mark.readText() == stamp.toString()) return dir
+    if (mark.isFile && mark.readText() == stamp) return dir
     dir.deleteRecursively()
     copy(a, "", dir)
-    mark.writeText(stamp.toString())
+    mark.writeText(stamp)
     return dir
   }
 

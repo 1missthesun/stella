@@ -20,6 +20,7 @@ import com.caoccao.javet.values.primitive.V8ValueInteger
 import com.caoccao.javet.values.primitive.V8ValueLong
 import com.caoccao.javet.values.primitive.V8ValueString
 import com.caoccao.javet.values.reference.V8ValueArrayBuffer
+import com.caoccao.javet.values.reference.V8ValueFunction
 import com.caoccao.javet.values.reference.V8ValueObject
 import com.caoccao.javet.values.reference.V8ValueTypedArray
 import okhttp3.Call
@@ -51,6 +52,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -71,6 +73,14 @@ class JSRuntime(private val context: Context) {
   private val timers = HashMap<Int, Runnable>()
   /** When each one-shot timer is due (`SystemClock.uptimeMillis`, the Looper's clock), for `fireDueTimers`. */
   private val oneShotDue = HashMap<Int, Long>()
+  /** Earliest due timestamp in `oneShotDue` so `fireDueTimers()` is an O(1) no-op when nothing is due. */
+  private var earliestOneShotDue = Long.MAX_VALUE
+  /** Cached global JS entry points (`__runeEvent`, `__timerFire`, ...) to skip repeated V8 property lookups. */
+  private val cachedFns = HashMap<String, V8ValueFunction>()
+  /** Single serial background queue for ordered file writes (`writeFileLater` / `writeFile` / `removeFile`). */
+  private val fileIo = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "stella-js-io").apply { priority = Thread.NORM_PRIORITY - 1; isDaemon = true }
+  }
   private val pendingRejections = HashMap<Int, String>()
   private val storage = context.getSharedPreferences(STORAGE_PREFS, Context.MODE_PRIVATE)
   private val http = OkHttpClient.Builder()
@@ -190,6 +200,7 @@ class JSRuntime(private val context: Context) {
           }
         }
         evalMs = (SystemClock.elapsedRealtimeNanos() - t1) / 1e6
+        cacheHotFunctions()
         App.mark("js.eval.end")
         AppLog.write("info", String.format("V8 runtime %.1f ms; bundle evaluated in %.1f ms (%d KB, cache=%s)", tRuntime, evalMs, src.length / 1024, if (cacheHit) "hit" else "miss"))
       } catch (e: Throwable) {
@@ -213,6 +224,11 @@ class JSRuntime(private val context: Context) {
       for (r in timers.values) handler.removeCallbacks(r)
       timers.clear()
       oneShotDue.clear()
+      earliestOneShotDue = Long.MAX_VALUE
+      for (fn in cachedFns.values) try { fn.close() } catch (_: Throwable) {}
+      cachedFns.clear()
+      fileIo.shutdown()
+      try { fileIo.awaitTermination(500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
       for (c in calls.values) c.cancel()
       calls.clear()
       for (s in sockets.values) s.cancel()
@@ -274,16 +290,50 @@ class JSRuntime(private val context: Context) {
     }
   }
 
-  /** Fires the one-shot timers due by now, oldest first, each as its own call (JS thread). */
+  /** Fires the one-shot timers due by now, oldest first, each as its own call, with zero allocations on the hot path. */
   private fun fireDueTimers() {
     if (oneShotDue.isEmpty()) return
-    val now = SystemClock.uptimeMillis()
-    val due = oneShotDue.entries.filter { it.value <= now }.sortedWith(compareBy({ it.value }, { it.key })).map { it.key }
-    for (id in due) {
-      if (oneShotDue.remove(id) == null) continue
-      val r = timers.remove(id) ?: continue
-      handler.removeCallbacks(r)
-      call("__timerFire", id)
+    var now = SystemClock.uptimeMillis()
+    if (now < earliestOneShotDue) return
+    var budget = 64
+    while (budget > 0 && oneShotDue.isNotEmpty()) {
+      var bestId = -1
+      var bestDue = Long.MAX_VALUE
+      var nextMin = Long.MAX_VALUE
+      for ((id, due) in oneShotDue) {
+        if (due <= now) {
+          if (due < bestDue || (due == bestDue && id < bestId)) {
+            bestDue = due
+            bestId = id
+          }
+        } else if (due < nextMin) {
+          nextMin = due
+        }
+      }
+      if (bestId < 0) {
+        earliestOneShotDue = nextMin
+        return
+      }
+      oneShotDue.remove(bestId)
+      val r = timers.remove(bestId)
+      if (r != null) {
+        handler.removeCallbacks(r)
+        call("__timerFire", bestId)
+        budget -= 1
+        now = SystemClock.uptimeMillis()
+      }
+    }
+    var minDue = Long.MAX_VALUE
+    for (due in oneShotDue.values) if (due < minDue) minDue = due
+    earliestOneShotDue = minDue
+  }
+
+  private fun cacheHotFunctions() {
+    for (name in HOT_FNS) {
+      try {
+        val v = global.get<V8Value>(name)
+        if (v is V8ValueFunction) cachedFns[name] = v else try { v?.close() } catch (_: Throwable) {}
+      } catch (_: Throwable) {}
     }
   }
 
@@ -297,8 +347,13 @@ class JSRuntime(private val context: Context) {
   private fun call(name: String, vararg args: Any?) {
     if (stopped) return
     try {
-      // A bundle that threw before it defined its handlers (an OTA being rolled back) gets nothing.
-      if (global.has(name)) global.invokeVoid(name, *args)
+      val cached = cachedFns[name]
+      if (cached != null) {
+        cached.callVoid(null, *args)
+      } else if (global.has(name)) {
+        // A bundle that threw before it defined its handlers (an OTA being rolled back) gets nothing.
+        global.invokeVoid(name, *args)
+      }
     } catch (e: Throwable) {
       AppLog.write("error", "$name failed: ${e.message}")
     } finally {
@@ -367,10 +422,9 @@ class JSRuntime(private val context: Context) {
     return v.buffer.use { buf -> f(buf.byteBuffer, off, len) }
   }
 
-  /** Engine → TS: a JSON line from the engine, delivered on the JS thread. */
+  /** Engine → TS: a JSON line from the engine, decoded and delivered on the JS thread (keeps UTF-8 decode off the render thread). */
   fun deliver(line: ByteArray) {
-    val s = String(line, Charsets.UTF_8)
-    perform { call("__runeEvent", s) }
+    perform { call("__runeEvent", String(line, Charsets.UTF_8)) }
   }
 
   fun deliver(line: String) {
@@ -390,6 +444,23 @@ class JSRuntime(private val context: Context) {
     /** Whether V8's library (and the ICU data it reads as it loads) is in, which happens once per process. */
     @Volatile private var v8Loaded = false
     private const val STOP_WAIT_MS = 1000L
+    private val HOT_FNS = arrayOf("__runeEvent", "__timerFire", "__fetchEvent", "__wsEvent", "__rafFire")
+
+    /** Replaces `path` atomically (temp + rename) so a write cut short never leaves half a file. */
+    private fun writeAtomic(path: String, data: ByteArray): Boolean = try {
+      val dest = File(path)
+      val parent = dest.parentFile
+      parent?.mkdirs()
+      val tmp = File(parent ?: dest.absoluteFile.parentFile, ".${dest.name}.tmp")
+      tmp.writeBytes(data)
+      if (!tmp.renameTo(dest)) {
+        dest.writeBytes(data)
+        tmp.delete()
+      }
+      true
+    } catch (_: IOException) {
+      false
+    }
   }
 
   /** `__native`'s functions (JS thread). */
@@ -441,7 +512,11 @@ class JSRuntime(private val context: Context) {
         }
       }
       timers[id] = r
-      if (!repeats) oneShotDue[id] = SystemClock.uptimeMillis() + delay
+      if (!repeats) {
+        val due = SystemClock.uptimeMillis() + delay
+        oneShotDue[id] = due
+        if (due < earliestOneShotDue) earliestOneShotDue = due
+      }
       handler.postDelayed(r, delay)
     }
 
@@ -532,40 +607,62 @@ class JSRuntime(private val context: Context) {
     fun appendFile(path: String, v: V8Value?): Boolean {
       val d = bytesOf(v) ?: return false
       return try {
-        val f = File(path)
-        f.parentFile?.mkdirs()
-        FileOutputStream(f, true).use { it.write(d) }
-        true
-      } catch (_: IOException) {
+        fileIo.submit<Boolean> {
+          try {
+            val f = File(path)
+            f.parentFile?.mkdirs()
+            FileOutputStream(f, true).use { it.write(d) }
+            true
+          } catch (_: IOException) {
+            false
+          }
+        }.get()
+      } catch (_: Throwable) {
         false
       }
     }
 
     @V8Function(name = "moveFile")
-    fun moveFile(from: String, to: String): Boolean {
-      val dest = File(to)
-      dest.delete()
-      return File(from).renameTo(dest)
+    fun moveFile(from: String, to: String): Boolean = try {
+      fileIo.submit<Boolean> {
+        val dest = File(to)
+        dest.delete()
+        File(from).renameTo(dest)
+      }.get()
+    } catch (_: Throwable) {
+      false
     }
 
     @V8Function(name = "readText")
-    fun readText(path: String): String? = try { File(path).takeIf { it.isFile }?.readText() } catch (_: IOException) { null }
+    fun readText(path: String): String? = try { File(path).takeIf { it.isFile }?.let { String(it.readBytes(), Charsets.UTF_8) } } catch (_: IOException) { null }
 
+    // File mutations share `fileIo` in FIFO call order: `writeFile` waits for its own, while
+    // `writeFileLater` returns immediately so conversation-cache and thumbnail-index rewrites never
+    // stall the V8 thread (matching ios/StellaRune/JSRuntime.swift).
     @V8Function(name = "writeFile")
     fun writeFile(path: String, v: V8Value?): Boolean {
       val d = bytesOf(v) ?: return false
       return try {
-        val f = File(path)
-        f.parentFile?.mkdirs()
-        f.writeBytes(d)
-        true
-      } catch (_: IOException) {
+        fileIo.submit<Boolean> { writeAtomic(path, d) }.get()
+      } catch (_: Throwable) {
         false
       }
     }
 
+    @V8Function(name = "writeFileLater")
+    fun writeFileLater(path: String, v: V8Value?) {
+      val d = bytesOf(v) ?: return
+      try {
+        fileIo.execute { writeAtomic(path, d) }
+      } catch (_: Throwable) {}
+    }
+
     @V8Function(name = "removeFile")
-    fun removeFile(path: String): Boolean = File(path).delete()
+    fun removeFile(path: String): Boolean = try {
+      fileIo.submit<Boolean> { File(path).delete() }.get()
+    } catch (_: Throwable) {
+      false
+    }
 
     @V8Function(name = "listFiles")
     fun listFiles(path: String): List<String> = File(path).list()?.sorted() ?: emptyList()

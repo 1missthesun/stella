@@ -396,7 +396,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     }
     val nowMs = SystemClock.uptimeMillis()
     val activeInput = fingers.isNotEmpty() || keyboardMoving
-    val fast = activeInput || scrolling || rafWanted
+    val fast = activeInput || scrolling || rafWanted || Mic.isRecording
     pace(fast, nowMs)
     if (activeInput) busyAtMs = nowMs
     if (activeInput || scrolling) rested = false

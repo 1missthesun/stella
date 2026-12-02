@@ -562,6 +562,21 @@ pub extern "C" fn sme_gpu_busy_us() -> u64 {
     }
 }
 
+#[cfg(target_os = "android")]
+fn purge_native_heap() {
+    unsafe extern "C" {
+        fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
+    }
+    // Bionic Scudo caches freed pages until explicitly purged: try M_PURGE_ALL (-104, API 34+),
+    // falling back to M_PURGE (-101, API 28+).
+    // SAFETY: standard Android bionic mallopt purge parameters with ignored value 0.
+    unsafe {
+        if mallopt(-104, 0) == 0 {
+            mallopt(-101, 0);
+        }
+    }
+}
+
 /// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
 /// engine gives back the GPU textures and caches its next frames can make again
 /// (`LayerHost::rest`). On a phone those textures are most of the app's memory.
@@ -571,6 +586,10 @@ pub extern "C" fn sme_rest(h: *mut Host, all: bool) {
         h.host.rest(all);
     }
     crate::media::trim_idle_images(all);
+    #[cfg(target_os = "android")]
+    if all {
+        purge_native_heap();
+    }
 }
 
 /// The system is short of memory: a rest, and every decoded image nothing draws goes too. Main
@@ -581,6 +600,8 @@ pub extern "C" fn sme_memory_low(h: *mut Host) {
         h.host.rest(false);
     }
     crate::media::trim_idle_images(true);
+    #[cfg(target_os = "android")]
+    purge_native_heap();
 }
 
 /// Gives back what the last frame didn't use while the screen keeps moving (a mascot turning, a

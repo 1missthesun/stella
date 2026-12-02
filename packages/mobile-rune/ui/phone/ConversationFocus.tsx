@@ -1,5 +1,6 @@
-import { memo, useEffect, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";
+import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { closeConversationFocus, getConversationFocus, subscribeToConversationFocus, useConversationFocus } from "@/features/chat/services/conversation-focus-store";
 import { FocusTimeline, rootKey, useFocusLineage, type FocusRoot } from "../../../desktop-rune/ui/chat/ConversationFocusOverlay";
 import type { LegendContentStyle } from "../../../desktop-rune/ui/chat/ChatTimeline";
@@ -22,6 +23,8 @@ import { GlassCircle, rt } from "./rn";
 
 /** Over the top bar (41) and the full-bleed viewer (44); under the composer over a viewer (47) and the tab bar (48). */
 const FOCUS_RAISE = 45;
+/** Under a viewer opened from the panel (a file card in the lineage): the file shows over it, and closing the file comes back to it. */
+const FOCUS_UNDER_VIEWER_RAISE = 43;
 /** packages/mobile's FileViewerPanel: 8 pt from the screen's sides and from the status bar, 12 pt over the composer. */
 const SIDE = 8;
 const EDGE_GAP = 8;
@@ -76,6 +79,11 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
   const keyboard = usePhoneInsets().keyboard;
   // The composer's top over the window's bottom: it sits on the tab bar, or rides the keyboard.
   const composerTop = Math.max(keyboard, barBase) + (reach > 0 ? reach : COMPOSER_FALLBACK);
+  // A file that was already open when the panel came up stays under it; one opened after (from
+  // the panel's own file cards) goes over it.
+  const fileId = useFileViewer().fileId;
+  const [fileAtOpen] = useState(fileId);
+  const underViewer = fileId !== null && fileId !== fileAtOpen;
 
   return (
     // The tap-outside catcher: the whole window above the composer (the top bar included), so the
@@ -84,7 +92,7 @@ function FocusPanel({ conversationId, root, title }: { conversationId: string; r
       id="conversation-focus"
       fixed
       absolute={{ left: 0, top: 0, right: 0, bottom: composerTop }}
-      raise={FOCUS_RAISE}
+      raise={underViewer ? FOCUS_UNDER_VIEWER_RAISE : FOCUS_RAISE}
       pt={safeTop + EDGE_GAP}
       pb={COMPOSER_SLACK}
       px={SIDE}

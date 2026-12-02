@@ -11,6 +11,7 @@ import {
 } from "@stella/contracts/dictation-waveform";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { derive, mixOklch, useTokens } from "../theme";
+import type { HostElement } from "../../host/reconciler";
 import type { VectorPath } from "../../host/rune-jsx/props";
 
 const CONTROL = 32;
@@ -83,37 +84,46 @@ function DictationControl({ icon, iconSize, color, hoverColor, title, label, onP
   );
 }
 
-const barPath = (x: number, y: number, w: number, h: number): string => {
-  const r = Math.min(w / 2, h / 2);
-  return `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+// All bars are three points wide and at least that tall. Two semicircles and
+// two straight sides describe the same capsule (a circle on silent samples).
+const barPath = (x: number, height: number): string => {
+  const w = DICTATION_WAVEFORM_BAR_WIDTH;
+  const r = w / 2;
+  const side = height - w;
+  return `M${x} ${(WAVEFORM_H - height) / 2 + r}a${r} ${r} 0 0 1 ${w} 0v${side}a${r} ${r} 0 0 1 ${-w} 0z`;
 };
 
 function DictationWaveform({ readLevel, color }: { readLevel: () => number; color: string }) {
   const readLevelRef = useRef(readLevel);
   readLevelRef.current = readLevel;
   const [width, setWidth] = useState(0);
-  const [paths, setPaths] = useState<VectorPath[]>([]);
+  const vector = useRef<HostElement | null>(null);
 
   useEffect(() => {
     if (width === 0) return;
     const wave = createDictationWaveformState();
-    const midY = WAVEFORM_H / 2;
     const maxHeight = WAVEFORM_H * WAVEFORM_FILL;
+    const count = dictationWaveformBarCount(width);
     let frame = 0;
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
       stepDictationWaveform(wave, now, readLevelRef.current());
       const next: VectorPath[] = [];
-      const count = dictationWaveformBarCount(width);
+      let solid = "";
       for (let age = 0; age < count; age += 1) {
         const offset = dictationWaveformOffset(wave, age);
         const x = width - offset - DICTATION_WAVEFORM_BAR_WIDTH;
         if (x + DICTATION_WAVEFORM_BAR_WIDTH <= 0) break;
         const bar = dictationWaveformBarLook(dictationWaveformLevel(wave, age) ?? 0, offset, width, maxHeight);
         if (bar.height <= 0 || bar.opacity <= 0) continue;
-        next.push({ d: barPath(x, midY - bar.height / 2, DICTATION_WAVEFORM_BAR_WIDTH, bar.height), fill: color, opacity: bar.opacity });
+        const d = barPath(x, bar.height);
+        // Unfaded bars share a fill and never overlap; one compound path draws
+        // them without a separate shape for each bar on every display frame.
+        if (bar.opacity === 1) solid += d;
+        else next.push({ d, fill: color, opacity: bar.opacity });
       }
-      setPaths(next);
+      if (solid) next.push({ d: solid, fill: color });
+      vector.current?.set({ paths: next });
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
@@ -121,7 +131,7 @@ function DictationWaveform({ readLevel, color }: { readLevel: () => number; colo
 
   return (
     <box grow={1} minW={0} h={WAVEFORM_H} clip={0} inert onSize={(r) => setWidth(Math.round(r.w))}>
-      {width > 0 ? <vector w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} paths={paths} /> : null}
+      {width > 0 ? <vector ref={vector} w={width} h={WAVEFORM_H} viewBox={[width, WAVEFORM_H]} /> : null}
     </box>
   );
 }

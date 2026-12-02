@@ -814,15 +814,24 @@ pub fn ride_settled(node: u32) -> bool {
 }
 
 /// Makes `w`, the box holding unified morph `node`'s content, follow its blob while `clipped`
-/// (the morph moving), clipped to it with the glass's continuous corners.
-pub fn ride_clip(w: El, node: u32, radius: f32, clipped: bool) -> El {
+/// (the morph moving), clipped to it with the glass's continuous corners. When `opacity_node` is
+/// given (the single riding child), its live opacity is applied here so the rounded clip and
+/// fade share one isolated group instead of nesting two.
+pub fn ride_clip(w: El, node: u32, radius: f32, clipped: bool, opacity_node: Option<u32>) -> El {
     let w = w.key(format!("ride-clip-{node}"));
     if !clipped {
         return w;
     }
     let c = clip_live(node);
     let r = radius.max(1.0);
-    w.radius(r).continuous_corners().clip_rounded(r).live_rect(&c.rect).live_radius(&c.radius)
+    let w = w.radius(r).continuous_corners().clip_rounded(r).live_rect(&c.rect).live_radius(&c.radius);
+    match opacity_node {
+        Some(child) => {
+            let l = content_live(child, true);
+            w.live_opacity(&l.opacity)
+        }
+        None => w,
+    }
 }
 
 /// How the content of a unified morph (a menu's rows) is drawn while the glass morphs: `Comp` sets it every frame so the content rides inside the blob,
@@ -881,10 +890,12 @@ struct Ride {
 }
 
 /// Binds `e`, the content `node` of an opening unified morph, to its live transform (see
-/// `ContentLive`), starting hidden.
-pub fn ride(e: El, node: u32) -> El {
+/// `ContentLive`), starting hidden. When `with_opacity` is false, `ride_clip` carries the fade
+/// on the outer clipped box so the clip and opacity share a single isolated group.
+pub fn ride(e: El, node: u32, with_opacity: bool) -> El {
     let l = content_live(node, true);
-    e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur).live_opacity(&l.opacity)
+    let e = e.live_scale(&l.scale).live_offset(&l.offset).live_blur(&l.blur);
+    if with_opacity { e.live_opacity(&l.opacity) } else { e }
 }
 
 /// Moves each unified morph's content with its blob for the coming frame: anchored to the
@@ -1767,6 +1778,7 @@ impl Compositor<Win> for Comp {
             let at = |n: u32| glass_layer_nodes.iter().find(|g| g.1 == n).map(|g| g.0);
             if let (Some(mi), Some(ti)) = (at(menu), at(trigger)) {
                 layers[ti] = layers[mi].clone();
+                reaches[ti] = reaches[mi].as_ref().map(|r| Reach { bounds: r.bounds, pt: r.pt, scale: r.scale });
                 layers[mi].opacity = 0.0;
             }
         }
@@ -1939,8 +1951,70 @@ impl Compositor<Win> for Comp {
         let swap_busy = self.window.is_none() && (self.swap.animating() || crate::swapfx::warm_wanted());
         let swap = &mut self.swap;
         let clear = f.rt.clear_color();
+        // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
+        // the glass it reaches with what that glass reads: say which slots look different from
+        // the last frame for reasons their instances don't show. Morphing, sliding or pressed glass
+        // marks only its own slot changed (unioning its previous frame's reach so shrinking blobs
+        // redraw cleanly) while static chrome glasses behind it stay held. Swaps, lit surfaces, and
+        // the single frame a slot vanishes draw whole frames. Phones only: a desktop window draws
+        // whole whenever its compositor draws.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let mut damage_reaches: Vec<Option<[f32; 4]>> = Vec::with_capacity(shown.len());
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let (partial_changed, can_partial) = {
+            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
+            let mut changed: Vec<u32> = Vec::new();
+            let mut vanished = false;
+            for o in &shown {
+                let curr_px = reaches[o.layer].as_ref().map(Reach::px);
+                let mut read_px = curr_px;
+                if let Some(i) = f.rt.instances.get(o.instance as usize) {
+                    let key = (effect_mark(i), i.uv[0].to_bits());
+                    let mut layer = layers[o.layer].clone();
+                    if !layer.is_animating() {
+                        layer.time = 0.0;
+                    }
+                    let look: Look = (layer, slots[o.layer], curr_px);
+                    if let Some(prev) = self.looks.get(&key) {
+                        if prev != &look {
+                            changed.push(o.instance);
+                            if layers[o.layer].opacity > 0.0 {
+                                // A morphing/swelling glass that shrank since last frame needs
+                                // last frame's reach damaged too so vacated pixels redraw cleanly.
+                                if prev.0.opacity > 0.0
+                                    && let (Some(c), Some(p)) = (curr_px, prev.2)
+                                {
+                                    read_px = Some([c[0].min(p[0]), c[1].min(p[1]), c[2].max(p[2]), c[3].max(p[3])]);
+                                }
+                            } else if prev.0.opacity > 0.0 {
+                                // Slot just became invisible (e.g. absorbed/handed off): draw whole once
+                                // so any pixels drawn past `i.rect` on the previous frame clear cleanly.
+                                vanished = true;
+                            }
+                        }
+                    } else {
+                        changed.push(o.instance);
+                    }
+                    looks.insert(key, look);
+                }
+                damage_reaches.push(read_px);
+            }
+            if !vanished && self.looks.keys().any(|k| !looks.contains_key(k)) {
+                vanished = true;
+            }
+            self.looks = looks;
+            let ok = !vanished && !swapping && !swap_busy && lights.is_empty();
+            (changed, ok)
+        };
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
         // reads only around what it draws: the union of its group and the path of its morph.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let reads = shown.iter().zip(&damage_reaches).filter_map(|(o, &r)| match (layers[o.layer].opacity > 0.0, r) {
+            (false, _) => Some((o.instance, None)),
+            (true, Some(px)) => Some((o.instance, Some(px))),
+            (true, None) => None,
+        });
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let reads = shown.iter().filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
             (false, _) => Some((o.instance, None)),
             (true, Some(r)) => Some((o.instance, Some(r.px()))),
@@ -1960,35 +2034,11 @@ impl Compositor<Win> for Comp {
                 }
             }
             f.ui.set_backdrop_sharp(sharp);
-        }
-        // A frame that changed only some of the scene redraws only that (Rune's kept frame), and
-        // the glass it reaches with what that glass reads: say which slots look different from
-        // the last frame for reasons their instances don't show. Moving, morphing, pressed or
-        // swapping glass and lit surfaces draw whole frames. Phones only: a desktop window draws
-        // whole whenever its compositor draws.
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
-            let mut changed: Vec<u32> = Vec::new();
-            for o in &shown {
-                let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
-                let key = (effect_mark(i), i.uv[0].to_bits());
-                let mut layer = layers[o.layer].clone();
-                if !layer.is_animating() {
-                    layer.time = 0.0;
-                }
-                let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
-                if self.looks.get(&key) != Some(&look) {
-                    changed.push(o.instance);
-                }
-                looks.insert(key, look);
-            }
-            self.looks = looks;
-            let steady = !self.animating && !swapping && !swap_busy && lights.is_empty();
-            if steady {
-                f.ui.set_effect_damage(changed);
+            if can_partial {
+                f.ui.set_effect_damage(partial_changed);
                 // Glass whose blur and statistics are still in rune-fx's atlas may draw from them
-                // where nothing below it changed, so a mark animating over it redraws only itself.
+                // where nothing below it changed, so a mark or morphing panel above them leaves
+                // static chrome glass held without re-blurring or splitting.
                 f.ui.set_effect_held(shown.iter().filter(|o| gpu.fx.holds(o.layer)).map(|o| o.instance));
             }
         }

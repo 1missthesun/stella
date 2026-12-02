@@ -295,9 +295,10 @@ impl Tree {
 
     /// Lets closing elements go: the ones `fx::Comp` reported back in their source, and any held
     /// longer than `fx::CLOSE_MAX`.
-    pub fn finish_closing(&mut self, done: &[u32]) {
+    pub fn finish_closing(&mut self, done: &[u32]) -> bool {
         let now = std::time::Instant::now();
         let gone: Vec<u32> = self.closing.iter().filter(|(id, at)| done.contains(id) || now.duration_since(**at) > crate::fx::CLOSE_MAX).map(|(id, _)| *id).collect();
+        let any = !gone.is_empty();
         for id in gone {
             let parent = self.nodes.get(&id).map_or(0, |n| n.parent);
             self.live_moved = true;
@@ -308,6 +309,7 @@ impl Tree {
             self.destroy(id);
             self.touch(parent);
         }
+        any
     }
 
     pub fn apply(&mut self, op: Op) {

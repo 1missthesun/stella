@@ -82,6 +82,11 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
     // A menu morphing out of its button and back (one glass, `fx::unified_trigger`): its content
     // rides in the blob, moved every frame by `fx::Comp`, inside a box clipped to the blob.
     let rides = morph.is_some() && !kin_morph && crate::fx::unified_trigger(&eng.tree, id).is_some();
+    // When a riding morph wraps one child with no own enter/exit, bind its fade on `ride_clip`
+    // so the continuous rounded clip and opacity compose in one isolated group instead of two.
+    let ride_opacity_on_clip = rides
+        && n.children.len() == 1
+        && eng.tree.get(n.children[0]).is_some_and(|c| !c.props.lifted() && c.props.enter.is_none() && c.props.exit.is_none());
     let mut inner = rides.then(|| {
         let w = match n.kind {
             Kind::Row => row(),
@@ -89,7 +94,8 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
             _ => el(),
         };
         let clipped = eng.tree.closing.contains_key(&id) || !crate::fx::ride_settled(id);
-        crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped)
+        let opacity_node = ride_opacity_on_clip.then_some(n.children[0]);
+        crate::fx::ride_clip(style::apply(w, &inner_layout(&n.props)), id, n.props.radius.unwrap_or(0.0), clipped, opacity_node)
     });
     for (i, c) in n.children.iter().enumerate() {
         let Some(child) = eng.tree.get(*c) else {
@@ -111,7 +117,7 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
             || (!eng.tree.web_above.contains(c) && raised_over_web(p));
         let mut ce = if over { build_over(s, eng, *c) } else { build(s, eng, *c) };
         if rides && p.enter.is_none() && p.exit.is_none() {
-            ce = crate::fx::ride(ce, *c);
+            ce = crate::fx::ride(ce, *c, !ride_opacity_on_clip);
         } else if let Some(spring) = morph.filter(|_| p.enter.is_none() && p.exit.is_none()) {
             ce = if kin_morph {
                 reveal_kin(ce, spring)

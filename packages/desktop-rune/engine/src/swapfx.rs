@@ -1170,7 +1170,8 @@ impl Swap {
         let out = outcome(&self.old, &new, &d, scale, size);
         let cost = t.elapsed();
         let count = |fates: &[Fate], m: fn(&Fate) -> bool| fates.iter().filter(|f| m(f)).count();
-        let summary = format!(
+        // What the swap moved, for `STELLA_RUNE_SWAP_FX_DEBUG` runs only.
+        let summary = debug().is_some().then(|| format!(
             "{} → {} shapes: same {}, moved {} in {} group(s), past a clip's edge {}, scrolled {}, gone {}, new {}, morphed {} (diff {:.1} ms)",
             self.old.len(),
             new.len(),
@@ -1183,7 +1184,7 @@ impl Swap {
             count(&d.new, |f| *f == Fate::New),
             count(&d.new, |f| matches!(f, Fate::Morph(_))),
             cost.as_secs_f64() * 1000.0
-        );
+        ));
         if let Some(dir) = debug() {
             let dump = |name: &str, list: &[Prim], fates: &[Fate]| {
                 let rows: Vec<String> = list
@@ -1216,8 +1217,10 @@ impl Swap {
                 format!("{} shapes", recs.len())
             }
         };
-        eprintln!("stella-engine: swapfx: {verdict} after {:.1} ms; {summary}", waited.as_secs_f64() * 1000.0);
-        if !self.lively.is_empty() {
+        if let Some(summary) = &summary {
+            eprintln!("stella-engine: swapfx: {verdict} after {:.1} ms; {summary}", waited.as_secs_f64() * 1000.0);
+        }
+        if summary.is_some() && !self.lively.is_empty() {
             eprintln!("stella-engine: swapfx: live, not the swap: {}", self.lively.iter().map(|l| format!("{:.0},{:.0} {:.0}x{:.0}", l[0], l[1], l[2] - l[0], l[3] - l[1])).collect::<Vec<_>>().join(" | "));
         }
         self.judged_at = Instant::now();
@@ -1248,7 +1251,9 @@ impl Swap {
         match outcome(&self.old, &new, &d, scale, f.size) {
             Outcome::Local(recs) if recs.len() < self.recs => {
                 if let (Some(g), Some(res)) = (&self.gpu, &self.res) {
-                    eprintln!("stella-engine: swapfx: settled to {} shapes", recs.len());
+                    if debug().is_some() {
+                        eprintln!("stella-engine: swapfx: settled to {} shapes", recs.len());
+                    }
                     self.recs = recs.len();
                     self.bound = Some(g.bind(f.device, res, &recs));
                 }

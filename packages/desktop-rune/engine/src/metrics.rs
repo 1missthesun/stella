@@ -1,6 +1,8 @@
-//! Timing truth for the PoC: frame intervals, hot-swap latency, input-to-frame latency.
-//! Everything is logged as JSON lines to `$STELLA_RUNE_METRICS` (and the interesting lines to
-//! stderr) in epoch milliseconds, so TS-side and engine-side stamps line up.
+//! Timing truth for measured runs: frame intervals, hot-swap latency, input-to-frame latency.
+//! Everything is logged as JSON lines to `$STELLA_RUNE_METRICS` in epoch milliseconds, so TS-side
+//! and engine-side stamps line up. Without it (an installed Stella) nothing per commit, event or
+//! frame is kept or written, the GPU work counts stay off, and stderr gets only the one-off
+//! health lines (first content frame, macOS runtime shader compiles).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -71,6 +73,10 @@ impl Metrics {
         let file = std::env::var("STELLA_RUNE_METRICS").ok().and_then(|p| {
             std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
         });
+        // A measured run counts the GPU's work from the start, so `gpuMemory` lists every texture.
+        if file.is_some() {
+            wgpu::hal::work::enable();
+        }
         Metrics {
             file,
             event_seq: 0,
@@ -114,6 +120,9 @@ impl Metrics {
     /// An event the host may acknowledge; entries a commit never claimed are dropped once
     /// `PENDING_EVENTS_KEPT` newer ones arrived.
     pub fn remember_event(&mut self, seq: u32, input: f64, sent: f64, name: &str) {
+        if !self.measured() {
+            return;
+        }
         const PENDING_EVENTS_KEPT: u32 = 1024;
         if self.pending_events.len() >= PENDING_EVENTS_KEPT as usize {
             self.pending_events.retain(|s, _| seq.wrapping_sub(*s) < PENDING_EVENTS_KEPT);
@@ -121,8 +130,16 @@ impl Metrics {
         self.pending_events.insert(seq, (input, sent, name.to_owned()));
     }
 
+    /// Whether this run keeps per-commit and per-event timings: only with `$STELLA_RUNE_METRICS`.
+    fn measured(&self) -> bool {
+        self.file.is_some()
+    }
+
     pub fn on_commit(&mut self, generation: u32, ack: u32, t0: f64, kind: u8, received: f64, applied: f64) {
         self.commits_seen += 1;
+        if !self.measured() {
+            return;
+        }
         self.pending.push(Pending { generation, ack, t0, kind, received, applied });
     }
 
@@ -190,13 +207,11 @@ impl Metrics {
                 v["input_to_frame_ms"] = serde_json::json!(at - input);
                 v["ts_roundtrip_ms"] = serde_json::json!(p.received - sent);
             }
-            if p.kind == 1 || p.ack != 0 {
-                self.say(v);
-            } else {
-                self.log(v);
-            }
+            self.log(v);
         }
-        if let Some(input) = self.typing_input.take() {
+        if let Some(input) = self.typing_input.take()
+            && self.measured()
+        {
             self.log(serde_json::json!({ "metric": "typing", "input_at": input, "input_to_frame_ms": at - input, "input_to_start_ms": started.map(|s| s - input) }));
             if self.typing_frames.len() >= 256 {
                 self.typing_frames.clear();
@@ -224,6 +239,7 @@ impl Metrics {
     /// `gpu_log` also keeps one line per pass, copy and submission for `rec_stop` to return.
     pub fn rec_start(&mut self, label: &str, gpu_log: bool) {
         self.rec = Some((label.to_owned(), Vec::with_capacity(4096)));
+        wgpu::hal::work::enable();
         if gpu_log { wgpu::hal::work::log(true); }
         self.rec_work = Some((wgpu::hal::work::totals(), gpu_log));
         self.rec_drew = wgpu::hal::work::tallies();

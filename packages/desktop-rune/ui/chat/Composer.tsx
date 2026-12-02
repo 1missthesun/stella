@@ -281,7 +281,7 @@ function ComposerImpl({
   onSendVoiceRef.current = onSendVoice;
   const focusInput = useCallback(() => void rune().focus(inputId), [inputId]);
 
-  // packages/mobile's composer never takes the keyboard back after dictation, and a send puts it away.
+  // packages/mobile's composer never takes the keyboard back after dictation.
   const dictation = useDictation({
     setMessage,
     onTranscriptCommitted: onPhone() ? undefined : focusInput,
@@ -289,9 +289,9 @@ function ComposerImpl({
     onSendVoice: () => onSendVoiceRef.current?.() ?? null,
   });
 
-  // On the phone, dictating leaves the keyboard as it was: up stays up, down stays down. The mic
-  // and the dictation bar's stop and cancel are `keepsKeyboard`, so a tap on them doesn't end
-  // editing. Binaries from before that prop end editing on any tap outside the field, the mic's
+  // On the phone, dictating and sending leave the keyboard as it was, as Messages does: up stays
+  // up, down stays down (a dictation sent with the keyboard down never opens it). The mic, send
+  // and the dictation bar's controls are `keepsKeyboard`, so a tap on them doesn't end editing. Binaries from before that prop end editing on any tap outside the field, the mic's
   // included, so a press that comes with (or just after) the field losing focus takes the
   // keyboard straight back.
   const fieldFocus = useRef({ focused: false, blurredAt: 0 });
@@ -306,12 +306,11 @@ function ComposerImpl({
   const toggleDictation = useMemo(() => keepKeyboard(dictation.toggle), [keepKeyboard, dictation.toggle]);
   const cancelDictation = useMemo(() => keepKeyboard(dictation.cancel), [keepKeyboard, dictation.cancel]);
 
+  const sendDictation = useMemo(() => keepKeyboard(dictation.commitAndSend), [keepKeyboard, dictation.commitAndSend]);
+
   const submitComposer = () => {
     if (!canSubmit && !dictation.isRecording && !dictation.isTranscribing) return;
-    if (onPhone()) {
-      notePhoneMoment("send", 1.5);
-      void rune().blur();
-    }
+    if (onPhone()) notePhoneMoment("send", 1.5);
     if (dictation.isRecording || dictation.isTranscribing) {
       dictation.commitAndSend();
       return;
@@ -503,7 +502,7 @@ function ComposerImpl({
             {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={realtimeVoice.active} onPress={realtimeVoice.toggle} /> : null}
           </row>
           {/* packages/mobile's pill composer shows its send button only once there is something to send. */}
-          {showRealtimeVoice || (onPhone() && !isExpanded && !canSubmitWithDictation) ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={submitComposer} />}
+          {showRealtimeVoice || (onPhone() && !isExpanded && !canSubmitWithDictation) ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={phone ? keepKeyboard(submitComposer) : submitComposer} keepsKeyboard={phone} />}
         </>
       )}
     </row>
@@ -596,7 +595,7 @@ function ComposerImpl({
                 elapsedMs={dictation.elapsedMs}
                 onCancel={cancelDictation}
                 onConfirm={toggleDictation}
-                onSend={dictation.commitAndSend}
+                onSend={sendDictation}
                 showControls={dictation.showControls}
               />
             </row>

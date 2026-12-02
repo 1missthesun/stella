@@ -70,10 +70,10 @@ export function DictationRecordingBar({ readLevel, elapsedMs, onCancel, onConfir
           </text>
           {showControls ? (
             <>
-              {/* Stopping leaves the keyboard as it was; the send beside it puts it away, as a send does. */}
+              {/* Stopping and sending leave the keyboard as it was. */}
               <DictationControl icon={PHONE_CHECK} iconSize={PHONE.check} color={c.textStrong} hoverColor={c.primary} title={t("features.dictation.stopAndTranscribe")} label={t("features.dictation.stopAndTranscribeLabel")} onPress={onConfirm} keepsKeyboard />
               {onSend ? (
-                <DictationControl icon={withStroke(Icons.stella.ArrowUp, PHONE.sendStroke)} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} />
+                <DictationControl icon={withStroke(Icons.stella.ArrowUp, PHONE.sendStroke)} iconSize={PHONE.send} color={c.primaryForeground} hoverColor={c.primaryForeground} fill={c.primary} title={t("features.dictation.stopTranscribeSend")} label={t("features.dictation.stopTranscribeSendLabel")} onPress={onSend} keepsKeyboard />
               ) : null}
             </>
           ) : null}

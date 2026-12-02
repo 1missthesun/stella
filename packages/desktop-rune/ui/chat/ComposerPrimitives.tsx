@@ -181,7 +181,7 @@ export function ComposerRealtimeVoiceButton({ active = false, title, label, chil
   );
 }
 
-export function ComposerSubmitButton({ animated = false, disabled, children, id, title, label, onPress }: ButtonBase & { animated?: boolean }) {
+export function ComposerSubmitButton({ animated = false, disabled, children, id, title, label, onPress, keepsKeyboard }: ButtonBase & { animated?: boolean }) {
   const tokens = useTokens();
   const look = primitiveLook(tokens);
   const t = useT();
@@ -201,6 +201,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
         scale={animated && !canSubmit ? 0.92 : 1}
         motion={animated ? { dur: 0.2, bounce: 0 } : { dur: 0.15, bounce: 0 }}
         onPress={canSubmit ? onPress : undefined}
+        keepsKeyboard={keepsKeyboard}
       >
         <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={tokens.c.primary}>
           {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={tokens.c.primaryForeground} />}

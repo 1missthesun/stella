@@ -17,6 +17,7 @@ import { Worker } from "node:worker_threads";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/pi-durable/storage/sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { snapshotBeforePiUpgrade } from "./pi-snapshot.ts";
+import { takeWriterLock } from "./writer-lock.ts";
 
 const WAL_AUTO_CHECKPOINT_PAGES = 1_000;
 const BUSY_TIMEOUT_MS = 5_000;
@@ -504,7 +505,20 @@ export async function openBunSqliteDatabase(path: string): Promise<SqliteDatabas
   }
 }
 
+/**
+ * Open a conversation database for pi-durable, as its only writer (`writer-lock.ts`): the lock is taken before
+ * anything reads or migrates the file and let go once the database is closed.
+ */
 export async function openBunSqliteStorage(path: string): Promise<SqliteStorage> {
-  await snapshotBeforePiUpgrade(path);
-  return SqliteStorage.open(await openBunSqliteDatabase(path));
+  const release = path === ":memory:" ? ignore : await takeWriterLock(path);
+  try {
+    await snapshotBeforePiUpgrade(path);
+    const database = await openBunSqliteDatabase(path);
+    const close = database.close.bind(database);
+    database.close = () => close().finally(release);
+    return await SqliteStorage.open(database);
+  } catch (error) {
+    release();
+    throw error;
+  }
 }

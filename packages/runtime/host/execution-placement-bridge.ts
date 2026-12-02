@@ -75,6 +75,12 @@ const CANCELLATION_RPC_TIMEOUT_MS = 60_000;
 const AGENT_RUN_RETRY_WINDOW_MS = 10 * 60_000;
 const AGENT_RUN_RETRY_MS = 3_000;
 const AGENT_RUN_RETRY_MAX_MS = 60_000;
+/**
+ * A chat's storage failing again on the run after it reopened (`desktop-chats` reopens a failed one, and replay heals
+ * what it can) is not a runtime that is away and coming back: the same stored state fails the same way on every try.
+ */
+const STORAGE_FAILURE = /Session failed after a storage error/;
+const STORAGE_FAILURES_BEFORE_ENDING = 2;
 export const AGENT_RUN_INTERRUPTED_ERROR_CODE = "LOCAL_RUN_INTERRUPTED";
 const DISPATCH_WATCH_POLL_MS = 750;
 // While the gate pushes every change to a dispatch this device placed, a watch
@@ -2179,6 +2185,7 @@ export class ExecutionPlacementBridge {
     epoch: number,
   ): Promise<ExecutionPlacementRunResult | null> {
     let firstLostAt: number | undefined;
+    let storageFailures = 0;
     for (let attempt = 1; ; attempt += 1) {
       try {
         const result = await this.options.runExecution({
@@ -2197,6 +2204,20 @@ export class ExecutionPlacementBridge {
         if (this.inbox.get(row.dispatchId)?.cancelRpcPending) throw error;
         firstLostAt ??= steadyNow();
         const elapsed = steadyNow() - firstLostAt;
+        const message = error instanceof Error ? error.message : String(error);
+        storageFailures = STORAGE_FAILURE.test(message) ? storageFailures + 1 : 0;
+        if (storageFailures >= STORAGE_FAILURES_BEFORE_ENDING) {
+          this.log(
+            "warn",
+            `Execution placement task ${row.dispatchId} hit a storage failure ${storageFailures} times in a row, its chat reopened in between; ending it instead of retrying.`,
+            error,
+          );
+          return {
+            status: "canceled",
+            interrupted: true,
+            error: `It was interrupted on this computer: its conversation's saved state here failed twice in a row, also after Stella reopened it (last error: ${message.slice(0, 300)}). It keeps its context: send it a message to carry on where it was.`,
+          };
+        }
         if (elapsed >= AGENT_RUN_RETRY_WINDOW_MS) {
           this.log(
             "warn",
@@ -2209,7 +2230,10 @@ export class ExecutionPlacementBridge {
             error: `It was interrupted on this computer: Stella's runtime here stopped (an update, restart or crash) and didn't come back within ${Math.round(AGENT_RUN_RETRY_WINDOW_MS / 60_000)} minutes to carry it on (last error: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}). It keeps its context: send it a message to carry on where it was.`,
           };
         }
-        const wait = Math.min(AGENT_RUN_RETRY_MS * 2 ** (attempt - 1), AGENT_RUN_RETRY_MAX_MS, AGENT_RUN_RETRY_WINDOW_MS - elapsed);
+        // A storage failure retries at once: the chat reopens on the next use, and that reopen is the repair.
+        const wait = storageFailures > 0
+          ? 0
+          : Math.min(AGENT_RUN_RETRY_MS * 2 ** (attempt - 1), AGENT_RUN_RETRY_MAX_MS, AGENT_RUN_RETRY_WINDOW_MS - elapsed);
         this.log(
           "warn",
           `Execution placement task ${row.dispatchId} lost its local run (attempt ${attempt}, ${Math.round(elapsed / 1000)}s since the first); resuming it in ${Math.round(wait / 1000)}s.`,

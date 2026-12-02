@@ -292,6 +292,21 @@ const pausedShellsFile = (session: OpenSession) =>
 const taskShellsFile = (session: OpenSession) =>
   path.join(session.config.get().stellaDataDirPath, "agent", "task-shells.json");
 const SHELLS_WORKER = `${process.pid}:${Date.now()}`;
+/** This worker's process start identity, so another runtime can tell it is still alive (`liveOtherWorker`). */
+let shellsWorkerIdentity: string | null | undefined;
+const SHELLS_WORKER_IDENTITY = () => (shellsWorkerIdentity ??= readProcessIdentity(process.pid));
+
+/**
+ * Whether the commands file was written by a worker that is still running: another runtime sharing this data folder,
+ * not a crash. Its commands still report to it, so they are not this worker's to end.
+ */
+const liveOtherWorker = (left: { worker?: string; workerIdentity?: string | null }): boolean => {
+  const pid = Number(left.worker?.split(":")[0]);
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || !pidIsAlive(pid)) return false;
+  // Without a start identity to compare (Windows, or a file from before it was recorded) a live pid may be a reused
+  // one, so it counts as a crash, as before.
+  return Boolean(left.workerIdentity) && readProcessIdentity(pid) === left.workerIdentity;
+};
 const quittingSessions = new WeakSet<OpenSession>();
 
 type CrashedShell = { sessionId?: string; pid?: number; identity?: string; command?: string };
@@ -343,9 +358,15 @@ export const trackTaskShells = (
   const file = taskShellsFile(session);
   try {
     const left = existsSync(file)
-      ? (JSON.parse(readFileSync(file, "utf8")) as { worker?: string; at?: number; shells?: unknown[] })
+      ? (JSON.parse(readFileSync(file, "utf8")) as { worker?: string; workerIdentity?: string | null; at?: number; shells?: unknown[] })
       : undefined;
-    if (left && left.worker !== SHELLS_WORKER && Array.isArray(left.shells) && left.shells.length > 0) {
+    const otherLive = Boolean(left && left.worker !== SHELLS_WORKER && liveOtherWorker(left));
+    if (otherLive) {
+      console.warn("[pi-chat] another Stella runtime is running on this data folder; its background commands are left alone", {
+        worker: left?.worker,
+      });
+    }
+    if (left && !otherLive && left.worker !== SHELLS_WORKER && Array.isArray(left.shells) && left.shells.length > 0) {
       crashEndings.set(session, endCrashedShells(left.shells as CrashedShell[]));
       const paused = pausedShellsFile(session);
       const earlier = existsSync(paused)
@@ -360,7 +381,7 @@ export const trackTaskShells = (
         }),
       );
     }
-    if (left && left.worker !== SHELLS_WORKER) rmSync(file, { force: true });
+    if (left && !otherLive && left.worker !== SHELLS_WORKER) rmSync(file, { force: true });
   } catch (error) {
     console.warn("[pi-chat] reading the commands a crash stopped failed", error);
   }
@@ -383,7 +404,7 @@ export const trackTaskShells = (
       }
       mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ worker: SHELLS_WORKER, at: Date.now(), shells }));
+      writeFileSync(tmp, JSON.stringify({ worker: SHELLS_WORKER, workerIdentity: SHELLS_WORKER_IDENTITY(), at: Date.now(), shells }));
       renameSync(tmp, file);
     } catch (error) {
       console.warn("[pi-chat] recording task commands failed", error);

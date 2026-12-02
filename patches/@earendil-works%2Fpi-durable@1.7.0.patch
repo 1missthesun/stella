@@ -77,3 +77,98 @@ index b2e5b3368cafd4ce8fa47a6a3a2a27bbe57108a9..e8b49a3d057150199c14c2f76d726e8e
  }
  //# sourceMappingURL=node.js.map
 \ No newline at end of file
+diff --git a/dist/session/session.js b/dist/session/session.js
+index 86978d80b597c7cd059f36ab23cd4fa115da55f5..3cbde02098da72361d8e1cace31a70c9808b1da3 100644
+--- a/dist/session/session.js
++++ b/dist/session/session.js
+@@ -1281,6 +1281,7 @@ export class SessionImpl {
+             storedVersion: stored.version,
+             valueVersion: definition.version,
+             deltasSinceBase: stored.deltasSinceBase,
++            ...(stored.healed === true ? { healed: true } : {}),
+             tracker: track(value),
+         };
+         this.#documents.set(addressId, loaded);
+diff --git a/dist/session/transaction.js b/dist/session/transaction.js
+index c8dda056ccd1290af3dd4b1f1a7d153025097113..57a1fbc50d7beb133690a0cbb7d007fab61d8fcd 100644
+--- a/dist/session/transaction.js
++++ b/dist/session/transaction.js
+@@ -654,8 +654,10 @@ export class Transaction {
+                     if (loaded.storedVersion < version)
+                         loaded.storedVersion = version;
+                     if (plan.content?.type === "document.change") {
+-                        if (plan.content.content.kind === "base")
++                        if (plan.content.content.kind === "base") {
+                             loaded.deltasSinceBase = 0;
++                            delete loaded.healed;
++                        }
+                         else
+                             loaded.deltasSinceBase++;
+                     }
+@@ -803,7 +805,8 @@ export class Transaction {
+             if (plan.content?.type === "document.change" && plan.content.content.kind === "delta" && change?.loaded) {
+                 const { prepared, version } = change;
+                 const info = { deltasSinceBase: change.loaded.deltasSinceBase };
+-                if (change.definition.checkpointWhen(prepared.value, prepared.ops, info)) {
++                // A document replay healed (it skipped operations of a stored delta) is stored whole again.
++                if (change.loaded.healed === true || change.definition.checkpointWhen(prepared.value, prepared.ops, info)) {
+                     plan.content = { ...plan.content, content: { version, kind: "base", value: prepared.value } };
+                 }
+             }
+diff --git a/dist/storage/sqlite/storage.js b/dist/storage/sqlite/storage.js
+index 5167818422923a22f5797863276ea12c6ed1b705..41ab7356c8d10a5438bf6cc8fe0324f118ed310b 100644
+--- a/dist/storage/sqlite/storage.js
++++ b/dist/storage/sqlite/storage.js
+@@ -1,4 +1,4 @@
+-import { apply } from "@earendil-works/chord/delta";
++import { apply, PathError } from "@earendil-works/chord/delta";
+ import { StorageRequestError } from "../../errors.js";
+ import { idFromNumber, seqFromNumber } from "../../ids.js";
+ import { nextCursor, scanStart } from "../scan.js";
+@@ -484,13 +484,17 @@ export class SqliteStorage {
+         let value = parseJson(base.content);
+         const tail = await executor.all(`SELECT seq, kind, version, content FROM ${this.schema.tables.documentRevisions}
+ 				WHERE document_id = ? AND seq > ? AND seq <= ? ORDER BY seq`, id, base.seq, upper);
++        let healed = false;
+         for (const revision of tail) {
+             if (revision.kind !== "delta" || revision.version !== base.version) {
+                 throw new Error(`Document ${id} crosses a stored version boundary without a base`);
+             }
+-            value = apply(value, parseJson(revision.content));
++            value = replayDelta(record, id, revision.seq, value, parseJson(revision.content), () => {
++                healed = true;
++            });
+         }
+-        return { record, version: base.version, value, deltasSinceBase: tail.length };
++        // A healed document is rewritten as a base at its next change, so the skipped operations stop mattering.
++        return { record, version: base.version, value, deltasSinceBase: tail.length, ...(healed ? { healed } : {}) };
+     }
+     candidateNextId(writes) {
+         let nextId = this.nextId;
+@@ -531,4 +535,25 @@ export class SqliteStorage {
+             throw new Error("SqliteStorage is closed");
+     }
+ }
++/**
++ * Apply one stored delta, operation by operation. An operation whose path no longer exists in the replayed value (a
++ * late write that a second writer of the same database ordered after the change that removed its target) is skipped
++ * and reported: it has nothing left to change, and replaying the rest keeps every other change. Failing instead would
++ * fail every Session that opens the database, for good, as each reopen replays the same revisions.
++ */
++function replayDelta(record, id, seq, value, ops, onSkip) {
++    let current = value;
++    for (const op of ops) {
++        try {
++            current = apply(current, [op]);
++        }
++        catch (error) {
++            if (!(error instanceof PathError))
++                throw error;
++            onSkip();
++            console.warn(`[pi-durable] Document ${id} (${record.kind}): skipped an operation of revision ${seq} whose target no longer exists (${error.message}); the document is rewritten whole at its next change.`);
++        }
++    }
++    return current;
++}
+ //# sourceMappingURL=storage.js.map
+\ No newline at end of file

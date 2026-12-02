@@ -14,7 +14,7 @@ import { sanitizeToolVisibleText } from "../safety.js";
 import { resolveManagedShellCommand } from "./launch.js";
 import { getStellaAppDir } from "../../shared/runtime-paths.js";
 import {
-  appHydrationInProgress,
+  APP_HYDRATION_ENV,
   waitForAppHydration,
 } from "@stella/node-shared/integrations/app-hydration.js";
 import {
@@ -294,9 +294,21 @@ export const handleExecCommand = async (
   }
   // A first install opens before the launcher has set up git and the app's
   // packages; a command that needs them waits for it rather than failing.
-  if (appHydrationInProgress() && needsInstalledApp(prepared.command, prepared.cwd)) {
+  if (process.env[APP_HYDRATION_ENV] && needsInstalledApp(prepared.command, prepared.cwd)) {
     try {
-      await waitForAppHydration({ signal });
+      await waitForAppHydration({
+        signal,
+        onConnectionWait: (waiting) => {
+          try {
+            onUpdate?.({
+              result: waiting ? "Waiting for your connection…" : "Finishing Stella’s setup…",
+              modelOutputTokens,
+            });
+          } catch {
+            // A status update must not interrupt a waiting command.
+          }
+        },
+      });
     } catch (error) {
       return { error: toolErrorMessage(error) };
     }

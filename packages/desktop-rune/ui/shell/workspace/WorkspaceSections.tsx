@@ -15,6 +15,7 @@ import {
   flattenActivityTasks,
   getActivityRowCompletedAtMs,
   getActivityRowPause,
+  isActivityRowWorking,
   getActivityRowSearchText,
   getActivityRowStatus,
   groupActivityTasks,
@@ -876,10 +877,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showNeeds = focus !== "progress";
     const showProgress = focus !== "inbox";
     const showParked = focus === undefined && hasParked;
-    // What spins under Working (its topics, then running tasks no topic stands for), the number the
-    // activity pill shows (`workingEntries`). Paused tasks sit below it under their own pause labels.
-    const workingCount = showProgress ? boardWorking.length + runningRows.filter((row) => !getActivityRowPause(row)).length : 0;
-    const hasWorking = showProgress && (workingCount > 0 || runningRows.length > 0);
+    // Working's number is the top pill's: what is actually working (`isActivityRowWorking`), so a
+    // paused or waiting task is listed here but not counted. Counting every running row, then its
+    // pause groups on top, put a paused task in twice and the panel's number over the pill's.
+    const workingCount = showProgress ? boardWorking.length + runningRows.filter(isActivityRowWorking).length : 0;
+    // The section still shows while only paused or waiting tasks remain, under their own labels.
+    const hasWorking = showProgress && (boardWorking.length > 0 || runningRows.length > 0);
     const emailCount = inboxEmails ? emailItems.length : 0;
     const needsCount = showNeeds ? visibleBrowserInteractions.length + boardNeedsYou.length + emailCount : 0;
     const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;

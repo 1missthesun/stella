@@ -344,6 +344,15 @@ static void log_trim(const char *path) {
 }
 
 static __thread char *g_error;
+/* What the last error is worth trying again for (net_wait): NET_RETRY_NETWORK, a network failure
+ * a connection coming back fixes ("Waiting for your connection…"); NET_RETRY_CONTENT, a file
+ * Stella announced that came back damaged (a checksum that doesn't match, a manifest that
+ * doesn't parse), or NET_RETRY_MISSING, one that isn't there (404/410), each tried again a few
+ * times; NET_RETRY_NONE for anything else. With the address that failed, for the reachability
+ * probe. Any other error clears it. */
+enum { NET_RETRY_NONE, NET_RETRY_NETWORK, NET_RETRY_CONTENT, NET_RETRY_MISSING };
+static __thread int g_error_transient;
+static __thread char *g_error_url;
 static void set_error(const char *fmt, ...) {
     va_list ap;
     char *msg;
@@ -352,8 +361,72 @@ static void set_error(const char *fmt, ...) {
     va_end(ap);
     free(g_error);
     g_error = msg;
+    g_error_transient = 0;
 }
 static const char *last_error(void) { return g_error ? g_error : "unknown error"; }
+static int last_error_transient(void) { return g_error_transient; }
+static void clear_error_transient(void) { g_error_transient = NET_RETRY_NONE; }
+static void mark_error_retry(int kind, const char *url) {
+    g_error_transient = kind;
+    free(g_error_url);
+    g_error_url = url ? strdup(url) : NULL;
+}
+/* Marks the error just set as one to wait out. */
+static void mark_error_transient(const char *url) { mark_error_retry(NET_RETRY_NETWORK, url); }
+/* Marks the error just set as an announced file that came back missing or damaged. */
+static void mark_error_bad_content(const char *url) { mark_error_retry(NET_RETRY_CONTENT, url); }
+static void mark_error_missing(const char *url) { mark_error_retry(NET_RETRY_MISSING, url); }
+
+/* ---- Network failures worth waiting out ----
+ *
+ * A positive list only: a connection that can't be made, drops, stalls or is refused for now
+ * (DNS, connect, reset, timeout, HTTP 408/429/5xx). Everything else (sign-in or other 4xx, TLS
+ * trust, a full disk, a checksum that doesn't match) stays a failure for recovery. */
+static int http_status_transient(long status) { return status == 408 || status == 429 || (status >= 500 && status <= 599); }
+
+static int curl_exit_transient(int code, long status) {
+    switch (code) {
+    case 5:  /* couldn't resolve proxy */
+    case 6:  /* couldn't resolve host */
+    case 7:  /* couldn't connect */
+    case 16: /* HTTP/2 framing */
+    case 18: /* partial file */
+    case 28: /* timed out, or too slow (--speed-limit) */
+    case 35: /* TLS handshake cut off (trust failures are 60) */
+    case 52: /* empty reply */
+    case 55: /* send failure */
+    case 56: /* receive failure */
+    case 92: /* HTTP/2 stream */
+        return 1;
+    case 22: return http_status_transient(status);
+    default: return 0;
+    }
+}
+
+/* git's and the package installs' output for the same kinds of failure. */
+static int output_transient(const char *text) {
+    static const char *const permanent[] = {
+        "Authentication failed", "could not read Username", "returned error: 401", "returned error: 403",
+        "returned error: 404", "HTTP 401", "HTTP 403", "HTTP 404", "certificate", "No space left", "ENOSPC",
+        "Permission denied", "EACCES", NULL};
+    static const char *const transient[] = {
+        "Could not resolve host", "Couldn't resolve host", "Temporary failure in name resolution",
+        "Failed to connect", "Could not connect", "Connection refused", "Connection reset", "Connection timed out",
+        "Operation timed out", "Timeout was reached", "Operation too slow", "Network is unreachable",
+        "No route to host", "early EOF", "unexpected disconnect", "The remote end hung up unexpectedly",
+        "transfer closed", "Empty reply from server", "Recv failure", "Send failure", "SSL_ERROR_SYSCALL",
+        "GnuTLS recv error", "RPC failed", "returned error: 408", "returned error: 429", "returned error: 5",
+        "ConnectionRefused", "ConnectionClosed", "ConnectionReset", "FailedToOpenSocket", "NetworkUnreachable",
+        "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH",
+        "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "fetch failed", NULL};
+    size_t i;
+    if (!text) return 0;
+    for (i = 0; permanent[i]; i++)
+        if (strstr(text, permanent[i])) return 0;
+    for (i = 0; transient[i]; i++)
+        if (strstr(text, transient[i])) return 1;
+    return 0;
+}
 
 typedef struct {
     char *root;
@@ -680,6 +753,8 @@ static const char *backend_url(void) {
 
 static int hydration_running(void);
 static void hydration_retire(void);
+/* Hydration is waiting out a network failure; asked to stop waiting (net_wait's stop). */
+static volatile int g_hydrate_waiting, g_hydrate_abandon;
 
 static void follow_server_file(void) {
     Server *next;
@@ -696,7 +771,10 @@ static void follow_server_file(void) {
      * here before anything names the other install, and its finished job goes with this install. */
     if (hydration_running()) {
         LOG("server: first-install setup of %s is still running; switching once it has finished", P.install_root);
-        while (hydration_running()) usleep(250000);
+        while (hydration_running()) {
+            if (g_hydrate_waiting) g_hydrate_abandon = 1;
+            usleep(250000);
+        }
     }
     hydration_retire();
     LOG("server: %s -> %s", g_server ? g_server->origin : "default", next ? next->origin : "default");
@@ -1333,6 +1411,21 @@ static char *git_run(const char *const *args, const char *cwd, const char *const
 }
 
 #define GIT(...) git_run((const char *const[]){__VA_ARGS__, NULL}, P.app, NULL)
+
+/* git over the network: a transfer that stalls ends instead of hanging, and a failure the
+ * network caused is marked to be waited out (url is what the reachability probe asks). */
+static char *git_net(const char *const *args, const char *cwd, const char *const *extra_env, const char *url) {
+    StrList env = {0};
+    size_t i;
+    char *out;
+    for (i = 0; extra_env && extra_env[i]; i++) sl_push(&env, extra_env[i]);
+    sl_push(&env, "GIT_HTTP_LOW_SPEED_LIMIT=1000");
+    sl_push(&env, "GIT_HTTP_LOW_SPEED_TIME=60");
+    out = git_run(args, cwd, (const char *const *)env.items);
+    if (!out && output_transient(last_error())) mark_error_transient(url);
+    sl_free(&env);
+    return out;
+}
 
 static int ensure_git(void) {
     char *bin;
@@ -2064,6 +2157,8 @@ static Ui U;
 /* The last start stopped because this computer can't run the source (rune_only_unmet), which
  * no repair, undo or reinstall changes: the window offers Try again instead. */
 static int g_unmet;
+/* The failure shown is the connection's (net_wait gave up): Try again, no Repair or Undo. */
+static int g_net_failure;
 
 static int has_known_good(void);
 
@@ -2859,7 +2954,7 @@ static void ui_fail(const char *reason, const StrList *output, const char *title
     free(U.title);
     U.title = xstrdup(title ? title : "");
     U.can_repair = can_repair;
-    U.offer_recovery = !g_unmet;
+    U.offer_recovery = !g_unmet && !g_net_failure;
     free(U.status);
     U.status = xstrdup("");
     free(U.reason);
@@ -3040,57 +3135,139 @@ static StrList electron_environment(void) {
     return env;
 }
 
-static int download_once(const char *url, const char *dest, const char *sha256) {
-    char *staging = xasprintf("%s.download", dest);
-    char *argv[] = {"curl", "-fsSL", "--retry", "4", "--retry-max-time", "120", "--connect-timeout", "30",
-                    "--speed-limit", "1024", "--speed-time", "60", "-o", staging, (char *)url, NULL};
+static long long file_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
+}
+
+/* One curl of url into staging, after what staging already holds when resume_at > 0
+ * (a Range request: a download cut short carries on where it stopped). 0, or -1 with
+ * the error set and marked transient when it is worth waiting out. *range_refused is
+ * set when the server can't continue from resume_at, so the caller starts over. */
+static int curl_into(const char *url, const char *staging, long long resume_at, int *range_refused) {
+    char offset[32];
+    char *argv[24];
+    int n = 0;
     StrList env = base_environment();
     CmdResult r;
-    char *actual;
-    unlink(staging);
+    long status = 0;
+    *range_refused = 0;
+    argv[n++] = "curl"; argv[n++] = "-fsSL";
+    argv[n++] = "--connect-timeout"; argv[n++] = "30";
+    /* A transfer that stalls (Wi-Fi gone without a reset) ends here instead of hanging. */
+    argv[n++] = "--speed-limit"; argv[n++] = "1024"; argv[n++] = "--speed-time"; argv[n++] = "60";
+    argv[n++] = "-w"; argv[n++] = "%{http_code}";
+    if (resume_at > 0) {
+        snprintf(offset, sizeof offset, "%lld", resume_at);
+        argv[n++] = "-C"; argv[n++] = offset;
+    }
+    argv[n++] = "-o"; argv[n++] = (char *)staging;
+    argv[n++] = (char *)url;
+    argv[n] = NULL;
     if (run_cmd(argv, NULL, env.items, NULL, 30 * 60, &r) != 0) {
         set_error("Stella needs curl to download its runtimes (%s).", last_error());
         sl_free(&env);
-        free(staging);
         return -1;
     }
     sl_free(&env);
-    if (r.code != 0) {
+    if (r.out) status = strtol(r.out, NULL, 10);
+    if (r.timed_out || r.code != 0) {
         char *detail = trimmed(r.err);
-        set_error("Download of %s failed: %s", url, detail);
+        if (resume_at > 0 && (r.code == 33 || r.code == 36 || status == 416)) {
+            *range_refused = 1;
+            set_error("Download of %s could not resume (%s)", url, detail);
+        } else {
+            set_error("Download of %s failed: %s", url, *detail ? detail : r.timed_out ? "timed out" : "curl failed");
+            if (r.timed_out || curl_exit_transient(r.code, status)) mark_error_transient(url);
+            else if (r.code == 22 && (status == 404 || status == 410)) mark_error_missing(url);
+        }
         free(detail);
         cmd_free(&r);
-        unlink(staging);
-        free(staging);
         return -1;
     }
     cmd_free(&r);
-    actual = sha256_file(staging);
-    if (!actual || strcasecmp(actual, sha256) != 0) {
-        set_error("Checksum mismatch for %s: expected %s, got %s.", url, sha256, actual ? actual : "?");
-        free(actual);
-        unlink(staging);
-        free(staging);
-        return -1;
-    }
-    free(actual);
-    unlink(dest);
-    rename(staging, dest);
-    free(staging);
     return 0;
+}
+
+/* url into dest, checked against sha256. What a cut-short attempt already fetched stays in
+ * dest.download and the next attempt resumes it; only a checksum that a whole fresh download
+ * still fails, or a failure that isn't the network's, throws it away. */
+static int download_once(const char *url, const char *dest, const char *sha256) {
+    char *staging = xasprintf("%s.download", dest);
+    char *actual = NULL;
+    int rc = -1, fresh_tries;
+    for (fresh_tries = 0; fresh_tries < 2; fresh_tries++) {
+        long long have = file_size(staging);
+        int range_refused = 0;
+        if (have > 0) {
+            free(actual);
+            actual = sha256_file(staging);
+            if (actual && !strcasecmp(actual, sha256)) {
+                LOG("install: %s was already whole (%lld bytes)", staging, have);
+                goto place;
+            }
+            LOG("install: resuming %s at %lld bytes", url, have);
+        } else {
+            unlink(staging);
+            have = 0;
+        }
+        if (curl_into(url, staging, have, &range_refused) != 0) {
+            if (range_refused) {
+                LOG("install: %s; starting it over", last_error());
+                unlink(staging);
+                continue;
+            }
+            /* Kept for the next try when the network failed; anything else starts clean. */
+            if (!last_error_transient()) unlink(staging);
+            goto out;
+        }
+        free(actual);
+        actual = sha256_file(staging);
+        if (actual && !strcasecmp(actual, sha256)) goto place;
+        unlink(staging);
+        if (have > 0) {
+            /* What was kept from before didn't belong with the rest: once more from the start. */
+            LOG("install: %s did not check out after resuming at %lld bytes; downloading it again", url, have);
+            continue;
+        }
+        set_error("Checksum mismatch for %s: expected %s, got %s.", url, sha256, actual ? actual : "?");
+        /* Thrown away above: the next try fetches it clean. */
+        mark_error_bad_content(url);
+        goto out;
+    }
+    if (!g_error_transient) set_error("Download of %s could not complete.", url);
+    goto out;
+place:
+    unlink(dest);
+    if (rename(staging, dest) != 0) {
+        set_error("Could not save %s: %s", dest, strerror(errno));
+        goto out;
+    }
+    rc = 0;
+out:
+    free(actual);
+    free(staging);
+    return rc;
 }
 
 #define GITHUB_PREFIX "https://github.com/"
 
 /* GitHub release downloads answer 502/504 or time out for minutes at a time,
- * so a GitHub asset is fetched from Stella's mirror of it first. */
+ * so a GitHub asset is fetched from Stella's mirror of it first. One pass over the
+ * sources: a network failure comes back transient for the caller to wait out
+ * (net_wait), and the next pass resumes what this one fetched. */
 static int download(const char *url, const char *dest, const char *sha256) {
-    static const unsigned pauses[] = {0, 10, 30};
-    char *mirror = NULL;
+    char *mirror = NULL, *transient_error = NULL, *transient_url = NULL;
+    int transient_kind = NET_RETRY_NONE;
     const char *sources[2];
-    int count = 0;
-    size_t round;
+    int count = 0, i, rc = -1;
     const char *base = getenv("STELLA_LAUNCHER_MIRROR_URL");
+    if (file_size(dest) > 0) {
+        char *have = sha256_file(dest);
+        int whole = have && !strcasecmp(have, sha256);
+        free(have);
+        if (whole) return 0;
+    }
     if (!base || !*base) base = RELEASES_URL;
     if (strcmp(base, "off") != 0 && !strncmp(url, GITHUB_PREFIX, strlen(GITHUB_PREFIX))) {
         size_t n = strlen(base);
@@ -3099,29 +3276,217 @@ static int download(const char *url, const char *dest, const char *sha256) {
     }
     if (mirror) sources[count++] = mirror;
     sources[count++] = url;
-    for (round = 0; round < sizeof(pauses) / sizeof(pauses[0]); round++) {
-        int i;
-        if (pauses[round]) {
-            LOG("install: download failed (%s); trying again in %us", last_error(), pauses[round]);
-            sleep(pauses[round]);
+    for (i = 0; i < count; i++) {
+        double started = now_seconds();
+        if (download_once(sources[i], dest, sha256) == 0) {
+            const char *host = strstr(sources[i], "://");
+            long long size = file_size(dest);
+            host = host ? host + 3 : sources[i];
+            LOG("install: %s from %.*s (%lld MB, sha256 checked) in %.1fs", strrchr(dest, '/') ? strrchr(dest, '/') + 1 : dest,
+                (int)strcspn(host, "/"), host, size > 0 ? size / 1000000 : 0LL, now_seconds() - started);
+            rc = 0;
+            goto out;
         }
-        for (i = 0; i < count; i++) {
-            double started = now_seconds();
-            if (download_once(sources[i], dest, sha256) == 0) {
-                struct stat st;
-                const char *host = strstr(sources[i], "://");
-                host = host ? host + 3 : sources[i];
-                LOG("install: %s from %.*s (%lld MB, sha256 checked) in %.1fs", strrchr(dest, '/') ? strrchr(dest, '/') + 1 : dest,
-                    (int)strcspn(host, "/"), host, stat(dest, &st) == 0 ? (long long)st.st_size / 1000000 : 0LL,
-                    now_seconds() - started);
-                free(mirror);
-                return 0;
-            }
-            LOG("install: %s: %s", sources[i], last_error());
+        LOG("install: %s: %s%s", sources[i], last_error(),
+            last_error_transient() == NET_RETRY_NETWORK ? " (network; worth waiting out)"
+            : last_error_transient() >= NET_RETRY_CONTENT ? " (missing or damaged; worth trying again)" : "");
+        /* The network's failure counts first: the mirror missing an asset (404) while GitHub
+         * can't be reached is still the connection's to fix. */
+        if (last_error_transient() == NET_RETRY_NETWORK ||
+            (last_error_transient() >= NET_RETRY_CONTENT && transient_kind == NET_RETRY_NONE)) {
+            free(transient_error);
+            free(transient_url);
+            transient_error = xstrdup(last_error());
+            transient_url = xstrdup(sources[i]);
+            transient_kind = last_error_transient();
         }
     }
+    if (transient_kind != NET_RETRY_NONE && last_error_transient() != transient_kind) {
+        set_error("%s", transient_error);
+        mark_error_retry(transient_kind, transient_url);
+    }
+out:
+    free(transient_error);
+    free(transient_url);
     free(mirror);
-    return -1;
+    return rc;
+}
+
+/* ---- Waiting out the network ----
+ *
+ * A network failure (last_error_transient) during a first install, an update's restart or the
+ * hydration behind an open Stella is waited out instead of failing: the window says "Waiting
+ * for your connection…", the launcher tries again on NET_RETRY_DELAYS (the same steps as
+ * Windows), and between tries a quick request to the address that failed tells it when the
+ * network answers again. What a cut-short download fetched stays and resumes. It gives up,
+ * back to recovery, only after a whole budget passes without any progress. */
+static const unsigned NET_RETRY_DELAYS[] = {2, 5, 10, 20, 40, 60};
+
+typedef struct {
+    double budget;     /* seconds without progress before giving up */
+    double since;      /* start of the current run of failures without progress (0: none yet) */
+    long long bytes;   /* net_progress at the last failure */
+    long entries;
+    unsigned round;
+    unsigned content_tries; /* NET_RETRY_CONTENT failures so far: bounded by count, not by time */
+} NetWait;
+
+/* An announced file missing or damaged this many times in a row is a real failure. */
+#define NET_CONTENT_TRIES 6
+
+static void dir_progress(const char *dir, long long *bytes, long *entries) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    if (!d) return;
+    while ((e = readdir(d))) {
+        char *path;
+        long long size;
+        if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue;
+        (*entries)++;
+        path = xasprintf("%s/%s", dir, e->d_name);
+        size = file_size(path);
+        if (size > 0) *bytes += size;
+        free(path);
+    }
+    closedir(d);
+}
+
+/* What the install has to show for itself: downloads (whole or part), runtimes, the app folder
+ * and hydration's checkout. Any change between two failures is progress. */
+static void net_progress(long long *bytes, long *entries) {
+    char *pack = xasprintf("%s/.git-hydrate/objects/pack", P.app), *git = xasprintf("%s/.git", P.app);
+    char *modules = xasprintf("%s/node_modules", P.app);
+    *bytes = 0;
+    *entries = 0;
+    dir_progress(P.runtimes, bytes, entries);
+    dir_progress(pack, bytes, entries);
+    *entries += file_exists(P.app) * 1000 + file_exists(git) * 2000 + file_exists(modules) * 4000;
+    pthread_mutex_lock(&state_lock);
+    *entries += S.bundle_commit ? 8000 : 0;
+    pthread_mutex_unlock(&state_lock);
+    free(pack);
+    free(git);
+    free(modules);
+}
+
+/* Whether url's server answers at all (any HTTP status will do): the network is back. */
+static int net_reachable(const char *url) {
+    const char *host;
+    char *origin;
+    int ok = 0;
+    if (!url || (strncmp(url, "https://", 8) && strncmp(url, "http://", 7))) url = backend_url();
+    if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7)) return 1;
+    host = strstr(url, "://") + 3;
+    origin = xasprintf("%.*s/", (int)(host - url + strcspn(host, "/?#")), url);
+    {
+        char *argv[] = {"curl", "-sS", "-o", "/dev/null", "-I", "--connect-timeout", "5", "--max-time", "10",
+                        origin, NULL};
+        StrList env = base_environment();
+        CmdResult r;
+        if (run_cmd(argv, NULL, env.items, NULL, 15, &r) == 0) {
+            ok = !r.timed_out && r.code == 0;
+            cmd_free(&r);
+        }
+        sl_free(&env);
+    }
+    free(origin);
+    return ok;
+}
+
+/* Waits out the failure just reported. 1: try now (the network answers again, or the pause
+ * before fetching a damaged file again is over). 0: the budget passed without progress (the
+ * network), the tries ran out (damaged content), or stop() asked to stop. The failure stays the
+ * last error either way. waiting(kind) and waiting(0) bracket the wait. */
+static int net_wait(NetWait *w, int (*stop)(void), void (*waiting)(int)) {
+    char *error = xstrdup(last_error()), *url = g_error_url ? xstrdup(g_error_url) : NULL;
+    int kind = last_error_transient();
+    long long bytes;
+    long entries;
+    int rc = 0;
+    double now = now_seconds();
+    if (kind >= NET_RETRY_CONTENT) {
+        size_t last = sizeof(NET_RETRY_DELAYS) / sizeof(NET_RETRY_DELAYS[0]) - 1;
+        unsigned delay = NET_RETRY_DELAYS[w->content_tries < last ? w->content_tries : last];
+        double until;
+        if (++w->content_tries > NET_CONTENT_TRIES) {
+            LOG("net: still missing or damaged after %u tries; giving up: %s", NET_CONTENT_TRIES, error);
+            goto out;
+        }
+        if (waiting) waiting(kind);
+        LOG("net: %s; fetching it again in %us (try %u of %u)", error, delay, w->content_tries, NET_CONTENT_TRIES);
+        until = now_seconds() + delay;
+        while (now_seconds() < until && !(stop && stop())) usleep(250000);
+        rc = !(stop && stop());
+        if (waiting) waiting(0);
+        goto out;
+    }
+    net_progress(&bytes, &entries);
+    if (!w->since || bytes != w->bytes || entries != w->entries) {
+        if (w->since) LOG("net: progress since the last try; waiting starts over");
+        w->since = now;
+        w->round = 0;
+        w->bytes = bytes;
+        w->entries = entries;
+    }
+    if (now - w->since >= w->budget) {
+        LOG("net: no progress for %.0fs; giving up: %s", now - w->since, error);
+        goto out;
+    }
+    if (waiting) waiting(kind);
+    for (;;) {
+        size_t last = sizeof(NET_RETRY_DELAYS) / sizeof(NET_RETRY_DELAYS[0]) - 1;
+        unsigned delay = NET_RETRY_DELAYS[w->round < last ? w->round : last];
+        double until = now_seconds() + delay;
+        w->round++;
+        LOG("net: %s; waiting %us for the connection (try %u)", error, delay, w->round);
+        while (now_seconds() < until && !(stop && stop())) usleep(250000);
+        if (stop && stop()) {
+            LOG("net: stopped waiting for the connection");
+            break;
+        }
+        if (net_reachable(url)) {
+            LOG("net: the network answers again; trying again");
+            rc = 1;
+            break;
+        }
+        if (now_seconds() - w->since >= w->budget) {
+            LOG("net: no connection for %.0fs; giving up: %s", now_seconds() - w->since, error);
+            break;
+        }
+    }
+    if (waiting) waiting(0);
+out:
+    set_error("%s", error);
+    mark_error_retry(kind, url);
+    free(error);
+    free(url);
+    return rc;
+}
+
+/* The window while the install waits for the connection; what it said before comes back after. */
+static char *g_status_before_wait;
+static double g_progress_before_wait[2];
+
+static void ui_waiting_for_connection(int kind) {
+    if (kind) {
+        double at;
+        g_mutex_lock(&U.lock);
+        free(g_status_before_wait);
+        g_status_before_wait = xstrdup(U.phase == PHASE_STARTING && U.status ? U.status : "");
+        g_progress_before_wait[0] = U.progress;
+        g_progress_before_wait[1] = U.progress_to;
+        at = U.progress;
+        g_mutex_unlock(&U.lock);
+        /* The bar stays where it is (it never moves back): nothing is coming in. Only a network
+         * failure is the connection's; a file that came back damaged or missing is said as such. */
+        progress_show(kind == NET_RETRY_NETWORK   ? "Waiting for your connection…"
+                      : kind == NET_RETRY_MISSING ? "Download not available yet. Trying again…"
+                                                  : "The download was damaged. Trying again…",
+                      at, at);
+    } else {
+        ui_step(g_status_before_wait && *g_status_before_wait ? g_status_before_wait : "Starting Stella…",
+                g_progress_before_wait[0], g_progress_before_wait[1]);
+    }
 }
 
 static int extract_zip(const char *archive, const char *dir) {
@@ -3710,29 +4075,48 @@ static int fall_back_to_legacy_branch(void) {
 
 static int bootstrap_access(char **remote, char **token) {
     char *base = xstrdup(backend_url()), *url;
-    char *argv[12];
+    char *argv[16];
     StrList env = base_environment();
     CmdResult r;
     mj_value *json;
     const mj_value *body;
+    long status = 0;
     size_t len = strlen(base);
     if (len && base[len - 1] == '/') base[len - 1] = 0;
     url = xasprintf("%s/api/app-source/bootstrap", base);
     free(base);
     argv[0] = "curl"; argv[1] = "-sS"; argv[2] = "--retry"; argv[3] = "2"; argv[4] = "-X"; argv[5] = "POST";
     argv[6] = "-H"; argv[7] = "Content-Type: application/json"; argv[8] = "-d"; argv[9] = "{}";
-    argv[10] = url; argv[11] = NULL;
+    argv[10] = "--connect-timeout"; argv[11] = "30"; argv[12] = "-w"; argv[13] = "\n%{http_code}";
+    argv[14] = url; argv[15] = NULL;
     LOG("install: POST %s", url);
     if (run_cmd(argv, NULL, env.items, NULL, 120, &r) != 0) { sl_free(&env); free(url); return -1; }
     sl_free(&env);
-    free(url);
-    if (r.code != 0) {
+    if (r.timed_out || r.code != 0) {
         char *detail = trimmed(r.err);
-        set_error("Could not reach Stella's servers: %s", detail);
+        set_error("Could not reach Stella's servers: %s", *detail ? detail : r.timed_out ? "timed out" : "curl failed");
+        if (r.timed_out || curl_exit_transient(r.code, 0)) mark_error_transient(url);
         free(detail);
+        free(url);
         cmd_free(&r);
         return -1;
     }
+    {
+        /* -w put the status on a line of its own after the body. */
+        char *nl = r.out ? strrchr(r.out, '\n') : NULL;
+        if (nl) {
+            status = strtol(nl + 1, NULL, 10);
+            *nl = 0;
+        }
+    }
+    if (status != 200) {
+        set_error("The app source bootstrap returned HTTP %ld.", status);
+        if (http_status_transient(status)) mark_error_transient(url);
+        free(url);
+        cmd_free(&r);
+        return -1;
+    }
+    free(url);
     json = mj_parse(r.out, strlen(r.out));
     cmd_free(&r);
     if (!json) { set_error("The app source bootstrap returned an unexpected body."); return -1; }
@@ -3788,14 +4172,15 @@ static int clone_source(void) {
     sl_push(&args, staging);
     LOG("install: cloning %s", remote);
     mkdirs(P.install_root, 0755);
-    out = git_run((const char *const *)args.items, P.install_root, extra.items ? (const char *const *)extra.items : NULL);
+    out = git_net((const char *const *)args.items, P.install_root, extra.items ? (const char *const *)extra.items : NULL,
+                  remote);
     if (!out && !O.source && fall_back_to_legacy_branch()) {
         /* --branch's value is the one before the remote and the staging folder. */
         free(args.items[args.count - 3]);
         args.items[args.count - 3] = xstrdup(upstream_branch());
         remove_tree(staging);
-        out = git_run((const char *const *)args.items, P.install_root,
-                      extra.items ? (const char *const *)extra.items : NULL);
+        out = git_net((const char *const *)args.items, P.install_root,
+                      extra.items ? (const char *const *)extra.items : NULL, remote);
     }
     if (!out) goto out;
     free(out);
@@ -3946,6 +4331,7 @@ static int prepare_packages(int rune, int quiet) {
         char *seeded_argv[] = {g_bun_bin, install_deps, NULL};
         char **argv = seeded ? seeded_argv : plain_argv;
         CmdResult r;
+        long long log_before;
         double started = now_seconds();
         if (!quiet) progress_show("Setting things up…", 0.40, 0.82);
         LOG("prepare: %s (lock %.12s)", seeded ? "install-deps.mjs" : "bun install --frozen-lockfile", lock_hash);
@@ -3966,6 +4352,8 @@ static int prepare_packages(int rune, int quiet) {
             free(parent);
         }
         forget_deps();
+        log_before = file_size(P.install_log);
+        if (log_before < 0) log_before = 0;
         if (run_cmd(argv, P.app, env.items, P.install_log, 30 * 60, &r) != 0) {
             sl_free(&env);
             free(install_deps);
@@ -3975,8 +4363,16 @@ static int prepare_packages(int rune, int quiet) {
         free(install_deps);
         if (r.timed_out || r.code != 0) {
             char *tail = last_lines(r.err, 20);
+            /* This run's own output only: the log keeps earlier runs' too. */
+            long long log_after = file_size(P.install_log);
+            char *logged = file_tail(P.install_log, log_after > log_before
+                                                        ? (long)(log_after - log_before < 65536 ? log_after - log_before : 65536)
+                                                        : 0);
             if (r.timed_out) set_error("bun install timed out after 30 minutes:\n%s", tail);
             else set_error("bun install failed (exit %d):\n%s", r.code, tail);
+            /* The packages come from the network too: one it cut off is waited out like a download. */
+            if (!r.timed_out && output_transient(logged)) mark_error_transient(NULL);
+            free(logged);
             free(tail);
             cmd_free(&r);
             goto out;
@@ -4758,7 +5154,16 @@ static int has_known_good(void) {
     return ok;
 }
 
+/* Reinstall: the old checkout goes aside and the next start is a first install, bundle-first
+ * like any other (prepare_for_launch: a clone only where there is no bundle for this computer,
+ * Electron chosen by hand or an explicit source). Not under a hydration still setting this
+ * folder up: it finishes first, or stops when it is only waiting for the connection. */
 static int reinstall(void) {
+    while (hydration_running()) {
+        if (g_hydrate_waiting) g_hydrate_abandon = 1;
+        usleep(250000);
+    }
+    hydration_retire();
     if (file_exists(P.app)) {
         char *aside = xasprintf("%s/app.previous-%ld", P.install_root, (long)time(NULL));
         if (rename(P.app, aside) != 0) {
@@ -4769,13 +5174,8 @@ static int reinstall(void) {
         LOG("recovery: moved the old checkout to %s", aside);
         free(aside);
     }
-    if (clone_source() != 0) return -1;
-    {
-        char *head = sign_head(NULL);
-        if (!head) return -1;
-        free(head);
-    }
     state_reset_install();
+    LOG("recovery: installing again from scratch");
     return 0;
 }
 
@@ -5372,8 +5772,18 @@ static char *fetch(const char *url, int trim_text) {
     CmdResult r;
     char *text = NULL;
     if (run_cmd(argv, NULL, env.items, NULL, 90, &r) == 0) {
-        if (!r.timed_out && r.code == 0) text = trim_text ? trimmed(r.out) : xstrdup(r.out);
-        else LOG("update: %s failed: %.200s", url, r.err);
+        if (!r.timed_out && r.code == 0) {
+            text = trim_text ? trimmed(r.out) : xstrdup(r.out);
+        } else {
+            const char *said = r.err ? strstr(r.err, "returned error: ") : NULL;
+            long status = said ? strtol(said + strlen("returned error: "), NULL, 10) : 0;
+            char *detail = trimmed(r.err);
+            LOG("update: %s failed: %.200s", url, r.err);
+            set_error("Could not fetch %s: %s", url, *detail ? detail : r.timed_out ? "timed out" : "curl failed");
+            if (r.timed_out || curl_exit_transient(r.code, status)) mark_error_transient(url);
+            else if (r.code == 22 && (status == 404 || status == 410)) mark_error_missing(url);
+            free(detail);
+        }
         cmd_free(&r);
     }
     sl_free(&env);
@@ -6106,7 +6516,7 @@ static int g_repair_used, g_repaired;
 
 static Command recover(const char *reason, const StrList *output, const char *title) {
     size_t i;
-    int can_repair = !g_unmet && !g_repair_used && g_git && file_exists(P.app);
+    int can_repair = !g_unmet && !g_net_failure && !g_repair_used && g_git && file_exists(P.app);
     char *head = can_repair ? GIT("rev-parse", "--verify", "--quiet", "HEAD") : NULL;
     can_repair = head != NULL;
     free(head);
@@ -6851,8 +7261,18 @@ static int finish_setup_before_exit(void) {
     g_reopened = 0;
     g_finishing_setup = 1;
     /* "Shut down" in the launcher window doesn't wait for it: the next launch resumes. */
-    while (hydration_running() && !g_reopened && !g_shutdown) usleep(200000);
+    /* Nor for a connection that isn't there: the next start carries on from what it has. */
+    while (hydration_running() && !g_reopened && !g_shutdown && !g_hydrate_waiting) usleep(200000);
     g_finishing_setup = 0;
+    if (g_hydrate_waiting && !g_reopened) {
+        int i;
+        LOG("launcher: first-install setup is waiting for the connection; the next start finishes it");
+        /* Stops its wait within a quarter second and leaves hydration.json "pending", not a
+         * "running" whose launcher is gone. */
+        g_hydrate_abandon = 1;
+        for (i = 0; i < 20 && hydration_running(); i++) usleep(100000);
+        return 0;
+    }
     reopened = g_reopened;
     g_reopened = 0;
     if (reopened) LOG("launcher: Stella was opened again while setup finished; starting it");
@@ -6952,7 +7372,10 @@ static int extract_tar_gz(const char *archive, const char *dir) {
     return rc;
 }
 
-/* Stage 1's download: leaves P.app holding the bundle and S.bundle_commit set. */
+/* Stage 1's download: leaves P.app holding the bundle and S.bundle_commit set. 0 when it is in
+ * place; 1 when the manifest, read whole, has no bundle for this computer (the one case a first
+ * install clones instead); -1 with the error set otherwise, marked worth trying again when it is
+ * the network's or the announced files came back missing or damaged. */
 /* The engine named in the app bundle's manifest (the bundle's own launcher.json pin), fetched
  * beside the bundle rather than after it; ensure_engine joins it. */
 typedef struct { char *version, *url, *sha, *member; } EngineAsset;
@@ -6994,8 +7417,27 @@ static int bundle_install(const char *manifest) {
     file = mj_get_string(platform, "url");
     if (!file) file = mj_get_string(platform, "file");
     sha = mj_get_string(platform, "sha256");
-    if (!json) { set_error("could not read the app bundle manifest %s", manifest); goto out; }
-    if (!commit || !file || !sha) { set_error("the app bundle manifest has no %s bundle", platform_key()); goto out; }
+    if (!text) {
+        /* fetch set why (and whether to try again); a local manifest that isn't there is the install's. */
+        if (!is_url(manifest)) set_error("could not read the app bundle manifest %s", manifest);
+        goto out;
+    }
+    if (!json || !commit || !mj_get(json, "platforms")) {
+        /* Announced, fetched and not a manifest (cut short, an error page): fetched again. */
+        set_error("the app bundle manifest %s is not a readable manifest", manifest);
+        if (is_url(manifest)) mark_error_bad_content(manifest);
+        goto out;
+    }
+    if (!platform) {
+        LOG("install: the app bundle manifest has no %s bundle; cloning instead", platform_key());
+        rc = 1;
+        goto out;
+    }
+    if (!file || !sha) {
+        set_error("the app bundle manifest's %s bundle has no file or checksum", platform_key());
+        if (is_url(manifest)) mark_error_bad_content(manifest);
+        goto out;
+    }
     url = bundle_resolve(manifest, file);
     start_bundle_engine_prefetch(mj_get(platform, "engine"));
     progress_show("Downloading Stella…", 0.05, 0.60);
@@ -7028,15 +7470,27 @@ out:
 
 static pthread_t g_hydrate_thread;
 static int g_hydrating;
+/* This hydration signed its checkout: a try after that only installs the packages. */
+static int g_hydrate_signed;
 static volatile int g_hydrate_finished;
 static const char *g_hydrate_step = "pending";
 
 static void hydration_write(const char *status, const char *error) {
     char *q_status = mj_quote(status), *q_step = mj_quote(g_hydrate_step), *q_error = mj_quote(error ? error : "");
-    char *body = xasprintf("{\"status\":%s,\"pid\":%d,\"step\":%s%s%s}\n", q_status, (int)getpid(), q_step,
-                           error ? ",\"error\":" : "", error ? q_error : "");
+    /* waitingForConnection: still running, held up by the network (app-hydration.ts). */
+    char *body = xasprintf("{\"status\":%s,\"pid\":%d,\"step\":%s%s%s%s}\n", q_status, (int)getpid(), q_step,
+                           error ? ",\"error\":" : "", error ? q_error : "",
+                           g_hydrate_waiting == NET_RETRY_NETWORK && !strcmp(status, "running")
+                               ? ",\"waitingForConnection\":true" : "");
     write_file_atomic(P.hydration_file, body, strlen(body), 0644);
     free(body); free(q_status); free(q_step); free(q_error);
+}
+
+static int hydrate_stop_asked(void) { return g_hydrate_abandon; }
+
+static void hydrate_waiting(int kind) {
+    g_hydrate_waiting = kind;
+    hydration_write("running", NULL);
 }
 
 static void hydration_step(const char *step) {
@@ -7114,10 +7568,12 @@ static int hydrate(int rune) {
     const char *branch = O.source_ref ? O.source_ref : upstream_branch();
     StrList auth = {0};
     PackagesBeside packages = {rune, 0, 0};
-    int rc = -1, placed = 0;
+    int rc = -1, placed = 0, have_commit = 0;
     pthread_mutex_lock(&state_lock);
     commit = S.bundle_commit ? xstrdup(S.bundle_commit) : NULL;
     pthread_mutex_unlock(&state_lock);
+    /* Trying again after the checkout was signed: only the packages are left. */
+    if (!commit && g_hydrate_signed && file_exists(final_dir)) goto packages_step;
     if (!commit) { set_error("no app bundle to hydrate"); goto out; }
 
     hydration_step("git");
@@ -7136,14 +7592,43 @@ static int hydrate(int rune) {
         sl_push(&auth, "GIT_CONFIG_VALUE_1=1");
         free(header);
     }
-    remove_tree(git_dir);
+    /* What an earlier try fetched (the connection cut it off) is kept and used again. */
+    if (file_exists(git_dir)) {
+        char *valid = HGIT("rev-parse", "--git-dir");
+        if (valid) LOG("hydrate: using what an earlier try fetched");
+        else remove_tree(git_dir);
+        free(valid);
+    }
     if (!(out = HGIT("init", "-q"))) goto out;
     free(out);
     if (!(out = HGIT("symbolic-ref", "HEAD", "refs/heads/" LOCAL_BRANCH))) goto out;
     free(out);
-    if (!(out = HGIT("remote", "add", UPSTREAM_REMOTE_NAME, remote))) goto out;
+    {
+        char *had = HGIT("config", "--get", "remote." UPSTREAM_REMOTE_NAME ".url");
+        out = had ? HGIT("remote", "set-url", UPSTREAM_REMOTE_NAME, remote)
+                  : HGIT("remote", "add", UPSTREAM_REMOTE_NAME, remote);
+        free(had);
+    }
+    if (!out) goto out;
     free(out);
-    if (hydrate_history(git_dir, commit) == 0) {
+    out = NULL;
+    {
+        char *object = xasprintf("%s^{commit}", commit);
+        CmdResult r;
+        if (git_raw((const char *const[]){"--git-dir", git_dir, "cat-file", "-e", object, NULL}, P.app, NULL, &r) == 0) {
+            have_commit = r.code == 0;
+            cmd_free(&r);
+        }
+        free(object);
+    }
+    if (!have_commit) {
+        clear_error_transient();
+        have_commit = hydrate_history(git_dir, commit) == 0;
+        /* The history pack's download was cut off: the next try resumes it (its .download stays)
+         * rather than fetching all of history from git over the same connection. */
+        if (!have_commit && last_error_transient() == NET_RETRY_NETWORK) goto out;
+    }
+    if (have_commit) {
         /* The upstream's branch as of the bundle; Stella fetches what came after. */
         char *ref = O.source_ref ? xasprintf("refs/remotes/%s/%s", UPSTREAM_REMOTE_NAME, branch) : xstrdup(PUBLISHED_REF);
         out = HGIT("update-ref", ref, commit);
@@ -7156,9 +7641,9 @@ static int hydrate(int rune) {
             char *refspec = O.source_ref
                                 ? xasprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, UPSTREAM_REMOTE_NAME, branch)
                                 : xasprintf("+refs/heads/%s:%s", branch, PUBLISHED_REF);
-            out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
+            out = git_net((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
                                                 refspec, NULL},
-                          P.app, auth.items ? (const char *const *)auth.items : NULL);
+                          P.app, auth.items ? (const char *const *)auth.items : NULL, remote);
             free(refspec);
             if (out || O.source_ref || !fall_back_to_legacy_branch()) break;
             branch = upstream_branch();
@@ -7177,9 +7662,9 @@ static int hydrate(int rune) {
         free(object);
         if (!have) {
             /* The branch moved past the bundle's commit without keeping it: ask for it by name. */
-            out = git_run((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
+            out = git_net((const char *const[]){"--git-dir", git_dir, "fetch", "-q", "--no-tags", UPSTREAM_REMOTE_NAME,
                                                 commit, NULL},
-                          P.app, auth.items ? (const char *const *)auth.items : NULL);
+                          P.app, auth.items ? (const char *const *)auth.items : NULL, remote);
             if (!out) goto out;
             free(out);
         }
@@ -7221,7 +7706,9 @@ static int hydrate(int rune) {
     pthread_mutex_unlock(&state_lock);
     state_save();
     placed = 0;
+    g_hydrate_signed = 1;
 
+packages_step:
     hydration_step("packages");
     packages_beside_join(&packages);
     {
@@ -7233,7 +7720,8 @@ static int hydrate(int rune) {
 out:
     packages_beside_join(&packages);
     if (rc != 0) {
-        remove_tree(git_dir);
+        /* Kept when the network cut it off: the next try fetches only what is missing. */
+        if (!last_error_transient()) remove_tree(git_dir);
         /* An unsigned checkout would read as changed outside Stella. */
         if (placed) remove_tree(final_dir);
     }
@@ -7247,8 +7735,25 @@ static void *hydrate_main(void *arg) {
     (void)arg;
     /* Behind the open window: never ahead of it for the CPU. */
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    NetWait wait = {0};
+    int rc;
+    /* Stella is open meanwhile and only waits on hydration.json for what needs git or the
+     * packages, so the connection gets longer here than before the window. */
+    wait.budget = env_seconds("STELLA_LAUNCHER_HYDRATE_WAIT_SECONDS", 1800);
+    g_hydrate_signed = 0;
     setup_begin(SETUP_HYDRATE, "git");
-    if (hydrate(1) == 0) {
+    for (;;) {
+        clear_error_transient();
+        rc = hydrate(1);
+        if (rc == 0 || !last_error_transient() || g_hydrate_abandon) break;
+        if (!net_wait(&wait, hydrate_stop_asked, hydrate_waiting)) break;
+        LOG("hydrate: trying again from %s", g_hydrate_step);
+    }
+    if (rc != 0 && g_hydrate_abandon) {
+        /* The next start (or Stella's) carries on from what is here, in the same setup stage. */
+        LOG("hydrate: stopped waiting for the connection at %s; the next start carries on", g_hydrate_step);
+        hydration_write("pending", NULL);
+    } else if (rc == 0) {
         g_hydrate_step = "done";
         hydration_write("done", NULL);
         LOG("hydrate: done in %.1fs", now_seconds() - started);
@@ -7279,6 +7784,7 @@ static void hydration_retire(void) {
 static void hydrate_start(void) {
     if (hydration_running()) return;
     hydration_retire();
+    g_hydrate_waiting = g_hydrate_abandon = 0;
     if (pthread_create(&g_hydrate_thread, NULL, hydrate_main, NULL) == 0) {
         pthread_detach(g_hydrate_thread);
         g_hydrating = 1;
@@ -7326,7 +7832,15 @@ static char *prepare_for_launch_steps(void) {
     if (hydration_running()) {
         LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
         progress_show("Finishing setup…", 0.40, 0.90);
-        while (hydration_running()) usleep(250000);
+        /* Not for a connection that isn't there: hydration stops waiting for it, and this start
+         * picks up where it left off. */
+        while (hydration_running()) {
+            if (g_hydrate_waiting && !g_hydrate_abandon) {
+                LOG("launcher: setup is waiting for the connection; it carries on after this start");
+                g_hydrate_abandon = 1;
+            }
+            usleep(250000);
+        }
     }
     follow_server_file();
 
@@ -7347,17 +7861,31 @@ static char *prepare_for_launch_steps(void) {
         int published_manifest = !(manifest && *manifest) && !O.source && !O.backend && !g_server;
         if (!(manifest && *manifest) && !O.source) {
             char *remote = NULL, *token = NULL;
+            int reached;
             setup_step("bootstrap");
-            if (bootstrap_access(&remote, &token) == 0) manifest = g_bundle_manifest;
+            reached = bootstrap_access(&remote, &token) == 0;
+            if (reached) manifest = g_bundle_manifest;
             else LOG("install: bootstrap failed (%s)", last_error());
             free(remote);
             free(token);
+            /* The clone would ask the same servers: wait for the connection instead (net_wait). */
+            if (!reached && last_error_transient()) { free(git_dir); return NULL; }
         }
         if (manifest && *manifest) setup_step("bundle");
         g_setup_published_bundle = 0;
         if (manifest && *manifest) {
-            if (bundle_install(manifest) == 0) g_setup_published_bundle = published_manifest;
-            else LOG("install: the app bundle failed (%s); cloning instead", last_error());
+            int bundled = bundle_install(manifest);
+            if (bundled == 0) {
+                g_setup_published_bundle = published_manifest;
+            } else if (bundled < 0) {
+                /* An announced bundle that didn't arrive is tried again (resumed, or fetched clean
+                 * when it was damaged), never thrown over for a clone: that is minutes slower and
+                 * asks the same servers. Only a manifest without this computer's bundle clones. */
+                LOG("install: the app bundle failed (%s)%s", last_error(),
+                    last_error_transient() ? "; trying it again" : "");
+                free(git_dir);
+                return NULL;
+            }
         }
     }
     if (!file_exists(git_dir) && S.bundle_commit && file_exists(P.app)) {
@@ -7754,7 +8282,7 @@ static int launcher_run(void) {
     }
     for (;;) {
         char *electron;
-        int tried_pull_forward = 0;
+        int tried_pull_forward = 0, net_gave_up = 0;
         if (command == CMD_NONE) {
             if (!reason && !g_outside.head) {
                 ui_set(PHASE_IDLE, NULL);
@@ -7816,7 +8344,22 @@ static int launcher_run(void) {
         command = CMD_NONE;
 
         memset(&g_setup_startup, 0, sizeof(g_setup_startup));
-        electron = prepare_for_launch();
+        {
+            /* A network failure is waited out ("Waiting for your connection…") and tried again;
+             * recovery only once it stops making any progress for the whole budget. */
+            NetWait wait = {0};
+            wait.budget = env_seconds("STELLA_LAUNCHER_NET_WAIT_SECONDS", 600);
+            net_gave_up = 0;
+            for (;;) {
+                clear_error_transient();
+                electron = prepare_for_launch();
+                if (electron || g_outside.head || !last_error_transient()) break;
+                if (!net_wait(&wait, NULL, ui_waiting_for_connection)) {
+                    net_gave_up = last_error_transient();
+                    break;
+                }
+            }
+        }
         if (!electron && g_outside.head) {
             trial_give_up("Stella's files were changed outside Stella");
             ui_changes(&g_outside);
@@ -7962,6 +8505,28 @@ static int launcher_run(void) {
         }
 
         LOG("launcher: failure: %s", reason);
+        if (net_gave_up) {
+            /* No version of Stella fixes a connection or a damaged download: say which it is, keep
+             * what was downloaded, and offer Try again. */
+            int content = net_gave_up >= NET_RETRY_CONTENT;
+            if (setup_active(SETUP_INSTALL)) {
+                setup_end(SETUP_INSTALL, "failed", reason);
+                setup_counts_flush_later();
+            }
+            sl_free(&output);
+            sl_push(&output, reason);
+            free(reason);
+            reason = xstrdup(net_gave_up == NET_RETRY_MISSING
+                                 ? "Stella’s download isn’t available right now. Try again in a little while."
+                             : content ? "Stella’s download didn’t arrive intact. Try again in a little while."
+                                       : "Check your connection, then try again. Stella keeps what it already downloaded.");
+            free(title);
+            title = xstrdup("Couldn't finish downloading Stella");
+            g_net_failure = 1;
+            command = recover(reason, &output, title);
+            g_net_failure = 0;
+            continue;
+        }
         if (!tried_pull_forward && pull_forward_after_failure()) {
             free(reason);
             reason = NULL;

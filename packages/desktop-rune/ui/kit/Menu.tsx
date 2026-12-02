@@ -134,11 +134,11 @@ const ITEM_RADIUS = MENU_GLASS_RADIUS - 7;
 
 const ITEM_TEXT = look(fontSize.base, 500, { lh: 1.3 });
 
-type ItemBase = { id?: string; disabled?: boolean; keepOpen?: boolean; trailing?: ReactNode; centered?: boolean; strong?: boolean; children: ReactNode };
+type ItemBase = { id?: string; label?: string; disabled?: boolean; keepOpen?: boolean; trailing?: ReactNode; centered?: boolean; strong?: boolean; children: ReactNode };
 
 const isLayoutNode = (node: ReactNode) => isValidElement(node) && typeof node.type === "string" && node.type !== "text";
 
-function ItemRow({ id, disabled, destructive = false, lead, trailing, role, checked, onSelect, keepOpen, centered, strong, children }: ItemBase & { destructive?: boolean; lead?: ReactNode; role: string; checked?: boolean; onSelect?: () => void }) {
+function ItemRow({ id, label, disabled, destructive = false, lead, trailing, role, checked, onSelect, keepOpen, centered, strong, children }: ItemBase & { destructive?: boolean; lead?: ReactNode; role: string; checked?: boolean; onSelect?: () => void }) {
   const t = useTokens();
   const close = useMenuClose();
   const l = derive(t, `menu-item:${destructive}`, (t) => itemLook(t, destructive));
@@ -146,6 +146,7 @@ function ItemRow({ id, disabled, destructive = false, lead, trailing, role, chec
     <row
       id={id}
       role={role}
+      label={label ?? (typeof children === "string" ? children : undefined)}
       checked={checked}
       disabled={disabled}
       focusable={!disabled}

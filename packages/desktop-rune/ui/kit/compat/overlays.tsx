@@ -343,7 +343,7 @@ type ItemProps = Omit<Style, "onPress"> & {
   [data: `data-${string}`]: unknown;
 };
 
-function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = "menuitem", checked, className: _c, textValue: _tv, ...rest }: ItemProps & { lead?: ReactNode; role?: string; checked?: boolean }) {
+function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = "menuitem", checked, label, className: _c, textValue, ...rest }: ItemProps & { lead?: ReactNode; role?: string; checked?: boolean }) {
   const t = useTokens();
   const c = t.c;
   const { setOpen } = useFloating();
@@ -355,6 +355,7 @@ function MenuRow({ onSelect, onClick, disabled, variant, children, lead, role = 
   return (
     <Press
       role={role}
+      label={label ?? textValue ?? (typeof children === "string" ? children : undefined)}
       checked={checked}
       disabled={disabled}
       w="full"

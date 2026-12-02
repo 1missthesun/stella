@@ -440,6 +440,8 @@ const projectJournalTurn = (
           payload: {
             text: "",
             source: "view-card",
+            // Of the turn, so its views move under the turn's reply (`moveTurnCardsToReply`).
+            ...(userMessageId ? { userMessageId } : {}),
             ...(viewCardQuiet(viewCard) ? { metadata: { ui: { visibility: "hidden" } } } : {}),
           },
         });

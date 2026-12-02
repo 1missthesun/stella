@@ -456,6 +456,54 @@ const moveConnectPlanToTurnEnd = (rows: EventRowViewModel[]): EventRowViewModel[
   return out ?? rows;
 };
 
+/**
+ * What a turn made (views, images, the file or document it produced) sits under the turn's last
+ * reply, as when the reply comes after the tools. A turn that says something first ("On it…")
+ * and makes it after would otherwise show it under that line, above the reply that presents it.
+ * Rows left with nothing to show are dropped. The same rule holds live and when the chat is
+ * reopened, since both build their rows here.
+ */
+const moveTurnCardsToReply = (rows: EventRowViewModel[]): EventRowViewModel[] => {
+  const lastOfTurn = new Map<string, number>();
+  rows.forEach((row, index) => {
+    if (row.kind === "assistant" && row.replyToUserMessageId && row.text.trim() && !row.reminder && !row.welcome) {
+      lastOfTurn.set(row.replyToUserMessageId, index);
+    }
+  });
+  if (lastOfTurn.size === 0) return rows;
+  let out: EventRowViewModel[] | null = null;
+  const emptied = new Set<number>();
+  rows.forEach((row, index) => {
+    if (row.kind !== "assistant" || !row.replyToUserMessageId) return;
+    const target = lastOfTurn.get(row.replyToUserMessageId);
+    if (target === undefined || target <= index) return;
+    const end = (out ?? rows)[target] as AssistantRowViewModel;
+    const views = row.viewPayloads ?? [];
+    const images = row.inlineImagePayloads ?? [];
+    const resource = row.resourcePayload && !end.resourcePayload ? row.resourcePayload : undefined;
+    const office = row.officePreviewRef && !end.officePreviewRef ? row.officePreviewRef : undefined;
+    if (views.length === 0 && images.length === 0 && !resource && !office) return;
+    out ??= [...rows];
+    const { viewPayloads: _views, inlineImagePayloads: _images, ...kept } = row;
+    const left: AssistantRowViewModel = { ...kept };
+    if (resource) delete left.resourcePayload;
+    if (office) delete left.officePreviewRef;
+    out[index] = left;
+    if (!eventRowRendersContent(left)) emptied.add(index);
+    // Made earlier in the turn than the reply's own, so they come first.
+    out[target] = {
+      ...end,
+      ...(views.length > 0 ? { viewPayloads: [...views, ...(end.viewPayloads ?? [])] } : {}),
+      ...(images.length > 0 ? { inlineImagePayloads: [...images, ...(end.inlineImagePayloads ?? [])] } : {}),
+      ...(resource ? { resourcePayload: resource } : {}),
+      ...(office ? { officePreviewRef: office } : {}),
+    };
+  });
+  if (!out) return rows;
+  const moved: EventRowViewModel[] = out;
+  return emptied.size > 0 ? moved.filter((_, index) => !emptied.has(index)) : moved;
+};
+
 const isVoiceOnlyRow = (row: AssistantRowViewModel): boolean =>
   !!row.voiceSession &&
   row.text.trim().length === 0 &&
@@ -1049,7 +1097,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
 
     return withReplyContext(
       coalesceScheduleNoticeRows(
-        coalesceVoiceSessionRows(coalesceInlineImageRows(moveConnectPlanToTurnEnd(visible))),
+        coalesceVoiceSessionRows(coalesceInlineImageRows(moveTurnCardsToReply(moveConnectPlanToTurnEnd(visible)))),
       ),
       { agentTitles, agentParents },
     );

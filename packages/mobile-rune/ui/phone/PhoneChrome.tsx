@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../../../desktop-rune/ui/shell/phone";
+import { PHONE_BOTTOM_BAR_ROW, phoneBottomBarBase, phoneBottomBarPad, setChatCovered, setPhoneSafeBottom, setPhoneSafeTop, usePhoneViewerCovers } from "../../../desktop-rune/ui/shell/phone";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useT } from "@/shared/i18n";
 import { Icon, RetainedSurface } from "../../../desktop-rune/ui/kit";
@@ -126,7 +126,6 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
   const t = useTokens();
   const tr = useT();
-  const chromeHidden = usePhoneViewerChromeHidden();
   const pad = barPad(insets.bottom);
   const bg = t.c.background;
   const pill = alpha(t.c.textStrong, t.dark ? 0.12 : 0.07);
@@ -134,11 +133,10 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   // The React Native app's bar: flush with the bottom edge over the app's own background,
   // which fades in over its top 10 points; no glass. The dock rides the drawer's stage on every
   // frame like the top bar, so it takes no spring of its own (a `motion` here springs the stage's
-  // transform too, and the bar trailed the page as a drawer shut). Only the full-bleed viewer's
-  // immersive mode eases, on the fill inside, with the tabs landing at once.
+  // transform too, and the bar trailed the page as a drawer shut).
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} fadeThrough keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0 || chromeHidden}>
-      <col id="phone-bottom-bar-fill" w="full" h="full" pb={pad} opacity={chromeHidden ? 0 : 1} motion={IMMERSIVE_FADE} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} fadeThrough keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0}>
+      <col id="phone-bottom-bar-fill" w="full" h="full" pb={pad} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
       <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center" instant>
         {PHONE_TABS.map((id) => {
           const on = id === tab;
@@ -167,8 +165,6 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
     </col>
   );
 }
-
-const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
 
 /** The file or view each tab had open when it was left, open again when it is come back to. */
 const openOnReturn = new Map<PhoneTab, string>();

@@ -378,10 +378,6 @@ export type VideoPlayerProps = {
   frame?: Record<string, unknown>;
   /** `"none"`: loaded with no Referer (a View's media; see the element's `referrer`). */
   referrer?: "none";
-  /** The phone's immersive viewer: its bar stays hidden while the viewer's own chrome is. */
-  chromeHidden?: boolean;
-  /** The phone's viewer: a press on the picture toggles the viewer's chrome instead of playing or pausing. */
-  onTapSurface?: () => void;
 };
 
 /**
@@ -390,7 +386,7 @@ export type VideoPlayerProps = {
  * button while paused. Press the picture to play or pause, double-press for full size. Keys:
  * Space/K play and pause, ←/→ 5 s, J/L 10 s, ↑/↓ volume, M mute, F full size, 0–9 jump.
  */
-export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame, referrer, chromeHidden = false, onTapSurface }: VideoPlayerProps) {
+export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, autoplay, loop = true, muted: startMuted = false, fit = "contain", controls = true, frame, referrer }: VideoPlayerProps) {
   const t = useT();
   const { clock, toggle, seekTo, seekRatio } = useTransport(id, onError);
   const volume = useVolume(startMuted);
@@ -412,9 +408,8 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
   const press = useCallback(() => {
     setTouched(true);
     wake();
-    if (onTapSurface) onTapSurface();
-    else toggle();
-  }, [onTapSurface, toggle, wake]);
+    toggle();
+  }, [toggle, wake]);
   // Moving the player into or out of a full-screen layer can make a new picture element (the web
   // portals a top layer): carry the position and play state over, so it goes on where it was.
   const layered = Boolean(frame?.fixed);
@@ -438,9 +433,9 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
     }, 120);
     return () => clearTimeout(timer);
   }, [layered, id]);
-  const shown = controls && !chromeHidden && (!clock.playing || hover || awake || scrubbing);
+  const shown = controls && (!clock.playing || hover || awake || scrubbing);
   // An autoplaying clip shows no big play button while it starts; once it has played or been touched, it does whenever it rests.
-  const centrePlay = controls && !chromeHidden && !clock.playing && !scrubbing && !clock.error && (!autoplay || touched) && box.w >= 120 && box.h >= 90;
+  const centrePlay = controls && !clock.playing && !scrubbing && !clock.error && (!autoplay || touched) && box.w >= 120 && box.h >= 90;
   const [barWidth, setBarWidth] = useState(0);
   const { played, loadedLeft, loadedWidth } = timelineSegments(clock, barWidth);
   const roomy = box.w === 0 || box.w >= 240;

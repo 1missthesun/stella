@@ -471,6 +471,10 @@ pub enum TruncateP {
 pub enum RaiseP {
     On(bool),
     Order(i16),
+    /// `{ order }`: painted above everything in the window at that order, as a `fixed` layer
+    /// is, while keeping its place in the tree (its layout, state and native views stay put, so
+    /// turning it on or off rebuilds nothing).
+    Layer { order: i16 },
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

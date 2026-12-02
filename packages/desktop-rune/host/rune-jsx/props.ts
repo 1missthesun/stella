@@ -127,8 +127,10 @@ export type BoxProps = {
   absolute?: Insets; inset?: number;
   /** position:fixed: against the window, painted in its top layer (scrims, dialogs, toasts). */
   fixed?: boolean;
-  /** Paint above later siblings (`true`), or an explicit paint order. */
-  raise?: boolean | number;
+  /** Paint above later siblings (`true`), or an explicit paint order; `{ order }` paints it above
+   * everything in the window at that order, as a `fixed` layer is, but where it is in the tree, so
+   * toggling it doesn't rebuild the element (its glass, native field and state stay). */
+  raise?: boolean | number | { order: number };
   dir?: "ltr" | "rtl";
   // Paint
   fill?: Color; gradient?: Gradient; radial?: Radial;

@@ -22,7 +22,7 @@ import { setViewKind, useIndexedView, viewKindOf } from "../../apps/view-kind";
 import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { chromeGlass, GlassSheen } from "../glass";
-import { notePhoneMoment, notePhoneViewerRowTop, phoneBottomBarBase, setPhoneViewerChromeHidden, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { notePhoneMoment, notePhoneViewerRowTop, phoneBottomBarBase, setPhoneViewerCovers, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -1068,10 +1068,9 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const [settling, setSettling] = useState(false);
   const [stripOpen, setStripOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [chromeHidden, setChromeHidden] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   // The item just opened (or swapped) mounts whole, bar and composer included; after that the
-  // menu, filmstrip and immersive fade keep their motion.
+  // menu and filmstrip keep their motion.
   const [landedId, setLandedId] = useState<string | null>(null);
   const shownId = shown?.id ?? null;
   const justOpened = shownId !== null && landedId !== shownId;
@@ -1089,12 +1088,10 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     return () => clearTimeout(timer);
   }, [shownId]);
 
-  const isVisualMedia = shown?.kind === "image" || shown?.kind === "video";
-  const immersive = Boolean(open && isVisualMedia && chromeHidden);
-  const chromeGone = useDelayedHidden(!immersive, 220);
   // Where the bottom row starts, for the chat's new-reply peek to sit above (ChatColumn); none
-  // while it is away (closed, or faded for immersive media).
-  const rowShown = Boolean(shown && open && !immersive);
+  // while the viewer is closed. The row and the composer stay up the whole time a file is open:
+  // tapping a picture or video doesn't hide them.
+  const rowShown = Boolean(shown && open);
   const noteRowTop = useCallback((r: { y: number }) => notePhoneViewerRowTop(r.y), []);
   useEffect(() => {
     if (!rowShown) notePhoneViewerRowTop(null);
@@ -1105,25 +1102,13 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   const { items: siblings, index: siblingIndex, sets: siblingSets, set: siblingSet } = useViewerSiblings(shown?.id ?? "", shown?.kind ?? "text");
   const hasSiblings = siblingIndex !== -1 && siblings.length > 1;
 
-  // Collapse filmstrip, options menu, and immersive mode whenever the viewer closes so every open starts completely uncluttered.
+  // Collapse filmstrip and options menu whenever the viewer closes so every open starts completely uncluttered.
   useEffect(() => {
     if (!open) {
       setStripOpen(false);
       setMenuOpen(false);
-      setChromeHidden(false);
     }
   }, [open]);
-
-  // Leaving images/videos (e.g. switching to HTML/PDF/code) always restores the bottom chrome.
-  useEffect(() => {
-    if (!isVisualMedia) setChromeHidden(false);
-  }, [isVisualMedia]);
-
-  // Sync immersive state to PhoneChrome's persistent bottom tab bar.
-  useLayoutEffect(() => {
-    setPhoneViewerChromeHidden(immersive);
-  }, [immersive]);
-  useEffect(() => () => setPhoneViewerChromeHidden(false), []);
 
   useEffect(() => {
     setStatus(null);
@@ -1135,11 +1120,6 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     const timer = setTimeout(() => setStatus(null), 2200);
     return () => clearTimeout(timer);
   }, [status]);
-
-  const toggleChrome = useCallback(() => {
-    setMenuOpen(false);
-    setChromeHidden((v) => !v);
-  }, []);
 
   const placed = bodies;
   // The row rides the chat's composer (painted over the viewer from ChatColumn), whatever its height
@@ -1155,8 +1135,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
   // Media (images/videos) fit cleanly above the resting 3-piece row with 10 pt breathing room so 100% is visible by default.
   const mediaBottom = rowBottom + BAR_CONTROL_H + 10;
   const viewerInsets = useMemo(
-    () => ({ top: topInset, bottom: bottomInset, safeTop, mediaBottom, chromeHidden: immersive, onToggleChrome: toggleChrome }),
-    [topInset, bottomInset, safeTop, mediaBottom, immersive, toggleChrome],
+    () => ({ top: topInset, bottom: bottomInset, safeTop, mediaBottom }),
+    [topInset, bottomInset, safeTop, mediaBottom],
   );
   const nativeScrollFeather = Boolean(shown && shown.kind !== "image" && shown.kind !== "video" && shown.kind !== "canvas" && shown.kind !== "url" && safeTop > 0);
   const featherH = safeTop + 12;
@@ -1262,7 +1242,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
         // Two layers: the outer rides the keyboard and takes no spring, so the lift lands in the
         // frame the engine computes it (on an element with `motion` every prop change, the
         // keyboard's per-frame `y` too, eases on it: the row trailed the keyboard); the inner
-        // carries the immersive fade and slide on its spring.
+        // carries the filmstrip's spring.
         <col
           id="phone-viewer-bottom-stack"
           absolute={{ left: 0, right: 0, bottom: 0 }}
@@ -1274,12 +1254,7 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
         >
         <col
           w="full"
-          opacity={immersive ? 0 : 1}
-          y={immersive ? 18 : 0}
-          fadeThrough
           motion={justOpened ? INSTANT : { dur: 0.22, bounce: 0 }}
-          hidden={chromeGone}
-          inert={immersive}
           onLayout={noteRowTop}
         >
           {stripOpen && hasSiblings ? <FloatingFilmstrip item={shown} items={siblings} index={siblingIndex} sets={siblingSets} set={siblingSet} viewportWidth={geo.viewportWidth} /> : null}

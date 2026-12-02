@@ -31,7 +31,7 @@ import { derive, mix, useTokens } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
 import { CHAT_GLIDE } from "./glide";
 import { CHAT_TOP_PAD, PHONE_TOPBAR_H, SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
-import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, phoneBottomBarBase, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeBottom, usePhoneSafeTop, usePhoneViewerChromeHidden, usePhoneViewerCovers } from "../shell/phone";
+import { isChatCovered, onPhone, PHONE_VIEWER_COMPOSER_RAISE, subscribeChatCovered, notePhoneComposerAbove, notePhoneComposerStack, usePhoneSafeTop, usePhoneViewerCovers } from "../shell/phone";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { chromeGlass, composerGroupGlass, GlassSheen } from "../shell/glass";
 import { useFileDrop } from "./use-file-drop";
@@ -77,8 +77,6 @@ const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
 const SCROLLBAR_W = 10;
-/** The phone viewer's immersive fade (an image or video tapped), which the composer over it shares. */
-const IMMERSIVE_FADE = { dur: 0.22, bounce: 0 };
 
 /** `inputHidden` is the Rune composer's own (desktop-ui's, which the types follow, has none). */
 type StoreBackedComposerProps = Omit<ComponentProps<typeof Composer>, "message" | "canSubmit"> & { messageStore: ComposerMessageStore; submittable: ComposerSubmittable; inputHidden?: boolean };
@@ -421,12 +419,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
 
   // The phone has one composer, this one: over a file or view (PhoneFullscreenViewer) it paints
   // above the viewer, so a draft, its attachments and a dictation in progress are the same there.
-  // The viewer is a window layer (`fixed`), and only another one stacks over it, so the composer
-  // goes up to the window's top layers too, pinned where it rests over the tab bar and lifted by
-  // the keyboard as the viewer's own row is.
+  // The viewer is a window layer (`fixed`), so the composer is raised over the window's layers
+  // where it rests, above the tab bar, keeping its place in the tree.
   const overViewer = onPhone() && Boolean(useFileViewer().fileId);
-  const barBase = phoneBottomBarBase(usePhoneSafeBottom());
-  const viewerImmersive = usePhoneViewerChromeHidden() && overViewer;
   // Over a viewer opened from another tab only the composer is drawn, not this chat's messages.
   // Nor are they once a viewer opened from the chat has landed and covers them: drawn under it,
   // they cost every frame of a scroll inside the viewer what they cost on their own.
@@ -435,7 +430,6 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   const renderComposer = (replyPeek: ComponentProps<typeof Composer>["replyPeek"]) => {
     return (
       <StoreBackedComposer
-        inputHidden={viewerImmersive}
         messageStore={composer.messageStore}
         setMessage={composer.setMessage}
         chatContext={composer.chatContext}
@@ -508,21 +502,23 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
-          {/* Two layers. The outer rides the keyboard over a viewer and takes no spring: on an
-              element with `motion` every prop change eases on it, the keyboard's per-frame lift
-              too, and the composer trailed the keyboard. On the desktop it resizes on the
-              timeline's growth spring, so the cards above the composer and the end-clearance
-              row move with its glass in lockstep (the phone's shell glides on its own, its stack
-              moving with the keyboard). The inner carries the immersive fade. */}
+          {/* Two layers. The outer takes no spring on the phone: on an element with `motion`
+              every prop change eases on it, the keyboard's per-frame lift too, and the composer
+              trailed the keyboard. On the desktop it resizes on the timeline's growth spring, so
+              the cards above the composer and the end-clearance row move with its glass in
+              lockstep (the phone's shell glides on its own). Over a file or view the stack stays
+              where it is in the tree and is raised above the viewer's window layer in place:
+              lifting it to the window (`fixed`) would rebuild it on every open and close, its
+              glass re-forming, the quiet line fading back in and the native field (and any
+              dictation in it) starting over. The page under it pads for the keyboard there
+              (PhoneRoot), which carries it up with the viewer's row. */}
           <col
-            absolute={{ left: 0, right: 0, bottom: overViewer ? barBase : composerBottom }}
-            fixed={overViewer}
-            keyboard={overViewer ? { lift: barBase } : undefined}
-            raise={overViewer ? PHONE_VIEWER_COMPOSER_RAISE : 2}
+            absolute={{ left: 0, right: 0, bottom: composerBottom }}
+            raise={overViewer ? { order: PHONE_VIEWER_COMPOSER_RAISE } : 2}
             motion={onPhone() ? undefined : CHAT_GLIDE}
             onLayout={onComposerStackLayout}
           >
-          <col w="full" opacity={viewerImmersive ? 0 : 1} motion={overViewer ? IMMERSIVE_FADE : undefined} inert={viewerImmersive}>
+          <col w="full">
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} flags={flags} />

@@ -191,7 +191,7 @@ export function boxStyle(p: BoxProps, base: string): BoxStyle {
     s.position = "fixed";
     s.inset = 0;
   }
-  if (p.raise !== undefined && p.raise !== false) s.zIndex = p.raise === true ? 1 : p.raise;
+  if (p.raise !== undefined && p.raise !== false) s.zIndex = p.raise === true ? 1 : typeof p.raise === "number" ? p.raise : p.raise.order;
 
   const layers: string[] = [];
   if (p.gradient) layers.push(gradientCss(p.gradient));

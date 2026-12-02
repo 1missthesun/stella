@@ -103,28 +103,12 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
   const [activeIndex, setActiveIndex] = useState(0);
   const zoom = useImageZoom(activeIndex);
   const zoomed = zoom.view.scale > 1;
-  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (tapTimer.current) clearTimeout(tapTimer.current); }, []);
-  const handlePress = useCallback(() => {
-    if (!phoneViewer || !insets.onToggleChrome) return;
-    if (tapTimer.current) clearTimeout(tapTimer.current);
-    tapTimer.current = setTimeout(() => {
-      tapTimer.current = null;
-      insets.onToggleChrome?.();
-    }, 210);
-  }, [phoneViewer, insets]);
-  const handleDoublePress = useCallback(() => {
-    if (tapTimer.current) {
-      clearTimeout(tapTimer.current);
-      tapTimer.current = null;
-    }
-    zoom.toggle();
-  }, [zoom]);
+  const handleDoublePress = useCallback(() => zoom.toggle(), [zoom]);
   const safeIndex = Math.max(0, Math.min(activeIndex, files.length - 1));
   const active = files[safeIndex];
   const path = filePaths[safeIndex] ?? "";
-  const stageTop = phoneViewer ? (insets.chromeHidden ? 0 : insets.safeTop + 6) : 0;
-  const stageBottom = phoneViewer ? (insets.chromeHidden ? 0 : insets.mediaBottom) : 0;
+  const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
+  const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
     <col grow={1} minH={0} w="full" gap={viewer ? 0 : 10} align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {!viewer ? <MediaActions filePath={path} copyImage={active} extra={[{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }]} /> : null}
@@ -141,7 +125,6 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           center
           cursor={zoomed ? "grab" : "default"}
           onSize={zoom.onFrame}
-          onPress={phoneViewer ? handlePress : undefined}
           onDoublePress={handleDoublePress}
           onMagnify={zoom.onMagnify}
           onDrag={(d) => {
@@ -322,8 +305,8 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
   const saveAs = window.electronAPI?.system?.saveFileAs;
-  const stageTop = phoneViewer ? (insets.chromeHidden ? 0 : insets.safeTop + 6) : 0;
-  const stageBottom = phoneViewer ? (insets.chromeHidden ? 0 : insets.mediaBottom) : 0;
+  const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
+  const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
     <col grow={1} minH={0} w="full" gap={phoneViewer ? 0 : 10} pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {failure ? (
@@ -333,8 +316,6 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
           id={id}
           src={remote ?? filePath}
           frame={phoneViewer ? { grow: 1, minH: 0, w: "full" } : undefined}
-          chromeHidden={phoneViewer ? insets.chromeHidden : false}
-          onTapSurface={phoneViewer ? insets.onToggleChrome : undefined}
           onFullSize={() => fileViewer.expand()}
           onMore={saveAs ? () => void saveAs(filePath, filenameOf(filePath)) : undefined}
           onError={onError}

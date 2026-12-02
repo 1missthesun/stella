@@ -181,7 +181,7 @@ pub fn build_over(s: &Win, eng: &Engine, id: u32) -> El {
 
 fn paint_order(p: &Props) -> i16 {
     match p.raise {
-        Some(crate::props::RaiseP::Order(n)) => n,
+        Some(crate::props::RaiseP::Order(n) | crate::props::RaiseP::Layer { order: n }) => n,
         _ => 0,
     }
 }

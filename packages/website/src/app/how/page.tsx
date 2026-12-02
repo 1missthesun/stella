@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Backdrop } from "@/components/landing/backdrop";
-import { Finale, LandingFooter } from "@/components/landing/closing";
+import { Finale } from "@/components/landing/closing";
+import { LandingFooter } from "@/components/landing/landing-footer";
 import { landingFontVars } from "@/components/landing/fonts";
 import { LandingHeader } from "@/components/landing/landing-header";
 import l from "@/components/landing/landing.module.css";

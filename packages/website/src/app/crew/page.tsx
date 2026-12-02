@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LandingFooter } from "@/components/landing/closing";
+import { LandingFooter } from "@/components/landing/landing-footer";
 import { landingFontVars } from "@/components/landing/fonts";
 import { LandingHeader } from "@/components/landing/landing-header";
 import l from "@/components/landing/landing.module.css";

@@ -1,3 +1,4 @@
+import { APP_PAGES } from "@/lib/app-pages";
 import { MODEL_PAGES } from "@/lib/model-pages";
 import { PAID_BILLING_PLANS, PLAN_CATALOG, formatPlanPrice } from "@/lib/plans";
 export type Answer = { q: string; a: string };
@@ -110,7 +111,7 @@ export type Comparison = {
 
 export type AnswerPage = {
   slug: string;
-  kind: "compare" | "guide" | "answer" | "model";
+  kind: "compare" | "guide" | "answer" | "model" | "app";
   queries: string[];
   metaTitle: string;
   metaDescription: string;
@@ -131,6 +132,8 @@ export type AnswerPage = {
   guides?: string[];
   /** Show the large plan callout (with the hub's plan line) instead of the small "Runs on" strip. */
   planCallout?: boolean;
+  /** A real recording of Stella doing this, shown instead of the illustrated demo chat. */
+  proof?: { video: string; poster: string; caption: string };
 };
 
 const faq = (q: string) => {
@@ -677,6 +680,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
     ],
   },
   ...MODEL_PAGES.map((page) => ({ ...page, questions: [...page.questions, { q: "Is Stella free?", a: `Yes. ${PRICE_LINE}` }] })),
+  ...APP_PAGES,
   {
     slug: "ai-assistant-for-windows",
     kind: "answer",
@@ -829,6 +833,7 @@ export const ANSWER_GROUPS: { kind: AnswerPage["kind"]; title: string }[] = [
   { kind: "compare", title: "Stella compared" },
   { kind: "guide", title: "How to" },
   { kind: "model", title: "The best AI for…" },
+  { kind: "app", title: "Apps Stella makes for you" },
   { kind: "answer", title: "What Stella does" },
 ];
 

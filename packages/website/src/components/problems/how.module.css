@@ -124,6 +124,26 @@
   animation: rise 1300ms cubic-bezier(0.2, 1, 0.3, 1) 320ms both;
 }
 
+.proof {
+  margin-bottom: 0;
+}
+
+.proofVideo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: #0a0a0d;
+  box-shadow: 0 24px 60px -28px rgba(10, 10, 13, 0.45);
+}
+
+.proofCaption {
+  margin: 14px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #6d6d75;
+}
+
 .section {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);

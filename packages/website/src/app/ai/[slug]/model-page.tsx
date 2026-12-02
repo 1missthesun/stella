@@ -30,7 +30,20 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
         )}
       </header>
 
-      {demo ? (
+      {page.proof ? (
+        <figure className={`${h.stage} ${h.proof}`}>
+          <video
+            className={h.proofVideo}
+            src={page.proof.video}
+            poster={page.proof.poster}
+            controls
+            muted
+            playsInline
+            preload="none"
+          />
+          <figcaption className={h.proofCaption}>{page.proof.caption}</figcaption>
+        </figure>
+      ) : demo ? (
         <div className={h.stage}>
           <StellaDemo steps={demoFrom(demo)} label={`An example chat with Stella: ${page.headline}`} />
         </div>

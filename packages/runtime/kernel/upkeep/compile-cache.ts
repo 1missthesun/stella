@@ -1,8 +1,6 @@
 import path from "node:path";
 
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Schedule from "effect/Schedule";
 
 import {
   pruneCompileCache,
@@ -49,14 +47,13 @@ export const startCompileCacheUpkeep = (
       running = false;
     }
   };
-  // First trim after FIRST_PRUNE_DELAY_MS, then every PRUNE_EVERY_MS; the stop function interrupts the fiber.
+  // First trim after FIRST_PRUNE_DELAY_MS, then every PRUNE_EVERY_MS. Effect alone (no Fiber or Schedule module),
+  // which the worker's boot already loads; the stop function interrupts the fiber.
   const fiber = Effect.runFork(
     Effect.promise(prune).pipe(
       Effect.delay(FIRST_PRUNE_DELAY_MS),
-      Effect.repeat(Schedule.spaced(PRUNE_EVERY_MS)),
+      Effect.andThen(Effect.forever(Effect.promise(prune).pipe(Effect.delay(PRUNE_EVERY_MS)))),
     ),
   );
-  return () => {
-    Effect.runFork(Fiber.interrupt(fiber));
-  };
+  return () => fiber.interruptUnsafe();
 };

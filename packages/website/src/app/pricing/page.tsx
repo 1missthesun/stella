@@ -45,23 +45,23 @@ const INCLUDED_ICONS: Record<(typeof INCLUDED_IN_EVERY_PLAN)[number], LucideIcon
 const QUESTIONS = [
   {
     q: "What's the difference between Plus, Pro and Max?",
-    a: "All three give you the same smarter Stella: GPT-6.1 Terra in your main chat and Muse Ember in tasks. They differ in how much use they include: Pro gives over 2.5 times Plus's usage and lets you run many tasks at once, and Max gives over 5 times. Live voice comes to about 300, 800 and 1,700 minutes a month.",
+    a: "All three run GPT-6.1 Terra in chat and Muse Ember in tasks. Pro gives over 2.5 times Plus's usage and runs many tasks at once; Max gives over 5 times. Live voice: about 300, 800 and 1,700 minutes a month.",
   },
   {
-    q: "What does the usage budget pay for?",
-    a: "Everything Stella runs for you on its own servers: its models, the tasks it works on, image, video, music and 3D, live voice, web search, maps, the cloud browser, and hosted apps. Replies and voice share one budget, so you spend it on whatever you use most.",
+    q: "What does the budget cover?",
+    a: "Everything Stella runs on its servers: its AI, tasks, image, video, music and 3D, live voice, web search, the cloud browser and hosted apps. One pool for all of it.",
   },
   {
-    q: "What happens when I get close to a limit?",
-    a: "5-hour and weekly limits pace your usage across the month. Near a limit, new chats and tasks start on a lighter model until it resets, while conversations already running keep their model. If you hit 100%, Stella pauses until the reset — add extra credit or move to a bigger plan to keep going right away.",
+    q: "What happens near a limit?",
+    a: "New chats switch to a lighter model until the limit resets. At 100%, Stella pauses until then, or add extra credit to keep going.",
   },
   {
     q: "Do my own models count against it?",
-    a: "No. When Stella runs on your own Claude, ChatGPT or Gemini plan, your API keys, or a local model, those runs don't touch your budget.",
+    a: "No. Your Claude, ChatGPT or Gemini plan, API keys and local models never touch it.",
   },
   {
     q: "Can I change or cancel?",
-    a: "Anytime, from Plan & usage in the app or stella.sh/billing. Upgrades start right away; cancelling keeps your plan until the end of the month you paid for.",
+    a: "Anytime, in the app or at stella.sh/billing. Cancelling keeps your plan to the end of the month.",
   },
 ] as const;
 
@@ -72,7 +72,7 @@ export default function Pricing() {
         <p className={pg.eyebrow}>Pricing</p>
         <h1 className={pg.title}>Free with your AI plan</h1>
         <p className={`${pg.lede} ${pr.heroLede}`}>
-          Sign in with ChatGPT, Claude or Gemini, and Stella costs nothing. No AI plan? Plus, Pro and Max run Stella&rsquo;s own smarter model, with tasks in the cloud and image, video and music.
+          No AI plan? Plus, Pro and Max give you Stella&rsquo;s AI. Have one? They add images, video, music, live voice and cloud tasks.
         </p>
       </section>
 
@@ -85,7 +85,7 @@ export default function Pricing() {
               <article key={id} className={pr.col} data-featured={featured ? "1" : "0"} style={{ ["--i" as string]: i }}>
                 <p className={pr.flag}>{featured ? "Recommended" : "\u00a0"}</p>
                 <h2 className={pr.name}>{plan.label}</h2>
-                <p className={pr.tagline}>{id === "free" ? "On the ChatGPT, Claude or Gemini plan you already have" : plan.tagline}</p>
+                <p className={pr.tagline}>{id === "free" ? "On your ChatGPT, Claude or Gemini plan" : plan.tagline}</p>
                 <p className={pr.price}>
                   <span className={pr.amount}>{formatPlanPrice(plan.monthlyPriceCents)}</span>
                   <span className={pr.period}>{plan.interval ? "per month" : "No card needed"}</span>
@@ -118,7 +118,7 @@ export default function Pricing() {
           <h2 id="budget-title" className={pg.h2}>
             One budget for everything
           </h2>
-          <p>On Plus, Pro and Max: models, tasks, images, voice. One pool, no separate meters.</p>
+          <p>AI, tasks, images, voice: one pool.</p>
         </div>
         <div className={pr.stage}>
           <BudgetVisual />
@@ -130,7 +130,7 @@ export default function Pricing() {
           <h2 id="pace-title" className={pg.h2}>
             Paced to last the month
           </h2>
-          <p>5-hour and weekly limits reset quickly. Near a limit, new chats use a lighter model until it resets; extra credit covers the gap.</p>
+          <p>Limits reset every 5 hours and every week. Extra credit covers the gap.</p>
         </div>
         <div className={pr.stage}>
           <PaceVisual />

@@ -8,9 +8,8 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { VIEW_FILE_RE, viewKey } from "@stella/views/paths";
-import * as Effect from "effect/Effect";
 import { bunExecutable } from "../../shared/bun-executable.js";
-import { runToolEffect } from "../effect-runtime.js";
+import { sleepWithAbort } from "../effect-runtime.js";
 
 export type ViewHelperArgs = { language: "python" | "bun"; source: string };
 
@@ -170,7 +169,7 @@ const signalGroup = (pid: number, signal: NodeJS.Signals) => {
   }
 };
 
-const pause = (ms: number): Promise<void> => runToolEffect(Effect.sleep(ms));
+const pause = (ms: number): Promise<void> => sleepWithAbort(ms, undefined, () => new Error("aborted"));
 
 const until = async (done: () => boolean, ms: number) => {
   const end = Date.now() + ms;

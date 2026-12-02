@@ -230,8 +230,14 @@ static string isoNow() {
 
 struct LauncherError {
     string message;
+    bool retryDownload = false;
 };
 [[noreturn]] static void fail(const string &message) { throw LauncherError{message}; }
+[[noreturn]] static void downloadFailed(const string &message) { throw LauncherError{message, true}; }
+
+static bool retryableHttpStatus(DWORD status) {
+    return status == 408 || status == 429 || (status >= 500 && status <= 599);
+}
 
 static bool exists(const wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
@@ -407,9 +413,11 @@ struct Paths {
         wstring raw = envVar(L"STELLA_LAUNCHER_ROOT");
         string t = trim(utf8(raw));
         if (!t.empty()) {
-            wchar_t full[MAX_PATH * 4];
-            DWORD n = GetFullPathNameW(wide(t).c_str(), (DWORD)(sizeof(full) / sizeof(full[0])), full, nullptr);
-            p.root = n ? wstring(full, n) : wide(t);
+            wstring input = wide(t);
+            DWORD needed = GetFullPathNameW(input.c_str(), 0, nullptr, nullptr);
+            vector<wchar_t> full(needed);
+            DWORD n = needed ? GetFullPathNameW(input.c_str(), needed, full.data(), nullptr) : 0;
+            p.root = n && n < needed ? wstring(full.data(), n) : input;
             p.isolated = true;
         } else {
             p.root = knownFolder(FOLDERID_LocalAppData) + L"\\Stella";
@@ -420,6 +428,16 @@ struct Paths {
 };
 
 static Paths P;
+
+static bool firstInstallPathTooLong() {
+    DWORD enabled = 0, size = sizeof(enabled);
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\FileSystem", L"LongPathsEnabled",
+                 RRF_RT_REG_DWORD, nullptr, &enabled, &size);
+    if (enabled || exists(P.app() + L"\\.git")) return false;
+    const wstring gitArchive = P.runtimes() + L"\\PortableGit-" + wide(kGitVersion) + L".tar.zst.download";
+    const wstring appStaging = P.appStaging();
+    return gitArchive.size() >= MAX_PATH || appStaging.size() > MAX_PATH - 12;
+}
 
 struct Server {
     string origin, serverId, name;
@@ -1257,7 +1275,8 @@ struct HttpResponse {
     string body;
 };
 
-static HttpResponse http(const wstring &url, const wchar_t *method, const string &body, const wstring &toFile) {
+static HttpResponse http(const wstring &url, const wchar_t *method, const string &body, const wstring &toFile,
+                         unsigned long long resumeAt = 0) {
     URL_COMPONENTS parts;
     ZeroMemory(&parts, sizeof(parts));
     parts.dwStructSize = sizeof(parts);
@@ -1277,7 +1296,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
     if (!session)
         session = WinHttpOpen(L"StellaLauncher/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                               WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) fail("WinHTTP is unavailable");
+    if (!session) downloadFailed("WinHTTP is unavailable");
     WinHttpSetTimeouts(session, 30000, 30000, 60000, 60000);
     HINTERNET connect = WinHttpConnect(session, wstring(host, parts.dwHostNameLength).c_str(), parts.nPort, 0);
     HINTERNET request = connect ? WinHttpOpenRequest(connect, method, target.c_str(), nullptr, WINHTTP_NO_REFERER,
@@ -1289,23 +1308,63 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
         if (connect) WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
     };
-    const wchar_t *headers = body.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : L"Content-Type: application/json\r\n";
+    wstring headers = body.empty() ? L"" : L"Content-Type: application/json\r\n";
+    if (resumeAt) headers += L"Range: bytes=" + std::to_wstring(resumeAt) + L"-\r\n";
     if (!request ||
-        !WinHttpSendRequest(request, headers, body.empty() ? 0 : (DWORD)-1L, (LPVOID)(body.empty() ? nullptr : body.data()),
+        !WinHttpSendRequest(request, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+                            headers.empty() ? 0 : (DWORD)-1L, (LPVOID)(body.empty() ? nullptr : body.data()),
                             (DWORD)body.size(), (DWORD)body.size(), 0) ||
         !WinHttpReceiveResponse(request, nullptr)) {
         DWORD error = GetLastError();
         cleanup();
-        fail(format("Could not reach %s (error %lu).", utf8(url).c_str(), error));
+        downloadFailed(format("Could not reach %s (error %lu).", utf8(url).c_str(), error));
     }
     HttpResponse response;
     DWORD size = sizeof(response.status);
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &response.status, &size, WINHTTP_NO_HEADER_INDEX);
     HANDLE file = INVALID_HANDLE_VALUE;
-    if (!toFile.empty() && response.status == 200) {
-        file = CreateFileW(toFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) { cleanup(); fail("Could not write " + utf8(toFile)); }
+    bool append = !toFile.empty() && response.status == 206;
+    if (append) {
+        wchar_t range[128] = {};
+        DWORD bytes = sizeof(range);
+        wstring prefix = L"bytes " + std::to_wstring(resumeAt) + L"-";
+        if (!resumeAt || !WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX,
+                                               range, &bytes, WINHTTP_NO_HEADER_INDEX) ||
+            wstring(range).compare(0, prefix.size(), prefix) != 0) {
+            cleanup();
+            response.status = 416;
+            return response;
+        }
+    }
+    if (!toFile.empty() && (response.status == 200 || append)) {
+        file = CreateFileW(toFile.c_str(), GENERIC_WRITE, 0, nullptr, append ? OPEN_EXISTING : CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            DWORD error = GetLastError();
+            cleanup();
+            fail(format("Could not write %s (error %lu)", utf8(toFile).c_str(), error));
+        }
+        if (append) {
+            LARGE_INTEGER end = {};
+            if (!SetFilePointerEx(file, end, &end, FILE_END) || (unsigned long long)end.QuadPart != resumeAt) {
+                CloseHandle(file);
+                cleanup();
+                fail("The partial download changed while it was being opened.");
+            }
+        }
+    }
+    // WinHTTP can report EOF without an error when the peer closes a fixed-length response early.
+    wchar_t length[32] = {};
+    DWORD lengthBytes = sizeof(length);
+    bool haveLength = file != INVALID_HANDLE_VALUE &&
+                      WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
+                                          length, &lengthBytes, WINHTTP_NO_HEADER_INDEX);
+    unsigned long long expectedBytes = 0, receivedBytes = 0;
+    if (haveLength) {
+        wchar_t *end = nullptr;
+        expectedBytes = _wcstoui64(length, &end, 10);
+        haveLength = end != length && !*end;
     }
     vector<char> buf(1 << 16);
     for (;;) {
@@ -1314,41 +1373,64 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
             DWORD error = GetLastError();
             if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
             cleanup();
-            fail(format("Download of %s was interrupted (error %lu).", utf8(url).c_str(), error));
+            downloadFailed(format("Download of %s was interrupted (error %lu).", utf8(url).c_str(), error));
         }
         if (n == 0) break;
         if (file != INVALID_HANDLE_VALUE) {
             DWORD w;
-            WriteFile(file, buf.data(), n, &w, nullptr);
+            if (!WriteFile(file, buf.data(), n, &w, nullptr) || w != n) {
+                DWORD error = GetLastError();
+                CloseHandle(file);
+                cleanup();
+                fail(format("Could not write %s (error %lu)", utf8(toFile).c_str(), error));
+            }
+            receivedBytes += w;
         } else {
             response.body.append(buf.data(), n);
         }
     }
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     cleanup();
+    if (haveLength && receivedBytes < expectedBytes)
+        downloadFailed(format("Download of %s ended early (%llu of %llu bytes).", utf8(url).c_str(),
+                              receivedBytes, expectedBytes));
     return response;
+}
+
+static unsigned long long downloadBytes(const wstring &path) {
+    WIN32_FILE_ATTRIBUTE_DATA info = {};
+    return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)
+               ? ((unsigned long long)info.nFileSizeHigh << 32) | info.nFileSizeLow : 0;
 }
 
 static void downloadOnce(const string &url, const wstring &dest, const string &sha256) {
     wstring staging = dest + L".download";
-    DeleteFileW(staging.c_str());
-    HttpResponse r = http(wide(url), L"GET", string(), staging);
-    if (r.status != 200) {
-        DeleteFileW(staging.c_str());
-        fail(format("Download of %s failed (HTTP %lu).", url.c_str(), r.status));
+    unsigned long long offset = downloadBytes(staging);
+    if (!offset || _stricmp(sha256File(staging).c_str(), sha256.c_str()) != 0) {
+        HttpResponse r = http(wide(url), L"GET", string(), staging, offset);
+        if (offset && r.status == 416) {
+            DeleteFileW(staging.c_str());
+            r = http(wide(url), L"GET", string(), staging);
+        }
+        if (r.status != 200 && r.status != 206)
+            downloadFailed(format("Download of %s failed (HTTP %lu).", url.c_str(), r.status));
+        string actual = sha256File(staging);
+        if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
+            DeleteFileW(staging.c_str());
+            downloadFailed("Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".");
+        }
     }
-    string actual = sha256File(staging);
-    if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
-        DeleteFileW(staging.c_str());
-        fail("Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".");
+    if (!MoveFileExW(staging.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DWORD error = GetLastError();
+        fail(format("Could not save %s (error %lu)", utf8(dest).c_str(), error));
     }
-    MoveFileExW(staging.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 // GitHub release downloads answer 502/504 or time out (error 12002) for
 // minutes at a time, so a GitHub asset is fetched from Stella's mirror of it
 // first.
 static void download(const string &url, const wstring &dest, const string &sha256) {
+    if (exists(dest) && _stricmp(sha256File(dest).c_str(), sha256.c_str()) == 0) return;
     static const string kGitHub = "https://github.com/";
     vector<string> sources;
     // STELLA_LAUNCHER_MIRROR_URL points the mirror elsewhere (a test server), or "off".
@@ -1359,20 +1441,17 @@ static void download(const string &url, const wstring &dest, const string &sha25
         sources.push_back(base + "/runtimes/github/" + url.substr(kGitHub.size()));
     sources.push_back(url);
     static const DWORD kPauseSeconds[] = {0, 5, 15, 30};
-    string lastError;
+    LauncherError lastError;
     for (DWORD pause : kPauseSeconds) {
         if (pause) {
-            logLine(format("install: download failed (%s); trying again in %lus", lastError.c_str(), pause));
+            logLine(format("install: download failed (%s); trying again in %lus", lastError.message.c_str(), pause));
             Sleep(pause * 1000);
         }
         for (const string &source : sources) {
             try {
                 ULONGLONG started = GetTickCount64();
                 downloadOnce(source, dest, sha256);
-                WIN32_FILE_ATTRIBUTE_DATA info = {};
-                unsigned long long size = GetFileAttributesExW(dest.c_str(), GetFileExInfoStandard, &info)
-                                              ? ((unsigned long long)info.nFileSizeHigh << 32) | info.nFileSizeLow
-                                              : 0;
+                unsigned long long size = downloadBytes(dest);
                 size_t hostStart = source.find("://");
                 hostStart = hostStart == string::npos ? 0 : hostStart + 3;
                 string host = source.substr(hostStart, source.find('/', hostStart) - hostStart);
@@ -1382,12 +1461,13 @@ static void download(const string &url, const wstring &dest, const string &sha25
                                size / 1000000, (GetTickCount64() - started) / 1000.0));
                 return;
             } catch (const LauncherError &e) {
-                lastError = e.message;
+                if (!e.retryDownload) throw;
+                lastError = e;
                 logLine("install: " + e.message);
             }
         }
     }
-    fail(lastError);
+    throw lastError;
 }
 
 static Env baseEnvironment();
@@ -3334,7 +3414,11 @@ static void bootstrapAccess(string &remote, string &token) {
     wstring url = base + L"/api/app-source/bootstrap";
     LOG("install: POST %s", utf8(url).c_str());
     HttpResponse r = http(url, L"POST", "{}", L"");
-    if (r.status != 200) fail(format("The app source bootstrap returned HTTP %lu.", r.status));
+    if (r.status != 200) {
+        string reason = format("The app source bootstrap returned HTTP %lu.", r.status);
+        if (retryableHttpStatus(r.status)) downloadFailed(reason);
+        fail(reason);
+    }
     mj_value *json = mj_parse(r.body.data(), r.body.size());
     if (!json) fail("The app source bootstrap returned an unexpected body.");
     {
@@ -6572,7 +6656,11 @@ static void bundleInstall(const string &manifest) {
     string text;
     if (isURL(manifest)) {
         HttpResponse r = http(wide(manifest), L"GET", string(), L"");
-        if (r.status != 200) fail(format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status));
+        if (r.status != 200) {
+            string reason = format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status);
+            if (retryableHttpStatus(r.status)) downloadFailed(reason);
+            fail(reason);
+        }
         text = r.body;
     } else if (!readFile(wide(manifest), text)) {
         fail("could not read the app bundle manifest " + manifest);
@@ -6624,7 +6712,6 @@ static void bundleInstall(const string &manifest) {
             fail(format("could not move the app into place (error %lu)", GetLastError()));
     } catch (...) {
         removeTree(staging);
-        DeleteFileW(archive.c_str());
         throw;
     }
     DeleteFileW(archive.c_str());
@@ -6949,6 +7036,7 @@ static wstring prepareForLaunch() {
                 bootstrapAccess(remote, token);
                 manifest = gBundleManifest;
             } catch (const LauncherError &e) {
+                if (e.retryDownload) throw;
                 LOG("install: bootstrap failed (%s)", e.message.c_str());
             }
         }
@@ -6957,6 +7045,7 @@ static wstring prepareForLaunch() {
             try {
                 bundleInstall(manifest);
             } catch (const LauncherError &e) {
+                if (e.retryDownload) throw;
                 LOG("install: the app bundle failed (%s); cloning instead", e.message.c_str());
             }
         }
@@ -7152,7 +7241,7 @@ static int run() {
     string lastReason;
     vector<string> lastOutput;
     for (;;) {
-        bool failed = false, triedPullForward = false, profileInUse = false;
+        bool failed = false, triedPullForward = false, profileInUse = false, retryDownload = false;
         string reason;
         vector<string> output;
         // Not after a recovery choice in the window: what was chosen runs here.
@@ -7292,6 +7381,7 @@ static int run() {
         } catch (const LauncherError &e) {
             trialGiveUp(e.message);
             failed = true;
+            retryDownload = e.retryDownload;
             vector<string> lines = splitLines(e.message);
             reason = lines.empty() ? e.message : lines[0];
             for (size_t i = 1; i < lines.size(); i++) output.push_back(lines[i]);
@@ -7299,7 +7389,7 @@ static int run() {
         }
         if (!failed) continue;
         LOG("launcher: failure: %s", reason.c_str());
-        if (!triedPullForward && pullForwardAfterFailure()) {
+        if (!triedPullForward && !retryDownload && pullForwardAfterFailure()) {
             crashes.clear();
             next = Choice::Retry;
             checkUpdate = false;
@@ -7312,8 +7402,14 @@ static int run() {
         lastReason = reason;
         lastOutput = output;
         quietCheck = false;
-        next = profileInUse ? recover(reason, output, "Stella is already running", false)
-                            : recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
+        if (retryDownload) {
+            output.insert(output.begin(), reason);
+            next = recover("Check your connection, then try again. Stella keeps what it already downloaded.",
+                           output, "Couldn't finish downloading Stella", false);
+        } else {
+            next = profileInUse ? recover(reason, output, "Stella is already running", false)
+                                : recover(reason, output, gRepaired ? "Stella still couldn't start" : "");
+        }
         if (next == Choice::Quit || next == Choice::None) {
             setupCountsFlush();
             return 1;
@@ -7351,12 +7447,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) gConsole = GetStdHandle(STD_ERROR_HANDLE);
 
     P = Paths::resolve();
+    parseOptions();
+    if (firstInstallPathTooLong()) {
+        wstring message = P.isolated
+            ? L"Choose a shorter install folder, then open Stella again. If you set STELLA_LAUNCHER_ROOT, change it to a shorter path."
+            : L"Stella cannot install in this Windows profile with long paths turned off. Try a Windows account with a shorter profile folder, or ask your administrator about enabling long paths.";
+        message += L"\n\nInstall folder:\n" + P.root;
+        if (O.selfTest) {
+            LOG("launcher: %s", utf8(message).c_str());
+        } else {
+            MessageBoxW(nullptr, message.c_str(), L"Stella's install folder is too long", MB_OK | MB_ICONWARNING);
+        }
+        return 1;
+    }
     rememberOwnImage();
     mkdirs(P.logs());
     for (const wstring &log : {P.launcherLog(), P.electronLog(), P.installLog()}) trimLog(log);
     gLogFile = CreateFileW(P.launcherLog().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
-    parseOptions();
     // Holding Shift while opening Stella opens the launcher's own window instead of starting it.
     if (!O.selfTest && !O.start && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) O.recovery = true;
     HANDLE lock = INVALID_HANDLE_VALUE;

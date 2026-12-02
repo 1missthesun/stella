@@ -102,6 +102,26 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
+    title: "Faster on Windows, steadier on Linux",
+    summary: "Stella on Windows is ready for typing seconds sooner, and on Linux with NVIDIA graphics web pages and previews no longer close the app.",
+    tags: ["Speed", "Fixes"],
+    highlights: [
+      "On Windows, Stella is ready for your first keystroke about four seconds sooner after starting.",
+      "On Linux with NVIDIA graphics, reports, previews, maps and web pages open without closing Stella.",
+      "If Stella closes unexpectedly, it reopens without the window that caused it.",
+      "Views and pictures from a reply sit right under that reply.",
+    ],
+    more: [
+      "A dictated message shows in the chat the moment you send it, with its waveform until the words arrive.",
+      "Menus and popovers open with their content in place.",
+      "Effort pickers show only the levels each model really runs at, and the effort you pick for Claude Code or Codex reaches the chat.",
+      "After a pause of five minutes or more, Stella knows the current date and time again.",
+      "A picture that couldn't be made says why and offers Try again.",
+      "Dictation that fails on the provider's side or Stella's no longer costs anything, and read-aloud never charges twice for the same text.",
+    ],
+  },
+  {
+    date: "2026-12-02",
     title: "Quicker pictures, steadier sending",
     summary: "Pictures in Files open faster with less memory, and a message that can't be sent stays in the chat with Retry.",
     tags: ["Polish", "Fixes"],

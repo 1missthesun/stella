@@ -808,7 +808,7 @@ static const char *USAGE =
     "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine binary; implies rune),\n"
     "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
-    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default),\n"
+    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 600 by default),\n"
     "STELLA_LAUNCHER_UPDATE_URL (check this launcher/stable/ instead, even for a local build or a test root),\n"
     "STELLA_LAUNCHER_UPDATE_DELAY_SECONDS, STELLA_LAUNCHER_UPDATE_INTERVAL_SECONDS (6 hours by default).\n";
 
@@ -8004,7 +8004,7 @@ static char *repair(const char *failure, const StrList *output) {
     char *known_good = NULL, *text = NULL, *user_data = NULL, *data_dir = NULL, *why = NULL, *data = NULL;
     char timeout_text[16];
     const char *source = NULL;
-    double timeout = env_seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 180), started;
+    double timeout = env_seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 600), started;
     StrList env = {0}, argv = {0};
     GString *details = g_string_new(failure ? failure : "");
     CmdResult r = {0};

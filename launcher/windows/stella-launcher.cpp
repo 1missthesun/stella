@@ -772,7 +772,7 @@ static const char *kUsage =
     "STELLA_LAUNCHER_UPDATE_URL, STELLA_LAUNCHER_UPDATE_DELAY_SECONDS and\n"
     "STELLA_LAUNCHER_UPDATE_SKIP_SIGNATURE=1 (with an update URL; for testing),\n"
     "STELLA_LAUNCHER_MIRROR_URL (where GitHub runtime downloads are tried first; \"off\" for none),\n"
-    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 180 by default),\n"
+    "STELLA_LAUNCHER_REPAIR_SECONDS (how long Repair may run; 600 by default),\n"
     "STELLA_LAUNCHER_ENGINE=rune|electron or the file <root>\\rune-engine or <root>\\electron-engine\n"
     "(the engine; by default Rune wherever the source pins a stella-engine build for this platform),\n"
     "STELLA_LAUNCHER_ENGINE_BIN (a local stella-engine.exe; implies rune).\n";
@@ -8114,7 +8114,7 @@ static string repair(const string &failure, const vector<string> &output) {
     Env env = baseEnvironment();
     for (auto &kv : gGit->runtimeEnv()) env[kv.first] = kv.second;
     if (!O.backendOverride && gHasServer) env[L"STELLA_LAUNCHER_SERVER_ID"] = wide(gServer.serverId);
-    double timeout = envSeconds(L"STELLA_LAUNCHER_REPAIR_SECONDS", 180);
+    double timeout = envSeconds(L"STELLA_LAUNCHER_REPAIR_SECONDS", 600);
     vector<wstring> argv = {gBunBin, script, L"--app", P.app(), L"--data-dir", dataDir, L"--user-data", userData,
                             L"--work", work, L"--failure", failureFile, L"--log", P.electronLog(),
                             L"--known-good", wide(knownGood), L"--backend", backendURL(),

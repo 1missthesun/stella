@@ -1786,7 +1786,7 @@ final class Launcher {
         var env = baseEnvironment()
         for (key, value) in git.runtimeEnv { env[key] = value }
         if let server = electron["STELLA_LAUNCHER_SERVER_ID"] { env["STELLA_LAUNCHER_SERVER_ID"] = server }
-        let timeout = Options.seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 180)
+        let timeout = Options.seconds("STELLA_LAUNCHER_REPAIR_SECONDS", 600)
         let args = [script.path, "--app", app.path, "--data-dir", dataDir, "--user-data", userData.path,
                     "--work", work.path, "--failure", failureFile.path, "--log", paths.electronLog.path,
                     "--known-good", knownGood, "--backend", backend, "--timeout", String(Int(timeout)),

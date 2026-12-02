@@ -55,26 +55,10 @@
   background: none;
 }
 
-.mascot {
-  position: absolute;
-  right: clamp(24px, 9vw, 240px);
-  top: clamp(52px, 5svh, 90px);
-  width: min(42vw, 64svh, 680px);
-  aspect-ratio: 1;
-  pointer-events: none;
-}
-
 .mascotIn {
   width: 100%;
   height: 100%;
   animation: mascotIn 1500ms cubic-bezier(0.2, 1, 0.3, 1) 200ms both;
-}
-
-.mascotMove {
-  width: 100%;
-  height: 100%;
-  transform-origin: 50% 82%;
-  will-change: transform;
 }
 
 .mascotMark {
@@ -192,11 +176,20 @@
   }
 }
 
-@media (max-width: 700px) {
+/* A real recording of Stella at work: beside the title on wide screens, under the button below that. */
+.hero .clip {
+  position: absolute;
+  z-index: 1;
+  right: var(--l-margin);
+  top: calc(var(--hero-top) + 8px);
+  width: min(38vw, 66svh * 1.47, 680px);
+  animation: rise 1100ms cubic-bezier(0.2, 1, 0.3, 1) 320ms both;
+}
+
+@media (max-width: 1099px) {
   .hero {
-    --title: 14.6vw;
-    --h: max(92svh, 640px);
-    --cta-gap: clamp(22px, 3.4svh, 34px);
+    height: auto;
+    min-height: var(--h);
     display: flex;
     flex-direction: column;
   }
@@ -204,25 +197,28 @@
   .copy {
     position: relative;
     inset: auto;
-    order: 0;
     margin: var(--hero-top) var(--l-margin) 0;
+  }
+
+  .hero .clip {
+    position: relative;
+    inset: auto;
+    width: auto;
+    max-width: 720px;
+    margin: clamp(28px, 4svh, 44px) var(--l-margin) 48px;
+  }
+}
+
+@media (max-width: 700px) {
+  .hero {
+    --title: 14.6vw;
+    --h: max(92svh, 640px);
+    --cta-gap: clamp(22px, 3.4svh, 34px);
   }
 
   .sub {
     margin-top: 18px;
     font-size: 18px;
-  }
-
-  .mascot {
-    position: relative;
-    inset: auto;
-    order: 1;
-    flex: 1 1 0;
-    min-height: 0;
-    width: auto;
-    max-width: 64vw;
-    margin: 14px auto 24px;
-    align-self: center;
   }
 
   .cta {
@@ -238,6 +234,7 @@
   .titleLine,
   .sub,
   .cta,
+  .clip,
   .mascotIn {
     animation: none;
   }

@@ -23,7 +23,7 @@ export const APP_PAGES_DATA: AppPage[] = [
       reply: "Audiogram Maker is in your Apps. Drop in an episode and your cover, paste the timestamps, and the clips land in Podcast/Clips.",
       files: ["Podcast/Clips"],
     },
-    proof: {"video": "/proof/headliner.mp4", "poster": "/proof/headliner.jpg", "caption": "Recorded in Stella: the Waveform Clip Maker app Stella made turns an episode, its cover and a list of times into clips. The wait while Stella made the app is cut."},
+    proof: {"clip": "headliner", "caption": "Recorded in Stella: the Waveform Clip Maker app Stella made turns an episode, its cover and a list of times into clips. The wait while Stella made the app is cut."},
     whyTitle: "Better than another subscription.",
     why: [
       { title: "No quota, no watermark.", body: "Headliner's free plan gives you one clean clip a month. Your app makes as many as you need, every month." },
@@ -52,7 +52,7 @@ export const APP_PAGES_DATA: AppPage[] = [
       reply: "Scan Splitter is in your Apps. Choose your scans folder and check the outlines; the straightened prints go in your reunion folder.",
       files: ["Reunion/Reunion-01.jpg"],
     },
-    proof: {"video": "/proof/autocropper.mp4", "poster": "/proof/autocropper.jpg", "caption": "Recorded in Stella: the ask, the Scan Splitter app Stella made, and four straightened photos saved from one scan. The wait while Stella made the app, about 7 minutes, is cut."},
+    proof: {"clip": "autocropper", "caption": "Recorded in Stella: the ask, the Scan Splitter app Stella made, and four straightened photos saved from one scan. The wait while Stella made the app, about 7 minutes, is cut."},
     whyTitle: "Better than another subscription.",
     why: [
       { title: "Finish the shoebox.", body: "Work through all your flatbed scans in one sitting instead of stopping at five." },
@@ -328,7 +328,7 @@ export const APP_PAGES_DATA: AppPage[] = [
       rows: ["Matched six saved replies to shortcuts", "Added two fields to the refund reply", "Laid out a printable shortcut list"],
       reply: "Support Replies is in your Apps. Type ;refund, fill in the two blanks and press Copy reply.",
     },
-    proof: {"video": "/proof/textexpander.mp4", "poster": "/proof/textexpander.jpg", "caption": "Recorded in Stella: the Support Replies app Stella made. Type ;refund, fill in the order number and ETA, and copy the finished reply. The wait while Stella made the app is cut."},
+    proof: {"clip": "textexpander", "caption": "Recorded in Stella: the Support Replies app Stella made. Type ;refund, fill in the order number and ETA, and copy the finished reply. The wait while Stella made the app is cut."},
     whyTitle: "Better than another subscription.",
     why: [
       { title: "Every reply, not five.", body: "TextExpander's free plan keeps five snippets active. Your app keeps all of your replies ready." },
@@ -576,7 +576,7 @@ export const APP_PAGES_DATA: AppPage[] = [
       rows: ["Match photos to date files across ZIPs", "Show the photo date beside the Takeout date", "Check the saved date on each repaired copy"],
       reply: "Photo Date Repair is in your Apps. Open the ZIPs, approve the missing dates you want to fill in, and pick a folder for the repaired copies.",
     },
-    proof: {"video": "/proof/metadata-fixer.mp4", "poster": "/proof/metadata-fixer.jpg", "caption": "Recorded in Stella: the Takeout Photo Restore app Stella made reads the dates and captions in a Takeout ZIP and writes them into new copies. The wait while Stella made the app is cut."},
+    proof: {"clip": "metadata-fixer", "caption": "Recorded in Stella: the Takeout Photo Restore app Stella made reads the dates and captions in a Takeout ZIP and writes them into new copies. The wait while Stella made the app is cut."},
     whyTitle: "Better than another subscription.",
     why: [
       { title: "Finish the whole export.", body: "Keep going past the first 100 files without buying an unlock for a one-time move." },

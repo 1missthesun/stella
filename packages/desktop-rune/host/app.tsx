@@ -193,13 +193,18 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
 
   // ---------------------------------------------------------------- hot swap (UI)
   let watcherPaused = false;
+  let heldWhilePaused = 0;
   let pending: ReturnType<typeof setTimeout> | null = null;
   let changed = "";
   let t_seen = 0;
   const builtMtime = new Map<string, number>();
   watch(APP_DIR, { recursive: true }, (_ev, file) => {
-    if (watcherPaused) return;
     if (!file || !/\.(tsx?|json)$/.test(file)) return;
+    if (watcherPaused) {
+      // An update is moving the checkout: its own swap or relaunch takes these files, never this watcher.
+      if (heldWhilePaused++ === 0) console.error(`[ui] hot swap held while an update moves the checkout (${file})`);
+      return;
+    }
     if (/\.view\.(tsx|ts|jsx|js)$/i.test(file)) return;
     let mtime = -1;
     try { mtime = statSync(join(APP_DIR, file)).mtimeMs; } catch {}
@@ -359,6 +364,7 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
       async quietFor() { return now() - lastInput; },
       freshBuilder() { ui.freshBuilder(); },
       setWatcherPaused(paused: boolean) {
+        if (paused && !watcherPaused) heldWhilePaused = 0;
         watcherPaused = paused;
         if (paused && pending) {
           clearTimeout(pending);

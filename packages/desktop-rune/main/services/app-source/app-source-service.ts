@@ -1934,6 +1934,10 @@ export class AppSourceService {
     if ((restart || mode === "host-swap") && (install || cls.hasRuntime) && (await this.waitForReply())) {
       this.mark("reply");
     }
+    // The window's UI watcher stays off while the checkout moves under a restart or host swap: otherwise the running
+    // host rebuilds the new UI from a half-written tree and draws it on the old host, and the relaunch hold's capture
+    // waits behind that rebuild and times out (seen on Windows, #66 -> #67). A relaunch keeps it off for good.
+    const pausesWatcher = restart || mode === "host-swap";
     try {
       // The last point before anything changes: an automatic try goes in only if its moment still holds (the user
       // may have come back to Stella while it was built or held), and is judged again later otherwise.
@@ -1948,7 +1952,7 @@ export class AppSourceService {
           throw new PlainFailure("in-progress", `${busyNow} The update will be retried once it finishes.`);
         }
       }
-      if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
+      if (pausesWatcher) hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
       await this.moveHead(cwd, from, to, receipt);
       phase = "moved";
       this.mark("sign");
@@ -2148,7 +2152,7 @@ export class AppSourceService {
       }
       throw error;
     } finally {
-      if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(false);
+      if (pausesWatcher && phase !== "relaunching") hostSwapHooks.uiBridge?.setWatcherPaused?.(false);
     }
   }
 

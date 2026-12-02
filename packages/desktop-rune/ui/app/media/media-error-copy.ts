@@ -5,6 +5,16 @@ export type MediaJobErrorLike =
     }
   | undefined;
 
+/** Failures the same request can't get past by running again (a refusal, a malformed request, no service). */
+const UNRETRYABLE_FAILURES = new Set([
+  "app.media.imageFailure.blocked",
+  "app.media.imageFailure.invalidRequest",
+  "app.media.imageFailure.notConfigured",
+]);
+
+export const imageGenerationRetryable = (error: MediaJobErrorLike): boolean =>
+  !UNRETRYABLE_FAILURES.has(imageGenerationFailureKey(error));
+
 export const imageGenerationFailureKey = (error: MediaJobErrorLike): string => {
   const code =
     typeof error?.code === "string" ? error.code.trim().toLowerCase() : "";
@@ -32,6 +42,19 @@ export const imageGenerationFailureKey = (error: MediaJobErrorLike): string => {
       return "app.media.imageFailure.canceled";
     case "client_disconnected":
       return "app.media.imageFailure.interrupted";
+    case "cancelled":
+    case "canceled":
+      return "app.media.imageFailure.canceled";
+    case "artifact_missing":
+    case "output_store_failed":
+      return "app.media.imageFailure.resultUnreadable";
+    case "submission_lost":
+      return "app.media.imageFailure.temporaryError";
+    case "content_policy":
+    case "moderation":
+    case "nsfw":
+    case "safety":
+      return "app.media.imageFailure.blocked";
   }
 
   const message =

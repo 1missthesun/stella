@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useBackendView } from "@/platform/backend/use-backend-view";
+import { backendClient } from "@/platform/backend/backend-client";
+import { imageGenerationRetryable } from "@/app/media/media-error-copy";
 import {
   markMediaJobMaterialized,
   publishMaterializedMediaPayload,
@@ -68,18 +70,33 @@ export function InlineGeneratedImageCardWithJob({
   layout = "single",
   sharedStripPending = false,
 }: InlineGeneratedImageCardProps) {
-  const materializedPayload = useMaterializedMediaPayload(payload.jobId);
+  // A failed generation can be run again from the card: the same model and request as a new job, which the card
+  // then follows (and which, like any job, is charged only if it succeeds).
+  const [retryJobId, setRetryJobId] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const jobId = retryJobId ?? payload.jobId;
+  const materializedPayload = useMaterializedMediaPayload(jobId);
   const hasResolvedAssets =
     payload.asset.kind === "image" && payload.asset.filePaths.length > 0;
   const job: MediaJobLookup | undefined = useBackendView(
     "media.job",
-    payload.jobId &&
+    jobId &&
       materializeJob &&
       !materializedPayload &&
       !hasResolvedAssets
-      ? { jobId: payload.jobId }
+      ? { jobId }
       : "skip",
   ).value;
+  const failed = job?.status === "failed" || job?.status === "canceled";
+  const retry = useCallback(() => {
+    if (!job || retrying) return;
+    setRetrying(true);
+    void backendClient
+      .call("media.generate", { model: job.model, input: job.input })
+      .then((accepted) => setRetryJobId(accepted.jobId))
+      .catch((error: unknown) => console.warn("[media] retry failed:", error))
+      .finally(() => setRetrying(false));
+  }, [job, retrying]);
 
   useEffect(() => {
     if (!materializeJob) return;
@@ -109,6 +126,7 @@ export function InlineGeneratedImageCardWithJob({
       sharedStripPending={sharedStripPending}
       job={job}
       materializedPayload={materializedPayload}
+      {...(failed && materializeJob && imageGenerationRetryable(job?.error) ? { onRetry: retry, retrying } : {})}
     />
   );
 }

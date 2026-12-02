@@ -184,7 +184,15 @@ export const InlineGeneratedImageCardFrame = ({
   conversationId,
   job,
   materializedPayload,
-}: InlineGeneratedImageCardProps & { job: MediaJobLookup | undefined; materializedPayload: DisplayPayload | null }) => {
+  onRetry,
+  retrying = false,
+}: InlineGeneratedImageCardProps & {
+  job: MediaJobLookup | undefined;
+  materializedPayload: DisplayPayload | null;
+  /** Offered on a failed generation that running again could fix. */
+  onRetry?: () => void;
+  retrying?: boolean;
+}) => {
   const t = useT();
   const tokens = useTokens();
   const effectivePayload = useMemo(() => {
@@ -264,6 +272,27 @@ export const InlineGeneratedImageCardFrame = ({
               {placeholderLabel}
             </text>
           )}
+          {jobFailed && onRetry ? (
+            <box
+              role="button"
+              focusable
+              label={t("common.tryAgain")}
+              disabled={retrying}
+              opacity={retrying ? 0.5 : 1}
+              cursor="pointer"
+              mt={strip ? 0 : 10}
+              py={5}
+              px={12}
+              radius={radius.full}
+              border={look.failedBorder}
+              hoverFill={look.hover}
+              onPress={retrying ? undefined : onRetry}
+            >
+              <text size={fontSize.sm} weight={500} color={look.failedText}>
+                {t("common.tryAgain")}
+              </text>
+            </box>
+          ) : null}
         </box>
       )}
     </box>

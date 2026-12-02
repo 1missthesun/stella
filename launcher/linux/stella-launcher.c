@@ -6168,6 +6168,7 @@ static struct {
     const char *step;
     long long started_ms;
     char event_id[37]; /* what its ending is counted under */
+    char gen[SETUP_GEN_MAX + 1]; /* the counts generation it started in */
 } g_setup[SETUP_STAGES];
 
 static long long wall_ms(void) {
@@ -6249,6 +6250,34 @@ static char *setup_read_small(const char *path, size_t *len, int *missing) {
     out[got] = 0;
     *len = got;
     return out;
+}
+
+/* The counts generation now (setup_queue.h) into out (SETUP_GEN_MAX + 1 bytes): 1, or 0
+ * while it can't be read. Only read: Stella writes it, whole, by a rename. */
+static int setup_counts_gen(char *out) {
+    char *dir = setup_data_dir(), *path = xasprintf("%s/telemetry/anonymous-counts-consent", dir), *text;
+    size_t len = 0;
+    int missing = 0, known;
+    text = setup_read_small(path, &len, &missing);
+    if (!text) {
+        out[0] = 0;
+        known = missing && errno == ENOENT; /* only no file at all is the first generation */
+    } else {
+        known = setup_gen_parse(text, len, out);
+    }
+    free(text); free(path); free(dir);
+    return known;
+}
+
+/* The generation a stage starts in, read again a few times before it counts as unknown
+ * (what it counts then is never sent: it can't be shown to be from after a turn-off). */
+static void setup_stage_gen(char *out) {
+    int tries;
+    for (tries = 0; tries < 4; tries++) {
+        if (setup_counts_gen(out)) return;
+        usleep(50000);
+    }
+    snprintf(out, SETUP_GEN_MAX + 1, "%s", SETUP_GEN_UNKNOWN);
 }
 
 /* A file that holds no id: damaged once it has stayed that way a while, else maybe being written. */
@@ -6475,14 +6504,23 @@ static int setup_write_durable(const char *path, const char *text, mode_t mode) 
     return rc;
 }
 
-/* Saves line in the queue (once per event id), on disk before it returns. With the queue locked. */
-static int setup_queue_add_locked(const char *line) {
-    char *queue = setup_queue_file(), *text = read_file(queue, NULL), *next;
-    int dropped = 0, rc = 0;
-    next = setup_queue_compact(text, line, wall_ms(), &dropped);
+static void setup_queue_log_dropped(int dropped, int stale) {
+    if (stale)
+        LOG("counts: left out %d setup event(s) counted before anonymous counts were last turned off", stale);
+    if (dropped > stale)
+        LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)",
+            dropped - stale);
+}
+
+/* Saves line, counted in generation gen, in the queue (once per event id), on disk before
+ * it returns; left out if the counts were turned off since. With the queue locked. */
+static int setup_queue_add_locked(const char *line, const char *gen) {
+    char *queue = setup_queue_file(), *text = read_file(queue, NULL), *next, now_gen[SETUP_GEN_MAX + 1];
+    int dropped = 0, stale = 0, rc = 0, known = setup_counts_gen(now_gen);
+    next = setup_queue_compact(text, line, gen, wall_ms(), known ? now_gen : NULL, &dropped, &stale);
     if (strcmp(next, text ? text : "") && (rc = setup_write_durable(queue, next, 0600)) != 0)
         LOG("counts: could not save a setup event: %s", strerror(errno));
-    if (dropped) LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+    setup_queue_log_dropped(dropped, stale);
     free(next); free(text); free(queue);
     return rc;
 }
@@ -6528,7 +6566,8 @@ static long long setup_counts_round(void) {
     char *queue, *text, *kept, *id = NULL, *payload = NULL, *answer = NULL, *endpoint = NULL;
     const char *env_endpoint = getenv("STELLA_ANONYMOUS_COUNTS_ENDPOINT");
     int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated;
-    int fd, state, dropped = 0, removed = 0, deferred = 0, status, verdict, stripped = 0;
+    char gen[SETUP_GEN_MAX + 1], gen_now[SETUP_GEN_MAX + 1];
+    int fd, state, dropped = 0, stale = 0, removed = 0, deferred = 0, status, verdict, stripped = 0, known;
     long long now = wall_ms(), wake = 0, retry_after = 0, next;
     memset(&b, 0, sizeof b);
     pthread_mutex_lock(&setup_send_lock);
@@ -6543,31 +6582,39 @@ static long long setup_counts_round(void) {
             setup_write_durable(queue, "", 0600);
             LOG("counts: anonymous counts are off; removed the waiting setup events");
         }
+        free(text);
         setup_queue_unlock(fd);
         next = -1;
         goto out;
     }
-    kept = setup_queue_compact(text, NULL, now, &dropped);
+    /* What was counted before the last turn-off goes, once the generation can be read. */
+    known = setup_counts_gen(gen);
+    kept = setup_queue_compact(text, NULL, NULL, now, known ? gen : NULL, &dropped, &stale);
     if (dropped) {
         setup_write_durable(queue, kept, 0600);
-        LOG("counts: left out %d queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)", dropped);
+        setup_queue_log_dropped(dropped, stale);
     }
     free(text);
     text = kept;
-    if (!*text || state != SETUP_COUNTS_ON) {
+    if (!*text || state != SETUP_COUNTS_ON || !known) {
         setup_queue_unlock(fd);
-        if (*text) LOG("counts: can't read whether anonymous counts are on; setup events wait");
+        if (*text) LOG("counts: can't read whether anonymous counts are on%s; setup events wait",
+                       known ? "" : " (or since when)");
         next = *text ? setup_queue_backoff(s, 0) : -1;
+        free(text);
         goto out;
     }
-    setup_queue_pick(text, s, now, &b, &wake);
+    setup_queue_pick(text, gen, s, now, &b, &wake);
+    free(text);
     setup_queue_unlock(fd);
     if (!b.count) {
         next = wake ? wake - now : -1;
         goto out;
     }
-    /* Looked at again just before anything leaves, with the install id. */
-    if (!(id = setup_install_id()) || setup_counts_state() != SETUP_COUNTS_ON) {
+    /* Looked at again just before anything leaves, with the install id: still on, and not
+     * turned off (and maybe on again) since the batch was picked. */
+    if (!(id = setup_install_id()) || setup_counts_state() != SETUP_COUNTS_ON || !setup_counts_gen(gen_now) ||
+        strcmp(gen, gen_now)) {
         next = setup_queue_backoff(s, 0);
         goto out;
     }
@@ -6687,9 +6734,9 @@ static char *setup_count_line(const char *event_id, const char *stage, const cha
 /* pending: an install's `started` line, kept in the stage file until it is in the queue. */
 static void setup_stage_save_pending(int stage, const char *pending) {
     char *file = setup_stage_file(stage), *quoted = pending ? setup_queue_json_string(pending) : NULL;
-    char *body = xasprintf("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%d,\"eventId\":\"%s\"%s%s}\n",
+    char *body = xasprintf("{\"step\":\"%s\",\"startedAtMs\":%lld,\"atMs\":%lld,\"pid\":%d,\"eventId\":\"%s\",\"gen\":\"%s\"%s%s}\n",
                            g_setup[stage].step, g_setup[stage].started_ms, wall_ms(), (int)getpid(),
-                           g_setup[stage].event_id, quoted ? ",\"pending\":" : "", quoted ? quoted : "");
+                           g_setup[stage].event_id, g_setup[stage].gen, quoted ? ",\"pending\":" : "", quoted ? quoted : "");
     setup_write_durable(file, body, 0644);
     free(body);
     free(quoted);
@@ -6705,6 +6752,7 @@ static void setup_begin(int stage, const char *step) {
         g_setup[stage].started_ms = wall_ms();
         g_setup[stage].step = setup_step_name(step);
         setup_new_event_id(g_setup[stage].event_id);
+        setup_stage_gen(g_setup[stage].gen);
         if (stage != SETUP_INSTALL) {
             setup_stage_save(stage);
         } else {
@@ -6726,7 +6774,7 @@ static void setup_begin(int stage, const char *step) {
             fd = setup_queue_lock();
             if (line) {
                 setup_stage_save_pending(stage, line);
-                setup_queue_add_locked(line);
+                setup_queue_add_locked(line, g_setup[stage].gen);
             }
             setup_stage_save(stage);
             setup_queue_unlock(fd);
@@ -6769,7 +6817,7 @@ static void setup_end(int stage, const char *outcome, const char *failure) {
                                 stage == SETUP_INSTALL && failed ? &g_setup_startup : NULL, 0);
     file = setup_stage_file(stage);
     fd = setup_queue_lock();
-    if (line) setup_queue_add_locked(line);
+    if (line) setup_queue_add_locked(line, g_setup[stage].gen);
     setup_write_durable(file, "", 0644);
     setup_queue_unlock(fd);
     pthread_mutex_unlock(&setup_lock);
@@ -6817,18 +6865,30 @@ static int finish_setup_before_exit(void) {
  * id it named, so this runs any number of times for one count. */
 static void setup_note_abandoned(void) {
     int stage, fd, state = setup_counts_state();
-    char *queue = setup_queue_file();
+    char *queue = setup_queue_file(), now_gen[SETUP_GEN_MAX + 1];
     fd = setup_queue_lock();
     for (stage = 0; stage < SETUP_STAGES; stage++) {
         char *file = setup_stage_file(stage), *text = read_file(file, NULL);
         mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
         if (json && state != SETUP_COUNTS_OFF) {
             const char *pending = mj_get_string(json, "pending"), *ended = mj_get_string(json, "eventId");
-            char event_id[37], *queued;
+            const mj_value *named = mj_get(json, "gen");
+            char event_id[37], *queued, gen[SETUP_GEN_MAX + 1];
             double started = 0, at = 0;
             mj_get_number(json, "startedAtMs", &started);
             mj_get_number(json, "atMs", &at);
-            if (pending) setup_queue_add_locked(pending);
+            /* The generation it started in (none: a stage file from before them, the first);
+             * what it counts is left out if the counts were turned off since. */
+            if (!named) gen[0] = 0;
+            else if (named->type != MJ_STRING || strlen(named->string) > SETUP_GEN_MAX || strpbrk(named->string, "\t\r\n"))
+                snprintf(gen, sizeof gen, "%s", SETUP_GEN_UNKNOWN);
+            else snprintf(gen, sizeof gen, "%s", named->string);
+            if (setup_counts_gen(now_gen) && strcmp(gen, now_gen)) {
+                LOG("counts: setup %s started before anonymous counts were last turned off; not counted",
+                    kSetupStageNames[stage]);
+                goto done;
+            }
+            if (pending) setup_queue_add_locked(pending, gen);
             queued = read_file(queue, NULL);
             if (ended && setup_is_install_id(ended)) snprintf(event_id, sizeof event_id, "%s", ended);
             else setup_new_event_id(event_id);
@@ -6838,11 +6898,12 @@ static void setup_note_abandoned(void) {
                 char *line = setup_count_line(event_id, kSetupStageNames[stage], "abandoned",
                                               setup_step_name(mj_get_string(json, "step")), NULL,
                                               (long long)(at - started), NULL, 0);
-                setup_queue_add_locked(line);
+                setup_queue_add_locked(line, gen);
                 free(line);
             }
             free(queued);
         }
+    done:
         if (text) setup_write_durable(file, "", 0644);
         mj_free(json);
         free(text);

@@ -1,3 +1,4 @@
+import { PI_REPORT_RE, piMessageText } from "@stella/contracts/pi-chat";
 import type { DesktopThreadActivityRecord as ThreadActivityRecord } from "@/features/chat/thread-activity-types";
 import {
   onPiChatEvents,
@@ -31,7 +32,7 @@ export const listThreadActivity = async (
 };
 
 const subscribeToThreadActivityUpdates = (
-  listener: (conversationId: string) => void,
+  listener: (conversationId: string, reported: boolean) => void,
 ): (() => void) => {
   if (!piChatAvailable()) return () => {};
   return onPiChatEvents(({ conversationId, events }) => {
@@ -43,7 +44,12 @@ const subscribeToThreadActivityUpdates = (
           event.type === "tool_execution_end",
       )
     ) {
-      listener(conversationId);
+      const reported = events.some((event) => {
+        if (event.type !== "entry_appended" && event.type !== "message_end") return false;
+        const message = event.entry.model?.[0];
+        return event.entry.kind === "pi.user" && message?.role === "user" && PI_REPORT_RE.test(piMessageText(message).trimStart());
+      });
+      listener(conversationId, reported);
     }
   });
 };
@@ -68,7 +74,7 @@ type ThreadActivityEntry = {
   hasHydrated: boolean;
   loading: Promise<void> | null;
   pendingRefetch: boolean;
-  refreshTimer: number | null;
+  refreshTimer: { id: number; due: number } | null;
   retryTimer: number | null;
   retryAttempt: number;
   requestGeneration: number;
@@ -163,17 +169,7 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
       }
       entry.hasHydrated = true;
       entry.retryAttempt = 0;
-      if (
-        piAgentsRunning.has(entry.conversationId) &&
-        entry.refreshTimer === null
-      ) {
-        entry.refreshTimer = window.setTimeout(() => {
-          entry.refreshTimer = null;
-          if (entry.listeners.size > 0 || entry.recordListeners.size > 0) {
-            void refreshEntry(entry);
-          }
-        }, PI_AGENT_POLL_MS);
-      }
+      if (piAgentsRunning.has(entry.conversationId)) scheduleRefresh(entry, PI_AGENT_POLL_MS);
       if (
         entry.snapshot.hasLoaded &&
         !entry.snapshot.error &&
@@ -231,15 +227,24 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
   return entry.loading;
 };
 
-const handleThreadActivityUpdated = (conversationId: string) => {
-  const entry = entries.get(conversationId);
-  if (!entry || entry.refreshTimer !== null) return;
-  entry.refreshTimer = window.setTimeout(() => {
+// Reports can advance the fallback poll; ordinary chat traffic keeps its existing cadence. Keep
+// the earliest due read so a burst of reports coalesces without ever pushing that read back.
+function scheduleRefresh(entry: ThreadActivityEntry, delay: number, advance = false) {
+  const due = performance.now() + delay;
+  if (entry.refreshTimer) {
+    if (!advance || entry.refreshTimer.due <= due) return;
+    window.clearTimeout(entry.refreshTimer.id);
+  }
+  const id = window.setTimeout(() => {
     entry.refreshTimer = null;
-    if (entry.listeners.size > 0 || entry.recordListeners.size > 0) {
-      void refreshEntry(entry);
-    }
-  }, PUSH_REFRESH_DEBOUNCE_MS);
+    if (entry.listeners.size > 0 || entry.recordListeners.size > 0) void refreshEntry(entry);
+  }, delay);
+  entry.refreshTimer = { id, due };
+}
+
+const handleThreadActivityUpdated = (conversationId: string, reported: boolean) => {
+  const entry = entries.get(conversationId);
+  if (entry) scheduleRefresh(entry, PUSH_REFRESH_DEBOUNCE_MS, reported);
 };
 
 let runtimeReady = true;
@@ -314,7 +319,7 @@ export const subscribeToThreadActivity = (
     if (entry.listeners.size === 0 && entry.recordListeners.size === 0) {
       entry.disposed = true;
       entry.requestGeneration += 1;
-      if (entry.refreshTimer !== null) window.clearTimeout(entry.refreshTimer);
+      if (entry.refreshTimer !== null) window.clearTimeout(entry.refreshTimer.id);
       if (entry.retryTimer !== null) window.clearTimeout(entry.retryTimer);
       entries.delete(conversationId);
     }
@@ -375,7 +380,7 @@ export const subscribeToThreadActivityRecord = (
       entry!.disposed = true;
       entry!.requestGeneration += 1;
       if (entry!.refreshTimer !== null)
-        window.clearTimeout(entry!.refreshTimer);
+        window.clearTimeout(entry!.refreshTimer.id);
       if (entry!.retryTimer !== null) window.clearTimeout(entry!.retryTimer);
       entries.delete(conversationId);
     }

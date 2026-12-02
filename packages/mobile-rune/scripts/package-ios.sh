@@ -85,6 +85,14 @@ set_key() { pb "Delete :$1" "$plist" >/dev/null 2>&1 || true; pb "Add :$1 $2 $3"
 set_key CFBundleIdentifier string "$bundle_id"
 set_key CFBundleShortVersionString string "$version"
 set_key CFBundleVersion string "$build"
+# Shipped in place of the React Native app it takes that app's name on the Home Screen, and
+# answers its stella-mobile:// links (sign-in and pairing links made for it) as well.
+if [[ "$bundle_id" == com.stella.mobile ]]; then
+  set_key CFBundleDisplayName string Stella
+  set_key CFBundleName string Stella
+  pb "Print :CFBundleURLTypes:0:CFBundleURLSchemes" "$plist" | grep -qx '    stella-mobile' ||
+    pb "Add :CFBundleURLTypes:0:CFBundleURLSchemes: string stella-mobile" "$plist"
+fi
 set_key UIRequiresFullScreen bool true
 set_key DTPlatformName string iphoneos
 set_key DTPlatformVersion string "$sdk_version"

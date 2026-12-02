@@ -368,6 +368,8 @@ type LocalApps = {
   /** Why the helper beside this view doesn't run, when one is there. */
   refusal: (viewId: string) => string | null;
   helpers: ViewHelpers;
+  /** Starts the helper of an App already open in a full surface whose helper came after it opened. */
+  claim: (viewId: string) => void;
 };
 
 const localAppOnly = (method: string) => `${method} works only in a desktop App with a local helper (the view tool's helper), on the computer it was made on`;
@@ -482,6 +484,7 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
     "helper.url": async (_args, context) => {
       const app = apps.fileOf(context.viewId);
       if (!app) throw new Error(apps.refusal(context.viewId) ?? localAppOnly("stella.helper()"));
+      apps.claim(context.viewId);
       return await apps.helpers.url(app);
     },
     pickFolder: async (_args, context) => {
@@ -538,6 +541,10 @@ type Entry = {
   waiting?: string | null;
   /** Its status file (`statusWriter`): `write` what the session has now, `picked` a new source read from the file. */
   status?: ReturnType<typeof statusWriter>;
+  /** Full surfaces (a tab, a window) showing it as an App: its local helper runs while there is one. */
+  appSurfaces?: number;
+  /** Its hold on the local helper (view-helpers.ts), taken once it is an App open in a full surface with a helper beside it. */
+  helperHold?: (() => void) | null;
 };
 
 /** The data a view with no file here runs with: the newer of its version's and the account's live data. */
@@ -755,6 +762,14 @@ export function createViewsHost(engine: Engine, on: On) {
   const isLocalFile = (entry: Entry): boolean => !entry.remote && entry.preview === undefined && !isInlineViewPath(entry.filePath) && isLocalViewFile(entry.filePath);
   /** A desktop App of this computer's: a local view with a helper beside it that Stella saved here, unchanged since (helpers.has). */
   const isLocalApp = (entry: Entry): boolean => isLocalFile(entry) && helpers.has(entry.filePath);
+  /**
+   * Holds the helper of an App open in a full surface. Checked again when the App's source changes and when
+   * it asks for its helper, so an App that was open before it had one (an edit that added it) gets it too.
+   */
+  const holdHelper = (entry: Entry) => {
+    if (!entry.appSurfaces || entry.helperHold || !isLocalApp(entry)) return;
+    entry.helperHold = helpers.hold(entry.filePath);
+  };
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = [...entries.values()].find((e) => e.session.id === viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
@@ -774,6 +789,9 @@ export function createViewsHost(engine: Engine, on: On) {
       return null;
     },
     helpers,
+    claim: (viewId) => {
+      for (const entry of entries.values()) if (entry.session.id === viewId) holdHelper(entry);
+    },
   });
   const now = () => performance.now();
   const requestFrame = displayFrameClock(engine, on, now);
@@ -830,6 +848,7 @@ export function createViewsHost(engine: Engine, on: On) {
     const restoring = entry.restoring === source || (latest?.by.kind === "restore" && latest.source === source);
     entry.restoring = undefined;
     void entry.session.load(source, basename(entry.filePath), { freshIfStateBreaks: restoring });
+    holdHelper(entry);
   };
 
   const readData = (entry: Entry) => {
@@ -1107,11 +1126,21 @@ export function createViewsHost(engine: Engine, on: On) {
       const entry = open(filePath, theme);
       const release = attach(entry, theme, listener, KEEP_ALIVE_MS);
       // The App open in a full surface (not the chat's still card): its local helper runs while it is.
-      if (!options?.app || !isLocalApp(entry)) return release;
-      const letGo = helpers.hold(filePath);
+      if (!options?.app || entry.preview !== undefined) return release;
+      entry.appSurfaces = (entry.appSurfaces ?? 0) + 1;
+      holdHelper(entry);
+      let released = false;
       return Object.assign(
         () => {
-          letGo();
+          if (!released) {
+            released = true;
+            entry.appSurfaces = (entry.appSurfaces ?? 1) - 1;
+            const letGo = entry.appSurfaces === 0 ? entry.helperHold : null;
+            if (letGo) {
+              entry.helperHold = null;
+              letGo();
+            }
+          }
           release();
         },
         { setShown: release.setShown },

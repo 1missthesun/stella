@@ -213,7 +213,7 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
     switch (step) {
       case "signin":
         return (
-          <SignInCard active={active} answered={answered} onAnswer={(kind) => {
+          <SignInCard active={active} answered={answered} onStartChat={() => finish()} onAnswer={(kind) => {
               recordAnonymousCount({ type: "engine_chosen" });
               answer(step, kind);
             }} />

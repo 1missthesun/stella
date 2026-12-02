@@ -16,13 +16,14 @@ type SignInCardProps = {
   active: boolean;
   answered: OnboardingChatAnswer | undefined;
   onAnswer: (answer: OnboardingChatAnswer) => void;
+  onStartChat: () => void;
 };
 
 const CHECK_SVG = '<path d="M5 12.8 9.9 17.7 19 7.3" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>';
 const SPINNER_SVG = (head: string, track: string) =>
   `<circle cx="9" cy="9" r="8" fill="none" stroke="${track}" stroke-width="2"/><path d="M2.343 3.343A8 8 0 0 1 15.657 3.343" fill="none" stroke="${head}" stroke-width="2"/>`;
 
-export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
+export function SignInCard({ active, answered, onAnswer, onStartChat }: SignInCardProps) {
   const s = useOnboardingChat();
   const tokens = useTokens();
   const sSelfHost = useSelfHost();
@@ -147,12 +148,14 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
       ) : card.geminiPrompt ? (
         <AntigravitySignInPrompt antigravity={card.antigravity} onStart={card.retryGemini} />
       ) : card.pending === "chatgpt" ? (
-        <T w="full" {...s.obcCardFine}>
-          {t("onboarding.chat.signin.waiting")}{" "}
-          <Press text={tx(s.obcCardFine)} {...s.obcLinkBtn} onPress={card.handleCancel}>
+        <row w="full" {...s.obcActions}>
+          <T grow={1} shrink minW={0} {...s.obcCardFine}>
+            {t("onboarding.chat.signin.chatgptWaiting")}
+          </T>
+          <Button size="small" variant="ghost" onClick={card.handleCancel}>
             {t("common.cancel")}
-          </Press>
-        </T>
+          </Button>
+        </row>
       ) : card.error ? (
         <T w="full" {...s.obcCardFine} {...s.obcCardFineError} role="alert">
           {card.error}
@@ -160,9 +163,14 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
       ) : null}
 
       <row {...s.obcActions}>
-        <Button variant="primary" size="large" disabled={!active || busyOption !== null} onClick={card.handleContinue}>
-          {t("common.continue")}
+        <Button variant="primary" size="large" disabled={!active || busyOption !== null} onClick={card.selfHosted ? card.openExtras : () => card.startChatting(onStartChat)}>
+          {t(card.selfHosted ? "common.continue" : "onboarding.chat.extras.start")}
         </Button>
+        {!card.selfHosted ? (
+          <Button variant="ghost" size="small" disabled={!active || busyOption !== null} onClick={card.openExtras}>
+            {t("onboarding.chat.signin.setupExtras")}
+          </Button>
+        ) : null}
         <row {...s.obcActionsSpacer} />
         {card.apiKeysAvailable ? (
           <Press {...s.obcActionsLink} {...(keyForm.open ? { color: tokens.c.textStrong } : null)} disabled={!active || (busyOption !== null && busyOption !== "apikey")} onPress={keyForm.toggle}>
@@ -171,7 +179,7 @@ export function SignInCard({ active, answered, onAnswer }: SignInCardProps) {
         ) : null}
         {card.signIn ? (
           <Press {...s.obcActionsLink} disabled={!active} onPress={card.signIn}>
-            {t("onboarding.chat.signin.signIn")}
+            {t("onboarding.chat.signin.signInToStella")}
           </Press>
         ) : null}
       </row>

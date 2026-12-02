@@ -36,7 +36,8 @@ import kotlin.math.roundToInt
  * What only the app can answer about files and the clipboard, as ios/StellaRune/Pickers.swift:
  * - `dialog.openFile {multi, filters?, source?}` (the composer's add button, a view's
  *   `stella.pickFile`): the photo picker or the system file picker, each pick copied into its own
- *   folder under `files/picked/` (photos as JPEG), in the order picked; the paths are the reply.
+ *   folder under `files/picked/` (pictures made small enough to send, `PickedImages`), in the
+ *   order picked; the paths are the reply.
  * - `file.saveAs {path, name, type}` (a view's `saveFile`): the system's Create Document screen,
  *   the file written to where the person chose and closed before the reply `{name, uri}`; `null`
  *   when they cancel.
@@ -50,7 +51,6 @@ import kotlin.math.roundToInt
  */
 object Pickers {
   private const val MAX_PHOTOS = 10
-  private const val MAX_EDGE = 2576
   /** How long a pick waits in `files/picked/` for its message to be sent or the pick removed. */
   private const val STAGED_DAYS = 14L
   private val main = Handler(Looper.getMainLooper())
@@ -293,27 +293,17 @@ object Pickers {
       val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
       name = (if (type.startsWith("video/")) "VID_" else "IMG_") + stamp + (ext?.let { ".$it" } ?: "")
     }
-    // Photos as JPEG (HEIC, AVIF and the like aren't something every model reads); GIFs keep
-    // their frames, videos and other files are copied as they are.
-    if (type.startsWith("image/") && type != "image/jpeg" && type != "image/gif") {
-      // Decoded straight at the size chat images send at (CHAT_IMAGE_MAX_EDGE in
-      // packages/contracts/chat-image-limits.ts): a 50 MP photo decoded whole is 200 MB.
-      val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, uri)) { d, info, _ ->
-        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val (w, h) = info.size.width to info.size.height
-        val k = MAX_EDGE.toDouble() / max(max(w, h), 1)
-        if (k < 1) d.setTargetSize(max(1, (w * k).roundToInt()), max(1, (h * k).roundToInt()))
-      }
-      val dest = File(dir, name.substringBeforeLast('.') + ".jpg")
-      dest.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-      bitmap.recycle()
-      return dest
-    }
     if (!name.contains('.')) {
       MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
     }
     val dest = File(dir, name)
     (cr.openInputStream(uri) ?: error("unreadable")).use { input -> dest.outputStream().use { input.copyTo(it) } }
+    // Pictures made small enough to send (`PickedImages`, as iOS does): one within the limits
+    // stays as it is; a bigger one, HEIC or AVIF becomes a JPEG (a PNG with see-through parts).
+    // Videos and other files are sent as they are.
+    if (PickedImages.isImage(type)) {
+      PickedImages.fit(dest, name.substringBeforeLast('.'))?.let { return it }
+    }
     return dest
   }
 

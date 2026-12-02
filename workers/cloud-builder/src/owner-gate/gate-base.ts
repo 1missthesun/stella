@@ -64,7 +64,6 @@ import {
   dispatchesTableDdl,
 } from "./schema.js";
 import { withTimeout, log } from "./support.js";
-import { GateProbe } from "./residency-probe.js";
 
 export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   protected schemaReady = false;
@@ -93,17 +92,8 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
   protected cloudChatReaderPreparationState?: Map<string, Promise<void>>;
   protected cloudChatReaderPreparedState?: Set<string>;
 
-  /** TEMPORARY one-day residency diagnostic; see residency-probe.ts. */
-  readonly residencyProbe: GateProbe;
-
   constructor(ctx: DurableObjectState, env: OwnerGateEnv) {
-    const residencyProbe = new GateProbe(
-      () => ctx.id.name ?? "",
-      (event, fields) => log("info", event, fields),
-    );
-    super(ctx, residencyProbe.env(env));
-    this.residencyProbe = residencyProbe;
-    residencyProbe.watchWaitUntil(ctx);
+    super(ctx, env);
     try {
       ctx.setWebSocketAutoResponse(
         new WebSocketRequestResponsePair(

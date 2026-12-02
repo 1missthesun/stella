@@ -243,8 +243,6 @@ import {
   trustedOwnerCaller,
 } from "./owner-gate/support.js";
 import { OwnerGateCloudDispatch } from "./owner-gate/cloud-dispatch.js";
-import { installGateProbe } from "./owner-gate/residency-probe.js";
-import { DurableObject } from "cloudflare:workers";
 
 /** Marks a canceled record that only holds a withdrawn send's idempotency key. */
 const WITHDRAWN_KEY_FINGERPRINT = "withdrawn-key";
@@ -2756,6 +2754,3 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
   }
 }
-
-// TEMPORARY one-day residency diagnostic; see owner-gate/residency-probe.ts.
-installGateProbe(OwnerGate, DurableObject.prototype, (self) => (self as OwnerGate).residencyProbe);

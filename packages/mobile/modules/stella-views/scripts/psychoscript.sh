@@ -12,10 +12,10 @@
 # toLocale*String and localeCompare, optional since upstream #153).
 set -euo pipefail
 
-# 1missthesun/psychoscript stella-views-perf: anomalyco dev dec90d1 merged onto our six perf commits from
+# 1missthesun/psychoscript stella-views-perf: anomalyco dev b39f44e merged onto our six perf commits from
 # upstream's opencode-carrier branch (the rev desktop-rune/engine/Cargo.toml pins).
 REPO=https://github.com/1missthesun/psychoscript
-REV=afe04d3e371c1f4317da348ab429b4081a952e65
+REV=bad669396ab8e8957a8fdcf084b2c82eb1513201
 platform="${1:?usage: psychoscript.sh ios|android}"
 module="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"

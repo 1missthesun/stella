@@ -362,7 +362,13 @@ export type ViewNotice = { filePath: string; kind: "copied" };
  * The local desktop Apps among the running views: an App whose file is on this computer with a helper
  * beside it (view-helpers.ts). Only they reach this computer's loopback, their helper and folders.
  */
-type LocalApps = { fileOf: (viewId: string) => string | null; helpers: ViewHelpers };
+type LocalApps = {
+  /** The App's file when the view is a local desktop App whose helper Stella saved here (unchanged since). */
+  fileOf: (viewId: string) => string | null;
+  /** Why the helper beside this view doesn't run, when one is there. */
+  refusal: (viewId: string) => string | null;
+  helpers: ViewHelpers;
+};
 
 const localAppOnly = (method: string) => `${method} works only in a desktop App with a local helper (the view tool's helper), on the computer it was made on`;
 
@@ -461,24 +467,25 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
     fetch: async ([url, init], context) => {
       const target = new URL(string(url));
       const options = (init ?? {}) as { method?: string; headers?: Record<string, string>; body?: unknown };
-      let headers = options.headers;
-      // A local desktop App reaches this computer's loopback (its helper); every other view, the public internet only.
-      const app = isLoopbackHost(target.hostname) ? apps.fileOf(context.viewId) : null;
-      const helper = app ? apps.helpers.endpoint(app) : null;
-      if (helper && Number(target.port) === helper.port) headers = { ...headers, [HELPER_TOKEN_HEADER]: helper.token };
+      const headers = options.headers;
+      // A local desktop App also reaches its own helper (that endpoint only, with its token, checked at
+      // every redirect hop); every other view, and every other address, the public internet only.
+      const app = apps.fileOf(context.viewId);
+      const endpoint = app ? apps.helpers.endpoint(app) : null;
+      const helper = endpoint ? { port: endpoint.port, headers: { [HELPER_TOKEN_HEADER]: endpoint.token } } : null;
       return await publicFetch(
         target,
         { ...(options.method ? { method: string(options.method) } : {}), ...(headers ? { headers } : {}), ...(typeof options.body === "string" ? { body: options.body } : {}) },
-        { allowPrivate: process.env.STELLA_VIEWS_LOCAL_NETWORK === "1", allowLoopback: app !== null, timeoutMs: app ? 300_000 : 30_000, maxBytes: 8 * 1024 * 1024 },
+        { allowPrivate: process.env.STELLA_VIEWS_LOCAL_NETWORK === "1", helper, timeoutMs: app && isLoopbackHost(target.hostname) ? 300_000 : 30_000, maxBytes: 8 * 1024 * 1024 },
       );
     },
     "helper.url": async (_args, context) => {
       const app = apps.fileOf(context.viewId);
-      if (!app) throw new Error(localAppOnly("stella.helper()"));
+      if (!app) throw new Error(apps.refusal(context.viewId) ?? localAppOnly("stella.helper()"));
       return await apps.helpers.url(app);
     },
     pickFolder: async (_args, context) => {
-      if (!apps.fileOf(context.viewId)) throw new Error(localAppOnly("pickFolder"));
+      if (!apps.fileOf(context.viewId)) throw new Error(apps.refusal(context.viewId) ?? localAppOnly("pickFolder"));
       const picked = await engine.dialog.openFolder({});
       const path = picked?.[0];
       return path ? { path, name: basename(path) } : null;
@@ -744,9 +751,10 @@ export function createViewsHost(engine: Engine, on: On) {
   });
   const noticeListeners = new Set<(notice: ViewNotice) => void>();
   const helpers = createViewHelpers(dataDir);
-  /** A desktop App of this computer's (its file here, a helper beside it): not a reply's block, a preview, or a view from elsewhere. */
-  const isLocalApp = (entry: Entry): boolean =>
-    !entry.remote && entry.preview === undefined && !isInlineViewPath(entry.filePath) && isLocalViewFile(entry.filePath) && helpers.has(entry.filePath);
+  /** A local view of this computer's: not a reply's block, a preview, or a view from elsewhere. */
+  const isLocalFile = (entry: Entry): boolean => !entry.remote && entry.preview === undefined && !isInlineViewPath(entry.filePath) && isLocalViewFile(entry.filePath);
+  /** A desktop App of this computer's: a local view with a helper beside it that Stella saved here, unchanged since (helpers.has). */
+  const isLocalApp = (entry: Entry): boolean => isLocalFile(entry) && helpers.has(entry.filePath);
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = [...entries.values()].find((e) => e.session.id === viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
@@ -755,6 +763,13 @@ export function createViewsHost(engine: Engine, on: On) {
       for (const entry of entries.values()) {
         if (entry.session.id !== viewId) continue;
         return isLocalApp(entry) ? entry.filePath : null;
+      }
+      return null;
+    },
+    refusal: (viewId) => {
+      for (const entry of entries.values()) {
+        if (entry.session.id !== viewId) continue;
+        return isLocalFile(entry) ? helpers.refusal(entry.filePath) : null;
       }
       return null;
     },

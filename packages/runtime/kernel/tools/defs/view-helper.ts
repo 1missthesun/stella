@@ -7,7 +7,8 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
-import { VIEW_FILE_RE, viewKey } from "@stella/views/paths";
+import { trustViewHelper } from "@stella/views/helper-trust";
+import { VIEW_FILE_RE } from "@stella/views/paths";
 import { bunExecutable } from "../../shared/bun-executable.js";
 import { sleepWithAbort } from "../effect-runtime.js";
 
@@ -84,9 +85,15 @@ export async function readViewHelper(viewFile: string): Promise<ViewHelperArgs |
   return null;
 }
 
-/** Writes the helper beside the App's file (replacing one in another language); `putBack` undoes it. */
-export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs): Promise<{ name: string; putBack: () => Promise<void> }> {
+/**
+ * Writes the helper beside the App's file (replacing one in another language) and authorizes it: the
+ * desktop runs a helper only while it matches what this recorded (@stella/views/helper-trust), so a
+ * helper file that arrived any other way never runs. The record goes first, so the open App's reload of
+ * the new file finds it trusted. `putBack` undoes both.
+ */
+export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs, stellaDataDir: string): Promise<{ name: string; putBack: () => Promise<void> }> {
   const target = helperPath(viewFile, extensionOf(helper.language));
+  const untrust = await trustViewHelper(stellaDataDir, viewFile, target, helper.source);
   const before = new Map<string, string>();
   for (const ext of EXTENSIONS) {
     const file = helperPath(viewFile, ext);
@@ -101,6 +108,7 @@ export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs):
     putBack: async () => {
       await fs.rm(target, { force: true });
       for (const [file, text] of before) await fs.writeFile(file, text, "utf8");
+      await untrust();
     },
   };
 }
@@ -194,21 +202,28 @@ const appHelperRunning = async (pidDir: string, viewFile: string): Promise<boole
 };
 
 /**
- * Starts the helper once, as the App will when it opens (same command, env, data folder), checks it
- * listens on its PORT and answers an HTTP request there, then stops it with everything it started.
- * It runs from a copy beside the App's file, so an open App's helper isn't restarted by it.
+ * Starts the helper once, as the App will when it opens (same command and env), checks it listens on its
+ * PORT and answers an HTTP request there, then stops it with everything it started. It runs from a copy
+ * beside the App's file, so an open App's helper isn't restarted by it, and with a fresh, empty data
+ * folder of its own (deleted after), never the App's: a version that is refused can't have migrated or
+ * written the App's data, and it can't race the running helper over it.
  * Returns why it didn't work, with the helper's own output, or how long it took to answer.
  */
 export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, stellaDataDir: string): Promise<{ ok: true; ms: number } | { ok: false; message: string }> {
   const ext = extensionOf(helper.language);
   const tryFile = `${viewFile.replace(VIEW_FILE_RE, "")}.helper-check.${ext}`;
   const name = path.basename(helperPath(viewFile, ext));
-  const data = path.join(stellaDataDir, "views", "helper-data", viewKey(viewFile));
   const pidDir = path.join(stellaDataDir, "views", "helper-pids");
   await fs.mkdir(path.dirname(viewFile), { recursive: true });
-  const hadData = await fs.access(data).then(() => true, () => false);
-  await fs.mkdir(data, { recursive: true });
-  let worked = false;
+  const checks = path.join(stellaDataDir, "views", "helper-check");
+  await fs.mkdir(checks, { recursive: true });
+  // A check whose process died mid-run left its folder: clear those an hour old.
+  for (const name of await fs.readdir(checks).catch(() => [] as string[])) {
+    const dir = path.join(checks, name);
+    const stat = await fs.stat(dir).catch(() => null);
+    if (stat && Date.now() - stat.mtimeMs > 3_600_000) await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  const data = await fs.mkdtemp(path.join(checks, "run-"));
   await fs.writeFile(tryFile, helper.source, "utf8");
   const port = await freePort();
   const token = randomUUID().replace(/-/gu, "");
@@ -284,7 +299,6 @@ export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, st
     const ms = Date.now() - started;
     await pause(TRY_SETTLE_MS);
     if (exit) return await failed(`answered once, then ${exit}`);
-    worked = true;
     return { ok: true, ms };
   } finally {
     process.off("exit", stopOnExit);
@@ -297,7 +311,6 @@ export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, st
     }
     if (record) await fs.rm(record, { force: true });
     await fs.rm(tryFile, { force: true });
-    // A helper that never worked leaves no folder of its own behind (rmdir only takes an empty one).
-    if (!worked && !hadData) await fs.rmdir(data).catch(() => undefined);
+    await fs.rm(data, { recursive: true, force: true }).catch(() => undefined);
   }
 }

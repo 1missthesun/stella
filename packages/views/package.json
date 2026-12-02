@@ -13,6 +13,7 @@
     "./types/view.d.ts": "./types/view.d.ts",
     "./files": "./src/files.ts",
     "./paths": "./src/paths.ts",
+    "./helper-trust": "./src/helper-trust.ts",
     "./conversation": "./src/conversation.ts",
     "./history": "./src/history.ts",
     "./icons": "./src/icons.ts",

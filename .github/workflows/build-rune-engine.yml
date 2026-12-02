@@ -27,37 +27,41 @@ env:
   PROFILE: ${{ inputs.profile || 'dist' }}
 
 jobs:
+  # Pushes skip macOS: Stella's darwin engines are built on the Mac, and hosted macOS runners are often
+  # unavailable ("not acquired"), which turned every push run red. Run the workflow by hand for all six.
+  # The lists are picked here because a matrix `exclude` on an include-only matrix drops every job.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      engines: ${{ steps.pick.outputs.engines }}
+      launchers: ${{ steps.pick.outputs.launchers }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          engines='[
+            {"platform":"linux-x64","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
+            {"platform":"linux-arm64","runner":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu"},
+            {"platform":"darwin-arm64","runner":"macos-15","target":"aarch64-apple-darwin"},
+            {"platform":"darwin-x64","runner":"macos-15","target":"x86_64-apple-darwin"},
+            {"platform":"win-x64","runner":"windows-2025","target":"x86_64-pc-windows-msvc","exe":".exe"},
+            {"platform":"win-arm64","runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","exe":".exe"}]'
+          launchers='[{"os":"linux","runner":"ubuntu-24.04"},{"os":"windows","runner":"ubuntu-24.04"},{"os":"macos","runner":"macos-15"}]'
+          if [ "$EVENT" = push ]; then
+            engines=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<<"$engines")
+            launchers=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<<"$launchers")
+          fi
+          echo "engines=$(jq -c . <<<"$engines")" >> "$GITHUB_OUTPUT"
+          echo "launchers=$(jq -c . <<<"$launchers")" >> "$GITHUB_OUTPUT"
+
   engine:
     name: engine (${{ matrix.platform }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - platform: darwin-arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-          - platform: darwin-x64
-            runner: macos-15
-            target: x86_64-apple-darwin
-          - platform: win-x64
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            exe: .exe
-          - platform: win-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            exe: .exe
-        # Pushes skip macOS: Stella's darwin engines are built on the Mac, and hosted macOS runners are often
-        # unavailable ("not acquired"), which turned every push run red. Run the workflow by hand for all six.
-        exclude:
-          - platform: ${{ github.event_name == 'push' && 'darwin-arm64' || 'none' }}
-          - platform: ${{ github.event_name == 'push' && 'darwin-x64' || 'none' }}
+        include: ${{ fromJSON(needs.plan.outputs.engines) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -389,18 +393,11 @@ jobs:
 
   launchers:
     name: launcher compiles (${{ matrix.os }})
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: linux
-            runner: ubuntu-24.04
-          - os: windows
-            runner: ubuntu-24.04
-          - os: macos
-            runner: macos-15
-        exclude:
-          - os: ${{ github.event_name == 'push' && 'macos' || 'none' }}
+        include: ${{ fromJSON(needs.plan.outputs.launchers) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

@@ -10,6 +10,21 @@ export class UiStateService {
     bind(deps) {
         this.deps = deps;
     }
+    /** Plain copy for a host swap's handover. */
+    snapshot() {
+        return { ...this.state };
+    }
+    /** Takes over the previous host generation's state: the window keeps its selection across a swap and only sends changes. */
+    adopt(previous) {
+        if (!previous || typeof previous !== 'object')
+            return;
+        if (previous.mode === 'chat' || previous.mode === 'voice')
+            this.state.mode = previous.mode;
+        if (typeof previous.conversationId === 'string' || previous.conversationId === null)
+            this.state.conversationId = previous.conversationId;
+        if (typeof previous.isVoiceRtcActive === 'boolean')
+            this.state.isVoiceRtcActive = previous.isVoiceRtcActive;
+    }
     update(partial) {
         Object.assign(this.state, partial);
         this.broadcast();

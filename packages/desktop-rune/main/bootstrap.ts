@@ -150,6 +150,10 @@ export const bootstrapMainProcess = () => {
     startupRuntimeWarmupDelayMs: STARTUP_RUNTIME_WARMUP_DELAY_MS,
   });
   (context.state as Record<string, unknown>).handover = handover;
+  if (handover?.uiState) {
+    (context as { services?: { uiStateService?: { adopt(previous: unknown): void } } })
+      .services?.uiStateService?.adopt(handover.uiState);
+  }
 
   if (install === "harness") {
     (globalThis as { __stellaHarnessContext?: unknown }).__stellaHarnessContext = context;

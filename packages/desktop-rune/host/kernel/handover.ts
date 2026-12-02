@@ -74,6 +74,12 @@ export type HostHandover = {
     lastPublishedState?: unknown;
     pendingCommit?: boolean;
   };
+  /** Main's copy of the window's UI state (selected conversation, mode), which the window only sends on change. */
+  uiState?: {
+    mode: "chat" | "voice";
+    conversationId: string | null;
+    isVoiceRtcActive: boolean;
+  };
 };
 
 export type HandoverValidation =

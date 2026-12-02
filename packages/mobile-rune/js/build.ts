@@ -171,6 +171,32 @@ const COMPUTER_CHAT_FILES = new Map<string, (text: string) => string>([
     },
   ],
   [
+    // Not a computer's chats: a finished media job's file, which Electron saves on a computer and
+    // the phone saves into its own Documents (js/media-outputs.ts). Without it a card whose
+    // picture was made in the cloud stayed on "Generating image…".
+    path.join(DESKTOP_UI_SRC, "app/media/media-output.ts"),
+    (text) => {
+      const read = "const saveApi = window.electronAPI?.media?.saveOutput;";
+      if (text.split(read).length !== 2) throw new Error("media outputs: media-output.ts no longer reads window.electronAPI?.media?.saveOutput once as before");
+      return text.replace(
+        read,
+        "const saveApi = (globalThis as { __stellaMediaOutputs?: { saveOutput: (url: string, fileName: string) => Promise<{ ok: boolean; path?: string; error?: string }> } }).__stellaMediaOutputs?.saveOutput;",
+      );
+    },
+  ],
+  [
+    // The other half: a card reads the file it saved there, where any other path is read from the Drive.
+    path.join(DESKTOP_UI_SRC, "shared/hooks/use-display-file-data.ts"),
+    (text) => {
+      const read = "    const copy = await readDeviceFileCopy(filePath, maxBytes);";
+      if (text.split(read).length !== 2) throw new Error("media outputs: use-display-file-data.ts no longer reads readDeviceFileCopy once as before");
+      return text.replace(
+        read,
+        `    const saved = (globalThis as { __stellaMediaOutputs?: { read: (path: string, maxBytes?: number) => DisplayFileRead | null } }).__stellaMediaOutputs?.read(filePath, maxBytes);\n    if (saved) return saved;\n${read}`,
+      );
+    },
+  ],
+  [
     path.join(DESKTOP_UI_SRC, "features/cloud/use-cloud-chat-bridge.tsx"),
     (text) => {
       const webShell = "const webShell = isWebShell();";

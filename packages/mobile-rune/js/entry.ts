@@ -24,6 +24,7 @@ import { watchSignInAfterUpdate } from "./migration";
 import { importLegacyOutbox } from "./legacy-import";
 import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
+import { phoneMediaOutputs } from "./media-outputs";
 import { errorFrames, installDiagnostics } from "./diagnostics";
 import { StartupError, StartupGuard } from "../ui/phone/StartupError";
 import { recheckConnectivity } from "./connectivity";
@@ -47,6 +48,8 @@ try {
   (globalThis as { __stellaConversationCache?: unknown }).__stellaConversationCache = conversationCache;
   // The preview cards under a reply for its Drive pictures, videos and pages.
   (globalThis as { __stellaChatEvidence?: unknown }).__stellaChatEvidence = phoneChatEvidence;
+  // A finished media job's file (a generated picture), saved on the phone for its card to show.
+  (globalThis as { __stellaMediaOutputs?: unknown }).__stellaMediaOutputs = phoneMediaOutputs;
   onEngineEvent("appearance", (a: any) => {
     dom.setAppearance({ dark: !!a.dark });
     notePhoneAppearance(a);

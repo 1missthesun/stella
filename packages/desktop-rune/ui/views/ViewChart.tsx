@@ -201,7 +201,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     return frame(
       160,
       <col w="full" h={height}>
-        <vector w={width} h={height} viewBox={[width, height]} paths={paths} inert />
+        <vector w={width} h={height} viewBox={[width, height]} paths={paths} cache={still} inert />
         {data.map((row, i) => (
           <text key={`l${i}`} {...LABEL} size={fontSize.sm} color={t.c.foreground} absolute={{ left: 0, top: i * bandH + bandH / 2 - 9 }} w={labelW - 8} nowrap truncate inert>
             {String(row[xKey] ?? "")}

@@ -263,14 +263,18 @@ function FilmstripTile({ entry, current, fromId, near, corners, cut }: { entry: 
 /** Floating horizontal Liquid Glass filmstrip: 0 px when closed, smoothly revealed above the 3-element row on tap. */
 function FloatingFilmstrip({ item, items, index, sets, set, viewportWidth }: { item: DisplayTab; items: readonly FileEntry[]; index: number; sets: readonly StripSet[]; set: StripSet | null; viewportWidth: number }) {
   const current = items[index] ?? null;
+  // Reveal the open item once: when it opens or another takes its place. Keyed by the tile id,
+  // not the entry object: every chat event and file-index change rebuilds the entries, and
+  // revealing again on each would halt the user's scrolling and pull the strip back.
+  const currentTile = current ? filmstripItemId(current) : null;
 
   useLayoutEffect(() => {
     deferStripThumbnails();
   }, [item.id]);
 
   useEffect(() => {
-    if (current) void stella.engine.scroll.intoView(filmstripItemId(current)).catch(() => {});
-  }, [current]);
+    if (currentTile) void stella.engine.scroll.intoView(currentTile).catch(() => {});
+  }, [currentTile]);
 
   return (
     <FloatingFilmstripShell item={item} items={items} index={index} sets={sets} set={set} maxWidth={viewportWidth - STRIP_SIDE_MARGIN * 2} />
@@ -304,7 +308,8 @@ function FloatingFilmstripShell({ item, items, index, sets, set, maxWidth }: { i
       exit={{ opacity: 0, y: 10, scale: 0.97, dur: 0.16 }}
     >
       <GlassSheen radius={22} />
-      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={FLUSH_SET_GAP} px={6} py={6} minW={0} shrink clip={14} scrollX>
+      {/* Items joining or leaving land at once (`instant`), preventing scroll-anchoring creep. */}
+      <row id="phone-viewer-filmstrip-list" role="list" align="center" gap={FLUSH_SET_GAP} px={6} py={6} minW={0} shrink clip={14} scrollX instant>
         {sets.map((run) => {
           const count = run.end - run.start;
           return (

@@ -150,7 +150,7 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
   // Over the phone's plain chat background the bare glass all but vanishes; packages/mobile rings it, lifts it and tints the chevron.
   const phone = onPhone();
   return (
-    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
       {shown ? (
         <box
           role="button"
@@ -492,7 +492,6 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   />
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + composerBottom} onPress={jumpToBottom} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
@@ -522,6 +521,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               {renderComposer(null)}
             </col>
           </col>
+          <ScrollToBottomSlot
+            flags={flags}
+            hidden={assistantReplyPeek.visible || timelineAway || scroll.isOpeningScroll || Boolean(focus)}
+            bottom={composerStackH + composerBottom}
+            onPress={jumpToBottom}
+          />
         </col>
         {onPhone() ? <PhoneScrollIndicator scrollId={(list as unknown as RuneChatListBinding).scrollId} bottomInset={composerStackH} /> : <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />}
       </row>

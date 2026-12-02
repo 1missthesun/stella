@@ -41,6 +41,7 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const views = globalThis.stella.views;
   const key = `${filePath}\n${version}\n${tk.dark ? "dark" : "light"}`;
   const [still, setStill] = useState<ViewChild | null>(() => stills.get(key) ?? null);
+  const [settled, setSettled] = useState(() => stills.has(key));
   const [failed, setFailed] = useState(false);
   const theme = useMemo(() => ({ dark: tk.dark, accent: tk.c.interactive, platform: "desktop" as const }), [tk]);
   const themeRef = useRef(theme);
@@ -52,7 +53,9 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
   const onScreen = active && !covered && inViewport;
   const kept = stills.get(key) ?? null;
   useEffect(() => {
-    setStill(stills.get(key) ?? null);
+    const next = stills.get(key) ?? null;
+    setStill(next);
+    setSettled(next !== null);
     setFailed(false);
   }, [key]);
   useEffect(() => {
@@ -63,7 +66,10 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       timer = null;
-      if (last) keepStill(key, last);
+      if (last) {
+        keepStill(key, last);
+        setSettled(true);
+      }
       release?.();
       release = null;
     };
@@ -95,9 +101,13 @@ export const ViewPreviewCard = memo(function ViewPreviewCard({ filePath, title, 
     <col w={VIEW_TILE_W} gap={5}>
       <box w="full" h={MEDIA_TILE_HEIGHT} radius={radius.lg} clip={radius.lg} fill={tk.c.background}>
         {still ? (
-          <col absolute={{ left: 0, top: 0 }} w={DESIGN_W} h={DESIGN_H} pad={DESIGN_PAD} scale={SCALE} origin={[0, 0]} inert enter={{ opacity: 0, dur: 0.2, bounce: 0 }}>
-            <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} />
-          </col>
+          // Once settled, cache the scaled preview tree as a single tile bitmap so scrolling past
+          // multiple View cards composites one quad per card instead of hundreds of scaled instances.
+          <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} clip={radius.lg} cache={settled} inert>
+            <col absolute={{ left: 0, top: 0 }} w={DESIGN_W} h={DESIGN_H} pad={DESIGN_PAD} scale={SCALE} origin={[0, 0]} inert enter={{ opacity: 0, dur: 0.2, bounce: 0 }}>
+              <ViewRoot tree={still} dispatch={NOOP} scope={scope} maxHeight={DESIGN_H - DESIGN_PAD * 2} />
+            </col>
+          </box>
         ) : (
           <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center>
             <Icon icon={withStroke(Icons.stella.AppWindowMac, 1.6)} size={22} color={failed ? tk.c.textMuted : tk.c.border} />

@@ -33,8 +33,11 @@ const CONTENT_LENS: f32 = 4.0;
 
 /// How far a lens's shadow and rim may paint past its shape, in points.
 const GLASS_BLEED: f32 = 28.0;
-/// How far past its shape a lens reads, before its frost: its bleed and rim bend.
+/// A lens with no drop shadow paints only its anti-aliased edge (2 pt fringe).
+const GLASS_BLEED_SHADOWLESS: f32 = 2.0;
+/// How far past its shape a lens reads, before its frost: its bleed and rim/local-luminance bend.
 const GLASS_REACH: f32 = GLASS_BLEED + 16.0;
+const GLASS_REACH_SHADOWLESS: f32 = GLASS_BLEED_SHADOWLESS + 16.0;
 /// How far a group's union bulges past its members' shapes where they bridge (rune-fx
 /// prepares a union's bounds 28 pt out).
 const UNION_BRIDGE: f32 = 28.0;
@@ -509,11 +512,13 @@ fn layer_slot(id: u32, i: usize, s: &FxSpec, p: &Props) -> El {
         e = e.effect_backdrop(true);
     }
     if let Effect::Glass { lens, morph, .. } = &s.effect {
-        e = e.effect_bleed(GLASS_BLEED);
+        let bleed = if lens.shadow > 0.0 { GLASS_BLEED } else { GLASS_BLEED_SHADOWLESS };
+        let reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
+        e = e.effect_bleed(bleed);
         // A lens reads the page only around itself (its rim bend and frost); a morphing one is
         // drawn between two rects, so it keeps the whole copy.
         if morph.is_none() && lens.magnification >= 1.0 {
-            e = crate::windows::backdrop_reach(e, GLASS_REACH + 4.0 * lens.frost_blur_pt());
+            e = crate::windows::backdrop_reach(e, reach + 4.0 * lens.frost_blur_pt());
         }
     }
     // A fade would draw the lens in a layer of its own, with no backdrop to bend; the morph is
@@ -1666,7 +1671,8 @@ impl Compositor<Win> for Comp {
                                 }
                                 // A minifying lens reads past its edges, so it keeps its element's copy.
                                 if lens.magnification >= 1.0 {
-                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: GLASS_REACH + 4.0 * lens.frost_blur_pt(), scale: k };
+                                    let base_reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
+                                    let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: base_reach + 4.0 * lens.frost_blur_pt(), scale: k };
                                     r.cover(shape.rect, 0.0);
                                     if let Some(second) = lens.second {
                                         r.cover(second.rect, 0.0);
@@ -1798,48 +1804,92 @@ impl Compositor<Win> for Comp {
             TRIGGER_SYNC.with(|sync| sync.borrow_mut().insert(win, want_hidden_triggers));
             moving = true;
         }
-        // A glass group draws as one surface at its first member, so every member's content stays
-        // over it: the others' shapes join its union. It is drawn as the member the others grow out
-        // of (`morphFrom` within the group, as the chat's jump button out of the composer), with that
-        // one's look and its backdrop measured where it is.
+        // A glass group draws bridging members as one surface at their first member, so every
+        // member's content stays over it: the others' shapes join its union. Members whose gap
+        // exceeds their smooth-union radius (`smin` is exact `min` everywhere inside both shapes,
+        // e.g. a settled scroll-to-bottom button floating well clear of the composer) stay
+        // separate single-shape lenses instead of ballooning one quad and blur lane over the gap.
         grouped.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let node_at = |l: usize| glass_layer_nodes.iter().find(|g| g.0 == l).map(|g| g.1);
+        let rect_gap = |a: rune_fx::Rect, b: rune_fx::Rect| {
+            let dx = (a.x - (b.x + b.w)).max(b.x - (a.x + a.w)).max(0.0);
+            let dy = (a.y - (b.y + b.h)).max(b.y - (a.y + a.h)).max(0.0);
+            dx.hypot(dy)
+        };
+        let union_k_of = |l: usize, layers: &[FxLayer]| match layers[l].fx {
+            Fx::Distort(rune_fx::DistortParams::Lens(lens)) => lens.union_k,
+            _ => 0.0,
+        };
         for run in grouped.chunk_by(|a, b| a.0 == b.0) {
-            let Some(lead) = run.iter().find(|m| layers[m.1].opacity > 0.0).map(|m| m.1) else { continue };
-            let grown_from = |l: usize| {
-                let Some(n) = node_at(l) else { return false };
-                run.iter().any(|o| o.1 != l && node_at(o.1).and_then(|on| morphs.get(&on)).is_some_and(|m| m.trigger_node == Some(n)))
-            };
-            let body = run.iter().map(|m| m.1).find(|&l| l != lead && layers[l].opacity > 0.0 && grown_from(l));
-            let mut members: Vec<(usize, Shape)> = run.iter().map(|m| (m.1, m.2)).collect();
-            if let Some(body) = body {
-                // The body's layer moves to the lead's place and the lead's to the body's, which
-                // joins the union below; what each measures is reported for the node it shows.
-                layers.swap(lead, body);
-                slots.swap(lead, body);
-                reaches.swap(lead, body);
-                for w in watched.iter_mut() {
-                    w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
-                }
-                let (a, b) = (members.iter().position(|m| m.0 == lead), members.iter().position(|m| m.0 == body));
-                if let (Some(a), Some(b)) = (a, b) {
-                    let (sa, sb) = (members[a].1, members[b].1);
-                    members[a].1 = sb;
-                    members[b].1 = sa;
-                }
+            let active: Vec<(usize, Shape)> = run.iter().filter(|m| layers[m.1].opacity > 0.0).map(|m| (m.1, m.2)).collect();
+            if active.len() < 2 {
+                continue;
             }
-            let mut union = GlassUnion::EMPTY;
-            for &(l, shape) in &members {
-                if l != lead && layers[l].opacity > 0.0 {
-                    union.push(shape);
-                    layers[l].opacity = 0.0;
-                    if let Some(r) = reaches[lead].as_mut() {
-                        r.cover(shape.rect, UNION_BRIDGE);
+            // Partition visible group members into connected components whose rects are within
+            // smooth-union reach (`gap < union_k + 1 pt`).
+            let mut visited = vec![false; active.len()];
+            for seed in 0..active.len() {
+                if visited[seed] {
+                    continue;
+                }
+                let mut stack = vec![seed];
+                let mut comp: Vec<(usize, Shape)> = Vec::new();
+                visited[seed] = true;
+                while let Some(i) = stack.pop() {
+                    comp.push(active[i]);
+                    let (li, si) = active[i];
+                    let ki = union_k_of(li, &layers);
+                    for j in 0..active.len() {
+                        if visited[j] {
+                            continue;
+                        }
+                        let (lj, sj) = active[j];
+                        let k = ki.max(union_k_of(lj, &layers));
+                        if k > 0.0 && rect_gap(si.rect, sj.rect) < k + 1.0 {
+                            visited[j] = true;
+                            stack.push(j);
+                        }
                     }
                 }
-            }
-            if !union.is_empty() {
-                slots[lead] = slots[lead].union(union);
+                if comp.len() < 2 {
+                    continue;
+                }
+                comp.sort_by_key(|m| m.0);
+                let lead = comp[0].0;
+                let grown_from = |l: usize| {
+                    let Some(n) = node_at(l) else { return false };
+                    comp.iter().any(|o| o.0 != l && node_at(o.0).and_then(|on| morphs.get(&on)).is_some_and(|m| m.trigger_node == Some(n)))
+                };
+                let body = comp.iter().map(|m| m.0).find(|&l| l != lead && grown_from(l));
+                if let Some(body) = body {
+                    // The body's layer moves to the lead's place and the lead's to the body's, which
+                    // joins the union below; what each measures is reported for the node it shows.
+                    layers.swap(lead, body);
+                    slots.swap(lead, body);
+                    reaches.swap(lead, body);
+                    for w in watched.iter_mut() {
+                        w.0 = if w.0 == lead { body } else if w.0 == body { lead } else { w.0 };
+                    }
+                    let (a, b) = (comp.iter().position(|m| m.0 == lead), comp.iter().position(|m| m.0 == body));
+                    if let (Some(a), Some(b)) = (a, b) {
+                        let (sa, sb) = (comp[a].1, comp[b].1);
+                        comp[a].1 = sb;
+                        comp[b].1 = sa;
+                    }
+                }
+                let mut union = GlassUnion::EMPTY;
+                for &(l, shape) in &comp {
+                    if l != lead {
+                        union.push(shape);
+                        layers[l].opacity = 0.0;
+                        if let Some(r) = reaches[lead].as_mut() {
+                            r.cover(shape.rect, UNION_BRIDGE);
+                        }
+                    }
+                }
+                if !union.is_empty() {
+                    slots[lead] = slots[lead].union(union);
+                }
             }
         }
         self.animating = moving || layers.iter().any(FxLayer::is_animating);

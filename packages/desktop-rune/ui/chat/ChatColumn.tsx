@@ -127,7 +127,7 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
   const glass = composerGroupGlass(tokens, true);
   const solid = chromeGlass(tokens).controls;
   return (
-    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
       {shown ? (
         <box
           role="button"
@@ -388,7 +388,6 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                   />
                 </UnderGlassContext.Provider>
               </MessageReplyContext.Provider>
-              <ScrollToBottomSlot flags={flags} hidden={assistantReplyPeek.visible} bottom={composerStackH + COMPOSER_BOTTOM} onPress={jumpToBottom} />
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
@@ -407,6 +406,12 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               {renderComposer(null)}
             </col>
           </col>
+          <ScrollToBottomSlot
+            flags={flags}
+            hidden={assistantReplyPeek.visible || scroll.isOpeningScroll || Boolean(focus)}
+            bottom={composerStackH + COMPOSER_BOTTOM}
+            onPress={jumpToBottom}
+          />
         </col>
         <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />
       </row>

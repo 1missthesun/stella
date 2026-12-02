@@ -22,13 +22,13 @@ export function chromeGlass(t: Tokens) {
       return { controls, composer: { fill: composerTint, border: edge } as Material, composerInset: controls, clear: controls, hairline: edge, sheen: undefined };
     }
     const controls: Material = {
-      fx: { glass: { ...base, depth: 60, magnification: 1.03, saturation: t.dark ? 2.8 : 1.9, rim: t.dark ? 0.95 : 0.9, shadow: 0, veil: t.dark ? 0.73 : 0.66, tint: controlsTint, interactive: true } },
+      fx: { glass: { ...base, depth: 60, magnification: 1.03, saturation: t.dark ? 2.8 : 1.9, rim: t.dark ? 0.95 : 0.9, shadow: 0, veil: t.dark ? 0.73 : 0.66, tint: controlsTint, interactive: true, plane: "chrome" } },
       shadows: t.dark
         ? [{ x: 0, y: 1, blur: 3, spread: 0, color: "rgba(0,0,0,0.22)" }, { x: 0, y: 2, blur: 7, spread: -2, color: "rgba(0,0,0,0.20)" }]
         : [{ x: 0, y: 1, blur: 2, spread: 0, color: "rgba(0,0,0,0.05)" }, { x: 0, y: 2, blur: 6, spread: -2, color: "rgba(0,0,0,0.06)" }],
     };
     const composer: Material = {
-      fx: { glass: { ...base, depth: 50, magnification: 1.025, saturation: t.dark ? 2.2 : 1.9, rim: t.dark ? 0.92 : 0.85, shadow: t.dark ? 0.14 : 0.044, veil: 0.72, tint: composerTint, interactive: true } },
+      fx: { glass: { ...base, depth: 50, magnification: 1.025, saturation: t.dark ? 2.2 : 1.9, rim: t.dark ? 0.92 : 0.85, shadow: t.dark ? 0.14 : 0.044, veil: 0.72, tint: composerTint, interactive: true, plane: "chrome" } },
     };
     // Raised clear-lens droplet for the concentric + button nested inside the frosted composer pill:
     // low veil avoids muddy double-veiling while a stronger optical lens + specular rim and delicate
@@ -91,7 +91,7 @@ const COMPOSER_GROUP = "chat-composer";
 export function composerGroupGlass(t: Tokens, grows = false): FxLayer | undefined {
   const fx = chromeGlass(t).composer.fx as { glass: Glass } | undefined;
   if (!fx) return undefined;
-  return { glass: { ...fx.glass, group: COMPOSER_GROUP, spacing: 20, ...(grows ? { morphFrom: COMPOSER_GLASS_ID, morphUnified: false } : {}) } };
+  return { glass: { ...fx.glass, group: COMPOSER_GROUP, spacing: 20, ...(grows ? { plane: undefined, morphFrom: COMPOSER_GLASS_ID, morphUnified: false } : {}) } };
 }
 
 /** The faint top-to-bottom lightening inside a dark glass control; nothing in light or solid. Put it first among the control's children. */

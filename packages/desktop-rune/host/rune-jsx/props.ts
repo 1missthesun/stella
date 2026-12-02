@@ -69,6 +69,8 @@ export type Glass = {
   merge?: { x: number; y: number; w: number; h: number; radius?: number }; unionK?: number; morph?: number;
   /** Glass elements with the same `group` in a window draw as one surface (Apple's `GlassEffectContainer`): shapes within `spacing` points (`unionK`, 22) bridge into each other and pinch apart as they separate. The first member's glass settings apply to all. */
   group?: string; spacing?: number;
+  /** Disjoint sibling glass surfaces on the same floating `plane` share one backdrop pass split instead of splitting the frame pass for each other. */
+  plane?: string;
   /** Grows out of the element with this `id` (`true`: the `anchor`'s) when it mounts, and goes back into it when removed. `morphUnified` forces or disables unified single-view morphing (default: automatic for standalone glass triggers). `morphMotion` is the spring. */
   morphFrom?: string | true; morphMotion?: { dur?: number; bounce?: number }; morphUnified?: boolean;
   /** Interactive pointer-press jelly ripple (Apple `.interactive()`): tactile specular highlight bloom + elastic swell centered on the press point. Default: enabled automatically on elements with `onPress` or `onDrag`. */
@@ -163,6 +165,8 @@ export type BoxProps = {
   disabled?: boolean;
   /** Laid out but not drawn, hit-tested or announced (visibility:hidden). */
   hidden?: boolean;
+  /** Cache this settled subtree as a GPU bitmap tile across scrolls and repaints. */
+  cache?: boolean;
   // Transform and motion
   x?: number; y?: number; scale?: number; origin?: [number, number];
   /** Radians, clockwise; `Frame.rotate` too. */

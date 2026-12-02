@@ -249,6 +249,9 @@ pub fn paint(mut e: El, p: &Props) -> El {
     if let Some(b) = p.backdrop_blur {
         e = e.backdrop_blur(b);
     }
+    if p.cache {
+        e = e.cache();
+    }
     e
 }
 

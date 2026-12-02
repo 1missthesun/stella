@@ -29,6 +29,8 @@ const STOP_ICON_SIZE = 10;
 /** Apple's smallest comfortable touch target; the stop square inside stays small. */
 const PHONE_STOP_TARGET = 44;
 const PHONE_STOP_ICON_SIZE = 11;
+/** The target reaches back under the pill's edge, so the square sits ~6.5 pt from it rather than ~16.5. */
+const PHONE_STOP_PULL = -10;
 
 function newReasoningSeed(): string {
   return `${Date.now()}-${Math.random()}`;
@@ -236,7 +238,7 @@ export function InlineWorkingIndicator({
           />
           {onStop && !leaving ? (
             <box
-              ml={phone ? 0 : 4}
+              ml={phone ? PHONE_STOP_PULL : 4}
               w={phone ? PHONE_STOP_TARGET : STOP_TARGET}
               h={phone ? PHONE_STOP_TARGET : STOP_TARGET}
               center

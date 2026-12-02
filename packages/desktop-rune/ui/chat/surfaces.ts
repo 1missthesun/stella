@@ -1,4 +1,7 @@
-import { derive, mixOklch, type Shadow, type Tokens } from "../theme";
+import type { Effect } from "../../host/rune-jsx/props";
+import { legibleGlass, type Material } from "../kit/legible-glass";
+import { onPhone } from "../shell/phone";
+import { derive, mixOklch, type Gradient, type Shadow, type Tokens } from "../theme";
 
 const highlight = (t: Tokens): Shadow => ({ x: 0, y: 1, blur: 0, spread: 0, color: t.c.panelSurfaceHighlight, inset: true });
 
@@ -10,6 +13,24 @@ export const panelSurface = (t: Tokens) =>
     hoverBorder: k.c.panelSurfaceBorderHover,
     shadows: [highlight(k)],
   }));
+
+/**
+ * A card that floats over the chat above the composer and holds text and controls (a question,
+ * a secure-input request, a saved-logins request). The desktop draws it on the translucent panel
+ * surface over its own pane. On the phone the chat scrolls under it, where that surface let the
+ * messages show through the text, so it is Apple's alert material instead: legible glass under
+ * the dialog's dense veil (opaque, the veil's colour, under Reduce Transparency), lifted by a
+ * small shadow. Glass appears by scaling: faded, it would see no backdrop and flash a grey slab.
+ */
+export const floatingCard = (t: Tokens) =>
+  derive(t, "chat:floating-card", (k): Material & { gradient?: Gradient; enter: Effect } => {
+    const enter: Effect = { opacity: 0, y: 6, dur: 0.2, bounce: 0 };
+    if (!onPhone()) {
+      const surface = panelSurface(k);
+      return { gradient: surface.gradient, border: surface.border, shadows: [...k.shadow.sm, ...surface.shadows], enter };
+    }
+    return { ...legibleGlass(k, k.shadow.md, k.dark ? 0.86 : 0.88), enter: { scale: 0.96, y: 6, dur: 0.2, bounce: 0 } };
+  });
 
 /** A floating preview card (`.event-window-preview-card` and friends): panel surface over the background, overlay shadow. */
 export const previewCard = (t: Tokens) =>

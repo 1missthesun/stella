@@ -3,7 +3,7 @@ import type { SavedValuesListedDevice } from "@stella/contracts/saved-values";
 import { useT } from "@/shared/i18n";
 import { Icon, Icons } from "../../../../desktop-rune/ui/kit";
 import { useTokens } from "../../../../desktop-rune/ui/theme";
-import { panelSurface } from "../../../../desktop-rune/ui/chat/surfaces";
+import { floatingCard } from "../../../../desktop-rune/ui/chat/surfaces";
 import { removeSavedValuesDevice } from "../../saved-values/saved-values";
 import {
   allowSavedValuesJoin,
@@ -261,9 +261,9 @@ function Card({ title, line, children }: { title: ReactNode; line?: ReactNode; c
   const c = useRn();
   const tokens = useTokens();
   const inChat = useContext(SavedLoginsInChat);
-  const surface = panelSurface(tokens);
+  const surface = floatingCard(tokens);
   const look = inChat
-    ? { gradient: surface.gradient, border: surface.border, shadows: [...tokens.shadow.sm, ...surface.shadows], radius: 22 }
+    ? { fx: surface.fx, fill: surface.fill, gradient: surface.gradient, border: surface.border, shadows: surface.shadows, enter: surface.enter, radius: 22 }
     : { fill: c.dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)", border: c.border, radius: 13 };
   return (
     <col w="full" {...look} gap={12} pad={15}>

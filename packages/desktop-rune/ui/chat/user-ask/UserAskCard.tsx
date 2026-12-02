@@ -9,7 +9,7 @@ import { formatRemaining } from "@/features/user-ask/format-remaining";
 import { APP_TRACKING, Button, Form, NativeCheckbox, Select, T, TextField } from "../../kit/compat";
 import { Icon, Icons } from "../../kit";
 import { derive, fontSize, mix, mixOklch, useTokens } from "../../theme";
-import { panelSurface } from "../surfaces";
+import { floatingCard } from "../surfaces";
 
 const NARROW_W = 600;
 const ACTION_TEXT = { size: fontSize.md, weight: 500, lineHeight: 24, tracking: 0 };
@@ -32,7 +32,7 @@ export const useUserAskLook = () => {
 /** `.user-ask`: the panel-surface card centred over the composer at min(50rem, 100% − 96px). */
 export function UserAskFrame({ label, gap = 12, onLayoutNarrow, keys, onKey, children }: { label?: string; gap?: number; onLayoutNarrow?: (narrow: boolean) => void; keys?: string[]; onKey?: (k: { key: string; chord: string }) => void; children: ReactNode }) {
   const t = useTokens();
-  const surface = panelSurface(t);
+  const surface = floatingCard(t);
   const [narrow, setNarrow] = useState(false);
   return (
     <row
@@ -58,13 +58,15 @@ export function UserAskFrame({ label, gap = 12, onLayoutNarrow, keys, onKey, chi
         pb={narrow ? 10 + 1 : 12 + 1}
         px={narrow ? 14 + 1 : 18 + 1}
         radius={22}
+        fx={surface.fx}
+        fill={surface.fill}
         gradient={surface.gradient}
         border={surface.border}
-        shadows={[...t.shadow.sm, ...surface.shadows]}
+        shadows={surface.shadows}
         focusable={Boolean(keys)}
         keys={keys}
         onKey={onKey}
-        enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}
+        enter={surface.enter}
       >
         {children}
       </col>

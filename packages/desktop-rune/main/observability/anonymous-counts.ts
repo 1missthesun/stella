@@ -56,6 +56,12 @@ type CountsState = {
   queue: AnonymousCountItem[];
   /** The newest intents already merged into this state (their IDs), so a spool file merged twice counts once. */
   applied?: string[];
+  /**
+   * The counts generation this state's queue belongs to (see CONSENT_FILE).
+   * Until it matches the current one the queue holds counts from before a
+   * turn-off: nothing in it is sent, and the next merge empties it.
+   */
+  gen?: string;
 };
 
 /**
@@ -70,6 +76,8 @@ type Intent = {
   causeId?: string;
   atMs: number;
   rule: IntentRule;
+  /** The counts generation it was written down in; one from an earlier generation is never counted. */
+  gen?: string;
 };
 type IntentRule =
   /** Once per install (first_run, engine_chosen, first_reply, setup_step, install_source). */
@@ -225,6 +233,15 @@ const MAX_UNSPOOLED = 50;
 /** How many merged intent IDs the state remembers. */
 const MAX_APPLIED = 500;
 const SPOOL_DIR = "anonymous-counts-spool";
+/**
+ * The counts generation: a new random one is written each time the counts are
+ * turned off, before anything else. Counts written down, queued or merged in
+ * an earlier generation are never sent, whether or not their files could be
+ * cleared yet (the counts file held by an antivirus while the user turns the
+ * counts off and back on), so turning the counts off always reaches what was
+ * waiting. No file: the first generation ("").
+ */
+const CONSENT_FILE = "anonymous-counts-consent";
 
 const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? "";
 
@@ -342,6 +359,7 @@ const isIntent = (value: unknown): value is Intent => {
     Boolean(item && typeof item === "object") &&
     isAnonymousCountsInstallId(item!.id) &&
     (item!.causeId === undefined || isAnonymousCountsInstallId(item!.causeId)) &&
+    (item!.gen === undefined || typeof item!.gen === "string") &&
     Number.isSafeInteger(item!.atMs) &&
     Boolean(item!.rule && typeof item!.rule === "object" && typeof item!.rule.kind === "string")
   );
@@ -437,7 +455,12 @@ export class AnonymousCounts {
   private inFlight: AbortController | null = null;
   /** Intents the spool couldn't take yet (its folder unwritable), written on the next round. */
   private unspooled: Intent[] = [];
+  /** A turn-off's new generation not written to disk yet: nothing is written down or sent until it is. */
+  private pendingGen: string | null = null;
+  /** This run has seen the counts off and started a new generation for it. */
+  private offSeen = false;
   private readonly spoolDir: string;
+  private readonly consentPath: string;
   private readonly environment: AnonymousCountsOptions["environment"];
 
   constructor(private readonly options: AnonymousCountsOptions) {
@@ -448,20 +471,51 @@ export class AnonymousCounts {
       "anonymous-counts.json",
     );
     this.spoolDir = path.join(options.stellaDataDirPath, "telemetry", SPOOL_DIR);
+    this.consentPath = path.join(options.stellaDataDirPath, "telemetry", CONSENT_FILE);
   }
 
   private available(): boolean {
     return ANONYMOUS_COUNTS_ENABLED && platform() !== null && !this.options.isSelfHosted();
   }
 
-  /** Sending and merging: only while the setting reads "on" from disk. */
+  /**
+   * Writing counts down, merging and sending: only while the setting reads "on"
+   * from disk and the current generation is known. A setting that can't be
+   * read right now counts nothing and sends nothing.
+   */
   private active(): boolean {
-    return this.available() && this.consent() === "on";
+    return this.available() && this.consent() === "on" && this.generation() !== null;
   }
 
-  /** Writing a count down: also while the setting can't be read (it is sent only once it reads "on"). */
-  private writable(): boolean {
-    return this.available() && this.consent() !== "off";
+  /**
+   * The current counts generation, read from disk for each decision; null
+   * while it isn't known (its file can't be read, or a turn-off's new one
+   * isn't written yet).
+   */
+  private generation(): string | null {
+    if (this.pendingGen) return null;
+    let text: string;
+    try {
+      text = readFileSync(this.consentPath, "utf8");
+    } catch (error) {
+      return errorCode(error) === "ENOENT" ? "" : null;
+    }
+    try {
+      const parsed = JSON.parse(text) as { gen?: unknown } | null;
+      return typeof parsed?.gen === "string" && parsed.gen ? parsed.gen : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Writes a turn-off's new generation; kept in memory and written again on the next round when it can't be. */
+  private async writeGeneration(): Promise<void> {
+    const gen = this.pendingGen;
+    if (!gen) return;
+    await this.serial(async () => {
+      await writeDurable(this.consentPath, JSON.stringify({ gen }));
+      if (this.pendingGen === gen) this.pendingGen = null;
+    }).catch(() => undefined);
   }
 
   private consent(): "on" | "off" | "unknown" {
@@ -479,7 +533,7 @@ export class AnonymousCounts {
     if (!this.available() || this.timer) return;
     // first_run is written down at once, so a quit in the first seconds can't lose it;
     // it is sent with the rest a few seconds in (or on the next start).
-    if (this.writable()) void this.note(() => this.firstRunIntents()).catch(() => undefined);
+    if (this.active()) void this.note(() => this.firstRunIntents()).catch(() => undefined);
     else void this.discardIfOff();
     const tick = () => void this.tick();
     setTimeout(tick, START_DELAY_MS).unref();
@@ -497,12 +551,17 @@ export class AnonymousCounts {
   async setEnabled(enabled: boolean): Promise<AnonymousCountsStatus> {
     setAnonymousCountsEnabled(this.options.stellaDataDirPath, enabled);
     if (!enabled) {
-      // Turned off: nothing more leaves, including what was waiting or on its way.
+      // Turned off: nothing more leaves, including what was waiting or on its way. A new
+      // generation makes everything from before inert at once, even counts whose files
+      // can't be cleared right now; clearing them is tidying, done when the files allow.
+      this.pendingGen = randomUUID();
+      this.offSeen = true;
       this.inFlight?.abort();
       this.unspooled = [];
       if (this.retryTimer) clearTimeout(this.retryTimer);
       this.retryTimer = null;
-      await this.clearQueue();
+      await this.writeGeneration();
+      await this.merge().catch(() => false);
     } else {
       this.start();
       void this.tick();
@@ -510,24 +569,8 @@ export class AnonymousCounts {
     return this.status();
   }
 
-  private async clearQueue(): Promise<void> {
-    await this.serial(async () => {
-      const names = await readdir(this.spoolDir).catch(() => [] as string[]);
-      await Promise.all(names.map((name) => unlink(path.join(this.spoolDir, name)).catch(() => undefined)));
-      // Nothing counted here yet: nothing to clear (and no install id to make).
-      if (!this.state && !(await stat(this.statePath).catch(() => null))) return;
-      const state = await this.load();
-      if (state.queue.length === 0) return;
-      await this.save({ ...cloneState(state), queue: [] });
-    }).catch(async (error: unknown) => {
-      if (!(error instanceof CountsUnavailable)) throw error;
-      // Can't read it now: try again shortly, so turning the counts off always empties the queue.
-      setTimeout(() => void this.clearQueue().catch(() => undefined), RETRY_DELAYS_MS[0]).unref();
-    });
-  }
-
   async record(request: AnonymousCountRequest): Promise<void> {
-    if (!this.writable()) return;
+    if (!this.active()) return;
     const queued = await this.note(async () => [
       ...this.firstRunIntents(),
       ...this.planIntents(),
@@ -539,13 +582,13 @@ export class AnonymousCounts {
 
   /** The account changed: count a new install's first sign-in as it happens. */
   async accountChanged(): Promise<void> {
-    if (!this.writable()) return;
+    if (!this.active()) return;
     if (await this.note(() => [...this.firstRunIntents(), ...this.signedInIntents()])) void this.flush();
   }
 
   /** The stella.sh guide this install was downloaded from, once. */
   async recordInstallSource(guide: string): Promise<void> {
-    if (!this.writable() || !isInstallGuideId(guide)) return;
+    if (!this.active() || !isInstallGuideId(guide)) return;
     const queued = await this.note(() => [
       ...this.firstRunIntents(),
       ...this.wanted("install_source", { kind: "once", event: { type: "install_source", guide } }),
@@ -644,11 +687,21 @@ export class AnonymousCounts {
 
   /** Counts turned off (in Settings or in preferences.json): what was written down or queued here goes. */
   private async discardIfOff(): Promise<void> {
-    if (this.available() && this.consent() === "off") await this.clearQueue().catch(() => undefined);
+    if (!this.available() || this.consent() !== "off") return;
+    if (!this.offSeen) {
+      // Turned off outside Settings (preferences.json edited), or off at start: a new
+      // generation as Settings makes, so nothing from before can go if it is turned on again.
+      this.offSeen = true;
+      this.pendingGen ??= randomUUID();
+      await this.writeGeneration();
+    }
+    await this.merge().catch(() => false);
   }
 
   private async tick(): Promise<void> {
-    if (!this.writable()) return await this.discardIfOff();
+    if (this.pendingGen) await this.writeGeneration();
+    if (!this.active()) return await this.discardIfOff();
+    this.offSeen = false;
     await this.note(async () => {
       const today = localDay();
       const dayDone = this.state?.lastActiveDay === today;
@@ -664,11 +717,16 @@ export class AnonymousCounts {
   }
 
   /**
-   * Writes intents to a spool file of their own, whole or not at all. When even
-   * that fails they wait in memory (and are written on the next round).
+   * Writes intents to a spool file of their own, whole or not at all, marked
+   * with the current generation. The setting is read again here, after the
+   * intents were made: counts asked for just before a turn-off are dropped,
+   * and any that still slip past are of the old generation, never counted.
+   * When even the write fails they wait in memory (and are written on the next round).
    */
   private async spool(intents: Intent[]): Promise<void> {
-    const waiting = [...this.unspooled, ...intents];
+    const gen = this.active() ? this.generation() : null;
+    if (gen === null) return;
+    const waiting = [...this.unspooled, ...intents.map((intent) => ({ ...intent, gen }))];
     this.unspooled = [];
     try {
       const first = waiting[0]!;
@@ -694,17 +752,25 @@ export class AnonymousCounts {
     return this.serial(async () => {
       const consent = this.consent();
       if (consent === "unknown" || !this.available()) return false;
-      if (this.unspooled.length > 0) await this.spool([]);
+      const gen = this.generation();
+      if (consent === "on" && gen === null) return false;
+      if (consent === "on" && this.unspooled.length > 0) await this.spool([]);
       const names = (await readdir(this.spoolDir).catch(() => [] as string[]))
         .filter((name) => name.endsWith(".json"))
         .sort();
       if (consent === "off") {
+        // Tidying only: the generation already keeps all of it from being sent.
+        this.unspooled = [];
         await Promise.all(names.map((name) => unlink(path.join(this.spoolDir, name)).catch(() => undefined)));
-        const held = this.state;
-        if (held && held.queue.length > 0) await this.save({ ...cloneState(held), queue: [] }).catch(() => undefined);
+        // Nothing counted here yet: nothing to clear (and no install id to make).
+        if (!this.state && !(await stat(this.statePath).catch(() => null))) return false;
+        const held = await this.load().catch(() => null);
+        if (held && (held.queue.length > 0 || (gen !== null && (held.gen ?? "") !== gen))) {
+          await this.save({ ...cloneState(held), queue: [], ...(gen !== null ? { gen } : {}) }).catch(() => undefined);
+        }
         return false;
       }
-      if (names.length === 0) return false;
+      if (gen === null) return false;
       let state: CountsState;
       try {
         state = await this.load();
@@ -713,6 +779,10 @@ export class AnonymousCounts {
         this.scheduleRetry();
         return false;
       }
+      // A queue from an earlier generation (counts turned off and on again while it
+      // couldn't be cleared): emptied in this same write, before anything new joins it.
+      const stale = (state.gen ?? "") !== gen;
+      if (names.length === 0 && !stale) return false;
       const files: { name: string; intents: Intent[] }[] = [];
       for (const name of names) {
         const file = path.join(this.spoolDir, name);
@@ -730,11 +800,16 @@ export class AnonymousCounts {
           await rename(file, `${file}.damaged`).catch(() => undefined);
         }
       }
-      if (files.length === 0) return false;
+      if (files.length === 0 && !stale) return false;
       const next = cloneState(state);
+      if (stale) {
+        next.queue = [];
+        next.gen = gen;
+      }
       const applied = new Set(next.applied ?? []);
       let queued = false;
       for (const intent of files.flatMap((file) => file.intents).sort((a, b) => a.atMs - b.atMs)) {
+        if ((intent.gen ?? "") !== gen) continue; // asked for before a turn-off: never counted
         if (applied.has(intent.id)) continue;
         applied.add(intent.id);
         if (intent.atMs < Date.now() - MAX_EVENT_AGE_MS) continue;
@@ -774,7 +849,13 @@ export class AnonymousCounts {
       // Counts held back in this round: sent again on the next one, never blocking the ones behind them.
       const later = new Set<string>();
       while (this.active()) {
+        const gen = this.generation();
         const state = await this.serial(() => this.load());
+        // Its queue is from before a turn-off the merge couldn't clear yet: none of it goes.
+        if (gen === null || (state.gen ?? "") !== gen) {
+          again = true;
+          return;
+        }
         const events = state.queue
           .filter((item) => !later.has(item.eventId))
           .slice(0, ANONYMOUS_COUNTS_MAX_EVENTS);
@@ -788,7 +869,7 @@ export class AnonymousCounts {
           platform: currentPlatform,
           events,
         };
-        const answer = await this.deliver(batch);
+        const answer = await this.deliver(batch, gen);
         if (answer === "retry") {
           again = true;
           return;
@@ -832,6 +913,7 @@ export class AnonymousCounts {
    */
   private async deliver(
     batch: AnonymousCountsBatch,
+    gen: string,
   ): Promise<"retry" | { done: Set<string>; keep: Set<string> }> {
     const ids = batch.events.map((item) => item.eventId);
     const answered = (result: SendResult & { outcome: "sent" }, sentIds: string[]) => {
@@ -840,27 +922,27 @@ export class AnonymousCounts {
       const done = new Set([...stored, ...result.rejected].filter((id) => ids.includes(id)));
       return { done, keep: new Set(ids.filter((id) => !done.has(id))) };
     };
-    let result = await this.send(batch);
+    let result = await this.send(batch, gen);
     if (result.outcome === "retry") return "retry";
     if (result.outcome === "sent") return answered(result, ids);
 
     // An older telemetry worker refused the batch. It refuses newer engine and
     // failure values: send them as it knew them (the same events, under the same IDs).
     const asOlder = withOlderValues(batch);
-    if (asOlder) result = await this.send(asOlder);
+    if (asOlder) result = await this.send(asOlder, gen);
     if (result.outcome === "retry") return "retry";
     if (result.outcome === "sent") return answered(result, ids);
     const sent = asOlder ?? batch;
     // It refuses newer events: send the rest, and keep those for once the worker knows them.
     const older = withoutLaterEvents(sent);
     let attempt = older ?? sent;
-    if (older) result = await this.send(older);
+    if (older) result = await this.send(older, gen);
     for (const keep of ["session", "none"] as const) {
       if (result.outcome !== "drop") break;
       const stripped = withoutNewerFields(attempt, keep);
       if (!stripped) continue;
       attempt = stripped;
-      result = await this.send(stripped);
+      result = await this.send(stripped, gen);
     }
     if (result.outcome === "retry") return "retry";
     if (result.outcome === "sent") return answered(result, attempt.events.map((item) => item.eventId));
@@ -874,11 +956,12 @@ export class AnonymousCounts {
     return { done, keep: new Set(ids.filter((id) => !done.has(id))) };
   }
 
-  private async send(batch: AnonymousCountsBatch): Promise<SendResult> {
+  private async send(batch: AnonymousCountsBatch, gen: string): Promise<SendResult> {
     const endpoint =
       process.env.STELLA_ANONYMOUS_COUNTS_ENDPOINT?.trim() ||
       ANONYMOUS_COUNTS_ENDPOINTS[this.environment];
-    if (!this.active()) return { outcome: "retry" };
+    // Checked again right before it leaves: off, unknown, or turned off and on since this batch was made.
+    if (!this.active() || this.generation() !== gen) return { outcome: "retry" };
     const controller = new AbortController();
     this.inFlight = controller;
     try {
@@ -958,6 +1041,7 @@ export class AnonymousCounts {
       ...(typeof parsed?.turnErrorsThatDay === "number"
         ? { turnErrorsThatDay: parsed.turnErrorsThatDay }
         : {}),
+      ...(typeof parsed?.gen === "string" ? { gen: parsed.gen } : {}),
       ...(Array.isArray(parsed?.applied)
         ? { applied: parsed.applied.filter((id): id is string => typeof id === "string").slice(-MAX_APPLIED) }
         : {}),

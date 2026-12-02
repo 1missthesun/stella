@@ -236,6 +236,26 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeFrame(env: JNIEnv, _cla
     let _ = env.set_double_array_region(&out, 0, &v);
 }
 
+/// One frame stepped to `ahead` seconds from now (display presentation time); `out` gets
+/// `[drew, animating, wake_after (s, negative: none), cpu_us, scrolling]`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeFrameAt(env: JNIEnv, _class: JClass, h: jlong, ahead: jdouble, out: JDoubleArray) {
+    let f = ffi::sme_frame_at(host(h), ahead);
+    let v = [f.drew as u8 as f64, f.animating as u8 as f64, f.wake_after, f.cpu_us as f64, f.scrolling as u8 as f64];
+    let _ = env.set_double_array_region(&out, 0, &v);
+}
+
+/// Direct `views.deliver` from the JS thread straight to the view run without waiting for a frame poll.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeViewsDeliver(env: JNIEnv, _class: JClass, json: JByteArray) {
+    let Ok(bytes) = env.convert_byte_array(&json) else { return };
+    if bytes.is_empty() {
+        return;
+    }
+    // SAFETY: `bytes` is a live buffer of its length.
+    unsafe { ffi::sme_views_deliver(bytes.as_ptr(), bytes.len()) };
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeResize(_env: JNIEnv, _class: JClass, h: jlong, w: jfloat, ht: jfloat, scale: jfloat) {
     ffi::sme_resize(host(h), w, ht, scale);
@@ -261,9 +281,34 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeSetDark(_env: JNIEnv, _
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeKeyboard(_env: JNIEnv, _class: JClass, h: jlong, height: jfloat) {
-    // Android's shell reports the keyboard as it moves: both where it is and (for TS) where it goes.
+    // Sets both target and live keyboard height at once (settled state or non-animated updates).
     ffi::sme_keyboard(host(h), height);
     ffi::sme_keyboard_frame(host(h), height);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeKeyboardTarget(_env: JNIEnv, _class: JClass, h: jlong, height: jfloat) {
+    ffi::sme_keyboard(host(h), height);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeKeyboardFrame(_env: JNIEnv, _class: JClass, h: jlong, height: jfloat) {
+    ffi::sme_keyboard_frame(host(h), height);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeRest(_env: JNIEnv, _class: JClass, h: jlong, all: jboolean) {
+    ffi::sme_rest(host(h), all != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeTrim(_env: JNIEnv, _class: JClass, h: jlong) {
+    ffi::sme_trim(host(h));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeMemoryLow(_env: JNIEnv, _class: JClass, h: jlong) {
+    ffi::sme_memory_low(host(h));
 }
 
 #[unsafe(no_mangle)]
@@ -319,6 +364,23 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeFieldEvent(env: JNIEnv,
     let Ok(bytes) = env.convert_byte_array(&json) else { return };
     // SAFETY: `bytes` is a live buffer of its length.
     unsafe { ffi::sme_field_event(node as u32, bytes.as_ptr(), bytes.len()) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeTraceStart(_env: JNIEnv, _class: JClass) {
+    ffi::sme_trace_start();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeTraceStop<'l>(env: JNIEnv<'l>, _class: JClass) -> JByteArray<'l> {
+    let s = crate::trace::stop();
+    env.byte_array_from_slice(s.as_bytes()).unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeAccount<'l>(env: JNIEnv<'l>, _class: JClass, h: jlong) -> JByteArray<'l> {
+    let s = ffi::account_json(host(h));
+    env.byte_array_from_slice(s.as_bytes()).unwrap_or_default()
 }
 
 // winit's NativeActivity glue (linked in through Rune) names an `android_main` entry, which Rune

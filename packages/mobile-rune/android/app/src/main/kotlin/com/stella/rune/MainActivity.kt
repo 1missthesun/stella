@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.WindowInsetsController
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
@@ -68,6 +69,24 @@ object App : Engine.Callbacks {
   var firstContentMs = 0.0
   /** When a frame showing the UI's first content was drawn (the OTA trial's proof the UI is up). */
   var contentDrawnMs = 0.0
+  private var perfWallStartMs = 0L
+  private var perfCpuStartMs = 0L
+  private val traceMarks = ArrayList<Pair<String, Double>>()
+  private val traceLock = Any()
+
+  fun mark(name: String) {
+    if (!BuildConfig.STELLA_DEV) return
+    val ms = SystemClock.uptimeMillis() - processStartMs
+    val out = synchronized(traceLock) {
+      traceMarks.add(name to ms)
+      JSONArray().apply {
+        for ((k, v) in traceMarks) put(JSONArray().put(k).put(v))
+      }.toString()
+    }
+    try {
+      File(File(appContext.filesDir, "Documents").also { it.mkdirs() }, "marks.json").writeText(out)
+    } catch (_: Throwable) {}
+  }
   /** Insets in dp, kept until the engine's host exists. */
   var safeArea = floatArrayOf(0f, 0f, 0f, 0f)
   var keyboard = 0f
@@ -77,6 +96,8 @@ object App : Engine.Callbacks {
     private set
   /** Dev builds: log every engine → app message (`--ez STELLA_TRACE_NATIVE true`). */
   var traceNative = false
+  /** Dev builds: simulate severe thermal state (`-e STELLA_FORCE_HOT 1`). */
+  var forceHot = false
   /** What the app calls itself on its HTTP requests and in `navigator.userAgent`: an Android phone, as Chrome on one does. */
   val userAgent: String = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; ${Build.MODEL}) AppleWebKit/537.36 (KHTML, like Gecko) StellaRune/0.1 Mobile Safari/537.36"
 
@@ -105,13 +126,17 @@ object App : Engine.Callbacks {
     booted = true
     appContext = ctx.applicationContext
     AppLog.open(appContext)
+    mark("boot.start")
     SecureValues.init(appContext)
     Pickers.init(appContext)
     // Before any JS reads the storage: what the app this one replaced left (once).
     LegacyMigration.run(appContext)
     val res = Resources.extract(appContext)
+    mark("extract.done")
     AppFonts.register(File(res, "fonts"))
+    mark("fonts.done")
     Engine.nativeInit(this, appContext)
+    mark("engine.init")
     val dm = appContext.resources.displayMetrics
     val stellaEnv = HashMap<String, Any?>()
     // Settings from the launching intent (adb's `-e STELLA_…`): development builds only, since any
@@ -119,6 +144,7 @@ object App : Engine.Callbacks {
     if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
     traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
     devEnv = HashMap(stellaEnv)
+    forceHot = stellaEnv["STELLA_FORCE_HOT"] == "1"
     val docs = File(appContext.filesDir, "Documents").also { it.mkdirs() }
     // The baked app.js, or a newer over-the-air one built for this binary (checked, on trial).
     val (dir, ota) = Ota.launchBundle(appContext.noBackupFilesDir, res, stellaEnv, intent != null)
@@ -275,6 +301,7 @@ object App : Engine.Callbacks {
       "shell.openExternal", "openURL" -> openURL(a ?: return, m.optString("url").ifEmpty { return }, m.optBoolean("inApp", false))
       "share" -> share(a ?: return, m)
       "haptic" -> haptic(m.optString("kind").ifEmpty { m.optString("style") })
+      "keyboard.dismiss" -> NativeFields.tapOutside()
       "app.setBadge" -> {}
       "app.reload" -> reload()
       "webview.colorScheme" -> {
@@ -289,19 +316,34 @@ object App : Engine.Callbacks {
           // A newer bundle for the next launch, once this one is up (an OTA bundle checks after its trial).
           if (Ota.running == null) Handler(Looper.getMainLooper()).postDelayed({ Ota.check(true) }, 3000)
           firstContentMs = SystemClock.uptimeMillis() - processStartMs
+          App.mark("content.sent")
           AppLog.write("info", String.format("first content %.1f ms after process start", firstContentMs))
         }
         // Not on screen until a frame shows it: the OTA trial counts from that frame (onContentDrawn).
         rune?.contentRendered()
       }
+      "trace.mark" -> {
+        if (BuildConfig.STELLA_DEV) mark(m.optString("name"))
+      }
       "perf.start" -> {
-        rune?.resetRecording()
-        rune?.recording = true
-        rune?.wake()
+        if (BuildConfig.STELLA_DEV) {
+          val label = m.optString("label").ifEmpty { "run" }
+          rune?.resetRecording()
+          rune?.recording = true
+          perfWallStartMs = SystemClock.elapsedRealtime()
+          perfCpuStartMs = Process.getElapsedCpuTime()
+          Engine.nativeTraceStart()
+          js?.traceControl(label, true)
+          rune?.wake()
+        }
       }
       "perf.stop" -> {
-        rune?.recording = false
-        writePerf(m.optString("label").ifEmpty { "run" })
+        if (BuildConfig.STELLA_DEV) {
+          val label = m.optString("label").ifEmpty { "run" }
+          rune?.recording = false
+          js?.traceControl(label, false)
+          writePerf(label)
+        }
       }
       else -> {
         AppLog.write("warn", "unknown app command $cmd")
@@ -368,7 +410,23 @@ object App : Engine.Callbacks {
     val cpu = JSONArray()
     for (c in r.frameCpuUs) cpu.put(c / 1000)
     val mem = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-    val obj = JSONObject().put("label", label).put("frames", times.size).put("gapsMs", gaps).put("cpuMs", cpu).put("pssMB", mem.totalPss / 1024.0)
+    val wallMs = SystemClock.elapsedRealtime() - perfWallStartMs
+    val procCpuMs = Process.getElapsedCpuTime() - perfCpuStartMs
+    val engineJson = try { JSONObject(String(Engine.nativeTraceStop(), Charsets.UTF_8)) } catch (_: Throwable) { null }
+    val accountJson = if (host != 0L) try { JSONObject(String(Engine.nativeAccount(host), Charsets.UTF_8)) } catch (_: Throwable) { null } else null
+    val obj = JSONObject()
+      .put("label", label)
+      .put("frames", times.size)
+      .put("gapsMs", gaps)
+      .put("cpuMs", cpu)
+      .put("wallMs", wallMs)
+      .put("processCpuMs", procCpuMs)
+      .put("pssMB", mem.totalPss / 1024.0)
+      .put("nativeHeapMB", mem.nativePrivateDirty / 1024.0)
+      .put("javaHeapMB", mem.dalvikPrivateDirty / 1024.0)
+      .put("otherPrivateMB", mem.otherPrivateDirty / 1024.0)
+    if (engineJson != null) obj.put("engine", engineJson)
+    if (accountJson != null) obj.put("account", accountJson)
     val f = File(appContext.filesDir, "perf-$label.json")
     f.writeText(obj.toString())
     AppLog.write("info", "perf $label: ${times.size} frames → ${f.name}")
@@ -408,25 +466,92 @@ class MainActivity : ComponentActivity() {
       val d = resources.displayMetrics.density
       val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
       App.safeArea = floatArrayOf(bars.top / d, bars.right / d, bars.bottom / d, bars.left / d)
-      App.keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom / d
+      val imeDp = insets.getInsets(WindowInsets.Type.ime()).bottom / d
+      App.keyboard = imeDp
       val h = rune.host
       if (h != 0L && App.surfaceView === rune) {
         Engine.nativeSafeArea(h, App.safeArea[0], App.safeArea[1], App.safeArea[2], App.safeArea[3])
-        Engine.nativeKeyboard(h, App.keyboard)
+        if (rune.keyboardMoving) {
+          Engine.nativeKeyboardTarget(h, imeDp)
+        } else {
+          Engine.nativeKeyboard(h, imeDp)
+        }
         rune.wake()
       }
       insets
     }
 
+    // Pixel-locked IME animation (API 30+): drives `sme_keyboard_frame` on every animation frame
+    // while `sme_keyboard` receives the final target height once on `onStart`, matching iOS
+    // `KeyboardWatch` so the composer and chat glide 1:1 with the Android keyboard instead of jumping.
+    root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+      override fun onPrepare(animation: WindowInsetsAnimation) {
+        if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          rune.keyboardMoving = true
+        }
+      }
+
+      override fun onStart(animation: WindowInsetsAnimation, bounds: WindowInsetsAnimation.Bounds): WindowInsetsAnimation.Bounds {
+        if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          val d = resources.displayMetrics.density
+          val visible = root.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) ?: (bounds.upperBound.bottom > 0)
+          val target = if (visible) bounds.upperBound.bottom / d else 0f
+          App.keyboard = target
+          val h = rune.host
+          if (h != 0L && App.surfaceView === rune) {
+            Engine.nativeKeyboardTarget(h, target)
+            rune.wake()
+          }
+        }
+        return bounds
+      }
+
+      override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<WindowInsetsAnimation>): WindowInsets {
+        var imeAnim = false
+        for (a in runningAnimations) {
+          if ((a.typeMask and WindowInsets.Type.ime()) != 0) {
+            imeAnim = true
+            break
+          }
+        }
+        if (imeAnim) {
+          val d = resources.displayMetrics.density
+          val live = insets.getInsets(WindowInsets.Type.ime()).bottom / d
+          val h = rune.host
+          if (h != 0L && App.surfaceView === rune) {
+            Engine.nativeKeyboardFrame(h, live)
+            rune.wake()
+          }
+        }
+        return insets
+      }
+
+      override fun onEnd(animation: WindowInsetsAnimation) {
+        if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+          rune.keyboardMoving = false
+          val d = resources.displayMetrics.density
+          val settled = (root.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0) / d
+          App.keyboard = settled
+          val h = rune.host
+          if (h != 0L && App.surfaceView === rune) {
+            Engine.nativeKeyboard(h, settled)
+            rune.wake()
+          }
+        }
+      }
+    })
+
     rune.onFirstFrame = {
       if (App.firstFrameMs == 0.0) {
         App.firstFrameMs = SystemClock.uptimeMillis() - App.processStartMs
+        App.mark("frame.first")
         AppLog.write("info", String.format("first frame %.1f ms after process start", App.firstFrameMs))
       }
     }
     rune.onContentDrawn = {
       if (App.contentDrawnMs == 0.0) {
         App.contentDrawnMs = SystemClock.uptimeMillis() - App.processStartMs
+        App.mark("content.drawn")
         AppLog.write("info", String.format("first content drawn %.1f ms after process start", App.contentDrawnMs))
       }
       Ota.contentVisible()
@@ -465,13 +590,34 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    rune.enterForeground()
     App.setVisible(true)
   }
 
   override fun onStop() {
     // An activity being recreated comes straight back: the app never left the screen.
-    if (!isChangingConfigurations) App.setVisible(false)
+    if (!isChangingConfigurations) {
+      rune.enterBackground()
+      App.setVisible(false)
+      App.js?.onMemoryPressure()
+    }
     super.onStop()
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_UI_HIDDEN) {
+      rune.memoryLow()
+      App.js?.onMemoryPressure()
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onLowMemory() {
+    super.onLowMemory()
+    rune.memoryLow()
+    App.js?.onMemoryPressure()
   }
 
   override fun onResume() {

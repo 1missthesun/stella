@@ -63,6 +63,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 class JSRuntime(private val context: Context) {
   private val thread = HandlerThread("stella-js", Process.THREAD_PRIORITY_DISPLAY)
+  private val mainHandler = Handler(Looper.getMainLooper())
   private lateinit var handler: Handler
   private lateinit var v8: V8Runtime
   private lateinit var global: V8ValueObject
@@ -127,12 +128,16 @@ class JSRuntime(private val context: Context) {
       global = v8.globalObject
       install(env)
       val tRuntime = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+      App.mark("v8.ready")
       ready.countDown()
       try {
+        App.mark("js.read.start")
         val src = bundle.readText()
+        App.mark("js.eval.start")
         val t1 = SystemClock.elapsedRealtimeNanos()
         v8.getExecutor(src).setResourceName(bundle.path).executeVoid()
         evalMs = (SystemClock.elapsedRealtimeNanos() - t1) / 1e6
+        App.mark("js.eval.end")
         AppLog.write("info", String.format("V8 runtime %.1f ms; bundle evaluated in %.1f ms (%d KB)", tRuntime, evalMs, src.length / 1024))
       } catch (e: Throwable) {
         AppLog.write("error", "bundle failed: ${e.message}")
@@ -174,6 +179,28 @@ class JSRuntime(private val context: Context) {
   fun evalDev(code: String) {
     if (!BuildConfig.STELLA_DEV) return
     perform { v8.getExecutor(code).setResourceName("driver.js").executeVoid() }
+  }
+
+  /** Dev builds: starts or stops the JS trace (js/trace.ts, installed by STELLA_TRACE=1). */
+  fun traceControl(label: String, on: Boolean) {
+    if (!BuildConfig.STELLA_DEV) return
+    perform { call("__stellaTraceCtl", label, on) }
+  }
+
+  /** Fires Choreographer-synced `requestAnimationFrame` callbacks on the JS thread. */
+  fun fireAnimationFrame(atMs: Double) {
+    perform { call("__rafFire", atMs) }
+  }
+
+  /** Ask V8 to compact and return unused heap pages when backgrounded or under memory pressure. */
+  fun onMemoryPressure() {
+    if (stopped) return
+    handler.post {
+      if (stopped) return@post
+      try {
+        v8.lowMemoryNotification()
+      } catch (_: Throwable) {}
+    }
   }
 
   /**
@@ -328,6 +355,18 @@ class JSRuntime(private val context: Context) {
       Engine.nativePush(data, data.size)
     }
 
+    @V8Function(name = "viewsDeliver")
+    fun viewsDeliver(json: String) {
+      if (stopped) return
+      Engine.nativeViewsDeliver(json.toByteArray(Charsets.UTF_8))
+    }
+
+    @V8Function(name = "requestFrame")
+    fun requestFrame() {
+      if (stopped) return
+      mainHandler.post { App.rune?.wantAnimationFrame() }
+    }
+
     @V8Function(name = "log")
     fun log(level: String, msg: String) = AppLog.write(level, msg)
 
@@ -363,7 +402,7 @@ class JSRuntime(private val context: Context) {
     @V8Function(name = "post")
     fun post(json: String) {
       val m = try { JSONObject(json) } catch (_: Throwable) { return }
-      Handler(Looper.getMainLooper()).post { if (!stopped) onAppCommand?.invoke(m) }
+      mainHandler.post { if (!stopped) onAppCommand?.invoke(m) }
     }
 
     // Storage (localStorage and the UI state): synchronous, like the web's.

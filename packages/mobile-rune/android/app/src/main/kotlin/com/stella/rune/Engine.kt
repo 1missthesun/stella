@@ -40,10 +40,24 @@ object Engine {
   @JvmStatic external fun nativeDestroy(host: Long)
   /** `out`: drew, animating, wake_after (s; negative: none), cpu_us. */
   @JvmStatic external fun nativeFrame(host: Long, out: DoubleArray)
+  /** `out`: drew, animating, wake_after (s; negative: none), cpu_us, scrolling. */
+  @JvmStatic external fun nativeFrameAt(host: Long, ahead: Double, out: DoubleArray)
+  /** Direct `views.deliver` JSON straight to the view run, bypassing the bridge frame queue. */
+  @JvmStatic external fun nativeViewsDeliver(json: ByteArray)
   @JvmStatic external fun nativeResize(host: Long, w: Float, h: Float, scale: Float)
   @JvmStatic external fun nativeSafeArea(host: Long, top: Float, right: Float, bottom: Float, left: Float)
   @JvmStatic external fun nativeSetDark(host: Long, dark: Boolean)
   @JvmStatic external fun nativeKeyboard(host: Long, height: Float)
+  /** Where the keyboard is headed (target height in dp, reported to TS once as animation starts). */
+  @JvmStatic external fun nativeKeyboardTarget(host: Long, height: Float)
+  /** Live animated keyboard height in dp for this frame (elements with `keyboard` track it 1:1). */
+  @JvmStatic external fun nativeKeyboardFrame(host: Long, height: Float)
+  /** Releases GPU textures and caches after idle (`all = false`) or backgrounding (`all = true`). */
+  @JvmStatic external fun nativeRest(host: Long, all: Boolean)
+  /** Releases GPU textures unused by the last frame while passive motion continues. */
+  @JvmStatic external fun nativeTrim(host: Long)
+  /** Releases GPU textures and idle decoded images under system memory pressure. */
+  @JvmStatic external fun nativeMemoryLow(host: Long)
   @JvmStatic external fun nativeAccessibility(host: Long, reduceTransparency: Boolean, increaseContrast: Boolean, reduceMotion: Boolean)
   /** A screen reader or another accessibility service started or stopped (mobile/a11y.rs). */
   @JvmStatic external fun nativeA11yActive(host: Long, on: Boolean)
@@ -56,4 +70,7 @@ object Engine {
   /** phase 0 began, 1 moved, 2 ended, 3 cancelled; x, y in dp; time in seconds. */
   @JvmStatic external fun nativeTouch(host: Long, id: Long, phase: Int, x: Float, y: Float, time: Double)
   @JvmStatic external fun nativeFieldEvent(node: Int, json: ByteArray)
+  @JvmStatic external fun nativeTraceStart()
+  @JvmStatic external fun nativeTraceStop(): ByteArray
+  @JvmStatic external fun nativeAccount(host: Long): ByteArray
 }

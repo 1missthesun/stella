@@ -288,6 +288,7 @@ object NativeFields {
     val field = f ?: run {
       val et = StellaEditText(ctx)
       et.background = null
+      et.defaultFocusHighlightEnabled = false
       et.isVerticalScrollBarEnabled = false
       et.isHorizontalScrollBarEnabled = false
       et.includeFontPadding = false

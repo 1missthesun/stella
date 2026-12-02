@@ -592,6 +592,11 @@ pub extern "C" fn sme_trim(h: *mut Host) {
 /// the image atlas, and the GPU textures by label. Main thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_account(h: *mut Host, out: EventCb, ctx: *mut c_void) {
+    let s = account_json(h);
+    out(ctx, s.as_ptr(), s.len());
+}
+
+pub(crate) fn account_json(h: *mut Host) -> String {
     let (nodes, blobs, blob_bytes) = crate::engine::read(|e| (e.tree.nodes.len(), e.blobs.len(), e.blobs.values().map(|b| b.len() as u64).sum::<u64>()));
     let mut s = format!("{{{},\"nodes\":{nodes},\"blobs\":{blobs},\"blobBytes\":{blob_bytes}", crate::media::account());
     if let Some(h) = host(h) {
@@ -612,7 +617,7 @@ pub extern "C" fn sme_account(h: *mut Host, out: EventCb, ctx: *mut c_void) {
         s.push_str("}");
     }
     s.push('}');
-    out(ctx, s.as_ptr(), s.len());
+    s
 }
 
 /// Keeps one line per GPU pass and copy from now (`on`), or stops and hands the lines kept to

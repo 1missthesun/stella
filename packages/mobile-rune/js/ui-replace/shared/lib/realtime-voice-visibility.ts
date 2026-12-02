@@ -3,8 +3,8 @@
 // person turns it on in Account, kept in the app's own storage. It shows the composer's live
 // voice button; dictation works either way. The desktop keeps its setting in its model
 // preferences file, which the phone doesn't have. Live voice needs a server with voice sessions
-// (Stella's own, or a self-hosted one that says it has them) and the iOS app's voice peer
-// (ui/phone/voice).
+// (Stella's own, or a self-hosted one that says it has them) and the app's voice peer
+// (ui/phone/voice; VoicePeer.swift / VoicePeer.kt).
 
 import { useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
@@ -12,7 +12,7 @@ import { serverFeatureOn, useServerFeature } from "@/platform/backend/server-dis
 
 const KEY = "stella-phone-voice-conversations";
 
-const PEER = __native.env.platform === "ios";
+const PEER = __native.env.platform === "ios" || __native.env.platform === "android";
 const available = (): boolean => PEER && serverFeatureOn("realtimeVoice");
 
 const listeners = new Set<() => void>();

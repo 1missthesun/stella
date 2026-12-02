@@ -1,21 +1,24 @@
 // The page live voice's WebRTC peer runs in (ios/StellaRune/VoicePeer.swift keeps it in a hidden
-// WKWebView). It holds only what needs a browser: the microphone, the RTCPeerConnection with its
+// WKWebView, android/…/VoicePeer.kt in a hidden WebView). It holds only what needs a browser: the microphone, the RTCPeerConnection with its
 // "oai-events" data channel, and playback of Stella's voice. The session itself (the backend
 // calls, the SDP exchange, the events) runs in the app's JS (phone-voice-session.ts).
 //
 // In: `window.__voice.handle(json)` with `{op}`: `offer` (open the microphone and peer, reply
 // with the offer SDP), `answer {sdp}`, `send {data}`, `mic {enabled}`, `close`.
-// Out: `{type}` over `webkit.messageHandlers.voice`: `ready`, `offer {sdp}`, `open`,
+// Out: `{type}` over `webkit.messageHandlers.voice` (iOS) or `StellaVoiceHost.postMessage` (Android): `ready`, `offer {sdp}`, `open`,
 // `message {data}`, `closed`, `state {state}`, `error {message, name}`.
 
 function voicePage() {
   type Out = Record<string, unknown> & { type: string };
   const w = window as unknown as {
-    webkit: { messageHandlers: { voice: { postMessage(m: string): void } } };
+    webkit?: { messageHandlers: { voice: { postMessage(m: string): void } } };
+    StellaVoiceHost?: { postMessage(m: string): void; micFile(): string };
     __voice: { handle(raw: string): void };
     __stellaMicFile?: string;
   };
-  const post = (m: Out) => w.webkit.messageHandlers.voice.postMessage(JSON.stringify(m));
+  const host = w.webkit?.messageHandlers.voice ?? w.StellaVoiceHost;
+  const post = (m: Out) => host?.postMessage(JSON.stringify(m));
+  const micFile = w.__stellaMicFile || w.StellaVoiceHost?.micFile() || "";
   let pc: RTCPeerConnection | null = null;
   let channel: RTCDataChannel | null = null;
   let stream: MediaStream | null = null;
@@ -43,8 +46,8 @@ function voicePage() {
   };
 
   const open = async () => {
-    stream = w.__stellaMicFile
-      ? await standInStream(w.__stellaMicFile)
+    stream = micFile
+      ? await standInStream(micFile)
       : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false });
     track = stream.getAudioTracks()[0] ?? null;
     if (!track) throw new Error("No microphone track is available.");

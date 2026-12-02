@@ -65,7 +65,7 @@ import javax.crypto.spec.GCMParameterSpec
  *   apps list, View reads, sent-picture previews), one-time notices, the last tab and files layout,
  *   and switches this app has no counterpart for: "Notifications" off (it only silenced the earlier
  *   app's own repeats of a question; this app doesn't repeat them on the phone, the account's
- *   policy decides), automatic read-aloud and live voice (not on Android here).
+ *   policy decides), automatic read-aloud and live voice (off until turned on again in Account, as on iOS).
  * Anything else stays where it is, untouched.
  *
  * expo-sqlite caches (`files/SQLite/stella-chat-index.db`, `stella-mobile-transcripts.db`): copies of

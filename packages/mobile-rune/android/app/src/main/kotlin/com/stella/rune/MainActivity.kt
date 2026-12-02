@@ -172,6 +172,7 @@ object App : Engine.Callbacks {
     rune?.contentReset()
     reloads += 1
     NativeFields.removeAll()
+    VoicePeer.handle(JSONObject().put("cmd", "voice.close"))
     val next = JSRuntime(appContext)
     next.onAppCommand = { command(it) }
     js = next
@@ -265,7 +266,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Push.handle(m) || Mic.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    if (Push.handle(m) || Mic.handle(m) || VoicePeer.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {
@@ -401,6 +402,7 @@ class MainActivity : ComponentActivity() {
     App.rune = rune
     // The text fields a previous activity showed move into this one.
     NativeFields.attach(root)
+    VoicePeer.attach(root)
 
     root.setOnApplyWindowInsetsListener { _, insets ->
       val d = resources.displayMetrics.density
@@ -493,6 +495,7 @@ class MainActivity : ComponentActivity() {
     // Nothing that outlives the activity keeps it: its pickers' contracts and its text fields go.
     Pickers.detach(this)
     NativeFields.detach(root)
+    VoicePeer.detach(root)
     super.onDestroy()
   }
 

@@ -92,7 +92,7 @@ const buildOptimisticUserEvent = (args: {
   timezone?: string;
   locale?: string;
   metadata?: SendMessageArgs["metadata"];
-  attachments: ReturnType<typeof buildAllLocalAttachments>;
+  attachments: ReturnType<typeof toDisplayAttachments>;
   mode?: string;
 }): EventRecord => ({
   _id: args.id,
@@ -271,10 +271,15 @@ export function useStreamingChatCore({
       pendingSendRef.current = sendAttempt;
       setIsSending(true);
 
-      const attachments =
-        isLocalStorage && hasAttachments
-          ? buildAllLocalAttachments(options.chatContext)
-          : [];
+      const pickedAttachments = hasAttachments
+        ? buildAllLocalAttachments(options.chatContext)
+        : [];
+      // Only a local chat sends these as attachment refs; a cloud chat's go up from its context.
+      const attachments = isLocalStorage ? pickedAttachments : [];
+      // Either way the bubble shows the picked previews from its first frame, and keeps showing
+      // them once the stored message (with its Drive refs) replaces it, rather than thumbnails
+      // popping in above it when they upload.
+      const shownAttachments = toDisplayAttachments(pickedAttachments);
       const messageMetadata = buildContextMessageMetadata(
         options.chatContext,
         options.selectedText,
@@ -295,13 +300,10 @@ export function useStreamingChatCore({
         timezone,
         locale: requestLocale,
         ...(messageMetadata ? { metadata: messageMetadata } : {}),
-        attachments: toDisplayAttachments(attachments),
+        attachments: shownAttachments,
       });
 
-      rememberSentAttachmentPreviews(
-        optimisticUserMessageId,
-        toDisplayAttachments(attachments),
-      );
+      rememberSentAttachmentPreviews(optimisticUserMessageId, shownAttachments);
       setOptimisticEvents((current) => [...current, optimisticEvent]);
       setPendingUserMessageId(optimisticUserMessageId);
       options.onClear();

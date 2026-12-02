@@ -13,7 +13,9 @@ import { backendUrl } from "@/platform/backend/backend-url";
 import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { glyph } from "../icons";
-import { Hairline, SectionLabel, TEXT, Toggle, useRn } from "../rn";
+import { Hairline, NavRow, SectionLabel, TEXT, Toggle, useRn } from "../rn";
+import { phoneRequest } from "../../native/app";
+import { useAppVisible } from "../../saved-values/visible";
 import { ACCOUNT_TEXT, SettingsRow, TNUM, tapLight, WordPicker } from "./kit";
 
 // packages/mobile's UserAskEscalationSection (embedded in the Notifications page): how loud a
@@ -136,6 +138,22 @@ function StepperRow({ label, sub, value, onStep }: { label: string; sub?: string
   );
 }
 
+/** The Android permission belongs to this installation, independent of account alert policy. */
+function AndroidPermissionRow() {
+  const t = useT();
+  const visible = useAppVisible();
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    void phoneRequest<{ status: string }>("push.status").then(({ status }) => {
+      if (current) setAllowed(status === "granted");
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [visible]);
+  return <NavRow label={t("mobile.settings.pushToggleLabel")} external trailing={allowed === null ? undefined : t(allowed ? "settings.motion.reduceMotion.on" : "settings.motion.reduceMotion.off")} onPress={() => { tapLight(); void phoneRequest("push.openSettings").catch(() => undefined); }} />;
+}
+
 /** The Notifications page: what a question from Stella may do (UserAskEscalationSection, embedded). */
 export function NotificationsPage({ view }: { view: UserAskPolicyView }) {
   const c = useRn();
@@ -149,6 +167,7 @@ export function NotificationsPage({ view }: { view: UserAskPolicyView }) {
 
   return (
     <col>
+      {__native.env.platform === "android" ? <AndroidPermissionRow /> : null}
       <Hairline space={20} />
       <SectionLabel>{t("mobile.settings.userAsk.section")}</SectionLabel>
       <col gap={14} mt={8}>

@@ -15,6 +15,7 @@ import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,6 +81,19 @@ object Push {
     when (m.optString("cmd")) {
       "push.status" -> reply(m, JSONObject().put("status", status(ctx)))
       "push.register" -> register(ctx, m)
+      "push.openSettings" -> {
+        val a = App.activity
+        if (a == null) {
+          fail(m, "Stella isn't on screen.", "unavailable")
+          return true
+        }
+        try {
+          a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+          reply(m, null)
+        } catch (e: android.content.ActivityNotFoundException) {
+          fail(m, "Notification settings aren't available.", "unavailable")
+        }
+      }
       "push.categories" -> {
         val e = prefs(ctx).edit().putString("categories", (m.optJSONArray("categories") ?: JSONArray()).toString())
         m.optJSONObject("words")?.let { e.putString("words", it.toString()) }
@@ -156,14 +170,20 @@ object Push {
     }
     val launcher = permission
     if (granted(ctx)) return proceed(true, false)
-    val canAsk = Build.VERSION.SDK_INT >= 33 && m.optBoolean("prompt", true) && launcher != null && App.activity != null &&
+    // Registering on every sign-in / auth refresh must not reopen a permission the person
+    // declined. Join a prompt already on screen, but only launch one prompt per install.
+    if (permissionWaiters.isNotEmpty()) {
+      permissionWaiters.add { ok -> proceed(ok && granted(ctx), true) }
+      return
+    }
+    val canAsk = !p.getBoolean("asked", false) && Build.VERSION.SDK_INT >= 33 && m.optBoolean("prompt", true) && launcher != null && App.activity != null &&
       ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     if (!canAsk) return proceed(false, false)
-    p.edit().putBoolean("asked", true).apply()
     permissionWaiters.add { ok -> proceed(ok && granted(ctx), true) }
     if (permissionWaiters.size == 1) {
       try {
         launcher!!.launch(Manifest.permission.POST_NOTIFICATIONS)
+        p.edit().putBoolean("asked", true).apply()
       } catch (t: Throwable) {
         AppLog.write("warn", "push: permission request failed: ${t.message}")
         val waiters = permissionWaiters.toList()

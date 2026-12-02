@@ -276,11 +276,12 @@ const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
 const reactionLook = (t: ReturnType<typeof useTokens>) => derive(t, "reaction", (k) => ({ fill: k.c.surfaceInset, border: k.c.background }));
 
 export const UserMessageRow = memo(
-  function UserMessageRow({ row }: { row: UserRowViewModel }) {
+  /** `popAt`: when its entrance starts, if not on arrival (`null` holds it; see `useSentRowReveal`). */
+  function UserMessageRow({ row, popAt }: { row: UserRowViewModel; popAt?: number | null }) {
     const t = useT();
     const tokens = useTokens();
     const surface = useChatSurfaceLook();
-    const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN);
+    const pop = useBubblePop(popAt === undefined ? row.arrivedAt : popAt, USER_POP_ORIGIN);
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
     const guardPress = useBubblePressGuard();
@@ -398,7 +399,7 @@ export const UserMessageRow = memo(
       </col>
     );
   },
-  (prev, next) => eventRowEqual(prev.row, next.row),
+  (prev, next) => prev.popAt === next.popAt && eventRowEqual(prev.row, next.row),
 );
 
 /** desktop-ui's `useReplyHandoffArrival`: a final reply that just landed takes the working indicator's place. */

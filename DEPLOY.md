@@ -663,6 +663,23 @@ after the app-source publish; stella.sh after the website deploy.
    goes into the published commit as `Stella-Release: <n>`, which is how
    install counts name a release). It publishes `HEAD` by default
    (`--ref` to choose). An unchanged tree publishes nothing.
+   **Production releases are staged** (`--stage`), so the version, its
+   bundles and the release notice go live together and a first install
+   never opens the previous version (or clones) while bundles build:
+   ```
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-source.mjs --namespace stella-app-prod --release <n> --stage
+   # every platform's bundle of the staged commit (see App bundles below: build --staged, workflow commit=staged)
+   env -u CLOUDFLARE_API_TOKEN node scripts/publish-app-bundle.mjs assemble --namespace stella-app-prod --branch rune --promote
+   ```
+   `--stage` pushes the commit to `refs/stella/staged/<branch>` on top of the
+   branch's tip (no backend, launcher or desktop reads that ref) and sends no
+   notice. `assemble --promote` refuses until the staged commit has every
+   platform the live manifest offers, then fast-forwards the branch to it
+   (a lease on the tip it was staged on: a branch that moved meanwhile
+   refuses, stage again), moves the manifest a second later and sends the
+   release notice. Rerunning it after a failure finishes the same steps
+   (`--commit <sha>` once the staged ref is gone). An unstaged publish (dev,
+   hotfixes in a hurry) still goes live at once, before its bundles.
    **Production needs an approval** (`scripts/lib/release-approval.mjs`):
    `stella-app-prod` publishes only a source commit approved with
    `node scripts/approve-release.mjs --release <n> --ref <commit> [--label <label>] [--branch rune|main]`,
@@ -749,7 +766,11 @@ after the app-source publish; stella.sh after the website deploy.
    ```
    Pass the same `--commit <upstream sha>` everywhere if the upstream may
    move while you build; `assemble` refuses a commit that isn't the tip
-   (first installs would open an old Stella and update at once).
+   (first installs would open an old Stella and update at once) or the
+   staged one. For a staged release use `build --staged` on each machine and
+   the workflow with `-f commit=staged`; `assemble` of the staged commit
+   (the workflow's publish job) publishes only its catalog, and
+   `assemble --promote` puts it live (see App source above).
    In production (`stella-app-prod` without `--out`) `build` and
    `assemble` need an explicit `--branch`, and `assemble` writes a
    manifest only for a commit in that branch's history (a tree with Electron
@@ -765,7 +786,7 @@ after the app-source publish; stella.sh after the website deploy.
    to `app-bundles/<namespace>/<commit>/app-<platform>-<sha256>.tar.gz`
    (immutable, named by content), each platform's entry beside them
    (`app-<platform>.json`), and `assemble` writes `<commit>/app-bundle.json`
-   and moves `app-bundles/<namespace>/app-bundle.json` (60 s) to it, but only
+   and moves `app-bundles/<namespace>/app-bundle.json` (`no-cache`) to it, but only
    once the commit has every platform the live manifest offers: a platform's
    live bundle is only ever replaced by a finished, verified one, never by the
    clone path while its build runs. Until then `assemble` publishes the

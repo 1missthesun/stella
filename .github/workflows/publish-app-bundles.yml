@@ -11,6 +11,9 @@ name: Publish App Bundles
 # fails, and drops a platform the commit already offered only when `withdraw` names it. The
 # manifest moves only once the commit has every platform the live manifest offers; until then it
 # stays on the last complete commit (assemble again after the other machines upload).
+# A staged release (publish-app-source.mjs --stage; commit=staged builds it) only gets its catalog
+# here: `publish-app-bundle.mjs assemble --promote` puts the branch, the manifest and the release
+# notice on it together, once every platform is up.
 
 on:
   workflow_dispatch:
@@ -30,7 +33,7 @@ on:
         type: string
         default: all
       commit:
-        description: "Upstream commit (empty: the namespace's tip)"
+        description: "Upstream commit (empty: the namespace's tip; staged: the staged one)"
         type: string
         default: ""
       publish:
@@ -71,13 +74,15 @@ jobs:
             stella-app-prod) backend=https://stella-v2-cloud-builder-prod.fromyou.workers.dev ;;
             stella-app-dev) backend=https://stella-v2-cloud-builder-dev.fromyou.workers.dev ;;
           esac
-          if [ -z "$COMMIT" ]; then
+          if [ -z "$COMMIT" ] || [ "$COMMIT" = staged ]; then
+            ref="refs/heads/$BRANCH"
+            [ "$COMMIT" = staged ] && ref="refs/stella/staged/$BRANCH"
             access=$(curl -fsS -X POST "$backend/api/app-source/bootstrap")
             remote=$(jq -r .upstream.remote <<<"$access")
             token=$(jq -r .upstream.token <<<"$access")
             echo "::add-mask::$token"
             COMMIT=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
-              git ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)
+              git ls-remote "$remote" "$ref" | cut -f1)
           fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "No upstream commit ($COMMIT)"; exit 1; }
           all='[{"platform":"linux-x64","runner":"ubuntu-24.04"},{"platform":"linux-arm64","runner":"ubuntu-24.04-arm"},{"platform":"darwin-arm64","runner":"macos-15"},{"platform":"darwin-x64","runner":"macos-15-intel"},{"platform":"win-x64","runner":"windows-2025"},{"platform":"win-arm64","runner":"windows-11-arm"}]'

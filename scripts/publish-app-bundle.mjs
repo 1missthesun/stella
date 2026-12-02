@@ -4,9 +4,9 @@
 // boot bundles, so each one is built from that exact commit, on its own platform, with the exact
 // Bun the launcher installs there (the runtime bytecode is only taken by that Bun binary).
 //
-//   node scripts/publish-app-bundle.mjs build --namespace <ns> [--commit <sha>] [--out <dir>] [--upload] [--force]
+//   node scripts/publish-app-bundle.mjs build --namespace <ns> [--commit <sha> | --staged] [--out <dir>] [--upload] [--force]
 //   node scripts/publish-app-bundle.mjs upload --namespace <ns> --dir <dir>
-//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--out <dir>] [--force] [--force-history] [--withdraw <platform,…>]
+//   node scripts/publish-app-bundle.mjs assemble --namespace <ns> [--commit <sha>] [--promote] [--out <dir>] [--force] [--force-history] [--withdraw <platform,…>]
 //
 // --branch names the upstream branch (packages/contracts/app-source-channel.ts; default main, but
 // production must name it). A branch other than main has its own moving manifest,
@@ -31,6 +31,15 @@
 // `history`), which hydration indexes instead of fetching it from the upstream: Artifacts serves
 // a fresh fetch at ~1.5 MB/s with barely any deltas (96 MB, ~50 s), the repacked history is
 // ~37 MB from the CDN. Built once per commit (<commit>/history.json), reused after that.
+//
+// Staged releases (publish-app-source.mjs --stage) go live in one step, so a first install never
+// opens the previous version (or clones) while bundles build: the commit waits at
+// refs/stella/staged/<branch>, on top of the branch's tip, where no desktop or backend looks.
+// `build --staged` builds its tip; `assemble` of the staged commit publishes its catalog only; and
+// `assemble --promote` (the staged tip by default) checks it has every platform the live manifest
+// offers, then fast-forwards the branch to it, moves the manifest and tells the backend's desktops
+// (the release notice publish-app-source.mjs sends), within seconds of each other. The moving
+// manifest is served `no-cache`, so no edge copy of the previous one outlives the move.
 //
 // In production, assemble moves the manifest only to a commit whose source is approved for release
 // on that branch (its Stella-Source trailer; scripts/approve-release.mjs) and whose bundles carry the
@@ -171,12 +180,89 @@ const upstreamAccess = async () => {
   };
 };
 
-const upstreamTip = async () => {
+const STAGED_REF = `refs/stella/staged/${branch}`;
+
+/** Where `ref` points in the upstream, or null when it doesn't exist. */
+const upstreamRef = async (ref) => {
   const { remote, env } = await upstreamAccess();
-  const line = run("git", ["ls-remote", remote, `refs/heads/${branch}`], { env }).split("\n")[0] ?? "";
-  const tip = line.split(/\s+/)[0];
-  if (!/^[0-9a-f]{40}$/.test(tip)) fail(`The upstream of ${namespace} has no ${branch} branch.`);
-  return tip;
+  const line = run("git", ["ls-remote", remote, ref], { env }).split("\n").find((row) => row.endsWith(`\t${ref}`)) ?? "";
+  const sha = line.split(/\s+/)[0];
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+};
+
+/**
+ * Write access to the upstream (wrangler's account; --source is used as it is), for promoting a
+ * staged commit. The token stays in git's environment.
+ */
+const upstreamWriteAccess = () => {
+  if (option("source")) return { remote: option("source"), env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+  const wrangler = (commandArgs) =>
+    JSON.parse(run("bunx", ["wrangler", "artifacts", ...commandArgs, "--json"], { cwd: path.join(repoRoot, "workers/cloud-builder") }));
+  const repo = wrangler(["repos", "get", "upstream", "--namespace", namespace]);
+  const issued = wrangler(["repos", "issue-token", "upstream", "--namespace", namespace, "--scope", "write", "--ttl", "900"]);
+  const token = issued.plaintext ?? issued.token;
+  if (!repo?.remote || !token) fail(`wrangler gave no write access to ${namespace}/upstream.`);
+  return {
+    remote: repo.remote,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`,
+    },
+  };
+};
+
+/**
+ * Fast-forwards the upstream branch from `from` (null: it doesn't exist yet) to the staged `commit`
+ * and drops the staged ref. The push is never forced and carries a lease on `from`: a branch that
+ * moved meanwhile refuses it, and nothing else changed.
+ */
+const promoteBranch = (commit, from) => {
+  const { remote, env } = upstreamWriteAccess();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-promote-"));
+  try {
+    const gitDir = path.join(work, "repo.git");
+    const git = (gitArgs) => spawnSync("git", ["--git-dir", gitDir, ...gitArgs], { encoding: "utf8", env, maxBuffer: 1 << 26 });
+    run("git", ["init", "-q", "--bare", gitDir]);
+    if (git(["fetch", "-q", "--no-tags", "--filter=blob:none", remote, commit]).status !== 0) {
+      run("git", ["--git-dir", gitDir, "fetch", "-q", "--no-tags", remote, commit], { env });
+    }
+    const pushed = git(["push", "--porcelain", `--force-with-lease=refs/heads/${branch}:${from ?? ""}`, remote, `${commit}:refs/heads/${branch}`]);
+    if (pushed.status !== 0) {
+      fail(`Could not move the upstream ${branch} to ${commit.slice(0, 12)} (it may have moved from ${from?.slice(0, 12) ?? "nothing"}); nothing went live. ${(pushed.stdout + pushed.stderr).slice(-400)}`);
+    }
+    log(`upstream ${branch}: ${from?.slice(0, 12) ?? "(new)"} → ${commit.slice(0, 12)}`);
+    const dropped = git(["push", "-q", `--force-with-lease=${STAGED_REF}:${commit}`, remote, `:${STAGED_REF}`]);
+    if (dropped.status !== 0) log(`WARNING: ${STAGED_REF} stays (${dropped.stderr.trim().slice(-200)}); the next --stage replaces it.`);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+};
+
+/** Tells the backend's desktops about the branch's new tip (publish-app-source.mjs's release notice). */
+const announce = async (expected) => {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const response = await fetch(`${backend}/api/app-source/releases`, { method: "POST", signal: AbortSignal.timeout(30_000) });
+      if (response.ok) {
+        const body = await response.json();
+        const version = branch === "main" ? body.version : body.versions?.[branch];
+        if (version === expected) {
+          log(`told ${backend}'s desktops about ${expected.slice(0, 12)}`);
+          return;
+        }
+        log(`WARNING: ${backend} still reports ${String(version).slice(0, 12)}, not ${expected.slice(0, 12)}`);
+      } else {
+        log(`WARNING: release notice to ${backend} failed (${response.status})`);
+      }
+    } catch (error) {
+      log(`WARNING: release notice to ${backend} failed: ${error instanceof Error ? error.message : error}`);
+    }
+    await sleep(attempt * 2_000);
+  }
+  log("WARNING: desktops see this version when they next connect (or run assemble --promote again to re-send).");
 };
 
 /**
@@ -249,7 +335,7 @@ const checkoutUpstream = async (commit, dir) => {
  * the branch's history, whether its tree has the Electron app, and the source it was published
  * from (its Stella-Source trailer). Only trees and commits are fetched where the upstream allows.
  */
-const inspectUpstream = async (commit, tip) => {
+const inspectUpstream = async (commit, tip, stagedTip) => {
   const { remote, env } = await upstreamAccess();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-inspect-"));
   try {
@@ -260,8 +346,25 @@ const inspectUpstream = async (commit, tip) => {
     const fetchedTip = () => git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).stdout.trim();
     // The tip itself needs only its last commit; anything else the branch's whole history
     // (blobless where the upstream allows it), to place the commit in it.
-    const tipOnly = commit === tip && git(["fetch", "-q", "--no-tags", "--depth", "1", remote, branchRef]).status === 0 && fetchedTip() === commit;
+    const tipOnly = tip !== null && commit === tip && git(["fetch", "-q", "--no-tags", "--depth", "1", remote, branchRef]).status === 0 && fetchedTip() === commit;
+    // A staged commit (publish-app-source.mjs --stage): the staged ref's tip, or one before it, with
+    // the branch's tip (when there is a branch) in its history, so promoting it is a fast-forward.
+    if (!tipOnly && stagedTip && commit === stagedTip) {
+      const stagedRefspec = `+${STAGED_REF}:${STAGED_REF}`;
+      const fetchRefs = (extra) => git(["fetch", "-q", "--no-tags", ...extra, remote, stagedRefspec, ...(tip ? [branchRef] : [])]).status === 0;
+      if (!fetchRefs(["--filter=blob:none"]) && !fetchRefs([])) fail(`Could not fetch the upstream ${STAGED_REF}.`);
+      const stagedNow = git(["rev-parse", "--verify", "--quiet", STAGED_REF]).stdout.trim();
+      const branchNow = tip ? fetchedTip() : "";
+      if (stagedNow === commit) {
+        const onTip = !branchNow || git(["merge-base", "--is-ancestor", branchNow, commit]).status === 0;
+        const inBranch = !!branchNow && git(["merge-base", "--is-ancestor", commit, branchNow]).status === 0;
+        const electron = git(["ls-tree", "--name-only", commit, "--", ELECTRON_ENTRY]).stdout.trim() === ELECTRON_ENTRY;
+        const source = git(["log", "-1", "--format=%B", commit]).stdout.match(/^Stella-Source: ([0-9a-f]{40})$/m)?.[1] ?? null;
+        return { inBranch, staged: !inBranch && onTip, behind: !inBranch && !onTip, electron, source };
+      }
+    }
     if (!tipOnly) {
+      if (tip === null) return { inBranch: false };
       // After a depth-1 look at a tip that moved meanwhile, the history behind it is fetched too.
       const deepen = fs.existsSync(path.join(gitDir, "shallow")) ? ["--unshallow"] : [];
       if (git(["fetch", "-q", "--no-tags", ...deepen, "--filter=blob:none", remote, branchRef]).status !== 0 &&
@@ -331,7 +434,13 @@ const uploadDir = (dir) => {
 };
 
 if (mode === "build") {
-  const requested = option("commit") || null;
+  let requested = option("commit") || null;
+  if (has("staged")) {
+    const staged = await upstreamRef(STAGED_REF);
+    if (!staged) fail(`${namespace} has nothing staged for ${branch} (${STAGED_REF}).`);
+    if (requested && requested !== staged) fail(`--commit ${requested.slice(0, 12)} isn't the staged ${staged.slice(0, 12)}.`);
+    requested = staged;
+  }
   if (requested && !/^[0-9a-f]{40}$/.test(requested)) fail("--commit takes a full commit sha.");
   if (requested && !has("out") && !has("force") && (await getJson(`${baseUrl}/${requested}/app-${platform}.json`))) {
     log(`${platform} is already published for ${requested.slice(0, 12)} (--force builds it again).`);
@@ -376,16 +485,22 @@ if (mode === "upload") {
 }
 
 if (mode === "assemble") {
-  const tip = await upstreamTip();
-  const commit = option("commit") || tip;
+  const promote = has("promote");
+  const [tip, stagedTip] = [await upstreamRef(`refs/heads/${branch}`), await upstreamRef(STAGED_REF)];
+  const commit = option("commit") || (promote ? stagedTip : tip);
+  if (!commit) fail(promote ? `${namespace} has nothing staged for ${branch} (${STAGED_REF}).` : `The upstream of ${namespace} has no ${branch} branch.`);
   if (!/^[0-9a-f]{40}$/.test(commit)) fail("--commit takes a full commit sha.");
-  if (commit !== tip && !has("force")) {
-    fail(`${commit.slice(0, 12)} is not the upstream tip (${tip.slice(0, 12)}): first installs would open an older Stella and update at once. --force assembles it anyway.`);
+  if (promote && has("force")) fail("--promote puts the newest version live; --force (a rollback) never goes with it.");
+  if (commit !== tip && commit !== stagedTip && !has("force")) {
+    fail(`${commit.slice(0, 12)} is neither the upstream tip (${tip?.slice(0, 12) ?? "none"}) nor staged: first installs would open an older Stella and update at once. --force assembles it anyway.`);
   }
-  // --force waives freshness only: the commit must still be one of this branch's, and main's
-  // manifest (every launcher from before the channel split reads it) only takes a tree with Electron.
-  const upstream = await inspectUpstream(commit, tip);
-  if (!upstream.inBranch) fail(`${commit.slice(0, 12)} is not in the upstream ${branch} branch's history; its bundles can't go in ${MANIFEST}.`);
+  // --force waives freshness only: the commit must still be one of this branch's (or the staged one
+  // on its tip), and main's manifest (every launcher from before the channel split reads it) only
+  // takes a tree with Electron.
+  const upstream = await inspectUpstream(commit, tip, stagedTip);
+  if (upstream.behind) fail(`The staged ${commit.slice(0, 12)} isn't on the upstream ${branch}'s tip ${tip?.slice(0, 12)} any more (${branch} moved since it was staged); stage it again.`);
+  if (!upstream.inBranch && !upstream.staged) fail(`${commit.slice(0, 12)} is not in the upstream ${branch} branch's history; its bundles can't go in ${MANIFEST}.`);
+  if (promote && upstream.inBranch && commit !== tip) fail(`${commit.slice(0, 12)} is already behind the upstream ${branch} tip ${tip?.slice(0, 12)}; nothing to promote.`);
   if (branch === "main" && !upstream.electron) {
     fail(`${commit.slice(0, 12)} has no Electron app (${ELECTRON_ENTRY}): main's manifest is read by launchers that can't run it.`);
   }
@@ -469,6 +584,12 @@ if (mode === "assemble") {
   const waitingOn = live && live.commit !== commit
     ? Object.keys(live.platforms ?? {}).filter((key) => !platforms[key] && !withdrawn.has(key))
     : [];
+  // A staged commit goes live only through --promote, and only whole: the branch, the manifest and
+  // the release notice move together, so nothing moves while a platform is missing.
+  if (promote && waitingOn.length) {
+    fail(`${commit.slice(0, 12)} has ${found.join(", ")} but not yet ${waitingOn.join(", ")}, which the live manifest offers; nothing went live. Promote again once they're uploaded (or --withdraw them on purpose).`);
+  }
+  const holds = waitingOn.length > 0 || (upstream.staged && !promote);
   const manifest = { format: 1, commit, history, platforms };
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   // The immutable catalog is named by its own content: assembling the same commit again with
@@ -477,12 +598,24 @@ if (mode === "assemble") {
   const catalog = `app-bundle-${createHash("sha256").update(text).digest("hex").slice(0, 16)}.json`;
   fs.writeFileSync(path.join(target, commit, catalog), text);
   fs.writeFileSync(path.join(target, commit, "app-bundle.json"), text);
-  if (!waitingOn.length) fs.writeFileSync(path.join(target, MANIFEST), text);
   if (!local) {
     r2Put(`${prefix}/${commit}/${catalog}`, path.join(target, commit, catalog), "application/json", IMMUTABLE);
     r2Put(`${prefix}/${commit}/app-bundle.json`, path.join(target, commit, "app-bundle.json"), "application/json", "no-cache");
-    if (!waitingOn.length) r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "public, max-age=60");
-    fs.rmSync(target, { recursive: true, force: true });
+  }
+  // Promoting: the branch first, then at once the manifest. In between (seconds) a first install
+  // opens the previous version and is offered this one; the other order would give a first install
+  // a version the branch doesn't have yet.
+  if (promote && upstream.staged) promoteBranch(commit, tip);
+  if (!holds) {
+    fs.writeFileSync(path.join(target, MANIFEST), text);
+    // no-cache: the edge revalidates every read, so first installs see the move at once.
+    if (!local) r2Put(`${prefix}/${MANIFEST}`, path.join(target, MANIFEST), "application/json", "no-cache");
+  }
+  if (!local) fs.rmSync(target, { recursive: true, force: true });
+  if (promote) await announce(commit);
+  if (upstream.staged && !promote) {
+    log(`${commit.slice(0, 12)} is staged: its catalog has ${found.join(", ")}${waitingOn.length ? ` (the live manifest also offers ${waitingOn.join(", ")})` : ""}; ${MANIFEST} stays on ${live?.commit?.slice(0, 12) ?? "nothing"}. assemble --promote puts it live.`);
+    process.exit(0);
   }
   if (waitingOn.length) {
     log(`${namespace} ${MANIFEST} stays on ${live.commit.slice(0, 12)}: ${commit.slice(0, 12)} has ${found.join(", ")} but not yet ${waitingOn.join(", ")}, which the live manifest offers. Assemble again once they're uploaded (or --withdraw them on purpose).`);

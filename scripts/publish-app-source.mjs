@@ -68,6 +68,12 @@ const depsSeedBaseUrl = option("deps-seed-base-url", "");
 // one without goes to rune, which starts from main's tip the first time. --branch overrides, but a
 // tree without Electron never goes to main: every older launcher and Stella fetches main.
 let branch = option("branch", "");
+// --stage publishes the commit beside the branch, at refs/stella/staged/<branch> (on top of the
+// branch's tip), and tells no desktop: nothing installs or updates to it yet. Its bundles are built
+// from it (publish-app-bundle.mjs build --staged), and `publish-app-bundle.mjs assemble --promote`
+// then moves the branch, the bundle manifest and the release notice to it together, so a first
+// install never opens the previous version (or clones) while bundles build.
+const stage = args.includes("--stage");
 
 const NAMESPACE_BACKENDS = {
   "stella-app-dev": "https://stella-v2-cloud-builder-dev.fromyou.workers.dev",
@@ -353,9 +359,13 @@ try {
     const source = engineKeyOf(repoRoot, sourceSha);
     if (published !== source) throw new Error(`The published engine key would be ${published?.slice(0, 12)}, not the source's ${source?.slice(0, 12)}.`);
   }
+  const stagedRef = `refs/stella/staged/${branch}`;
   if (fetched && spawnSync("git", ["diff", "--cached", "--quiet", "FETCH_HEAD"], { cwd: workDir }).status === 0) {
     publishedTip = git(["rev-parse", "HEAD"]);
-    if (branchExists) {
+    if (stage) {
+      git(["push", "-q", remote, `+HEAD:${stagedRef}`]);
+      console.log(`${branch}${branchExists ? "" : " (main's tip)"} already matches ${sourceSha.slice(0, 12)}; staged ${publishedTip} as it is.`);
+    } else if (branchExists) {
       console.log(`Upstream ${branch} already matches ${sourceSha.slice(0, 12)}; nothing to publish.`);
     } else {
       git(["push", "-q", remote, `HEAD:refs/heads/${branch}`]);
@@ -370,12 +380,20 @@ try {
       "-m",
       [`Stella-Source: ${sourceSha}`, ...(releaseNumber ? [`Stella-Release: ${releaseNumber}`] : [])].join("\n"),
     ]);
-    git(["push", "-q", remote, `HEAD:refs/heads/${branch}`]);
+    git(["push", "-q", remote, stage ? `+HEAD:${stagedRef}` : `HEAD:refs/heads/${branch}`]);
     publishedTip = git(["rev-parse", "HEAD"]);
-    console.log(`Published ${sourceSha.slice(0, 12)} to ${namespace}/${UPSTREAM_REPO} ${branch} as ${publishedTip}.`);
+    console.log(stage
+      ? `Staged ${sourceSha.slice(0, 12)} in ${namespace}/${UPSTREAM_REPO} as ${publishedTip} (${stagedRef}, on ${branch}'s tip); no desktop sees it yet.`
+      : `Published ${sourceSha.slice(0, 12)} to ${namespace}/${UPSTREAM_REPO} ${branch} as ${publishedTip}.`);
   }
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }
 
-await announce(publishedTip);
+if (stage) {
+  console.log(`Next: build its bundles (publish-app-bundle.mjs build --namespace ${namespace} --branch ${branch} --commit ${publishedTip} --upload, ` +
+    `or the workflow with commit=${publishedTip}), then publish-app-bundle.mjs assemble --namespace ${namespace} --branch ${branch} --promote ` +
+    `to put ${branch}, the bundle manifest and the release notice on it together.`);
+} else {
+  await announce(publishedTip);
+}

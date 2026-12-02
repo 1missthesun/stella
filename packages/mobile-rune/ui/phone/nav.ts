@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { command, onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { notePhoneMoment } from "../../../desktop-rune/ui/shell/phone";
 
@@ -50,6 +50,17 @@ function close(extra: Partial<Nav> = {}) {
   settleLater();
 }
 
+// A hardware Back from a drawer's subpage follows the same path as its visible Back
+// button. Hidden, warm-mounted drawers cannot consume another drawer's event.
+const drawerBack = new Map<NonNullable<PhoneDrawer>, () => void>();
+export function useDrawerBack(drawer: NonNullable<PhoneDrawer>, enabled: boolean, back: () => void) {
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    drawerBack.set(drawer, back);
+    return () => { drawerBack.delete(drawer); };
+  }, [drawer, enabled, back]);
+}
+
 function open(drawer: Exclude<PhoneDrawer, null>) {
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = null;
@@ -83,6 +94,11 @@ export const phoneNav = {
   selectTab: (tab: PhoneTab) => (nav.drawer ? close({ tab }) : set({ tab })),
   openDrawer: open,
   closeDrawer: () => close(),
+  backFromDrawer: (drawer: NonNullable<PhoneDrawer>) => {
+    const previousPage = drawerBack.get(drawer);
+    if (previousPage) previousPage();
+    else close();
+  },
   get: () => nav,
 };
 

@@ -29,7 +29,7 @@ import { glyph } from "./icons";
 import type { PhoneInsets } from "./insets";
 import { DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, SectionLabel, TEXT, Toggle, ToggleRow, useRn } from "./rn";
 import { useWarmMount } from "./stage";
-import { takeAccountPage, useAccountPageRequest } from "./nav";
+import { takeAccountPage, useAccountPageRequest, useDrawerBack } from "./nav";
 
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, the App,
 // Cloud Home and About sections, Sign out and Delete account, with each setting on its own page.
@@ -85,6 +85,8 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
     if (next === "root") setBacks((n) => n + 1);
     setPage(next);
   };
+
+  useDrawerBack("account", open && page !== "root", () => go("root"));
 
   const pageTitle =
     page === "subscription"

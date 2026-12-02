@@ -15,7 +15,7 @@ function back() {
   if (getConversationFocus()) return closeConversationFocus();
   if (connectComputer.isOpen()) return connectComputer.close();
   const { tab, drawer } = phoneNav.get();
-  if (drawer) return phoneNav.closeDrawer();
+  if (drawer) return phoneNav.backFromDrawer(drawer);
   if (tab !== "chat") return phoneNav.selectTab("chat");
   phonePost({ cmd: "app.background" });
 }

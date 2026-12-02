@@ -68,7 +68,6 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
         fill={m.fill}
         border={m.border}
         shadows={m.shadows}
-        layout={0.26}
         focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius }}
         onPress={() => setOpen((v) => !v)}
       >
@@ -77,7 +76,7 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
           <StellaCharacter size={MARK_SIZE} state={markState} eyeColor={tk.c.surfaceBase} paused={!windowVisible} />
         </box>
         {running ? (
-          <text {...COUNT_TEXT} color={tk.c.textStrong} nowrap>
+          <text {...COUNT_TEXT} color={tk.c.textStrong} nowrap enter="none" exit="none">
             {countLabel}
           </text>
         ) : null}

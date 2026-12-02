@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isCompiledWorkerExecutable } from "./bun-executable.js";
 import { computeRuntimeSourceStamp } from "./runtime-bytecode.js";
 
 /**
@@ -184,7 +183,16 @@ export const runningRuntimeAotStamp = (): string | null => {
   return isCompiledExecutable() ? stamp : null;
 };
 
-export const isCompiledExecutable = isCompiledWorkerExecutable;
+/** Worker executables of the AOT build, named `worker-<stamp>[.exe]`. */
+const AOT_WORKER_NAME = /^worker-[0-9a-f]{16}(?:\.exe)?$/;
+
+/**
+ * This process is the runtime worker compiled ahead of time, not Bun running a script.
+ * bun-executable.ts keeps its own copy for the tools: boot loads this file, and a module
+ * shared with the lazily loaded tools would become one more file to load at boot.
+ */
+export const isCompiledExecutable = (): boolean =>
+  AOT_WORKER_NAME.test(path.basename(process.execPath).toLowerCase());
 
 // --- The compiler ----------------------------------------------------------
 

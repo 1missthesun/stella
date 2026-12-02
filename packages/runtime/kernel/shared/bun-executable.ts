@@ -1,6 +1,6 @@
 import path from "node:path";
 
-/** Worker executables of the runtime's AOT build (kernel/shared/runtime-aot.ts). */
+/** Worker executables of the runtime's AOT build (kernel/shared/runtime-aot.ts, which keeps its own copy). */
 const AOT_WORKER_NAME = /^worker-[0-9a-f]{16}(?:\.exe)?$/;
 
 /** This process is the runtime worker compiled ahead of time, not Bun running a script. */

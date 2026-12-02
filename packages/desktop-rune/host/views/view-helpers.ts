@@ -231,12 +231,13 @@ export function createViewHelpers(dataDir: () => string) {
     return `${basename(helper.file)} ${why}${tail ? `:\n${tail}` : ""}`;
   };
 
-  /** Stops the helper's process group (its own children too). */
-  const kill = (helper: Helper) => {
+  /** Stops the helper's process group (its own children too); resolves once the helper has exited. */
+  const kill = (helper: Helper): Promise<void> => {
     const child = helper.child;
     helper.child = null;
-    if (!child?.pid) return;
+    if (!child?.pid) return Promise.resolve();
     const pid = child.pid;
+    const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise<void>((resolve) => child.once("exit", () => resolve()));
     signalGroup(pid, "SIGTERM");
     const timer = setTimeout(() => {
       if (groupAlive(pid)) signalGroup(pid, "SIGKILL");
@@ -244,6 +245,7 @@ export function createViewHelpers(dataDir: () => string) {
       unrecord(pid);
     }, TERM_MS);
     timer.unref?.();
+    return exited;
   };
 
   const start = async (helper: Helper) => {
@@ -343,24 +345,28 @@ export function createViewHelpers(dataDir: () => string) {
         helper.state = "failed";
         helper.error = failure(helper, `didn't listen on port ${helper.port} (its PORT) within ${START_MS / 1000} s`);
         helper.ready.reject(new Error(helper.error));
-        kill(helper);
+        void kill(helper);
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
 
-  const stop = (helper: Helper) => {
+  const stop = (helper: Helper): Promise<void> => {
     helper.generation += 1;
-    kill(helper);
+    const exited = kill(helper);
     if (helper.state === "starting") helper.ready.reject(new Error(`${basename(helper.file)} stopped: the App closed`));
     helper.state = "idle";
     helper.ready = deferred();
+    return exited;
   };
 
   /** Starts it again with the new file (an agent's edit), keeping its port. */
-  const restart = (helper: Helper) => {
-    stop(helper);
+  const restart = async (helper: Helper) => {
+    const generation = helper.generation + 1;
+    // The old one lets go of its port first, so the App's URL stays the same.
+    await stop(helper);
+    if (helper.generation !== generation) return;
     helper.restarts = [];
     const file = helperFileFor(helper.viewFile);
     if (!file) return;
@@ -380,7 +386,7 @@ export function createViewHelpers(dataDir: () => string) {
         if (pending) clearTimeout(pending);
         pending = setTimeout(() => {
           pending = null;
-          restart(helper);
+          void restart(helper);
         }, 150);
       });
     } catch (error) {
@@ -455,7 +461,7 @@ export function createViewHelpers(dataDir: () => string) {
         if (helper.holds > 0) return;
         helper.stopTimer = setTimeout(() => {
           helper.stopTimer = null;
-          if (helper.holds === 0) stop(helper);
+          if (helper.holds === 0) void stop(helper);
         }, GRACE_MS);
         helper.stopTimer.unref?.();
       };

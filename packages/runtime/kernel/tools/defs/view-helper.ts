@@ -38,7 +38,15 @@ const run = (command: string, args: string[], input: string): Promise<{ ok: bool
 export async function checkViewHelper(helper: ViewHelperArgs): Promise<string | null> {
   if (helper.language === "python") {
     const [command, ...pre] = process.platform === "win32" ? ["py", "-3"] : ["python3"];
-    const parsed = await run(command!, [...pre, "-c", "import ast,sys\nast.parse(sys.stdin.read(), 'helper.py')"], helper.source);
+    const check = [
+      "import ast, sys",
+      "try:",
+      "    ast.parse(sys.stdin.read(), '<helper>')",
+      "except SyntaxError as e:",
+      "    print(f'line {e.lineno}: {e.msg}' + (f'\\n    {e.text.rstrip()}' if e.text else ''))",
+      "    sys.exit(1)",
+    ].join("\n");
+    const parsed = await run(command!, [...pre, "-c", check], helper.source);
     if (parsed.missing) return "Python 3 isn't installed on this computer: write the helper for bun instead.";
     return parsed.ok ? null : parsed.output.split("\n").slice(-6).join("\n");
   }

@@ -316,7 +316,10 @@ object NativeFields {
     val fg = color(m.opt("color")) ?: if (App.dark) Color.WHITE else Color.BLACK
     et.setTextColor(fg)
     val lineHeight = m.optDouble("lineHeight", 0.0).toFloat()
-    if (lineHeight > 0) et.setLineHeight(TypedValue.COMPLEX_UNIT_DIP, lineHeight)
+    // The unit form is Android 14's; before it, the same height in pixels (minSdk is 30).
+    if (lineHeight > 0) {
+      if (Build.VERSION.SDK_INT >= 34) et.setLineHeight(TypedValue.COMPLEX_UNIT_DIP, lineHeight) else et.lineHeight = Math.round(lineHeight * d)
+    }
     val tracking = m.optDouble("tracking", 0.0).toFloat()
     et.letterSpacing = if (size > 0) tracking / size else 0f
     val pad = pads(m)

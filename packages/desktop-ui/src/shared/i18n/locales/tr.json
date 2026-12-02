@@ -1118,6 +1118,7 @@
       },
       "confirm": "Kaldır ve devam et",
       "failed": "Önceki hesabın sohbeti kaldırılamadı. Tekrar dene.",
+      "phoneRemoved": "Önceki hesabın sohbeti bu telefondan kaldırıldı.",
       "removed": "Önceki hesabın sohbeti bu bilgisayardan kaldırıldı.",
       "title": "Başka bir hesaba geçilsin mi?"
     },

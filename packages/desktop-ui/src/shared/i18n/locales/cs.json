@@ -1138,6 +1138,7 @@
       },
       "confirm": "Odebrat a pokračovat",
       "failed": "Chat předchozího účtu se nepodařilo odebrat. Zkuste to znovu.",
+      "phoneRemoved": "Chat předchozího účtu byl z tohoto telefonu odebrán.",
       "removed": "Chat předchozího účtu byl z tohoto počítače odebrán.",
       "title": "Přepnout na jiný účet?"
     },

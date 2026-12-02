@@ -1118,6 +1118,7 @@
       },
       "confirm": "Verwijderen en doorgaan",
       "failed": "De chat van het vorige account kon niet worden verwijderd. Probeer het opnieuw.",
+      "phoneRemoved": "De chat van het vorige account is van deze telefoon verwijderd.",
       "removed": "De chat van het vorige account is van deze computer verwijderd.",
       "title": "Overstappen naar een ander account?"
     },

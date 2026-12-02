@@ -1128,6 +1128,7 @@
       },
       "confirm": "Supprimer et continuer",
       "failed": "Impossible de supprimer la conversation du compte précédent. Réessayez.",
+      "phoneRemoved": "La conversation du compte précédent a été supprimée de ce téléphone.",
       "removed": "La conversation du compte précédent a été supprimée de cet ordinateur.",
       "title": "Passer à un autre compte ?"
     },

@@ -1118,6 +1118,7 @@
       },
       "confirm": "Eltávolítás és folytatás",
       "failed": "Nem sikerült eltávolítani az előző fiók csevegését. Próbáld újra.",
+      "phoneRemoved": "Az előző fiók csevegése eltávolításra került erről a telefonról.",
       "removed": "Az előző fiók csevegése eltávolításra került erről a számítógépről.",
       "title": "Átváltasz egy másik fiókra?"
     },

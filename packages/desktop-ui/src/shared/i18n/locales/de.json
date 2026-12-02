@@ -1118,6 +1118,7 @@
       },
       "confirm": "Entfernen und fortfahren",
       "failed": "Der Chat des vorherigen Kontos konnte nicht entfernt werden. Versuch es noch einmal.",
+      "phoneRemoved": "Der Chat des vorherigen Kontos wurde von diesem Telefon entfernt.",
       "removed": "Der Chat des vorherigen Kontos wurde von diesem Computer entfernt.",
       "title": "Zu einem anderen Konto wechseln?"
     },

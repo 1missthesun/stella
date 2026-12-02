@@ -1138,6 +1138,7 @@
       },
       "confirm": "Usuń i kontynuuj",
       "failed": "Nie udało się usunąć czatu poprzedniego konta. Spróbuj ponownie.",
+      "phoneRemoved": "Czat poprzedniego konta został usunięty z tego telefonu.",
       "removed": "Czat poprzedniego konta został usunięty z tego komputera.",
       "title": "Przełączyć na inne konto?"
     },

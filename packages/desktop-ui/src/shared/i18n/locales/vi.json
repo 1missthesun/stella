@@ -1108,6 +1108,7 @@
       },
       "confirm": "Xóa và tiếp tục",
       "failed": "Không thể xóa cuộc trò chuyện của tài khoản trước. Hãy thử lại.",
+      "phoneRemoved": "Đã xóa cuộc trò chuyện của tài khoản trước khỏi điện thoại này.",
       "removed": "Đã xóa cuộc trò chuyện của tài khoản trước khỏi máy tính này.",
       "title": "Chuyển sang tài khoản khác?"
     },

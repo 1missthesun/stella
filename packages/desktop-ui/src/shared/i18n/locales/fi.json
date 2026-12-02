@@ -1118,6 +1118,7 @@
       },
       "confirm": "Poista ja jatka",
       "failed": "Edellisen tilin keskustelua ei voitu poistaa. Yritä uudelleen.",
+      "phoneRemoved": "Edellisen tilin keskustelu poistettiin tältä puhelimelta.",
       "removed": "Edellisen tilin keskustelu poistettiin tältä tietokoneelta.",
       "title": "Vaihdetaanko toiseen tiliin?"
     },

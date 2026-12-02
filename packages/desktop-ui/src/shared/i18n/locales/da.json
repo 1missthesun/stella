@@ -1118,6 +1118,7 @@
       },
       "confirm": "Fjern og fortsæt",
       "failed": "Kunne ikke fjerne den forrige kontos chat. Prøv igen.",
+      "phoneRemoved": "Den forrige kontos chat er fjernet fra denne telefon.",
       "removed": "Den forrige kontos chat er fjernet fra denne computer.",
       "title": "Skift til en anden konto?"
     },

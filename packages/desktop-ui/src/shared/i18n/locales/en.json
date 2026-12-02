@@ -1123,6 +1123,7 @@
       },
       "confirm": "Remove and continue",
       "failed": "Couldn't remove the previous account's chat. Try again.",
+      "phoneRemoved": "The previous account's chat was removed from this phone.",
       "removed": "The previous account's chat was removed from this computer.",
       "title": "Switch to another account?"
     },

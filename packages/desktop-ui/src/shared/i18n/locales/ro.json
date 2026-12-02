@@ -1128,6 +1128,7 @@
       },
       "confirm": "Elimină și continuă",
       "failed": "Nu s-a putut elimina conversația contului anterior. Încearcă din nou.",
+      "phoneRemoved": "Conversația contului anterior a fost eliminată de pe acest telefon.",
       "removed": "Conversația contului anterior a fost eliminată de pe acest computer.",
       "title": "Treci la alt cont?"
     },

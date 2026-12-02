@@ -1108,6 +1108,7 @@
       },
       "confirm": "Hapus dan lanjutkan",
       "failed": "Tidak bisa menghapus obrolan akun sebelumnya. Coba lagi.",
+      "phoneRemoved": "Obrolan akun sebelumnya sudah dihapus dari ponsel ini.",
       "removed": "Obrolan akun sebelumnya sudah dihapus dari komputer ini.",
       "title": "Beralih ke akun lain?"
     },

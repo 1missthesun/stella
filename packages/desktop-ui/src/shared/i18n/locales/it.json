@@ -1128,6 +1128,7 @@
       },
       "confirm": "Rimuovi e continua",
       "failed": "Impossibile rimuovere la chat dell'account precedente. Riprova.",
+      "phoneRemoved": "La chat dell'account precedente è stata rimossa da questo telefono.",
       "removed": "La chat dell'account precedente è stata rimossa da questo computer.",
       "title": "Passare a un altro account?"
     },

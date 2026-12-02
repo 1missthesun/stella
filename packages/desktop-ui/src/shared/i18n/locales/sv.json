@@ -1118,6 +1118,7 @@
       },
       "confirm": "Ta bort och fortsätt",
       "failed": "Det gick inte att ta bort det förra kontots chatt. Försök igen.",
+      "phoneRemoved": "Det förra kontots chatt har tagits bort från den här telefonen.",
       "removed": "Det förra kontots chatt har tagits bort från den här datorn.",
       "title": "Byta till ett annat konto?"
     },

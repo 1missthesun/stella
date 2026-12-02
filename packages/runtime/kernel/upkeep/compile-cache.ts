@@ -1,5 +1,9 @@
 import path from "node:path";
 
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schedule from "effect/Schedule";
+
 import {
   pruneCompileCache,
   stellaNodeCompileCacheDir,
@@ -45,12 +49,14 @@ export const startCompileCacheUpkeep = (
       running = false;
     }
   };
-  const first = setTimeout(() => void prune(), FIRST_PRUNE_DELAY_MS);
-  const every = setInterval(() => void prune(), PRUNE_EVERY_MS);
-  first.unref?.();
-  every.unref?.();
+  // First trim after FIRST_PRUNE_DELAY_MS, then every PRUNE_EVERY_MS; the stop function interrupts the fiber.
+  const fiber = Effect.runFork(
+    Effect.promise(prune).pipe(
+      Effect.delay(FIRST_PRUNE_DELAY_MS),
+      Effect.repeat(Schedule.spaced(PRUNE_EVERY_MS)),
+    ),
+  );
   return () => {
-    clearTimeout(first);
-    clearInterval(every);
+    Effect.runFork(Fiber.interrupt(fiber));
   };
 };

@@ -22,6 +22,26 @@ const driveSegment = (value: string, fallback: string): string => {
   return cleaned || fallback;
 };
 
+const DEVICE_FILE_COPY_DIGEST_CHARS = 12;
+
+/**
+ * What a computer's Drive copy of one of its files is keyed by: `sourceDigest`
+ * is the SHA-256 hex of this text, and its first characters name the copy's
+ * folder, so the computer that owns the file can tell its own copies apart.
+ */
+export const deviceFileCopyDigestInput = (deviceId: string, sourcePath: string): string =>
+  `${deviceId}\0${sourcePath}`;
+
+/** The folder segment `deviceFileCopyDrivePath` makes from a `sourceDigest`. */
+export const deviceFileCopyDigestFolder = (sourceDigest: string): string =>
+  driveSegment(sourceDigest.slice(0, DEVICE_FILE_COPY_DIGEST_CHARS), "file");
+
+/** The digest folder of a computer's Drive copy (`Devices/<computer>/<digest>/<name>`), or null for any other Drive path. */
+export const deviceFileCopyDigestFolderOf = (drivePath: string): string | null => {
+  const segments = drivePath.replace(/^\/+/, "").split("/");
+  return segments.length === 4 && segments[0] === DEVICE_FILES_DRIVE_FOLDER ? segments[2] || null : null;
+};
+
 export const deviceFileCopyDrivePath = (args: {
   deviceName: string;
   sourceDigest: string;
@@ -30,7 +50,7 @@ export const deviceFileCopyDrivePath = (args: {
   [
     DEVICE_FILES_DRIVE_FOLDER,
     driveSegment(friendlyDeviceName(args.deviceName), "computer"),
-    driveSegment(args.sourceDigest.slice(0, 12), "file"),
+    deviceFileCopyDigestFolder(args.sourceDigest),
     driveSegment(args.fileName, "file"),
   ].join("/");
 

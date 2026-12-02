@@ -2,7 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { DirectoryLinkError, linkDirectory, removeScratchDir } from "@stella/node-shared/app-source/dir-links.js";
 import { git, gitRaw, run } from "@stella/node-shared/app-source/git.js";
-import { classifyDepsStatic, inspectStagedPackages } from "./dep-classify.js";
+import { classifyDepsStatic, inspectStagedPackages, type DepTarget } from "./dep-classify.js";
+import { installs } from "./update-plan.js";
 
 export type GateResult = { ok: true } | { ok: false; output: string };
 
@@ -197,12 +198,13 @@ export const stageAndClassifyDependencies = async (args: {
   cwd: string;
   to: string;
   scratch: string;
-  targetSpecs: string[];
+  targets: DepTarget[];
+  allowEmptyForRemovalOnly?: boolean;
   log: Log;
   background?: boolean;
   signal?: AbortSignal;
 }): Promise<StagedDepResult> => {
-  const { cwd, to, scratch, targetSpecs, log, background, signal } = args;
+  const { cwd, to, scratch, targets, allowEmptyForRemovalOnly, log, background, signal } = args;
   const startedAt = Date.now();
   const cleanup = async () => {
     await removeScratchDir(scratch).catch(() => undefined);
@@ -221,7 +223,7 @@ export const stageAndClassifyDependencies = async (args: {
       log("app-source.stage-deps-failed", { code: install.code, ms: Date.now() - startedAt });
       return { ok: false, output: output || `bun install exited with code ${install.code}`, ms: Date.now() - startedAt };
     }
-    const inspected = await inspectStagedPackages(scratch, targetSpecs);
+    const inspected = await inspectStagedPackages(scratch, targets, { allowEmptyForRemovalOnly });
     const ms = Date.now() - startedAt;
     log("app-source.stage-deps", {
       code: 0,
@@ -259,15 +261,16 @@ export const checkMergedUpdate = async (
   let stagedCleanup: (() => Promise<void>) | null = null;
   let nodeModulesSource = options.nodeModulesSource;
   try {
-    const hasDepFiles = files?.some((f) => f === "bun.lock" || f.endsWith("package.json")) ?? false;
+    const hasDepFiles = files ? installs(files) : false;
     if (!nodeModulesSource && hasDepFiles && files) {
       const staticCls = await classifyDepsStatic(cwd, "HEAD", commit, files, options.signal);
-      if (staticCls.pureJs && (staticCls.added.length > 0 || staticCls.updated.length > 0)) {
+      if (staticCls.pureJs && staticCls.requiresInstall) {
         const staged = await stageAndClassifyDependencies({
           cwd,
           to: commit,
           scratch: `${scratch}-gate-deps`,
-          targetSpecs: [...staticCls.added, ...staticCls.updated],
+          targets: staticCls.targets,
+          allowEmptyForRemovalOnly: staticCls.removed.length > 0,
           log,
           background: options.background,
           signal: options.signal,

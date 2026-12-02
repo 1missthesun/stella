@@ -190,8 +190,17 @@ export function startP2p(api: DesktopApi): void {
   }
 }
 
-/** Releases all P2P listeners (including webContents.uiEvents subscriptions) before a host swap. */
+/** Whether any non-transferable paired-computer wire transfer (upload or turn RPC) is currently in flight. */
+export function hasActiveWireSends(): boolean {
+  return (chats?.activeWireTransferCount() ?? 0) > 0;
+}
+
+/** Releases all P2P listeners, streams, and waiters cleanly before a host swap. */
 export function stopP2p(): void {
+  try { chats?.dispose({ reason: "swap" }); } catch {}
+  try { store?.dispose(); } catch {}
+  try { nearby?.dispose(); } catch {}
+  try { confirms?.dispose(); } catch {}
   try { stopServeDevices?.(); } catch {}
   stopServeDevices = null;
   try { stopTransportEvents?.(); } catch {}

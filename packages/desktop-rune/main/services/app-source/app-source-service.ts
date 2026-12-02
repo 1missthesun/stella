@@ -122,6 +122,8 @@ import {
 type AppSourceServiceOptions = {
   stellaAppDir: string;
   installed: boolean;
+  handoverPending?: boolean;
+  initialState?: unknown;
   broadcast: (state: AppSourceState) => void;
   isAnyWindowVisible: () => boolean;
   requestRuntimeRestart: () => void;
@@ -527,6 +529,7 @@ export class AppSourceService {
   private readonly options: AppSourceServiceOptions;
   private state: AppSourceState = EMPTY_STATE;
   private publishedState = JSON.stringify(EMPTY_STATE);
+  private handoverPending = false;
   private queue: Promise<unknown> = Promise.resolve();
   private busy = false;
   private relaunching = false;
@@ -679,6 +682,11 @@ export class AppSourceService {
 
   constructor(options: AppSourceServiceOptions) {
     this.options = options;
+    this.handoverPending = Boolean(options.handoverPending);
+    if (options.initialState && typeof options.initialState === "object") {
+      this.state = options.initialState as AppSourceState;
+      this.publishedState = JSON.stringify(this.state);
+    }
     this.preparer = new UpdatePreparer({
       cwd: options.stellaAppDir,
       root: `${options.updateScratchDir}-prepared`,
@@ -701,8 +709,12 @@ export class AppSourceService {
     });
   }
 
-  start() {
-    if (this.disposed || this.timers.length > 0) return;
+  getLastPublishedState(): AppSourceState {
+    return this.state;
+  }
+
+  start(options: { skipLaunchSettle?: boolean } = {}) {
+    if (this.disposed || this.handoverPending || this.timers.length > 0) return;
     app.on("browser-window-focus", this.onFocus);
     const poll = setInterval(() => {
       if (this.options.isAnyWindowVisible()) void this.refresh();
@@ -745,7 +757,7 @@ export class AppSourceService {
       this.timers.push(tidy);
     }
     // An apply the last run left unfinished is settled before anything else moves or publishes this checkout.
-    if (this.options.installed) {
+    if (this.options.installed && !options.skipLaunchSettle) {
       this.queue = this.queue.then(() =>
         this.settleApply(this.options.stellaAppDir, true).catch((error: unknown) =>
           this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
@@ -1454,7 +1466,7 @@ export class AppSourceService {
       );
       if (!this.disposed) await this.forgetRejection(cwd, tip);
     } catch (error) {
-      if (error instanceof RendererRejected) {
+      if (!this.disposed && error instanceof RendererRejected) {
         await this.rememberRejection(cwd, tip, error.message);
         if (source.kind === "draft") await this.tellItsTask(cwd, source.pendingDraft, tip, error.detail);
       }
@@ -1734,6 +1746,10 @@ export class AppSourceService {
       const refusal = checkoutRefusal();
       return Promise.resolve({ ok: false, error: refusal.message, ...failureOf(refusal) });
     }
+    if (this.handoverPending) {
+      const pending = new PlainFailure("in-progress", "An update swap is currently finishing.");
+      return Promise.resolve({ ok: false, error: pending.message, ...failureOf(pending) });
+    }
     const requestedAt = performance.now();
     const result = this.queue.then(async (): Promise<AppSourceActionResult> => {
       this.timeline = { startedAt: requestedAt, last: requestedAt, steps: [] };
@@ -1835,7 +1851,8 @@ export class AppSourceService {
           cwd,
           to,
           scratch: `${this.options.updateScratchDir}-deps-stage`,
-          targetSpecs: cls.mode === "host-swap" ? cls.depSpecs : [],
+          targets: cls.mode === "host-swap" ? cls.depTargets : [],
+          allowEmptyForRemovalOnly: cls.mode === "host-swap" && cls.depRemovedCount > 0,
           log: this.options.log,
           background: false,
         });
@@ -1901,7 +1918,18 @@ export class AppSourceService {
     let installedDeps = false;
     let holding: Promise<RelaunchHold | null> | null = null;
     if (!recheck && (restart || mode === "host-swap")) {
-      if (await this.waitForHostQuiet()) this.mark("host-quiet");
+      const quiet = await this.waitForHostQuiet();
+      if (quiet.waited) this.mark("host-quiet");
+      if (quiet.stillBusyReason) {
+        this.options.log("app-source.host-swap-deferred-media", {
+          to: to.slice(0, 12),
+          reason: quiet.stillBusyReason,
+        });
+        throw new PlainFailure(
+          "in-progress",
+          `${quiet.stillBusyReason} The update will be retried once it finishes.`,
+        );
+      }
     }
     if ((restart || mode === "host-swap") && (install || cls.hasRuntime) && (await this.waitForReply())) {
       this.mark("reply");
@@ -1912,6 +1940,13 @@ export class AppSourceService {
       if (recheck && !(await this.momentHolds(recheck, restart || cls.hasRuntime || reloadsWindow(paths)))) {
         this.options.log("app-source.moment-passed", { to: to.slice(0, 12), recheck });
         throw new PlainFailure("in-progress", "Stella came back into use before this could go in. It goes in at the next quiet moment.");
+      }
+      if (!recheck && (restart || mode === "host-swap")) {
+        const busyNow = await this.activeHostActivityReason();
+        if (busyNow) {
+          this.options.log("app-source.host-swap-deferred-media", { to: to.slice(0, 12), reason: busyNow });
+          throw new PlainFailure("in-progress", `${busyNow} The update will be retried once it finishes.`);
+        }
       }
       if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(true);
       await this.moveHead(cwd, from, to, receipt);
@@ -1949,24 +1984,6 @@ export class AppSourceService {
           ...(meta?.undo ? { undo: meta.undo } : {}),
           ...(meta?.label ? { label: meta.label } : {}),
         };
-        const rollbackCheckout = async () => {
-          await this.journalPhase(cwd, "taking-back").catch(() => undefined);
-          let left: string | null = null;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            if (attempt > 0) await delay(250 * attempt);
-            left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
-            if (!left) break;
-          }
-          if (!left) {
-            await this.endApply(cwd);
-            if (installedDeps) {
-              await this.installPureJs(cwd).catch((err) =>
-                this.options.log("app-source.rollback-install-failed", { message: errorMessage(err) }),
-              );
-            }
-            await Promise.resolve(this.options.afterApply?.(cwd)).catch(() => undefined);
-          }
-        };
         const swapOutcome = await this.options.swapHostMain({
           reason: meta?.label ?? `apply:${to.slice(0, 12)}`,
           paths,
@@ -1974,7 +1991,13 @@ export class AppSourceService {
           hasUiChanges: cls.hasUi,
           hasDepChanges: install,
           freshBuilder: install || (cls.mode === "host-swap" && cls.hasBuildScripts),
-          rollbackCheckout,
+          rollbackSpec: {
+            cwd,
+            from,
+            to,
+            installedDeps,
+            installArgs: installSetArgs(cwd),
+          },
         });
         this.mark("host-swap");
         if (swapOutcome.ok) {
@@ -1988,14 +2011,28 @@ export class AppSourceService {
             swapOutcome.reason,
           );
         }
+        if (swapOutcome.fallback === "deferred") {
+          // Deferred BEFORE Gen N teardown (live media or active calls/wire sends): roll back git + deps
+          // cleanly without touching the live renderer, and mark retryable (`in-progress`).
+          phase = installedDeps ? "installing" : "moved";
+          throw new PlainFailure("in-progress", swapOutcome.reason);
+        }
         if (swapOutcome.fallback === "failed") {
-          // Failed in Phase 1 (before Gen N was torn down): catch block rolls back checkout + deps cleanly!
+          // Failed in Phase 1 (before Gen N was torn down): catch block rolls back checkout + deps cleanly
+          // without touching the live renderer!
+          phase = installedDeps ? "installing" : "moved";
           throw new RendererRejected(
             "This change stopped Stella from running, so it was taken back.",
             swapOutcome.reason,
           );
         }
-        // `fallback === "restart"` (e.g. HANDOVER_SCHEMA mismatch detected before teardown): fall through to restart!
+        // If Gen N was already torn down and Kernel initiated emergency relaunch on unrecoverable rollback,
+        // NEVER fall through into `if (restart)` (which would mark the failed commit as kept!).
+        if (this.disposed) {
+          phase = "relaunching";
+          throw new Error(swapOutcome.reason);
+        }
+        // Pre-teardown `fallback === "restart"` (e.g. HANDOVER_SCHEMA mismatch): fall through to normal relaunch!
         restart = true;
         restartReason = swapOutcome.reason;
         this.options.log("app-source.host-swap-fallback-restart", {
@@ -2113,6 +2150,48 @@ export class AppSourceService {
     } finally {
       if (mode === "host-swap") hostSwapHooks.uiBridge?.setWatcherPaused?.(false);
     }
+  }
+
+  /**
+   * Single-coordinator commit called by the Kernel ONLY after BOTH Gen N+1 health check
+   * and UI swap have accepted. Retires draft/journal/receipt ONCE, then activates background polling.
+   */
+  async commitAfterHandover(spec: ApplySettleSpec | null): Promise<void> {
+    this.handoverPending = false;
+    if (spec) {
+      await this.finishHotSwappedApply(spec);
+    }
+    this.start({ skipLaunchSettle: true });
+    void this.refresh();
+  }
+
+  /**
+   * Single-coordinator rollback hook called by the Kernel on the recovered generation after
+   * a failed Gen N+1 start, health check, or UI swap. Records rejection on the live runner,
+   * signs the restored HEAD, and re-enables background polling without retiring the draft.
+   */
+  async commitRollbackAfterHandover(spec: ApplySettleSpec | null, reason: string): Promise<void> {
+    this.handoverPending = false;
+    const cwd = this.options.stellaAppDir;
+    await Promise.resolve(this.options.afterApply?.(cwd)).catch((error: unknown) =>
+      this.options.log("app-source.rollback-sign-failed", { message: errorMessage(error) }),
+    );
+    if (spec?.receipt?.draftTip) {
+      await this.rememberRejection(
+        cwd,
+        spec.receipt.draftTip,
+        "This change stopped Stella from running, so it was taken back.",
+      ).catch((error: unknown) =>
+        this.options.log("app-source.rollback-rejection-failed", { message: errorMessage(error) }),
+      );
+      if (spec.receipt.draft) {
+        await this.tellItsTask(cwd, spec.receipt.draft, spec.receipt.draftTip, reason).catch((error: unknown) =>
+          this.options.log("app-source.rollback-notify-failed", { message: errorMessage(error) }),
+        );
+      }
+    }
+    this.start({ skipLaunchSettle: true });
+    void this.refresh();
   }
 
   /** Called on Gen N+1 immediately after `swapHostMain` succeeds to settle journal, receipt, runtime & fork. */
@@ -2739,13 +2818,19 @@ export class AppSourceService {
    * running: never during a recording or reply; any time no Stella window is in front; otherwise only after a quiet
    * moment, and (for the update rule) only for a change that neither restarts nor reloads Stella.
    */
+  private async activeHostActivityReason(): Promise<string | null> {
+    if (this.options.recordingOpen?.()) return "A recording is currently active.";
+    if (this.options.voiceActive?.()) return "A live voice or media session is currently active.";
+    if (this.options.dictationActive?.()) return "Dictation is currently active.";
+    if (this.options.pendingDialogs?.()) return "A dialog is waiting for a response.";
+    if (await this.options.meetingCaptureActive?.().catch(() => false)) {
+      return "Meeting capture is currently recording or paused.";
+    }
+    return null;
+  }
+
   private async isHostActivityBusy(): Promise<boolean> {
-    if (this.options.recordingOpen?.()) return true;
-    if (this.options.voiceActive?.()) return true;
-    if (this.options.dictationActive?.()) return true;
-    if (this.options.pendingDialogs?.()) return true;
-    if (await this.options.meetingCaptureActive?.().catch(() => false)) return true;
-    return false;
+    return (await this.activeHostActivityReason()) !== null;
   }
 
   private async momentHolds(recheck: Recheck, disruptive: boolean) {
@@ -2831,19 +2916,24 @@ export class AppSourceService {
   }
 
   /** Waits briefly for active host-owned voice/dictation/meeting/dialog interactions to settle before swapping. */
-  private async waitForHostQuiet(): Promise<boolean> {
-    if (!(await this.isHostActivityBusy())) return false;
+  private async waitForHostQuiet(): Promise<{ waited: boolean; stillBusyReason: string | null }> {
+    let busyReason = await this.activeHostActivityReason();
+    if (!busyReason) return { waited: false, stillBusyReason: null };
     const startedAt = performance.now();
-    this.options.log("app-source.held-for-host-activity", {});
-    const until = startedAt + HOST_SWAP_QUIET_WAIT_MS;
-    while (!this.disposed && performance.now() < until && (await this.isHostActivityBusy())) {
+    this.options.log("app-source.held-for-host-activity", { reason: busyReason });
+    const rawWait = Number(process.env.STELLA_HOST_SWAP_QUIET_WAIT_MS);
+    const waitMs = Number.isFinite(rawWait) && rawWait > 0 ? rawWait : HOST_SWAP_QUIET_WAIT_MS;
+    const until = startedAt + waitMs;
+    while (!this.disposed && performance.now() < until && busyReason) {
       await delay(250);
+      busyReason = await this.activeHostActivityReason();
     }
     this.options.log("app-source.host-activity-hold-ended", {
       ms: Math.round(performance.now() - startedAt),
-      stillBusy: await this.isHostActivityBusy(),
+      stillBusy: Boolean(busyReason),
+      ...(busyReason ? { reason: busyReason } : {}),
     });
-    return true;
+    return { waited: true, stillBusyReason: busyReason };
   }
 
   private async identityEnv(
@@ -2912,7 +3002,7 @@ export class AppSourceService {
   }
 
   refresh(): Promise<void> {
-    if (this.disposed || this.busy) return Promise.resolve();
+    if (this.disposed || this.busy || this.handoverPending) return Promise.resolve();
     if (this.refreshing) {
       this.refreshAgain = true;
       return this.refreshing;

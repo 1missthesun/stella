@@ -5,10 +5,19 @@ import {
   isReloadableHostMainPath,
   REQUIRES_RESTART_MARKER,
 } from "../../../host/kernel/kernel-files.ts";
-import { classifyDepsStatic } from "./dep-classify.js";
+import { classifyDepsStatic, isHardRestartDepConfigPath, type DepTarget } from "./dep-classify.js";
 
-export const installs = (paths: string[]) =>
-  paths.some((file) => file === "bun.lock" || file.endsWith("package.json"));
+export const isDepConfigPath = (file: string) => {
+  const norm = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  return (
+    norm === "bun.lock" ||
+    norm === "package.json" ||
+    norm.endsWith("/package.json") ||
+    isHardRestartDepConfigPath(norm)
+  );
+};
+
+export const installs = (paths: string[]) => paths.some(isDepConfigPath);
 
 const RUNTIME_PREFIXES = [
   "packages/runtime/",
@@ -61,7 +70,8 @@ export type ChangeSetClassification =
   | {
       mode: "host-swap";
       hasDeps: boolean;
-      depSpecs: string[];
+      depTargets: DepTarget[];
+      depRemovedCount: number;
       hasUi: boolean;
       hasHostMain: boolean;
       hasRuntime: boolean;
@@ -127,11 +137,12 @@ export async function classifyChangeSet(
     if (!depCheck.pureJs) {
       return { mode: "restart", reason: depCheck.reason, hasDeps: true, hasUi, hasHostMain, hasRuntime };
     }
-    const depsChanged = depCheck.added.length > 0 || depCheck.updated.length > 0 || depCheck.removed.length > 0;
+    const depsChanged = depCheck.requiresInstall;
     return {
       mode: "host-swap",
-      hasDeps: true,
-      depSpecs: [...depCheck.added, ...depCheck.updated],
+      hasDeps: depsChanged,
+      depTargets: depCheck.targets,
+      depRemovedCount: depCheck.removed.length,
       hasUi: hasUi || depsChanged,
       hasHostMain: hasHostMain || depsChanged,
       hasRuntime: hasRuntime || depsChanged,
@@ -142,7 +153,8 @@ export async function classifyChangeSet(
     return {
       mode: "host-swap",
       hasDeps: false,
-      depSpecs: [],
+      depTargets: [],
+      depRemovedCount: 0,
       hasUi,
       hasHostMain: true,
       hasRuntime,

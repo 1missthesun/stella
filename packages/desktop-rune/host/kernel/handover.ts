@@ -13,6 +13,14 @@ export type BackendLiveWatchSnapshot = {
   args: unknown;
 };
 
+export type KernelRollbackSpec = {
+  cwd: string;
+  from: string;
+  to: string;
+  installedDeps: boolean;
+  installArgs: string[];
+};
+
 export type ApplySettleSpec = {
   kind: "apply" | "revert";
   from: string;
@@ -64,6 +72,7 @@ export type HostHandover = {
   appSource: {
     settle?: ApplySettleSpec | null;
     lastPublishedState?: unknown;
+    pendingCommit?: boolean;
   };
 };
 
@@ -119,7 +128,7 @@ export type HostSwapOutcome =
     }
   | {
       ok: false;
-      fallback: "restart" | "rolled-back" | "failed";
+      fallback: "restart" | "rolled-back" | "failed" | "deferred";
       reason: string;
     };
 

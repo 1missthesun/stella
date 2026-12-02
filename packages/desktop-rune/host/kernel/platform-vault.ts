@@ -12,7 +12,7 @@ import { app } from "../platform/app";
 import { engine, onEngine, viaEngine, warnOnce } from "../platform/engine";
 import type { WebContents } from "../platform/web-contents";
 import { attachHostScopeToEmitter, HostGenerationScope, runAsKernel, runInHostScope } from "./host-scope";
-import type { ApplySettleSpec, HostSwapOutcome, HostSwapStats } from "./handover";
+import type { ApplySettleSpec, HostSwapOutcome, HostSwapStats, KernelRollbackSpec } from "./handover";
 import { ownByCaller } from "../services/ui-scope";
 
 // ------------------------------------------------------------------ InFlightGate
@@ -883,6 +883,123 @@ export class UiHostVault {
         return await runInHostScope(self.scope, () => fn(h));
       });
 
+    const waitForSwapWithAbort = (signal?: AbortSignal): Promise<void> => {
+      if (!inFlightGate.swapping) {
+        return signal?.aborted ? Promise.reject(new Error("The send was stopped.")) : Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(new Error("The send was stopped."));
+        const onAbort = () => reject(new Error("The send was stopped."));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        void inFlightGate.waitIfSwapping().then(() => {
+          signal?.removeEventListener("abort", onAbort);
+          if (signal?.aborted) reject(new Error("The send was stopped."));
+          else resolve();
+        });
+      });
+    };
+
+    /**
+     * Kernel-coordinated replay loop for long-waiting paired-computer turn sends & withdrawals.
+     * Deliberately does NOT hold `inFlightGate` while sitting idle waiting for an offline computer;
+     * active wire transfers are protected by `checkCanTeardown()` (`hasActiveWireSends()`), and any
+     * offline wait interrupted by Gen N disposal (`P2P_LINK_SWAPPED`) cleanly replays onto Gen N+1
+     * with the exact same arguments (preserving `clientMsgId`).
+     */
+    const runSwapSafeP2pOp = async <R = any>(
+      signal: AbortSignal | undefined,
+      fn: (host: any) => Promise<R>,
+    ): Promise<R> => {
+      for (;;) {
+        await waitForSwapWithAbort(signal);
+        if (signal?.aborted) throw new Error("The send was stopped.");
+        const h = self.current;
+        if (!h) {
+          if (inFlightGate.swapping) continue;
+          throw new Error("Host services are unavailable.");
+        }
+        try {
+          return await runInHostScope(self.scope, () => fn(h));
+        } catch (error) {
+          if ((error as { code?: unknown } | null)?.code === "P2P_LINK_SWAPPED" && !signal?.aborted) {
+            continue;
+          }
+          throw error;
+        }
+      }
+    };
+
+    /**
+     * Kernel-owned stable `ConversationChannelOpener` so `ConversationSocket` reconnects cleanly
+     * onto Gen N+1 after Gen N disposes its streams with `CLOSE_AWAY` (1006).
+     */
+    const kernelConversationChannel = (conversationId: string) => (opening: any) => {
+      if (!inFlightGate.swapping && self.current) {
+        return runInHostScope(self.scope, () => self.current.p2p.conversations.channel(conversationId)(opening));
+      }
+      let inner: any = null;
+      let closed = false;
+      let closeCode = 1000;
+      const queuedSends: string[] = [];
+      const proxy: any = {
+        get readyState() {
+          if (closed) return 3;
+          return inner ? inner.readyState : 0;
+        },
+        send(data: string) {
+          if (closed) return;
+          if (inner) inner.send(data);
+          else queuedSends.push(data);
+        },
+        close(code = 1000, reason?: string) {
+          if (closed) return;
+          closed = true;
+          closeCode = code;
+          if (inner) inner.close(code, reason);
+          else queueMicrotask(() => proxy.onclose?.({ code: closeCode }));
+        },
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+      };
+      void inFlightGate.waitIfSwapping().then(() => {
+        if (closed) return;
+        const h = self.current;
+        if (!h) {
+          closed = true;
+          proxy.onclose?.({ code: 1006 });
+          return;
+        }
+        let real: any;
+        try {
+          real = runInHostScope(self.scope, () => h.p2p.conversations.channel(conversationId)(opening));
+        } catch {
+          closed = true;
+          proxy.onclose?.({ code: 1006 });
+          return;
+        }
+        inner = real;
+        real.onopen = () => {
+          for (const d of queuedSends.splice(0)) {
+            if (!closed && real.readyState === 1) real.send(d);
+          }
+          proxy.onopen?.();
+        };
+        real.onmessage = (ev: any) => proxy.onmessage?.(ev);
+        real.onerror = () => proxy.onerror?.();
+        real.onclose = (ev: any) => {
+          closed = true;
+          proxy.onclose?.(ev);
+        };
+        if (real.readyState === 3) {
+          closed = true;
+          proxy.onclose?.({ code: 1006 });
+        }
+      });
+      return proxy;
+    };
+
     const mediaProxy = (which: "media" | "voice") => {
       const getPage = () => self.current?.[which];
       return new Proxy(
@@ -955,18 +1072,18 @@ export class UiHostVault {
         onNearbyEnded: (listener: (id: string, reason: string) => void) => persistSub((h) => h.p2p.onNearbyEnded(listener)),
         confirming: () => call((h) => h.p2p.confirming(), null),
         subscribeConfirming: (listener: () => void) => persistSub((h) => h.p2p.subscribeConfirming(listener)),
-        allowNearby: (request: string) => callAsync("p2p.allowNearby", (h) => h.p2p.allowNearby(request)),
-        denyNearby: (request: string) => callAsync("p2p.denyNearby", (h) => h.p2p.denyNearby(request)),
+        allowNearby: (request: number) => callAsync("p2p.allowNearby", (h) => h.p2p.allowNearby(request)),
+        denyNearby: (request: number) => callAsync("p2p.denyNearby", (h) => h.p2p.denyNearby(request)),
         forgetComputer: (id: string) => callAsync("p2p.forgetComputer", (h) => h.p2p.forgetComputer(id)),
         conversationFor: (computerId: string) => callAsync("p2p.conversationFor", (h) => h.p2p.conversationFor(computerId)),
         computerForConversation: (conversationId: string) => call((h) => h.p2p.computerForConversation(conversationId), null),
         conversations: {
           owns: (conversationId: string) => call((h) => h.p2p.conversations.owns(conversationId), false),
-          channel: (conversationId: string) => call((h) => h.p2p.conversations.channel(conversationId)),
+          channel: (conversationId: string) => kernelConversationChannel(conversationId),
           startTurn: (conversationId: string, turn: any, signal: any, onOffer: any) =>
-            callAsync("p2p.startTurn", (h) => h.p2p.conversations.startTurn(conversationId, turn, signal, onOffer)),
+            runSwapSafeP2pOp(signal, (h) => h.p2p.conversations.startTurn(conversationId, turn, signal, onOffer)),
           withdrawTurn: (conversationId: string, clientMsgId: string, signal: any) =>
-            callAsync("p2p.withdrawTurn", (h) => h.p2p.conversations.withdrawTurn(conversationId, clientMsgId, signal)),
+            runSwapSafeP2pOp(signal, (h) => h.p2p.conversations.withdrawTurn(conversationId, clientMsgId, signal)),
           localCopy: (conversationId: string, p: string) =>
             callAsync("p2p.localCopy", (h) => h.p2p.conversations.localCopy(conversationId, p)),
           owner: (conversationId: string) => call((h) => h.p2p.conversations.owner(conversationId), null),
@@ -1220,8 +1337,10 @@ export type SwapHostMainRequest = {
   hasUiChanges?: boolean;
   hasDepChanges?: boolean;
   freshBuilder?: boolean;
-  /** Runs inside the swap barrier right before Gen N+1 builds/loads (optional, e.g. checkout move or rollback hook). */
-  rollbackCheckout?: () => Promise<void>;
+  /** Serializable checkout/dependency rollback spec owned and executed by the Kernel (never a Gen N closure). */
+  rollbackSpec?: KernelRollbackSpec | null;
+  /** Optional custom drain timeout (ms) before deferring; defaults to 5000 ms. */
+  drainTimeoutMs?: number;
   /** Explicit override for testing a specific host-runtime entry or forcing health check failure. */
   testOptions?: {
     skipRebuild?: boolean;

@@ -123,7 +123,7 @@ export const createPeerStore = (transport: P2pTransport) => {
     return refreshing;
   };
 
-  transport.on((event) => {
+  const stopPeerTransport = transport.on((event) => {
     if (event.kind !== "computer" && event.kind !== "device") return;
     const rev = typeof event.rev === "number" ? event.rev : null;
     // Already part of the last snapshot read: nothing to apply, nothing to read again.
@@ -168,6 +168,10 @@ export const createPeerStore = (transport: P2pTransport) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    dispose() {
+      try { stopPeerTransport(); } catch {}
+      listeners.clear();
+    },
   };
 };
 
@@ -194,6 +198,15 @@ export type ComputerLinkOptions = {
   drivePreviewUrl?: (computerId: string, preview: DrivePagePreview, shape: PagePreviewShape) => string;
 };
 
+/** Error code thrown when a waiting paired-computer operation is yielded for a host hot swap. */
+export const P2P_LINK_SWAPPED_CODE = "P2P_LINK_SWAPPED";
+
+function linkSwappedError(): Error & { code: string } {
+  const err = new Error("The device link restarted for an update.") as Error & { code: string };
+  err.code = P2P_LINK_SWAPPED_CODE;
+  return err;
+}
+
 /** The computer's stream ended under the device: ConversationSocket opens it again. */
 const CLOSE_AWAY = 1006;
 const OPEN_TIMEOUT_MS = 15_000;
@@ -202,6 +215,11 @@ let channelCounter = 0;
 const channelId = () => `c${Date.now().toString(36)}${(channelCounter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 export function createComputerLink(transport: P2pTransport, store: PeerStore, options: ComputerLinkOptions) {
+  let disposed = false;
+  let disposeReason: "swap" | "stop" | null = null;
+  const linkDisposed = new AbortController();
+  /** Non-transferable active wire operations (file uploads, offered turn.start/turn.withdraw RPCs). */
+  let activeWireTransfers = 0;
   const chats = new Map<string, string>();
   /** Settles once the remembered chats are read; what the computers said since then wins. */
   const remembered = Promise.resolve()
@@ -210,9 +228,12 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       for (const [computerId, conversationId] of Object.entries(saved)) if (!chats.has(computerId)) chats.set(computerId, conversationId);
     })
     .catch(() => undefined);
-  const onlineWaiters = new Map<string, Set<() => void>>();
+  const onlineWaiters = new Map<string, Set<{ resolve(): void; reject(err: Error): void }>>();
   /** Open streams, by computer and channel. */
-  const streams = new Map<string, { computerId: string; deliver(body: Extract<P2pEvent, { ch: string }>): void; drop(): void }>();
+  const streams = new Map<
+    string,
+    { computerId: string; deliver(body: Extract<P2pEvent, { ch: string }>): void; drop(notifyPeer?: boolean): void }
+  >();
   const streamKey = (computerId: string, ch: string) => `${computerId}\0${ch}`;
   /** Live views this device watches on computers' own stores, by computer and id. */
   const lives = new Map<string, { computerId: string; id: string; view: string; args: unknown; handlers: LiveHandlers }>();
@@ -224,24 +245,33 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   /** On the link and on the same version of it: what sends, streams and calls wait for. */
   const online = (id: string) => computer(id)?.link.state === "online" && compatible.has(id);
 
-  const untilOnline = (id: string, signal?: AbortSignal): Promise<void> =>
-    online(id)
-      ? Promise.resolve()
-      : new Promise<void>((done, fail) => {
-          let waiters = onlineWaiters.get(id);
-          if (!waiters) onlineWaiters.set(id, (waiters = new Set()));
-          const waiter = () => {
-            signal?.removeEventListener("abort", stop);
-            done();
-          };
-          const stop = () => {
-            waiters!.delete(waiter);
-            fail(new Error("The send was stopped."));
-          };
-          if (signal?.aborted) return stop();
-          waiters.add(waiter);
-          signal?.addEventListener("abort", stop, { once: true });
-        });
+  const untilOnline = (id: string, signal?: AbortSignal): Promise<void> => {
+    if (disposed) {
+      return Promise.reject(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
+    }
+    if (online(id)) return Promise.resolve();
+    return new Promise<void>((done, fail) => {
+      let waiters = onlineWaiters.get(id);
+      if (!waiters) onlineWaiters.set(id, (waiters = new Set()));
+      const waiter = {
+        resolve() {
+          signal?.removeEventListener("abort", stop);
+          done();
+        },
+        reject(err: Error) {
+          signal?.removeEventListener("abort", stop);
+          fail(err);
+        },
+      };
+      const stop = () => {
+        waiters!.delete(waiter);
+        fail(new Error("The send was stopped."));
+      };
+      if (signal?.aborted) return stop();
+      waiters.add(waiter);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  };
 
   const request = <T>(computerId: string, body: P2pRequest, timeoutMs = 60_000) =>
     transport.command<T>("request", { id: computerId, body, timeoutMs });
@@ -262,7 +292,7 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     for (const live of lives.values()) if (live.computerId === id) subscribeLive(live);
     const waiters = onlineWaiters.get(id);
     onlineWaiters.delete(id);
-    for (const done of waiters ?? []) done();
+    for (const waiter of waiters ?? []) waiter.resolve();
   };
 
   const hello = async (target: P2pComputer): Promise<P2pHello> => {
@@ -285,10 +315,11 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   };
 
   const channel = (conversationId: string): ConversationChannelOpener => (opening) => {
-    const target = resolve(conversationId);
+    const parsed = parseRemoteConversationId(conversationId);
     const ch = channelId();
     let readyState = CHANNEL_CONNECTING;
     let opened = false;
+    let boundTarget: { computer: P2pComputer; conversationId: string } | null = null;
     const early: string[] = [];
     // A channel that ends while its computer is away stops waiting for it: its waiter goes with it,
     // rather than staying in that computer's waiters until it comes back.
@@ -298,12 +329,12 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
         return readyState;
       },
       send(data) {
-        if (readyState !== CHANNEL_OPEN || !target) return;
-        void request(target.computer.id, { m: "conv.send", ch, data }, 30_000).catch(() => end(CLOSE_AWAY));
+        if (readyState !== CHANNEL_OPEN || !boundTarget) return;
+        void request(boundTarget.computer.id, { m: "conv.send", ch, data }, 30_000).catch(() => end(CLOSE_AWAY));
       },
       close() {
         if (readyState === CHANNEL_CLOSED) return;
-        if (opened && target) void request(target.computer.id, { m: "conv.close", ch }, 10_000).catch(() => undefined);
+        if (opened && boundTarget) void request(boundTarget.computer.id, { m: "conv.close", ch }, 10_000).catch(() => undefined);
         end(1000);
       },
       onopen: null,
@@ -315,28 +346,41 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       if (readyState === CHANNEL_CLOSED) return;
       readyState = CHANNEL_CLOSED;
       ended.abort();
-      if (target) streams.delete(streamKey(target.computer.id, ch));
+      if (boundTarget) streams.delete(streamKey(boundTarget.computer.id, ch));
       socket.onclose?.({ code });
     };
-    if (!target) {
+    if (!parsed || disposed) {
       queueMicrotask(() => end(CLOSE_AWAY));
       return socket;
     }
-    const computerId = target.computer.id;
-    streams.set(streamKey(computerId, ch), {
-      computerId,
-      deliver(body) {
-        if (body.t === "conv.closed") {
-          end(body.code === 1000 ? CLOSE_AWAY : body.code);
-        } else if (readyState === CHANNEL_OPEN) {
-          socket.onmessage?.({ data: body.frame });
-        } else {
-          early.push(body.frame);
-        }
-      },
-      drop: () => end(CLOSE_AWAY),
-    });
     void (async () => {
+      await waitStoreLoaded(ended.signal);
+      if (readyState === CHANNEL_CLOSED || disposed) return;
+      const target = resolve(conversationId);
+      if (!target) {
+        end(CLOSE_AWAY);
+        return;
+      }
+      boundTarget = target;
+      const computerId = target.computer.id;
+      streams.set(streamKey(computerId, ch), {
+        computerId,
+        deliver(body) {
+          if (body.t === "conv.closed") {
+            end(body.code === 1000 ? CLOSE_AWAY : body.code);
+          } else if (readyState === CHANNEL_OPEN) {
+            socket.onmessage?.({ data: body.frame });
+          } else {
+            early.push(body.frame);
+          }
+        },
+        drop(notifyPeer = false) {
+          if (notifyPeer && opened && boundTarget) {
+            void request(boundTarget.computer.id, { m: "conv.close", ch }, 5_000).catch(() => undefined);
+          }
+          end(CLOSE_AWAY);
+        },
+      });
       await untilOnline(computerId, ended.signal);
       if (readyState === CHANNEL_CLOSED) return;
       await request(
@@ -393,6 +437,40 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   };
 
+  const waitStoreLoaded = (signal?: AbortSignal): Promise<void> => {
+    if (disposed) {
+      return Promise.reject(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
+    }
+    return new Promise<void>((done, fail) => {
+      if (signal?.aborted) return fail(new Error("The send was stopped."));
+      const onAbort = () => {
+        cleanup();
+        fail(new Error("The send was stopped."));
+      };
+      const onDispose = () => {
+        cleanup();
+        fail(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
+      };
+      const cleanup = () => {
+        signal?.removeEventListener("abort", onAbort);
+        linkDisposed.signal.removeEventListener("abort", onDispose);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      linkDisposed.signal.addEventListener("abort", onDispose, { once: true });
+      void store.loaded().then(
+        () => {
+          cleanup();
+          if (disposed) fail(disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped."));
+          else done();
+        },
+        (error) => {
+          cleanup();
+          fail(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+  };
+
   /**
    * Starts a turn in a computer's chat. A computer that is away gets it when it's back: the send
    * waits, and the computer takes each message once however often it is offered. `onOffer` runs
@@ -406,17 +484,13 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   ): Promise<P2pTurnStarted> => {
     // At launch a saved message can go before the paired computers were read: it waits for them,
     // rather than finding none and being turned away as if its computer had been forgotten.
-    await Promise.race([
-      store.loaded(),
-      new Promise<void>((_done, fail) => {
-        if (signal?.aborted) fail(new Error("The send was stopped."));
-        signal?.addEventListener("abort", () => fail(new Error("The send was stopped.")), { once: true });
-      }),
-    ]);
+    await waitStoreLoaded(signal);
     for (;;) {
+      if (disposed) throw disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped.");
       const target = resolve(conversationId);
       if (!target) throw new Error("That computer isn't paired with this device anymore.");
       await untilOnline(target.computer.id, signal);
+      activeWireTransfers += 1;
       try {
         stoppedSend(signal);
         const attachments = await Promise.all(
@@ -435,7 +509,9 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
           120_000,
         );
       } catch (error) {
-        if (signal?.aborted || online(target.computer.id)) throw error;
+        if (disposed || signal?.aborted || online(target.computer.id)) throw error;
+      } finally {
+        activeWireTransfers = Math.max(0, activeWireTransfers - 1);
       }
     }
   };
@@ -446,17 +522,13 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
    * it. Waits while the computer is away; `signal` gives up waiting.
    */
   const withdrawTurn = async (conversationId: string, clientMsgId: string, signal?: AbortSignal): Promise<P2pTurnWithdrawn> => {
-    await Promise.race([
-      store.loaded(),
-      new Promise<void>((_done, fail) => {
-        if (signal?.aborted) fail(new Error("The send was stopped."));
-        signal?.addEventListener("abort", () => fail(new Error("The send was stopped.")), { once: true });
-      }),
-    ]);
+    await waitStoreLoaded(signal);
     for (;;) {
+      if (disposed) throw disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped.");
       const target = resolve(conversationId);
       if (!target) throw new Error("That computer isn't paired with this device anymore.");
       await untilOnline(target.computer.id, signal);
+      activeWireTransfers += 1;
       try {
         stoppedSend(signal);
         return await request<P2pTurnWithdrawn>(
@@ -465,7 +537,9 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
           60_000,
         );
       } catch (error) {
-        if (signal?.aborted || online(target.computer.id)) throw error;
+        if (disposed || signal?.aborted || online(target.computer.id)) throw error;
+      } finally {
+        activeWireTransfers = Math.max(0, activeWireTransfers - 1);
       }
     }
   };
@@ -605,7 +679,8 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
   };
 
   const wasOnline = new Set<string>();
-  store.subscribe(() => {
+  const stopStore = store.subscribe(() => {
+    if (disposed) return;
     for (const known of store.get().computers) {
       const isOnline = known.link.state === "online";
       if (isOnline && !wasOnline.has(known.id)) {
@@ -621,8 +696,8 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     }
   });
 
-  transport.on((event) => {
-    if (event.kind !== "event") return;
+  const stopTransport = transport.on((event) => {
+    if (disposed || event.kind !== "event") return;
     const body = event.body as P2pEvent;
     if ((body?.t === "conv" || body?.t === "conv.closed") && typeof body.ch === "string") {
       streams.get(streamKey(event.from, body.ch))?.deliver(body);
@@ -634,6 +709,32 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
       else if (frame.t === "error") live.handlers.onError(frame.error);
     }
   });
+
+  const dispose = (opts: { reason?: "swap" | "stop" } = {}) => {
+    if (disposed) return;
+    disposed = true;
+    disposeReason = opts.reason ?? "stop";
+    try { stopStore(); } catch {}
+    try { stopTransport(); } catch {}
+    linkDisposed.abort(disposeReason);
+    const notifyPeer = disposeReason === "swap";
+    for (const stream of [...streams.values()]) {
+      try { stream.drop(notifyPeer); } catch {}
+    }
+    streams.clear();
+    const err = disposeReason === "swap" ? linkSwappedError() : new Error("The device link stopped.");
+    for (const waiters of onlineWaiters.values()) {
+      for (const waiter of [...waiters]) waiter.reject(err);
+    }
+    onlineWaiters.clear();
+    for (const client of owners.values()) {
+      try { client.dispose(); } catch {}
+    }
+    owners.clear();
+    lives.clear();
+    wasOnline.clear();
+    compatible.clear();
+  };
 
   return {
     store,
@@ -654,6 +755,8 @@ export function createComputerLink(transport: P2pTransport, store: PeerStore, op
     download,
     readDrive,
     ownerBackend,
+    activeWireTransferCount: () => activeWireTransfers,
+    dispose,
     /** The store of the computer one of its chats (as this device names it) is on, and that chat's own id there. */
     ownerFor(conversationId: string | null | undefined): { client: BackendClient; computerId: string; conversationId: string } | null {
       const target = resolve(conversationId);

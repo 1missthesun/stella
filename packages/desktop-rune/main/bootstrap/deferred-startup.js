@@ -48,6 +48,25 @@ const scheduleOverlayWarmup = (context) => {
 };
 const createDeferredStartupTasks = (context) => {
     const { config, state } = context;
+    const isHandover = Boolean(state.handover);
+    if (isHandover) {
+        // During a zero-restart host+main handover, only re-attach the detached host runner here.
+        // Cold-launch tasks (including `appSourceService.start()` / launch journal reconciliation)
+        // are coordinated explicitly by the Kernel swapper ONLY after both host health and UI accept.
+        return [
+            {
+                label: "host-runner",
+                run: () => {
+                    getMainLogger()?.process("startup.host-runner.kickoff", {
+                        elapsedMs: Math.round(process.uptime() * 1000),
+                        handover: true,
+                    });
+                    context.services.localChatHistoryService.warmCloudConversationCache();
+                    state.startHostRunner?.();
+                },
+            },
+        ];
+    }
     return [
         {
             label: "host-runner",

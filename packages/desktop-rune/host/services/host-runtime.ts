@@ -18,7 +18,7 @@ import { desktopApiFor, firstAppWindow, resetDesktopServices, uiStateSnapshot, t
 import { createUiHost, disposeUiHost, type UiHost } from "./ui-host";
 import { createViewsHost, type ViewsHost } from "../views/views-host";
 import { startLocalOwner, disposeLocalOwnerForSwap, localOwnerApi } from "./local-owner";
-import { startP2p, stopP2p } from "./p2p";
+import { startP2p, stopP2p, hasActiveWireSends } from "./p2p";
 import { disposeDraftPreviews } from "./draft-preview";
 import { handleControl as handleControlRoute } from "./control";
 import { clearMainContext, mainContext } from "./main-context";
@@ -31,6 +31,7 @@ import {
 } from "../kernel/handover";
 import {
   domActionHooks,
+  hostDialogs,
   hostSwapHooks,
   localOwnerServerVault,
   uiHostVault,
@@ -170,6 +171,50 @@ export async function healthCheck(): Promise<{ ok: boolean; reason?: string }> {
   }
 }
 
+export async function checkCanTeardown(): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const ctx = mainContext();
+  const state = ctx?.state ?? {};
+  const services = ctx?.services ?? {};
+
+  if (state.showStella?.isActive?.()) {
+    return { ok: false, reason: "A recording is currently active." };
+  }
+  if (services.uiStateService?.state?.isVoiceRtcActive || mediaPage.isBusy || voicePage.isBusy) {
+    return { ok: false, reason: "A live voice or media session is currently active." };
+  }
+  if (state.isDictationActive?.()) {
+    return { ok: false, reason: "Dictation is currently active." };
+  }
+  if (hostDialogs.pending.size > 0) {
+    return { ok: false, reason: "A dialog is waiting for a response." };
+  }
+  if (await state.isMeetingCaptureActive?.().catch(() => false)) {
+    return { ok: false, reason: "Meeting capture is currently recording or paused." };
+  }
+  if (hasActiveWireSends()) {
+    return { ok: false, reason: "A paired-computer message or file transfer is currently in progress." };
+  }
+  return { ok: true };
+}
+
+export async function commitHandover(spec: ApplySettleSpec | null): Promise<void> {
+  const service = mainContext()?.state.appSourceService as
+    | { commitAfterHandover?(spec: ApplySettleSpec | null): Promise<void> }
+    | undefined;
+  if (service?.commitAfterHandover) {
+    await service.commitAfterHandover(spec);
+  }
+}
+
+export async function commitRollback(spec: ApplySettleSpec | null, reason: string): Promise<void> {
+  const service = mainContext()?.state.appSourceService as
+    | { commitRollbackAfterHandover?(spec: ApplySettleSpec | null, reason: string): Promise<void> }
+    | undefined;
+  if (service?.commitRollbackAfterHandover) {
+    await service.commitRollbackAfterHandover(spec, reason);
+  }
+}
+
 export async function finishHotSwappedApply(spec: ApplySettleSpec): Promise<void> {
   const service = mainContext()?.state.appSourceService as
     | { finishHotSwappedApply?(spec: ApplySettleSpec): Promise<void> }
@@ -218,6 +263,7 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
     trayActive: Boolean(state.trayController),
     appSource: {
       settle: options.settle ?? null,
+      lastPublishedState: state.appSourceService?.getLastPublishedState?.(),
     },
   };
 

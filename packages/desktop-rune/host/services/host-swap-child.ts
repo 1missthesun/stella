@@ -32,6 +32,32 @@ export type HostSwapBuildReply =
 
 const rssMb = () => Math.round((process.memoryUsage().rss / 1048576) * 10) / 10;
 
+const REQUIRED_HOST_RUNTIME_EXPORTS = [
+  "HANDOVER_SCHEMA",
+  "canAdoptHandover",
+  "getZodNamespace",
+  "start",
+  "teardown",
+  "healthCheck",
+  "checkCanTeardown",
+  "commitHandover",
+  "commitRollback",
+  "finishHotSwappedApply",
+  "handleControl",
+] as const;
+
+/** Statically checks that the target `host-runtime.ts` exports the required lifecycle contract before Gen N is ever torn down. */
+function missingRequiredExports(entryFile: string): string[] {
+  try {
+    const src = readFileSync(entryFile, "utf8");
+    const transpiler = new Bun.Transpiler({ loader: "ts" });
+    const exported = new Set(transpiler.scan(src).exports);
+    return REQUIRED_HOST_RUNTIME_EXPORTS.filter((name) => !exported.has(name));
+  } catch {
+    return [...REQUIRED_HOST_RUNTIME_EXPORTS];
+  }
+}
+
 /** Reads the target tree's declared `HANDOVER_SCHEMA` / `HOST_HANDOVER_SCHEMA` before touching live Gen N. */
 function detectTargetHandoverSchema(repoRoot: string, entryFile: string): number {
   try {
@@ -65,6 +91,16 @@ export function wrapHostRuntimeFactory(cjsBody: string): string {
 async function buildOnce(req: HostSwapBuildRequest): Promise<HostSwapBuildReply> {
   const started = performance.now();
   try {
+    const missing = missingRequiredExports(req.entry);
+    if (missing.length > 0) {
+      return {
+        id: req.id,
+        ok: false,
+        error: `Candidate host-runtime is missing required exports: ${missing.join(", ")}`,
+        rssMb: rssMb(),
+      };
+    }
+
     const repoRoot = req.repoRoot ?? path.resolve(import.meta.dir, "../../../..");
     const externals = new Set<string>();
     const pageInputs = new Set<string>();

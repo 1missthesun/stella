@@ -353,7 +353,7 @@ export class UpdatePreparer {
         .split("\n")
         .filter(Boolean);
       const cls = await classifyChangeSet(cwd, job.head, to, paths, signal);
-      const install = installs(paths);
+      const install = cls.hasDeps;
       const needsHostBuild = cls.mode === "restart" || cls.mode === "host-swap";
       const checked =
         plan.kind === "conflict" || (plan.kind === "clean" && !(job.trustIdenticalTree && plan.identical));
@@ -369,7 +369,8 @@ export class UpdatePreparer {
           cwd,
           to,
           scratch: `${this.scratch}-deps`,
-          targetSpecs: cls.depSpecs,
+          targets: cls.depTargets,
+          allowEmptyForRemovalOnly: cls.depRemovedCount > 0,
           log: this.log,
           background: true,
           signal,

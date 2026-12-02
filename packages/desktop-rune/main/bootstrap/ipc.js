@@ -416,6 +416,19 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getBackendUrl: () => services.authService.getBackendUrl(),
     });
     let isDictationActive = () => false;
+    state.isDictationActive = () => isDictationActive();
+    const isMeetingCaptureActive = async () => {
+        const controller = state.meetingCaptureController;
+        if (!controller) return false;
+        try {
+            const status = await controller.status();
+            return Boolean(status && status.available && (status.recording === true || status.paused === true));
+        }
+        catch {
+            return false;
+        }
+    };
+    state.isMeetingCaptureActive = isMeetingCaptureActive;
     if (!state.appSourceService) {
         const stellaWindowFocused = () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && window.isFocused());
         const updateTransition = state.updateTransition ?? new UpdateTransition({
@@ -431,6 +444,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         const appSourceService = new AppSourceService({
             stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,
             installed: isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1",
+            handoverPending: Boolean(state.handover?.appSource?.pendingCommit),
+            initialState: state.handover?.appSource?.lastPublishedState,
             broadcast: (next) => {
                 if (next.waiting.some((offer) => offer.kind === "draft" && !offer.stale) ||
                     next.remote.status === "ahead" ||
@@ -454,17 +469,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             recordingOpen: () => Boolean(state.showStella?.isActive()),
             voiceActive: () => Boolean(services.uiStateService.state.isVoiceRtcActive || mediaPage.isBusy || voicePage.isBusy),
             dictationActive: () => isDictationActive(),
-            meetingCaptureActive: async () => {
-                const controller = state.meetingCaptureController;
-                if (!controller) return false;
-                try {
-                    const status = await controller.status();
-                    return Boolean(status && (status.state === "recording" || status.state === "paused"));
-                }
-                catch {
-                    return false;
-                }
-            },
+            meetingCaptureActive: isMeetingCaptureActive,
             pendingDialogs: () => hostDialogs.pending.size > 0,
             replying: async () => (await state.stellaHostRunner?.replying?.()) === true,
             stellaFocused: () => Boolean(state.showStella?.isActive()) || stellaWindowFocused(),

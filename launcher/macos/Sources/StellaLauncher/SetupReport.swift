@@ -88,6 +88,7 @@ final class SetupReport {
         var step: String
         var startedMs: Int64
         var eventId: String // what its ending is counted under
+        var gen: String // the counts generation it started in
     }
 
     private let root: URL
@@ -160,6 +161,42 @@ final class SetupReport {
     }
 
     var enabled: Bool { countsState == .on }
+
+    // ---- Counts generations (rules in launcher/common/setup_queue.h) ----
+
+    private static let genTag = "\tgen=", genMax = 64, genUnknown = "?"
+
+    /// The counts generation now: Stella writes a new one to telemetry/anonymous-counts-consent each time the
+    /// counts are turned off; no file is the first, "". nil while it can't be read. Only read: Stella writes it
+    /// whole, by a rename.
+    private var countsGen: String? {
+        let path = dataDir.appendingPathComponent("telemetry/anonymous-counts-consent").path
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        if fd < 0 { return errno == ENOENT ? "" : nil }
+        close(fd)
+        var missing = false
+        guard let data = Self.readBytes(path, missing: &missing),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let gen = json["gen"] as? String, !gen.isEmpty, gen.utf8.count <= Self.genMax,
+              gen.utf8.allSatisfy({ $0 > 32 && $0 < 127 && $0 != 34 && $0 != 92 && $0 != 63 }) else { return nil }
+        return gen
+    }
+
+    /// The generation a stage starts in, read again a few times before it counts as unknown (what it counts
+    /// then is never sent: it can't be shown to be from after a turn-off).
+    private func stageGen() -> String {
+        for _ in 0..<4 {
+            if let gen = countsGen { return gen }
+            usleep(50_000)
+        }
+        return Self.genUnknown
+    }
+
+    /// A queued line's event (what is sent) and the generation it was counted in ("" before generations).
+    private static func split(_ line: String) -> (body: String, gen: String) {
+        guard let r = line.range(of: genTag) else { return (line, "") }
+        return (String(line[..<r.lowerBound]), String(line[r.upperBound...]))
+    }
 
     // ---- The install id and setup attempts (rules in launcher/common/setup_report.h) ----
 
@@ -333,7 +370,7 @@ final class SetupReport {
     /// pending: an install's `started` line, kept in the stage file until it is in the queue.
     private func save(_ stage: Stage, _ run: Run, pending: String? = nil) {
         var body = "{\"step\":\"\(run.step)\",\"startedAtMs\":\(run.startedMs),\"atMs\":\(Self.nowMs()),\"pid\":\(getpid()),"
-            + "\"eventId\":\"\(run.eventId)\""
+            + "\"eventId\":\"\(run.eventId)\",\"gen\":\"\(run.gen)\""
         if let pending {
             let quoted = pending.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             body += ",\"pending\":\"\(quoted)\""
@@ -347,7 +384,8 @@ final class SetupReport {
             lock.unlock()
             return
         }
-        let run = Run(step: Self.stepName(step), startedMs: Self.nowMs(), eventId: UUID().uuidString.lowercased())
+        let run = Run(step: Self.stepName(step), startedMs: Self.nowMs(), eventId: UUID().uuidString.lowercased(),
+                      gen: stageGen())
         runs[stage] = run
         if stage != .install {
             save(stage, run)
@@ -363,7 +401,7 @@ final class SetupReport {
             withQueueLock {
                 if let line {
                     save(stage, run, pending: line)
-                    addLocked(line)
+                    addLocked(line, gen: run.gen)
                 }
                 save(stage, run)
             }
@@ -406,7 +444,7 @@ final class SetupReport {
                                                          cause: outcome == "failed" ? Self.cause(failure ?? "") : nil,
                                                          ms: Self.nowMs() - run.startedMs, startup: startup)
         withQueueLock {
-            if let line { addLocked(line) }
+            if let line { addLocked(line, gen: run.gen) }
             Self.writeDurable(stageFile(stage).path, "")
         }
         lock.unlock()
@@ -425,15 +463,30 @@ final class SetupReport {
                 if state != .off, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                     let started = (json["startedAtMs"] as? NSNumber)?.int64Value ?? 0
                     let at = (json["atMs"] as? NSNumber)?.int64Value ?? started
-                    if let pending = json["pending"] as? String { addLocked(pending) }
-                    let named = (json["eventId"] as? String).flatMap { Self.isInstallId($0) ? $0 : nil }
-                    let id = named ?? UUID().uuidString.lowercased()
-                    let queued = try? String(contentsOf: queueFile, encoding: .utf8)
-                    if Self.lines(queued).contains(where: { Self.lineId($0) == id }) {
-                        log("counts: setup \(stage.rawValue) had ended before the launcher stopped; its count waits")
+                    // The generation it started in (none: a stage file from before them, the first); nothing is
+                    // counted for it if the counts were turned off since.
+                    var gen = ""
+                    if let named = json["gen"] {
+                        if let named = named as? String, named.utf8.count <= Self.genMax,
+                           !named.contains(where: { $0 == "\t" || $0 == "\n" || $0 == "\r" }) {
+                            gen = named
+                        } else {
+                            gen = Self.genUnknown
+                        }
+                    }
+                    if let now = countsGen, now != gen {
+                        log("counts: setup \(stage.rawValue) started before anonymous counts were last turned off; not counted")
                     } else {
-                        addLocked(countLine(id, stage.rawValue, "abandoned", step: Self.stepName(json["step"] as? String),
-                                            cause: nil, ms: at - started))
+                        if let pending = json["pending"] as? String { addLocked(pending, gen: gen) }
+                        let named = (json["eventId"] as? String).flatMap { Self.isInstallId($0) ? $0 : nil }
+                        let id = named ?? UUID().uuidString.lowercased()
+                        let queued = try? String(contentsOf: queueFile, encoding: .utf8)
+                        if Self.lines(queued).contains(where: { Self.lineId($0) == id }) {
+                            log("counts: setup \(stage.rawValue) had ended before the launcher stopped; its count waits")
+                        } else {
+                            addLocked(countLine(id, stage.rawValue, "abandoned", step: Self.stepName(json["step"] as? String),
+                                                cause: nil, ms: at - started), gen: gen)
+                        }
                     }
                 }
                 Self.writeDurable(file.path, "")
@@ -515,36 +568,54 @@ final class SetupReport {
         return Int64(line[r.upperBound...].prefix { $0.isASCII && $0.isNumber }) ?? 0
     }
 
-    /// The queue with add appended (once per id), what the worker would never take left out (no valid
-    /// id, older than it keeps), and the oldest dropped past maxBytes.
-    private static func compact(_ text: String?, adding add: String?, now: Int64) -> (lines: [String], dropped: Int) {
-        var out: [String] = [], seen = Set<String>(), dropped = 0
+    /// The queue with add appended (once per id) as counted in generation addGen, what the worker would
+    /// never take left out (no valid id, older than it keeps), and the oldest dropped past maxBytes; with gen
+    /// (the current generation; nil while it can't be read), every line from another one left out too.
+    private static func compact(_ text: String?, adding add: String?, addGen: String = "", now: Int64,
+                                gen: String?) -> (lines: [String], dropped: Int, stale: Int) {
+        var out: [String] = [], seen = Set<String>(), dropped = 0, stale = 0
         for line in lines(text) {
             let at = lineTime(line)
             guard let id = lineId(line), !(at > 0 && at < now - maxAgeMs), seen.insert(id).inserted else {
                 dropped += 1
                 continue
             }
+            if let gen, split(line).gen != gen {
+                stale += 1
+                continue
+            }
             out.append(line)
         }
         if let add = add?.trimmingCharacters(in: .whitespacesAndNewlines), let id = lineId(add), !seen.contains(id) {
-            out.append(add)
+            if let gen, addGen != gen {
+                stale += 1 // counted before the last turn-off
+            } else {
+                out.append(addGen.isEmpty ? add : add + genTag + addGen)
+            }
         }
         var total = out.reduce(0) { $0 + $1.utf8.count + 1 }
         while total > maxBytes, !out.isEmpty {
             total -= out.removeFirst().utf8.count + 1
             dropped += 1
         }
-        return (out, dropped)
+        return (out, dropped + stale, stale)
     }
 
-    /// Saves line in the queue (once per event id), on disk before it returns. With the queue locked.
-    private func addLocked(_ line: String) {
+    private func logDropped(_ dropped: Int, stale: Int) {
+        if stale > 0 { log("counts: left out \(stale) setup event(s) counted before anonymous counts were last turned off") }
+        if dropped > stale {
+            log("counts: left out \(dropped - stale) queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)")
+        }
+    }
+
+    /// Saves line, counted in generation gen, in the queue (once per event id), on disk before it returns;
+    /// left out if the counts were turned off since. With the queue locked.
+    private func addLocked(_ line: String, gen: String) {
         let text = try? String(contentsOf: queueFile, encoding: .utf8)
-        let (kept, dropped) = Self.compact(text, adding: line, now: Self.nowMs())
+        let (kept, dropped, stale) = Self.compact(text, adding: line, addGen: gen, now: Self.nowMs(), gen: countsGen)
         let next = Self.joined(kept)
         if next != (text ?? ""), !Self.writeDurable(queueFile.path, next) { log("counts: could not save a setup event") }
-        if dropped > 0 { log("counts: left out \(dropped) queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)") }
+        logDropped(dropped, stale: stale)
     }
 
     /// A setup_outcome event's queue line under eventId.
@@ -562,13 +633,15 @@ final class SetupReport {
         return "{\"eventId\":\"\(eventId)\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
     }
 
-    /// Up to the sender's limit of the oldest events not held back, all `started` or none, within the
-    /// worker's body size; wake is when a held one can go (0 if none is held).
-    private func pick(_ lines: [String], now: Int64) -> (lines: [String], ids: [String], wake: Int64) {
+    /// Up to the sender's limit of the oldest events of generation gen not held back, all `started` or none,
+    /// within the worker's body size (only the events: the generation stays here); wake is when a held one
+    /// can go (0 if none is held).
+    private func pick(_ lines: [String], gen: String, now: Int64) -> (lines: [String], ids: [String], wake: Int64) {
         let limit = senderLimit > 0 && senderLimit < Self.maxEvents ? senderLimit : Self.maxEvents
         var out: [String] = [], ids: [String] = [], wake: Int64 = 0, size = 0, started: Bool?
-        for line in lines where out.count < limit {
-            guard let id = Self.lineId(line) else { continue }
+        for tagged in lines where out.count < limit {
+            let (line, lineGen) = Self.split(tagged)
+            guard lineGen == gen, let id = Self.lineId(line) else { continue }
             if let hold = holds[id], hold.until > now {
                 if wake == 0 || hold.until < wake { wake = hold.until }
                 continue
@@ -638,7 +711,7 @@ final class SetupReport {
         sendLock.lock()
         defer { sendLock.unlock() }
         let now = Self.nowMs(), state = countsState
-        var batch: [String] = [], ids: [String] = [], wake: Int64 = 0, waits = false
+        var batch: [String] = [], ids: [String] = [], wake: Int64 = 0, waits = false, gen: String?
         withQueueLock {
             let text = try? String(contentsOf: queueFile, encoding: .utf8)
             if state == .off {
@@ -649,22 +722,25 @@ final class SetupReport {
                 }
                 return
             }
-            let (kept, dropped) = Self.compact(text, adding: nil, now: now)
+            // What was counted before the last turn-off goes, once the generation can be read.
+            gen = countsGen
+            let (kept, dropped, stale) = Self.compact(text, adding: nil, now: now, gen: gen)
             if dropped > 0 {
                 Self.writeDurable(queueFile.path, Self.joined(kept))
-                log("counts: left out \(dropped) queued setup event(s) the worker would not take (too old, unreadable, or past the queue's size)")
+                logDropped(dropped, stale: stale)
             }
             waits = !kept.isEmpty
-            if waits && state == .on { (batch, ids, wake) = pick(kept, now: now) }
+            if waits && state == .on, let gen { (batch, ids, wake) = pick(kept, gen: gen, now: now) }
         }
         guard waits else { return nil }
-        guard state == .on else {
-            log("counts: can't read whether anonymous counts are on; setup events wait")
+        guard state == .on, let gen else {
+            log("counts: can't read whether anonymous counts are on\(gen == nil ? " (or since when)" : ""); setup events wait")
             return backoff(0)
         }
         guard !batch.isEmpty else { return wake > 0 ? wake - now : nil }
-        // Looked at again just before anything leaves, with the install id.
-        guard let id = installId(), countsState == .on else { return backoff(0) }
+        // Looked at again just before anything leaves, with the install id: still on, and not turned off (and
+        // maybe on again) since the batch was picked.
+        guard let id = installId(), countsState == .on, countsGen == gen else { return backoff(0) }
         let prefix = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
         let configured = ProcessInfo.processInfo.environment["STELLA_ANONYMOUS_COUNTS_ENDPOINT"]?

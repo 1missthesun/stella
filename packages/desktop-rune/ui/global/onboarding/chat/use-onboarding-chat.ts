@@ -106,6 +106,11 @@ export function useOnboardingChat({ onFinished }: UseOnboardingChatArgs) {
       busyRef.current = true;
       recordAnonymousCount({ type: "setup_step", step: "chat" });
       clearOnboardingChatProgress();
+      // An explicit Send hands the draft to chat now; the exit fade is for setup navigation.
+      if (handoffPayload.composerDraft?.send) {
+        onFinishedRef.current(handoffPayload);
+        return;
+      }
       setExiting(true);
       schedule(prefersReducedMotion() ? 0 : EXIT_MS, () => {
         onFinishedRef.current(handoffPayload);

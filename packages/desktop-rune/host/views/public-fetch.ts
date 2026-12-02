@@ -7,7 +7,7 @@ import http from "node:http";
 import https from "node:https";
 import type { LookupFunction } from "node:net";
 import zlib from "node:zlib";
-import { isIpLiteral, isPublicAddress } from "@stella/views/network";
+import { isIpLiteral, isLoopbackAddress, isPublicAddress } from "@stella/views/network";
 
 export type PublicFetchInit = { method?: string; headers?: Record<string, string>; body?: string };
 export type PublicFetchResponse = { status: number; statusText: string; headers: Record<string, string>; url: string; body: string };
@@ -21,12 +21,17 @@ class BlockedAddress extends Error {}
 
 const blockedMessage = (host: string) => `fetch can't reach ${host}: views reach only the public internet`;
 
-/** The socket's lookup: resolves as usual, then refuses any address that isn't public. */
-const publicLookup = (host: string): LookupFunction => (hostname, options, callback) => {
+/** Where a fetch may go: the public internet, also this computer's loopback (a desktop App's own helper), or anywhere. */
+export type FetchReach = "public" | "loopback" | "any";
+
+const reachable = (address: string, reach: FetchReach): boolean => reach === "any" || isPublicAddress(address) || (reach === "loopback" && isLoopbackAddress(address));
+
+/** The socket's lookup: resolves as usual, then refuses any address the fetch may not reach. */
+const publicLookup = (host: string, reach: FetchReach): LookupFunction => (hostname, options, callback) => {
   dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
     if (error) return callback(error, "", 4);
     const list = addresses as dns.LookupAddress[];
-    const blocked = list.find((a) => !isPublicAddress(a.address));
+    const blocked = list.find((a) => !reachable(a.address, reach));
     if (blocked || list.length === 0) return callback(new BlockedAddress(blockedMessage(host)), "", 4);
     if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: dns.LookupAddress[]) => void)(null, list);
     callback(null, list[0]!.address, list[0]!.family);
@@ -43,16 +48,16 @@ const decoded = (response: http.IncomingMessage): NodeJS.ReadableStream => {
 
 type Hop = { response: http.IncomingMessage; body: Promise<Buffer> | null };
 
-const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, allowPrivate: boolean, maxBytes: number, signal: AbortSignal): Promise<Hop> =>
+const request = (url: URL, method: string, headers: Record<string, string>, body: string | undefined, reach: FetchReach, maxBytes: number, signal: AbortSignal): Promise<Hop> =>
   new Promise((resolve, reject) => {
     const client = url.protocol === "https:" ? https : http;
     // An IP literal never goes through the lookup: check it here.
     const literal = url.hostname.replace(/^\[|\]$/gu, "");
-    if (!allowPrivate && isIpLiteral(literal) && !isPublicAddress(literal)) return reject(new BlockedAddress(blockedMessage(url.hostname)));
+    if (isIpLiteral(literal) && !reachable(literal, reach)) return reject(new BlockedAddress(blockedMessage(url.hostname)));
     const req = client.request(url, {
       method,
       headers: { "accept-encoding": "gzip, deflate, br", ...headers },
-      ...(allowPrivate ? {} : { lookup: publicLookup(url.hostname) }),
+      ...(reach === "any" ? {} : { lookup: publicLookup(url.hostname, reach) }),
       signal,
     });
     req.on("error", reject);
@@ -82,7 +87,8 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     req.end();
   });
 
-type PublicFetchOptions = { allowPrivate: boolean; timeoutMs: number; maxBytes: number };
+/** `allowPrivate` reaches anywhere; `allowLoopback` also this computer's loopback (127.0.0.1, ::1, localhost). */
+type PublicFetchOptions = { allowPrivate: boolean; allowLoopback?: boolean; timeoutMs: number; maxBytes: number };
 
 /** `fetch` for a view: http(s) to public addresses only (unless `allowPrivate`), following up to 10 redirects itself. */
 export async function publicFetch(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<PublicFetchResponse> {
@@ -93,6 +99,7 @@ export async function publicFetch(target: URL, init: PublicFetchInit, options: P
 /** `publicFetch`, with the body as it came (an image a view's `ask` looks at). */
 export async function publicFetchBytes(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<Omit<PublicFetchResponse, "body"> & { bytes: Uint8Array }> {
   const signal = AbortSignal.timeout(options.timeoutMs);
+  const reach: FetchReach = options.allowPrivate ? "any" : options.allowLoopback ? "loopback" : "public";
   let url = target;
   let method = (init.method ?? "GET").toUpperCase();
   let body = init.body;
@@ -101,7 +108,7 @@ export async function publicFetchBytes(target: URL, init: PublicFetchInit, optio
   try {
     for (let hop = 0; ; hop++) {
       if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`fetch can reach only http(s) URLs, not ${url.protocol}`);
-      const { response, body: text } = await request(url, method, headers, body, options.allowPrivate, options.maxBytes, signal);
+      const { response, body: text } = await request(url, method, headers, body, reach, options.maxBytes, signal);
       const status = response.statusCode ?? 0;
       if (text === null) {
         if (hop >= MAX_REDIRECTS) throw new Error(`fetch followed ${MAX_REDIRECTS} redirects from ${target.host} without arriving`);

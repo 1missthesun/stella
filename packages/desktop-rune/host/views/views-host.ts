@@ -42,6 +42,8 @@ import {
 } from "@stella/views/storage-sync";
 import { requireViewOpenableUrl } from "@stella/views/links";
 import { publicFetch, publicFetchBytes } from "./public-fetch";
+import { HELPER_TOKEN_HEADER, createViewHelpers, type ViewHelpers } from "./view-helpers";
+import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
 import { viewFileCapabilities } from "./view-files";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
@@ -356,7 +358,15 @@ function rateLimiter() {
 /** A notice for the surfaces showing a view (what a capability did without a window of its own). */
 export type ViewNotice = { filePath: string; kind: "copied" };
 
-function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null): ViewCapabilities {
+/**
+ * The local desktop Apps among the running views: an App whose file is on this computer with a helper
+ * beside it (view-helpers.ts). Only they reach this computer's loopback, their helper and folders.
+ */
+type LocalApps = { fileOf: (viewId: string) => string | null; helpers: ViewHelpers };
+
+const localAppOnly = (method: string) => `${method} works only in a desktop App with a local helper (the view tool's helper), on the computer it was made on`;
+
+function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null, apps: LocalApps): ViewCapabilities {
   const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
   const allowed = rateLimiter();
   let located: { at: number; value: { latitude: number; longitude: number; accuracy: number } } | null = null;
@@ -448,14 +458,30 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
       if (value) located = { at: performance.now(), value };
       return value;
     },
-    fetch: async ([url, init]) => {
+    fetch: async ([url, init], context) => {
       const target = new URL(string(url));
       const options = (init ?? {}) as { method?: string; headers?: Record<string, string>; body?: unknown };
+      let headers = options.headers;
+      // A local desktop App reaches this computer's loopback (its helper); every other view, the public internet only.
+      const app = isLoopbackHost(target.hostname) ? apps.fileOf(context.viewId) : null;
+      const helper = app ? apps.helpers.endpoint(app) : null;
+      if (helper && Number(target.port) === helper.port) headers = { ...headers, [HELPER_TOKEN_HEADER]: helper.token };
       return await publicFetch(
         target,
-        { ...(options.method ? { method: string(options.method) } : {}), ...(options.headers ? { headers: options.headers } : {}), ...(typeof options.body === "string" ? { body: options.body } : {}) },
-        { allowPrivate: process.env.STELLA_VIEWS_LOCAL_NETWORK === "1", timeoutMs: 30_000, maxBytes: 8 * 1024 * 1024 },
+        { ...(options.method ? { method: string(options.method) } : {}), ...(headers ? { headers } : {}), ...(typeof options.body === "string" ? { body: options.body } : {}) },
+        { allowPrivate: process.env.STELLA_VIEWS_LOCAL_NETWORK === "1", allowLoopback: app !== null, timeoutMs: app ? 300_000 : 30_000, maxBytes: 8 * 1024 * 1024 },
       );
+    },
+    "helper.url": async (_args, context) => {
+      const app = apps.fileOf(context.viewId);
+      if (!app) throw new Error(localAppOnly("stella.helper()"));
+      return await apps.helpers.url(app);
+    },
+    pickFolder: async (_args, context) => {
+      if (!apps.fileOf(context.viewId)) throw new Error(localAppOnly("pickFolder"));
+      const picked = await engine.dialog.openFolder({});
+      const path = picked?.[0];
+      return path ? { path, name: basename(path) } : null;
     },
     "clipboard.writeText": async ([text]) => {
       await engine.clipboard.writeText(string(text));
@@ -717,10 +743,23 @@ export function createViewsHost(engine: Engine, on: On) {
     },
   });
   const noticeListeners = new Set<(notice: ViewNotice) => void>();
+  const helpers = createViewHelpers(dataDir);
+  /** A desktop App of this computer's (its file here, a helper beside it): not a reply's block, a preview, or a view from elsewhere. */
+  const isLocalApp = (entry: Entry): boolean =>
+    !entry.remote && entry.preview === undefined && !isInlineViewPath(entry.filePath) && isLocalViewFile(entry.filePath) && helpers.has(entry.filePath);
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = [...entries.values()].find((e) => e.session.id === viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
-  }, () => (backend && "call" in backend ? (backend as unknown as ViewDriveClient) : null));
+  }, () => (backend && "call" in backend ? (backend as unknown as ViewDriveClient) : null), {
+    fileOf: (viewId) => {
+      for (const entry of entries.values()) {
+        if (entry.session.id !== viewId) continue;
+        return isLocalApp(entry) ? entry.filePath : null;
+      }
+      return null;
+    },
+    helpers,
+  });
   const now = () => performance.now();
   const requestFrame = displayFrameClock(engine, on, now);
 
@@ -1048,10 +1087,23 @@ export function createViewsHost(engine: Engine, on: On) {
   return {
     isViewPath,
     /** Opens (or shares) the view at `filePath` and calls `listener` with each snapshot; returns the release. */
-    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void): ViewRelease {
+    subscribe(filePath: string, theme: ViewTheme, listener: (snapshot: ViewSnapshot) => void, options?: { app?: boolean }): ViewRelease {
       lastTheme = theme;
-      return attach(open(filePath, theme), theme, listener, KEEP_ALIVE_MS);
+      const entry = open(filePath, theme);
+      const release = attach(entry, theme, listener, KEEP_ALIVE_MS);
+      // The App open in a full surface (not the chat's still card): its local helper runs while it is.
+      if (!options?.app || !isLocalApp(entry)) return release;
+      const letGo = helpers.hold(filePath);
+      return Object.assign(
+        () => {
+          letGo();
+          release();
+        },
+        { setShown: release.setShown },
+      );
     },
+    /** A local desktop App's helper: its state, port, PID and last output lines (null when it has none running here). */
+    helperStatus: (filePath: string) => helpers.status(filePath),
     /** The view's versions, oldest first (what the conversation carries, and restores made here). */
     history: (filePath: string): readonly ViewVersion[] => history.versions(filePath),
     /** The older version the view's surfaces show instead of the live one, or null. */

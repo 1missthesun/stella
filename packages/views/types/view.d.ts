@@ -522,8 +522,12 @@ declare module "@stella/view" {
       keys(): string[];
       clear(): Promise<void>;
     };
-    /** HTTPS straight from the device, without CORS. Public internet only. */
+    /** HTTPS straight from the device, without CORS. Public internet only, plus 127.0.0.1 in a desktop App with a helper. */
     fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
+    /** A desktop App with a helper (the view tool's `helper`): its URL, `http://127.0.0.1:<port>`, once it listens. */
+    helper(): Promise<string>;
+    /** A desktop App with a helper: a folder the user picks (from a press), or null. */
+    pickFolder(): Promise<{ path: string; name: string } | null>;
     /** Both need the user's press in the view: `readText` within 10 s of it, `writeText` within a minute (a copy may wait on an `ask`). */
     clipboard: { writeText(text: string): Promise<void>; readText(): Promise<string> };
     /** Opens a web, mail or phone link: one per press, within 10 s of it. */

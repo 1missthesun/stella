@@ -49,6 +49,7 @@ export const VIEW_GESTURE_RULES: Partial<Record<ViewCallMethod, ViewGestureRule>
   // Read what the user has.
   "clipboard.readText": { needs: "press", perMinute: 12 },
   location: { needs: "press", perMinute: 6 },
+  pickFolder: { needs: "press", perMinute: 12 },
 };
 
 export const gestureRefusal = (method: ViewCallMethod, rule: ViewGestureRule): string =>

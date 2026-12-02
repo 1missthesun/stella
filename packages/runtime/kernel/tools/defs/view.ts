@@ -9,6 +9,7 @@ import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataR
 import { SHOWN_ARGS_KEY } from "@stella/contracts/code-nested-tools";
 import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
+import { checkViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
 import { VIEW_TOOL_DESCRIPTION, VIEW_TOOL_NAME, VIEW_TOOL_PARAMETERS } from "./view-def.js";
 
 /** One version of a task's view, for the user's chat (`@stella/contracts/view-card`). */
@@ -405,7 +406,20 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const misused = (await viewTypeProblems(source)).map((p) => withLine(`line ${p.line}: ${p.message}`, p.line, source));
       if (problems.length > 0) return { error: brokenView(title, [...problems, ...misused], edited ? "with these edits it has problems" : "it has problems", edited !== null) };
 
+      // A desktop App's local helper goes beside it, checked first, so a broken one saves nothing.
+      let helper: ViewHelperArgs | null = null;
+      if (args.helper !== undefined && args.helper !== null) {
+        const parsed = viewHelperOf(args.helper);
+        if ("error" in parsed) return { error: `View "${title}" wasn't saved: ${parsed.error}` };
+        if (!options.rendersHere) return { error: `View "${title}" wasn't saved: a helper runs only in a desktop App, made by a task on the user's computer.` };
+        if (kind !== "app" && !(await viewHelperExists(filePath))) return { error: `View "${title}" wasn't saved: a helper belongs to a desktop App, so give kind "app" with it.` };
+        const broken = await checkViewHelper(parsed);
+        if (broken) return { error: `View "${title}" wasn't saved: its helper has problems.\n${broken}` };
+        helper = parsed;
+      }
+
       await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const helperBefore = helper ? await writeViewHelper(filePath, helper) : null;
       const dataPath = viewDataPath(filePath);
       const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
       if (args.data !== undefined) await writeWhole(dataPath, JSON.stringify(args.data, null, 2));
@@ -420,6 +434,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         // The version that failed comes out again, so the file stays the last good version every device has.
         await putBack(filePath, before.source);
         if (args.data !== undefined) await putBack(dataPath, before.data);
+        await helperBefore?.putBack();
         return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source), ...misused], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
       }
       let notRendered: string | null = null;
@@ -472,6 +487,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
               ? `View "${title}" saved at ${where}; it shows when the chat displays it.${chat}${link}`
               : `View "${title}" compiled cleanly; saved at ${where}. Nothing draws it here, so a runtime error shows only on the user's devices.${chat}${link}`) +
         moved +
+        (helper ? ` Its helper (${helperBefore?.name}) runs while the App is open; \`await stella.helper()\` gives its URL.` : "") +
         (edited ? viewEditsSummary(edited) : "") +
         viewPropsNotice(misused);
       // Other devices (the phone, the web chat) run the newest version of each slug from this

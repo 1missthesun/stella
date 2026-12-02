@@ -131,6 +131,8 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     const slugArg = typeof args.slug === "string" ? args.slug.trim() : "";
     if (args.kind !== undefined && !isViewKind(args.kind)) return failure('kind is "app" or "view".');
     const kind = isViewKind(args.kind) ? args.kind : undefined;
+    // A local helper runs on the user's computer, beside an App a task made there.
+    if (args.helper !== undefined && args.helper !== null) return failure("A helper runs only in a desktop App on the user's computer: make it from a task on that computer.");
     let moved = "";
     // Surgical edits to a view that exists: its newest source (the account's view index has it,
     // whichever device wrote it) with each edit applied, then checked and saved as a whole file is.

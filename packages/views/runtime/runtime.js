@@ -1561,6 +1561,8 @@ const __sv_main = (() => {
     ask,
     send: (message) => call("send", [message]),
     location: () => call("location", []),
+    helper: () => call("helper.url", []),
+    pickFolder: () => call("pickFolder", []),
     get platform() {
       return theme.platform;
     },

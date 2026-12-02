@@ -52,10 +52,11 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   const previewHold = useRef<ViewRelease | null>(null);
   useEffect(() => {
     if (!views) return;
+    // A full surface: a local desktop App's helper runs while one is open (host/views/view-helpers.ts).
     const hold = views.subscribe(filePath, themeRef.current, (snapshot) => {
       setLive(snapshot);
       if (snapshot.tree) noteViewScreen(filePath, themeRef.current.dark, snapshot.tree);
-    });
+    }, { app: true });
     if (!shownRef.current.live) hold.setShown?.(false);
     liveHold.current = hold;
     return () => {

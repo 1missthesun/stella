@@ -127,6 +127,9 @@ export function OnboardingScreen() {
   }, []);
 
   const [viewport] = useState(createViewport);
+  // The composer floats over the conversation, as in packages/mobile, so a card runs on under it
+  // instead of stopping at a hard edge above it; the content clears it at the end.
+  const [composerH, setComposerH] = useState(0);
   const followEndRef = useRef(false);
   const pendingEntryScrollRef = useRef<string | null>(null);
 
@@ -203,7 +206,7 @@ export function OnboardingScreen() {
         </row>
 
         <col id={SCROLL_ID} w="full" grow={1} minH={0} scrollY onScroll={viewport.setScroll} onSize={(size) => viewport.setHeight(size.h)}>
-          <col w="full" gap={14} px={12} pt={8} pb={24} onLayout={viewport.setContent} onSize={onContentSize}>
+          <col w="full" gap={14} px={12} pt={8} pb={composerH + 24} onLayout={viewport.setContent} onSize={onContentSize}>
             <col w="full" onLayout={(r) => onEntryLayout(HERO_ID, r)}>
               <Hero />
             </col>
@@ -227,7 +230,7 @@ export function OnboardingScreen() {
           </col>
         </col>
 
-        <col w="full" px={12} pt={8} pb={8}>
+        <col absolute={{ left: 0, right: 0, bottom: 0 }} px={12} pt={8} pb={8} onSize={(size) => setComposerH(size.h)}>
           <OnboardingComposer disabled={finishing} onSend={finish} />
         </col>
       </col>

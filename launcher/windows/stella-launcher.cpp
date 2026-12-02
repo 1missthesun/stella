@@ -4995,6 +4995,10 @@ static void waitForPreviousLauncher(DWORD pid) {
 }
 
 static void removeOldLauncher() {
+    // A test root (STELLA_LAUNCHER_ROOT) leaves the real install's folder alone, as installSelf
+    // does: its version says nothing about the update the installed launcher staged there. Only an
+    // install folder given to it (STELLA_LAUNCHER_INSTALL_DIR) is its own to tidy.
+    if (P.isolated && trim(utf8(envVar(L"STELLA_LAUNCHER_INSTALL_DIR"))).empty()) return;
     wstring old = installedLauncher() + L".old";
     if (exists(old) && DeleteFileW(old.c_str())) LOG("update: removed %s", utf8(old).c_str());
     // A staged update that is no longer the newest launcher (the installer or a finished update

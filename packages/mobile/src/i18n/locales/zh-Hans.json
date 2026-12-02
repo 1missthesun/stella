@@ -1245,6 +1245,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "复制链接"
+  },
   "email": {
     "title": "邮件",
     "failed": "无法更新，请重试。",

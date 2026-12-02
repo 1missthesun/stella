@@ -10,7 +10,14 @@ import {
   formatNextRun,
   summarizeSchedule,
 } from "@stella/contracts/schedule-format";
+import {
+  describeEventSource,
+  describeWebhookVerify,
+  type ScheduleEventSource,
+} from "@stella/contracts/schedule-triggers";
+import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
+import { Icons, Pill } from "../../kit";
 
 const NEXT_RUN_TICK_MS = 30_000;
 
@@ -21,25 +28,32 @@ type DialogRow = {
   enabled: boolean;
   nextRunAtMs: number;
   recurrence: string;
+  on?: ScheduleEventSource;
   conversationId?: string;
 };
 
 type Translate = ReturnType<typeof useT>;
 
-const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => ({
-  kind: "cron",
-  id: record.id,
-  name: record.name?.trim() || t("global.schedule.untitledTask"),
-  enabled: record.enabled,
-  nextRunAtMs: record.nextRunAtMs,
-  recurrence: summarizeSchedule(
-    record.schedule,
-    undefined,
-    record.nextRunAtMs,
-    record.zone,
-  ),
-  conversationId: record.conversationId,
-});
+const cronToRow = (record: LocalCronJobRecord, t: Translate): DialogRow => {
+  const on = record.payload.kind === "watch" ? record.payload.on : undefined;
+  return {
+    kind: "cron",
+    id: record.id,
+    name: record.name?.trim() || t("global.schedule.untitledTask"),
+    enabled: record.enabled,
+    nextRunAtMs: record.nextRunAtMs,
+    recurrence: on
+      ? describeEventSource(on)
+      : summarizeSchedule(
+          record.schedule,
+          undefined,
+          record.nextRunAtMs,
+          record.zone,
+        ),
+    ...(on ? { on } : {}),
+    conversationId: record.conversationId,
+  };
+};
 
 const heartbeatToRow = (
   record: LocalHeartbeatConfigRecord,
@@ -201,6 +215,7 @@ function ScheduleDialogRow({
   const badge = row.enabled
     ? formatNextRun(row.nextRunAtMs, nowMs)
     : t("global.schedule.paused");
+  const webhook = row.on?.source === "webhook" ? row.on : null;
 
   return (
     <col {...s.scheduleDetailsDialogRow} {...(row.enabled ? null : s.scheduleDetailsDialogRowEnabledFalse)}>
@@ -210,18 +225,22 @@ function ScheduleDialogRow({
           {row.recurrence ? (
             <>
               <T {...tx(s.scheduleDetailsDialogRowMeta)}>{row.recurrence}</T>
-              <T {...tx(s.scheduleDetailsDialogRowMeta)} {...s.scheduleDetailsDialogRowMetaSep}>·</T>
+              {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)} {...s.scheduleDetailsDialogRowMetaSep}>·</T> : null}
             </>
           ) : null}
-          <T {...tx(s.scheduleDetailsDialogRowMeta)}>{badge}</T>
+          {badge ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{badge}</T> : null}
         </row>
+        {webhook?.url ? <WebhookUrl url={webhook.url} /> : null}
+        {webhook?.verify ? <T {...tx(s.scheduleDetailsDialogRowMeta)}>{describeWebhookVerify(webhook.verify)}</T> : null}
       </col>
       <row {...s.scheduleDetailsDialogRowActions}>
-        <Button className="pill-btn" disabled={state.busy !== "none" || !row.enabled} onClick={onRunNow}>
-          {state.busy === "run"
-            ? t("global.schedule.running")
-            : t("global.schedule.runNow")}
-        </Button>
+        {row.on ? null : (
+          <Button className="pill-btn" disabled={state.busy !== "none" || !row.enabled} onClick={onRunNow}>
+            {state.busy === "run"
+              ? t("global.schedule.running")
+              : t("global.schedule.runNow")}
+          </Button>
+        )}
         <Button className="pill-btn" disabled={state.busy !== "none"} onClick={onTogglePause}>
           {state.busy === "pause"
             ? t("global.schedule.pausing")
@@ -245,6 +264,22 @@ function ScheduleDialogRow({
         </T>
       )}
     </col>
+  );
+}
+
+function WebhookUrl({ url }: { url: string }) {
+  const s = useScheduleDetailsDialog();
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  return (
+    <row {...s.scheduleDetailsDialogRowUrl}>
+      <T {...tx(s.scheduleDetailsDialogRowMeta)} mono selectable nowrap truncate grow={1} minW={0} title={url}>
+        {url}
+      </T>
+      <Pill icon={copied ? Icons.stella.Check : Icons.stella.Copy} gap={5} onPress={() => void copyTextToClipboard(url).then(setCopied)}>
+        {t("common.copy")}
+      </Pill>
+    </row>
   );
 }
 

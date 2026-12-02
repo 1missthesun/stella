@@ -1245,6 +1245,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "링크 복사"
+  },
   "email": {
     "title": "이메일",
     "failed": "업데이트하지 못했어요. 다시 시도해 주세요.",

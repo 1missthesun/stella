@@ -1,13 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getCronTriggerKind, type LocalCronJobRecord, type LocalCronJobUpdatePatch, type LocalCronPayload } from "@stella/contracts/scheduling";
 import { formatNextRun, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { describeEventSource } from "@stella/contracts/schedule-triggers";
 import { cronJobOfScheduleRow, scheduleUpdateArgsOf } from "@stella/contracts/schedule-records";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { useI18n, useT } from "@/shared/i18n";
 import { useScheduleFocus } from "@/features/schedule/schedule-focus";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
-import { draftOf, sameTiming, scheduleOf, type EveryUnit, type TimingDraft } from "@/shell/sidebar-sections/schedule-editing";
+import { draftOf, editableScheduleOf, sameTiming, scheduleOf, type EveryUnit, type TimingDraft } from "@/shell/sidebar-sections/schedule-editing";
+import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { contextMenu } from "../../chat/context-menu";
 import { EmptyState, Icon, Icons, type IconData } from "../../kit";
 import { Form, Input, Select } from "../../kit/compat";
@@ -248,12 +250,13 @@ function ScheduleEditor({ job, onDone }: { job: LocalCronJobRecord; onDone: () =
   const api = useContext(ScheduleApiContext);
   const [name, setName] = useState(job.name);
   const [text, setText] = useState(textOf(job.payload));
-  const [draft, setDraft] = useState<TimingDraft>(() => draftOf(job.schedule));
+  const editable = editableScheduleOf(job);
+  const [draft, setDraft] = useState<TimingDraft | null>(() => (editable ? draftOf(editable) : null));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
-    const timing = sameTiming(draft, job.schedule) ? null : scheduleOf(draft);
+    const timing = !draft || !editable || sameTiming(draft, editable) ? null : scheduleOf(draft);
     if (timing && "error" in timing) {
       setError(t(`schedule.edit.errors.${timing.error}`));
       return;
@@ -290,9 +293,11 @@ function ScheduleEditor({ job, onDone }: { job: LocalCronJobRecord; onDone: () =
           <EditInput multiline rows={3} value={text} label={textLabel(job.payload, t)} onChange={setText} />
         </EditField>
       ) : null}
-      <EditField label={t("schedule.edit.when")}>
-        <TimingFields draft={draft} onChange={setDraft} />
-      </EditField>
+      {draft ? (
+        <EditField label={t("schedule.edit.when")}>
+          <TimingFields draft={draft} onChange={setDraft} />
+        </EditField>
+      ) : null}
       {error ? (
         <text {...XS} color={tk.c.destructive}>
           {error}
@@ -367,7 +372,9 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const kind = getCronTriggerKind(job.payload);
-  const cadence = summarizeSchedule(job.schedule, undefined, job.nextRunAtMs, job.zone);
+  const on = job.payload.kind === "watch" ? job.payload.on : undefined;
+  const cadence = on ? describeEventSource(on) : summarizeSchedule(job.schedule, undefined, job.nextRunAtMs, job.zone);
+  const nextRun = formatNextRun(job.nextRunAtMs, nowMs);
   const local = job.id.startsWith("cron:");
   const where =
     local || (job.payload.kind === "watch" && job.payload.scriptPath)
@@ -380,7 +387,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
   const waiting = job.enabled && job.waitingSinceMs !== undefined;
   const route = job.payload.kind === "watch" || job.payload.kind === "task" ? (job.payload.route === "agent" ? t("schedule.toAgent") : t("schedule.toStella")) : null;
   const once = job.payload.kind === "watch" && job.payload.once ? t("schedule.once") : null;
-  const detail = [kindLabel(job, t), cadence, waiting ? t("schedule.waiting") : job.enabled ? t("schedule.next", { when: formatNextRun(job.nextRunAtMs, nowMs) }) : t("schedule.paused"), where, route, once].filter(Boolean).join(" · ");
+  const detail = [kindLabel(job, t), cadence, waiting ? t("schedule.waiting") : !job.enabled ? t("schedule.paused") : nextRun ? t("schedule.next", { when: nextRun }) : null, where, route, once].filter(Boolean).join(" · ");
 
   useEffect(() => {
     if (!confirmDelete) return;
@@ -402,6 +409,16 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
   };
   const toggle = () => void act(() => api.update(job.id, { enabled: !job.enabled }));
   const pauseLabel = job.enabled ? t("schedule.pause") : t("schedule.resume");
+  const hookUrl = job.payload.kind === "watch" && job.payload.on?.source === "webhook" ? job.payload.on.url : undefined;
+  const [copied, setCopied] = useState(false);
+  const copyHookUrl = () => {
+    if (hookUrl) void copyTextToClipboard(hookUrl).then(setCopied);
+  };
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2_000);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const hoverFill = mixOklch(tk.c.foreground, 4, "transparent");
   const focusFill = mixOklch(tk.c.foreground, 9, "transparent");
 
@@ -423,6 +440,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
       }}
       onContextMenu={contextMenu(() => [
         [
+          ...(hookUrl ? [{ label: t("contextMenu.copyLink"), run: copyHookUrl }] : []),
           { label: pauseLabel, enabled: !busy, run: toggle },
           { label: t("schedule.edit.title"), enabled: !busy, run: editing ? onEditDone : onEdit },
         ],
@@ -453,6 +471,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
           ) : null}
         </col>
         <row align="center" gap={2} shrink={false} hoverOpacity={confirmDelete ? undefined : [0, 1]} opacity={confirmDelete ? 1 : undefined} motion={{ dur: 0.12 }}>
+          {hookUrl ? <ItemIconButton id={`schedule-copy-link-${job.id}`} label={t("contextMenu.copyLink")} icon={copied ? Icons.stella.Check : Icons.stella.Copy} disabled={false} onPress={copyHookUrl} /> : null}
           <ItemIconButton id={`schedule-pause-${job.id}`} label={pauseLabel} icon={job.enabled ? Icons.stella.Pause : Icons.stella.Play} disabled={busy} onPress={toggle} />
           <ItemIconButton id={`schedule-edit-${job.id}`} label={t("schedule.edit.title")} icon={Icons.stella.Pencil} disabled={busy} expanded={editing} onPress={editing ? onEditDone : onEdit} />
           <ItemIconButton
@@ -494,7 +513,7 @@ export function ScheduleSection({ active }: { active: boolean }) {
     return () => clearInterval(timer);
   }, [active, jobs]);
   const { running, paused } = useMemo(() => {
-    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error"));
+    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !(job.payload.kind === "watch" && job.payload.on) && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error"));
     return {
       running: list.filter((job) => job.enabled).sort((a, b) => a.nextRunAtMs - b.nextRunAtMs),
       paused: list.filter((job) => !job.enabled).sort((a, b) => b.updatedAt - a.updatedAt),

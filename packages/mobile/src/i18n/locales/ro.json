@@ -1277,6 +1277,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Copiază linkul"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Actualizarea a eșuat. Încearcă din nou.",

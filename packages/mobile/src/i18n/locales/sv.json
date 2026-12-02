@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Kopiera länk"
+  },
   "email": {
     "title": "E-post",
     "failed": "Kunde inte uppdatera. Försök igen.",

@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Kopiér link"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Kunne ikke opdatere. Prøv igen.",

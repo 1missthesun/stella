@@ -1,6 +1,7 @@
 import type { LocalCronSchedule } from "../scheduling.js";
 import type { ReminderActionResult, ReminderFire } from "../reminders.js";
 import type { ScheduleZone, ScheduleZoneSource } from "../schedule-zone.js";
+import type { CloudEventSource, ScheduleEventSource } from "../schedule-triggers.js";
 
 export type ScheduleStatus = "active" | "paused" | "done";
 
@@ -27,7 +28,10 @@ export type ScheduleRow = {
   conversationId?: string;
   targetDeviceId?: string;
   prompt: string;
+  /** For an event watch (`on` set) this is a placeholder older apps can read, and `nextRunAt` is not a time to show. */
   schedule: string;
+  /** The event source that sets the watch off instead of a clock, without its secrets. */
+  on?: ScheduleEventSource;
   zone?: string;
   nextRunAt: number;
   lastRunAt?: number;
@@ -46,6 +50,8 @@ export type ScheduleToolResult = {
   replayed: boolean;
   schedule?: ScheduleRow;
   check?: WatchCheckResult;
+  /** A webhook's verification secret Stella made, shown this once. */
+  secret?: string;
   removed?: boolean;
   schedules: ScheduleRow[];
 };
@@ -56,7 +62,11 @@ export type ScheduleCalls = {
       requestId: string;
       kind?: ScheduleKind;
       prompt: string;
-      schedule: LocalCronSchedule;
+      /** A clock. A watch takes `on` instead to run on events. */
+      schedule?: LocalCronSchedule;
+      on?: CloudEventSource;
+      /** With `on` and a script: a sample of what the source delivers (a webhook's body, a mail). The script runs on it once and `check` says what it found; nothing is delivered or kept. */
+      testEvent?: unknown;
       description?: string;
       conversationId?: string;
       targetDeviceId?: string;
@@ -66,7 +76,7 @@ export type ScheduleCalls = {
       once?: boolean;
       createdByThreadId?: string;
     };
-    result: ScheduleRow & { check?: WatchCheckResult };
+    result: ScheduleRow & { check?: WatchCheckResult; secret?: string };
   };
   "schedules.tellStella": {
     args: { conversationId: string; noteId: string; text: string };
@@ -78,6 +88,10 @@ export type ScheduleCalls = {
       scheduleId: string;
       prompt?: string;
       schedule?: LocalCronSchedule;
+      /** Replaces an event watch's source settings; a webhook keeps its URL. */
+      on?: CloudEventSource;
+      /** Tries the watch's script (the new one, or the one it has) on a sample event, as in create. */
+      testEvent?: unknown;
       description?: string;
       status?: "active" | "paused";
       route?: ScheduleRoute;
@@ -85,7 +99,7 @@ export type ScheduleCalls = {
       script?: string;
       once?: boolean;
     };
-    result: ScheduleRow & { check?: WatchCheckResult };
+    result: ScheduleRow & { check?: WatchCheckResult; secret?: string };
   };
   "schedules.remove": {
     args: { requestId: string; scheduleId: string };

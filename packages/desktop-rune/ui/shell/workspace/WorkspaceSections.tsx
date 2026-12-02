@@ -4,6 +4,7 @@ import { useT, useTPlural } from "@/shared/i18n";
 import { useUiState } from "@/context/ui-state";
 import { useConversationSchedules, type ScheduleEntry } from "@/global/schedule/use-conversation-schedules";
 import { formatNextRun } from "@stella/contracts/schedule-format";
+import { isEventIdle } from "@stella/contracts/schedule-triggers";
 import { toolCallMinutes } from "@stella/contracts/long-tool-call";
 import { matchesQuery } from "@/features/workspace-display/display-search-store";
 import { sectionCollapseStore, useSectionCollapsed } from "@/shell/section-collapse-store";
@@ -616,7 +617,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     return searchableFiles.filter(({ searchText }) => searchText.includes(normalizedQuery)).map(({ entry }) => entry);
   }, [normalizedQuery, searchableFiles, searching]);
 
-  const filteredSchedules = useMemo(() => (query ? schedules.filter((entry) => matchesQuery(entry.name, query)) : schedules), [schedules, query]);
+  // A watch waiting on an event has no next time, so it is found by name but is not "up next".
+  const filteredSchedules = useMemo(
+    () => (query ? schedules.filter((entry) => matchesQuery(entry.name, query)) : schedules.filter((entry) => !isEventIdle(entry.nextRunAtMs))),
+    [schedules, query],
+  );
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {

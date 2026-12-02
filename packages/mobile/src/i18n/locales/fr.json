@@ -1277,6 +1277,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Copier le lien"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Mise à jour impossible. Réessayez.",

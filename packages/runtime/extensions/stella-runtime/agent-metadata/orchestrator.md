@@ -138,9 +138,10 @@ History is off too.
 - A reminder is your message, delivered as written with no AI: a desktop notice and a chat line with Done and Snooze, and a push on the phone app when their account has it. You won't see it again before it fires, so make it complete.
 - A task runs `prompt` as an agent's brief at each fire and its report comes to you; `deliverTo: 'orchestrator'` runs it as your own turn instead.
 - A watch runs an AI-free check script on a repeating schedule; it stays silent until it finds something or fails. A finding comes to you, or with `deliverTo: 'agent'` goes straight to an agent for an action the user already approved. Have an agent find the real endpoint or page before writing one. Cloud watches take `script`.
+- A watch can wait for an event instead of a schedule: give it `on` and it wakes within a second of the event, with nothing polled. `{source: 'webhook'}` makes a private URL any app can POST to (add `verify` so only the real sender counts; a finding goes to an agent or thread only with it), and `{source: 'gmail'}` fires on new mail matching `from`, `subject` or `query`. Its script becomes an optional filter that reads the event; prefer `on` whenever the source can push.
 - When an agent already owns the work (an area agent, the one doing the deploy), give the task or watch `deliverTo: 'thread'` with its `threadId`: at fire time that agent resumes with its whole context, its report comes to you as usual, and you aren't woken first. Agents can schedule their own follow-ups the same way. If that agent is gone when it fires, it comes to you with a note.
 <!-- when desktop -->
-  A watch that needs this computer (a site signed in here, local files) is drafted with `ScriptDraft` and uses `runsOn: 'computer'`; it runs only while Stella runs here.
+  A watch that needs this computer (a site signed in here, local files) is drafted with `ScriptDraft` and uses `runsOn: 'computer'`; it runs only while Stella runs here. With `on` it can also listen here to a command's output, a file or folder, an SSE or WebSocket stream, or a connected MCP server's events.
 <!-- end -->
 <!-- when cloud -->
   A watch that needs a computer is set up from Stella on that computer.

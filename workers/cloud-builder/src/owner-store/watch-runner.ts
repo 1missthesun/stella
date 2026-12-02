@@ -14,7 +14,8 @@ export default {
     const input = await request.json();
     try {
       if (typeof check !== "function") throw new Error("The watch script must export a default function.");
-      const out = (await check({ state: input.state ?? null })) ?? {};
+      if (input.loadOnly) return Response.json({ ok: true, found: "", state: input.state ?? null });
+      const out = (await check({ state: input.state ?? null, ...(input.event ? { event: input.event } : {}) })) ?? {};
       return Response.json({
         ok: true,
         found: text(out.found),
@@ -37,7 +38,16 @@ const clip = (value: string, max: number): string =>
 
 export const runWatchCheck = async (
   env: Cloudflare.Env,
-  input: { ownerId: string; scheduleId: string; script: string; stateJson: string | null },
+  /** `event`: what set an event watch off; the script decides whether it is a finding. */
+  input: {
+    ownerId: string;
+    scheduleId: string;
+    script: string;
+    stateJson: string | null;
+    event?: unknown;
+    /** Loads the script and checks its shape without calling it. */
+    loadOnly?: boolean;
+  },
 ): Promise<WatchRun> => {
   const started = Date.now();
   const failed = (error: string): WatchRun => ({
@@ -64,7 +74,11 @@ export const runWatchCheck = async (
     const response = await worker.getEntrypoint().fetch("https://watch.stella.internal/check", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ state }),
+      body: JSON.stringify({
+        state,
+        ...(input.event !== undefined ? { event: input.event } : {}),
+        ...(input.loadOnly ? { loadOnly: true } : {}),
+      }),
       signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
     });
     const body = (await response.json().catch(() => null)) as {

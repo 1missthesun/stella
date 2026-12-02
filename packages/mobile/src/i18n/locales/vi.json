@@ -1245,6 +1245,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Sao chép liên kết"
+  },
   "email": {
     "title": "Email",
     "failed": "Không cập nhật được. Hãy thử lại.",

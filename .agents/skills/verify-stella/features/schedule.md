@@ -9,6 +9,22 @@ Reminders, watches and scheduled tasks the user asked for in chat. Reminders fir
 - **Fired reminder card** (`features/reminders/ReminderFireCard.tsx`): "Reminder · 9:00 AM" with Done / Snooze. Task fires have no card.
 - A one-click time-zone move prompt appears when the computer's zone differs from the schedules' (`features/schedule/use-schedule-zone.ts`).
 
+## Event watches
+
+A watch with `on` waits for an event instead of a clock (`packages/contracts/schedule-triggers.ts`). Its row reads the trigger where `Next <when>` would be ("On webhook", "On mail from …", "On change to …", "On output of …", "On message from …", "On <event> from <server>"), the editor has no **When**, the dialog has no **Run now**, and a webhook row has **Copy link** (the dialog shows the URL and how it is verified). The source decides where it runs:
+
+- **Cloud** (`webhook`, `gmail`; `owner-store/domains/schedules.ts`, `schedule-events.ts`): `schedules.create` with `on` and no `schedule` answers with the row, and once with `secret` when Stella made the verify secret. A webhook is `POST <backend>/api/hooks/hk_…`: 401 failed verification, 404 unknown or removed, 410 a finished once-watch, 429 over the hourly limit, 200 `{challenge}` for a sender's setup handshake, 202 for everything accepted (a paused watch and a repeated sender id answer 202 and wake nothing). A filter script gets `check({ state, event })`. A Gmail watch needs Email on; test it with the fake Gmail (`email.md`), never a real inbox.
+- **Computer** (`command`, `file`, `stream`, `mcp`; `kernel/event-sources.ts`, `kernel/connectors/mcp-events.ts`, held open by `local-scheduler-service.ts`): they listen only while Stella runs there, and live in `local-scheduler.json` with no chat card. A filter script is drafted with `ScriptDraft` and its `event` argument, and reads `STELLA_EVENT`.
+
+Driving it:
+
+- Fire a webhook yourself with `curl` and the sender's signature (GitHub: `x-hub-signature-256: sha256=<hex hmac of the body>`). Keep the URL and secret in mode-600 files and out of output: both are credentials.
+- `testEvent` on `schedules.create` / `schedules.update` (and on `schedule_add` / `schedule_update`) runs a cloud event watch's script once on a sample event: the answer's `check.found` is what it made of it, a throwing script is refused, and nothing is delivered or remembered.
+- Cloud fires need a Preview or dev backend. After redeploying a Preview, use a new test account: an existing account's store keeps running the code it started with.
+- A webhook fire reaches the turn in under a second; a local file or command event starts its run within about a second. Measure from the POST or the write to the schedule's `lastRunAt` (`schedules.list`) or the job's `lastRunAtMs` (`local-scheduler.json`).
+- Pausing or deleting a `command` watch stops its child process, and resuming starts a new one: check with `pgrep -f` on the command, using a pattern your own shell line doesn't match (`build[.]log`).
+- `$S restart` needs the same `STELLA_BACKEND_URL` as `start`, or the copy comes back signed out. An event caught while signed out is kept and delivered on the next retry.
+
 ## Placement
 
 Paid plans run cloud tasks and watches in the cloud. Plans without cloud containers (Free) send a scheduled task or watch finding to the computer that set it up (else the main computer); when that computer is away the row shows "Waiting for your computer", one waiting card and a phone push appear, and it runs once when the computer is back. Reminders always fire from the cloud. Local-only schedules (computer watches, heartbeats) get no chat card.
@@ -25,3 +41,5 @@ Paid plans run cloud tasks and watches in the cloud. Plans without cloud contain
 
 - A schedule card needs a conversation; schedules created headlessly without one post nothing.
 - The phone needs an OTA for card changes; desktop and phone render the same contract.
+- With the + menu open, typing goes to its search box and a tap on the composer doesn't take focus: `$S key Escape` first, then tap the composer and check it is focused.
+- A cloud fire of a schedule made on a desktop runs where Stella runs for that chat, so the first one raises "Allow work from your other devices?" in the test copy.

@@ -1,3 +1,5 @@
+import type { ScheduleEventSource } from './schedule-triggers.js'
+
 export type LocalCronSchedule =
   | {
       kind: 'at'
@@ -33,6 +35,11 @@ export type LocalCronPayload =
       route?: 'orchestrator' | 'agent'
       threadId?: string
       once?: boolean
+      /**
+       * The event source that sets the watch off instead of its clock. The job's `schedule` is then a placeholder
+       * and its script, when it has one, decides per event whether there is a finding.
+       */
+      on?: ScheduleEventSource
     }
   | {
       kind: 'script'
@@ -106,6 +113,12 @@ export type LocalCronJobRecord = {
   lastOccurrenceKey?: number
   /** A watch's check attempt whose staged baseline is not yet settled (kept or dropped). */
   watchCheck?: LocalWatchCheck
+  /** An event watch on this computer: where its source left off, so a restart resumes instead of replaying. */
+  eventCursor?: string
+  /** A webhook's verification secret Stella made, on the create result only. */
+  secret?: string
+  /** What a cloud event watch's script found in the sample event it was tried on, on that answer only. */
+  sampleFound?: string
   createdAt: number
   updatedAt: number
 }
@@ -189,6 +202,8 @@ export type LocalCronJobCreateInput = {
   deliver?: boolean
   deleteAfterRun?: boolean
   createdByThreadId?: string
+  /** A sample event to try a cloud event watch's script on before it is saved. */
+  testEvent?: unknown
 }
 
 export type LocalCronJobUpdatePatch = {
@@ -200,6 +215,8 @@ export type LocalCronJobUpdatePatch = {
   enabled?: boolean
   deliver?: boolean
   deleteAfterRun?: boolean
+  /** A sample event to try a cloud event watch's script on. */
+  testEvent?: unknown
 }
 
 export type LocalHeartbeatUpsertInput = {

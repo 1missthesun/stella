@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Kopioi linkki"
+  },
   "email": {
     "title": "Sähköposti",
     "failed": "Päivitys epäonnistui. Yritä uudelleen.",

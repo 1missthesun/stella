@@ -1293,6 +1293,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Kopiuj link"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Nie udało się zaktualizować. Spróbuj ponownie.",

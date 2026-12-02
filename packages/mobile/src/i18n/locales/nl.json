@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Link kopiëren"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Bijwerken lukte niet. Probeer het opnieuw.",

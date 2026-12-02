@@ -2173,7 +2173,9 @@ export class StellaRuntimeHost {
       }
       if (input.payload.kind === "watch") {
         throw new Error(
-          `${signedIn ? "Chats are kept only on this computer" : "Stella is signed out"}, so schedules live only on this computer: write the check with ScriptDraft and add the watch with runsOn "computer".`,
+          input.payload.on
+            ? `${signedIn ? "Chats are kept only on this computer" : "Stella is signed out"}, and a watch on a ${input.payload.on.source === "gmail" ? "Gmail inbox" : "webhook"} runs in Stella's cloud. On this computer a watch can run on a command, a file, a stream or an MCP server (runsOn "computer").`
+            : `${signedIn ? "Chats are kept only on this computer" : "Stella is signed out"}, so schedules live only on this computer: write the check with ScriptDraft and add the watch with runsOn "computer".`,
         );
       }
     }
@@ -2278,6 +2280,7 @@ export class StellaRuntimeHost {
     const showNotificationHandler = this.options.hostHandlers.showNotification;
     const scheduler = new LocalSchedulerService({
       stellaDataDir: this.options.initializeParams.stellaDataDirPath,
+      stellaAppDir: this.options.initializeParams.stellaAppDir,
       getScriptAuthEnv: async () => {
         const auth = await this.options.hostHandlers.getScheduleScriptAuth?.();
         return createScheduleScriptAuthEnv(

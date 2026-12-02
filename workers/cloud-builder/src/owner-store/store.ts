@@ -37,6 +37,7 @@ const LIVE_REAUTH_LEAD_MS = 2 * 60_000;
 const LIVE_REAUTH_RETRY_BASE_MS = 5_000;
 const LIVE_REAUTH_RETRY_MAX_MS = 60_000;
 const JOB_BATCH = 32;
+const RUNNING_JOB_RECHECK_MS = 30_000;
 const JOB_MAX_PASSES = 16;
 const FLUSH_COALESCE_MS = 250;
 const CLOCK_VIEW_REFRESH_MS = 30_000;
@@ -256,6 +257,7 @@ export class OwnerStore {
   private dirty = false;
   private dirtyTables: Set<string> | null = new Set();
   private deadlinesDirty = false;
+  private jobsWantedSoon = false;
   private flushQueued = false;
   private cancelFlush: (() => void) | null = null;
   private lastFlushAt = 0;
@@ -430,6 +432,13 @@ export class OwnerStore {
     }
   }
 
+  /** Whether a call asked for its due jobs to run at once (`jobs.soon()`); asking resets it. */
+  consumeJobsWantedSoon(): boolean {
+    const wanted = this.jobsWantedSoon;
+    this.jobsWantedSoon = false;
+    return wanted;
+  }
+
   consumeDeadlinesDirty(): boolean {
     const dirty = this.deadlinesDirty;
     this.deadlinesDirty = false;
@@ -523,6 +532,9 @@ export class OwnerStore {
       cancel: (id) => {
         this.sql.exec("DELETE FROM owner_jobs WHERE id = ?", id);
         this.deadlinesDirty = true;
+      },
+      soon: () => {
+        this.jobsWantedSoon = true;
       },
     };
   }
@@ -1146,10 +1158,14 @@ export class OwnerStore {
   nextDeadline(): number {
     this.ensureSchema();
     let next = Number.POSITIVE_INFINITY;
-    const job = this.sql
-      .exec<{ at: number | null }>("SELECT MIN(run_at) AS at FROM owner_jobs")
-      .toArray()[0]?.at;
-    if (typeof job === "number") next = Math.min(next, job);
+    // A job running right now (started outside the alarm, by `jobs.soon()`) is not due again: the alarm would find
+    // nothing to do and re-arm at once. It is looked at again after a while, in case its run never ends.
+    const first = this.sql
+      .exec<{ id: string; run_at: number }>("SELECT id, run_at FROM owner_jobs ORDER BY run_at LIMIT ?", this.runningJobs.size + 1)
+      .toArray()
+      .find((job) => !this.runningJobs.has(job.id));
+    if (first) next = Math.min(next, first.run_at);
+    if (this.runningJobs.size > 0) next = Math.min(next, Date.now() + RUNNING_JOB_RECHECK_MS);
     for (const socket of this.liveSockets()) {
       const attachment = this.liveAttachment(socket);
       if (attachment) next = Math.min(next, liveAuthDeadline(attachment));

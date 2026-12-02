@@ -6,13 +6,19 @@ import {
   SCHEDULE_REMOVE_TOOL_DESCRIPTOR,
   SCHEDULE_SEARCH_TERMS,
   SCHEDULE_UPDATE_TOOL_DESCRIPTOR,
+  eventSourceArg,
+  eventSourceNote,
+  sampleCheckNote,
+  eventSourceWhen,
   formatScheduleList,
   resolveScheduleTarget,
   scheduleTargetLabel,
+  shownNextRun,
   type ScheduleListRow,
   type ScheduleToolDescriptor,
 } from "@stella/runtime/kernel/tools/defs/schedule-manage-def.js";
 import { WATCH_MIN_INTERVAL_MS } from "@stella/contracts/backend/schedules";
+import { isComputerEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
 import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import { sha256Hex } from "./hash.js";
 import { RpcError } from "./owner-store/errors.js";
@@ -39,6 +45,7 @@ type ScheduleRow = {
   conversationId?: string;
   prompt: string;
   schedule: string;
+  on?: ScheduleEventSource;
   zone?: string;
   nextRunAt: number;
   lastRunAt?: number;
@@ -90,9 +97,10 @@ const listRow = (row: ScheduleRow): ScheduleListRow => {
     jobId: row.scheduleId,
     name: row.description || (message ?? row.prompt).slice(0, 60),
     kind: message !== undefined ? "reminder" : watch ? "watch" : "task",
-    when: describeSchedule(parseStoredSchedule(row.schedule)),
+    when: row.on ? eventSourceWhen(row.on) : describeSchedule(parseStoredSchedule(row.schedule)),
+    ...(row.on ? { on: row.on } : {}),
     enabled: row.status === "active",
-    ...(iso(row.nextRunAt) ? { next: iso(row.nextRunAt) } : {}),
+    ...(iso(shownNextRun(row.nextRunAt)) ? { next: iso(shownNextRun(row.nextRunAt)) } : {}),
     ...(message !== undefined ? { message } : { prompt: row.prompt }),
     ...((row.kind === "task" || watch) && row.targetThreadId
       ? { deliverTo: "thread", threadId: row.targetThreadId }
@@ -128,11 +136,11 @@ const summarizeRow = (row: ScheduleRow): Record<string, unknown> => {
           ...(iso(row.lastCheckAt) ? { lastCheckAt: iso(row.lastCheckAt) } : {}),
         }
       : {}),
-    schedule: parseStoredSchedule(row.schedule),
+    ...(row.on ? { on: row.on } : { schedule: parseStoredSchedule(row.schedule) }),
     ...(row.zone ? { zone: row.zone } : {}),
     enabled: row.status === "active",
     ...(row.conversationId ? { conversationId: row.conversationId } : {}),
-    nextRunAt: iso(row.nextRunAt),
+    ...(iso(shownNextRun(row.nextRunAt)) ? { nextRunAt: iso(shownNextRun(row.nextRunAt)) } : {}),
     ...(row.description ? { description: row.description } : {}),
     ...(message !== null ? { message } : { prompt: row.prompt }),
     ...(row.lastError ? { lastStatus: "failed", lastError: row.lastError } : {}),
@@ -188,6 +196,20 @@ const scheduleFromArgs = (value: unknown, triggerKind = "task"): Record<string, 
   throw new Error('schedule.kind must be "at", "every", or "cron".');
 };
 
+/** An event source as given to the tool; the owner store checks its settings. */
+const eventSourceFromArgs = (value: unknown): ScheduleEventSource | undefined => {
+  const on = eventSourceArg(value);
+  if (on && isComputerEventSource(on)) {
+    throw new Error(
+      `A watch on a ${on.source} needs a computer to hold it open, and is set up from Stella on that computer. Here a watch can run on a webhook or on new mail.`,
+    );
+  }
+  return on;
+};
+
+const nextFireNote = (row: ScheduleRow | undefined): string =>
+  row?.on ? "" : `; next fire ${iso(row?.nextRunAt) ?? "pending"}`;
+
 const result = (
   value: string,
   details: Record<string, unknown>,
@@ -208,6 +230,12 @@ const firstCheckNote = (payload: Record<string, unknown>): string => {
   return typeof check.found === "string" && check.found
     ? ` Its first check already finds: ${check.found} (not handed over; tell the user if it matters now).`
     : " Its first check ran clean and found nothing yet.";
+};
+
+const sampleNote = (payload: Record<string, unknown>, testEvent: unknown): string => {
+  const check = isRecord(payload.check) ? payload.check : null;
+  if (testEvent === undefined || !check || check.ok !== true) return "";
+  return sampleCheckNote(typeof check.found === "string" ? check.found : "");
 };
 
 const rowsOf = (payload: Record<string, unknown>): ScheduleRow[] =>
@@ -276,6 +304,8 @@ export const createCloudScheduleTools = (
         const kind = asTrimmedString(args.kind);
         let prompt: string;
         let watch: Record<string, unknown> = {};
+        let on: ScheduleEventSource | undefined;
+        if (kind !== "watch" && args.on !== undefined) throw new Error('Only kind="watch" takes on.');
         const self = context.threadId ? { threadId: context.threadId } : {};
         const target =
           kind === "task" || kind === "watch" ? resolveScheduleTarget(args, self, "add") : undefined;
@@ -297,7 +327,11 @@ export const createCloudScheduleTools = (
             );
           }
           const script = typeof args.script === "string" ? args.script.trim() : "";
-          if (!script) {
+          on = eventSourceFromArgs(args.on);
+          if (on && args.schedule !== undefined) {
+            throw new Error("A watch has one trigger: schedule or on, not both.");
+          }
+          if (!script && !on) {
             throw new Error(
               'kind="watch" requires script: an ES module whose default export checks and returns { found, state }.',
             );
@@ -307,7 +341,9 @@ export const createCloudScheduleTools = (
             throw new Error('deliverTo="agent" needs prompt: the action the user approved.');
           }
           watch = {
-            script,
+            ...(script ? { script } : {}),
+            ...(on ? { on } : {}),
+            ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
             ...(target?.kind === "agent" ? { route: "agent" } : {}),
             ...targetFields,
             ...(args.once === true ? { once: true } : {}),
@@ -315,7 +351,7 @@ export const createCloudScheduleTools = (
         } else {
           throw new Error('kind must be "reminder", "task", or "watch".');
         }
-        const schedule = scheduleFromArgs(args.schedule, kind);
+        const schedule = on ? undefined : scheduleFromArgs(args.schedule, kind);
         const description = asTrimmedString(args.description) || name;
         const payload = await post(
           "create",
@@ -325,7 +361,7 @@ export const createCloudScheduleTools = (
             description,
             conversationId:
               asTrimmedString(args.conversationId) || context.conversationId,
-            schedule,
+            ...(schedule ? { schedule } : {}),
             ...watch,
             ...(kind !== "reminder" && context.threadId ? { createdByThreadId: context.threadId } : {}),
           },
@@ -341,7 +377,7 @@ export const createCloudScheduleTools = (
             ? (receiptRow as unknown as ScheduleRow)
             : undefined);
         return result(
-          `Added ${kind} "${name}" (${jobId}), ${describeSchedule(schedule)}; next fire ${iso(record?.nextRunAt) ?? "pending"}.${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${firstCheckNote(payload)}${computerOnlyNote(record)}`,
+          `Added ${kind} "${name}" (${jobId}), ${schedule ? describeSchedule(schedule) : record?.on ? eventSourceWhen(record.on) : "on events"}${nextFireNote(record)}.${eventSourceNote(record?.on, typeof payload.secret === "string" ? payload.secret : undefined, on?.source === "webhook" && Boolean(on.verify?.secret))}${scheduleTargetLabel(record?.targetThreadId, context.threadId)}${schedule ? firstCheckNote(payload) : sampleNote(payload, args.testEvent)}${computerOnlyNote(record)}`,
           {
             action: "added",
             jobId,
@@ -385,8 +421,11 @@ export const createCloudScheduleTools = (
         const nextPrompt = message || prompt || undefined;
         const script = typeof args.script === "string" ? args.script.trim() : "";
         const target = resolveScheduleTarget(args, context.threadId ? { threadId: context.threadId } : {}, "update");
+        const on = eventSourceFromArgs(args.on);
         const watch = {
-          ...(script ? { script } : {}),
+          ...(script || args.script === "" ? { script } : {}),
+          ...(on ? { on } : {}),
+          ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
           ...(target?.kind === "agent" || target?.kind === "orchestrator" ? { route: target.kind } : {}),
           ...(target?.kind === "thread" ? { targetThreadId: target.threadId } : {}),
           ...(typeof args.once === "boolean" ? { once: args.once } : {}),
@@ -403,7 +442,7 @@ export const createCloudScheduleTools = (
           args.schedule === undefined ? undefined : scheduleFromArgs(args.schedule);
         if (!nextPrompt && !description && !status && !schedule && Object.keys(watch).length === 0) {
           throw new Error(
-            "Pass at least one field to change: name, schedule, message/prompt, script, deliverTo, threadId, once, description, or enabled.",
+            "Pass at least one field to change: name, schedule, on, message/prompt, script, deliverTo, threadId, once, description, or enabled.",
           );
         }
         const payload = await post(
@@ -424,7 +463,7 @@ export const createCloudScheduleTools = (
           return failure(`No schedule entry found with jobId ${jobId}.`);
         }
         return result(
-          `Updated "${record.description || jobId}" (${jobId}); next fire ${iso(record.nextRunAt) ?? "pending"}.${target ? scheduleTargetLabel(record.targetThreadId, context.threadId) : ""}${firstCheckNote(payload)}`,
+          `Updated "${record.description || jobId}" (${jobId})${nextFireNote(record)}.${on ? eventSourceNote(record.on, typeof payload.secret === "string" ? payload.secret : undefined) : ""}${target ? scheduleTargetLabel(record.targetThreadId, context.threadId) : ""}${record.on ? sampleNote(payload, args.testEvent) : firstCheckNote(payload)}`,
           { action: "updated", jobId, ...summarizeRow(record) },
         );
       } catch (error) {

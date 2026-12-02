@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import type { BackendClient } from "@stella/contracts/backend/client";
 import type { ScheduleRow } from "@stella/contracts/backend/schedules";
 import {
+  cloudEventSourceOf,
   cronJobOfScheduleRow as toCronJob,
   scheduleKindOf as kindFor,
   schedulePromptOf as promptFor,
@@ -22,7 +23,9 @@ export const isCloudSchedulePayload = (
 ): boolean =>
   payload.kind === "notify" ||
   payload.kind === "task" ||
-  (payload.kind === "watch" && Boolean(payload.script) && !payload.scriptPath);
+  (payload.kind === "watch" &&
+    !payload.scriptPath &&
+    (Boolean(payload.script) || cloudEventSourceOf(payload) !== undefined));
 
 const LIST_TIMEOUT_MS = 15_000;
 
@@ -55,6 +58,12 @@ const readSchedules = async (client: BackendClient): Promise<ScheduleRow[]> => {
   }
 };
 
+const sampleFoundOf = (
+  row: { check?: { ok: boolean; found?: string } },
+  testEvent: unknown,
+): { sampleFound?: string } =>
+  testEvent !== undefined && row.check?.ok ? { sampleFound: row.check.found ?? "" } : {};
+
 export type CloudSchedules = ReturnType<typeof createCloudSchedules>;
 
 export const createCloudSchedules = (options: {
@@ -86,16 +95,19 @@ export const createCloudSchedules = (options: {
       kind: kindFor(input.payload),
       ...watchFields(input.payload),
       prompt,
-      schedule: input.schedule,
+      ...(cloudEventSourceOf(input.payload) ? {} : { schedule: input.schedule }),
       ...(description ? { description } : {}),
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(deviceId ? { targetDeviceId: deviceId } : {}),
       ...(input.createdByThreadId ? { createdByThreadId: input.createdByThreadId } : {}),
+      ...(input.testEvent !== undefined ? { testEvent: input.testEvent } : {}),
     });
+    // A secret Stella made for the sender, and what the script found in a sample, are on this answer only.
+    const made = { ...(row.secret ? { secret: row.secret } : {}), ...sampleFoundOf(row, input.testEvent) };
     if (input.enabled === false) {
-      return (await update(row.scheduleId, { enabled: false })) ?? toCronJob(row);
+      return { ...((await update(row.scheduleId, { enabled: false })) ?? toCronJob(row)), ...made };
     }
-    return toCronJob(row);
+    return { ...toCronJob(row), ...made };
   };
 
   const update = async (
@@ -106,8 +118,13 @@ export const createCloudSchedules = (options: {
     const row = await client().call("schedules.update", {
       requestId: requestIdFor("update", args, Date.now()),
       ...args,
+      ...(patch.testEvent !== undefined ? { testEvent: patch.testEvent } : {}),
     });
-    return toCronJob(row);
+    return {
+      ...toCronJob(row),
+      ...(row.secret ? { secret: row.secret } : {}),
+      ...sampleFoundOf(row, patch.testEvent),
+    };
   };
 
   const remove = async (jobId: string): Promise<boolean> => {

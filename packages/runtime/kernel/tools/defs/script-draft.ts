@@ -75,6 +75,11 @@ export const createScriptDraftTool = (
         description:
           "Bun/TypeScript source. Print what changed to stdout only when something did (that output wakes the assistant); print nothing otherwise; exit non-zero when the check itself fails. Keep the last-seen baseline only in `${process.env.STELLA_SCHEDULE_SCRIPT_PATH}.state.json`, never at a hard-coded path: each check runs from its own copy of the script and of that file, and the scheduler keeps the copy only once the check's finding is recorded, so a change is never lost. Other files in the scripts folder resolve by relative path as usual (`./lib/x.ts`, `../lib/x.ts` from a subfolder). 30 s per run.",
       },
+      event: {
+        type: "object",
+        description:
+          "For a watch that runs on events (schedule_add's on): a sample event to dry-run with. The script then runs once per event, which it reads with JSON.parse(process.env.STELLA_EVENT) as { source, id, receivedAt, data, name? } (data: a command's output line or a stream's message, parsed when JSON; a file watcher's { path, changes }; an MCP event's payload), and prints a finding only for an event worth waking the assistant.",
+      },
     },
     required: ["code"],
   },
@@ -103,8 +108,10 @@ export const createScriptDraftTool = (
     try {
       const staged = stageScheduleScript(scriptPath, dir, attemptDir, "draft");
       try {
+        const sample =
+          args.event && typeof args.event === "object" ? { STELLA_EVENT: JSON.stringify(args.event) } : null;
         runResult = await runScheduleScript(staged.stagedPath, {
-          ...(authEnv ? { env: authEnv } : {}),
+          ...(authEnv || sample ? { env: { ...(authEnv ?? {}), ...(sample ?? {}) } } : {}),
           cwd: dir,
         });
         promoteStagedBaseline(scriptPath, dir, attemptDir, staged.baseline);

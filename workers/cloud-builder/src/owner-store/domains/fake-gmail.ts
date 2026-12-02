@@ -271,6 +271,13 @@ const matches = (row: Row, query: string, now: number): boolean => {
           result = key === "newer_than" ? row.internal_date >= edge : row.internal_date < edge;
           break;
         }
+        case "after":
+        case "before": {
+          // Epoch seconds, or a date (2026/12/01).
+          const at = /^\d{9,}$/u.test(value) ? Number(value) * 1000 : Date.parse(value.replace(/\//gu, "-"));
+          result = Number.isFinite(at) && (key === "after" ? row.internal_date >= at : row.internal_date < at);
+          break;
+        }
         default:
           result = fields.text.includes(value);
       }

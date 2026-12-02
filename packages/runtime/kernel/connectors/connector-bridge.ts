@@ -32,7 +32,7 @@ type RpcMessage = {
   error?: { message?: string; code?: number; data?: unknown };
 };
 
-const resolveSecretPlaceholders = async (
+export const resolveSecretPlaceholders = async (
   stellaAppDir: string,
   server: ConnectorCommandConfig,
 ) => {

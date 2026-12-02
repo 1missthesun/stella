@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Link kopieren"
+  },
   "email": {
     "title": "E-Mail",
     "failed": "Konnte nicht aktualisiert werden. Versuch es noch einmal.",

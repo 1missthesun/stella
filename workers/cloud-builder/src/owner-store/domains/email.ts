@@ -77,7 +77,7 @@ import {
   stellaGoogleAccounts,
   stellaGoogleAvailable,
 } from "./google-accounts.js";
-import { ownerZone } from "./schedules.js";
+import { hasMailWatches, offerMailEvent, ownerZone } from "./schedules.js";
 import { ownerModeEnabled } from "../../selfhost/owner-mode.js";
 
 const SYNC_JOB = "email.sync";
@@ -1462,6 +1462,29 @@ const processMessage = async (
   }
   if (!isIncoming(mail.labelIds) || mail.fromAddress === account) return "done";
   const gated = source === "history" || (source === "resync" && Date.now() - mail.receivedAt < GATE_FRESH_MS);
+  if (gated && hasMailWatches(ctx.db)) {
+    // Watches set off by new mail get it here, before any model reads it. A message offered twice is one event.
+    const at = Math.floor(mail.receivedAt / 1000);
+    await offerMailEvent(
+      ctx,
+      {
+        account,
+        messageId: mail.id,
+        threadId: mail.threadId,
+        from: mail.from,
+        fromName: mail.fromName,
+        fromAddress: mail.fromAddress,
+        to: mail.to,
+        cc: mail.cc,
+        subject: mail.subject,
+        text: mail.text.slice(0, 20_000),
+        labels: mail.labelIds,
+        attachments: mail.attachments.map((attachment) => attachment.filename),
+      },
+      async (query) => (await gmailListMessageIds(get, `(${query}) after:${at - 120} before:${at + 120}`)).ids.includes(mail.id),
+    );
+    hold(ctx, fence);
+  }
   const gate: GateOutcome = gated ? await gateOne(ctx, snapshot, zone, account, mail) : { state: "skipped" };
   hold(ctx, fence);
   if (gate.state === "busy") return "later";

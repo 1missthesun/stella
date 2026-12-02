@@ -1245,6 +1245,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "複製連結"
+  },
   "email": {
     "title": "郵件",
     "failed": "無法更新，請再試一次。",

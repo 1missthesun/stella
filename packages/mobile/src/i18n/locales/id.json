@@ -1245,6 +1245,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Salin tautan"
+  },
   "email": {
     "title": "Email",
     "failed": "Gagal memperbarui. Coba lagi.",

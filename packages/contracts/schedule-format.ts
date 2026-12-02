@@ -1,5 +1,6 @@
 import type { LocalCronSchedule } from "./scheduling.js";
 import type { ScheduleTiming } from "./schedule-notice.js";
+import { isEventIdle, type ScheduleEventSource } from "./schedule-triggers.js";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -81,7 +82,7 @@ const isSameCalendarDay = (a: Date, b: Date): boolean =>
   a.getDate() === b.getDate();
 
 export const formatNextRun = (nextRunAtMs: number, nowMs: number): string => {
-  if (!Number.isFinite(nextRunAtMs)) return "";
+  if (!Number.isFinite(nextRunAtMs) || isEventIdle(nextRunAtMs)) return "";
   const delta = nextRunAtMs - nowMs;
   if (delta <= -MINUTE_MS) return "due";
   if (delta < MINUTE_MS) return "now";
@@ -273,6 +274,7 @@ export const summarizeSchedule = (
   }
   if (schedule.kind === "every") return formatIntervalEvery(schedule.everyMs);
   if (schedule.kind === "at") {
+    if (isEventIdle(schedule.atMs)) return "";
     const date = new Date(schedule.atMs);
     return `Once at ${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}, ${formatClock(date.getHours(), date.getMinutes())}`;
   }
@@ -331,4 +333,13 @@ export const describeScheduleTiming = (
   if (schedule.kind === "at") return timingOfOnce(schedule.atMs, options.nowMs);
   if (schedule.kind === "every") return timingOfInterval(schedule.everyMs);
   return timingOfCron(schedule.expr, schedule.tz || options.zone, options.nextRunAtMs);
+};
+
+/** A schedule's or an event watch's timing: an event watch reads as its trigger, never as its placeholder clock. */
+export const describeTriggerTiming = (
+  trigger: { schedule?: LocalCronSchedule | null; on?: ScheduleEventSource },
+  options: { nextRunAtMs?: number; zone?: string; nowMs: number },
+): ScheduleTiming | null => {
+  if (trigger.on) return { kind: "event", on: trigger.on };
+  return trigger.schedule ? describeScheduleTiming(trigger.schedule, options) : null;
 };

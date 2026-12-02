@@ -234,6 +234,7 @@ export class LocalOwnerStore {
       throw new RpcError("UNAVAILABLE", `This computer's own store runs no ${kind} jobs.`);
     },
     cancel: () => undefined,
+    soon: () => undefined,
   };
 
   private context(now = Date.now()): OwnerCoreContext {

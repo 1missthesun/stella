@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import type { ScheduleKind, ScheduleRow } from "@stella/contracts/backend/schedules";
+import { describeEventSource, type ScheduleEventSource } from "@stella/contracts/schedule-triggers";
 import { getBackendClient, useBackendView } from "./backend";
 import {
   formatNextRun,
@@ -16,6 +17,7 @@ export type MobileSchedule = {
   enabled: boolean;
   nextRunAtMs: number;
   scheduleJson?: string;
+  on?: ScheduleEventSource;
   zone?: string;
   intervalMs?: number;
   targetDeviceId?: string;
@@ -32,6 +34,7 @@ export type CloudScheduleRow = Pick<
   | "targetDeviceId"
   | "prompt"
   | "schedule"
+  | "on"
   | "zone"
   | "nextRunAt"
   | "status"
@@ -52,6 +55,7 @@ export const toMobileSchedule = (row: CloudScheduleRow): MobileSchedule => ({
   enabled: row.status === "active",
   nextRunAtMs: row.nextRunAt,
   scheduleJson: row.schedule,
+  ...(row.on ? { on: row.on } : {}),
   ...(row.zone ? { zone: row.zone } : {}),
   ...(row.targetDeviceId ? { targetDeviceId: row.targetDeviceId } : {}),
   ...(row.lastError ? { lastError: row.lastError } : {}),
@@ -107,9 +111,9 @@ export const scheduleRowBadge = (
 
 export const scheduleCadence = (
   schedule: Pick<MobileSchedule, "scheduleJson" | "intervalMs"> &
-    Partial<Pick<MobileSchedule, "nextRunAtMs" | "zone">>,
+    Partial<Pick<MobileSchedule, "nextRunAtMs" | "zone" | "on">>,
 ): string =>
-  summarizeSchedule(
+  schedule.on ? describeEventSource(schedule.on) : summarizeSchedule(
     schedule.scheduleJson ? parseStoredSchedule(schedule.scheduleJson) : null,
     schedule.intervalMs,
     schedule.nextRunAtMs,

@@ -685,7 +685,20 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const response = await run();
     if (!response.ok && isUnknownOperation(response.error)) await this.#restartOnNewerCode(name);
     await this.scheduleAlarm(Date.now());
+    // The alarm just set stays as the fallback: it is never less than a second away, and an event is worth less
+    // the longer it waits.
+    if (this.ownerStore().consumeJobsWantedSoon()) this.ctx.waitUntil(this.#runDueJobsNow(name));
     return response;
+  }
+
+  async #runDueJobsNow(name: string): Promise<void> {
+    try {
+      await this.ownerStore().runDueJobs();
+    } catch (error) {
+      log("error", "owner_jobs_soon_failed", { name, message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      await this.scheduleAlarm(Date.now());
+    }
   }
 
   /**

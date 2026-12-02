@@ -11,7 +11,10 @@ import {
 import { PROVIDER_OAUTH_CALLBACK_PATH } from "@stella/contracts/backend/providers";
 import { verifyOAuthState } from "../oauth-state.js";
 import { RpcError } from "../owner-store/errors.js";
-import { readJsonObject, type BodyResult } from "../http/body.js";
+import { readBodyText, readJsonObject, type BodyResult } from "../http/body.js";
+import { sha256Hex } from "../hash.js";
+import { HOOK_BODY_MAX_BYTES, HOOK_PATH_PREFIX } from "../owner-store/schedule-events.js";
+import type { HookOutcome } from "../owner-store/domains/schedules.js";
 import { requireCaller } from "../http/caller.js";
 import { fail, failRpcError, json } from "../http/response.js";
 import type { OwnerCaller } from "../owner-store/registry.js";
@@ -318,9 +321,74 @@ const gmailPush = async (request: Request, env: RouteEnv): Promise<Response> => 
   return new Response(null, { status: 204 });
 };
 
+const HOOK_TOKEN = /^hk_[A-Za-z0-9_-]{20,128}$/u;
+const hookAnswer = (status: number, body?: unknown): Response =>
+  body === undefined
+    ? new Response(null, { status, headers: { "cache-control": "no-store" } })
+    : new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+
+/**
+ * A post to a watch's private URL. The token in the path finds the owner; the owner's store checks the sender
+ * and keeps the event. The sender is answered as soon as the event is kept: who is woken is decided after.
+ * Every way of not finding or not accepting it answers the same bare status, so a guess learns nothing.
+ */
+const hookPost = async (request: Request, env: RouteEnv, token: string): Promise<Response> => {
+  if (request.method !== "POST") return hookAnswer(405);
+  const db = (env as unknown as Cloudflare.Env).DB;
+  if (!HOOK_TOKEN.test(token) || !db) return hookAnswer(404);
+  const tokenHash = await sha256Hex(token);
+  const hook = await db
+    .prepare("SELECT owner_id, schedule_id FROM event_hooks WHERE token_hash = ?")
+    .bind(tokenHash)
+    .first<{ owner_id: string; schedule_id: string }>();
+  if (!hook) return hookAnswer(404);
+  const body = await readBodyText(request, HOOK_BODY_MAX_BYTES);
+  if (!body.ok) return hookAnswer(body.status);
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, name) => {
+    headers[name.toLowerCase()] = value.slice(0, 4_096);
+  });
+  const query = Object.fromEntries([...new URL(request.url).searchParams].slice(0, 30).map(([name, value]) => [name, value.slice(0, 1_024)]));
+  const answer = await internal(env, hook.owner_id, "schedules.hookEvent", {
+    scheduleId: hook.schedule_id,
+    tokenHash,
+    headers,
+    query,
+    body: body.value,
+  });
+  if (!answer.ok) {
+    console.error(JSON.stringify({ event: "schedule_hook_failed", code: answer.error.code, message: answer.error.message }));
+    return hookAnswer(answer.error.code === "BAD_REQUEST" ? 400 : 503);
+  }
+  const result = answer.value as HookOutcome;
+  switch (result.outcome) {
+    case "gone":
+      if (result.revoke) {
+        await db.prepare("DELETE FROM event_hooks WHERE token_hash = ?").bind(tokenHash).run().catch(() => undefined);
+        return hookAnswer(404);
+      }
+      return hookAnswer(410);
+    case "unauthorized":
+      return hookAnswer(401);
+    case "challenge":
+      return hookAnswer(200, { challenge: result.challenge });
+    case "busy":
+      return new Response(null, {
+        status: 429,
+        headers: { "retry-after": String(Math.ceil(result.retryAfterMs / 1000)), "cache-control": "no-store" },
+      });
+    default:
+      return hookAnswer(202, { ok: true });
+  }
+};
+
 export const handleIntegrationsRoute = async (request: Request, env: RouteEnv): Promise<Response | null> => {
   const path = new URL(request.url).pathname;
   const method = request.method;
+  if (path.startsWith(HOOK_PATH_PREFIX)) return await hookPost(request, env, path.slice(HOOK_PATH_PREFIX.length));
   switch (path) {
     case "/api/native-integrations/catalog":
       if (method !== "GET") return methodNotAllowed();

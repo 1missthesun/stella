@@ -1293,6 +1293,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Kopírovat odkaz"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Aktualizace se nezdařila. Zkuste to znovu.",

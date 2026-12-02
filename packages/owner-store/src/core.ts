@@ -30,6 +30,8 @@ export type OwnerDb = OwnerDbReader & {
 export type OwnerJobs = {
   schedule(kind: string, runAt: number, payload?: unknown, options?: { id?: string }): string;
   cancel(id: string): void;
+  /** Runs what is due as soon as this call ends, rather than at the store's next alarm (a second or more away). */
+  soon(): void;
 };
 
 export type Migration = {

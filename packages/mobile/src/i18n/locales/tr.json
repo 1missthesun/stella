@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Bağlantıyı kopyala"
+  },
   "email": {
     "title": "E-posta",
     "failed": "Güncellenemedi. Tekrar deneyin.",

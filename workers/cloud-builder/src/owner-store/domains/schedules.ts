@@ -52,6 +52,32 @@ import {
   type ScheduledThreadFire,
 } from "@stella/contracts/schedule-thread";
 import { runWatchCheck } from "../watch-runner.js";
+import {
+  EVENT_IDLE_AT_MS,
+  isEventIdle,
+  publicEventSource,
+  senderMakesSecret,
+  type CloudEventSource,
+  type GmailEventData,
+  type ScheduleEventSource,
+  type WatchEvent,
+} from "@stella/contracts/schedule-triggers";
+import {
+  gmailEvent,
+  gmailMatchesLocally,
+  hookChallenge,
+  sampleEvent,
+  hookUrl,
+  mintHookToken,
+  mintVerifySecret,
+  normalizeEventSource,
+  renderEvent,
+  verifyHook,
+  webhookEvent,
+  type StoredTrigger,
+  type StoredWebhookVerify,
+} from "../schedule-events.js";
+import { EVENT_SOURCE_WORDS, outsideData } from "@stella/contracts/schedule-triggers";
 import { nextCronRunAfter } from "@stella/contracts/cron-next";
 import { log } from "../../build-session/shared/keys.js";
 import {
@@ -84,6 +110,20 @@ const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
 
 const UNLIMITED_DAILY_FIRES = 800;
+
+const HOUR_MS = 60 * 60_000;
+/** A handled event's id is kept this long, so a sender's late retry of it is still recognised. */
+const EVENT_KEEP_MS = 7 * DAY_MS;
+/** Events one watch may hold unhandled; a sender past it is told to come back. */
+const EVENT_PENDING_MAX = 100;
+const EVENTS_PER_FIRE = 20;
+const EVENT_ATTEMPTS_MAX = 3;
+/** A watch wakes someone at most this often; events past it wait and arrive together in the next wake. */
+const EVENT_WAKES_PER_HOUR = 12;
+const EVENT_INGEST_PER_HOUR = 600;
+const EVENT_BACKOFF_MS = 15 * 60_000;
+const FINDING_MAX_CHARS = 4_000;
+const SCHEDULE_HOOK_GONE_JOB = "schedules.hookGone";
 
 export const SCHEDULES_MIGRATION = {
   id: "schedules.1-init",
@@ -329,6 +369,29 @@ export const SCHEDULES_REMINDER_ACTIONS_MIGRATION = {
   ],
 };
 
+/**
+ * A watch can run on events instead of a clock. Its source is `trigger_json`; `schedule_json` then holds a
+ * placeholder older apps can read, and `next_run_at` rests at `EVENT_IDLE_AT_MS` until an event pulls it to now.
+ * Each event is kept in `schedule_events` until a fire has handled it: `event_id` is the sender's own id when it
+ * gave one, so its retry of the same event is dropped; a handled event keeps only its id.
+ */
+export const SCHEDULES_EVENTS_MIGRATION = {
+  id: "schedules.16-events",
+  statements: [
+    `ALTER TABLE schedules ADD COLUMN trigger_json TEXT`,
+    `CREATE TABLE schedule_events (
+       schedule_id TEXT NOT NULL,
+       event_id TEXT NOT NULL,
+       received_at INTEGER NOT NULL,
+       payload_json TEXT,
+       state TEXT NOT NULL DEFAULT 'pending',
+       attempts INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (schedule_id, event_id)
+     )`,
+    `CREATE INDEX schedule_events_pending ON schedule_events (schedule_id, state, received_at)`,
+  ],
+};
+
 type Row = {
   schedule_id: string;
   kind: string;
@@ -365,9 +428,38 @@ type Row = {
   fire_revision: number | null;
   claim_fire_id: string | null;
   claim_due_at: number | null;
+  trigger_json: string | null;
   created_at: number;
   updated_at: number;
 };
+
+const triggerOf = (row: Pick<Row, "trigger_json">): StoredTrigger | null => {
+  if (!row.trigger_json) return null;
+  try {
+    return JSON.parse(row.trigger_json) as StoredTrigger;
+  } catch {
+    return null;
+  }
+};
+
+const isEventRow = (row: Pick<Row, "trigger_json">): boolean => row.trigger_json !== null;
+
+/** The source as apps and tools see it: a webhook's URL, never its secret. */
+const shownTrigger = (trigger: StoredTrigger, publicUrl: string | undefined, withUrl = true): ScheduleEventSource =>
+  trigger.source === "webhook"
+    ? publicEventSource({
+        source: "webhook",
+        ...(trigger.verify ? { verify: trigger.verify } : {}),
+        ...(withUrl ? { url: hookUrl(publicUrl, trigger.token) } : {}),
+      })
+    : trigger;
+
+const pendingEventCount = (db: OwnerDbReader, scheduleId: string): number =>
+  db.one<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_events WHERE schedule_id = ? AND state = 'pending'", scheduleId)?.n ?? 0;
+
+/** When an event watch should run next: now while it holds something unhandled, otherwise not until an event. */
+const eventDue = (ctx: { db: OwnerDbReader; now: number }, row: Pick<Row, "schedule_id" | "pending_finding">): number =>
+  row.pending_finding || pendingEventCount(ctx.db, row.schedule_id) > 0 ? ctx.now : EVENT_IDLE_AT_MS;
 
 type RunState =
   | { kind: "armed"; retryFireId: string | null }
@@ -484,7 +576,7 @@ const toScheduleKind = (value: string): ScheduleKind =>
 
 const toRoute = (value: string): ScheduleRoute => (value === "agent" ? "agent" : "orchestrator");
 
-const toScheduleRow = (row: Row, ownerZone?: string, computerOnly = false): ScheduleRow => ({
+const toScheduleRow = (row: Row, ownerZone?: string, computerOnly = false, publicUrl?: string): ScheduleRow => ({
   scheduleId: row.schedule_id,
   kind: toScheduleKind(row.kind),
   route: toRoute(row.route),
@@ -496,6 +588,7 @@ const toScheduleRow = (row: Row, ownerZone?: string, computerOnly = false): Sche
   ...(row.target_device_id ? { targetDeviceId: row.target_device_id } : {}),
   prompt: row.prompt,
   schedule: row.schedule_json,
+  ...(triggerOf(row) ? { on: shownTrigger(triggerOf(row)!, publicUrl) } : {}),
   ...zoneField(row.schedule_json, ownerZone),
   nextRunAt: row.next_run_at,
   ...(row.last_run_at !== null ? { lastRunAt: row.last_run_at } : {}),
@@ -525,9 +618,10 @@ const readRow = (db: OwnerDbReader, scheduleId: string): Row | null =>
 
 const noticeCardOf = (row: Row, action: ScheduleNoticeAction, zone?: string): ScheduleNoticeCard => {
   const kind = toScheduleKind(row.kind);
+  const trigger = triggerOf(row);
   let schedule: LocalCronSchedule | undefined;
   try {
-    schedule = JSON.parse(row.schedule_json) as LocalCronSchedule;
+    schedule = trigger ? undefined : (JSON.parse(row.schedule_json) as LocalCronSchedule);
   } catch {
     schedule = undefined;
   }
@@ -540,8 +634,12 @@ const noticeCardOf = (row: Row, action: ScheduleNoticeAction, zone?: string): Sc
     kind,
     name: row.description,
     ...(schedule ? { schedule } : {}),
+    // A card stays in the chat, so it names the source and leaves the private URL to the schedule list.
+    ...(trigger ? { on: shownTrigger(trigger, undefined, false) } : {}),
     ...(scheduleZone ? { zone: scheduleZone } : {}),
-    ...(action !== "removed" && action !== "waiting" && row.status === "active" ? { nextRunAt: row.next_run_at } : {}),
+    ...(action !== "removed" && action !== "waiting" && row.status === "active" && !isEventIdle(row.next_run_at)
+      ? { nextRunAt: row.next_run_at }
+      : {}),
     ...(message
       ? {
           message:
@@ -610,7 +708,7 @@ const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }):
         LIMIT ?`,
       MAX_SCHEDULES * 2,
     )
-    .map((row) => toScheduleRow(row, zone, onComputer));
+    .map((row) => toScheduleRow(row, zone, onComputer, ctx.env.CLOUD_BUILDER_PUBLIC_URL));
 };
 
 const bad = (message: string): never => {
@@ -649,6 +747,8 @@ export const normalizeSchedule = (value: unknown): LocalCronSchedule => {
 };
 
 const scheduleParser: Parser<LocalCronSchedule> = (value) => normalizeSchedule(value);
+
+const eventSourceParser: Parser<CloudEventSource> = (value) => normalizeEventSource(value);
 
 const readZone = (db: OwnerDbReader): ScheduleZone => {
   const row = db.one<{ zone: string | null; source: string | null; phone_reported_at: number | null }>(
@@ -785,13 +885,44 @@ const firstCheck = async (
   ctx: OwnerContext,
   scheduleId: string,
   script: string,
-): Promise<{ check: WatchCheckResult; stateJson: string | null }> => {
-  const run = await runWatchCheck(ctx.env, { ownerId: ctx.ownerId, scheduleId, script, stateJson: null });
+  /** An event watch's script has no event yet: it is loaded, not run, unless a sample event is given to try it on. */
+  events: false | { sample?: WatchEvent } = false,
+): Promise<{ check: WatchCheckResult; stateJson: string | null; sample: boolean }> => {
+  const sample = events ? events.sample : undefined;
+  const run = await runWatchCheck(ctx.env, {
+    ownerId: ctx.ownerId,
+    scheduleId,
+    script,
+    stateJson: null,
+    ...(sample ? { event: sample } : events ? { loadOnly: true } : {}),
+  });
   if (!run.ok) {
-    bad(`The watch script failed its first check, so it was not saved. Fix it and try again.\n${run.error}`);
+    bad(
+      sample
+        ? `The watch script failed on the sample event, so it was not saved. Fix it and try again.\n${run.error}`
+        : `The watch script failed its first check, so it was not saved. Fix it and try again.\n${run.error}`,
+    );
   }
   const ran = run as Extract<typeof run, { ok: true }>;
-  return { check: { ok: true, found: ran.found, durationMs: ran.durationMs }, stateJson: ran.stateJson };
+  // What a script remembers from a sample is not kept: its state starts with the first real event.
+  return {
+    check: { ok: true, found: ran.found, durationMs: ran.durationMs },
+    stateJson: sample ? null : ran.stateJson,
+    sample: sample !== undefined,
+  };
+};
+
+/** The sample a caller gave to try an event watch's script on. */
+const sampleFor = (
+  source: { source: "webhook"; verify?: unknown } | { source: "gmail" } | null | undefined,
+  testEvent: unknown,
+  now: number,
+  hasScript: boolean,
+): WatchEvent | undefined => {
+  if (testEvent === undefined) return undefined;
+  if (!source) bad("testEvent is for a watch that runs on events (on); a watch on a clock runs its script once when it is saved.");
+  if (!hasScript) bad("testEvent needs a script to try: without one, the watch hands every event over as it is.");
+  return sampleEvent(source!, testEvent, now);
 };
 
 const cleanPrompt = (value: string): string => {
@@ -821,6 +952,11 @@ const arm = (ctx: OwnerContext, scheduleId: string): void => {
   const row = readRow(ctx.db, scheduleId);
   const run = row ? runStateOf(row) : null;
   if (!row || !run || (run.kind === "armed" && row.status !== "active")) {
+    ctx.jobs.cancel(scheduleJobId(scheduleId));
+    return;
+  }
+  if (run.kind === "armed" && isEventRow(row) && isEventIdle(row.next_run_at)) {
+    // Waiting for an event: nothing is due, so no fire job is kept.
     ctx.jobs.cancel(scheduleJobId(scheduleId));
     return;
   }
@@ -873,7 +1009,9 @@ type CreateInput = {
   requestId: string;
   kind?: ScheduleKind;
   prompt: string;
-  schedule: LocalCronSchedule;
+  schedule?: LocalCronSchedule;
+  on?: CloudEventSource;
+  testEvent?: unknown;
   description?: string;
   conversationId?: string;
   targetDeviceId?: string;
@@ -882,6 +1020,65 @@ type CreateInput = {
   script?: string;
   once?: boolean;
   createdByThreadId?: string;
+};
+
+/** A Gmail watch rides the mail Stella already reads, so Email has to be on with the account connected. */
+const assertMailReady = (db: OwnerDbReader, account: string | undefined): void => {
+  let on = false;
+  let accounts: string[] = [];
+  try {
+    on = db.one<{ enabled: number }>("SELECT enabled FROM email_state WHERE id = 1")?.enabled === 1;
+    accounts = db.all<{ email: string }>("SELECT email FROM email_accounts").map((row) => row.email.toLowerCase());
+  } catch {
+    on = false;
+  }
+  if (!on || accounts.length === 0) {
+    bad("A Gmail watch runs on the mail Stella reads: turn Email on with a Gmail account connected, then add it again.");
+  }
+  if (account && !accounts.includes(account)) {
+    bad(`${account} isn't one of the connected Gmail addresses (${accounts.join(", ")}).`);
+  }
+};
+
+/** A sender nobody verified may bring something to Stella's attention; it never starts work by itself. */
+const assertActsOnVerified = (
+  on: { source: string; verify?: unknown },
+  route: ScheduleRoute,
+  targetThreadId: string | null,
+): void => {
+  if (on.source !== "webhook" || on.verify || (route !== "agent" && !targetThreadId)) return;
+  bad(
+    "A webhook that wakes an agent has to verify its sender, since anything holding the URL could post to it: add verify (github, stripe, slack, standard, hmac or token), or deliver to the orchestrator.",
+  );
+};
+
+const sourceShape = (source: CloudEventSource | StoredTrigger): string => {
+  const { url: _url, token: _token, tokenHash: _hash, verify, ...rest } = source as Record<string, unknown>;
+  const { secret: _secret, ...shown } = (verify ?? {}) as Record<string, unknown>;
+  const sorted = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify({ ...sorted(rest), verify: sorted(shown) });
+};
+
+/** Whether `given` asks for what the watch already has: the same settings, and no new secret. */
+const sameSource = (given: CloudEventSource, held: StoredTrigger): boolean =>
+  !(given.source === "webhook" && given.verify?.secret) && sourceShape(given) === sourceShape(held);
+
+const withVerifySecret = (
+  on: Extract<CloudEventSource, { source: "webhook" }>,
+  kept?: StoredWebhookVerify,
+): { verify?: StoredWebhookVerify; made?: string } => {
+  if (!on.verify) return {};
+  if (on.verify.secret) return { verify: { ...on.verify, secret: on.verify.secret } };
+  if (kept && kept.type === on.verify.type) return { verify: { ...on.verify, secret: kept.secret } };
+  const made = mintVerifySecret(on.verify.type);
+  // A sender that makes its own secret can't be given this one: every POST is refused until the real one is set.
+  return { verify: { ...on.verify, secret: made }, ...(senderMakesSecret(on.verify.type) ? {} : { made }) };
+};
+
+const hookIndex = (ctx: OwnerContext): D1Database => {
+  const db = ctx.env.DB;
+  if (!db) throw new RpcError("UNAVAILABLE", "Webhook watches aren't set up on this server.", { retryable: false });
+  return db;
 };
 
 const targetThreadOf = (ctx: OwnerContext, kind: ScheduleKind, threadId: string | undefined): string | null => {
@@ -898,25 +1095,35 @@ const targetThreadOf = (ctx: OwnerContext, kind: ScheduleKind, threadId: string 
 const createSchedule = async (
   ctx: OwnerContext,
   input: CreateInput,
-): Promise<{ replayed: boolean; result: ScheduleRow & { check?: WatchCheckResult } }> => {
+): Promise<{ replayed: boolean; result: ScheduleRow & { check?: WatchCheckResult; secret?: string } }> => {
   const kind: ScheduleKind = input.kind ?? "task";
   const prompt = cleanPrompt(input.prompt);
-  const schedule = followingOwner(ctx.db, normalizeSchedule(input.schedule));
+  const on = input.on === undefined ? null : normalizeEventSource(input.on);
+  if (on && kind !== "watch") bad('Only a watch runs on events: use kind "watch" with on.');
+  if (on && input.schedule) bad("A watch has one trigger: a schedule or an event source (on), not both.");
+  if (!on && !input.schedule) bad("schedule is required.");
+  // An event watch keeps a placeholder older apps can read; its trigger is `on`.
+  const schedule: LocalCronSchedule = on
+    ? { kind: "at", atMs: ctx.now }
+    : followingOwner(ctx.db, normalizeSchedule(input.schedule));
   const description = cleanDescription(input.description, prompt);
   const conversationId = input.conversationId?.trim() || null;
   const targetDeviceId = kind === "reminder" ? null : input.targetDeviceId?.trim() || null;
   const route: ScheduleRoute = kind === "reminder" ? "orchestrator" : (input.route ?? "orchestrator");
-  const script = kind === "watch" ? cleanScript(input.script) : null;
+  // A clock watch is its script; an event watch may hand every event on without one.
+  const script = kind !== "watch" || (on && !input.script?.trim()) ? null : cleanScript(input.script);
   const once = kind === "watch" && input.once === true;
   const requestId = input.requestId.trim();
   const targetThreadId = targetThreadOf(ctx, kind, input.targetThreadId);
+  if (on) assertActsOnVerified(on, route, targetThreadId);
+  if (on?.source === "gmail") assertMailReady(ctx.db, on.account);
   const createdBy = input.createdByThreadId?.trim() ?? "";
   const createdByThreadId =
     kind === "reminder" || !createdBy ? null : (scheduleTargetThread(ctx.db, createdBy)?.thread_id ?? createdBy);
   const intent = {
     kind,
     prompt,
-    schedule,
+    schedule: on ? null : schedule,
     description,
     conversationId,
     targetDeviceId,
@@ -924,6 +1131,7 @@ const createSchedule = async (
     script,
     once,
     ...(targetThreadId ? { targetThreadId } : {}),
+    ...(on ? { on } : {}),
   };
   const scheduleId = `sch-${crypto.randomUUID().slice(0, 18)}`;
   const replay = ctx.db.one<{ request_id: string }>(
@@ -938,19 +1146,32 @@ const createSchedule = async (
       );
     }
   }
-  let first: { check: WatchCheckResult; stateJson: string | null } | null = null;
+  let first: { check: WatchCheckResult; stateJson: string | null; sample: boolean } | null = null;
+  const sample = replay ? undefined : sampleFor(on, input.testEvent, ctx.now, Boolean(script));
   if (script && !replay) {
-    assertAllowed(schedule, ctx.now, kind);
-    first = await firstCheck(ctx, scheduleId, script);
+    if (!on) assertAllowed(schedule, ctx.now, kind);
+    first = await firstCheck(ctx, scheduleId, script, on ? { ...(sample ? { sample } : {}) } : false);
   }
-  return withReceipt(
+  let trigger: StoredTrigger | null = on && on.source !== "webhook" ? on : null;
+  let madeSecret: string | undefined;
+  if (on?.source === "webhook" && !replay) {
+    const hook = await mintHookToken();
+    const secret = withVerifySecret(on);
+    madeSecret = secret.made;
+    trigger = { source: "webhook", ...hook, ...(secret.verify ? { verify: secret.verify } : {}) };
+    await hookIndex(ctx)
+      .prepare("INSERT INTO event_hooks (token_hash, owner_id, schedule_id, created_at) VALUES (?, ?, ?, ?)")
+      .bind(hook.tokenHash, ctx.ownerId, scheduleId, ctx.now)
+      .run();
+  }
+  const save = (): { replayed: boolean; result: ScheduleRow & { check?: WatchCheckResult; secret?: string } } => withReceipt(
     ctx.db,
     ctx.now,
     requestId,
     "create",
     intent,
-    (): ScheduleRow & { check?: WatchCheckResult } => {
-      assertAllowed(schedule, ctx.now, kind);
+    (): ScheduleRow & { check?: WatchCheckResult; secret?: string } => {
+      if (!on) assertAllowed(schedule, ctx.now, kind);
       const live =
         ctx.db.one<{ n: number }>(
           "SELECT COUNT(*) AS n FROM schedules WHERE status IN ('active', 'paused')",
@@ -967,8 +1188,8 @@ const createSchedule = async (
         script,
         state_json: first?.stateJson ?? null,
         pending_finding: null,
-        last_check_at: first ? ctx.now : null,
-        last_finding: first?.check.ok && first.check.found ? first.check.found : null,
+        last_check_at: first && !on ? ctx.now : null,
+        last_finding: first && !first.sample && first.check.ok && first.check.found ? first.check.found : null,
         failing_since: null,
         repair_sent_at: null,
         waiting_since: null,
@@ -980,7 +1201,7 @@ const createSchedule = async (
         target_device_id: targetDeviceId,
         prompt,
         schedule_json: JSON.stringify(schedule),
-        next_run_at: computeNextRunAt(schedule, ctx.now, ownerZone(ctx.db)),
+        next_run_at: on ? EVENT_IDLE_AT_MS : computeNextRunAt(schedule, ctx.now, ownerZone(ctx.db)),
         last_run_at: null,
         status: "active",
         description,
@@ -994,6 +1215,7 @@ const createSchedule = async (
         fire_revision: null,
         claim_fire_id: null,
         claim_due_at: null,
+        trigger_json: trigger ? JSON.stringify(trigger) : null,
         created_at: ctx.now,
         updated_at: ctx.now,
       };
@@ -1005,11 +1227,29 @@ const createSchedule = async (
       arm(ctx, row.schedule_id);
       queueNotice(ctx, row, "created");
       return {
-        ...toScheduleRow(row, ownerZone(ctx.db), computerOnly(ctx)),
+        ...toScheduleRow(row, ownerZone(ctx.db), computerOnly(ctx), ctx.env.CLOUD_BUILDER_PUBLIC_URL),
         ...(first ? { check: first.check } : {}),
+        ...(madeSecret ? { secret: madeSecret } : {}),
       };
     },
   );
+  try {
+    return save();
+  } catch (error) {
+    // The watch was not saved, so its URL must not stay registered.
+    if (trigger?.source === "webhook") queueHookGone(ctx, trigger.tokenHash);
+    throw error;
+  }
+};
+
+const queueHookGone = (ctx: OwnerContext, tokenHash: string): void => {
+  ctx.jobs.schedule(SCHEDULE_HOOK_GONE_JOB, ctx.now, { tokenHash }, { id: `schedule-hook-gone:${tokenHash.slice(0, 32)}` });
+};
+
+/** Revokes a webhook URL: without its row in the index, a post to it finds nobody. */
+const hookGone = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
+  const { tokenHash } = object({ tokenHash: string({ max: 128 }) })(payload);
+  await hookIndex(ctx).prepare("DELETE FROM event_hooks WHERE token_hash = ? AND owner_id = ?").bind(tokenHash, ctx.ownerId).run();
 };
 
 type UpdateInput = {
@@ -1017,6 +1257,8 @@ type UpdateInput = {
   scheduleId: string;
   prompt?: string;
   schedule?: LocalCronSchedule;
+  on?: CloudEventSource;
+  testEvent?: unknown;
   description?: string;
   status?: "active" | "paused";
   route?: ScheduleRoute;
@@ -1028,14 +1270,36 @@ type UpdateInput = {
 const updateSchedule = async (
   ctx: OwnerContext,
   input: UpdateInput,
-): Promise<{ replayed: boolean; result: ScheduleRow & { check?: WatchCheckResult } }> => {
+): Promise<{ replayed: boolean; result: ScheduleRow & { check?: WatchCheckResult; secret?: string } }> => {
   const prompt = input.prompt === undefined ? undefined : cleanPrompt(input.prompt);
   const schedule = input.schedule === undefined ? undefined : followingOwner(ctx.db, normalizeSchedule(input.schedule));
-  const script = input.script === undefined ? undefined : cleanScript(input.script);
   const requestId = input.requestId.trim();
   const existing = readRow(ctx.db, input.scheduleId);
-  if (script !== undefined && existing && toScheduleKind(existing.kind) !== "watch") {
+  const onEvents = existing ? isEventRow(existing) : false;
+  // An event watch may drop its script (an empty one) and hand every event on.
+  const dropScript = onEvents && input.script !== undefined && !input.script.trim();
+  const script = input.script === undefined || dropScript ? undefined : cleanScript(input.script);
+  if ((script !== undefined || dropScript) && existing && toScheduleKind(existing.kind) !== "watch") {
     bad("Only a watch has a check script.");
+  }
+  const held = existing ? triggerOf(existing) : null;
+  // An app saving a name or a prompt sends the source back as it was shown; only a different one is a change.
+  const given = input.on === undefined ? undefined : normalizeEventSource(input.on);
+  const on = given && held && sameSource(given, held) ? undefined : given;
+  if (existing && schedule && onEvents) bad("This watch runs on events and has no clock. Change what it listens to with on.");
+  if (existing && on && !held) bad("This watch runs on a clock. Remove it and add one with on to run on events.");
+  if (on && held && on.source !== held.source) {
+    bad(`This watch listens to ${held.source}. Remove it and add another to listen to ${on.source}.`);
+  }
+  if (on?.source === "gmail") assertMailReady(ctx.db, on.account);
+  let trigger: StoredTrigger | undefined;
+  let madeSecret: string | undefined;
+  if (on?.source === "webhook" && held?.source === "webhook") {
+    const secret = withVerifySecret(on, held.verify);
+    madeSecret = secret.made;
+    trigger = { source: "webhook", token: held.token, tokenHash: held.tokenHash, ...(secret.verify ? { verify: secret.verify } : {}) };
+  } else if (on && on.source !== "webhook") {
+    trigger = on;
   }
   const replay = ctx.db.one<{ request_id: string }>(
     "SELECT request_id FROM schedule_receipts WHERE request_id = ?",
@@ -1045,7 +1309,22 @@ const updateSchedule = async (
     input.targetThreadId === undefined || !existing || replay
       ? input.targetThreadId?.trim()
       : (targetThreadOf(ctx, toScheduleKind(existing.kind), input.targetThreadId) ?? undefined);
-  const first = script !== undefined && existing && !replay ? await firstCheck(ctx, existing.schedule_id, script) : null;
+  const sample =
+    existing && !replay
+      ? sampleFor(
+          onEvents ? (given ?? held) : null,
+          input.testEvent,
+          ctx.now,
+          !dropScript && Boolean(script ?? existing.script),
+        )
+      : undefined;
+  const first =
+    script !== undefined && existing && !replay
+      ? await firstCheck(ctx, existing.schedule_id, script, onEvents ? { ...(sample ? { sample } : {}) } : false)
+      : null;
+  // A sample given without a new script tries the one the watch has, and changes nothing.
+  const tried =
+    !first && sample && existing?.script ? await firstCheck(ctx, existing.schedule_id, existing.script, { sample }) : null;
   return withReceipt(
     ctx.db,
     ctx.now,
@@ -1058,14 +1337,16 @@ const updateSchedule = async (
       description: input.description === undefined ? null : input.description.trim(),
       status: input.status ?? null,
       route: input.route ?? null,
-      script: script ?? null,
+      script: dropScript ? "" : (script ?? null),
       once: input.once ?? null,
       ...(targetThreadId ? { targetThreadId } : {}),
+      ...(on ? { on } : {}),
     },
-    (): ScheduleRow & { check?: WatchCheckResult } => {
+    (): ScheduleRow & { check?: WatchCheckResult; secret?: string } => {
       const row = readRow(ctx.db, input.scheduleId);
       if (!row) throw new RpcError("NOT_FOUND", `No schedule with id ${input.scheduleId}.`);
       const kind = toScheduleKind(row.kind);
+      const event = isEventRow(row);
       const nextPrompt = prompt ?? row.prompt;
       let scheduleJson = row.schedule_json;
       let nextRunAt = row.next_run_at;
@@ -1075,30 +1356,38 @@ const updateSchedule = async (
         nextRunAt = computeNextRunAt(schedule, ctx.now, ownerZone(ctx.db));
       }
       const ran = row.status === "done";
-      if (ran && input.status !== undefined && !schedule) {
+      if (ran && input.status !== undefined && !schedule && !event) {
         bad("This one already ran. Give it a new time to run it again.");
       }
       const status = input.status ?? (ran && schedule ? "active" : row.status);
-      if (status === "active" && row.status === "paused") {
+      if (event) {
+        // What a paused watch held is not delivered late: it starts listening afresh.
+        if (status !== "active") ctx.db.run("DELETE FROM schedule_events WHERE schedule_id = ? AND state = 'pending'", row.schedule_id);
+        if (status !== row.status || first || dropScript) {
+          nextRunAt =
+            status === "active"
+              ? eventDue(ctx, { schedule_id: row.schedule_id, pending_finding: first || status !== row.status ? null : row.pending_finding })
+              : EVENT_IDLE_AT_MS;
+        }
+      } else if (status === "active" && row.status === "paused") {
         nextRunAt = computeNextRunAt(parseStored(scheduleJson), ctx.now, ownerZone(ctx.db));
       }
+      const nextRoute = kind === "reminder" ? row.route : (input.route ?? row.route);
+      const nextThread =
+        kind === "reminder" ? null : targetThreadId ? targetThreadId : input.route !== undefined ? null : row.target_thread_id;
+      const nextTrigger = trigger ?? triggerOf(row);
+      if (nextTrigger) assertActsOnVerified(nextTrigger, toRoute(nextRoute), nextThread);
       const next: Row = {
         ...row,
         prompt: nextPrompt,
+        trigger_json: trigger ? JSON.stringify(trigger) : row.trigger_json,
         schedule_json: scheduleJson,
         next_run_at: nextRunAt,
         status,
         description:
           input.description === undefined ? row.description : cleanDescription(input.description, nextPrompt),
-        route: kind === "reminder" ? row.route : (input.route ?? row.route),
-        target_thread_id:
-          kind === "reminder"
-            ? null
-            : targetThreadId
-              ? targetThreadId
-              : input.route !== undefined
-                ? null
-                : row.target_thread_id,
+        route: nextRoute,
+        target_thread_id: nextThread,
         once: kind === "watch" && input.once !== undefined ? (input.once ? 1 : 0) : row.once,
         waiting_since: schedule || input.status === "paused" ? null : row.waiting_since,
         ...(first
@@ -1107,13 +1396,16 @@ const updateSchedule = async (
               state_json: first.stateJson,
               pending_finding: null,
               last_check_at: ctx.now,
-              last_finding: first.check.ok && first.check.found ? first.check.found : null,
+              last_finding: !first.sample && first.check.ok && first.check.found ? first.check.found : null,
               failing_since: null,
               repair_sent_at: null,
               last_error: null,
               last_error_at: null,
             }
           : {}),
+        ...(event && first ? { last_check_at: row.last_check_at } : {}),
+        ...(event && status !== "active" ? { pending_finding: null } : {}),
+        ...(dropScript ? { script: null, state_json: null, failing_since: null, repair_sent_at: null } : {}),
         updated_at: ctx.now,
       };
       const retimed =
@@ -1125,13 +1417,14 @@ const updateSchedule = async (
         next.retry_attempt = null;
       }
       ctx.db.run(
-        `UPDATE schedules SET prompt = ?, schedule_json = ?, next_run_at = ?, status = ?, revision = ?,
+        `UPDATE schedules SET prompt = ?, schedule_json = ?, trigger_json = ?, next_run_at = ?, status = ?, revision = ?,
                 retry_of = ?, retry_attempt = ?,
                 description = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
                 last_check_at = ?, last_finding = ?, failing_since = ?, repair_sent_at = ?, last_error = ?,
                 last_error_at = ?, waiting_since = ?, updated_at = ? WHERE schedule_id = ?`,
         next.prompt,
         next.schedule_json,
+        next.trigger_json,
         next.next_run_at,
         next.status,
         next.revision,
@@ -1167,7 +1460,8 @@ const updateSchedule = async (
         next.route !== row.route ||
         next.target_thread_id !== row.target_thread_id ||
         next.once !== row.once ||
-        next.script !== row.script;
+        next.script !== row.script ||
+        next.trigger_json !== row.trigger_json;
       if (edited) queueNotice(ctx, next, "updated");
       else if (next.status !== row.status) queueNotice(ctx, next, next.status === "active" ? "resumed" : "paused");
       if (row.status === "active" && row.target_thread_id && (next.status !== "active" || next.target_thread_id !== row.target_thread_id)) {
@@ -1179,8 +1473,9 @@ const updateSchedule = async (
         });
       }
       return {
-        ...toScheduleRow(next, ownerZone(ctx.db), computerOnly(ctx)),
-        ...(first ? { check: first.check } : {}),
+        ...toScheduleRow(next, ownerZone(ctx.db), computerOnly(ctx), ctx.env.CLOUD_BUILDER_PUBLIC_URL),
+        ...(first ? { check: first.check } : tried ? { check: tried.check } : {}),
+        ...(madeSecret ? { secret: madeSecret } : {}),
       };
     },
   );
@@ -1198,6 +1493,10 @@ const removeSchedule = (ctx: OwnerContext, input: { requestId: string; scheduleI
       ctx.jobs.cancel(scheduleJobId(input.scheduleId));
       if (!row) return { removed: false };
       ctx.db.run("DELETE FROM schedules WHERE schedule_id = ?", input.scheduleId);
+      ctx.db.run("DELETE FROM schedule_events WHERE schedule_id = ?", input.scheduleId);
+      ctx.db.run("DELETE FROM owner_rate_limits WHERE scope IN (?, ?)", eventWakeScope(input.scheduleId), eventIngestScope(input.scheduleId));
+      const trigger = triggerOf(row);
+      if (trigger?.source === "webhook") queueHookGone(ctx, trigger.tokenHash);
       queueNotice(ctx, row, "removed");
       if (row.status === "active" && row.target_thread_id) {
         tellWaitingScheduleGone(ctx, {
@@ -1217,6 +1516,7 @@ const runNow = (ctx: OwnerContext, scheduleId: string): null => {
     throw new RpcError("NOT_FOUND", `No active schedule with id ${scheduleId}.`);
   }
   if (runStateOf(row).kind === "firing") throw new RpcError("CONFLICT", "It's running right now.");
+  if (isEventRow(row)) bad("This watch runs when its event arrives; there is nothing to run before that.");
   ctx.db.run(
     "UPDATE schedules SET next_run_at = ?, updated_at = ? WHERE schedule_id = ?",
     ctx.now,
@@ -1225,6 +1525,150 @@ const runNow = (ctx: OwnerContext, scheduleId: string): null => {
   );
   arm(ctx, scheduleId);
   return null;
+};
+
+const eventWakeScope = (scheduleId: string): string => `schedules.event:${scheduleId}`;
+const eventIngestScope = (scheduleId: string): string => `schedules.hook:${scheduleId}`;
+
+/** How long until the hourly limit lets `scope` through again; 0 takes one of its turns now. */
+const rateWait = (ctx: OwnerContext, scope: string, count: number): number => {
+  try {
+    enforceOwnerRateLimit(ctx.db, ctx.now, scope, { count, windowMs: HOUR_MS }, "Too many events this hour.");
+    return 0;
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.code !== "RATE_LIMITED") throw error;
+    return Math.max(1_000, error.retryAfterMs ?? HOUR_MS);
+  }
+};
+
+/**
+ * Keeps an event for its watch and, when the watch is resting, pulls its run to now. A run in progress, a
+ * retry or a wait keeps its own deadline: the event is picked up when that run ends (see `eventDue`).
+ * Returns false for an event already held (a sender's retry).
+ */
+const takeEvent = (ctx: OwnerContext, scheduleId: string, event: WatchEvent): boolean => {
+  ctx.db.run("DELETE FROM schedule_events WHERE received_at < ?", ctx.now - EVENT_KEEP_MS);
+  const known = ctx.db.one("SELECT 1 AS present FROM schedule_events WHERE schedule_id = ? AND event_id = ?", scheduleId, event.id);
+  if (known) return false;
+  ctx.db.run(
+    "INSERT INTO schedule_events (schedule_id, event_id, received_at, payload_json, state, attempts) VALUES (?, ?, ?, ?, 'pending', 0)",
+    scheduleId,
+    event.id,
+    ctx.now,
+    JSON.stringify(event),
+  );
+  wakeResting(ctx, scheduleId);
+  return true;
+};
+
+/** Pulls a resting event watch's run to now. One that is running, retrying or waiting keeps its deadline. */
+const wakeResting = (ctx: OwnerContext, scheduleId: string): void => {
+  ctx.db.run(
+    `UPDATE schedules SET next_run_at = ?, updated_at = ?
+      WHERE schedule_id = ? AND status = 'active' AND run_state = 'armed' AND active_fire_id IS NULL
+        AND retry_of IS NULL AND waiting_since IS NULL AND next_run_at >= ?`,
+    ctx.now,
+    ctx.now,
+    scheduleId,
+    EVENT_IDLE_AT_MS,
+  );
+  arm(ctx, scheduleId);
+};
+
+const hookArgs = object({
+  scheduleId: string({ max: 128, pattern: ID_PATTERN }),
+  tokenHash: string({ max: 128 }),
+  headers: json({ maxBytes: 64 * 1024 }),
+  query: json({ maxBytes: 16 * 1024 }),
+  body: string({ max: 300_000 }),
+});
+
+export type HookOutcome =
+  /** `revoke`: nothing holds this URL any more, so its index row can go. */
+  | { outcome: "gone"; revoke: boolean }
+  | { outcome: "unauthorized" }
+  | { outcome: "challenge"; challenge: string }
+  | { outcome: "busy"; retryAfterMs: number }
+  | { outcome: "accepted" | "duplicate" | "dropped" };
+
+const stringMap = (value: unknown): Record<string, string> =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+    : {};
+
+/**
+ * One post to a watch's private URL. A sender that fails the watch's verification learns nothing and changes
+ * nothing. A verified event is only kept here; the fire that follows runs the script and decides who is woken.
+ */
+const hookEvent = async (ctx: OwnerContext, raw: unknown): Promise<HookOutcome> => {
+  const args = hookArgs(raw);
+  const row = readRow(ctx.db, args.scheduleId);
+  const trigger = row ? triggerOf(row) : null;
+  if (!row || trigger?.source !== "webhook" || trigger.tokenHash !== args.tokenHash) return { outcome: "gone", revoke: true };
+  if (row.status === "done") return { outcome: "gone", revoke: false };
+  const headers = stringMap(args.headers);
+  const verified = trigger.verify ? await verifyHook(trigger.verify, { headers, body: args.body }, ctx.now) : false;
+  if (trigger.verify && !verified) {
+    log("info", "schedule_hook_rejected", { scheduleId: row.schedule_id });
+    return { outcome: "unauthorized" };
+  }
+  const event = webhookEvent({
+    headers,
+    query: stringMap(args.query),
+    body: args.body,
+    receivedAt: ctx.now,
+    verify: trigger.verify,
+    verified,
+  });
+  const challenge = hookChallenge(event.data);
+  if (challenge !== null) return { outcome: "challenge", challenge };
+  if (row.status !== "active") return { outcome: "dropped" };
+  const wait = rateWait(ctx, eventIngestScope(row.schedule_id), EVENT_INGEST_PER_HOUR);
+  if (wait > 0) return { outcome: "busy", retryAfterMs: wait };
+  if (pendingEventCount(ctx.db, row.schedule_id) >= EVENT_PENDING_MAX) return { outcome: "busy", retryAfterMs: 60_000 };
+  if (!takeEvent(ctx, row.schedule_id, event)) return { outcome: "duplicate" };
+  ctx.jobs.soon();
+  return { outcome: "accepted" };
+};
+
+/** Whether any watch is waiting on new mail, so the mail sync only does the matching work when one is. */
+export const hasMailWatches = (db: OwnerDbReader): boolean =>
+  Boolean(
+    db.one(
+      "SELECT 1 AS present FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL AND json_extract(trigger_json, '$.source') = 'gmail' LIMIT 1",
+    ),
+  );
+
+/**
+ * A new incoming message, offered to every Gmail watch. Sender and subject are matched here; a watch's Gmail
+ * search is answered by Gmail itself through `matchesQuery`. No model is involved before a watch's own script.
+ */
+export const offerMailEvent = async (
+  ctx: OwnerContext,
+  mail: GmailEventData,
+  matchesQuery: (query: string) => Promise<boolean>,
+): Promise<void> => {
+  const rows = ctx.db
+    .all<Row>("SELECT * FROM schedules WHERE status = 'active' AND trigger_json IS NOT NULL")
+    .filter((row) => triggerOf(row)?.source === "gmail");
+  for (const row of rows) {
+    const trigger = triggerOf(row);
+    if (trigger?.source !== "gmail" || !gmailMatchesLocally(trigger, mail.account, mail)) continue;
+    if (trigger.query) {
+      const matched = await matchesQuery(trigger.query).catch((error: unknown) => {
+        log("error", "schedule_mail_query_failed", {
+          scheduleId: row.schedule_id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      });
+      if (!matched) continue;
+    }
+    const current = readRow(ctx.db, row.schedule_id);
+    if (!current || current.status !== "active" || current.trigger_json !== row.trigger_json) continue;
+    if (pendingEventCount(ctx.db, row.schedule_id) >= EVENT_PENDING_MAX) continue;
+    takeEvent(ctx, row.schedule_id, gmailEvent(mail, ctx.now));
+  }
 };
 
 const toolParser = object({
@@ -1241,6 +1685,8 @@ const toolParser = object({
   conversationId: optional(string({ max: 128 })),
   status: optional(literal("active", "paused")),
   schedule: optional(scheduleParser),
+  on: optional(eventSourceParser),
+  testEvent: optional(json({ maxBytes: 64 * 1024 })),
   createdByThreadId: optional(string({ max: 128, pattern: ID_PATTERN })),
 });
 
@@ -1252,14 +1698,16 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
   const requestId = args.requestId!;
   if (args.action === "create") {
     if (!args.prompt) bad("prompt is required.");
-    if (!args.schedule) bad("schedule is required.");
+    if (!args.schedule && !args.on) bad("schedule is required (a watch can take on instead, to run on events).");
     const created = await createSchedule(
       ctx,
       {
         requestId,
         ...(args.kind ? { kind: args.kind } : {}),
         prompt: args.prompt!,
-        schedule: args.schedule!,
+        ...(args.schedule ? { schedule: args.schedule } : {}),
+        ...(args.on ? { on: args.on } : {}),
+        ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
         ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.conversationId !== undefined ? { conversationId: args.conversationId } : {}),
         ...(args.route !== undefined ? { route: args.route } : {}),
@@ -1269,12 +1717,13 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         ...(args.createdByThreadId ? { createdByThreadId: args.createdByThreadId } : {}),
       },
     );
-    const { check, ...schedule } = created.result;
+    const { check, secret, ...schedule } = created.result;
     return {
       ok: true,
       replayed: created.replayed,
       schedule,
       ...(check ? { check } : {}),
+      ...(secret ? { secret } : {}),
       schedules: list(),
     };
   }
@@ -1287,6 +1736,8 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         scheduleId: args.scheduleId!,
         ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
         ...(args.schedule !== undefined ? { schedule: args.schedule } : {}),
+        ...(args.on !== undefined ? { on: args.on } : {}),
+        ...(args.testEvent !== undefined ? { testEvent: args.testEvent } : {}),
         ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.status !== undefined ? { status: args.status } : {}),
         ...(args.route !== undefined ? { route: args.route } : {}),
@@ -1295,12 +1746,13 @@ const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleTo
         ...(args.once !== undefined ? { once: args.once } : {}),
       },
     );
-    const { check, ...schedule } = updated.result;
+    const { check, secret, ...schedule } = updated.result;
     return {
       ok: true,
       replayed: updated.replayed,
       schedule,
       ...(check ? { check } : {}),
+      ...(secret ? { secret } : {}),
       schedules: list(),
     };
   }
@@ -1690,6 +2142,8 @@ type FireOutcome = {
   last?: boolean;
   quiet?: boolean;
   tracked?: boolean;
+  /** An event watch only: when it runs again, for what it still holds (its hourly wakes are used up). */
+  nextAt?: number;
 };
 
 const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outcome: FireOutcome): void => {
@@ -1712,6 +2166,8 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
     if (moved && outcome.error && !outcome.quiet) {
       tellRunFailed(ctx, scheduleId, { fireId, error: outcome.error, attempts: row.failure_count + 1, after: "continues" });
     }
+    // An event that came in while this run was out is not left waiting for the next one.
+    if (moved && isEventRow(row) && !isEventIdle(eventDue(ctx, row))) wakeResting(ctx, scheduleId);
     return;
   }
   let upcoming = row.next_run_at;
@@ -1719,9 +2175,22 @@ const finishFire = (ctx: OwnerContext, scheduleId: string, fireId: string, outco
   let error = outcome.error;
   let pause = Boolean(outcome.pause);
   try {
-    const schedule = parseStored(row.schedule_json);
-    last ||= schedule.kind === "at";
-    if (!last) upcoming = computeNextRunAt(schedule, Math.max(settledAt(ctx), row.next_run_at), ownerZone(ctx.db));
+    if (isEventRow(row)) {
+      // No clock: it runs again at once for what it still holds, and otherwise rests until its next event. After a
+      // failure it backs off instead, so something it cannot deliver is not tried in a loop.
+      if (error && row.pending_finding && row.failure_count + 1 > MAX_FIRE_RETRIES) {
+        // A finding that could not be delivered this many times running is let go, so it stops spending runs.
+        log("error", "schedule_event_finding_dropped", { scheduleId, fireId });
+        ctx.db.run("UPDATE schedules SET pending_finding = NULL WHERE schedule_id = ?", scheduleId);
+        row.pending_finding = null;
+      }
+      const due = eventDue(ctx, row);
+      upcoming = isEventIdle(due) ? due : (outcome.nextAt ?? (error ? ctx.now + EVENT_BACKOFF_MS : due));
+    } else {
+      const schedule = parseStored(row.schedule_json);
+      last ||= schedule.kind === "at";
+      if (!last) upcoming = computeNextRunAt(schedule, Math.max(settledAt(ctx), row.next_run_at), ownerZone(ctx.db));
+    }
   } catch (parseError) {
     error ??= parseError instanceof Error ? parseError.message : String(parseError);
     pause = true;
@@ -2058,7 +2527,12 @@ const settleRun = (ctx: OwnerContext, run: RunRecord): void => {
   if (!run.started && !stoppedInCloud && retryRun(ctx, row, run)) return;
   let after: "ended" | "continues" | "paused" = "ended";
   try {
-    after = row.status === "paused" ? "paused" : parseStored(row.schedule_json).kind === "at" ? "ended" : "continues";
+    after =
+      row.status === "paused"
+        ? "paused"
+        : isEventRow(row)
+          ? row.status === "done" ? "ended" : "continues"
+          : parseStored(row.schedule_json).kind === "at" ? "ended" : "continues";
   } catch {
     after = "ended";
   }
@@ -2083,7 +2557,7 @@ const retryRun = (ctx: OwnerContext, row: Row, run: RunRecord): boolean => {
   if (run.revision === null || run.revision !== row.revision) return false;
   let oneTime: boolean;
   try {
-    oneTime = parseStored(row.schedule_json).kind === "at";
+    oneTime = !isEventRow(row) && parseStored(row.schedule_json).kind === "at";
   } catch {
     return false;
   }
@@ -2175,7 +2649,9 @@ const tellFailed = async (ctx: OwnerContext, payload: unknown): Promise<void> =>
     failed.after === "paused"
       ? "The schedule is paused now."
       : failed.after === "continues"
-        ? `The schedule stays on; its next run is at ${isoMinute(row.next_run_at)}.`
+        ? isEventRow(row)
+          ? "The watch stays on and runs again on its next event."
+          : `The schedule stays on; its next run is at ${isoMinute(row.next_run_at)}.`
         : "It won't run again by itself.";
   const due = failed.dueAt ?? row.last_run_at ?? row.next_run_at;
   const what = kind === "reminder" ? "Its message" : "Its instructions";
@@ -2464,6 +2940,7 @@ const reconcileFireJobs = (ctx: OwnerContext): void => {
   const orphans = ctx.db.all<{ schedule_id: string }>(
     `SELECT s.schedule_id FROM schedules s
       WHERE (s.status = 'active' OR (s.run_state = 'firing' AND s.active_fire_id IS NOT NULL))
+        AND NOT (s.trigger_json IS NOT NULL AND s.run_state = 'armed' AND s.next_run_at >= ${EVENT_IDLE_AT_MS})
         AND NOT EXISTS (SELECT 1 FROM owner_jobs j WHERE j.id = 'schedule:' || s.schedule_id)`,
   );
   for (const { schedule_id } of orphans) {
@@ -2655,7 +3132,11 @@ const watchFoundPrompt = (row: Row, found: string): string =>
     `What it found: ${found}`,
     "",
     `When it was set up, the user asked: ${row.prompt}`,
-    row.once ? "It has done its job and stops checking now." : "It keeps checking on its schedule.",
+    row.once
+      ? "It has done its job and stops checking now."
+      : isEventRow(row)
+        ? "It keeps listening for its next event."
+        : "It keeps checking on its schedule.",
     "Handle the finding as they asked: tell them, ask them, or act.",
   ].join("\n");
 
@@ -2675,8 +3156,102 @@ const watchFailedPrompt = (row: Row, error: string): string =>
     error,
     "",
     `It was set up for: ${row.prompt}`,
-    "It keeps trying on its schedule. Repair it: find out what changed, rewrite the check script and replace it with schedule_update({ jobId, script }), which checks it once before saving. Tell the user only if it can't be fixed.",
+    watchRepairNote(row, "jobId"),
   ].join("\n");
+
+const watchRepairNote = (row: Row, jobId: string): string =>
+  isEventRow(row)
+    ? `Its script broke on an event, which it tries again later. Repair it: find out what the event looked like, rewrite the script (it gets { event, state }) and replace it with schedule_update({ jobId: ${jobId}, script }). Tell the user only if it can't be fixed.`
+    : `It keeps trying on its schedule. Repair it: find out what changed, rewrite the check script and replace it with schedule_update({ jobId: ${jobId}, script }), which checks it once before saving. Tell the user only if it can't be fixed.`;
+
+type Drained = { stop: true } | { stop: false; found: string; failure: string };
+
+const clipFinding = (value: string): string =>
+  value.length > FINDING_MAX_CHARS ? `${value.slice(0, FINDING_MAX_CHARS - 1)}…` : value;
+
+/**
+ * An event watch's check: every event it holds goes through its script (or, without one, straight on), oldest
+ * first, and what they found is one finding. An event is done once its script has answered; one whose script
+ * broke stays for a later run, a few times, then is dropped. The finding is saved as it grows, so a run cut off
+ * here delivers what it already had.
+ */
+const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise<Drained> => {
+  const scheduleId = row.schedule_id;
+  const parts = row.pending_finding ? [row.pending_finding] : [];
+  let stateJson = row.state_json;
+  let failure = "";
+  const events = ctx.db.all<{ event_id: string; payload_json: string | null; attempts: number }>(
+    `SELECT event_id, payload_json, attempts FROM schedule_events
+      WHERE schedule_id = ? AND state = 'pending' ORDER BY received_at, rowid LIMIT ?`,
+    scheduleId,
+    EVENTS_PER_FIRE,
+  );
+  const done = (eventId: string): void => {
+    ctx.db.run(
+      "UPDATE schedule_events SET state = 'done', payload_json = NULL WHERE schedule_id = ? AND event_id = ?",
+      scheduleId,
+      eventId,
+    );
+  };
+  for (const entry of events) {
+    let event: (WatchEvent & { truncated?: true }) | null = null;
+    try {
+      event = entry.payload_json ? (JSON.parse(entry.payload_json) as WatchEvent) : null;
+    } catch {
+      event = null;
+    }
+    if (!event) {
+      done(entry.event_id);
+      continue;
+    }
+    let part = "";
+    if (row.script) {
+      const run = await runWatchCheck(ctx.env, { ownerId: ctx.ownerId, scheduleId, script: row.script, stateJson, event });
+      const current = readRow(ctx.db, scheduleId);
+      if (!current) return { stop: true };
+      if (current.script !== row.script) {
+        // Its script was replaced meanwhile: the events it still holds go through the new one.
+        finishFire(ctx, scheduleId, fireId, {});
+        return { stop: true };
+      }
+      if (!run.ok) {
+        const attempts = entry.attempts + 1;
+        if (attempts >= EVENT_ATTEMPTS_MAX) done(entry.event_id);
+        ctx.db.run(
+          "UPDATE schedule_events SET attempts = ? WHERE schedule_id = ? AND event_id = ?",
+          attempts,
+          scheduleId,
+          entry.event_id,
+        );
+        ctx.db.run(
+          "UPDATE schedules SET last_check_at = ?, failing_since = COALESCE(failing_since, ?) WHERE schedule_id = ?",
+          ctx.now,
+          ctx.now,
+          scheduleId,
+        );
+        failure = run.error;
+        break;
+      }
+      stateJson = run.stateJson;
+      part = run.found;
+      ctx.db.run(
+        "UPDATE schedules SET state_json = ?, last_check_at = ?, failing_since = NULL, repair_sent_at = NULL WHERE schedule_id = ?",
+        stateJson,
+        ctx.now,
+        scheduleId,
+      );
+    } else {
+      part = renderEvent(event);
+      ctx.db.run("UPDATE schedules SET last_check_at = ? WHERE schedule_id = ?", ctx.now, scheduleId);
+    }
+    done(entry.event_id);
+    if (!part) continue;
+    parts.push(part);
+    const found = clipFinding(parts.join("\n\n"));
+    ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
+  }
+  return { stop: false, found: clipFinding(parts.join("\n\n")), failure };
+};
 
 const fireWatch = async (
   ctx: OwnerContext,
@@ -2686,9 +3261,34 @@ const fireWatch = async (
   ownerGeneration: string,
 ): Promise<void> => {
   const scheduleId = row.schedule_id;
+  const trigger = triggerOf(row);
   let found = row.pending_finding ?? "";
   let failure = "";
-  if (!found) {
+  if (trigger) {
+    const drained = await drainEvents(ctx, row, fireId);
+    if (drained.stop) return;
+    found = drained.found;
+    // A finding goes out now; the event that broke the script is reported by the run that follows it.
+    failure = found ? "" : drained.failure;
+    // A run tried again after it never started has nothing new to check: it carries the finding it had.
+    if (!found && !failure && row.retry_of && row.last_finding) found = row.last_finding;
+    if (!found && !failure) {
+      finishFire(ctx, scheduleId, fireId, {});
+      return;
+    }
+    if (failure && readRow(ctx.db, scheduleId)?.repair_sent_at != null) {
+      finishFire(ctx, scheduleId, fireId, { error: failure, quiet: true });
+      return;
+    }
+    if (found && !retrying && !row.retry_of) {
+      const wait = rateWait(ctx, eventWakeScope(scheduleId), EVENT_WAKES_PER_HOUR);
+      if (wait > 0) {
+        // Its wakes for this hour are used up. The finding is kept, and events that arrive meanwhile join it.
+        finishFire(ctx, scheduleId, fireId, { nextAt: ctx.now + wait });
+        return;
+      }
+    }
+  } else if (!found) {
     if (!row.script) {
       finishFire(ctx, scheduleId, fireId, { error: "This watch has no check script.", pause: true });
       return;
@@ -2735,6 +3335,8 @@ const fireWatch = async (
       failure = run.error;
     }
   }
+  // What an event carries was written by its sender: a model gets it marked as data.
+  const shown = trigger && found ? outsideData(EVENT_SOURCE_WORDS[trigger.source], found) : found;
   let spent = retrying;
   let fallback = "";
   if (row.target_thread_id) {
@@ -2746,12 +3348,12 @@ const fireWatch = async (
       fireId,
       ownerGeneration,
       found
-        ? { kind: "finding", found, instructions: row.prompt, once: row.once === 1 }
+        ? { kind: "finding", found: shown, instructions: row.prompt, once: row.once === 1, ...(trigger ? { listening: true } : {}) }
         : {
             kind: "failure",
             error: failure,
             instructions: row.prompt,
-            repair: `It keeps trying on its schedule. Repair it: find out what changed, rewrite the check script and replace it with schedule_update({ jobId: "${scheduleId}", script }), which checks it once before saving. Tell the user only if it can't be fixed.`,
+            repair: watchRepairNote(row, `"${scheduleId}"`),
           },
     );
     if (sent.kind === "retry") {
@@ -2776,7 +3378,7 @@ const fireWatch = async (
       ownerGeneration,
       found
         ? {
-            prompt: `${fallback}${toAgent ? watchAgentPrompt(row, found) : watchFoundPrompt(row, found)}`,
+            prompt: `${fallback}${toAgent ? watchAgentPrompt(row, shown) : watchFoundPrompt(row, shown)}`,
             ...(toAgent ? { agent: { description: row.description } } : {}),
           }
         : { prompt: `${fallback}${watchFailedPrompt(row, failure)}` },
@@ -2841,7 +3443,9 @@ const createArgs = object({
   requestId: string({ max: 128 }),
   kind: optional(literal("reminder", "task", "watch")),
   prompt: string({ max: MAX_PROMPT_CHARS * 2 }),
-  schedule: scheduleParser,
+  schedule: optional(scheduleParser),
+  on: optional(eventSourceParser),
+  testEvent: optional(json({ maxBytes: 64 * 1024 })),
   description: optional(string({ max: 1_000 })),
   conversationId: optional(string({ max: 128 })),
   targetDeviceId: optional(string({ max: 256 })),
@@ -2857,6 +3461,8 @@ const updateArgs = object({
   scheduleId: string({ max: 128, pattern: ID_PATTERN }),
   prompt: optional(string({ max: MAX_PROMPT_CHARS * 2 })),
   schedule: optional(scheduleParser),
+  on: optional(eventSourceParser),
+  testEvent: optional(json({ maxBytes: 64 * 1024 })),
   description: optional(string({ max: 1_000 })),
   status: optional(literal("active", "paused")),
   route: optional(literal("orchestrator", "agent")),
@@ -2888,6 +3494,7 @@ export const schedulesDomain = {
     SCHEDULES_REVISION_MIGRATION,
     SCHEDULES_FIRE_CLAIMS_MIGRATION,
     SCHEDULES_REMINDER_ACTIONS_MIGRATION,
+    SCHEDULES_EVENTS_MIGRATION,
   ],
   views: {
     "schedules.list": {
@@ -2963,6 +3570,7 @@ export const schedulesDomain = {
     "schedules.tool": (ctx: OwnerContext, args: unknown) => scheduleTool(ctx, args),
     "schedules.computerBack": (ctx: OwnerContext, args: unknown) => computerBack(ctx, args),
     "schedules.runSettled": (ctx: OwnerContext, args: unknown) => runSettled(ctx, args),
+    "schedules.hookEvent": (ctx: OwnerContext, args: unknown) => hookEvent(ctx, args),
   },
   jobs: {
     [SCHEDULE_FIRE_JOB]: {
@@ -2989,8 +3597,15 @@ export const schedulesDomain = {
       run: checkRun,
       maxAttempts: 8,
     },
+    [SCHEDULE_HOOK_GONE_JOB]: {
+      run: hookGone,
+      maxAttempts: 8,
+    },
   },
-  purge: (ctx) => {
+  purge: async (ctx) => {
+    // Every webhook URL of this owner stops finding anybody.
+    await ctx.env.DB?.prepare("DELETE FROM event_hooks WHERE owner_id = ?").bind(ctx.ownerId).run();
+    ctx.db.run("DELETE FROM schedule_events");
     for (const { schedule_id } of ctx.db.all<{ schedule_id: string }>("SELECT schedule_id FROM schedules")) {
       ctx.jobs.cancel(scheduleJobId(schedule_id));
     }

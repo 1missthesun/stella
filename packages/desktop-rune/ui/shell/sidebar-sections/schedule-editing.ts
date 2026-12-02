@@ -1,4 +1,4 @@
-import type { LocalCronSchedule } from "@stella/contracts/scheduling";
+import type { LocalCronJobRecord, LocalCronSchedule } from "@stella/contracts/scheduling";
 
 export type EveryUnit = "minutes" | "hours" | "days";
 
@@ -37,6 +37,10 @@ const simpleCron = (expr: string): { h: number; m: number; days: number[] } | nu
   }
   return { h, m, days: [...days].sort((a, b) => a - b) };
 };
+
+/** The clock a job's editor can change; an event watch's `schedule` is a placeholder, so it has none. */
+export const editableScheduleOf = (job: Pick<LocalCronJobRecord, "payload" | "schedule">): LocalCronSchedule | null =>
+  job.payload.kind === "watch" && job.payload.on ? null : job.schedule;
 
 export const draftOf = (schedule: LocalCronSchedule): TimingDraft => {
   if (schedule.kind === "at") return { kind: "at", local: toLocalInput(schedule.atMs) };

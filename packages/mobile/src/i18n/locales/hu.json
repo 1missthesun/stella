@@ -1261,6 +1261,9 @@
       }
     }
   },
+  "contextMenu": {
+    "copyLink": "Hivatkozás másolása"
+  },
   "email": {
     "title": "E-mail",
     "failed": "Nem sikerült frissíteni. Próbáld újra.",

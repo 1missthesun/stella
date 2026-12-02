@@ -32,6 +32,21 @@ import {
   sweepScriptAttempts,
   WATCH_CHECKS_DIRNAME,
 } from './shared/schedule-scripts.js'
+import {
+  assertValidEventSource,
+  startEventSource,
+  type RunningEventSource,
+} from './event-sources.js'
+import {
+  EVENT_IDLE_AT_MS,
+  EVENT_SOURCE_WORDS,
+  isComputerEventSource,
+  isEventIdle,
+  outsideData,
+  publicEventSource,
+  type ComputerEventSource,
+  type WatchEvent,
+} from '@stella/contracts/schedule-triggers'
 import type { StellaHostRunnerTarget } from '@stella/node-shared/lifecycle-targets.js'
 import type { RuntimeAutomationTurnResult } from '@stella/contracts/protocol'
 import { savedAgeMs } from '@stella/contracts/server-clock'
@@ -110,6 +125,8 @@ export type LocalSchedulerNotifier = (params: {
 
 type LocalSchedulerServiceOptions = {
   stellaDataDir: string
+  /** Where connectors are configured: an event watch on an MCP server finds the server and its sign-in there. */
+  stellaAppDir?: string
   runnerTarget: StellaHostRunnerTarget
   showNotification?: LocalSchedulerNotifier
   getScriptAuthEnv?: () => Promise<Record<string, string> | null>
@@ -163,6 +180,71 @@ const createEmptyState = (): LocalSchedulerState => ({
   heartbeats: [],
   generatedEvents: {},
 })
+
+// An event watch on this computer: how much it holds while busy, how much one run takes, and how often it wakes AI.
+const EVENT_QUEUE_MAX = 100
+const EVENTS_PER_RUN = 20
+const EVENT_WAKES_PER_HOUR = 12
+const EVENT_RETRY_AFTER_FAILURE_MS = 15 * 60_000
+const EVENT_MAX_BYTES = 64 * 1024
+const EVENT_FINDING_MAX_CHARS = 4_000
+const EVENT_CURSOR_SAVE_MS = 1_000
+
+/** The source that sets a watch off on this computer, when it runs on events rather than a clock. */
+const eventSourceOf = (job: Pick<LocalCronJobRecord, 'payload'>): ComputerEventSource | null =>
+  job.payload.kind === 'watch' && job.payload.on && isComputerEventSource(job.payload.on)
+    ? job.payload.on
+    : null
+
+/** An event small enough to hand to a script in its environment; a larger one keeps the start of its data. */
+const fitEvent = (event: WatchEvent): WatchEvent & { truncated?: true } => {
+  if (Buffer.byteLength(JSON.stringify(event)) <= EVENT_MAX_BYTES) return event
+  const raw = typeof event.data === 'string' ? event.data : (JSON.stringify(event.data) ?? '')
+  return {
+    ...event,
+    data: Buffer.from(raw).subarray(0, EVENT_MAX_BYTES / 2).toString('utf8'),
+    truncated: true,
+  }
+}
+
+/** A watch without a script hands every event on; this is the event as the finding shows it. */
+const renderLocalEvent = (on: ComputerEventSource, event: WatchEvent & { truncated?: true }): string => {
+  const body = typeof event.data === 'string' ? event.data : (JSON.stringify(event.data, null, 2) ?? '')
+  const from =
+    on.source === 'command'
+      ? `Output of ${on.command}`
+      : on.source === 'file'
+        ? `Change to ${on.path}`
+        : on.source === 'stream'
+          ? `Message from ${on.url}`
+          : `${event.name ?? on.event ?? 'Notification'} from MCP server ${on.server}`
+  return [
+    `${from}, at ${new Date(event.receivedAt).toISOString()}`,
+    body.length > EVENT_FINDING_MAX_CHARS ? `${body.slice(0, EVENT_FINDING_MAX_CHARS - 1)}…` : body,
+    ...(event.truncated ? ['(The event was larger than Stella keeps; this is its start.)'] : []),
+  ].join('\n')
+}
+
+/** A job as lists and apps get it: an event source's header values stay on this computer. */
+const shownCronJob = (job: LocalCronJobRecord): LocalCronJobRecord => {
+  const copy = cloneCronJob(job)
+  if (copy.payload.kind === 'watch' && copy.payload.on) {
+    copy.payload.on = publicEventSource(copy.payload.on)
+  }
+  return copy
+}
+
+type LocalEventSource = {
+  /** The source's settings; a change restarts it. */
+  key: string
+  running: RunningEventSource
+  queue: Array<{ seq: number; event: WatchEvent & { truncated?: true } }>
+  seq: number
+  /** Where the source was after each event, until the event is handled: only then is the place saved. */
+  cursors: Array<{ seq: number; cursor: string }>
+  /** When it last woke AI, to hold it to EVENT_WAKES_PER_HOUR. */
+  wakes: number[]
+}
 
 const cloneCronJob = (job: LocalCronJobRecord): LocalCronJobRecord => ({
   ...job,
@@ -379,12 +461,18 @@ const assertValidPayload = (
     return { kind: 'task', prompt, ...(threadId ? { threadId } : {}) }
   }
   if (kind === 'watch') {
-    const scriptPath = assertValidScriptPath(record.scriptPath, scriptsDir)
+    // On events its script is optional: without one every event is a finding.
+    const on = record.on === undefined || record.on === null ? undefined : assertValidEventSource(record.on)
+    const scriptPath =
+      on && !asTrimmedString(record.scriptPath)
+        ? undefined
+        : assertValidScriptPath(record.scriptPath, scriptsDir)
     const instructions = asTrimmedString(record.instructions)
     const threadId = normalizeThreadId(record.threadId)
     return {
       kind: 'watch',
-      scriptPath,
+      ...(scriptPath ? { scriptPath } : {}),
+      ...(on ? { on } : {}),
       ...(instructions ? { instructions } : {}),
       ...(record.route === 'agent' ? { route: 'agent' as const } : {}),
       ...(threadId ? { threadId } : {}),
@@ -502,6 +590,12 @@ const civilRunIn = (
 
 /** Sets a job's next run, and for a cron that follows this computer's zone, the zone that run was worked out in. */
 const planNextRun = (job: LocalCronJobRecord, afterMs: number) => {
+  if (eventSourceOf(job)) {
+    // No clock: it rests until its source has something.
+    job.nextRunAtMs = EVENT_IDLE_AT_MS
+    delete job.zone
+    return
+  }
   const zone = floatingZone(job.schedule)
   job.nextRunAtMs = computeNextRunAtMs(job.schedule, afterMs, zone)
   if (zone) job.zone = zone
@@ -531,12 +625,13 @@ const buildWatchChangePrompt = (
   details: string,
   instructions: string | undefined,
   once: boolean,
+  listening = false,
 ) =>
   `Watch "${name}" detected a change. Raw change details from its check script:
 
 ${details}
 
-${instructions ? `When it was set up, the user asked: ${instructions}\n${once ? 'It has done its job and stops checking now.' : 'It keeps checking on its schedule.'}\nHandle the finding as they asked: tell them, ask them, or act.` : 'Tell the user what changed, and act on it only if the watch clearly implies an action.'} Your final reply is delivered as an assistant message and a native notification — keep it concise and user-facing.`
+${instructions ? `When it was set up, the user asked: ${instructions}\n${once ? 'It has done its job and stops checking now.' : listening ? 'It keeps listening for its next event.' : 'It keeps checking on its schedule.'}\nHandle the finding as they asked: tell them, ask them, or act.` : 'Tell the user what changed, and act on it only if the watch clearly implies an action.'} Your final reply is delivered as an assistant message and a native notification — keep it concise and user-facing.`
 
 const buildWatchAgentPrompt = (
   name: string,
@@ -832,6 +927,8 @@ export class LocalSchedulerService {
   private tickInFlight = false
   private readonly heartbeatRetries = new Map<string, { attempts: number; retryAtMs: number }>()
   private scriptsNamedInFile: Set<string> | null = null
+  private readonly eventSources = new Map<string, LocalEventSource>()
+  private cursorSaveFiber: Fiber.Fiber<void, unknown> | null = null
   private damage: {
     damagedCopy: string | null
     from: 'file' | 'last-good' | null
@@ -863,11 +960,14 @@ export class LocalSchedulerService {
     this.recoverWatchChecks()
     this.reportDamage()
     this.collectOrphanScripts()
+    this.syncEventSources()
     this.scheduleNextTick(250)
   }
 
   stop() {
     this.started = false
+    this.syncEventSources()
+    this.cursorSaveFiber = null
     const scope = this.serviceScope
     this.serviceScope = null
     this.timerFiber = null
@@ -899,7 +999,7 @@ export class LocalSchedulerService {
 
   getSnapshot(): LocalSchedulerSnapshot {
     return {
-      cronJobs: sortByUpdatedDesc(this.state.cronJobs).map(cloneCronJob),
+      cronJobs: sortByUpdatedDesc(this.state.cronJobs).map(shownCronJob),
       heartbeats: sortByUpdatedDesc(this.state.heartbeats).map(cloneHeartbeat),
     }
   }
@@ -923,8 +1023,11 @@ export class LocalSchedulerService {
     const now = Date.now()
     const conversationId = ensureConversationId(input.conversationId)
     const name = ensureName(input.name)
-    const schedule = assertValidSchedule(input.schedule)
     const payload = assertValidPayload(input.payload, this.scriptsDir)
+    // An event watch keeps a placeholder time, so its record reads like any other; it never fires by it.
+    const schedule: LocalCronSchedule = eventSourceOf({ payload })
+      ? { kind: 'at', atMs: now }
+      : assertValidSchedule(input.schedule)
     const enabled = input.enabled !== false
 
     const job: LocalCronJobRecord = {
@@ -948,7 +1051,7 @@ export class LocalSchedulerService {
     planNextRun(job, now)
     this.state.cronJobs.push(job)
     this.afterMutation()
-    return cloneCronJob(job)
+    return shownCronJob(job)
   }
 
   updateCronJob(jobId: string, patch: LocalCronJobUpdatePatch) {
@@ -957,14 +1060,35 @@ export class LocalSchedulerService {
       return null
     }
 
-    const nextSchedule =
-      patch.schedule !== undefined
-        ? assertValidSchedule(patch.schedule)
-        : job.schedule
     const nextPayload =
       patch.payload !== undefined
         ? assertValidPayload(patch.payload, this.scriptsDir)
         : job.payload
+    const heldSource = eventSourceOf(job)
+    if (
+      heldSource &&
+      nextPayload.kind === 'watch' &&
+      nextPayload.on &&
+      JSON.stringify(nextPayload.on) === JSON.stringify(publicEventSource(heldSource))
+    ) {
+      // An app saving a name or instructions sends the source back as it was shown, without what it keeps here.
+      nextPayload.on = heldSource
+    }
+    const onEvents = eventSourceOf({ payload: nextPayload }) !== null
+    if (Boolean(heldSource) !== onEvents) {
+      throw new Error(
+        heldSource
+          ? 'This watch runs on events: change its source with on, or remove it and add one on a schedule.'
+          : 'This watch runs on a schedule: remove it and add one with on to run it on events.',
+      )
+    }
+    if (onEvents && patch.schedule !== undefined && JSON.stringify(patch.schedule) !== JSON.stringify(job.schedule)) {
+      throw new Error('This watch runs on events, not a schedule: change its source with on.')
+    }
+    const nextSchedule =
+      patch.schedule !== undefined && !onEvents
+        ? assertValidSchedule(patch.schedule)
+        : job.schedule
 
     const now = Date.now()
     const priorScriptPath = payloadScriptPath(job.payload)
@@ -1010,6 +1134,10 @@ export class LocalSchedulerService {
     } else if (dropped) {
       planNextRun(job, Math.max(now, dropped.dueAtMs))
     }
+    if (onEvents && JSON.stringify(eventSourceOf(job)) !== JSON.stringify(heldSource)) {
+      // A different source starts from its own beginning.
+      job.eventCursor = undefined
+    }
     job.updatedAt = now
 
     if (
@@ -1021,7 +1149,7 @@ export class LocalSchedulerService {
     }
 
     this.afterMutation()
-    return cloneCronJob(job)
+    return shownCronJob(job)
   }
 
   removeCronJob(jobId: string) {
@@ -1060,7 +1188,7 @@ export class LocalSchedulerService {
     }
     job.updatedAt = now
     this.afterMutation(250)
-    return cloneCronJob(job)
+    return shownCronJob(job)
   }
 
   upsertHeartbeat(input: LocalHeartbeatUpsertInput) {
@@ -1492,9 +1620,160 @@ export class LocalSchedulerService {
   }
 
   private emitChange() {
+    this.syncEventSources()
     for (const listener of this.listeners) {
       listener()
     }
+  }
+
+  /**
+   * Keeps one running source for every enabled event watch and none for anything else. Called after every change,
+   * so adding, editing, pausing, finishing or removing a watch starts or stops its source without a second step.
+   */
+  private syncEventSources() {
+    const wanted = new Map<string, { job: LocalCronJobRecord; on: ComputerEventSource }>()
+    if (this.started) {
+      for (const job of this.state.cronJobs) {
+        const on = job.enabled ? eventSourceOf(job) : null
+        if (on) wanted.set(job.id, { job, on })
+      }
+    }
+    for (const [jobId, source] of this.eventSources) {
+      const want = wanted.get(jobId)
+      if (want && JSON.stringify(want.on) === source.key) {
+        wanted.delete(jobId)
+        continue
+      }
+      this.eventSources.delete(jobId)
+      void source.running.stop().catch((error: unknown) => {
+        console.warn('[local-scheduler] an event source did not stop cleanly', jobId, error)
+      })
+    }
+    for (const [jobId, { job, on }] of wanted) {
+      const source: LocalEventSource = {
+        key: JSON.stringify(on),
+        running: { stop: async () => undefined },
+        queue: [],
+        seq: 0,
+        cursors: [],
+        wakes: [],
+      }
+      this.eventSources.set(jobId, source)
+      const mine = () => this.eventSources.get(jobId) === source
+      try {
+        source.running = startEventSource(
+          on,
+          {
+            onEvent: (event) => {
+              if (mine()) this.takeEvent(jobId, source, event)
+            },
+            onError: (message) => {
+              if (mine()) this.noteSourceHealth(jobId, message)
+            },
+            onReady: () => {
+              if (mine()) this.noteSourceHealth(jobId, null)
+            },
+            onCursor: (cursor) => {
+              if (mine()) source.cursors.push({ seq: source.seq, cursor })
+              if (mine() && source.queue.length === 0) this.saveEventCursor(jobId, source)
+            },
+          },
+          {
+            ...(job.eventCursor ? { cursor: job.eventCursor } : {}),
+            stellaAppDir: this.options.stellaAppDir ?? '',
+          },
+        )
+      } catch (error) {
+        this.noteSourceHealth(jobId, errorText(error))
+      }
+    }
+  }
+
+  /** An event from a watch's source: kept until the watch's run takes it, and the run is pulled to now if it rests. */
+  private takeEvent(jobId: string, source: LocalEventSource, event: WatchEvent) {
+    const job = this.state.cronJobs.find((entry) => entry.id === jobId)
+    if (!job || !job.enabled) return
+    source.seq += 1
+    source.queue.push({ seq: source.seq, event: fitEvent(event) })
+    // Past what it holds, the oldest go: a watch nobody is reading must not grow without end.
+    if (source.queue.length > EVENT_QUEUE_MAX) source.queue.splice(0, source.queue.length - EVENT_QUEUE_MAX)
+    if (job.runningAtMs !== undefined || job.occurrence || !isEventIdle(job.nextRunAtMs)) return
+    job.nextRunAtMs = Date.now()
+    this.persistState()
+    this.scheduleNextTick(0)
+  }
+
+  /** Saves how far the watch's source has been handled, so a restart resumes there. Writes at most once a second. */
+  private saveEventCursor(jobId: string, source: LocalEventSource) {
+    const handledSeq = source.queue[0] ? source.queue[0].seq - 1 : source.seq
+    let cursor: string | undefined
+    while (source.cursors[0] && source.cursors[0].seq <= handledSeq) cursor = source.cursors.shift()!.cursor
+    const job = this.state.cronJobs.find((entry) => entry.id === jobId)
+    if (cursor === undefined || !job || job.eventCursor === cursor) return
+    job.eventCursor = cursor
+    if (this.cursorSaveFiber || !this.serviceScope) return
+    // Lives in the service's scope, so stopping the scheduler drops a save that hasn't happened yet.
+    this.cursorSaveFiber = schedulerRuntime.runSync(
+      Effect.forkIn(
+        Effect.sleep(EVENT_CURSOR_SAVE_MS).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              this.cursorSaveFiber = null
+              if (!this.started) return
+              try {
+                this.persistState()
+              } catch (error) {
+                console.warn('[local-scheduler] could not save an event watch\'s place', error)
+              }
+            }),
+          ),
+        ),
+        this.serviceScope,
+        { startImmediately: true },
+      ),
+    )
+  }
+
+  /**
+   * A source that stopped working (message), or works again (null). It keeps retrying by itself; the watch shows
+   * why it is silent, and Stella is told once per failure so the user hears that it needs attention.
+   */
+  private noteSourceHealth(jobId: string, message: string | null) {
+    const job = this.state.cronJobs.find((entry) => entry.id === jobId)
+    if (!job) return
+    const failing = job.lastStatus === 'sensor-error'
+    if (message === null) {
+      if (!failing) return
+      job.lastStatus = 'listening'
+      job.lastError = undefined
+    } else {
+      job.lastStatus = 'sensor-error'
+      job.lastError = truncatePreview(message)
+      const runner = this.options.runnerTarget.getRunner()
+      const on = eventSourceOf(job)
+      if (!failing && runner?.tellStella && on) {
+        const told = Date.now()
+        void runner
+          .tellStella({
+            conversationId: job.conversationId,
+            noteId: scheduleNoteId(job.id, 'failed', told),
+            text: [
+              `[Watch "${job.name?.trim() || job.id}" on ${os.hostname().trim() || 'a computer'} can't hear its source] (${job.id})`,
+              `Its ${EVENT_SOURCE_WORDS[on.source]} is failing: ${message.trim()}`,
+              'It keeps trying by itself and picks up when the source is back. Nobody else was told.',
+            ].join('\n'),
+          })
+          .catch((error: unknown) => {
+            console.warn('[local-scheduler] telling Stella of a failing event source failed', job.id, error)
+          })
+      }
+    }
+    job.updatedAt = Date.now()
+    try {
+      this.persistState()
+    } catch {
+    }
+    for (const listener of this.listeners) listener()
   }
 
   private afterMutation(overrideDelayMs?: number) {
@@ -1575,6 +1854,8 @@ export class LocalSchedulerService {
         continue
       }
       const dueAt = cronDueAt(job)
+      // An event watch at rest is woken by its source, not by the clock.
+      if (isEventIdle(dueAt)) continue
       if (nextDueAt === null || dueAt < nextDueAt) {
         nextDueAt = dueAt
       }
@@ -1830,6 +2111,17 @@ export class LocalSchedulerService {
     // Occurrences claimed before they carried their zone were planned in the job's zone.
     const dueZone = active.occurrence ? (active.occurrence.zone ?? active.zone) : undefined
     active.occurrence = undefined
+    if (eventSourceOf(active)) {
+      // No clock: it runs again at once for what its source still holds, later after a failure so something it
+      // can't deliver is not tried in a loop, and otherwise rests until its next event.
+      const source = this.eventSources.get(active.id)
+      if (source) this.saveEventCursor(active.id, source)
+      active.nextRunAtMs =
+        source && source.queue.length > 0
+          ? finishedAt + (failed ? EVENT_RETRY_AFTER_FAILURE_MS : 0)
+          : EVENT_IDLE_AT_MS
+      return true
+    }
     if (active.schedule.kind === 'at') {
       if (failed) {
         active.enabled = false
@@ -2195,9 +2487,11 @@ export class LocalSchedulerService {
     active.failureToldAtMs = told
     const name = active.name?.trim() || active.id
     const label = active.payload.kind === 'watch' ? 'Watch' : 'Scheduled task'
-    const after = active.enabled
-      ? `It stays on; its next run is at ${new Date(active.nextRunAtMs).toISOString()}.`
-      : "It won't run again by itself."
+    const after = !active.enabled
+      ? "It won't run again by itself."
+      : eventSourceOf(active)
+        ? 'It stays on and runs again on its next event.'
+        : `It stays on; its next run is at ${new Date(active.nextRunAtMs).toISOString()}.`
     const text = [
       `[${label} "${name}" on ${os.hostname().trim() || 'a computer'} didn't run] (${active.id})`,
       `It was due at ${new Date(occurrence.dueAtMs).toISOString()} and failed on that computer: ${error.trim()}`,
@@ -2292,7 +2586,8 @@ export class LocalSchedulerService {
     if (active.payload.kind !== 'watch') return 'done'
     const watch = active.payload
     const scriptPath = watch.scriptPath
-    if (!scriptPath) {
+    const on = eventSourceOf(active)
+    if (!scriptPath && !on) {
       active.runningAtMs = undefined
       active.occurrence = undefined
       active.enabled = false
@@ -2312,7 +2607,16 @@ export class LocalSchedulerService {
       // Its check already ended with this finding. A copy it committed that couldn't be put in place yet is tried
       // again; delivering the finding doesn't wait on it.
       this.settleWatchCheckQuietly(active)
-    } else {
+    } else if (on) {
+      const found = await this.checkEvents(active, on, startedAt)
+      if (!found) return 'done'
+      escalation = found
+      // The finding is saved with its occurrence before it is handed over, so delivery is retried from this record.
+      active.pendingEscalation = escalation
+      active.updatedAt = Date.now()
+      this.persistState()
+      this.emitChange()
+    } else if (scriptPath) {
       // An attempt left from before (the host stopped, a call failed) is settled first. When that can't be done,
       // or this check's copy can't be made, this throws and the firing is tried again later: a check never runs
       // on a baseline that isn't settled, and never without its own copy.
@@ -2387,6 +2691,9 @@ export class LocalSchedulerService {
       if (!active.watchCheck) this.removeWatchCheckDir(active.id, check)
       this.emitChange()
     }
+    if (!escalation) return 'done'
+    // Only a watch with a script has a check that can fail.
+    const scriptRef = scriptPath ?? ''
 
     const delivered = await this.deliverToThread(
       active,
@@ -2398,12 +2705,13 @@ export class LocalSchedulerService {
             found: escalation.summary,
             instructions: watch.instructions ?? 'Tell the user what it found.',
             once: watch.once === true,
+            ...(on ? { listening: true } : {}),
           }
         : {
             kind: 'failure',
             error: escalation.summary,
             instructions: watch.instructions ?? 'Tell the user what it found.',
-            repair: `Its check script is ${scriptPath} (baseline state: ${scriptPath}.state.json). Repair it: find out what changed, fix the script, dry-run it, and update the schedule (${active.id}) if needed. If the watch is no longer viable, say so and remove it.`,
+            repair: `Its check script is ${scriptRef} (baseline state: ${scriptRef}.state.json). Repair it: find out what changed, fix the script, dry-run it, and update the schedule (${active.id}) if needed. If the watch is no longer viable, say so and remove it.`,
           },
     )
     if (delivered.status === 'delivered') {
@@ -2451,8 +2759,9 @@ export class LocalSchedulerService {
                     escalation.summary,
                     watch.instructions,
                     watch.once === true,
+                    on !== null,
                   )
-                : buildWatchFailurePrompt(active.name, scriptPath, escalation.summary)
+                : buildWatchFailurePrompt(active.name, scriptRef, escalation.summary)
             }`,
             occurrence,
           )
@@ -2485,7 +2794,7 @@ export class LocalSchedulerService {
         occurrence,
         escalation.reason === 'change'
           ? `It found: ${escalation.summary}\n\nWhat to do with a finding: ${watch.instructions ?? 'Tell the user what it found.'}`
-          : `Its check failed: ${escalation.summary}\n\nIts check script: ${scriptPath}`,
+          : `Its check failed: ${escalation.summary}\n\nIts check script: ${scriptRef}`,
       )
       this.persistState()
       this.emitChange()
@@ -2512,6 +2821,102 @@ export class LocalSchedulerService {
     this.persistState()
     this.emitChange()
     return 'done'
+  }
+
+  /**
+   * An event watch's check: takes what its source holds and asks the watch's script about each event, or hands the
+   * event on as it is when there is no script. Returns the finding, or null when there is nothing to hand over
+   * and the job is at rest again (or held, when it has woken AI as often as it may this hour).
+   */
+  private async checkEvents(
+    active: LocalCronJobRecord,
+    on: ComputerEventSource,
+    startedAt: number,
+  ): Promise<NonNullable<LocalCronJobRecord['pendingEscalation']> | null> {
+    const source = this.eventSources.get(active.id)
+    const scriptPath = payloadScriptPath(active.payload)
+    const once = active.payload.kind === 'watch' && active.payload.once === true
+    const settle = (nextRunAtMs?: number): null => {
+      const at = Date.now()
+      active.runningAtMs = undefined
+      active.updatedAt = at
+      if (nextRunAtMs === undefined) this.advanceCronAfterRun(active, at, false)
+      else {
+        active.occurrence = undefined
+        active.nextRunAtMs = nextRunAtMs
+      }
+      this.persistState()
+      this.emitChange()
+      return null
+    }
+    if (!source || source.queue.length === 0) return settle()
+    source.wakes = source.wakes.filter((at) => at > startedAt - HOUR_MS)
+    // As often as it may wake AI this hour: what its source sends meanwhile waits for the next wake.
+    if (source.wakes.length >= EVENT_WAKES_PER_HOUR) return settle(source.wakes[0]! + HOUR_MS)
+
+    const authEnv = scriptPath ? await resolveScriptAuthEnv(this.options.getScriptAuthEnv) : null
+    const parts: string[] = []
+    let failure: string | null = null
+    for (let taken = 0; taken < EVENTS_PER_RUN && source.queue.length > 0; taken += 1) {
+      const item = source.queue[0]!
+      let part: string
+      if (scriptPath) {
+        let run
+        try {
+          run = await runScheduleScript(scriptPath, {
+            env: { ...(authEnv ?? {}), STELLA_EVENT: JSON.stringify(item.event) },
+          })
+        } catch (error) {
+          run = { exitCode: -1, stdout: '', stderr: errorText(error), durationMs: 0, timedOut: false }
+        }
+        // Removed, paused or given another source while its script ran: nothing of this run is handed over.
+        if (this.eventSources.get(active.id) !== source) {
+          if (this.state.cronJobs.includes(active)) return settle()
+          return null
+        }
+        if (run.exitCode !== 0) {
+          // What was found before it is handed over first; this event is asked about again on the next run.
+          if (parts.length > 0) break
+          const stderr = run.stderr.trim()
+          failure = truncatePreview(
+            [run.timedOut ? `script timed out after ${run.durationMs}ms` : `exit ${run.exitCode}`, ...(stderr ? [stderr] : [])].join('\n'),
+          )
+        }
+        part = run.exitCode === 0 ? run.stdout.trim() : ''
+      } else {
+        part = renderLocalEvent(on, item.event)
+      }
+      const index = source.queue.indexOf(item)
+      if (index >= 0) source.queue.splice(index, 1)
+      if (failure) break
+      if (part) {
+        parts.push(part)
+        if (once) break
+      }
+    }
+
+    const checkedAt = Date.now()
+    active.lastRunAtMs = checkedAt
+    active.lastDurationMs = checkedAt - startedAt
+    if (!failure && parts.length === 0) {
+      if (active.lastStatus !== 'sensor-error') {
+        active.lastStatus = 'no-change'
+        active.lastError = undefined
+      }
+      active.lastOutputPreview = undefined
+      return settle()
+    }
+    source.wakes.push(checkedAt)
+    if (failure) return { reason: 'sensor-error', summary: failure, atMs: checkedAt }
+    const found = parts.join('\n\n')
+    return {
+      reason: 'change',
+      summary: outsideData(
+        EVENT_SOURCE_WORDS[on.source],
+        found.length > EVENT_FINDING_MAX_CHARS ? `${found.slice(0, EVENT_FINDING_MAX_CHARS - 1)}…` : found,
+      ),
+      atMs: checkedAt,
+    }
   }
 
   private async executeCronAgent(

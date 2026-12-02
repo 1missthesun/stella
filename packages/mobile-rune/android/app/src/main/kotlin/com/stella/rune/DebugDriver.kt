@@ -124,8 +124,11 @@ object DebugDriver {
       "/editpaste" -> {
         // What choosing Paste in the field's menu does.
         val et = NativeFields.focused() ?: return true
-        AppLog.write("info", "debug driver: paste offered ${et.canPaste()}")
-        et.onTextContextMenuItem(android.R.id.paste)
+        // `TextView.canPaste` is hidden: its public half.
+        val offered = et.isEnabled && et.onCheckIsTextEditor() && et.selectionStart >= 0 &&
+          et.context.getSystemService(android.content.ClipboardManager::class.java)?.hasPrimaryClip() == true
+        AppLog.write("info", "debug driver: paste offered $offered")
+        AppLog.write("info", "debug driver: paste handled ${et.onTextContextMenuItem(android.R.id.paste)}")
       }
       "/key" -> {
         val et = NativeFields.focused() ?: return true

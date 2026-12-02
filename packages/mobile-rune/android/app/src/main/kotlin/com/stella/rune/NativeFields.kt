@@ -12,8 +12,11 @@ import android.text.InputType
 import android.text.StaticLayout
 import android.text.TextWatcher
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -73,6 +76,28 @@ object NativeFields {
    */
   class StellaEditText(context: Context) : EditText(context) {
     var onSelection: ((Int, Int) -> Unit)? = null
+
+    /**
+     * The field's Paste / Select all bar while it shows. Android takes it down when the text
+     * changes; a paste of pictures only changes none, so it's closed here (`closeTextActions`).
+     */
+    private var textActions: ActionMode? = null
+
+    init {
+      val keepsMode = object : ActionMode.Callback {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean { textActions = mode; return true }
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
+        override fun onDestroyActionMode(mode: ActionMode) { if (textActions === mode) textActions = null }
+      }
+      customSelectionActionModeCallback = keepsMode
+      customInsertionActionModeCallback = keepsMode
+    }
+
+    fun closeTextActions() {
+      textActions?.finish()
+    }
+
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
       super.onSelectionChanged(selStart, selEnd)
       onSelection?.invoke(selStart, selEnd)
@@ -105,9 +130,10 @@ object NativeFields {
    * Pictures and files pasted into a field that takes them are staged as the add button's picks
    * are and handed to it as a paste, which attaches them as picked ones; text goes in as typed.
    */
-  private fun pasteListener(f: Field) = OnReceiveContentListener { _, payload ->
+  private fun pasteListener(f: Field) = OnReceiveContentListener { view, payload ->
     val split = payload.partition { it.uri != null }
     val files = split.first ?: return@OnReceiveContentListener payload
+    if (split.second == null) (view as? StellaEditText)?.closeTextActions()
     val clip = files.clip
     val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
     Pickers.stage(uris) { staged, failed ->

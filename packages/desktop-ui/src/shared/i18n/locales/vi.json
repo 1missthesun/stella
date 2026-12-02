@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "Ngoại tuyến",
         "idle": "Hoạt động",
         "longCall": "{minutes} phút ở một bước",
         "openActivity": "{label} — mở hoạt động",

@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "Offline",
         "idle": "Aktywność",
         "longCall": "{minutes} min na jednym kroku",
         "openActivity": "{label} — otwórz aktywność",

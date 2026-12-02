@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "離線",
         "idle": "活動",
         "longCall": "在同一步驟上已 {minutes} 分鐘",
         "openActivity": "{label} — 開啟活動",

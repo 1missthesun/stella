@@ -12,6 +12,7 @@ import { installDom } from "../../desktop-rune/host/dom";
 import { scopeCallbackScheduler } from "../../desktop-rune/host/services/ui-scope";
 import { isSecretStored, isSharedKey, launchServer, moveSecretsToKeychain, REGISTRY_PREFIX, SECRET_KEYS, storageScopeFor, storedGet, storedRemove, storedSet } from "./servers";
 import { seedPhoneOnboarding } from "./onboarding-gate";
+import { isOnline } from "./connectivity";
 
 const env = __native.env;
 
@@ -95,6 +96,10 @@ export const dom = installDom({
   },
   openExternal: (url: string) => __native.post(JSON.stringify({ cmd: "openURL", url })),
 });
+// host/dom sets a fixed `navigator.onLine: true` (a computer's host has no signal of its own); the
+// phone's is real, from its requests (connectivity.ts), with window `online` / `offline` events.
+Object.defineProperty(globalThis.navigator, "onLine", { get: isOnline, configurable: true });
+
 
 // Replace host/dom's 60 Hz setTimeout animation-frame shim with iOS CADisplayLink-synced frames
 // so continuous UI animations (e.g. dictation waveform) run 1:1 with vsync (120 Hz ProMotion /

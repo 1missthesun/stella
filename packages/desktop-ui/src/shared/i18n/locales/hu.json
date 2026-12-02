@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "Offline",
         "idle": "Tevékenység",
         "longCall": "{minutes} perc egy lépésnél",
         "openActivity": "{label} — tevékenység megnyitása",

@@ -32,6 +32,22 @@ const MENU_OPENED_MS = 520;
 /** How long the pill stays covered while its panel morphs back into it on close. */
 const MENU_CLOSE_MS = 450;
 
+/** The phone's `navigator.onLine` and its `online` / `offline` events (js/connectivity.ts). */
+function useOnline(): boolean {
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine !== false);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    sync();
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+  return online;
+}
+
 export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }: { maxWidth: number; paused?: boolean }) {
   const t = useT();
   const tk = useTokens();
@@ -84,7 +100,11 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
   const menuMaxH = useViewport((w, h) => activityMenuSize(ACTIVITY_SCALE.phone, w, h).maxH, open);
   const markState = busy && phase === "working" ? pickWorkingIndicatorToolPose(running[0]?.id ?? "stella") : "idle";
   const m = phoneGlass(tk);
-  const showLabel = busy && label !== null && maxWidth > HEIGHT * 2;
+  // No network: the pill says so (what's on screen is the saved history; a message sent now waits
+  // and goes out once the phone is back online). It takes the place of the task count meanwhile.
+  const offline = !useOnline();
+  const showLabel = !offline && busy && label !== null && maxWidth > HEIGHT * 2;
+  const showOffline = offline && maxWidth > HEIGHT * 2;
   const ariaLabel = busy && label ? t("app.chat.activityPill.openActivity", { label }) : t("app.chat.activityPill.openActivity", { label: pausedCount > 0 ? `${pausedCount} paused` : "Progress" });
 
   return (
@@ -98,7 +118,7 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
         minW={HEIGHT}
         maxW={maxWidth}
         pl={INSET}
-        pr={showLabel ? 16 : INSET}
+        pr={showLabel || showOffline ? 16 : INSET}
         gap={8}
         align="center"
         radius={HEIGHT / 2}
@@ -116,6 +136,13 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
         {showLabel ? (
           <box key={label} minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
             <TextShimmer text={label!} look={LABEL} active={!paused && !open && !closing} durationMs={1900} exclusiveGroup={CHAT_ACTIVITY_SHIMMER_GROUP} exclusivePriority={30} />
+          </box>
+        ) : null}
+        {showOffline ? (
+          <box key="offline" minW={0} shrink enter={{ opacity: 0, dur: 0.18 }} exit={{ opacity: 0, dur: 0.12 }}>
+            <text {...LABEL} color={tk.c.textMuted} maxLines={1}>
+              {t("app.chat.activityPill.offline")}
+            </text>
           </box>
         ) : null}
       </row>

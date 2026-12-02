@@ -5,6 +5,8 @@
 
 /// <reference path="./natives.d.ts" />
 
+import { isOnline, noteNetworkFailure, noteResponse, setConnectivityFetch } from "./connectivity";
+
 const g = globalThis as any;
 const N = __native;
 // Bun (the desktop host) defines these on its global; the web code reads them.
@@ -874,13 +876,14 @@ class RequestPoly {
   async arrayBuffer() { const b = await bodyBytes(this._body, this.headers); return (typeof b === "string" ? new TextEncoderPoly().encode(b) : b ?? new Uint8Array()).slice().buffer; }
 }
 
-type Pending = { resolve: (r: ResponsePoly) => void; reject: (e: unknown) => void; controller?: any; response?: ResponsePoly; sent?: (loaded: number, total: number) => void };
+type Pending = { resolve: (r: ResponsePoly) => void; reject: (e: unknown) => void; controller?: any; response?: ResponsePoly; sent?: (loaded: number, total: number) => void; url?: string; quiet?: boolean };
 const fetches = new Map<number, Pending>();
 let nextFetch = 1;
 g.__fetchEvent = (id: number, kind: string, a?: any, b?: any, c?: any) => {
   const p = fetches.get(id);
   if (!p) return;
   if (kind === "head") {
+    noteResponse();
     let controller: any;
     const stream = new ReadableStreamPoly({ start: (ctl: any) => { controller = ctl; }, cancel: () => { N.fetchAbort(id); fetches.delete(id); } });
     const r = new ResponsePoly(stream, { status: a, headers: b });
@@ -900,6 +903,8 @@ g.__fetchEvent = (id: number, kind: string, a?: any, b?: any, c?: any) => {
     if (p.response) p.controller?.error(err);
     else p.reject(err);
     fetches.delete(id);
+    // Failed before any response: maybe the phone is offline (js/connectivity.ts checks).
+    if (!p.response && !p.quiet && p.url) noteNetworkFailure(p.url);
   }
 };
 
@@ -930,7 +935,7 @@ g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise
   const body = bodyFile ? undefined : await bodyBytes(req._body, req.headers);
   const id = nextFetch++;
   return new Promise<ResponsePoly>((resolve, reject) => {
-    fetches.set(id, { resolve, reject, sent: init.__onUploadProgress });
+    fetches.set(id, { resolve, reject, sent: init.__onUploadProgress, url, quiet: init.__connectivityCheck === true });
     req.signal?.addEventListener("abort", () => {
       const p = fetches.get(id);
       fetches.delete(id);
@@ -942,6 +947,9 @@ g.fetch = async (input: string | URLPoly | RequestPoly, init: any = {}): Promise
     N.fetch(id, { url, method: req.method, headers: req.headers.toObject(), redirect: req.redirect, credentials: req.credentials, ...(bodyFile ? { bodyFile } : {}) }, body);
   });
 };
+
+// The connectivity checks go through the same natives, marked so their own failures don't start another.
+setConnectivityFetch((url, init) => g.fetch(url, { ...init, __connectivityCheck: true }));
 
 /**
  * A request whose body is a file on the phone, streamed natively, so the JS thread never reads or
@@ -1180,7 +1188,8 @@ g.navigator = {
   platform: N.env.platform === "ios" ? "iPhone" : "Linux armv8l",
   language: N.env.locale,
   languages: [N.env.locale],
-  onLine: true,
+  // Real, from the app's requests (js/connectivity.ts), with window `online` / `offline` events.
+  get onLine() { return isOnline(); },
   hardwareConcurrency: 6,
   maxTouchPoints: 5,
   vendor: N.env.platform === "ios" ? "Apple Computer, Inc." : "Google Inc.",

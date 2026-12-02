@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "오프라인",
         "idle": "활동",
         "longCall": "한 단계에서 {minutes}분",
         "openActivity": "{label} — 활동 열기",

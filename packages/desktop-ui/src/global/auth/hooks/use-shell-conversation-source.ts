@@ -38,8 +38,11 @@ export function useShellConversationSource({
     () => (handoffKey ? recallHandoff<ConversationSummary[]>(handoffKey) : undefined),
     [handoffKey],
   );
+  // The kept list stands in until the live one arrives, and also while it can't be fetched (no
+  // network at launch): the chat it names then opens from its cache instead of waiting on a list
+  // the server can't send. The live list replaces it as soon as a fetch succeeds.
   const cloudConversations: ConversationSummary[] | undefined =
-    recent.value ?? (recent.status === "loading" ? handedOver : undefined);
+    recent.value ?? (recent.status !== "ready" ? handedOver : undefined);
   const ownerGeneration = isCloudConversationReady ? session.ownerGeneration : null;
 
   const scopedCloudConversations = useMemo(

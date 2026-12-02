@@ -26,6 +26,8 @@ import { installLagReport } from "./lag-report";
 import { phoneChatEvidence } from "./chat-evidence";
 import { errorFrames, installDiagnostics } from "./diagnostics";
 import { StartupError, StartupGuard } from "../ui/phone/StartupError";
+import { recheckConnectivity } from "./connectivity";
+import { onPhoneEvent } from "../ui/native/app";
 
 const t0 = __native.now();
 let diagnostics: ReturnType<typeof installDiagnostics> | null = null;
@@ -69,6 +71,10 @@ try {
     dom.setVisible(visible);
     dom.setFocused(visible);
   });
+  // While offline, coming back to the front or the system's network-back event (Push's `online`,
+  // from NWPathMonitor / ConnectivityManager) checks the network at once instead of at the next retry.
+  onEngineEvent("app.visible", ({ visible }) => { if (visible) recheckConnectivity(); });
+  onPhoneEvent<{ kind?: string }>("push", (e) => { if (e.kind === "online") recheckConnectivity(); });
   const store = createStore((app as any).initialState?.() ?? {});
   (globalThis as any).stella = { store, useStore: makeUseStore(store), command, now, engine, on: onEngineEvent, windowPortal, pressedByKeys, views: createPhoneViews(), phone: { env, post: (m: object) => __native.post(JSON.stringify(m)) } };
   installBackButton();

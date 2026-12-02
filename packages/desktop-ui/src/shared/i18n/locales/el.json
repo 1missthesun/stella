@@ -31,6 +31,7 @@
     },
     "chat": {
       "activityPill": {
+        "offline": "Εκτός σύνδεσης",
         "idle": "Δραστηριότητα",
         "longCall": "{minutes} λ. σε ένα βήμα",
         "openActivity": "{label} — άνοιγμα δραστηριότητας",

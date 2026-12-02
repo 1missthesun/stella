@@ -113,11 +113,15 @@ const useOwnDeviceId = (enabled: boolean) => {
   }, [enabled]);
   return enabled ? deviceId : null;
 };
+const keepDraft = async (): Promise<boolean> => false;
+
 export function useFullShellChat({
   activeConversationId,
+  cloudSelectionUnconfirmed,
   isOnChatRoute,
 }: {
   activeConversationId: string | null;
+  cloudSelectionUnconfirmed: boolean;
   isOnChatRoute: boolean;
 }) {
   const { cloudFeaturesEnabled, cloudChatPaused, storageMode } = useChatStore();
@@ -242,10 +246,11 @@ export function useFullShellChat({
     [threadActivityRecords],
   );
   const piChat = usePiChat(ownConversationId);
-  useFirstRunWelcome(ownConversationId);
+  useFirstRunWelcome(cloudSelectionUnconfirmed ? null : ownConversationId);
   const cloudChat = useCloudChatBridge({
     conversationId: activeConversationId,
     enabled: cloudChatShown,
+    cloudSelectionUnconfirmed,
     localMessages: localPersistedMessages,
     localActivities,
     localFiles: localPersistedFiles,
@@ -254,7 +259,7 @@ export function useFullShellChat({
   useComposerPrewarm({
     conversationId: activeConversationId,
     composing,
-    enabled: cloudChatShown,
+    enabled: cloudFeaturesEnabled && !cloudSelectionUnconfirmed,
   });
   const isPrivateChat = storageMode === "local" && !remoteChat;
   const journalState = cloudChat.conversation.state;
@@ -456,9 +461,9 @@ export function useFullShellChat({
     },
     [accountScope],
   );
-  const sendWhenSignedIn = cloudChat.sendsThroughJournal
-    ? cloudChat.sendMessage
-    : localSendMessage;
+  const sendWhenSignedIn = cloudSelectionUnconfirmed
+    ? keepDraft
+    : cloudChat.sendsThroughJournal ? cloudChat.sendMessage : localSendMessage;
   const sendWhenSignedInRef = useRef(sendWhenSignedIn);
   sendWhenSignedInRef.current = sendWhenSignedIn;
   const signedOutWebsite =
@@ -503,15 +508,13 @@ export function useFullShellChat({
       }),
     [composerMessageStore],
   );
-  const sendMessage = cloudChatPaused
-    ? queueWhilePaused
-    : signedOutWebsite
-      ? holdSignedOutWebsiteSend
-      : cloudChat.sendsThroughJournal
-        ? cloudChat.sendMessage
-        : localSendMessage;
+  const sendMessage = cloudSelectionUnconfirmed
+    ? keepDraft
+    : cloudChatPaused
+      ? queueWhilePaused
+      : signedOutWebsite ? holdSignedOutWebsiteSend : sendWhenSignedIn;
   useEffect(() => {
-    if (!platformCapabilities.website || !cloudFeaturesEnabled || !activeConversationId) return;
+    if (!platformCapabilities.website || !cloudFeaturesEnabled || cloudSelectionUnconfirmed || !activeConversationId) return;
     dismissHeldSendNotice();
     // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
     const staged = takeStagedSend();
@@ -520,7 +523,7 @@ export function useFullShellChat({
       return;
     }
     void retryHeldSend();
-  }, [activeConversationId, cloudFeaturesEnabled, sendAfterSignIn]);
+  }, [activeConversationId, cloudFeaturesEnabled, cloudSelectionUnconfirmed, sendAfterSignIn]);
   // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
   // to send again, never waiting unseen for a later sign-in.
   useEffect(() => {
@@ -532,7 +535,7 @@ export function useFullShellChat({
   const flushingWaitingRef = useRef<string | null>(null);
   const flushedWaitingCountRef = useRef(0);
   useEffect(() => {
-    if (!cloudFeaturesEnabled || cloudChatPaused || !activeConversationId) return;
+    if (!cloudFeaturesEnabled || cloudChatPaused || cloudSelectionUnconfirmed || !activeConversationId) return;
     const next = waitingMessages[0];
     if (!next) {
       if (flushedWaitingCountRef.current > 0) {
@@ -568,6 +571,7 @@ export function useFullShellChat({
     activeConversationId,
     cloudChatPaused,
     cloudFeaturesEnabled,
+    cloudSelectionUnconfirmed,
     isStreaming,
     sendWhenSignedIn,
     tPlural,
@@ -650,7 +654,7 @@ export function useFullShellChat({
     sendAgentInputMessage,
     sendMessageWithContext,
   } = useAgentInputRouting({
-    activeConversationId,
+    activeConversationId: cloudSelectionUnconfirmed ? null : activeConversationId,
     sendMessage,
   });
   useStellaSendMessageBridge({
@@ -786,7 +790,7 @@ export function useFullShellChat({
   // The draft's text is left to the composer (it follows the draft anyway): following it here
   // would re-render the whole chat on the first character and on clearing the draft.
   const submitWith = (hasMessage: boolean) =>
-    deriveComposerState({
+    !cloudSelectionUnconfirmed && deriveComposerState({
       hasMessage,
       chatContext,
       selectedText,

@@ -5,17 +5,20 @@ import { ChatMessagesContext } from "@/context/chat-messages-context";
 
 type ChatRuntimeProviderProps = {
   activeConversationId: string | null;
+  cloudSelectionUnconfirmed: boolean;
   isOnChatRoute: boolean;
   children: ReactNode;
 };
 
 export function ChatRuntimeProvider({
   activeConversationId,
+  cloudSelectionUnconfirmed,
   isOnChatRoute,
   children,
 }: ChatRuntimeProviderProps) {
   const { runtime, messages } = useFullShellChat({
     activeConversationId,
+    cloudSelectionUnconfirmed,
     isOnChatRoute,
   });
 

@@ -13,6 +13,7 @@ import {
 import { useAuthSessionState } from "./use-auth-session-state";
 import { reportCloudReadiness } from "@/features/cloud/cloud-readiness-timing";
 import {
+  forgetOwnerResume,
   isAccountScope,
   readOwnerGeneration,
   rememberOwnerGeneration,
@@ -61,17 +62,20 @@ export function useCloudConversationSession() {
   const confirmedOwnerGeneration = identityConfirmed
     ? (identity?.ownerGeneration ?? null)
     : null;
+  const cachedOwnerRejected = ownerError?.reason === "account_resetting" || ownerError?.retryable === false;
   useEffect(() => {
-    if (confirmedOwnerGeneration) {
+    if (cachedOwnerRejected) {
+      forgetOwnerResume(session.cacheScope);
+    } else if (confirmedOwnerGeneration) {
       rememberOwnerGeneration(session.cacheScope, confirmedOwnerGeneration);
     }
-  }, [confirmedOwnerGeneration, session.cacheScope]);
+  }, [cachedOwnerRejected, confirmedOwnerGeneration, session.cacheScope]);
   const awaitingOwner =
     typeof window !== "undefined" &&
     Boolean(window.desktop?.cloudConversationCache) &&
     shouldConfirmIdentity &&
     !identityConfirmed &&
-    ownerError?.retryable !== false;
+    !cachedOwnerRejected;
   const pausedOwnerGeneration =
     (authBootstrap.status === "reauth_required" || awaitingOwner) &&
     session.hasConnectedAccount &&

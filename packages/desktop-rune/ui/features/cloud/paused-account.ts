@@ -24,13 +24,22 @@ export const rememberOwnerGeneration = (
 ): void => {
   if (!isAccountScope(accountScope) || !ownerGeneration) return;
   const key = scopeKey(GENERATION_PREFIX, accountScope);
-  if (uiState.getItem(key) !== ownerGeneration) uiState.setItem(key, ownerGeneration);
+  const previous = uiState.getItem(key);
+  if (previous === ownerGeneration) return;
+  if (previous) uiState.removeItem(scopeKey(ACTIVE_CONVERSATION_PREFIX, accountScope));
+  uiState.setItem(key, ownerGeneration);
 };
 
 export const readOwnerGeneration = (accountScope: string): string | null =>
   isAccountScope(accountScope)
     ? uiState.getItem(scopeKey(GENERATION_PREFIX, accountScope))
     : null;
+
+export const forgetOwnerResume = (accountScope: string): void => {
+  if (!isAccountScope(accountScope)) return;
+  uiState.removeItem(scopeKey(GENERATION_PREFIX, accountScope));
+  uiState.removeItem(scopeKey(ACTIVE_CONVERSATION_PREFIX, accountScope));
+};
 
 export type WaitingMessage = { id: string; text: string; createdAtMs: number };
 

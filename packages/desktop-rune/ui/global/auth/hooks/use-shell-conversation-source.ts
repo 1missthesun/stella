@@ -25,8 +25,9 @@ export function useShellConversationSource({
     "conversations.recent",
     isCloudConversationReady ? {} : "skip",
   );
+  const hasNativeCache = typeof window !== "undefined" && Boolean(window.desktop?.cloudConversationCache);
   const handoffKey =
-    isCloudConversationReady && ownerSubject
+    !hasNativeCache && isCloudConversationReady && ownerSubject
       ? `conversations.recent:${accountScope}:${ownerSubject}`
       : null;
   useEffect(() => {

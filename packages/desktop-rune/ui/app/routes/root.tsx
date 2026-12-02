@@ -223,6 +223,11 @@ export function RootLayout() {
     cloudConversations === undefined ||
     (isOnChatRoute ? routeOwnershipIsLoading : mainOwnershipIsLoading);
   const awaitingCloudSelection = isAuthLoading || shellConversationSelectionIsLoading;
+  const cloudSelectionUnconfirmed =
+    !isPrivate &&
+    authBootstrapStatus === "ready" &&
+    cloudSession.sessionGate.hasSession &&
+    (!isCloudConversationReady || awaitingCloudSelection);
   const canResumeSavedConversation =
     !isPrivate &&
     (cloudSession.isCloudConversationPaused ||
@@ -252,6 +257,7 @@ export function RootLayout() {
           ownerSubject,
         })
       : cachedConversationId;
+  const confirmedConversationId = cloudSelectionUnconfirmed ? null : conversationId;
 
   const settledAccountScope = cloudSession.sessionGate.sessionIsLoading
     ? null
@@ -278,10 +284,10 @@ export function RootLayout() {
   ]);
 
   useLayoutEffect(() => {
-    if (state.conversationId !== conversationId) {
-      setConversationId(conversationId);
+    if (state.conversationId !== confirmedConversationId) {
+      setConversationId(confirmedConversationId);
     }
-  }, [conversationId, setConversationId, state.conversationId]);
+  }, [confirmedConversationId, setConversationId, state.conversationId]);
 
   const retryMainConversation = useCallback(() => {
     refreshedMainConversationRef.current = null;
@@ -338,9 +344,9 @@ export function RootLayout() {
   ]);
 
   useEffect(() => {
-    if (!conversationId || isAuthLoading || !isCloudConversationReady) return;
-    writeActiveCloudConversationIdCache(accountScope, conversationId);
-  }, [accountScope, isCloudConversationReady, conversationId, isAuthLoading]);
+    if (!confirmedConversationId || !isCloudConversationReady) return;
+    writeActiveCloudConversationIdCache(accountScope, confirmedConversationId);
+  }, [accountScope, isCloudConversationReady, confirmedConversationId]);
 
   useLastLocationRestore(router);
   usePersistLastLocation(router);
@@ -408,19 +414,20 @@ export function RootLayout() {
       <SignedOutLocalSync
         signedIn={authBootstrapStatus === "ready"}
         isPrivate={isPrivate}
-        conversationId={conversationId}
+        conversationId={confirmedConversationId}
       />
       <ChatRuntimeProvider
         activeConversationId={conversationId}
+        cloudSelectionUnconfirmed={cloudSelectionUnconfirmed}
         isOnChatRoute={isOnChatRoute}
       >
         {platformCapabilities.nativeBridges ? (
-          <ChatMessageAlerts conversationId={conversationId} isOnChatRoute={isOnChatRoute} />
+          <ChatMessageAlerts conversationId={confirmedConversationId} isOnChatRoute={isOnChatRoute} />
         ) : null}
         {platformCapabilities.nativeBridges && platformCapabilities.onboarding ? (
           <UsageNudges />
         ) : null}
-        <RootChrome conversationId={conversationId} />
+        <RootChrome conversationId={conversationId} confirmedConversationId={confirmedConversationId} />
       </ChatRuntimeProvider>
     </>
   );
@@ -461,7 +468,10 @@ function RuntimeChatColumn({ conversationId }: { conversationId: string | null }
 }
 
 /** desktop-ui's `RootChrome`: the chat surface and route outlet under the top bar, the stage, and the shell's dialogs. */
-function RootChrome({ conversationId }: { conversationId: string | null }) {
+function RootChrome({ conversationId, confirmedConversationId }: {
+  conversationId: string | null;
+  confirmedConversationId: string | null;
+}) {
   const navigate = useNavigate();
   const activeDialog = useRouterState({ select: (s) => (s.location.search as { dialog?: "auth" | "connect" }).dialog });
   const composer = useChatComposer();
@@ -570,8 +580,8 @@ function RootChrome({ conversationId }: { conversationId: string | null }) {
 
   return (
     <>
-      <CompanionBridge conversationId={conversationId} />
-      <AppSourceNotifications conversationId={conversationId} />
+      <CompanionBridge conversationId={confirmedConversationId} />
+      <AppSourceNotifications conversationId={confirmedConversationId} />
       <EmailNotifications />
       <MemorySyncNotifications />
       <SavedValuesNotifications />

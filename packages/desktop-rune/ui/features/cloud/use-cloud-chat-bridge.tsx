@@ -293,6 +293,7 @@ export type CloudChatBridge = {
 export function useCloudChatBridge({
   conversationId,
   enabled,
+  cloudSelectionUnconfirmed,
   localMessages,
   localActivities,
   localFiles,
@@ -300,6 +301,7 @@ export function useCloudChatBridge({
 }: {
   conversationId: string | null;
   enabled: boolean;
+  cloudSelectionUnconfirmed: boolean;
   localMessages: MessageRecord[];
   localActivities: EventRecord[];
   localFiles: EventRecord[];
@@ -322,12 +324,13 @@ export function useCloudChatBridge({
   );
   const conversation = useConversation(
     enabled ? conversationId : null,
+    cloudSelectionUnconfirmed,
     decoratePrompt,
     onSent,
   );
   const remote = isRemoteConversation(conversationId);
   const cloudActivity = useCloudConversationActivity(
-    enabled && !remote ? conversationId : null,
+    enabled && !remote && !cloudSelectionUnconfirmed ? conversationId : null,
   );
   const isAwaitingFirstHistory = Boolean(
     enabled &&

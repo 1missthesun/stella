@@ -381,6 +381,7 @@ const settlePendingStops = (
 
 export const useConversation = (
   conversationId: string | null,
+  cloudSelectionUnconfirmed: boolean,
   decoratePrompt: (
     prompt: string,
     attachments: readonly CloudAttachment[],
@@ -397,18 +398,18 @@ export const useConversation = (
     pausedOwnerGeneration,
   } = useCloudConversationSession();
   const storageMode = useChatStorageMode();
+  const remote = isRemoteConversation(conversationId);
   const isCloudConversationReady = authCloudReady && storageMode === "cloud";
   const paused =
-    !isCloudConversationReady &&
-    isCloudConversationPaused &&
-    storageMode === "cloud";
+    !remote &&
+    storageMode === "cloud" &&
+    (cloudSelectionUnconfirmed || (!isCloudConversationReady && isCloudConversationPaused));
   const ownerGeneration = isCloudConversationReady
     ? liveOwnerGeneration
     : paused
       ? pausedOwnerGeneration
       : null;
   const webShell = isWebShell();
-  const remote = isRemoteConversation(conversationId);
   const queue = remote ? remotePendingPrompts : pendingPrompts;
   const authority = useMemo<CloudConversationOutboxAuthority | null>(() => {
     if (remote) return REMOTE_OUTBOX_AUTHORITY;
@@ -420,6 +421,8 @@ export const useConversation = (
     : null;
   const activeAuthorityKeyRef = useRef(activeAuthorityKey);
   activeAuthorityKeyRef.current = activeAuthorityKey;
+  const dispatchAllowedRef = useRef(!paused);
+  dispatchAllowedRef.current = !paused;
   const activatedAuthorityKeyRef = useRef<string | null>(null);
   const dispatchByTurnRef = useRef(new Map<string, string>());
   const cloudEngine = useCloudEngines(isCloudConversationReady);
@@ -504,6 +507,7 @@ export const useConversation = (
 
   const dispatch = useCallback(
     async (entry: PendingPrompt): Promise<void> => {
+      if (!dispatchAllowedRef.current) return;
       if (entry.accountScope === REMOTE_OUTBOX_AUTHORITY.accountScope) {
         await dispatchToComputer(entry);
         return;
@@ -758,13 +762,13 @@ export const useConversation = (
 
   useEffect(() => {
     const httpOrigin = config.httpOrigin;
-    if (remote || !authority || !httpOrigin) return;
+    if (paused || remote || !authority || !httpOrigin) return;
     const authorityKey = `${authority.accountScope}\u0000${authority.ownerGeneration}`;
     const run = () =>
-      settlePendingStops(authority, httpOrigin, () => activeAuthorityKeyRef.current === authorityKey);
+      settlePendingStops(authority, httpOrigin, () => dispatchAllowedRef.current && activeAuthorityKeyRef.current === authorityKey);
     run();
     return pendingStops.subscribe(run);
-  }, [authority, config.httpOrigin, remote]);
+  }, [authority, config.httpOrigin, paused, remote]);
 
   useEffect(() => {
     if (paused) return;
@@ -800,6 +804,7 @@ export const useConversation = (
       context?: CloudTurnContext,
       files?: readonly RemoteTurnFile[],
     ): Promise<void> => {
+      if (cloudSelectionUnconfirmed) return;
       if (remote) {
         if (!authority || !conversationId) return;
         const text = prompt.trim();
@@ -868,6 +873,7 @@ export const useConversation = (
       paused,
       authority,
       cloudSelection,
+      cloudSelectionUnconfirmed,
       conversationId,
       decoratePrompt,
       dispatch,
@@ -879,6 +885,7 @@ export const useConversation = (
 
   const retrySend = useCallback(
     async (clientMsgId: string): Promise<void> => {
+      if (!dispatchAllowedRef.current) return;
       const entry = pending.find(
         (candidate) => candidate.clientMsgId === clientMsgId,
       );
@@ -909,7 +916,7 @@ export const useConversation = (
   );
   const cancelPending = useCallback(
     async (clientMsgId: string): Promise<boolean> => {
-      if (!authority) return false;
+      if (!dispatchAllowedRef.current || !authority) return false;
       const entry = queue.find(authority, clientMsgId);
       if (!entry) return false;
       if (entry.send.kind === "queued" && !entry.send.offered) {
@@ -958,6 +965,7 @@ export const useConversation = (
   );
   const cancelTurn = useCallback(
     async (turnId: string): Promise<boolean> => {
+      if (!dispatchAllowedRef.current) return false;
       if (remote) return store?.cancelTurn(turnId) ?? false;
       const journalDispatchId = state.records.find(
         (record) =>

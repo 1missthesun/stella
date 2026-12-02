@@ -244,8 +244,17 @@ function useSentRowRising(arrivedAt: number | undefined): boolean {
 const TimelineRow = memo(
   function TimelineRow({ item, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
     const rising = useSentRowRising(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
+    const leaving = item.type === "message" && item.row.kind === "user" && item.row.voice === "leaving";
     return (
-      <col id={`chat-row:${item.id}`} w="full" arrivesWhole={item.type === "message"} raise={rising || undefined}>
+      <col
+        id={`chat-row:${item.id}`}
+        w="full"
+        arrivesWhole={item.type === "message"}
+        raise={rising || undefined}
+        // A sent dictation with nothing to send closes its row on the growth spring as its bubble
+        // fades (`voiceSends`), so the chat settles back before the row goes.
+        h={leaving ? 0 : undefined}
+      >
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />
         ) : item.type === "working-indicator" ? (

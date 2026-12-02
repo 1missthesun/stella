@@ -50,6 +50,7 @@ import type {
   AssistantRowViewModel,
   EventRowViewModel,
   UserRowViewModel,
+  VoiceRowState,
 } from "@/features/chat/conversation-row-types";
 import {
   getDisplayMessageText,
@@ -68,6 +69,12 @@ const sendFailureOf = (payload: unknown): string | undefined => {
       ? Reflect.get(payload, "sendFailed")
       : undefined;
   return typeof value === "string" && value ? value : undefined;
+};
+
+const voiceOf = (payload: unknown): VoiceRowState | undefined => {
+  const value =
+    payload && typeof payload === "object" ? Reflect.get(payload, "voice") : undefined;
+  return value === "transcribing" || value === "failed" || value === "leaving" ? value : undefined;
 };
 
 const getMessagePayload = (
@@ -722,6 +729,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           ...(sendFailureOf(message.payload)
             ? { sendFailed: sendFailureOf(message.payload)! }
             : {}),
+          ...(voiceOf(message.payload) ? { voice: voiceOf(message.payload)! } : {}),
           ...(getChannelEnvelope(message)
             ? { channelEnvelope: getChannelEnvelope(message) }
             : {}),

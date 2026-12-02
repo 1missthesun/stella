@@ -18,6 +18,8 @@ import type { ScheduleNoticeCard } from "@stella/contracts/schedule-notice";
 import type { ReplyRef } from "@stella/contracts/reply-refs";
 import type { UserAskRecord } from "@stella/contracts/user-ask-deck";
 
+export type VoiceRowState = "transcribing" | "failed" | "leaving";
+
 export type UserRowViewModel = {
   kind: "user";
   id: string;
@@ -35,6 +37,8 @@ export type UserRowViewModel = {
   reactionAt?: number;
   attachments: Attachment[];
   sendFailed?: string;
+  /** A dictation sent before its transcript is in (`voiceSends`): its bubble shows a waveform, or Retry once it failed. */
+  voice?: VoiceRowState;
   channelEnvelope?: ChannelEnvelope;
   hidden?: boolean;
   spawnedThreadIds?: string[];

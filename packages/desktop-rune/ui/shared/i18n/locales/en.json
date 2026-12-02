@@ -966,7 +966,14 @@
       "stopAndTranscribe": "Stop and transcribe",
       "stopAndTranscribeLabel": "Stop dictation and transcribe",
       "stopTranscribeSend": "Stop, transcribe, and send",
-      "stopTranscribeSendLabel": "Stop dictation, transcribe, and send"
+      "stopTranscribeSendLabel": "Stop dictation, transcribe, and send",
+      "voiceBubble": {
+        "failed": "Couldn't transcribe",
+        "remove": "Remove",
+        "retry": "Retry",
+        "retryLabel": "Transcribe your voice message again",
+        "transcribing": "Transcribing your voice message"
+      }
     },
     "voice": {
       "needsSetupTitle": "Voice needs setup",

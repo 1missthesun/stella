@@ -42,6 +42,8 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { UserMessageBody } from "./UserMessageBody";
+import { useVoiceMorph, VoiceFailedMark, VoiceRetry, VoiceWave } from "./VoiceSendBubble";
+import { CHAT_GLIDE } from "./glide";
 import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
 import { UserAskRecordCard } from "./UserAskRecordCard";
@@ -271,6 +273,8 @@ function AttachmentImage({ attachment, index, safeUrl }: { attachment: Attachmen
 
 /** desktop-ui pops a sent bubble from its bottom right (`transform-origin: right bottom`) and a reply from its bottom left. */
 const USER_POP_ORIGIN: [number, number] = [1, 1];
+/** A sent dictation's text fading in as its bubble lands (`useVoiceMorph`). */
+const TEXT_IN = { dur: 0.2, bounce: 0 } as const;
 const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
 
 const reactionLook = (t: ReturnType<typeof useTokens>) => derive(t, "reaction", (k) => ({ fill: k.c.surfaceInset, border: k.c.background }));
@@ -283,6 +287,13 @@ export const UserMessageRow = memo(
     // Opaque from its first frame: a sent bubble rises over the composer's notice and glass
     // (`useSentRowRising`), and fading in would show them through it. It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
+    // A dictation sent before its transcript (`voiceSends`): its bubble shows a waveform, which
+    // fades out where it is once the transcript lands; then the text's bubble flies from the
+    // waveform's (`matched`), so its fill springs to the text's width and height as one shape. A
+    // growth row's contents snap to their height, so a resize in place would jump.
+    const voice = row.voice;
+    const { wasVoice, waveFading, textHeld } = useVoiceMorph(voice);
+    const showsVoice = Boolean(voice) || waveFading;
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
     const guardPress = useBubblePressGuard();
@@ -340,15 +351,18 @@ export const UserMessageRow = memo(
         w="full"
         gap={PART_GAP}
         hoverGroup
-        onContextMenu={userMenu}
+        onContextMenu={voice ? undefined : userMenu}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
-        {text.trim() || chips.length > 0 || tiles.length > 0 ? (
+        {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
-            <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />
-            {text.trim() ? (
+            {showsVoice ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
+            {text.trim() || voice ? (
               <col
+                key={showsVoice ? "voice" : "text"}
+                matched={wasVoice ? `voice-bubble:${row.id}` : undefined}
+                matchedInPlace={wasVoice || undefined}
                 maxW={surface.user.maxW}
                 minW={0}
                 w="fit"
@@ -358,8 +372,12 @@ export const UserMessageRow = memo(
                 radius={surface.user.radius}
                 fill={tokens.c.chatUserBubbleFill}
                 loop={pop.loop}
-                onContextMenu={userMenu}
-                onPress={guardPress}
+                opacity={voice === "leaving" ? 0 : 1}
+                scale={voice === "leaving" ? 0.84 : 1}
+                origin={USER_POP_ORIGIN}
+                motion={wasVoice ? CHAT_GLIDE : undefined}
+                onContextMenu={voice ? undefined : userMenu}
+                onPress={voice ? undefined : guardPress}
               >
                 {reaction ? (
                   <box
@@ -389,13 +407,22 @@ export const UserMessageRow = memo(
                     )}
                   </box>
                 ) : null}
-                <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                  <UserMessageBody text={text} />
-                </ChatTextColor.Provider>
+                {voice === "failed" ? (
+                  <VoiceRetry id={row.id} />
+                ) : showsVoice ? (
+                  <VoiceWave fading={waveFading} />
+                ) : (
+                  <box key="text" w="full" minW={0} opacity={textHeld ? 0 : 1} motion={wasVoice ? TEXT_IN : undefined}>
+                    <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
+                      <UserMessageBody text={text} />
+                    </ChatTextColor.Provider>
+                  </box>
+                )}
               </col>
             ) : null}
           </row>
         ) : null}
+        {voice === "failed" ? <VoiceFailedMark id={row.id} /> : null}
         {row.sendFailed ? <SendFailedMark clientMsgId={row.id} reason={row.sendFailed} /> : null}
       </col>
     );

@@ -147,6 +147,8 @@ export type CloudConversationView = {
     prompt: string,
     context?: CloudTurnContext,
     files?: readonly RemoteTurnFile[],
+    /** The message's id when its bubble already shows under it (a sent dictation, `voiceSends`). */
+    clientMsgId?: string,
   ) => Promise<void>;
   retrySend: (clientMsgId: string) => Promise<void>;
   dismissSend: (clientMsgId: string) => void;
@@ -803,13 +805,14 @@ export const useConversation = (
       prompt: string,
       context?: CloudTurnContext,
       files?: readonly RemoteTurnFile[],
+      requestedClientMsgId?: string,
     ): Promise<void> => {
       if (cloudSelectionUnconfirmed) return;
       if (remote) {
         if (!authority || !conversationId) return;
         const text = prompt.trim();
         if (!text && !files?.length) return;
-        const clientMsgId = newClientMsgId();
+        const clientMsgId = requestedClientMsgId ?? newClientMsgId();
         const entry = remotePendingPrompts.add(authority, clientMsgId, text, conversationId, {
           requestedConversationId: conversationId,
           prompt: text,
@@ -836,7 +839,7 @@ export const useConversation = (
       ) {
         return;
       }
-      const clientMsgId = newClientMsgId();
+      const clientMsgId = requestedClientMsgId ?? newClientMsgId();
       const selectedExecution =
         getCloudExecutionSelectionSnapshot() ?? cloudSelection ?? null;
       if (!authority) return;

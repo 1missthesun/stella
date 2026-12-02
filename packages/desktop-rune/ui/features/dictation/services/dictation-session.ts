@@ -392,6 +392,8 @@ export class DictationSession {
   private noiseFloor = 0;
   private lastVoiceAt = 0;
   private marks: Record<string, number> = {};
+  /** The recording (as WAV) whose transcription failed, kept so it can be transcribed again (`retranscriber`). */
+  private failedWav: ArrayBuffer | null = null;
 
   isActive(): boolean {
     return (
@@ -409,6 +411,7 @@ export class DictationSession {
     this.pressedAt = performance.now();
     this.marks = {};
     this.callbacks = callbacks;
+    this.failedWav = null;
     this.cancelled = false;
     this.stopRequested = false;
     this.needsKey = false;
@@ -515,12 +518,15 @@ export class DictationSession {
       return;
     }
 
+    // Taken whole here (it empties the recording) and kept if transcribing it fails, for a retry.
+    const speech = recording.hasSpeech();
+    const wav = recording.toWav();
     try {
       const transcript = this.onDevice
         ? await this.finishOnDevice()
         : this.streaming
-          ? await this.finishStreamed(recording, controller.signal)
-          : await transcribeDictation(recording.toWav(), controller.signal);
+          ? await this.finishStreamed(wav, speech, controller.signal)
+          : await transcribeDictation(wav, controller.signal);
       if (this.cancelled || !transcript) {
         this.settleCancelled();
         return;
@@ -533,6 +539,7 @@ export class DictationSession {
         return;
       }
       console.error("[dictation] transcription failed:", err);
+      if (speech) this.failedWav = wav;
       this.setState("error", (err as Error).message);
     } finally {
       if (this.transcription === controller) this.transcription = null;
@@ -559,6 +566,24 @@ export class DictationSession {
       return;
     }
     await this.stop();
+  }
+
+  /**
+   * From here on the session's outcome goes to `callbacks` instead of the composer that started
+   * it: a dictation sent before its transcript is in (`voiceSends`) finishes on its own while the
+   * composer is free for the next message.
+   */
+  handOff(callbacks: DictationCallbacks): void {
+    this.callbacks = callbacks;
+  }
+
+  /** Transcribes the recording whose transcription failed again; null when none was kept. */
+  retranscriber(): (() => Promise<string>) | null {
+    const wav = this.failedWav;
+    if (!wav) return null;
+    return async () => {
+      return await transcribeRecording(wav, new AbortController().signal);
+    };
   }
 
   private settleCancelled(): void {
@@ -746,6 +771,7 @@ export class DictationSession {
       return;
     }
     console.error("[dictation] relay failed while recording:", error);
+    if (this.recording.hasSpeech()) this.failedWav = this.recording.toWav();
     await this.cleanup();
     this.setState("error", error.message);
   }
@@ -792,12 +818,11 @@ export class DictationSession {
   }
 
   private async finishStreamed(
-    recording: PcmRecording,
+    wav: ArrayBuffer,
+    speech: boolean,
     signal: AbortSignal,
   ): Promise<string> {
     const stream = this.stream;
-    const speech = recording.hasSpeech();
-    const wav = recording.toWav();
     const batch = new AbortController();
     const abortBatch = () => batch.abort();
     signal.addEventListener("abort", abortBatch, { once: true });

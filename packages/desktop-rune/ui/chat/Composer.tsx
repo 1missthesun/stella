@@ -8,6 +8,7 @@ import { attachPastedText, shouldAttachPastedText } from "@/features/chat/lib/pa
 import { PASTE_AS_ATTACHMENT_MIN_CHARS, PASTE_AS_ATTACHMENT_MIN_LINES } from "@stella/contracts/pasted-text";
 import { findDelegatedModelMentions } from "@stella/contracts/model-mentions";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
+import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
 import { useDictationPaste } from "@/features/dictation/hooks/use-dictation-paste";
 import { DictationCancelButton, DictationRecordingBar } from "./DictationRecordingBar";
 import { applyComposerModelMention, findComposerModelMentionTrigger, type ComposerModelMentionMenuHandle, type ComposerModelMentionOption, type ComposerModelMentionTrigger } from "@/app/chat/ComposerModelMentionMenu";
@@ -85,6 +86,8 @@ type ComposerProps = {
   focusRequestId?: number;
   conversationId: string | null;
   onSend: () => void;
+  /** Send pressed on a dictation: the draft goes as a sent voice bubble at once (`voiceSends`). */
+  onSendVoice?: () => VoiceSendTarget | null;
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
@@ -195,6 +198,7 @@ function ComposerImpl({
   focusRequestId,
   conversationId,
   onSend,
+  onSendVoice,
   onStop,
   isDragOver = false,
   replyPeek,
@@ -217,12 +221,15 @@ function ComposerImpl({
 
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
+  const onSendVoiceRef = useRef(onSendVoice);
+  onSendVoiceRef.current = onSendVoice;
   const focusInput = useCallback(() => void rune().focus(inputId), [inputId]);
 
   const dictation = useDictation({
     setMessage,
     onTranscriptCommitted: focusInput,
     onCommit: () => onSendRef.current(),
+    onSendVoice: () => onSendVoiceRef.current?.() ?? null,
   });
 
   const submitComposer = () => {

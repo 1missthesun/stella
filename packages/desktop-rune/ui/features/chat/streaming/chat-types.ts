@@ -20,4 +20,6 @@ export type SendMessageArgs = {
   onOptimisticStart?: () => void
   onRestore?: () => void
   metadata?: MessageMetadata
+  /** The sent message's id, when its bubble already shows under it (a dictation sent before its transcript, `voiceSends`). */
+  clientMessageId?: string
 }

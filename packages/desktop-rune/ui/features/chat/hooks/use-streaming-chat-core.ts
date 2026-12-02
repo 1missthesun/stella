@@ -289,7 +289,7 @@ export function useStreamingChatCore({
       const platform = getPlatform();
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const requestLocale = locale;
-      const optimisticUserMessageId = createLocalMessageId();
+      const optimisticUserMessageId = options.clientMessageId ?? createLocalMessageId();
       const optimisticText = visibleUserMessageText(cleanedText);
 
       const messageTimestamp = serverNow();

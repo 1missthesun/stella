@@ -191,6 +191,8 @@ export type ComposerTextareaProps = {
   tone?: "default" | "orb";
   grow?: number;
   minH?: number;
+  /** Lines the field keeps open even when its text takes fewer. */
+  minLines?: number;
   pt?: number;
   pb?: number;
   px?: number;

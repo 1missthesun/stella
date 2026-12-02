@@ -286,9 +286,11 @@ final class SetupReport {
         return out
     }
 
-    /// The next attempt number of this install's setup, or nil when the folder can't be written.
-    private func claimAttempt() -> Int? {
-        let folder = dataDir.appendingPathComponent("telemetry/setup-attempts").path
+    /// The next attempt number of this install's setup (one folder per id), or nil when there is no
+    /// id or the folder can't be written.
+    private func claimAttempt(id: String?) -> Int? {
+        guard let id, Self.isInstallId(id) else { return nil }
+        let folder = dataDir.appendingPathComponent("telemetry/setup-attempts/\(id)").path
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         for n in 1...Self.attemptsMax {
@@ -326,8 +328,7 @@ final class SetupReport {
         // The install id Stella will count under, from the start, and which start this is.
         var attempt: Int?
         if stage == .install && enabled {
-            _ = installId()
-            attempt = claimAttempt()
+            attempt = claimAttempt(id: installId())
         }
         lock.unlock()
         // Counted as it starts, so an install that never says how it ended still shows.

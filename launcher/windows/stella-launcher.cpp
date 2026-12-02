@@ -6991,9 +6991,11 @@ static string setupInstallId() {
     return out;
 }
 
-// The next attempt number of this install's setup, or 0 when the folder can't be written.
-static int setupClaimAttempt() {
-    wstring folder = setupDataDir() + L"\\telemetry\\setup-attempts";
+// The next attempt number of this install's setup (one folder per id), or 0 when there is no id
+// or the folder can't be written.
+static int setupClaimAttempt(const string &id) {
+    if (!setup_is_install_id(id.c_str())) return 0;
+    wstring folder = setupDataDir() + L"\\telemetry\\setup-attempts\\" + wide(id);
     mkdirs(folder);
     if (!isDir(folder)) return 0;
     for (int n = 1; n <= SETUP_ATTEMPTS_MAX; n++) {
@@ -7164,8 +7166,7 @@ static void setupBegin(int stage, const char *step) {
         setupStageSave(stage);
         // The install id Stella will count under, from the start, and which start this is.
         if (stage == SetupInstall && setupCountsEnabled()) {
-            setupInstallId();
-            attempt = setupClaimAttempt();
+            attempt = setupClaimAttempt(setupInstallId());
         }
     }
     // Counted as it starts, so an install that never says how it ended still shows.

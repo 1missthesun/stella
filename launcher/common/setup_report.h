@@ -179,10 +179,12 @@ static int setup_strip_startup(char *json) {
  *   it is moved aside and replaced (by the older id when there is one).
  * - anonymous-counts.json mirrors the id for apps and launchers from before
  *   install-id; a launcher creates it only when it is not there.
- * Each install:started also claims the next attempt number: the lowest n in
- * 1..SETUP_ATTEMPTS_MAX whose <data>/telemetry/setup-attempts/<n> this process
- * creates exclusively, SETUP_ATTEMPTS_MAX once all are taken, none (left out of
- * the count) when the folder can't be written. Only while the counts are on. */
+ * Each install:started also claims the next attempt number, after the id is
+ * resolved: the lowest n in 1..SETUP_ATTEMPTS_MAX whose
+ * <data>/telemetry/setup-attempts/<id>/<n> this process creates exclusively,
+ * SETUP_ATTEMPTS_MAX once all are taken. Numbered per id, so an id replaced after
+ * damage starts again at 1. None (the started count goes without it) when there
+ * is no id right now or the folder can't be written. Only while the counts are on. */
 
 #define SETUP_ID_SETTLE_MS 30000LL
 #define SETUP_ATTEMPTS_MAX 99

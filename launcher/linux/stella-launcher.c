@@ -6370,10 +6370,14 @@ done:
     return out;
 }
 
-/* The next attempt number of this install's setup, or 0 when the folder can't be written. */
-static int setup_claim_attempt(void) {
-    char *dir = setup_data_dir(), *folder = xasprintf("%s/telemetry/setup-attempts", dir);
+/* The next attempt number of this install's setup (one folder per id), or 0 when there is no id
+ * or the folder can't be written. */
+static int setup_claim_attempt(const char *id) {
+    char *dir, *folder;
     int n, claimed = 0;
+    if (!id || !setup_is_install_id(id)) return 0;
+    dir = setup_data_dir();
+    folder = xasprintf("%s/telemetry/setup-attempts/%s", dir, id);
     if (mkdirs(folder, 0700) == 0) {
         for (n = 1; n <= SETUP_ATTEMPTS_MAX && !claimed; n++) {
             char *path = xasprintf("%s/%d", folder, n);
@@ -6562,8 +6566,8 @@ static void setup_begin(int stage, const char *step) {
             /* The install id Stella will count under, from the start, and which start this is. */
             if (setup_counts_enabled()) {
                 char *id = setup_install_id();
+                began = setup_claim_attempt(id);
                 free(id);
-                began = setup_claim_attempt();
             }
             if (!began) began = -1;
         }

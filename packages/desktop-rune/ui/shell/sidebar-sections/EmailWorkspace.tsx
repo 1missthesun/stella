@@ -7,7 +7,7 @@ import { getPlatform } from "@/platform/desktop/platform";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useI18n } from "@/shared/i18n";
 import { sendCanvasActionToChat } from "@/shell/display/canvas-tab/use-canvas-actions";
-import { Icon, Icons, type IconData } from "../../kit";
+import { EmptyState, Icon, Icons, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, type Tokens } from "../../theme";
 import type { Run } from "../../../host/rune-jsx/props";
 
@@ -1024,22 +1024,23 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
       </row>
 
       {!measured ? null : flatItems.length === 0 && !settingsOpen ? (
-        <col id="email-empty" grow={1} align="center" justify="center" pt={40} px={24} pb={64}>
+        <col id="email-empty" grow={1} align="center" justify="center" pt={16} px={24} pb={40}>
           <col align="center" maxW={420} w="full">
-            <box w={40} h={40} mb={14} center radius={11} border={line(tk)} fill={mixOklch(tk.c.foreground, 2.5, "transparent")}>
-              <Icon icon={state.page.readAt ? Icons.stella.CheckCircle2 : Icons.stella.Mail} size={18} strokeWidth={1.75} color={tk.c.textWeak} />
-            </box>
-            <text {...look(17, 600, { em: -0.018 })} color={tk.c.textStrong} textAlign="center" role="heading">
-              {state.page.readAt ? t("email.workspace.empty.caughtUpTitle") : t("email.workspace.empty.firstReadTitle")}
-            </text>
-            <text {...look(13.5, 400, { lh: 1.55 })} mt={6} color={tk.c.textWeak} textAlign="center" balance>
-              {state.page.readAt ? (state.nextReadAt ? t("email.workspace.empty.caughtUpNext", { time: formatWhen(state.nextReadAt, locale) }) : t("email.workspace.empty.caughtUpUrgent")) : t("email.workspace.empty.firstReadBody")}
-            </text>
-            <row mt={18}>
-              <EmailBtn id="email-empty-check" variant="secondary" icon={Icons.stella.RefreshCw} disabled={checking} label={checking ? t("email.section.checking") : t("email.section.checkNow")} onPress={() => void handleCheckNow()} />
-            </row>
+            <EmptyState
+              id="email-empty-state"
+              motif={state.page.readAt ? "inbox" : "mail"}
+              title={state.page.readAt ? t("email.workspace.empty.caughtUpTitle") : t("email.workspace.empty.firstReadTitle")}
+              body={state.page.readAt ? (state.nextReadAt ? t("email.workspace.empty.caughtUpNext", { time: formatWhen(state.nextReadAt, locale) }) : t("email.workspace.empty.caughtUpUrgent")) : t("email.workspace.empty.firstReadBody")}
+              action={{
+                label: checking ? t("email.section.checking") : t("email.section.checkNow"),
+                icon: Icons.stella.RefreshCw,
+                onClick: () => {
+                  if (!checking) void handleCheckNow();
+                },
+              }}
+            />
             {hasIgnored ? (
-              <col w="full" mt={32} pt={17} borderSides={[1, 0, 0, 0]} border={line(tk)}>
+              <col w="full" mt={12} pt={17} borderSides={[1, 0, 0, 0]} border={line(tk)}>
                 <IgnoredToggle ignored={state.page.ignored} open={compactIgnoredOpen} onToggle={() => setCompactIgnoredOpen((open) => !open)} />
               </col>
             ) : null}

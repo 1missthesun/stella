@@ -1,15 +1,8 @@
-import { fontSize, look, useTokens } from "../../theme";
+import { EmptyState, type EmptyStateMotif } from "../../kit";
 import { NOTHING_IN_PROGRESS, WorkspaceSections } from "../workspace/WorkspaceSections";
 
-function EmptyActivityOverview({ label = "No active tasks" }: { label?: string }) {
-  const tk = useTokens();
-  return (
-    <row w="full" px={8} pt={14} pb={6} align="center">
-      <text {...look(fontSize.sm, 400, { lh: 1.4 })} color={tk.c.textWeak}>
-        {label}
-      </text>
-    </row>
-  );
+function EmptyActivityOverview({ label = "No active tasks", motif = "working" }: { label?: string; motif?: EmptyStateMotif }) {
+  return <EmptyState id={`activity-empty-${motif}`} motif={motif} size="compact" title={label} />;
 }
 
 /**
@@ -26,7 +19,12 @@ export function ActivityOverview({ onNavigate, focus }: { onNavigate?: () => voi
           searchMode="quick"
           onNavigate={onNavigate}
           focus={focus}
-          renderEmpty={() => <EmptyActivityOverview label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined} />}
+          renderEmpty={() => (
+            <EmptyActivityOverview
+              motif={focus === "inbox" ? "inbox" : "working"}
+              label={focus === "inbox" ? "Nothing needs you" : focus === "progress" ? NOTHING_IN_PROGRESS : undefined}
+            />
+          )}
         />
       </col>
     </col>

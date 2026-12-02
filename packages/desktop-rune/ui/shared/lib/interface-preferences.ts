@@ -91,3 +91,30 @@ export const useInterfacePreferences = () => {
 
   return { reduceMotion };
 };
+
+const getResolvedReduceMotion = (): boolean =>
+  resolveReduceMotion(readReduceMotionPreference());
+
+/** Whether decorative motion should pause: Reduce motion is On, or System while the OS asks for it. */
+export const useReducedMotion = (): boolean => {
+  const subscribe = useCallback((onStoreChange: () => void) => {
+    const stopExternal = uiState.onExternalChange(onStoreChange);
+    window.addEventListener(INTERFACE_PREFERENCES_CHANGED_EVENT, onStoreChange);
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    media?.addEventListener?.("change", onStoreChange);
+    return () => {
+      stopExternal();
+      window.removeEventListener(
+        INTERFACE_PREFERENCES_CHANGED_EVENT,
+        onStoreChange,
+      );
+      media?.removeEventListener?.("change", onStoreChange);
+    };
+  }, []);
+
+  return useSyncExternalStore<boolean>(
+    subscribe,
+    getResolvedReduceMotion,
+    () => false,
+  );
+};

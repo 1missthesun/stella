@@ -188,7 +188,7 @@ function Note({ id, children }: { id: string; children: string }) {
 }
 
 /** desktop-ui's `UpdatesSection`: offers waiting to be added, skipped ones, and the history with Undo. */
-export function UpdatesSection() {
+export function UpdatesSection({ compact = false }: { compact?: boolean } = {}) {
   const t = useT();
   const tk = useTokens();
   const now = useNow();
@@ -197,7 +197,7 @@ export function UpdatesSection() {
   const { pending, run } = useAppSourceAction();
   const inset = useTopInset();
   if (!state || !api || (state.waiting.length === 0 && state.skipped.length === 0 && state.recent.length === 0)) {
-    const empty = <EmptyState motif="updates" title={t("shell.appSource.updates.upToDateTitle")} body={t("shell.appSource.updates.upToDateBody")} />;
+    const empty = <EmptyState id="updates-empty" motif="updates" size={compact ? "compact" : "regular"} title={t("shell.appSource.updates.upToDateTitle")} body={t("shell.appSource.updates.upToDateBody")} />;
     if (!state || !api || state.developerCheckout) return empty;
     return (
       <col id="updates-section" grow={1} minH={0} gap={4} pt={14 + inset} px={14} pb={20}>

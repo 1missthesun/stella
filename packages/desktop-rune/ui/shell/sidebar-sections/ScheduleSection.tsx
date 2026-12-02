@@ -498,7 +498,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
 }
 
 /** desktop-ui's `ScheduleSection`: upcoming and paused schedules, each with pause, edit and delete. */
-export function ScheduleSection({ active }: { active: boolean }) {
+export function ScheduleSection({ active, compact = false }: { active: boolean; compact?: boolean }) {
   const t = useT();
   const { hasConnectedAccount } = useAuthSessionState();
   const desktop = Boolean(window.desktop?.schedule);
@@ -523,9 +523,10 @@ export function ScheduleSection({ active }: { active: boolean }) {
   }, [jobs]);
   const closeEditor = useCallback(() => setEditing(null), []);
 
-  if (!hasConnectedAccount && !desktop) return <EmptyState motif="blank" title={t("schedule.signedOutTitle")} body={t("schedule.signedOutBody")} />;
+  const emptySize = compact ? "compact" : "regular";
+  if (!hasConnectedAccount && !desktop) return <EmptyState id="schedule-signed-out" motif="schedule" size={emptySize} title={t("schedule.signedOutTitle")} body={t("schedule.signedOutBody")} />;
   if (jobs === undefined) return null;
-  if (running.length === 0 && paused.length === 0) return <EmptyState motif="blank" title={t("schedule.emptyTitle")} body={t("schedule.emptyBody")} />;
+  if (running.length === 0 && paused.length === 0) return <EmptyState id="schedule-empty" motif="schedule" size={emptySize} title={t("schedule.emptyTitle")} body={t("schedule.emptyBody")} />;
   const renderList = (list: LocalCronJobRecord[], id: string) => (
     <col id={id} role="list" gap={2}>
       {list.map((job) => (

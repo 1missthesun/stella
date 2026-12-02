@@ -183,9 +183,9 @@ export function ConnectorsPopover({
           ) : phase === "error" ? (
             status(statusText(t("shell.connectors.desktopRequired")), "alert")
           ) : connectors.length === 0 ? (
-            status(statusText(t("shell.connectors.empty")))
+            <EmptyState id="connectors-popover-empty" motif="apps" size="compact" title={t("shell.connectors.empty")} />
           ) : visibleConnectors.length === 0 ? (
-            <EmptyState id="connectors-popover-no-matches" motif="search" size="compact" title={t("shell.connectors.noMatchesTitle")} body={t("shell.connectors.noMatchesBody")} />
+            <EmptyState id="connectors-popover-no-matches" motif="search" size="compact" title={t("shell.connectors.noMatchesTitle")} detail={`“${query.trim()}”`} />
           ) : (
             <col id="connectors-popover-list" role="list" gap={1} maxH={LIST_MAX_H} scrollY>
               {visibleConnectors.map((connector) => {

@@ -1,10 +1,13 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { sampleWorkingDots, WORKING_DOTS_CYCLE_MS, WORKING_DOTS_STAGGER, workingDotsReducedOpacity } from "@stella/contracts/working-dots-bounce";
-import { derive, font, fontSize, look, mix, mixOklch, radius, radiusUnset, useTokens } from "../theme";
+import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
+import { useReducedMotion } from "@/shared/lib/interface-preferences";
+import { derive, font, fontSize, look, mix, mixOklch, radius, useTokens } from "../theme";
 import { Pill } from "./Button";
 import { Icon, Icons, type IconData } from "./icons";
 import type { Frame, Loop } from "../rune";
 import { MotifArt, type EmptyStateMotif } from "./empty-state/MotifArt";
+import { StellaCharacter } from "./StellaCharacter";
 
 export type TabItem<T extends string = string> = { value: T; label: string; icon?: IconData; disabled?: boolean };
 
@@ -157,6 +160,9 @@ export const MANROPE_CH = 0.61;
 const MARK_SPOT: Partial<Record<EmptyStateMotif, [number, number]>> = {
   files: [0, 15],
   mail: [0, 15],
+  inbox: [0, 2],
+  views: [18, 17],
+  browser: [16, 17],
   unavailable: [17, 16],
   preview: [17, 16],
   blank: [17, 16],
@@ -164,52 +170,107 @@ const MARK_SPOT: Partial<Record<EmptyStateMotif, [number, number]>> = {
   trash: [0, 6],
 };
 
-const MARK_SWEEP: Loop = {
-  kind: "sequence",
-  period: 7,
-  ease: "linear",
-  frames: Array.from({ length: 25 }, (_, i) => {
-    const p = (1 - Math.cos((2 * Math.PI * i) / 24)) / 2;
-    return { at: i / 24, x: 148 * (-0.04 + 0.08 * p), y: -148 * 0.02 * p };
-  }),
-};
+function makeMarkSweep(art: number): Loop {
+  return {
+    kind: "sequence",
+    period: 7,
+    ease: "linear",
+    frames: Array.from({ length: 25 }, (_, i) => {
+      const p = (1 - Math.cos((2 * Math.PI * i) / 24)) / 2;
+      return { at: i / 24, x: art * (-0.04 + 0.08 * p), y: -art * 0.02 * p };
+    }),
+  };
+}
+
+function makeMarkPeek(art: number): Loop {
+  return {
+    kind: "sequence",
+    period: 6,
+    ease: "linear",
+    frames: Array.from({ length: 25 }, (_, i) => {
+      const p = (1 - Math.cos((2 * Math.PI * i) / 24)) / 2;
+      return { at: i / 24, y: -art * 0.032 * p };
+    }),
+  };
+}
 
 export type EmptyStateAction = { label: string; onClick: () => void; icon?: IconData };
 
-/** desktop-ui's `EmptyState`: the motif's art around Stella's mark, then the copy and actions. */
-export function EmptyState({ id = "empty-state", motif, title, body, detail, action, secondaryAction, size = "regular", live = true }: { id?: string; motif: EmptyStateMotif; title: string; body?: string; detail?: string; action?: EmptyStateAction; secondaryAction?: EmptyStateAction; size?: "regular" | "compact"; live?: boolean }) {
+/** Rune's `EmptyState`: native GPU motif art around the live Stella mark, then concise copy and optional actions. */
+export function EmptyState({
+  id = "empty-state",
+  motif,
+  title,
+  body,
+  detail,
+  action,
+  secondaryAction,
+  size = "regular",
+  live = true,
+  searching = false,
+}: {
+  id?: string;
+  motif: EmptyStateMotif;
+  title: string;
+  body?: string;
+  detail?: string;
+  action?: EmptyStateAction;
+  secondaryAction?: EmptyStateAction;
+  size?: "regular" | "compact";
+  live?: boolean;
+  searching?: boolean;
+}) {
   const t = useTokens();
-  // Its art moves only where someone can see it: a hidden retained surface (the tab stage's sections
-  // kept mounted) or a covered one would otherwise redraw its layers every frame for nobody.
+  // Motion runs only when the surface is actually on screen and Reduce motion allows it:
+  // hidden retained tabs, covered surfaces, minimized windows, and reduced-motion users pay zero frames.
   const shown = useRetainedSurfaceActive();
   const covered = useSurfaceCovered();
-  const animate = live && shown && !covered;
+  const windowVisible = useDocumentVisible();
+  const reducedMotion = useReducedMotion();
+  const animate = live && shown && !covered && windowVisible && !reducedMotion;
   const compact = size === "compact";
-  const art = compact ? 104 : 148;
-  const mark = (compact ? 40 : 58) * (motif === "search" ? 0.8 : 1);
+  const art = compact ? 96 : 140;
+  const mark = Math.round((compact ? 38 : 54) * (motif === "search" ? 0.78 : 1));
   const spot = MARK_SPOT[motif] ?? [0, 0];
   const detailFill = derive(t, "empty-detail", (t) => mixOklch(t.c.foreground, 5, "transparent"));
+  const markLoop = useMemo(() => {
+    if (!animate) return undefined;
+    if (motif === "search") return makeMarkSweep(art);
+    if (motif === "trash") return makeMarkPeek(art);
+    return undefined;
+  }, [animate, art, motif]);
   return (
-    <col id={id} role="status" grow={1} minH={0} align="center" justify="center" pt={compact ? 20 : 32} px={compact ? 16 : 24} pb={compact ? 24 : 40} enter={{ opacity: 0, y: 6, dur: 0.42 }}>
-      <box w={art} h={art} shrink={false}>
+    <col
+      id={id}
+      role="status"
+      grow={1}
+      minH={0}
+      align="center"
+      justify="center"
+      pt={compact ? 18 : 28}
+      px={compact ? 16 : 24}
+      pb={compact ? 22 : 36}
+      enter={reducedMotion ? "none" : { opacity: 0, y: 6, dur: 0.36 }}
+    >
+      <box w={art} h={art} shrink={false} inert>
         <MotifArt id={`${id}-back`} motif={motif} layer="back" art={art} live={animate} />
         <box
           absolute={{ left: (art * spot[0]) / 100, top: (art * spot[1]) / 100 }}
           w={art}
           h={art}
           center
-          loop={animate && motif === "search" ? MARK_SWEEP : undefined}
+          loop={markLoop}
         >
-          <StellaMark size={mark} />
+          <StellaCharacter size={mark} state={searching ? "searching" : "idle"} eyeColor={t.c.surfaceBase} paused={!animate} />
         </box>
         <MotifArt id={`${id}-front`} motif={motif} layer="front" art={art} live={animate} />
       </box>
-      <col align="center" gap={compact ? 4 : 6} maxW="100%" mt={compact ? 12 : 18}>
-        <text {...look(compact ? fontSize.lg : fontSize.xl, 600, { lh: 1.25, em: -0.015 })} color={t.c.textStrong} textAlign="center" balance>
+      <col align="center" gap={compact ? 4 : 6} maxW="100%" mt={compact ? 10 : 16}>
+        <text {...look(compact ? fontSize.base : fontSize.xl, 600, { lh: 1.28, em: -0.014 })} color={t.c.textStrong} textAlign="center" balance>
           {title}
         </text>
         {detail ? (
-          <box px={10} py={2} radius={radiusUnset} fill={detailFill} maxW={240}>
+          <box px={10} py={2} radius={999} fill={detailFill} maxW={240}>
             <text {...look(fontSize.xs, 500, { lh: 1.6 })} color={t.c.textBase} truncate title={detail}>
               {detail}
             </text>
@@ -222,9 +283,9 @@ export function EmptyState({ id = "empty-state", motif, title, body, detail, act
         ) : null}
       </col>
       {action || secondaryAction ? (
-        <row gap={8} mt={18} wrap justify="center">
+        <row gap={8} mt={compact ? 14 : 18} wrap justify="center">
           {[action, secondaryAction].filter(Boolean).map((a, i) => (
-            <Pill key={i} large gap={6} textColor={t.c.textBase} iconColor={t.c.textWeak} icon={a!.icon} onPress={a!.onClick}>
+            <Pill key={i} large={!compact} gap={6} textColor={t.c.textBase} iconColor={t.c.textWeak} icon={a!.icon} onPress={a!.onClick}>
               {a!.label}
             </Pill>
           ))}

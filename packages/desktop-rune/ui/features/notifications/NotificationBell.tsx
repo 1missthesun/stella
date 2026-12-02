@@ -16,7 +16,7 @@ import {
   type NotificationKind,
 } from "@/features/notifications/notification-store";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
-import { Icons, type IconData } from "../../kit";
+import { EmptyState, Icons, type IconData } from "../../kit";
 import { BODY_TEXT } from "../../kit/compat";
 import { useViewport } from "../../kit/viewport";
 import { derive, fontSize, layer, mix, mixOklch, radius, useTokens } from "../../theme";
@@ -44,7 +44,6 @@ const ROW_INSET = PANEL_INSET - PANEL_GUTTER;
 
 const body = (size: number, weight: number, lineHeight = size * BODY_TEXT.lh, em = 0) => ({ family: BODY_TEXT.family, size, weight, lineHeight, tracking: size * em });
 const HEAD = body(fontSize.base, 600, undefined, -0.01);
-const EMPTY = body(fontSize.sm, 400);
 const TITLE = body(fontSize.base, 600, fontSize.base * 1.35);
 const DETAIL = body(fontSize.sm, 400, fontSize.sm * 1.4);
 const TIME = body(fontSize.xs, 400);
@@ -369,7 +368,7 @@ export const NotificationBell = memo(function NotificationBell({ align = "end", 
           {items.length > 1 ? <ClearAllButton /> : null}
         </row>
         {items.length === 0 ? (
-          <text {...EMPTY} px={PANEL_INSET} pt={6} pb={16} color={tk.c.textWeak}>{t("shell.notifications.empty")}</text>
+          <EmptyState id="notifications-empty" motif="notifications" size="compact" title={t("shell.notifications.empty")} />
         ) : (
           <col id="notification-panel-list" w="full" pl={PANEL_GUTTER} pr={PANEL_GUTTER} pb={6} scrollY grow={1} shrink minH={0}>
             {ordered.map((item, index) => {

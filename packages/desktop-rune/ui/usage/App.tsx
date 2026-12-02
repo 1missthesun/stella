@@ -1,4 +1,5 @@
 import { Ink, Press, RefreshCw, T, TextScope, tx, useTextBase } from "../kit/compat";
+import { EmptyState } from "../kit";
 import { usageLayout, useUsage, type UsageLayout } from "./usage.styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LocalModelUsagePage, LocalModelUsageRecord } from "@stella/contracts/local-chat";
@@ -253,10 +254,7 @@ export function UsagePanel() {
               {retry}
             </col>
           ) : records.length === 0 ? (
-            <col {...s.usageState} role="status">
-              <T {...s.usageStateTitle}>{t("app.usage.emptyTitle")}</T>
-              <T {...s.usageStateText}>{t("app.usage.emptyBody")}</T>
-            </col>
+            <EmptyState id="usage-empty" motif="views" size="compact" title={t("app.usage.emptyTitle")} body={t("app.usage.emptyBody")} />
           ) : (
             <>
               {activePage.truncated ? (

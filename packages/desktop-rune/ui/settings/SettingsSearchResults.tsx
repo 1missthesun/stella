@@ -1,4 +1,5 @@
-import { ArrowRight, Press, Search, T, tx } from "../kit/compat";
+import { ArrowRight, Press, T, tx } from "../kit/compat";
+import { EmptyState } from "../kit";
 import { useSettings } from "./settings.styles";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import {
@@ -27,7 +28,6 @@ export function SettingsSearchResults({
 }: SettingsSearchResultsProps) {
   const s = useSettings();
   const t = useT();
-  const [linkHover, setLinkHover] = useState(false);
   const [hovered, setHovered] = useState<number | null>(null);
 
   // The wake word row shows only while voice conversations are offered (NativeWakeWordRow).
@@ -46,20 +46,15 @@ export function SettingsSearchResults({
 
   if (results.length === 0) {
     return (
-      <col {...s.settingsSearchResults} {...s.settingsSearchResultsEmpty}>
-        <row {...s.settingsSearchResultsEmptyIcon}>
-          <Search size={20} strokeWidth={1.5} color={s.settingsSearchResultsEmptyIcon.color} />
-        </row>
-        <T {...tx(s.settingsSearchResultsEmpty)} w="full" {...s.settingsSearchResultsEmptyTitle}>
-          {t("settings.search.noResultsTitle", { query: trimmedQuery })}
-        </T>
-        <col w="full" {...s.settingsSearchResultsEmptyBody}>
-          {t("settings.search.noResultsBody")}{" "}
-          <Press text={tx(s.settingsSearchResultsEmpty, s.settingsSearchResultsEmptyBody)} {...s.settingsSearchResultsLink} underline={linkHover} onHover={setLinkHover} onPress={onClear}>
-            {t("settings.search.clear")}
-          </Press>
-          .
-        </col>
+      <col {...s.settingsSearchResults} grow={1} minH={220}>
+        <EmptyState
+          id="settings-search-no-results"
+          motif="search"
+          size="compact"
+          title="No matching settings"
+          detail={trimmedQuery ? `“${trimmedQuery}”` : undefined}
+          action={{ label: t("settings.search.clear"), onClick: onClear }}
+        />
       </col>
     );
   }

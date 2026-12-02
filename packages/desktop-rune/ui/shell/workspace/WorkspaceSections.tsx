@@ -39,7 +39,7 @@ import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { ACTIVITY_INDICATOR_MENU_MAX_ROWS } from "@stella/contracts/activity-indicator";
 import { agentPauseKey, agentPauseLabel, type AgentPause } from "@stella/contracts/agent-pause";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
-import { Icon, Icons } from "../../kit";
+import { EmptyState, Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, TaskStatusIcon, stripLook, useActivityScale, useActivityText } from "./activity-rows";
 import { currentStepText, plainLine, type TaskStep } from "@stella/contracts/backend/activity";
@@ -848,11 +848,15 @@ export const WorkspaceSections = memo(function WorkspaceSections({
               </col>
             ) : null}
             {foldProgress && workingCount === 0 ? (
-              <row id="progress-nothing-running" w="full" px={8} pt={8} pb={hasDone ? 4 : 8} align="center">
-                <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
-                  {NOTHING_IN_PROGRESS}
-                </text>
-              </row>
+              hasDone ? (
+                <row id="progress-nothing-running" w="full" px={8} pt={8} pb={4} align="center">
+                  <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
+                    {NOTHING_IN_PROGRESS}
+                  </text>
+                </row>
+              ) : (
+                <EmptyState id="progress-nothing-running" motif="working" size="compact" title={NOTHING_IN_PROGRESS} />
+              )
             ) : null}
             {workingCount > 0 ? (
               <col role="list" label="Working" gap={2}>

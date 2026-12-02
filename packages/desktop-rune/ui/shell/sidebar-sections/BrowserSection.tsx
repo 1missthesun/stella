@@ -11,7 +11,7 @@ import { copyText } from "@/platform/context-menu";
 import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
 import agentCursor from "../../../public/stella-agent-cursor.png";
 import { contextMenu } from "../../chat/context-menu";
-import { Icon, Icons, MANROPE_CH, type IconData } from "../../kit";
+import { EmptyState, Icon, Icons, MANROPE_CH, type IconData } from "../../kit";
 import { Button } from "../../kit/compat";
 import { fontSize, look, mixOklch, radius, useTokens } from "../../theme";
 
@@ -157,19 +157,25 @@ function BrowserEmptyState({ state, error, busy, onCreateTab, onConnect, onRecon
   const t = useT();
   const action = loginActionFor(state);
   const body = error ? error : state.connection === "connected" ? t("shell.browser.emptyBodyConnected") : t("shell.browser.emptyBody");
+  const secondaryAction =
+    action && !error
+      ? {
+          label: busy ? t("shell.browser.connecting") : action === "install" ? t("shell.browser.useMyLogins") : t("shell.browser.reconnectExtension"),
+          icon: Icons.stella.Globe,
+          onClick: () => {
+            if (!busy) (action === "install" ? onConnect : onReconnect)();
+          },
+        }
+      : undefined;
   return (
-    <StatusBlock role={error ? "alert" : "status"} icon={error ? Icons.stella.AlertCircle : Icons.stella.Globe} boxedIcon title={error ? t("shell.browser.openErrorTitle") : t("shell.browser.emptyTitle")} body={body}>
-      <box mt={2}>
-        <Button className="pill-btn pill-btn--primary" minW={118} onClick={onCreateTab}>
-          {t("shell.browser.newTab")}
-        </Button>
-      </box>
-      {action && !error ? (
-        <box mt={-2}>
-          <TextLink id="browser-section-status-link" weak title={state.connectionError} label={busy ? t("shell.browser.connecting") : action === "install" ? t("shell.browser.useMyLogins") : t("shell.browser.reconnectExtension")} disabled={busy} onPress={action === "install" ? onConnect : onReconnect} />
-        </box>
-      ) : null}
-    </StatusBlock>
+    <EmptyState
+      id="browser-empty"
+      motif={error ? "unavailable" : "browser"}
+      title={error ? t("shell.browser.openErrorTitle") : t("shell.browser.emptyTitle")}
+      body={body}
+      action={{ label: t("shell.browser.newTab"), icon: Icons.stella.Plus, onClick: onCreateTab }}
+      secondaryAction={secondaryAction}
+    />
   );
 }
 

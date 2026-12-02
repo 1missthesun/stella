@@ -15,10 +15,10 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { openIndexedView } from "../../apps/open-indexed-view";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
 import { useViewIcon } from "../../views/ViewRenderer";
-import { Icons, type IconData } from "../../kit";
+import { EmptyState, Icons, type IconData } from "../../kit";
 import { useViewport } from "../../kit/viewport";
 import { addMenuTriggerPress } from "../../kit/menu-switch-registry";
-import { derive, fontSize, look, mixOklch, useTokens, type Tokens } from "../../theme";
+import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { GroupIcon, Panel } from "../topbar/chrome";
 import { chromeGlass, GlassSheen } from "../glass";
 import { WorkList } from "../sidebar-sections/FilesSection";
@@ -145,7 +145,6 @@ function PopoverItem({
 }
 
 function FilesPopoverBody({ onClose }: { onClose: () => void }) {
-  const t = useTokens();
   const entries = useWorkFileEntries();
   const viewer = useFileViewer();
   const { tabs: displayItems } = useDisplayTabList();
@@ -210,9 +209,7 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
         }}
       />
       {rows.length === 0 ? (
-        <text {...look(fontSize.xs, 400)} color={t.c.textWeak} px={10} py={10}>
-          No files yet
-        </text>
+        <EmptyState id="dock-files-empty" motif="files" size="compact" title="No files yet" body="Files from Stella show up here." />
       ) : (
         <col w="full" maxH={310} scrollY gap={1}>
           {rows.map((row) => (
@@ -305,9 +302,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
         }}
       />
       {!hasAny ? (
-        <text {...look(fontSize.xs, 400)} color={t.c.textWeak} px={10} py={10}>
-          No apps or views yet
-        </text>
+        <EmptyState id="dock-apps-empty" motif="apps" size="compact" title="No apps or views yet" body="Ask Stella to build an app or report." />
       ) : (
         <col w="full" maxH={320} scrollY gap={1}>
           {appsList.map((view) => (

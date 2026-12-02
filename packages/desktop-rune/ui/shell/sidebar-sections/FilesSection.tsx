@@ -372,9 +372,25 @@ export function WorkList({ section = "files", idleContent = null, embedded = fal
         idleContent
       ) : items.length === 0 ? (
         query ? (
-          <EmptyState motif="search" title={searchingOlderActivity ? "Searching…" : "No matches"} body={searchingOlderActivity ? "Looking through older activity." : "Try a different word."} />
+          <EmptyState
+            id="files-list-no-matches"
+            motif="search"
+            size={embedded ? "compact" : "regular"}
+            searching={searchingOlderActivity}
+            title={searchingOlderActivity ? "Searching…" : "No matches"}
+            detail={searchingOlderActivity ? undefined : `“${inputValue.trim()}”`}
+            body={searchingOlderActivity ? "Looking through older activity." : undefined}
+          />
+        ) : showSearch ? (
+          <EmptyState
+            id="files-list-search-idle"
+            motif="search"
+            size={embedded ? "compact" : "regular"}
+            title="Nothing to search yet"
+            body="Files and tasks appear here as you work with Stella."
+          />
         ) : (
-          <EmptyState motif="files" title="No files yet" body="Files from Stella show up here." />
+          <EmptyState id="files-list-empty" motif="files" size={embedded ? "compact" : "regular"} title="No files yet" body="Files from Stella show up here." />
         )
       ) : (
         <col id={`files-list-scroll-${section}`} grow={1} minH={0} maxH={embedded ? 380 : undefined} scrollY pt={embedded ? 4 : 8} px={embedded ? 4 : 10} pb={embedded ? 4 : 14} onScroll={onScroll}>

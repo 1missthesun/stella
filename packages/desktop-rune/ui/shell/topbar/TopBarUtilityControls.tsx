@@ -82,7 +82,7 @@ export const TopBarUpdatesControl = memo(function TopBarUpdatesControl({
         </row>
         <box w="full" h={1} fill={tk.c.borderWeak} shrink={false} />
         <col w="full" minH={160} maxH={panelMaxH - 44} grow={1} clip={0}>
-          <UpdatesSection />
+          <UpdatesSection compact />
         </col>
       </Panel>
     </>
@@ -151,7 +151,7 @@ export const TopBarScheduleControl = memo(function TopBarScheduleControl({
         </row>
         <box w="full" h={1} fill={tk.c.borderWeak} shrink={false} />
         <col w="full" minH={180} maxH={panelMaxH - 44} grow={1} clip={0}>
-          <ScheduleSection active={open} />
+          <ScheduleSection active={open} compact />
         </col>
       </Panel>
     </>

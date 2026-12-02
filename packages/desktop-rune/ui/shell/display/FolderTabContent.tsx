@@ -127,7 +127,7 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
     ) : (
       <>
         {state.listing.entries.length === 0 ? (
-          <EmptyState motif="unavailable" size="compact" title={t("shell.display.folder.emptyTitle")} />
+          <EmptyState id="folder-empty" motif="files" size="compact" title={t("shell.display.folder.emptyTitle")} />
         ) : (
           <col role="list" shrink={false}>
             {state.listing.entries.map((entry) => (

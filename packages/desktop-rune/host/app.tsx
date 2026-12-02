@@ -89,6 +89,7 @@ export async function runHost(options: { bundled?: boolean } = {}): Promise<void
       console.error("[ui] waiting for the launcher to finish installing Stella before building the UI");
       await hydration.waitForAppHydration().catch((wait: unknown) => console.error("[ui] install did not finish:", wait instanceof Error ? wait.message : wait));
     }
+    ui.freshBuilder();
     return loadApp();
   });
   bootMark("ui-loaded");

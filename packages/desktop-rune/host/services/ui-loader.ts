@@ -389,6 +389,10 @@ export function createUiLoader(options: UiLoaderOptions) {
       const live = registry ? [first + loads] : [];
       return [...live, ...alive, ...(registry?.leaked() ?? [])];
     },
+    /** The next build runs in a new builder process: one that failed to resolve imports keeps those misses for its life. */
+    freshBuilder() {
+      if (child) retire(child);
+    },
     dispose() {
       if (idleTimer) clearTimeout(idleTimer);
       cancelCache();

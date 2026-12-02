@@ -206,7 +206,9 @@ export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, st
   const data = path.join(stellaDataDir, "views", "helper-data", viewKey(viewFile));
   const pidDir = path.join(stellaDataDir, "views", "helper-pids");
   await fs.mkdir(path.dirname(viewFile), { recursive: true });
+  const hadData = await fs.access(data).then(() => true, () => false);
   await fs.mkdir(data, { recursive: true });
+  let worked = false;
   await fs.writeFile(tryFile, helper.source, "utf8");
   const port = await freePort();
   const token = randomUUID().replace(/-/gu, "");
@@ -282,6 +284,7 @@ export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, st
     const ms = Date.now() - started;
     await pause(TRY_SETTLE_MS);
     if (exit) return await failed(`answered once, then ${exit}`);
+    worked = true;
     return { ok: true, ms };
   } finally {
     process.off("exit", stopOnExit);
@@ -294,5 +297,7 @@ export async function tryViewHelper(viewFile: string, helper: ViewHelperArgs, st
     }
     if (record) await fs.rm(record, { force: true });
     await fs.rm(tryFile, { force: true });
+    // A helper that never worked leaves no folder of its own behind (rmdir only takes an empty one).
+    if (!worked && !hadData) await fs.rmdir(data).catch(() => undefined);
   }
 }

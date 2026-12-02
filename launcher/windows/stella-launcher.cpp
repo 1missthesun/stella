@@ -240,6 +240,54 @@ static bool retryableHttpStatus(DWORD status) {
     return status == 408 || status == 429 || (status >= 500 && status <= 599);
 }
 
+[[noreturn]] static void winHttpFailed(const string &reason, DWORD error) {
+    switch (error) {
+    case ERROR_WINHTTP_TIMEOUT:
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+    case ERROR_WINHTTP_RESEND_REQUEST:
+    case ERROR_NETNAME_DELETED:
+    case ERROR_NETWORK_UNREACHABLE:
+    case ERROR_HOST_UNREACHABLE:
+        downloadFailed(reason);
+    default:
+        // E.g. bad TLS/certificate, invalid URL, or a misconfigured proxy.
+        fail(reason);
+    }
+}
+
+// git/libcurl and Bun use these transport errors when a request failed before it
+// could finish. In particular don't make auth, trust, ENAMETOOLONG or disk errors wait.
+static bool transientToolNetwork(string text) {
+    for (auto &c : text) c = (char)tolower((unsigned char)c);
+    auto has = [&](const char *part) { return text.find(part) != string::npos; };
+    for (const char *part : {"could not resolve host", "couldn't resolve host", "failed to connect", "couldn't connect",
+                             "connection reset", "connection refused", "network is unreachable", "temporary failure in name resolution",
+                             "operation timed out", "connection timed out", "timeout was reached", "operation too slow",
+                             "early eof", "unexpected disconnect", "recv failure", "send failure", "empty reply from server",
+                             "http/2 stream", "connectionrefused", "connectionreset", "unabletoconnect", "socketconnectiontimedout",
+                             "temporarydnsfailure", "networkunreachable", "econnreset", "enotfound", "eai_again", "etimedout"})
+        if (has(part)) return true;
+    for (const char *prefix : {"http ", "returned error: ", "failed with status ", "error: get ", "error: head "}) {
+        size_t pos = 0;
+        while ((pos = text.find(prefix, pos)) != string::npos) {
+            pos += strlen(prefix);
+            const char *start = text.c_str() + pos;
+            if (isdigit((unsigned char)*start) && retryableHttpStatus((DWORD)strtoul(start, nullptr, 10))) return true;
+            // Bun: "GET https://registry/... - 503".
+            if (!strncmp(start, "http", 4)) {
+                size_t end = text.find_first_of("\r\n", pos);
+                size_t dash = text.rfind(" - ", end == string::npos ? text.size() : end);
+                if (dash != string::npos && dash >= pos && retryableHttpStatus((DWORD)strtoul(text.c_str() + dash + 3, nullptr, 10)))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+
 static bool exists(const wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 static bool isDir(const wstring &path) {
@@ -563,7 +611,65 @@ static const char *choiceName(Choice c) {
 static double envSeconds(const wchar_t *name, double fallback) {
     string raw = utf8(envVar(name));
     double v = raw.empty() ? 0 : atof(raw.c_str());
-    return v > 0 ? v : fallback;
+    return v > 0 && std::isfinite(v) ? v : fallback;
+}
+
+// Only setup retries for minutes. Updaters still have their existing schedule;
+// opportunistic Bun/engine prefetches try once and hand any partial to the foreground install.
+enum class SetupConnection { Normal, Prefetch, Foreground, Hydrate };
+static thread_local SetupConnection tSetupConnection = SetupConnection::Normal;
+static std::atomic<bool> gCancelConnectionWait{false}, gHydrationConnectionWaiting{false};
+static constexpr char kWaitingForConnection[] = "Waiting for your connection…";
+struct SetupConnectionScope {
+    SetupConnection before = tSetupConnection;
+    explicit SetupConnectionScope(SetupConnection lane) { tSetupConnection = lane; }
+    ~SetupConnectionScope() { tSetupConnection = before; }
+};
+struct SetupConnectionCancelled {};
+static void setupConnectionWaiting(bool waiting);
+
+class SetupBackoff {
+public:
+    SetupBackoff() : lastProgress_(GetTickCount64()) {}
+    ~SetupBackoff() { if (waiting_) setupConnectionWaiting(false); }
+
+    bool wait(const LauncherError &e, bool madeProgress = false) {
+        if (!e.retryDownload || tSetupConnection == SetupConnection::Prefetch || tSetupConnection == SetupConnection::Normal)
+            return false;
+        const ULONGLONG now = GetTickCount64();
+        if (madeProgress) { lastProgress_ = now; round_ = 0; }
+        const bool hydrate = tSetupConnection == SetupConnection::Hydrate;
+        const double seconds = envSeconds(hydrate ? L"STELLA_LAUNCHER_HYDRATE_WAIT_SECONDS" : L"STELLA_LAUNCHER_NET_WAIT_SECONDS",
+                                          hydrate ? 30 * 60 : 10 * 60);
+        const ULONGLONG budget = (ULONGLONG)(std::min(seconds, 3600.0) * 1000);
+        const ULONGLONG elapsed = now - lastProgress_;
+        if (elapsed >= budget) return false;
+        static const DWORD delays[] = {2000, 5000, 10000, 20000, 40000, 60000};
+        const size_t last = sizeof(delays) / sizeof(*delays) - 1;
+        const DWORD waitMs = (DWORD)std::min<ULONGLONG>(delays[std::min(round_++, last)], budget - elapsed);
+        if (!waiting_) { setupConnectionWaiting(true); waiting_ = true; }
+        LOG("%s: waiting for connection; retry in %.1fs (%s)", hydrate ? "hydrate" : "install", waitMs / 1000.0, e.message.c_str());
+        const ULONGLONG until = now + waitMs;
+        for (ULONGLONG at = GetTickCount64(); at < until; at = GetTickCount64()) {
+            if (!hydrate && gCancelConnectionWait) throw SetupConnectionCancelled{};
+            Sleep((DWORD)std::min<ULONGLONG>(until - at, 200));
+        }
+        if (!hydrate && gCancelConnectionWait) throw SetupConnectionCancelled{};
+        return true;
+    }
+
+private:
+    ULONGLONG lastProgress_;
+    size_t round_ = 0;
+    bool waiting_ = false;
+};
+
+template <typename Work> static auto retrySetupNetwork(Work work) -> decltype(work()) {
+    SetupBackoff backoff;
+    for (;;) {
+        try { return work(); }
+        catch (const LauncherError &e) { if (!backoff.wait(e)) throw; }
+    }
 }
 
 struct Options {
@@ -1297,7 +1403,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
     if (!session)
         session = WinHttpOpen(L"StellaLauncher/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                               WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) downloadFailed("WinHTTP is unavailable");
+    if (!session) fail("WinHTTP is unavailable");
     WinHttpSetTimeouts(session, 30000, 30000, 60000, 60000);
     HINTERNET connect = WinHttpConnect(session, wstring(host, parts.dwHostNameLength).c_str(), parts.nPort, 0);
     HINTERNET request = connect ? WinHttpOpenRequest(connect, method, target.c_str(), nullptr, WINHTTP_NO_REFERER,
@@ -1318,7 +1424,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
         !WinHttpReceiveResponse(request, nullptr)) {
         DWORD error = GetLastError();
         cleanup();
-        downloadFailed(format("Could not reach %s (error %lu).", utf8(url).c_str(), error));
+        winHttpFailed(format("Could not reach %s (error %lu).", utf8(url).c_str(), error), error);
     }
     HttpResponse response;
     DWORD size = sizeof(response.status);
@@ -1374,7 +1480,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
             DWORD error = GetLastError();
             if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
             cleanup();
-            downloadFailed(format("Download of %s was interrupted (error %lu).", utf8(url).c_str(), error));
+            winHttpFailed(format("Download of %s was interrupted (error %lu).", utf8(url).c_str(), error), error);
         }
         if (n == 0) break;
         if (file != INVALID_HANDLE_VALUE) {
@@ -1413,12 +1519,15 @@ static void downloadOnce(const string &url, const wstring &dest, const string &s
             DeleteFileW(staging.c_str());
             r = http(wide(url), L"GET", string(), staging);
         }
-        if (r.status != 200 && r.status != 206)
-            downloadFailed(format("Download of %s failed (HTTP %lu).", url.c_str(), r.status));
+        if (r.status != 200 && r.status != 206) {
+            const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
+            if (retryableHttpStatus(r.status)) downloadFailed(reason);
+            fail(reason);
+        }
         string actual = sha256File(staging);
         if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
             DeleteFileW(staging.c_str());
-            downloadFailed("Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".");
+            fail("Checksum mismatch for " + url + ": expected " + sha256 + ", got " + actual + ".");
         }
     }
     if (!MoveFileExW(staging.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -1441,14 +1550,16 @@ static void download(const string &url, const wstring &dest, const string &sha25
     if (base != "off" && url.compare(0, kGitHub.size(), kGitHub) == 0)
         sources.push_back(base + "/runtimes/github/" + url.substr(kGitHub.size()));
     sources.push_back(url);
-    static const DWORD kPauseSeconds[] = {0, 5, 15, 30};
-    LauncherError lastError;
-    for (DWORD pause : kPauseSeconds) {
-        if (pause) {
-            logLine(format("install: download failed (%s); trying again in %lus", lastError.message.c_str(), pause));
-            Sleep(pause * 1000);
-        }
-        for (const string &source : sources) {
+    const wstring partial = dest + L".download";
+    vector<bool> skip(sources.size(), false);
+    SetupBackoff backoff;
+    for (;;) {
+        LauncherError lastError;
+        LauncherError transient;
+        const auto before = downloadBytes(partial);
+        for (size_t i = 0; i < sources.size(); i++) {
+            if (skip[i]) continue;
+            const auto &source = sources[i];
             try {
                 ULONGLONG started = GetTickCount64();
                 downloadOnce(source, dest, sha256);
@@ -1462,13 +1573,15 @@ static void download(const string &url, const wstring &dest, const string &sha25
                                size / 1000000, (GetTickCount64() - started) / 1000.0));
                 return;
             } catch (const LauncherError &e) {
-                if (!e.retryDownload) throw;
-                lastError = e;
                 logLine("install: " + e.message);
+                if (e.retryDownload) transient = e;
+                else skip[i] = true; // A missing mirror can still fall back to the pinned origin.
+                lastError = e;
             }
         }
+        if (!transient.retryDownload) throw lastError;
+        if (!backoff.wait(transient, downloadBytes(partial) > before)) throw transient;
     }
-    throw lastError;
 }
 
 static Env baseEnvironment();
@@ -1497,7 +1610,7 @@ struct GitTool {
     vector<wstring> pathEntries() const { return {root + L"\\cmd", root + L"\\mingw64\\bin", root + L"\\usr\\bin"}; }
 
     CmdResult raw(const vector<string> &args, const wstring &cwd,
-                  const vector<std::pair<wstring, wstring>> &extra = {}) const {
+                  const vector<std::pair<wstring, wstring>> &extra = {}, double timeout = 0) const {
         Env env = baseEnvironment();
         for (auto &kv : runtimeEnv())
             if (kv.first != L"STELLA_GIT_BIN" && kv.first != L"LOCAL_GIT_DIRECTORY" && kv.first != L"STELLA_GIT_BASH")
@@ -1509,7 +1622,7 @@ struct GitTool {
         for (auto &kv : extra) env[kv.first] = kv.second;
         vector<wstring> argv = {bin()};
         for (auto &a : args) argv.push_back(wide(a));
-        return runCmd(argv, cwd, env);
+        return runCmd(argv, cwd, env, L"", timeout);
     }
 
     string run(const vector<string> &args, const wstring &cwd, const vector<std::pair<wstring, wstring>> &extra = {}) const {
@@ -1520,6 +1633,26 @@ struct GitTool {
                  (detail.empty() ? format("exit %lu", r.code) : detail));
         }
         return trim(r.out);
+    }
+
+    // Don't restart the setup around a failed fetch: checked objects, packs and
+    // package cache stay where they are, and only the transport runs again.
+    void network(const vector<string> &args, const wstring &cwd,
+                 const vector<std::pair<wstring, wstring>> &extra = {}, const std::function<void()> &before = {}) const {
+        auto env = extra;
+        env.emplace_back(L"LC_ALL", L"C");
+        env.emplace_back(L"GIT_HTTP_LOW_SPEED_LIMIT", L"1024");
+        env.emplace_back(L"GIT_HTTP_LOW_SPEED_TIME", L"30");
+        retrySetupNetwork([&] {
+            if (before) before();
+            CmdResult result = raw(args, cwd, env, 10 * 60);
+            if (!result.timedOut && result.code == 0) return;
+            string detail = trim(result.err);
+            if (detail.empty()) detail = result.timedOut ? "timed out" : format("exit %lu", result.code);
+            string reason = "git " + (args.empty() ? string() : args[0]) + " failed: " + detail;
+            if (transientToolNetwork(detail)) downloadFailed(reason);
+            fail(reason);
+        });
     }
 };
 
@@ -1661,6 +1794,7 @@ public:
     virtual Choice idle() = 0;
     virtual void starting(const string &status, double from, double to, bool show) = 0;
     virtual void running() = 0;
+    virtual void waitingForConnection(bool waiting) = 0;
     virtual Choice failed(const Recovery &recovery) = 0;
     virtual Choice changed(const OutsideChanges &changes, bool hasKnownGood) = 0;
     virtual void installInfo(const string &version, bool hasKnownGood) {}
@@ -1848,9 +1982,16 @@ class DialogUi : public Ui {
 public:
     Choice idle() override { return Choice::Retry; }
     void starting(const string &status, double, double, bool show) override {
+        status_ = status;
         if (show) gProgress.show(status);
     }
     void running() override { gProgress.hide(); }
+    void waitingForConnection(bool waiting) override {
+        gProgress.show(waiting ? kWaitingForConnection : status_);
+    }
+private:
+    string status_;
+public:
     void standBy(bool on) override {
         if (on) gProgress.hide();
     }
@@ -2401,6 +2542,11 @@ public:
     void hideHold(bool painted) override { PostMessageW(hwnd_, WM_UI_HOLD_HIDE, painted, 0); }
     void holdIncoming(DWORD pid) override { PostMessageW(hwnd_, WM_UI_HOLD_INCOMING, pid, 0); }
 
+    void waitingForConnection(bool waiting) override {
+        update([&] { waitingForConnection_ = waiting; });
+        if (waiting) setVisible(true);
+    }
+
     void running() override {
         bool tour;
         update([&]() {
@@ -2517,7 +2663,7 @@ private:
     vector<string> output_;
     vector<OutsideChanges::File> changes_;
     bool hasKnownGood_ = false, wantVisible_ = false;
-    bool startingCaptured_ = false, toured_ = false;
+    bool startingCaptured_ = false, toured_ = false, waitingForConnection_ = false;
     Choice command_ = Choice::None;
     int captureRequests_ = 0, capturesDone_ = 0;
 
@@ -3134,6 +3280,10 @@ private:
                 cond_.notify_all();
                 return;
             }
+            if (waitingForConnection_) {
+                LOG("ui: closed while waiting for connection; cancelling setup");
+                gCancelConnectionWait = true;
+            }
             wantVisible_ = false;
         }
         applyVisibility();
@@ -3160,7 +3310,7 @@ private:
             LuiState st;
             memset(&st, 0, sizeof(st));
             st.phase = luiPhase(phase_);
-            st.status = status_.c_str();
+            st.status = starting && waitingForConnection_ ? kWaitingForConnection : status_.c_str();
             st.reason = reason_.c_str();
             st.title = failed ? title_.c_str() : "";
             st.version = version_.c_str();
@@ -3286,6 +3436,7 @@ static bool unpackGitArchive(const wstring &staging) {
         LOG("install: PortableGit from %s in %.1fs", asset.url, (GetTickCount64() - started) / 1000.0);
         return true;
     } catch (const LauncherError &e) {
+        if (e.retryDownload && (tSetupConnection == SetupConnection::Foreground || tSetupConnection == SetupConnection::Hydrate)) throw;
         LOG("install: PortableGit's tar.exe archive failed (%s); using its self-extractor", e.message.c_str());
         DeleteFileW(archive.c_str());
         removeTree(staging);
@@ -3420,6 +3571,7 @@ static void startBunPrefetch() {
         auto done = std::make_shared<std::promise<void>>();
         gBunPrefetch = done->get_future().share();
         std::thread([url, sha, member, done]() {
+            SetupConnectionScope connection(SetupConnection::Prefetch);
             try {
                 installBun(kBunVersion, url, sha, member);
             } catch (const LauncherError &e) {
@@ -3590,6 +3742,7 @@ static void startEnginePrefetch() {
     auto done = std::make_shared<std::promise<void>>();
     gEnginePrefetch = done->get_future().share();
     std::thread([done]() {
+        SetupConnectionScope connection(SetupConnection::Prefetch);
         try {
             installEngine(false);
         } catch (const LauncherError &e) {
@@ -3708,17 +3861,21 @@ template <typename Body> static void withUpstreamBranch(Body body) {
     }
 }
 
-static void bootstrapAccess(string &remote, string &token) {
+static void bootstrapAccess(string &remote, string &token, bool setup = false) {
     wstring base = backendURL();
     while (!base.empty() && base.back() == L'/') base.pop_back();
     wstring url = base + L"/api/app-source/bootstrap";
-    LOG("install: POST %s", utf8(url).c_str());
-    HttpResponse r = http(url, L"POST", "{}", L"");
-    if (r.status != 200) {
-        string reason = format("The app source bootstrap returned HTTP %lu.", r.status);
-        if (retryableHttpStatus(r.status)) downloadFailed(reason);
-        fail(reason);
-    }
+    auto get = [&] {
+        LOG("install: POST %s", utf8(url).c_str());
+        HttpResponse response = http(url, L"POST", "{}", L"");
+        if (response.status != 200) {
+            const string reason = format("The app source bootstrap returned HTTP %lu.", response.status);
+            if (retryableHttpStatus(response.status)) downloadFailed(reason);
+            fail(reason);
+        }
+        return response;
+    };
+    HttpResponse r = setup ? retrySetupNetwork(get) : get();
     mj_value *json = mj_parse(r.body.data(), r.body.size());
     if (!json) fail("The app source bootstrap returned an unexpected body.");
     {
@@ -3757,7 +3914,7 @@ static void cloneSource() {
         if (!O.sourceRef.empty()) { args.push_back("--branch"); args.push_back(O.sourceRef); }
     } else {
         string token;
-        bootstrapAccess(remote, token);
+        bootstrapAccess(remote, token, true);
         env = {{L"GIT_CONFIG_COUNT", L"2"},
                {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
                {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
@@ -3768,10 +3925,9 @@ static void cloneSource() {
     if (O.source.empty()) {
         string taken;
         withUpstreamBranch([&](const string &branch) {
-            removeTree(staging);
             vector<string> full = args;
             full.insert(full.end(), {"--branch", branch, remote, utf8(staging)});
-            gGit->run(full, P.installRoot(), env);
+            gGit->network(full, P.installRoot(), env, [&] { removeTree(staging); });
             taken = branch;
         });
         if (taken != kUpstreamBranch) {
@@ -3784,7 +3940,7 @@ static void cloneSource() {
     } else {
         args.push_back(remote);
         args.push_back(utf8(staging));
-        gGit->run(args, P.installRoot(), env);
+        gGit->network(args, P.installRoot(), env, [&] { removeTree(staging); });
     }
     if (!MoveFileExW(staging.c_str(), P.app().c_str(), 0)) fail(format("could not move the checkout into place (error %lu)", GetLastError()));
     LOG("install: source at %s", gGit->run({"rev-parse", "HEAD"}, P.app()).c_str());
@@ -5322,9 +5478,15 @@ static void preparePackages(bool rune, bool quiet, const Env *baseEnv = nullptr)
         vector<wstring> argv = seeded ? vector<wstring>{gBunBin, installDeps}
                                       : vector<wstring>{gBunBin, L"install", L"--frozen-lockfile"};
         forgetDeps();
-        CmdResult r = runCmd(argv, app, env, P.installLog(), 30 * 60, L"", seeded);
-        if (r.timedOut) fail("bun install timed out after 30 minutes:\n" + lastLines(r.err, 20));
-        if (r.code != 0) fail(format("bun install failed (exit %lu):\n", r.code) + lastLines(r.err, 20));
+        retrySetupNetwork([&] {
+            CmdResult r = runCmd(argv, app, env, P.installLog(), 30 * 60, L"", seeded);
+            if (r.timedOut) fail("bun install timed out after 30 minutes:\n" + lastLines(r.err, 20));
+            if (r.code != 0) {
+                string reason = format("bun install failed (exit %lu):\n", r.code) + lastLines(r.err, 20);
+                if (transientToolNetwork(r.err)) downloadFailed(reason);
+                fail(reason);
+            }
+        });
         LOG("prepare: bun install finished in %ds", (int)((GetTickCount64() - started) / 1000));
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         S.bunLockHash = lockHash;
@@ -6937,11 +7099,12 @@ static bool finishSetupBeforeExit() {
     LOG("launcher: Stella quit during its first-install setup; finishing that before exiting");
     gReopened = false;
     gFinishingSetup = true;
-    while (hydrationRunning() && !gReopened) Sleep(200);
+    while (hydrationRunning() && !gHydrationConnectionWaiting && !gReopened) Sleep(200);
     gFinishingSetup = false;
     bool reopened = gReopened.exchange(false);
     LOG(reopened ? "launcher: Stella was opened again while setup finished; starting it"
-                 : "launcher: first-install setup finished; exiting");
+                 : gHydrationConnectionWaiting ? "launcher: setup is waiting for connection; it will continue next time"
+                                               : "launcher: first-install setup finished; exiting");
     return reopened;
 }
 
@@ -6974,7 +7137,8 @@ static bool moveWithRetry(const wstring &from, const wstring &to) {
     for (int attempt = 0; attempt < 40; attempt++) {
         if (MoveFileExW(from.c_str(), to.c_str(), 0)) return true;
         DWORD error = GetLastError();
-        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) return false;
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) return false;
+        if (attempt == 39) { SetLastError(error); return false; }
         Sleep(250);
     }
     return false;
@@ -6990,6 +7154,7 @@ static void startBundleEnginePrefetch(const mj_value *engine) {
     auto done = std::make_shared<std::promise<void>>();
     gEnginePrefetch = done->get_future().share();
     std::thread([v, u, s, m, done]() {
+        SetupConnectionScope connection(SetupConnection::Prefetch);
         try {
             installEngineAsset(v, u, s, m, false);
         } catch (const LauncherError &e) {
@@ -7005,13 +7170,15 @@ static void startBundleEnginePrefetch(const mj_value *engine) {
 static void bundleInstall(const string &manifest) {
     string text;
     if (isURL(manifest)) {
-        HttpResponse r = http(wide(manifest), L"GET", string(), L"");
-        if (r.status != 200) {
-            string reason = format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status);
-            if (retryableHttpStatus(r.status)) downloadFailed(reason);
-            fail(reason);
-        }
-        text = r.body;
+        text = retrySetupNetwork([&] {
+            HttpResponse r = http(wide(manifest), L"GET", string(), L"");
+            if (r.status != 200) {
+                const string reason = format("could not fetch the app bundle manifest %s (HTTP %lu)", manifest.c_str(), r.status);
+                if (retryableHttpStatus(r.status)) downloadFailed(reason);
+                fail(reason);
+            }
+            return std::move(r.body);
+        });
     } else if (!readFile(wide(manifest), text)) {
         fail("could not read the app bundle manifest " + manifest);
     }
@@ -7085,6 +7252,7 @@ static void hydrationWrite(const string &status, const string *error = nullptr) 
     std::lock_guard<std::mutex> lock(gHydrationLock);
     char *qStatus = mj_quote(status.c_str()), *qStep = mj_quote(gHydrateStep.c_str());
     string body = format("{\"status\":%s,\"pid\":%lu,\"step\":%s", qStatus, GetCurrentProcessId(), qStep);
+    if (status == "running" && gHydrationConnectionWaiting) body += ",\"waitingForConnection\":true";
     if (error) {
         char *qError = mj_quote(error->c_str());
         body += string(",\"error\":") + qError;
@@ -7094,6 +7262,15 @@ static void hydrationWrite(const string &status, const string *error = nullptr) 
     free(qStatus);
     free(qStep);
     writeFileAtomic(P.hydrationFile(), body);
+}
+
+static void setupConnectionWaiting(bool waiting) {
+    if (tSetupConnection == SetupConnection::Hydrate) {
+        gHydrationConnectionWaiting = waiting;
+        hydrationWrite("running");
+    } else if (tSetupConnection == SetupConnection::Foreground) {
+        gUi->waitingForConnection(waiting);
+    }
 }
 
 static void hydrationStep(const char *step) {
@@ -7124,7 +7301,15 @@ static bool hydrateHistory(const wstring &gitDir, const string &commit) {
     try {
         mkdirs(packDir);
         if (isURL(url)) {
-            download(url, pack, sha);
+            // Keep partials outside .git-hydrate (which is discarded on interruption).
+            // Use the checksum as the key; never trust or reuse an unverified pack.
+            if (sha.size() != 64 || sha.find_first_not_of("0123456789abcdefABCDEF") != string::npos)
+                fail("Invalid history pack checksum.");
+            mkdirs(P.runtimes());
+            wstring cached = P.runtimes() + L"\\history-" + wide(sha) + L".pack";
+            download(url, cached, sha);
+            if (!CopyFileW(cached.c_str(), pack.c_str(), FALSE)) fail("Could not stage the verified history pack.");
+            DeleteFileW(cached.c_str());
         } else {
             if (!CopyFileW(wide(url).c_str(), pack.c_str(), FALSE)) fail("could not copy the history pack " + url);
             if (_stricmp(sha256File(pack).c_str(), sha.c_str()) != 0) fail("Checksum mismatch for " + url + ".");
@@ -7135,6 +7320,7 @@ static bool hydrateHistory(const wstring &gitDir, const string &commit) {
         LOG("hydrate: history from the app bundle in %.1fs", (GetTickCount64() - started) / 1000.0);
         return true;
     } catch (const LauncherError &e) {
+        if (e.retryDownload) throw; // Don't start a second long fetch window after going offline.
         LOG("hydrate: no history from the app bundle (%s); fetching it", e.message.c_str());
         for (const wchar_t *ext : {L"pack", L"idx", L"rev"}) DeleteFileW((packDir + L"\\pack-stella-history." + ext).c_str());
         return false;
@@ -7196,7 +7382,7 @@ static void hydrate(bool rune) {
             remote = O.source;
         } else {
             string token;
-            bootstrapAccess(remote, token);
+            bootstrapAccess(remote, token, true);
             auth = {{L"GIT_CONFIG_COUNT", L"2"},
                     {L"GIT_CONFIG_KEY_0", L"http.extraHeader"},
                     {L"GIT_CONFIG_VALUE_0", wide("Authorization: Bearer " + token)},
@@ -7226,7 +7412,7 @@ static void hydrate(bool rune) {
         } else {
             ULONGLONG started = GetTickCount64();
             auto fetchBranch = [&](const string &b) {
-                gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
+                gGit->network({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName,
                            "+refs/heads/" + b + ":" + localRef(b)},
                           app, auth);
                 branch = b;
@@ -7237,7 +7423,7 @@ static void hydrate(bool rune) {
         }
         if (gGit->raw({"--git-dir", gd, "cat-file", "-e", commit + "^{commit}"}, app).code != 0) {
             // The branch moved past the bundle's commit without keeping it: ask for it by name.
-            gGit->run({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName, commit}, app, auth);
+            gGit->network({"--git-dir", gd, "fetch", "-q", "--no-tags", kUpstreamRemoteName, commit}, app, auth);
         }
         hgit({"update-ref", string("refs/heads/") + kUpstreamBranch, commit});
         hgit({"config", string("branch.") + kUpstreamBranch + ".remote", kUpstreamRemoteName});
@@ -7289,6 +7475,7 @@ static void hydrateMain() {
     // Behind the open window: never ahead of it for the CPU.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
+    SetupConnectionScope connection(SetupConnection::Hydrate);
     setupBegin(SetupHydrate, "git");
     try {
         hydrate(true);
@@ -7359,7 +7546,17 @@ static wstring prepareForLaunch() {
     if (hydrationRunning()) {
         LOG("launcher: first-install setup is still running; waiting for it before starting Stella");
         progress("Finishing setup…", 0.40, 0.90);
-        while (hydrationRunning()) Sleep(250);
+        bool waiting = false;
+        while (hydrationRunning()) {
+            const bool next = gHydrationConnectionWaiting;
+            if (next != waiting) { gUi->waitingForConnection(next); waiting = next; }
+            if (gCancelConnectionWait) {
+                if (waiting) gUi->waitingForConnection(false);
+                throw SetupConnectionCancelled{};
+            }
+            Sleep(250);
+        }
+        if (waiting) gUi->waitingForConnection(false);
     }
     followServerFile();
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
@@ -7384,7 +7581,7 @@ static wstring prepareForLaunch() {
             setupStep("bootstrap");
             try {
                 string remote, token;
-                bootstrapAccess(remote, token);
+                bootstrapAccess(remote, token, true);
                 manifest = gBundleManifest;
             } catch (const LauncherError &e) {
                 if (e.retryDownload) throw;
@@ -7643,7 +7840,12 @@ static int run() {
             }
             handedOver = false;
             gSetupStartup = {};
-            wstring electron = prepareForLaunch();
+            gCancelConnectionWait = false;
+            wstring electron;
+            {
+                SetupConnectionScope connection(SetupConnection::Foreground);
+                electron = prepareForLaunch();
+            }
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);
             if (outcome.kind != OutcomeKind::Relaunch) gUi->hideHold(false);
@@ -7725,6 +7927,11 @@ static int run() {
                 output = outcome.output;
                 break;
             }
+        } catch (const SetupConnectionCancelled &) {
+            gUi->hideHold(false);
+            if (setupActive(SetupInstall)) setupEnd(SetupInstall, "abandoned");
+            setupCountsFlush();
+            return 0;
         } catch (const OutsideChangesFound &) {
             gUi->hideHold(false);
             trialGiveUp("Stella's files were changed outside Stella");

@@ -12,6 +12,7 @@ export const promises = {
   readdir: async () => [],
   readFile: async () => { throw new Error("fs.readFile is not available in the browser"); },
   rm: async () => undefined,
+  stat: async () => { throw new Error("fs.stat is not available in the browser"); },
 };
-export const { mkdtemp, readdir, readFile, rm } = promises;
+export const { mkdtemp, readdir, readFile, rm, stat } = promises;
 export default { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, statSync, readdirSync, writeSync, promises };

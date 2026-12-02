@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Muuta Stellan ulkoasua",
-          "prompt": "Muuta ulkoasuasi heti. Anna itsellesi raikas uusi tyyli, josta uskot minun pitävän."
+          "options": {
+            "paper": {
+              "label": "Lämmin paperi",
+              "prompt": "Anna Stellalle lämmin paperi-ilme heti: vaihda käyttöliittymään pehmeä kermanvärinen paperitausta, tumma espressoteksti, lämpimät terrakottakorostukset painikkeisiin ja keskustelukupliin sekä hillityt paperisävyiset pinnat."
+            },
+            "terminal": {
+              "label": "Retropääte",
+              "prompt": "Anna Stellalle retropäätteen ilme heti: syvänmusta tausta, kirkkaat fosforinvihreät korostukset, tasalevyinen fontti keskusteluun ja terävät kulmat."
+            },
+            "tangerine": {
+              "label": "Auringonlaskun mandariini",
+              "prompt": "Anna Stellalle lämmin mandariini-ilme heti: eloisat mandariinikorostukset painikkeisiin ja korostuksiin sekä pehmeä lämmin hehku koko käyttöliittymään."
+            },
+            "clock": {
+              "label": "Reaaliaikainen kello yläpalkkiin",
+              "prompt": "Lisää Stellan yläpalkkiin selkeä reaaliaikainen kello, joka näyttää nykyisen ajan."
+            }
+          }
         }
       }
     },

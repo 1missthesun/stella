@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Ändra hur Stella ser ut",
-          "prompt": "Ändra hur du ser ut nu direkt. Ge dig själv en fräsch ny stil som du tror att jag gillar."
+          "options": {
+            "paper": {
+              "label": "Varmt papper",
+              "prompt": "Ge Stella en varm pappersstil nu direkt: ändra gränssnittet till en mjuk krämfärgad pappersbakgrund, mörk espressotext, varma terrakottaaccenter på knappar och chattbubblor samt diskreta pappersytor."
+            },
+            "terminal": {
+              "label": "Retroterminal",
+              "prompt": "Ge Stella en retroterminal-stil nu direkt: djupsvart bakgrund, krispiga fosforgröna accenter, monospace-text i chatten och skarpa hörn."
+            },
+            "tangerine": {
+              "label": "Solnedgångsmandarin",
+              "prompt": "Ge Stella en varm mandarinstil nu direkt: livfulla mandarinaccenter på knappar och markeringar med en mjuk varm lyster i hela gränssnittet."
+            },
+            "clock": {
+              "label": "Liveklocka i toppfältet",
+              "prompt": "Lägg till en ren liveklocka som visar aktuell tid i Stellas toppfält."
+            }
+          }
         }
       }
     },

@@ -355,7 +355,24 @@
         },
         "look": {
           "label": "Změnit vzhled Stelly",
-          "prompt": "Změň hned svůj vzhled. Dej si nový svěží styl, o kterém si myslíš, že se mi bude líbit."
+          "options": {
+            "paper": {
+              "label": "Teplý papír",
+              "prompt": "Dej Stelle hned teď vzhled teplého papíru: změň rozhraní na jemné krémové papírové pozadí, tmavě espressový text, teplé terakotové akcenty na tlačítkách a bublinách chatu a jemné papírové plochy."
+            },
+            "terminal": {
+              "label": "Retro terminál",
+              "prompt": "Dej Stelle hned teď vzhled retro terminálu: hluboké černé pozadí, ostré fosforově zelené akcenty, neproporcionální písmo v chatu a ostré rohy."
+            },
+            "tangerine": {
+              "label": "Mandarinkový západ",
+              "prompt": "Dej Stelle hned teď teplý mandarinkový vzhled: živé mandarinkové akcenty na tlačítkách a zvýrazněních s jemným teplým nádechem v celém rozhraní."
+            },
+            "clock": {
+              "label": "Živé hodiny v horní liště",
+              "prompt": "Přidej do horní lišty Stelly čisté živé hodiny zobrazující aktuální čas."
+            }
+          }
         }
       }
     },

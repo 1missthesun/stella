@@ -349,7 +349,24 @@
         },
         "look": {
           "label": "Changer le look de Stella",
-          "prompt": "Change ton apparence tout de suite. Donne-toi un nouveau style qui pourrait me plaire."
+          "options": {
+            "paper": {
+              "label": "Papier chaud",
+              "prompt": "Donne tout de suite un style papier chaud à Stella : passe l'interface sur un fond papier crème doux, un texte expresso foncé, des accents terre cuite chaleureux sur les boutons et les bulles de discussion, et des surfaces délicatement teintées papier."
+            },
+            "terminal": {
+              "label": "Terminal rétro",
+              "prompt": "Donne tout de suite un style terminal rétro à Stella : fond noir profond, accents vert phosphore nets, police à chasse fixe dans la discussion et coins vifs."
+            },
+            "tangerine": {
+              "label": "Mandarine couchant",
+              "prompt": "Donne tout de suite un style mandarine chaleureux à Stella : des accents mandarine éclatants sur les boutons et les éléments mis en avant, avec une douce lueur chaude dans toute l'interface."
+            },
+            "clock": {
+              "label": "Horloge en direct dans la barre supérieure",
+              "prompt": "Ajoute une horloge en direct épurée affichant l'heure actuelle dans la barre supérieure de Stella."
+            }
+          }
         }
       }
     },

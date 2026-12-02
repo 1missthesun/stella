@@ -349,7 +349,24 @@
         },
         "look": {
           "label": "Cambiar el aspecto de Stella",
-          "prompt": "Cambia tu aspecto ahora mismo. Ponte un estilo nuevo que creas que me va a gustar."
+          "options": {
+            "paper": {
+              "label": "Papel cálido",
+              "prompt": "Dale a Stella un aspecto de papel cálido ahora mismo: cambia la interfaz a un fondo de papel crema suave, texto espresso oscuro, acentos terracota cálidos en botones y burbujas de chat, y superficies sutiles en tono papel."
+            },
+            "terminal": {
+              "label": "Terminal retro",
+              "prompt": "Dale a Stella un aspecto de terminal retro ahora mismo: fondo negro profundo, acentos verde fósforo nítidos, texto monoespaciado en el chat y esquinas rectas."
+            },
+            "tangerine": {
+              "label": "Mandarina al atardecer",
+              "prompt": "Dale a Stella un aspecto mandarina cálido ahora mismo: acentos mandarina vibrantes en botones y resaltados con un suave resplandor cálido en toda la interfaz."
+            },
+            "clock": {
+              "label": "Reloj en vivo en la barra superior",
+              "prompt": "Añade un reloj en vivo limpio que muestre la hora actual en la barra superior de Stella."
+            }
+          }
         }
       }
     },

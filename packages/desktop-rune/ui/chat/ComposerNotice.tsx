@@ -41,9 +41,10 @@ function useNoticeLook() {
     primaryHover: mixOklch(k.c.primary, 88, k.c.foreground),
     primarySoft: mixOklch(k.c.primary, 10, "transparent"),
     primarySoftHover: mixOklch(k.c.primary, 16, "transparent"),
-    pill: mixOklch(k.c.foreground, 12, "transparent"),
-    pillHover: mixOklch(k.c.foreground, 24, "transparent"),
-    pillHoverFill: mixOklch(k.c.foreground, 4, "transparent"),
+    pill: mixOklch(k.c.foreground, k.dark ? 9 : 10, "transparent"),
+    pillFill: mixOklch(k.c.foreground, k.dark ? 2.5 : 1.5, "transparent"),
+    pillHover: mixOklch(k.c.foreground, k.dark ? 18 : 20, "transparent"),
+    pillHoverFill: mixOklch(k.c.foreground, k.dark ? 6.5 : 4.5, "transparent"),
   }));
 }
 
@@ -149,7 +150,7 @@ function NoticeActions({ compact, children, wide }: { compact: boolean; children
 
 const PILL_STYLE = { h: 28 } as const;
 
-export const ComposerNotice = ({ compact = false, conversationId }: { compact?: boolean; conversationId?: string | null }) => {
+export const ComposerNotice = ({ compact = false, conversationId, spacious = false, quietHidden = false }: { compact?: boolean; conversationId?: string | null; spacious?: boolean; quietHidden?: boolean }) => {
   const t = useT();
   const notice = useComposerNotice(conversationId);
 
@@ -158,7 +159,7 @@ export const ComposerNotice = ({ compact = false, conversationId }: { compact?: 
   useClaudeLoginHeadsUp();
 
   if (!notice) {
-    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} />;
+    return compact ? null : <ComposerQuietLine conversationId={conversationId ?? null} spacious={spacious} hidden={quietHidden} />;
   }
   if (notice.connectPlan) return <ConnectPlanNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
   if (notice.claudeSignIn) return <ClaudeSignInNotice key={notice.id} notice={notice} compact={compact} onDismiss={() => dismissComposerNotice(notice.id)} />;
@@ -448,31 +449,32 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   );
 }
 
-function ComposerQuietLine({ conversationId }: { conversationId: string | null }) {
+function ComposerQuietLine({ conversationId, spacious, hidden }: { conversationId: string | null; spacious: boolean; hidden: boolean }) {
   const tokens = useTokens();
   const lighterText = useLighterModelNotice();
   const [narrow, setNarrow] = useState(false);
+  const mb = spacious ? 12 : 8;
   if (lighterText) {
     return (
-      <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+      <row w="full" justify="center" px={narrow ? 8 : 48} mb={mb} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>
         <text role="status" maxW={800} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeak} align="center">
           {lighterText}
         </text>
       </row>
     );
   }
-  return <ConnectPlanPill conversationId={conversationId} />;
+  return <ConnectPlanPill conversationId={conversationId} spacious={spacious} hidden={hidden} />;
 }
 
 /** `.connect-plan-pill`: one quiet line over the composer while the chat runs on Stella's own AI. */
-function ConnectPlanPill({ conversationId }: { conversationId: string | null }) {
+function ConnectPlanPill({ conversationId, spacious, hidden }: { conversationId: string | null; spacious: boolean; hidden: boolean }) {
   const tokens = useTokens();
   const l = useNoticeLook();
   const pill = useConnectPlanPill(conversationId);
   const [narrow, setNarrow] = useState(false);
   if (!pill) return null;
   return (
-    <row w="full" justify="center" px={narrow ? 8 : 48} mb={8} onSize={(r) => setNarrow(r.w < NARROW_W)}>
+    <row w="full" justify="center" px={narrow ? 8 : 48} mb={spacious ? 12 : 8} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>
       <row role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
         <text minW={0} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker} align="center">
           {pill.lead}
@@ -491,13 +493,13 @@ function ConnectPlanPill({ conversationId }: { conversationId: string | null }) 
             gap={5}
             radius={radius.full}
             border={l.pill}
-            fill={l.planFill}
+            fill={l.pillFill}
             hoverBorder={l.pillHover}
-            hoverFill={l.planHover}
+            hoverFill={l.pillHoverFill}
             onPress={pill.open}
           >
-            <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textStrong} />
-            <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textStrong}>
+            <Icon icon={Icons.stella.Plug} size={12} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+            <text size={12} lineHeight={16} weight={500} tracking={APP_TRACKING} color={tokens.c.textBase} hoverColor={tokens.c.textStrong}>
               {pill.action}
             </text>
           </row>

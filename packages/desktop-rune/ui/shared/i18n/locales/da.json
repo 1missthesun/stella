@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Skift Stellas udseende",
-          "prompt": "Skift dit udseende lige nu. Giv dig selv en frisk ny stil, som du tror, jeg vil kunne lide."
+          "options": {
+            "paper": {
+              "label": "Varmt papir",
+              "prompt": "Giv Stella et varmt papirudseende lige nu: skift brugerfladen til en blød cremefarvet papirbaggrund, mørk espressotekst, varme terrakotta-accenter på knapper og chatbobler og afdæmpede papiroverflader."
+            },
+            "terminal": {
+              "label": "Retroterminal",
+              "prompt": "Giv Stella et retroterminal-udseende lige nu: dybsort baggrund, skarpe fosforgrønne accenter, monospace-tekst i chatten og skarpe hjørner."
+            },
+            "tangerine": {
+              "label": "Solnedgangsmandarin",
+              "prompt": "Giv Stella et varmt mandarinudseende lige nu: levende mandarinaccenter på knapper og fremhævelser med en blød varm glød i hele brugerfladen."
+            },
+            "clock": {
+              "label": "Live-ur i toplinjen",
+              "prompt": "Tilføj et rent live-ur, der viser det aktuelle klokkeslæt, i Stellas toplinje."
+            }
+          }
         }
       }
     },

@@ -337,7 +337,24 @@
         },
         "look": {
           "label": "Ubah tampilan Stella",
-          "prompt": "Ubah tampilanmu sekarang. Pakai gaya baru yang segar yang menurutmu bakal saya suka."
+          "options": {
+            "paper": {
+              "label": "Kertas hangat",
+              "prompt": "Beri Stella tampilan kertas hangat sekarang: ubah antarmuka menjadi latar kertas krem lembut, teks espresso gelap, aksen terakota hangat pada tombol dan gelembung obrolan, serta permukaan bernuansa kertas yang halus."
+            },
+            "terminal": {
+              "label": "Terminal retro",
+              "prompt": "Beri Stella tampilan terminal retro sekarang: latar hitam pekat, aksen hijau fosfor yang tajam, teks monospace di seluruh obrolan, dan sudut tajam."
+            },
+            "tangerine": {
+              "label": "Tangerine senja",
+              "prompt": "Beri Stella tampilan tangerine hangat sekarang: aksen tangerine cerah pada tombol dan sorotan dengan nuansa hangat yang lembut di seluruh antarmuka."
+            },
+            "clock": {
+              "label": "Jam langsung di bilah atas",
+              "prompt": "Tambahkan jam langsung yang rapi untuk menampilkan waktu saat ini di bilah atas Stella."
+            }
+          }
         }
       }
     },

@@ -349,7 +349,24 @@
         },
         "look": {
           "label": "Schimbă aspectul Stellei",
-          "prompt": "Schimbă-ți aspectul chiar acum. Alege-ți un stil nou și proaspăt care crezi că o să-mi placă."
+          "options": {
+            "paper": {
+              "label": "Hârtie caldă",
+              "prompt": "Oferă-i lui Stella un aspect de hârtie caldă chiar acum: schimbă interfața pe un fundal crem de hârtie, text espresso închis, accente calde de teracotă pe butoane și bulele de chat, și suprafețe discrete în tonuri de hârtie."
+            },
+            "terminal": {
+              "label": "Terminal retro",
+              "prompt": "Oferă-i lui Stella un aspect de terminal retro chiar acum: fundal negru profund, accente clare verde fosfor, text monospațiat în chat și colțuri ascuțite."
+            },
+            "tangerine": {
+              "label": "Mandarină la apus",
+              "prompt": "Oferă-i lui Stella un aspect cald de mandarină chiar acum: accente vibrante de mandarină pe butoane și evidențieri, cu o strălucire caldă discretă în toată interfața."
+            },
+            "clock": {
+              "label": "Ceas live în bara de sus",
+              "prompt": "Adaugă un ceas live curat care afișează ora curentă în bara de sus a lui Stella."
+            }
+          }
         }
       }
     },

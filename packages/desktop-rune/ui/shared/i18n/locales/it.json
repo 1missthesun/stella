@@ -349,7 +349,24 @@
         },
         "look": {
           "label": "Cambia l'aspetto di Stella",
-          "prompt": "Cambia subito il tuo aspetto. Datti uno stile nuovo che pensi mi possa piacere."
+          "options": {
+            "paper": {
+              "label": "Carta calda",
+              "prompt": "Dai subito a Stella un aspetto carta calda: cambia l'interfaccia con uno sfondo carta crema morbido, testo espresso scuro, accenti terracotta caldi su pulsanti e fumetti della chat, e superfici leggere color carta."
+            },
+            "terminal": {
+              "label": "Terminale retrò",
+              "prompt": "Dai subito a Stella un aspetto terminale retrò: sfondo nero profondo, accenti verde fosforo nitidi, testo monospazio nella chat e angoli vivi."
+            },
+            "tangerine": {
+              "label": "Mandarino al tramonto",
+              "prompt": "Dai subito a Stella un aspetto mandarino caldo: accenti mandarino vivaci su pulsanti e dettagli in evidenza con un morbido bagliore caldo in tutta l'interfaccia."
+            },
+            "clock": {
+              "label": "Orologio live nella barra in alto",
+              "prompt": "Aggiungi un orologio live pulito che mostri l'ora corrente nella barra superiore di Stella."
+            }
+          }
         }
       }
     },

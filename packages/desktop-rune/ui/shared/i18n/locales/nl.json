@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Verander hoe Stella eruitziet",
-          "prompt": "Verander nu hoe je eruitziet. Geef jezelf een frisse nieuwe stijl die ik volgens jou leuk vind."
+          "options": {
+            "paper": {
+              "label": "Warm papier",
+              "prompt": "Geef Stella nu meteen een warme papierstijl: verander de interface naar een zachte crèmekleurige papierachtergrond, donkere espressotekst, warme terracotta-accenten op knoppen en chatballonnen, en subtiele papierachtige oppervlakken."
+            },
+            "terminal": {
+              "label": "Retro-terminal",
+              "prompt": "Geef Stella nu meteen een retro-terminalstijl: diepzwarte achtergrond, scherpe fosvorgroene accenten, monospace-tekst in de chat en strakke hoeken."
+            },
+            "tangerine": {
+              "label": "Zonsondergang-mandarijn",
+              "prompt": "Geef Stella nu meteen een warme mandarijnstijl: levendige mandarijnaccenten op knoppen en highlights met een zachte warme gloed door de hele interface."
+            },
+            "clock": {
+              "label": "Live klok in de bovenbalk",
+              "prompt": "Voeg een strakke live klok met de huidige tijd toe aan de bovenbalk van Stella."
+            }
+          }
         }
       }
     },

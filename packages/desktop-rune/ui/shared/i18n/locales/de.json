@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Stellas Look ändern",
-          "prompt": "Ändere jetzt dein Aussehen. Gib dir einen frischen neuen Stil, der mir gefallen könnte."
+          "options": {
+            "paper": {
+              "label": "Warmes Papier",
+              "prompt": "Gib Stella jetzt einen warmen Papier-Look: Ändere die Oberfläche auf einen sanften cremefarbenen Papierhintergrund, dunklen Espresso-Text, warme Terrakotta-Akzente bei Schaltflächen und Chatblasen sowie dezente Papierflächen."
+            },
+            "terminal": {
+              "label": "Retro-Terminal",
+              "prompt": "Gib Stella jetzt einen Retro-Terminal-Look: tiefschwarzer Hintergrund, klare phosphorgrüne Akzente, Monospace-Schrift im Chat und scharfe Ecken."
+            },
+            "tangerine": {
+              "label": "Sonnenuntergangs-Mandarine",
+              "prompt": "Gib Stella jetzt einen warmen Mandarinen-Look: leuchtende Mandarinen-Akzente auf Schaltflächen und Hervorhebungen mit einem sanften warmen Schein in der gesamten Oberfläche."
+            },
+            "clock": {
+              "label": "Live-Uhr in der oberen Leiste",
+              "prompt": "Füge eine schlichte Live-Uhr mit der aktuellen Uhrzeit zur oberen Leiste von Stella hinzu."
+            }
+          }
         }
       }
     },

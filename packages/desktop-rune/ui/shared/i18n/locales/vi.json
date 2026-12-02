@@ -337,7 +337,24 @@
         },
         "look": {
           "label": "Đổi giao diện của Stella",
-          "prompt": "Đổi giao diện của bạn ngay bây giờ. Chọn cho mình một phong cách mới mẻ mà bạn nghĩ tôi sẽ thích."
+          "options": {
+            "paper": {
+              "label": "Giấy ấm áp",
+              "prompt": "Đổi giao diện Stella sang phong cách giấy ấm áp ngay bây giờ: nền giấy kem dịu nhẹ, chữ màu espresso đậm, điểm nhấn màu đất nung ấm trên nút bấm và bong bóng trò chuyện, cùng các bề mặt tông giấy tinh tế."
+            },
+            "terminal": {
+              "label": "Terminal cổ điển",
+              "prompt": "Đổi giao diện Stella sang phong cách terminal cổ điển ngay bây giờ: nền đen sâu, điểm nhấn xanh phốt-pho sắc nét, chữ monospace trong khung trò chuyện và các góc vuông sắc cạnh."
+            },
+            "tangerine": {
+              "label": "Cam quýt hoàng hôn",
+              "prompt": "Đổi giao diện Stella sang phong cách cam quýt ấm áp ngay bây giờ: điểm nhấn cam quýt rực rỡ trên nút bấm và phần nổi bật cùng ánh ấm dịu khắp giao diện."
+            },
+            "clock": {
+              "label": "Đồng hồ trực tiếp trên thanh trên cùng",
+              "prompt": "Thêm một đồng hồ trực tiếp gọn gàng hiển thị giờ hiện tại vào thanh trên cùng của Stella."
+            }
+          }
         }
       }
     },

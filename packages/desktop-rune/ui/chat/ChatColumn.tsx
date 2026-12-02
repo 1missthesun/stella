@@ -90,15 +90,17 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
 });
 
 const AboveComposerCards = memo(function AboveComposerCards({ conversationId, starters }: { conversationId: string | null; starters: boolean }) {
+  const [starterMenuOpen, setStarterMenuOpen] = useState(false);
+  const quietHidden = starters && starterMenuOpen;
   return (
     <col w="full">
-      {starters ? <StarterChips conversationId={conversationId} /> : null}
       <ComputerLinkNotice conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />
       <UserAskList conversationId={conversationId} />
-      <ComposerNotice conversationId={conversationId} />
+      <ComposerNotice conversationId={conversationId} spacious={starters} quietHidden={quietHidden} />
+      {starters ? <StarterChips conversationId={conversationId} onMenuOpenChange={setStarterMenuOpen} /> : null}
     </col>
   );
 });

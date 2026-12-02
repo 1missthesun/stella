@@ -355,7 +355,24 @@
         },
         "look": {
           "label": "Zmień wygląd Stelli",
-          "prompt": "Zmień teraz swój wygląd. Wybierz sobie świeży, nowy styl, który według ciebie mi się spodoba."
+          "options": {
+            "paper": {
+              "label": "Ciepły papier",
+              "prompt": "Nadaj Stelli teraz wygląd ciepłego papieru: zmień interfejs na miękkie kremowe papierowe tło, ciemny tekst w kolorze espresso, ciepłe terakotowe akcenty na przyciskach i dymkach czatu oraz subtelne papierowe powierzchnie."
+            },
+            "terminal": {
+              "label": "Retro terminal",
+              "prompt": "Nadaj Stelli teraz wygląd retro terminala: głęboko czarne tło, wyraziste fosforowozielone akcenty, czcionkę o stałej szerokości w czacie i ostre rogi."
+            },
+            "tangerine": {
+              "label": "Mandarynkowy zachód",
+              "prompt": "Nadaj Stelli teraz ciepły mandarynkowy wygląd: żywe mandarynkowe akcenty na przyciskach i wyróżnieniach z miękką ciepłą poświatą w całym interfejsie."
+            },
+            "clock": {
+              "label": "Zegar na żywo na górnym pasku",
+              "prompt": "Dodaj na górnym pasku Stelli czysty zegar na żywo pokazujący bieżącą godzinę."
+            }
+          }
         }
       }
     },

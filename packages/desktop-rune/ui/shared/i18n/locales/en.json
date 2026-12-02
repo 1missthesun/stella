@@ -343,7 +343,24 @@
         },
         "look": {
           "label": "Change how Stella looks",
-          "prompt": "Change how you look right now. Give yourself a fresh new style you think I'll like."
+          "options": {
+            "paper": {
+              "label": "Warm paper",
+              "prompt": "Give Stella a warm paper look right now: change the interface to a soft cream paper background, dark espresso text, warm terracotta accents on buttons and chat bubbles, and subtle paper-toned surfaces."
+            },
+            "terminal": {
+              "label": "Retro terminal",
+              "prompt": "Give Stella a retro terminal look right now: a deep black background, crisp phosphor-green accents, monospace text across the chat, and sharp corners."
+            },
+            "tangerine": {
+              "label": "Sunset tangerine",
+              "prompt": "Give Stella a warm tangerine look right now: vibrant tangerine accents on buttons and highlights with a soft warm glow across the interface."
+            },
+            "clock": {
+              "label": "Live clock in top bar",
+              "prompt": "Add a clean live clock showing the current time to Stella's top bar."
+            }
+          }
         }
       }
     },

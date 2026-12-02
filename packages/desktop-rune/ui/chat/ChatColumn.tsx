@@ -471,7 +471,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
             <SessionPausedBanner />
           </col>
-          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
+          <box grow={1} minH={0} w="full" clip={0} hidden={timelineAway} motion={onPhone() ? { dur: 0 } : undefined} textScale={READING_TEXT_SCALE} onLayout={reportColumn}>
             <box w="full" h="full" hidden={scroll.isOpeningScroll} inert={Boolean(focus)}>
               <MessageReplyContext.Provider value={handleReplyToMessage}>
                 <UnderGlassContext.Provider value>

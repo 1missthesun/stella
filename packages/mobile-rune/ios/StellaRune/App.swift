@@ -32,10 +32,6 @@ final class App {
   func boot(in window: UIWindow) {
     self.window = window
     // The engine reports to stderr (`stella-engine: …`): Diagnostics keeps it in Documents/engine.log.
-    AppFonts.registerBundled()
-    #if STELLA_DEV
-    Trace.mark("fonts.registered")
-    #endif
     let vc = RootController()
     window.backgroundColor = .systemBackground
     window.rootViewController = vc
@@ -63,8 +59,10 @@ final class App {
       Trace.mark("frame.first")
       #endif
       AppLog.shared.write("info", String(format: "first frame %.1f ms after process start", self?.firstFrameMs ?? 0))
-      // Once launch has settled, and only if nothing has taken focus by then.
+      // Once launch has settled, prewarm the keyboard probe and dictation microphone off the
+      // launch critical path.
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        Mic.shared.prewarm()
         guard let w = self?.window, !NativeFields.shared.editing else { return }
         KeyboardWatch.shared.prewarm(in: w)
       }
@@ -99,7 +97,10 @@ final class App {
       LegacyMigration.retryWhenUnlocked { [weak self] in self?.reload() }
     }
     js.start(bundle: res.appendingPathComponent("app.js"), env: env)
+    // Register bundled fonts while the JS thread is already parsing/evaluating app.js in parallel.
+    AppFonts.registerBundled()
     #if STELLA_DEV
+    Trace.mark("fonts.registered")
     Trace.mark("engine.create.start")
     #endif
     rune.start(dark: dark)

@@ -58,7 +58,9 @@ const keptEntries = (): Map<string, Kept> => {
 
 const save = () => {
   saveTimer = null;
-  __native.writeFile(indexPath(), JSON.stringify({ version: INDEX_VERSION, entries: [...keptEntries()] }));
+  const payload = JSON.stringify({ version: INDEX_VERSION, entries: [...keptEntries()] });
+  if (__native.writeFileLater) __native.writeFileLater(indexPath(), payload);
+  else __native.writeFile(indexPath(), payload);
 };
 
 const stored = (thumbnail: Thumbnail): Stored =>

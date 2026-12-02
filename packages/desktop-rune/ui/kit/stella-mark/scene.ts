@@ -79,11 +79,13 @@ export function perScale(build: (scale: number) => MarkNode | null): EyeSource {
   };
 }
 
-export const fpsFor = (size: number) => (size <= 48 ? 30 : 60);
+const isPhone = () => Boolean((globalThis as { stella?: { phone?: unknown } }).stella?.phone);
+
+export const fpsFor = (size: number) => (size <= 48 || isPhone() ? 30 : 60);
 
 /** Slow body motion a small mark shows as well in fewer steps; each period is a whole number of them. */
 const SMALL_SLOW: ReadonlySet<Activity> = new Set(["twinkle", "squeeze", "radar", "progress", "turn", "scan"]);
-const steadyFps = (size: number, a: Activity | null) => (size <= 48 && a && SMALL_SLOW.has(a) ? 20 : fpsFor(size));
+const steadyFps = (size: number, a: Activity | null) => (!a && isPhone() ? 20 : size <= 48 && a && SMALL_SLOW.has(a) ? 20 : fpsFor(size));
 
 type Ctx = Omit<MarkConfig, "ink"> & { u: number; stepMs: number; ink: Ink; inkName: "aurora" | "vivid"; defs: string; grain: Grain };
 
@@ -196,14 +198,21 @@ function eyeCell(c: Ctx, state: StellaCharacterState, shape: StellaCharacterShap
 
 const eyeCrop = (sets: Point[][][]) => boundsOf(sets.flat(), 3);
 
+const EYE_LOOPS = new Map<string, MarkNode | null>();
+
 /** The eyes' loop for `state`, as the steady layers play it from its start. */
 export function eyeLoop(cfg: MarkConfig, state: StellaCharacterState, shape: StellaCharacterShape, activity: Activity | null, loop: readonly EyeStep[], eyeScale: number): MarkNode | null {
   if (activity === "dots") return null;
+  const cacheKey = JSON.stringify([cfg, state, shape, activity, eyeScale, loop.length]);
+  if (EYE_LOOPS.has(cacheKey)) return EYE_LOOPS.get(cacheKey)!;
   const c = ctxOf(cfg);
   const scale = bodyScale(activity) * eyeScale;
   const sets = loop.map((s) => eyeCell(c, state, shape, scale, eyeStepPoints(s), s.blink));
   const crop = eyeCrop(sets);
-  return flip(c, `e-${state}-${shape}-${activity}-${eyeScale}`, sets.map((e) => eyesSvg(e, c.ink.eye)), crop, true);
+  const node = flip(c, `e-${state}-${shape}-${activity}-${eyeScale}`, sets.map((e) => eyesSvg(e, c.ink.eye)), crop, true);
+  EYE_LOOPS.set(cacheKey, node);
+  if (EYE_LOOPS.size > 32) EYE_LOOPS.delete(EYE_LOOPS.keys().next().value!);
+  return node;
 }
 
 /** The eyes settling from where `sim` has them now onto its state's first pose, played once. */

@@ -136,6 +136,13 @@ export const opsPending = () => len > 4;
 /** Seals the pending ops as one frame and writes it. */
 export function flushFrame(commit = true) {
   if (commit) {
+    // A React commit that emitted zero bridge ops and isn't acking an input event or hot swap has
+    // nothing for the engine to apply; skipping the empty COMMIT avoids waking the display link
+    // and breaking loop-only ticks.
+    if (len === 4 && commitCtx.ack === 0 && commitCtx.kind === 0) {
+      commitCtx.t0 = 0;
+      return;
+    }
     stats.commits++;
     u8(OP.COMMIT); u32(++generation); u32(commitCtx.ack); f64(commitCtx.t0 || now()); u8(commitCtx.kind);
     commitCtx.ack = 0; commitCtx.t0 = 0; commitCtx.kind = 0;

@@ -1,8 +1,6 @@
 // The phone app's root. `Root` renders the main window; `initialState` seeds the host store.
-// STELLA_PHONE_UI picks the screen while the port is under way: `probe` (first-light checks),
-// `desktop` (the desktop Rune UI as is), else the phone shell.
+// STELLA_PHONE_UI=probe renders the minimal first-light probe screen; otherwise the phone shell.
 import { Probe } from "./Probe";
-import { Root as DesktopRoot } from "../../desktop-rune/ui/App";
 import { PhoneRoot } from "./PhoneRoot";
 
 export function initialState() {
@@ -19,6 +17,5 @@ export function Root() {
       </window>
     );
   }
-  if (mode === "desktop") return <DesktopRoot />;
   return <PhoneRoot />;
 }

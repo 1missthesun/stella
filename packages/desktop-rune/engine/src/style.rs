@@ -304,6 +304,10 @@ pub fn states(mut e: El, p: &Props) -> El {
     if p.disabled {
         e = e.disabled(true);
     }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if p.cache {
+        e = e.cache();
+    }
     e
 }
 

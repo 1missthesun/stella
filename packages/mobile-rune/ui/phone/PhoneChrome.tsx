@@ -120,7 +120,7 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
   const h = insets.top + PHONE_TOPBAR_H + TAPER_TAIL;
   const solid = insets.top / h;
   const covered = usePhoneViewerCovers();
-  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
+  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} motion={INSTANT} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
 }
 
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
@@ -213,7 +213,7 @@ function TabPages({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
       </RetainedSurface>
     ) : null;
   return (
-    <col id="phone-tab-pages" fixed inset={0} {...follow} clip={st.live ? 0 : undefined} raise={SHEET_RAISE} fill={t.c.background} hidden={tab === "chat" || covered}>
+    <col id="phone-tab-pages" fixed inset={0} {...follow} clip={st.live ? 0 : undefined} raise={SHEET_RAISE} motion={INSTANT} fill={t.c.background} hidden={tab === "chat" || covered}>
       <TopInsetContext.Provider value={top}>
         {page("schedule", <SchedulePage active={tab === "schedule"} bottom={bottom} />)}
         {page("apps", <AppsPage active={tab === "apps"} bottom={bottom} />)}

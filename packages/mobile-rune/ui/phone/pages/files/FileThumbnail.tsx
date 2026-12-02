@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
@@ -41,12 +41,28 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
   const state = useFileThumbnail(kind, drivePath ?? "", version, extension, wanted);
   const thumbnail = state.status === "ready" ? state.thumbnail : null;
   const fade = useThumbnailFade(state.status === "ready");
+  // Cache settled document/audio thumbnails as a single rasterized surface once loaded and any
+  // fade-in has landed, so scrolling past text/PDF/CSV tiles composites one quad with 0 layer passes.
+  const canCache = kind !== "image" && kind !== "video" && state.status !== "pending";
+  const [settled, setSettled] = useState(() => canCache && !fade);
+  useEffect(() => {
+    if (!canCache) {
+      setSettled(false);
+      return;
+    }
+    if (!fade) {
+      setSettled(true);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), 200);
+    return () => clearTimeout(timer);
+  }, [canCache, fade]);
   const radius = row ? 10 : 18;
   const fill = frameFill(c.text, c.dark);
 
   if (kind === "audio") {
     return (
-      <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false}>
+      <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false} cache={settled}>
         {thumbnail?.kind === "audio" ? <Wave peaks={thumbnail.peaks} color={c.text} count={row ? BARS.row : BARS.tile} height={height * (row ? 0.5 : 0.34)} fade={fade} /> : state.status === "none" ? <Extension extension={extension} row={row} /> : null}
       </box>
     );
@@ -77,7 +93,7 @@ export const FileThumbnail = memo(function FileThumbnail({ kind, drivePath, vers
   const shadow = row ? { x: 0, y: 4, blur: 4, color: "rgba(0,0,0,0.06)" } : { x: 0, y: 4, blur: 10, color: c.dark ? "rgba(0,0,0,0.4)" : "rgba(0,0,0,0.1)" };
   const corners: [number, number, number, number] = slide ? [6, 6, 6, 6] : row ? [4, 4, 4, 4] : [8, 8, 0, 0];
   return (
-    <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false}>
+    <box w={width} h={height} radius={radius} clip={radius} fill={fill} shrink={false} cache={settled}>
       <col absolute={{ left: (width - sheetWidth) / 2, top: slide ? (height - sheetHeight) / 2 : row ? 6 : inset }} w={sheetWidth} h={sheetHeight} corners={corners} fill="#ffffff" shadows={[shadow]}>
         <col w="full" h="full" corners={corners} clip={corners[0]}>
           {text !== null ? (

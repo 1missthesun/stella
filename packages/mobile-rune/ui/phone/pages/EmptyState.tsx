@@ -40,7 +40,7 @@ const gradientDef = (id: string) => `<defs><linearGradient id="${id}" x1="0" y1=
 function Halo({ dark, live }: { dark: boolean; live: boolean }) {
   const body = `<defs><radialGradient id="halo" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${BRAND[2]}" stop-opacity="${dark ? 0.34 : 0.22}"/><stop offset="0.55" stop-color="${BRAND[3]}" stop-opacity="${dark ? 0.12 : 0.08}"/><stop offset="1" stop-color="${BRAND[3]}" stop-opacity="0"/></radialGradient></defs><circle cx="${CENTER}" cy="${CENTER}" r="${CENTER}" fill="url(#halo)"/>`;
   return (
-    <box absolute={{ left: 0, top: 0 }} w={ART} h={ART} loop={live ? sampled(6, (p) => ({ scale: 1 + 0.05 * Math.sin(p * TAU), opacity: 0.85 + 0.15 * Math.sin(p * TAU) })) : undefined}>
+    <box absolute={{ left: 0, top: 0 }} w={ART} h={ART} fadeThrough loop={live ? sampled(6, (p) => ({ scale: 1 + 0.05 * Math.sin(p * TAU), opacity: 0.85 + 0.15 * Math.sin(p * TAU) })) : undefined}>
       <icon svg={body} name={`rn-empty/halo/${dark ? "d" : "l"}`} view={ART} size={ART} />
     </box>
   );
@@ -106,7 +106,7 @@ function ScheduleMotif({ c, live, themeKey }: { c: RnColors; live: boolean; them
       <box absolute={{ left: 0, top: 0 }} w={ART} h={ART}>
         <icon svg={dial} name={`rn-empty/dial/${themeKey}`} view={ART} size={ART} />
       </box>
-      <box absolute={{ left: 0, top: 0 }} w={ART} h={ART} loop={live ? spin(12, 1) : undefined}>
+      <box absolute={{ left: 0, top: 0 }} w={ART} h={ART} cache loop={live ? spin(12, 1) : undefined}>
         <icon svg={hand} name="rn-empty/hand" view={ART} size={ART} />
       </box>
     </>
@@ -125,26 +125,42 @@ function tileBody(i: number, c: RnColors): string {
 }
 
 function AppsMotif({ c, live, themeKey }: { c: RnColors; live: boolean; themeKey: string }) {
-  // The ring turns once a minute; each tile turns back against it (staying upright) and swells as a
-  // wave passes around the ring, fifteen times a minute.
+  // The ring orbits once a minute while each tile stays upright and swells as a wave passes around
+  // the ring, fifteen times a minute. Expressing each tile's orbit directly as `(x, y)` translation
+  // avoids a rotating parent layer + six counter-rotating child layers (0 offscreen passes/frame).
   return (
-    <box absolute={{ left: 0, top: 0 }} w={ART} h={ART} loop={live ? spin(60, 1) : undefined}>
+    <box absolute={{ left: 0, top: 0 }} w={ART} h={ART}>
       {GLYPHS.map((_, i) => {
-        const a = (i / 6) * TAU;
-        const x = TILE_R * Math.sin(a);
-        const y = -TILE_R * Math.cos(a);
+        const a0 = (i / 6) * TAU;
         const lift = (p: number) => {
           const wave = Math.sin(p * 15 * TAU - (i * TAU) / 6);
           return wave > 0 ? wave * wave : 0;
         };
+        const restX = TILE_R * Math.sin(a0);
+        const restY = -TILE_R * Math.cos(a0);
         return (
           <box
             key={i}
-            absolute={{ left: CENTER - TILE / 2 + x, top: CENTER - TILE / 2 + y }}
+            absolute={{ left: CENTER - TILE / 2, top: CENTER - TILE / 2 }}
             w={TILE}
             h={TILE}
-            opacity={0.62 + 0.38 * lift(0)}
-            loop={live ? sampled(60, (p) => ({ rotate: -p * TAU, scale: 0.94 + 0.12 * lift(p), opacity: 0.62 + 0.38 * lift(p) }), 15 * 12) : undefined}
+            fadeThrough
+            x={live ? undefined : restX}
+            y={live ? undefined : restY}
+            opacity={live ? undefined : 0.62 + 0.38 * lift(0)}
+            loop={
+              live
+                ? sampled(
+                    60,
+                    (p) => {
+                      const a = a0 + p * TAU;
+                      const w = lift(p);
+                      return { x: TILE_R * Math.sin(a), y: -TILE_R * Math.cos(a), scale: 0.94 + 0.12 * w, opacity: 0.62 + 0.38 * w };
+                    },
+                    60,
+                  )
+                : undefined
+            }
           >
             <icon svg={tileBody(i, c)} name={`rn-empty/tile/${i}/${themeKey}`} view={TILE} size={TILE} />
           </box>

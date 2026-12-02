@@ -29,6 +29,9 @@ export class MarkDirector {
   private settleAt = -Infinity;
   private onChange: (() => void) | null = null;
   private steady = false;
+  /** The steady scene held before `pause()`, so resuming a covered mark (closing a drawer or
+   *  viewer) restores its cached layers and eye loop without rebuilding a throwaway eye intro. */
+  private pausedSteady: { state: StellaCharacterState; shape: StellaCharacterShape; scene: MarkScene } | null = null;
   scene: MarkScene = { layers: [], eyes: null, burst: null };
 
   constructor(cfg: MarkConfig, state: StellaCharacterState, shape: StellaCharacterShape, paused: boolean, reduced: boolean) {
@@ -203,7 +206,16 @@ export class MarkDirector {
     const t = this.now();
     this.pausedAt = performance.now();
     this.sim.advance(t);
-    if (this.steady) this.alignClocks(t);
+    if (this.steady) {
+      this.pausedSteady = {
+        state: this.sim.state,
+        shape: this.sim.shapeName,
+        scene: { layers: this.scene.layers, eyes: this.loopEyes(), burst: null },
+      };
+      this.alignClocks(t);
+    } else {
+      this.pausedSteady = null;
+    }
     if (!this.reduced) this.showStill();
     this.changed();
   }
@@ -213,10 +225,16 @@ export class MarkDirector {
     this.paused = false;
     if (this.pausedAt !== null) this.pausedFor += performance.now() - this.pausedAt;
     this.pausedAt = null;
+    const kept = this.pausedSteady;
+    this.pausedSteady = null;
     if (this.reduced) return;
     const t = this.now();
-    if (t < this.settleAt) this.showTransition();
-    else {
+    if (kept && kept.state === this.sim.state && kept.shape === this.sim.shapeName && t >= this.settleAt) {
+      this.steady = true;
+      this.scene = { ...kept.scene, burst: this.scene.burst };
+    } else if (t < this.settleAt) {
+      this.showTransition();
+    } else {
       this.sim.restartEyes(t, t + EYE_INTRO_MS);
       this.showSteady();
     }

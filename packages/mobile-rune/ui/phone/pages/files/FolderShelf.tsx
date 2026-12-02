@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTPlural } from "@/shared/i18n";
 import { GUTTER, PRESS, rt, useRn } from "../../rn";
 import { frameFill } from "./FileThumbnail";
@@ -49,9 +49,16 @@ const FolderTile = memo(function FolderTile({ folder, onOpen }: { folder: Folder
   const count = tPlural("shell.appSource.files", folder.count);
   const peeks = folder.peeks.slice(0, FAN.length);
   const page = c.dark ? "#f4f4f5" : "#ffffff";
+  // Each folder well fans up to three rotated mini-sheets (nested rounded clips + TextThumbnails).
+  // Caching the settled well collapses ~1,000 instances and 3 rotated offscreen passes into one quad.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <col id={`phone-files-folder-${folder.path}`} role="button" label={`${folder.name}, ${count}`} focusable w={TILE_WIDTH} shrink={false} {...PRESS} onPress={() => onOpen(folder.path)}>
-      <box w={TILE_WIDTH} h={TILE_HEIGHT} shrink={false} mb={10} radius={18} clip={18} fill={frameFill(c.text, c.dark)}>
+      <box w={TILE_WIDTH} h={TILE_HEIGHT} shrink={false} mb={10} radius={18} clip={18} fill={frameFill(c.text, c.dark)} cache={settled}>
         {peeks.map((peek, index) => {
           const slot = FAN.at(index - peeks.length)!;
           return (

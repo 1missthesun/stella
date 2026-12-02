@@ -247,6 +247,8 @@ export type BoxProps = {
    */
   scrollIndicator?: { of: string; top: number; bottom: number; width: number; min: number; squeezed: number; hold: number; fade: { dur?: number; bounce?: number }; fill: string };
   /** Selectable texts inside select as one (drag across paragraphs, Cmd+A). */
+  /** Draw this element (and its subtree) once into a cached texture until it changes; for static complex tiles/cards that scroll. */
+  cache?: boolean;
   selectionGroup?: boolean;
   // Accessibility
   role?: string; label?: string; checked?: boolean; expanded?: boolean; selected?: boolean;

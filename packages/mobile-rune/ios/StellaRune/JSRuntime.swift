@@ -36,6 +36,9 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   private(set) var context: JSContext!
   private var timers: [Int: Timer] = [:]
   private var repeating = Set<Int>()
+  /// Count of currently scheduled one-shot timers so `fireDueTimers()` is an O(1) no-op on every
+  /// `perform()` call when none exist (and avoids heap-allocating a filtered dictionary when they do).
+  private var oneShotCount = 0
   private lazy var session: URLSession = {
     let q = OperationQueue()
     q.maxConcurrentOperationCount = 1
@@ -112,6 +115,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       for t in self.timers.values { t.invalidate() }
       self.timers.removeAll()
       self.repeating.removeAll()
+      self.oneShotCount = 0
       for task in self.sockets.values { task.cancel(with: .goingAway, reason: nil) }
       self.sockets.removeAll()
       self.session.invalidateAndCancel()
@@ -122,13 +126,26 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   /// Fires the one-shot timers whose time has come, oldest first, each as its own call (so its
   /// microtasks settle before the next). Ones they queue that are already due run too, up to a bound.
   private func fireDueTimers() {
+    if oneShotCount == 0 { return }
     var budget = 64
-    while budget > 0 {
+    while budget > 0 && oneShotCount > 0 {
       let now = Date()
-      guard let (id, t) = timers.filter({ $0.value.isValid && !repeating.contains($0.key) && $0.value.fireDate <= now }).min(by: { $0.value.fireDate < $1.value.fireDate }) else { return }
-      stallMs = max(stallMs, -t.fireDate.timeIntervalSinceNow * 1000)
+      var bestId: Int? = nil
+      var bestTimer: Timer? = nil
+      var bestDate = now
+      for (id, t) in timers {
+        if repeating.contains(id) || !t.isValid { continue }
+        let fd = t.fireDate
+        if fd <= bestDate {
+          bestDate = fd
+          bestId = id
+          bestTimer = t
+        }
+      }
+      guard let id = bestId, let t = bestTimer else { return }
+      stallMs = max(stallMs, -bestDate.timeIntervalSinceNow * 1000)
       t.invalidate()
-      timers.removeValue(forKey: id)
+      if timers.removeValue(forKey: id) != nil { oneShotCount = max(0, oneShotCount - 1) }
       call("__timerFire", [id])
       budget -= 1
     }
@@ -265,6 +282,22 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
 
     set("env", env)
     set("push", { [weak self] (v: JSValue) in
+      // Zero-copy bridge push directly from JSC's TypedArray/ArrayBuffer pointer into `sme_push`,
+      // avoiding an intermediate heap `Data` allocation + copy on every React commit.
+      if let ctxRef = v.context?.jsGlobalContextRef, let obj = v.jsValueRef, v.isObject {
+        let type = JSValueGetTypedArrayType(ctxRef, obj, nil)
+        if type == kJSTypedArrayTypeArrayBuffer, let o = JSValueToObject(ctxRef, obj, nil), let p = JSObjectGetArrayBufferBytesPtr(ctxRef, o, nil) {
+          let len = JSObjectGetArrayBufferByteLength(ctxRef, o, nil)
+          sme_push(p.assumingMemoryBound(to: UInt8.self), len)
+          return
+        }
+        if type != kJSTypedArrayTypeNone, let o = JSValueToObject(ctxRef, obj, nil), let p = JSObjectGetTypedArrayBytesPtr(ctxRef, o, nil) {
+          let off = JSObjectGetTypedArrayByteOffset(ctxRef, o, nil)
+          let len = JSObjectGetTypedArrayByteLength(ctxRef, o, nil)
+          sme_push(p.advanced(by: off).assumingMemoryBound(to: UInt8.self), len)
+          return
+        }
+      }
       guard let data = self?.bytes(of: v) else { return }
       data.withUnsafeBytes { buf in sme_push(buf.bindMemory(to: UInt8.self).baseAddress, buf.count) }
     } as @convention(block) (JSValue) -> Void)
@@ -287,14 +320,30 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
           let step = max(interval, 0.0001)
           due += step * max(1, ((now - due) / step).rounded(.up))
         }
-        if !repeats { self.timers.removeValue(forKey: id) }
+        if !repeats {
+          if self.timers.removeValue(forKey: id) != nil { self.oneShotCount = max(0, self.oneShotCount - 1) }
+        }
         self.call("__timerFire", [id])
       }
-      self.timers[id] = t
-      if repeats { self.repeating.insert(id) } else { self.repeating.remove(id) }
+      let hadOld = self.timers.updateValue(t, forKey: id) != nil
+      let wasRepeating = self.repeating.contains(id)
+      if hadOld && !wasRepeating { self.oneShotCount = max(0, self.oneShotCount - 1) }
+      if repeats {
+        self.repeating.insert(id)
+      } else {
+        self.repeating.remove(id)
+        self.oneShotCount += 1
+      }
       RunLoop.current.add(t, forMode: .default)
     } as @convention(block) (Int, Double, Bool) -> Void)
-    set("clearTimer", { [weak self] (id: Int) in self?.repeating.remove(id); self?.timers.removeValue(forKey: id)?.invalidate() } as @convention(block) (Int) -> Void)
+    set("clearTimer", { [weak self] (id: Int) in
+      guard let self else { return }
+      let wasRepeating = self.repeating.remove(id) != nil
+      if let t = self.timers.removeValue(forKey: id) {
+        t.invalidate()
+        if !wasRepeating { self.oneShotCount = max(0, self.oneShotCount - 1) }
+      }
+    } as @convention(block) (Int) -> Void)
     set("requestFrame", {
       DispatchQueue.main.async { App.shared.rune?.wantAnimationFrame() }
     } as @convention(block) () -> Void)

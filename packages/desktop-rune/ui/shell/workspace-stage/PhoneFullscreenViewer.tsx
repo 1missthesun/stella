@@ -1187,9 +1187,9 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
     return () => clearTimeout(timer);
   }, [settling]);
   const corner = dragging && pull > 2 ? Math.min(34, pull * 0.45) : 0;
-  // Landed and holding still it covers the screen, and what is under it stops being drawn. A
-  // swap to a sibling keeps it covered (`landedId` empties only when the viewer closes).
-  const covers = open && landedId !== null && !dragging && !settling;
+  // The viewer opens at y=0 with opaque background and instant presence, so it covers the screen
+  // immediately on frame 0 (no 150 ms window drawing chat + top-bar glass underneath it).
+  const covers = open && !dragging && !settling;
   useLayoutEffect(() => setPhoneViewerCovers(covers), [covers]);
   useEffect(() => () => setPhoneViewerCovers(false), []);
   const flashStatus = useCallback((msg: string) => setStatus(msg), []);
@@ -1261,7 +1261,8 @@ export function PhoneFullscreenViewer({ item, bodies, onContextMenu }: { item: D
           exit={NO_PRESENCE}
           opacity={immersive ? 0 : 1}
           y={immersive ? 18 : 0}
-          motion={{ dur: 0.22, bounce: 0 }}
+          fadeThrough
+          motion={justOpened ? INSTANT : { dur: 0.22, bounce: 0 }}
           hidden={chromeGone}
           inert={immersive}
         >

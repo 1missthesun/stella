@@ -15,7 +15,14 @@ import UIKit
 /// stopped, as the React Native app's does.
 final class Mic {
   static let shared = Mic()
-  private let engine = AVAudioEngine()
+  /// Created lazily on `queue` inside `prepare()`, never on the main thread during launch.
+  private var engineStorage: AVAudioEngine?
+  private var engine: AVAudioEngine {
+    if let e = engineStorage { return e }
+    let e = AVAudioEngine()
+    engineStorage = e
+    return e
+  }
   private let queue = DispatchQueue(label: "stella.mic", qos: .userInteractive)
   private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
   // packages/mobile's PREWARMED_RECORDING_OPTIONS: A2DP keeps Bluetooth headphones on their
@@ -30,6 +37,9 @@ final class Mic {
   private var observers: [NSObjectProtocol] = []
   /// A live voice call (VoicePeer) owns the microphone and the session meanwhile.
   private var heldForVoice = false
+  /// Defer automatic `didBecomeActive` prewarm until after the first launch has settled (App.swift
+  /// calls `prewarm()` 1.5 s after the first frame), so CoreAudio setup never contends with cold launch.
+  private var launchSettled = false
   // `queue`.
   private var prepared = false
   private var converter: AVAudioConverter?
@@ -46,7 +56,10 @@ final class Mic {
 
   private init() {
     let nc = NotificationCenter.default
-    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.prewarm() }
+    nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self, self.launchSettled else { return }
+      self.prewarm()
+    }
     nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self, !self.running else { return }
       self.queue.async { self.release() }
@@ -96,6 +109,7 @@ final class Mic {
   /// Sets the session up and prepares the engine while nothing records (never asks for the
   /// microphone: that waits for the first tap).
   func prewarm() {
+    launchSettled = true
     guard !running, !heldForVoice, UIApplication.shared.applicationState == .active, AVAudioApplication.shared.recordPermission == .granted else { return }
     queue.async { try? self.prepare() }
   }

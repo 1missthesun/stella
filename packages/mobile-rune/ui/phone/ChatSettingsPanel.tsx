@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
 import { useT } from "@/shared/i18n";
 import type { PhoneInsets } from "./insets";
@@ -21,9 +21,9 @@ type Route = { name: "home" } | { name: "providers" } | { name: "accounts" } | {
 
 const RESET_AFTER_CLOSE_MS = 350;
 
-export function ChatSettingsPanel({ showing, open, width, insets }: { showing: boolean; open: boolean; width: number; insets: PhoneInsets }) {
+export const ChatSettingsPanel = memo(function ChatSettingsPanel({ showing, open, width, insets }: { showing: boolean; open: boolean; width: number; insets: PhoneInsets }) {
   return useWarmMount(showing) ? <Panel open={open} width={width} insets={insets} /> : null;
-}
+});
 
 function Panel({ open, width, insets }: { open: boolean; width: number; insets: PhoneInsets }) {
   const t = useT();

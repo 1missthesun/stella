@@ -26,6 +26,7 @@ const flag = (name: string) => {
 };
 const outDir = path.resolve(flag("--out") ?? path.join(MOBILE, "build", "js"));
 const minify = !process.argv.includes("--no-minify");
+const keepNames = process.env.STELLA_JS_KEEP_NAMES === "1";
 
 // `--backend dev|prod|<url>`: the backend the app talks to (its Apps hosts are paired with it).
 const BACKENDS: Record<string, string> = {
@@ -253,7 +254,7 @@ const result = await Bun.build({
   target: "browser",
   format: "iife",
   splitting: false,
-  minify: minify ? { whitespace: true, syntax: true, identifiers: false } : false,
+  minify: minify ? { whitespace: true, syntax: true, identifiers: !keepNames } : false,
   sourcemap: "none",
   naming: { entry: "app.[ext]" },
   // STELLA_JS_NODE_ENV=development builds React's development bundle, whose errors and warnings name the component.

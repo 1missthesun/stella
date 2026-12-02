@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { resolveThemeColors } from "../../../theme";
 import { useTheme } from "@/context/theme-context";
 import { useCloudBrowserActions } from "@/features/cloud/use-cloud-browser-interactions";
@@ -47,11 +47,11 @@ const errorText = (e: unknown): string => (e instanceof Error && e.message ? e.m
 
 const signIn = () => SIGN_IN_TOAST_ACTION.onClick();
 
-export function AccountPanel({ showing, open, insets }: { showing: boolean; open: boolean; width: number; insets: PhoneInsets }) {
+export const AccountPanel = memo(function AccountPanel({ showing, open, insets }: { showing: boolean; open: boolean; width: number; insets: PhoneInsets }) {
   const mounted = useWarmMount(showing);
   if (!mounted) return null;
   return <AccountPages showing={showing} open={open} insets={insets} />;
-}
+});
 
 function AccountPages({ showing, open, insets }: { showing: boolean; open: boolean; insets: PhoneInsets }) {
   const t = useT();

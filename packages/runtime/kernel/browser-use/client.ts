@@ -1293,13 +1293,18 @@ export class BrowserSession implements BrowserSessionClient {
     if (this.disposed) return [];
     return await this.enqueue(async () => {
       // A background sweep never borrows a live turn's lease: a task that started or used its tabs since the sweep
-      // picked it keeps them.
+      // picked it keeps them. A finished task's session still holds the turn its last browser call began (nothing
+      // ends it when the run ends, and its kernel lives on for hours), so with the task-tabs ledger the ledger
+      // alone says whether the task is idle; that leftover turn is then dropped and the task's next browser call
+      // begins a fresh one.
       const idle = () =>
-        !this.activeTurn &&
-        (this.taskTabs?.idleSince(this.sessionId, idleEpoch) ?? true);
+        this.taskTabs
+          ? this.taskTabs.idleSince(this.sessionId, idleEpoch)
+          : !this.activeTurn;
       if (!idle()) return [];
-      const turn = this.createTurnLease(randomUUID());
       const targets = [...new Set([...this.activeTurnBackends, ...backends])];
+      this.activeTurn = undefined;
+      const turn = this.createTurnLease(randomUUID());
       const retired: BrowserBackend[] = [];
       try {
         for (const backend of targets) {

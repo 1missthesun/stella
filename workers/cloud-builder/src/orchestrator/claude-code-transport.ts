@@ -414,6 +414,43 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
     return attempt && sameCliTurnIdentity(attempt.identity, identity) && !attempt.finished ? attempt : undefined;
   };
 
+  const applyEventsBatch = (
+    attempt: Attempt,
+    batch: { batchSeq: number; events: CloudCliTurnEventsForward["events"] },
+  ): FrameAnswer => {
+    if (batch.batchSeq <= attempt.appliedBatchSeq) {
+      return { status: 200, body: { ok: true, replayed: true } };
+    }
+    if (batch.batchSeq !== attempt.appliedBatchSeq + 1) {
+      return {
+        status: 409,
+        body: { ok: false, code: "batch_out_of_order", expectedBatchSeq: attempt.appliedBatchSeq + 1 },
+      };
+    }
+    attempt.appliedBatchSeq = batch.batchSeq;
+    for (const event of batch.events) {
+      if (event.type === "assistant_message") {
+        for (const line of streamEventsOf(event.message)) attempt.spec.onEvent(line);
+      } else if (event.type === "status") {
+        attempt.spec.onStatus({ state: event.state, text: event.text });
+      } else if (event.type === "native_tool_result") {
+        attempt.spec.onNativeToolEnd({ toolUseId: event.toolUseId, result: event.text, isError: event.isError === true });
+      } else if (event.type === "models") {
+        noteModels(event);
+      } else if (event.type === "background_tasks") {
+        attempt.spec.onBackgroundTasks?.(event.tasks);
+      } else if (event.type === "compaction") {
+        host.log("claude_code_compaction", { turnId: attempt.turn.turnId, summaryChars: event.summary.length });
+        attempt.spec.onCompaction({
+          id: event.id,
+          summary: event.summary,
+          ...(event.preservedMessages !== undefined ? { preservedMessages: event.preservedMessages } : {}),
+        });
+      }
+    }
+    return { status: 200, body: { ok: true } };
+  };
+
   return {
     runTurn,
     resume,
@@ -436,6 +473,10 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
       });
       const attempt = find(forward);
       if (!attempt) return refuse("turn_inactive", "This chat turn is no longer running.");
+      if (forward.eventsBatch) {
+        const applied = applyEventsBatch(attempt, forward.eventsBatch);
+        if (applied.status !== 200) return applied;
+      }
       if (!attempt.spec.tools.some((tool) => tool.name === forward.name)) {
         return refuse("unknown_tool", `${forward.name} is not one of this turn's tools.`);
       }
@@ -484,35 +525,7 @@ export const createCloudClaudeCodeTransport = (host: CloudClaudeCodeHost): Cloud
     events: (forward) => {
       const attempt = find(forward);
       if (!attempt) return { status: 409, body: { ok: false, code: "turn_inactive", message: "This chat turn is no longer running." } };
-      if (forward.batchSeq <= attempt.appliedBatchSeq) return { status: 200, body: { ok: true, replayed: true } };
-      if (forward.batchSeq !== attempt.appliedBatchSeq + 1) {
-        return {
-          status: 409,
-          body: { ok: false, code: "batch_out_of_order", expectedBatchSeq: attempt.appliedBatchSeq + 1 },
-        };
-      }
-      attempt.appliedBatchSeq = forward.batchSeq;
-      for (const event of forward.events) {
-        if (event.type === "assistant_message") {
-          for (const line of streamEventsOf(event.message)) attempt.spec.onEvent(line);
-        } else if (event.type === "status") {
-          attempt.spec.onStatus({ state: event.state, text: event.text });
-        } else if (event.type === "native_tool_result") {
-          attempt.spec.onNativeToolEnd({ toolUseId: event.toolUseId, result: event.text, isError: event.isError === true });
-        } else if (event.type === "models") {
-          noteModels(event);
-        } else if (event.type === "background_tasks") {
-          attempt.spec.onBackgroundTasks?.(event.tasks);
-        } else if (event.type === "compaction") {
-          host.log("claude_code_compaction", { turnId: attempt.turn.turnId, summaryChars: event.summary.length });
-          attempt.spec.onCompaction({
-            id: event.id,
-            summary: event.summary,
-            ...(event.preservedMessages !== undefined ? { preservedMessages: event.preservedMessages } : {}),
-          });
-        }
-      }
-      return { status: 200, body: { ok: true } };
+      return applyEventsBatch(attempt, forward);
     },
     terminal: (terminal) => {
       const attempt = find(terminal);

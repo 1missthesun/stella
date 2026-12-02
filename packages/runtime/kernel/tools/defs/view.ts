@@ -2,7 +2,6 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { BackendClient } from "@stella/contracts/backend/client";
-import { compileView, lintView } from "@stella/views/compile";
 import { ViewEditError, applyViewEdits, viewEditsOf, viewEditsSummary, viewSourceReadout } from "@stella/views/edits";
 import { awaitViewStatus, liveViewHost, readViewRestoreMark, readViewStatus, tellViewRestore, viewDataPath, viewFilePathFor, viewSourceHash } from "@stella/views/files";
 import { isViewKind, viewIndexId, type IndexedViewSource, type ViewIndexSetDataResult, type ViewKind } from "@stella/contracts/backend/view-index";
@@ -408,7 +407,10 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
 
       // A view that wouldn't compile or run fails the call (it throws in `code`), so the caller fixes
       // it before it moves on; nothing is saved, and an open view keeps its last good version.
-      const { iconProblems } = await import("@stella/views/icons");
+      const [{ compileView, lintView }, { iconProblems }] = await Promise.all([
+        import("@stella/views/compile"),
+        import("@stella/views/icons"),
+      ]);
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));

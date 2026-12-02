@@ -20,7 +20,7 @@ import {
   type AgentContainerPressure,
 } from "./agent-container.js";
 import { executorSessionEnvironment } from "./executor-session-env.js";
-import { normalizeToolWorkspaceRoot, turnBrokerCredentialsPath } from "./build-session/shared/keys.js";
+import { turnBrokerCredentialsPath } from "./build-session/shared/keys.js";
 import type { ExecutionSession, SandboxHandle } from "./sandbox-client.js";
 import {
   issueTurnBrokerCredential,
@@ -53,6 +53,8 @@ export type PiComputeHost = {
   log(event: string, fields: Record<string, unknown>): void;
   /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
   claimAgentSpare?(owner: PiComputeOwner, threadId: string): Promise<string | null>;
+  /** Called once a cold agent container slot is acquired, marking the owner eligible to prewarm a spare. */
+  afterContainerSlotAcquired?(owner: PiComputeOwner): void;
 };
 
 export type PiComputeRecord = {
@@ -231,6 +233,7 @@ export const openPiComputeLease = async (
     // Held as this attempt's (its session), so an earlier attempt's late release leaves this one's hold in place.
     const slotStarted = performance.now();
     await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
+    if (!container.spare) host.afterContainerSlotAcquired?.(owner);
     const slotMs = Math.round(performance.now() - slotStarted);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
@@ -250,9 +253,8 @@ export const openPiComputeLease = async (
     context.assertActive();
     const coldContainerStartMs = Date.now() - started;
     const restoring = Date.now();
-    const normalizeStarted = performance.now();
-    await normalizeToolWorkspaceRoot(session, WORLD_ROOT);
-    const normalizeMs = Math.round(performance.now() - normalizeStarted);
+    // normalizeToolWorkspaceRootLines runs inside worldMaterializationCommand.
+    const normalizeMs = 0;
     const materializeStarted = performance.now();
     const materialized = await materializeAgentWorld(session, {
       secret: builderServiceSecret(host.env),
@@ -307,7 +309,7 @@ export const openPiComputeLease = async (
     return { session, coldContainerStartMs, restoreMs: Date.now() - restoring };
   };
 
-  const prepareBrokerHandoff = async ({ session }: { session: ExecutionSession }) => {
+  const prepareBrokerHandoff = async () => {
     const brokerIdentity = {
       sessionId: piBrokerSessionId(owner.conversationId),
       ownerId: owner.ownerId,
@@ -316,35 +318,41 @@ export const openPiComputeLease = async (
       attemptGeneration,
     };
     const origin = publicOrigin(host);
-    const issued = await issueTurnBrokerCredential({
-      identity: brokerIdentity,
-      endpoint: `${origin}/sessions/${encodeURIComponent(brokerIdentity.sessionId)}/turn-broker`,
-      now: Date.now(),
-      ttlMs: Math.max(1, expiresAt - Date.now()),
-    });
+    const [issued, capability] = await Promise.all([
+      issueTurnBrokerCredential({
+        identity: brokerIdentity,
+        endpoint: `${origin}/sessions/${encodeURIComponent(brokerIdentity.sessionId)}/turn-broker`,
+        now: Date.now(),
+        ttlMs: Math.max(1, expiresAt - Date.now()),
+      }),
+      issueWorldCapability({
+        secret: builderServiceSecret(host.env),
+        worldName: world,
+        turnId,
+        attemptGeneration,
+        now: Date.now(),
+        ttlMs: Math.max(1, expiresAt - Date.now()),
+      }),
+    ]);
     await host.storage.put(turnBrokerStorageKey(brokerIdentity), issued.record);
     const credentialsPath = turnBrokerCredentialsPath("/workspace");
-    await session.writeFile(credentialsPath, JSON.stringify(issued.handoff));
-    const protectedHandoff = await session.exec(`chmod 600 ${credentialsPath}`);
-    if (!protectedHandoff.success) throw new Error("Turn broker handoff could not be protected.");
     return {
-      turnId,
-      attemptGeneration,
-      threadId,
-      prompt: "",
-      workspaceRestored: true,
-      turnBroker: { credentialsPath },
-      world: {
-        origin,
-        name: world,
-        capability: await issueWorldCapability({
-          secret: builderServiceSecret(host.env),
-          worldName: world,
-          turnId,
-          attemptGeneration,
-          now: Date.now(),
-          ttlMs: Math.max(1, expiresAt - Date.now()),
-        }),
+      handoff: {
+        turnId,
+        attemptGeneration,
+        threadId,
+        prompt: "",
+        workspaceRestored: true,
+        turnBroker: { credentialsPath },
+        world: {
+          origin,
+          name: world,
+          capability,
+        },
+      },
+      credentialsFile: {
+        path: credentialsPath,
+        content: JSON.stringify(issued.handoff),
       },
     };
   };
@@ -384,9 +392,6 @@ export const openPiComputeLease = async (
   let bootNotice: string | undefined;
   const ready = (async () => {
     const booted = await attachment.boot(target);
-    const bootReportStarted = performance.now();
-    const report = await attachment.control({ sandboxId: record.sandboxId, control: "boot_report", ...identity });
-    const bootReportMs = Math.round(performance.now() - bootReportStarted);
     host.log("pi_agent_workspace_ready", {
       conversationId: owner.conversationId,
       threadId,
@@ -401,16 +406,12 @@ export const openPiComputeLease = async (
       daemonStartMs: booted.daemonStartMs ?? 0,
       daemonWaitMs: booted.daemonWaitMs ?? 0,
       daemonWaitAttempts: booted.daemonWaitAttempts ?? 0,
-      bootReportMs,
+      bootReportMs: 0,
       ...(container.spare ? { spare: true } : {}),
       readyAt: Date.now(),
       readyMs: Date.now() - leaseOpened,
     });
-    const notices = [
-      ...(environmentNotice ? [environmentNotice] : []),
-      ...(report.status === "boot_report" ? report.notices : []),
-    ];
-    if (notices.length > 0) bootNotice = notices.join(" ");
+    if (environmentNotice) bootNotice = environmentNotice;
   })();
   ready.catch(() => undefined);
   let quiesced: Promise<{ deliveredFiles: readonly string[]; settled: boolean }> | undefined;

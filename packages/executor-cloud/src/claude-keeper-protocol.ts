@@ -27,7 +27,8 @@ export type ClaudeKeeperRequest =
       key: string;
       reusable: boolean;
       state: ClaudeKeeperState | null;
-      spawn: ClaudeKeeperSpawn;
+      /** Omitted to probe whether an already-parked process can be reused before spawning a fresh one. */
+      spawn?: ClaudeKeeperSpawn;
     }
   | { t: "write"; data: string }
   | { t: "park"; stateRoot: string }

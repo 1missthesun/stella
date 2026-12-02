@@ -457,14 +457,23 @@ export class CloudHomeStore {
     );
   }
 
-  async getMemoryContext(): Promise<{ preference: CloudMemoryPreference }> {
-    const preference = parseMemoryPreference(
-      await this.control("memory.context", {}),
-    );
+  async getMemoryContext(): Promise<{
+    preference: CloudMemoryPreference;
+    legacyMemoryPending?: boolean;
+  }> {
+    const raw = await this.control("memory.context", {});
+    const preference = parseMemoryPreference(raw);
     if (preference.ownerGeneration !== this.endpoint.ownerGeneration) {
       throw new CloudHomeProtocolError("Cloud memory context is stale.");
     }
-    return { preference };
+    const legacyMemoryPending =
+      raw && typeof raw === "object" && "legacyMemoryPending" in raw && typeof (raw as { legacyMemoryPending?: unknown }).legacyMemoryPending === "boolean"
+        ? (raw as { legacyMemoryPending: boolean }).legacyMemoryPending
+        : undefined;
+    return {
+      preference,
+      ...(legacyMemoryPending !== undefined ? { legacyMemoryPending } : {}),
+    };
   }
 
   async importLegacyMemory(): Promise<void> {

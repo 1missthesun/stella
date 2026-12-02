@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import {
   readClaudeCliVersion,
   runClaudeCliCommand,

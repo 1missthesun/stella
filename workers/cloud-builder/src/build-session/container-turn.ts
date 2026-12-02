@@ -16,6 +16,8 @@ import {
 import { CloudHomeStore, gateHomeControl } from "../cloud-home-store.js";
 import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
 import {
+  CLOUD_SKILL_HOME_ROOT,
+  CLOUD_SKILL_SANDBOX_ROOT,
   materializeCloudSkillSnapshot,
   mirrorCloudSkillsIntoHome,
 } from "../cloud-skill-materializer.js";
@@ -71,7 +73,7 @@ import {
 import type { BuildSessionInternals } from "./host.js";
 import type { Env } from "./shared/env.js";
 import {
-  seedTestClaudeLogin,
+  testClaudeSeedFile,
 } from "../claude-cloud-login.js";
 import { TEST_CLAUDE_EMAIL, testClaudeConfigured } from "../test-claude.js";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
@@ -104,7 +106,7 @@ import {
   nativeStateIntegrityKeyFor,
   nativeStateIntegrityKeysFor,
   nativeStateThreadHash,
-  normalizeToolWorkspaceRoot,
+  normalizeToolWorkspaceRootLines,
   sessionName,
   turnBrokerCredentialsPath,
   withInfrastructureDeadline,
@@ -538,9 +540,9 @@ export const runContainerAgentTurn = async (
     sandbox: sandboxId.slice(0, 16),
     startedAt: turnStartedAt,
   });
-  let prewarmed: Promise<void> | undefined;
+  let prewarmed: Promise<ExecutionSession> | undefined;
   try {
-    await host.assertAgentExecutionActive(turn, execution);
+    execution.assertActive();
     const proposedSize: InstanceSize = initialInstanceSize({
       workspace: turn.workspace,
     });
@@ -556,31 +558,39 @@ export const runContainerAgentTurn = async (
         : {}),
     });
     execution.assertActive();
+    sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
     const contextStarted = performance.now();
     const slot = acquireAgentContainerSlot(host, turn, sandboxId, execution);
     slot.catch(() => undefined);
+    const orchestrator = turn.agentRole === "orchestrator";
+    const sessionOptions = {
+      id: sessionId,
+      cwd: "/opt/stella",
+      commandTimeoutMs,
+      env: executorSessionEnvironment(),
+      ...(orchestrator
+        ? {
+            normalize: {
+              root: WORLD_ROOT,
+              command: ["set -eux", ...normalizeToolWorkspaceRootLines(WORLD_ROOT)].join("; "),
+            },
+          }
+        : {}),
+    };
     let prewarmMs: number | undefined;
     prewarmed = slot.then(async () => {
       const started = performance.now();
-      try {
-        const warming = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
-        // The turn's own executor starts right after this, so nothing reads the Claude Code binary ahead of it
-        // here: a full read would compete with the executor's start for the new container's disk.
-        await withInfrastructureDeadline(
-          warming.exec("true"),
-          120_000,
-          "Agent container prewarm did not settle.",
-        );
-        prewarmMs = Math.round(performance.now() - started);
-      } catch (error) {
-        log("error", "agent_container_prewarm_failed", {
-          turnId: turn.turnId,
-          threadId: turn.threadId,
-          message: errorMessage(error),
-        });
-      }
-    }, () => undefined);
-    await host.event(
+      const opened = await withInfrastructureDeadline(
+        openAgentSession(sandbox, sessionOptions),
+        120_000,
+        "Agent container session did not settle.",
+      );
+      prewarmMs = Math.round(performance.now() - started);
+      return opened;
+    });
+    prewarmed.catch(() => undefined);
+
+    const startedEvent = host.event(
       turn,
       "auto",
       "started",
@@ -588,46 +598,84 @@ export const runContainerAgentTurn = async (
       false,
       execution.signal,
     );
-    execution.assertActive();
+    startedEvent.catch(() => undefined);
 
-    await importAgentLogIntoThread(host, turn, execution.signal);
-    execution.assertActive();
-    const history = host.fetchCanonicalAgentHistory(turn, {
-      excludeCurrentTurn: true,
-      signal: execution.signal,
-    });
-    execution.assertActive();
+    const cloudSkillHome =
+      host.env.AGENT_HOME && !orchestrator
+        ? new CloudHomeStore(host.env.AGENT_HOME, {
+            control: gateHomeControl(host.env.OWNER_GATES, turn.ownerId),
+            ownerId: turn.ownerId,
+            ownerGeneration: turn.ownerGeneration,
+            assertExternalWrite: async () =>
+              await host.assertAgentExecutionActive(turn, execution),
+          })
+        : undefined;
+    const cloudSkillCatalogPromise = cloudSkillHome
+      ? cloudSkillHome.loadSkillCatalog("general")
+      : Promise.resolve(undefined);
+    cloudSkillCatalogPromise.catch(() => undefined);
 
-    const canonicalHistoryCursor = await nativeHistoryCursorFromRows(history);
-    let resolvedTurnState = await host.resolveAgentTurnState(
-      turn,
-      canonicalHistoryCursor,
-    );
-    execution.assertActive();
-    if (resolvedTurnState.workspacePublication) {
-      if (!resolvedTurnState.workspacePublication.publishable) {
-        throw new AgentTurnError(
-          "This workspace is still recovering a previous agent turn. Try again shortly.",
-        );
-      }
-      host.assertAgentTurnIdentity(turn);
-      await host.publishAgentTurnWorkspace(
-        turn,
-        canonicalHistoryCursor,
-        resolvedTurnState.workspacePublication.operationId,
-      );
+    const claudeAccountPromise =
+      turn.execution?.engine === "anthropic"
+        ? claudeCloudAccountFor(host.env, turn)
+        : Promise.resolve(null);
+    claudeAccountPromise.catch(() => undefined);
+    const testClaudeSeedPromise =
+      turn.execution?.engine === "anthropic" && testClaudeConfigured(host.env)
+        ? testClaudeSeedFile(host.env, turn.ownerId)
+        : Promise.resolve(null);
+    testClaudeSeedPromise.catch(() => undefined);
+    const devicesAndRulesPromise: Promise<[string | undefined, string | undefined]> = orchestrator
+      ? Promise.resolve([undefined, undefined])
+      : Promise.all([agentDevicesSection(host.env, turn), agentRulesSection(host.env, turn)]);
+    devicesAndRulesPromise.catch(() => undefined);
+
+    const turnStateTask = (async () => {
+      await importAgentLogIntoThread(host, turn, execution.signal);
       execution.assertActive();
-      resolvedTurnState = await host.resolveAgentTurnState(
+      const history = host.fetchCanonicalAgentHistory(turn, {
+        excludeCurrentTurn: true,
+        signal: execution.signal,
+      });
+      execution.assertActive();
+
+      const canonicalHistoryCursor = await nativeHistoryCursorFromRows(history);
+      let resolvedTurnState = await host.resolveAgentTurnState(
         turn,
         canonicalHistoryCursor,
       );
       execution.assertActive();
       if (resolvedTurnState.workspacePublication) {
-        throw new AgentTurnError(
-          "This workspace is still recovering a previous agent turn. Try again shortly.",
+        if (!resolvedTurnState.workspacePublication.publishable) {
+          throw new AgentTurnError(
+            "This workspace is still recovering a previous agent turn. Try again shortly.",
+          );
+        }
+        host.assertAgentTurnIdentity(turn);
+        await host.publishAgentTurnWorkspace(
+          turn,
+          canonicalHistoryCursor,
+          resolvedTurnState.workspacePublication.operationId,
         );
+        execution.assertActive();
+        resolvedTurnState = await host.resolveAgentTurnState(
+          turn,
+          canonicalHistoryCursor,
+        );
+        execution.assertActive();
+        if (resolvedTurnState.workspacePublication) {
+          throw new AgentTurnError(
+            "This workspace is still recovering a previous agent turn. Try again shortly.",
+          );
+        }
       }
-    }
+      return { history, resolvedTurnState };
+    })();
+
+    const [{ history, resolvedTurnState }, cloudSkillCatalog] = await Promise.all([
+      turnStateTask,
+      cloudSkillCatalogPromise,
+    ]);
     const turnStateWorkspaceRestore = resolvedTurnState.workspace;
     const turnStateThreadRestore = resolvedTurnState.restore;
     if (
@@ -641,21 +689,6 @@ export const runContainerAgentTurn = async (
     }
     execution.assertActive();
 
-    const cloudSkillHome =
-      host.env.AGENT_HOME && turn.agentRole !== "orchestrator"
-        ? new CloudHomeStore(host.env.AGENT_HOME, {
-            control: gateHomeControl(host.env.OWNER_GATES, turn.ownerId),
-            ownerId: turn.ownerId,
-            ownerGeneration: turn.ownerGeneration,
-            assertExternalWrite: async () =>
-              await host.assertAgentExecutionActive(turn, execution),
-          })
-        : undefined;
-    const cloudSkillCatalog = cloudSkillHome
-      ? await cloudSkillHome.loadSkillCatalog("general")
-      : undefined;
-    execution.assertActive();
-
     const contextMs = Math.round(performance.now() - contextStarted);
     await slot;
     execution.assertActive();
@@ -667,7 +700,6 @@ export const runContainerAgentTurn = async (
       slotWaitMs,
       ...(prewarmMs === undefined ? {} : { prewarmMs }),
     });
-    sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
     let attempt: Awaited<ReturnType<ContainerTurnHost["runAgentAttempt"]>>;
     try {
       attempt = await host.runAgentAttempt({
@@ -675,6 +707,12 @@ export const runContainerAgentTurn = async (
         execution,
         sandbox,
         size,
+        ownerWorld,
+        sessionPromise: prewarmed,
+        startedEvent,
+        claudeAccountPromise,
+        testClaudeSeedPromise,
+        devicesAndRulesPromise,
         turnStateWorkspaceRestore,
         turnStateThreadRestore,
         turnStateThreadRestoreConfirmationRequired:
@@ -711,6 +749,11 @@ export const runContainerAgentTurn = async (
         execution,
         sandbox,
         size,
+        ownerWorld,
+        startedEvent,
+        claudeAccountPromise,
+        testClaudeSeedPromise,
+        devicesAndRulesPromise,
         turnStateWorkspaceRestore,
         turnStateThreadRestore,
         turnStateThreadRestoreConfirmationRequired:
@@ -736,6 +779,11 @@ export const runContainerAgentTurn = async (
         execution,
         sandbox,
         size,
+        ownerWorld,
+        startedEvent,
+        claudeAccountPromise,
+        testClaudeSeedPromise,
+        devicesAndRulesPromise,
         turnStateWorkspaceRestore,
         turnStateThreadRestore,
         turnStateThreadRestoreConfirmationRequired:
@@ -761,7 +809,7 @@ export const runContainerAgentTurn = async (
       turnStartedAt,
     });
   } catch (error) {
-    await prewarmed;
+    await prewarmed?.catch(() => undefined);
     await failAgentTurn(host, turn, error);
   } finally {
     await host.unregisterTurn(turn);
@@ -1642,6 +1690,8 @@ export const attachAgentWorld = async (
     execution: TurnExecutionContext;
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
     size: InstanceSize;
+    ownerWorld?: string;
+    sessionPromise?: Promise<ExecutionSession>;
     turnStateWorkspaceRestore?: TurnStateWorkspaceHead;
     turnStateThreadRestore?: TurnStateCandidate;
     turnStateThreadRestoreConfirmationRequired: boolean;
@@ -1651,10 +1701,12 @@ export const attachAgentWorld = async (
   },
 ): Promise<{
   session: ExecutionSession;
+  ownerWorld: string;
   coldContainerStartMs: number;
   restoreMs: number;
   adoptedSession?: { sessionId: string; cliVersion: string; hydrated?: true };
   nativeRestored: boolean;
+  deferredClearStateRoot?: string;
 }> => {
   const { turn, execution: turnExecution, sandbox } = args;
   const worldRoot = WORLD_ROOT;
@@ -1662,9 +1714,12 @@ export const attachAgentWorld = async (
   const phaseMs = (started: number): number =>
     Math.min(60 * 60_000, Math.max(0, Math.round(performance.now() - started)));
   const coldStarted = performance.now();
-  await host.assertAgentExecutionActive(turn, turnExecution);
+  turnExecution.assertActive();
+  const materializeWorld = turn.agentRole !== "orchestrator";
   const worldNameStarted = performance.now();
-  const worldNamePreparation = turnWorldName(host.env, turn).then(
+  const worldNamePreparation = (
+    args.ownerWorld ? Promise.resolve(args.ownerWorld) : turnWorldName(host.env, turn)
+  ).then(
     (name) => ({ ok: true as const, name }),
     (error: unknown) => ({ ok: false as const, error }),
   );
@@ -1673,18 +1728,26 @@ export const attachAgentWorld = async (
     cwd: "/opt/stella",
     commandTimeoutMs: args.commandTimeoutMs,
     env: executorSessionEnvironment(),
+    ...(!materializeWorld
+      ? {
+          normalize: {
+            root: worldRoot,
+            command: ["set -eux", ...normalizeToolWorkspaceRootLines(worldRoot)].join("; "),
+          },
+        }
+      : {}),
   };
-  const session = await openAgentSession(sandbox, sessionOptions);
+  const session = args.sessionPromise
+    ? await args.sessionPromise
+    : await openAgentSession(sandbox, sessionOptions);
   turnExecution.assertActive();
   const coldContainerStartMs = phaseMs(coldStarted);
 
-  let restoreMs = 0;
-  const initialNormalizeStarted = performance.now();
-  await normalizeToolWorkspaceRoot(session, worldRoot);
-  const initialNormalizeMs = phaseMs(initialNormalizeStarted);
-  turnExecution.assertActive();
+  // When materializing the world, normalizeToolWorkspaceRootLines runs inside
+  // worldMaterializationCommand. For the orchestrator, ensureSession already
+  // validated the workspace boundary once per container boot.
+  const initialNormalizeMs = 0;
   const restoreStarted = performance.now();
-  const materializeWorld = turn.agentRole !== "orchestrator";
   const preparedName = await worldNamePreparation;
   if (!preparedName.ok) {
     await sandbox.deleteSession(args.sessionId).catch(() => undefined);
@@ -1709,10 +1772,11 @@ export const attachAgentWorld = async (
     turnExecution.assertActive();
     materializationMs = phaseMs(materializationStarted);
   }
-  restoreMs = phaseMs(restoreStarted);
+  let restoreMs = phaseMs(restoreStarted);
 
   let nativeRestoreMs = 0;
   let clearStateMs = 0;
+  let deferredClearStateRoot: string | undefined;
   let nativeRestore: "current" | "restored" | undefined;
   let adoptedSession: { sessionId: string; cliVersion: string; hydrated?: true } | undefined;
   const orchestratorSpec =
@@ -1727,58 +1791,63 @@ export const attachAgentWorld = async (
   const nativeArchive = replacesSession ? undefined : args.turnStateThreadRestore?.native;
   if (turn.execution?.engine === "anthropic" && !nativeArchive) {
     const stateRoot = cloudNativeStateRoot(await nativeStateThreadHash(turn));
-    const clear = async () => {
-      const clearStarted = performance.now();
-      const cleared = await session.exec(`rm -rf -- ${stateRoot}`, {
-        timeout: args.commandTimeoutMs,
-      });
-      clearStateMs += phaseMs(clearStarted);
-      if (!cleared.success) {
-        throw new AgentTurnError(
-          "Stella could not rebuild this thread's Claude session.",
-        );
-      }
-      turnExecution.assertActive();
-    };
-    await clear();
     const hydrateSession = orchestratorSpec?.hydrateSession;
     const adopt = orchestratorSpec?.startFresh || hydrateSession ? undefined : orchestratorSpec?.adoptSession;
-    if (hydrateSession && turn.conversationId) {
-      const hydrateStarted = performance.now();
-      adoptedSession = await writeHydratedClaudeSession({
-        bucket: host.env.BACKUP_BUCKET,
-        ownerId: turn.ownerId,
-        conversationId: turn.conversationId,
-        sessionId: hydrateSession,
-        session,
-        stateRoot,
-      }).catch((error: unknown) => {
-        log("error", "claude_session_hydration_failed", {
-          turnId: turn.turnId,
-          message: errorMessage(error),
+    if (!hydrateSession && !adopt) {
+      // Fold `rm -rf stateRoot` into runAgentAttempt's single prepareFiles RPC.
+      deferredClearStateRoot = stateRoot;
+    } else {
+      const clear = async () => {
+        const clearStarted = performance.now();
+        const cleared = await session.exec(`rm -rf -- ${stateRoot}`, {
+          timeout: args.commandTimeoutMs,
         });
-        return undefined;
-      });
-      if (!adoptedSession) await clear();
-      nativeRestoreMs = phaseMs(hydrateStarted);
-    } else if (adopt) {
-      const adoptStarted = performance.now();
-      adoptedSession = await writeAdoptedClaudeSession({
-        gates: host.env.OWNER_GATES,
-        ownerId: turn.ownerId,
-        ownerGeneration: turn.ownerGeneration,
-        session,
-        stateRoot,
-        adopt,
-      }).catch((error: unknown) => {
-        log("error", "claude_session_adoption_failed", {
-          turnId: turn.turnId,
-          message: errorMessage(error),
+        clearStateMs += phaseMs(clearStarted);
+        if (!cleared.success) {
+          throw new AgentTurnError(
+            "Stella could not rebuild this thread's Claude session.",
+          );
+        }
+        turnExecution.assertActive();
+      };
+      await clear();
+      if (hydrateSession && turn.conversationId) {
+        const hydrateStarted = performance.now();
+        adoptedSession = await writeHydratedClaudeSession({
+          bucket: host.env.BACKUP_BUCKET,
+          ownerId: turn.ownerId,
+          conversationId: turn.conversationId,
+          sessionId: hydrateSession,
+          session,
+          stateRoot,
+        }).catch((error: unknown) => {
+          log("error", "claude_session_hydration_failed", {
+            turnId: turn.turnId,
+            message: errorMessage(error),
+          });
+          return undefined;
         });
-        return undefined;
-      });
-      if (!adoptedSession) await clear();
-      nativeRestoreMs = phaseMs(adoptStarted);
+        if (!adoptedSession) await clear();
+        nativeRestoreMs = phaseMs(hydrateStarted);
+      } else if (adopt) {
+        const adoptStarted = performance.now();
+        adoptedSession = await writeAdoptedClaudeSession({
+          gates: host.env.OWNER_GATES,
+          ownerId: turn.ownerId,
+          ownerGeneration: turn.ownerGeneration,
+          session,
+          stateRoot,
+          adopt,
+        }).catch((error: unknown) => {
+          log("error", "claude_session_adoption_failed", {
+            turnId: turn.turnId,
+            message: errorMessage(error),
+          });
+          return undefined;
+        });
+        if (!adoptedSession) await clear();
+        nativeRestoreMs = phaseMs(adoptStarted);
+      }
     }
   }
   if (nativeArchive) {
@@ -1822,10 +1891,12 @@ export const attachAgentWorld = async (
   });
   return {
     session,
+    ownerWorld: name,
     coldContainerStartMs,
     restoreMs,
     ...(adoptedSession ? { adoptedSession } : {}),
     nativeRestored: nativeArchive !== undefined,
+    ...(deferredClearStateRoot ? { deferredClearStateRoot } : {}),
   };
 };
 
@@ -1836,6 +1907,12 @@ export const runAgentAttempt = async (
     execution: TurnExecutionContext;
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
     size: InstanceSize;
+    ownerWorld?: string;
+    sessionPromise?: Promise<ExecutionSession>;
+    startedEvent?: Promise<number>;
+    claudeAccountPromise?: Promise<{ key: string; email: string } | null>;
+    testClaudeSeedPromise?: Promise<{ dir: string; path: string; content: string } | null>;
+    devicesAndRulesPromise?: Promise<[string | undefined, string | undefined]>;
     turnStateWorkspaceRestore?: TurnStateWorkspaceHead;
     turnStateThreadRestore?: TurnStateCandidate;
     turnStateThreadRestoreConfirmationRequired: boolean;
@@ -1859,9 +1936,67 @@ export const runAgentAttempt = async (
     setupMs[name] = Math.round(now - setupMark);
     setupMark = now;
   };
+  const orchestrator = turn.agentRole === "orchestrator";
+  const claudeAccountPromise =
+    args.claudeAccountPromise ??
+    (turn.execution?.engine === "anthropic"
+      ? claudeCloudAccountFor(host.env, turn)
+      : Promise.resolve(null));
+  const testClaudeSeedPromise =
+    args.testClaudeSeedPromise ??
+    (turn.execution?.engine === "anthropic" && testClaudeConfigured(host.env)
+      ? testClaudeSeedFile(host.env, turn.ownerId)
+      : Promise.resolve(null));
+  const devicesAndRulesPromise: Promise<[string | undefined, string | undefined]> =
+    args.devicesAndRulesPromise ??
+    (orchestrator
+      ? Promise.resolve([undefined, undefined])
+      : Promise.all([agentDevicesSection(host.env, turn), agentRulesSection(host.env, turn)]));
+  claudeAccountPromise.catch(() => undefined);
+  testClaudeSeedPromise.catch(() => undefined);
+  devicesAndRulesPromise.catch(() => undefined);
+
+  if (!turn.turnBrokerRoute) {
+    throw new AgentTurnAuthorityLostError();
+  }
+  const brokerIdentity = {
+    sessionId: turn.turnBrokerRoute.sessionId,
+    ownerId: turn.ownerId,
+    ownerGeneration: turn.ownerGeneration,
+    turnId: turn.turnId,
+    attemptGeneration: turn.attemptGeneration!,
+  };
+  const handoffAtTokens = parseHandoffTokens(
+    (host.env as { STELLA_HANDOFF_AT_TOKENS?: string }).STELLA_HANDOFF_AT_TOKENS,
+  );
+  const cryptoPrep = Promise.all([
+    nativeStateIntegrityKeyFor(host.env, turn),
+    nativeStateIntegrityKeysFor(host.env, turn),
+    nativeStateThreadHash(turn),
+    issueTurnBrokerCredential({
+      identity: brokerIdentity,
+      endpoint: turn.turnBrokerRoute.endpoint,
+      now: Date.now(),
+      ttlMs: TURN_BROKER_MAX_TTL_MS,
+    }),
+  ]);
+  cryptoPrep.catch(() => undefined);
+
   const world = await host.attachAgentWorld(args);
   setupStep("attachWorld");
-  const { session, coldContainerStartMs, restoreMs, adoptedSession, nativeRestored } = world;
+  const {
+    session,
+    ownerWorld,
+    coldContainerStartMs,
+    restoreMs,
+    adoptedSession,
+    nativeRestored,
+    deferredClearStateRoot,
+  } = world;
+  if (args.startedEvent) {
+    await args.startedEvent;
+    turnExecution.assertActive();
+  }
   const sandboxReadyEvent = host.event(
     turn,
     "auto",
@@ -1876,28 +2011,23 @@ export const runAgentAttempt = async (
     turnExecution.signal,
   );
   sandboxReadyEvent.catch(() => undefined);
-  let claudeLoginsMs: Record<string, number> | undefined;
-  const claudeLogins = (async () => {
-    if (turn.execution?.engine !== "anthropic") return null;
-    const started = performance.now();
-    const account = await claudeCloudAccountFor(host.env, turn);
-    const accountAt = performance.now();
-    // Every other login's copy reaches the container through its executor,
-    // from the owner's store; only the dev test login is written from here.
-    const seeded =
-      account.email === TEST_CLAUDE_EMAIL &&
-      testClaudeConfigured(host.env) &&
-      (await seedTestClaudeLogin(host.env, turn.ownerId, sandbox));
-    claudeLoginsMs = {
-      account: Math.round(accountAt - started),
-      testSeed: Math.round(performance.now() - accountAt),
-    };
-    return seeded ? { ...account, seeded: true as const } : account;
-  })();
-  claudeLogins.catch(() => undefined);
+
+  const emptySkillCatalog = Boolean(
+    args.cloudSkillHome &&
+      args.cloudSkillCatalog &&
+      args.cloudSkillCatalog.entries.length === 0,
+  );
   let skillsMs: number | undefined;
   const skillsReady = (async () => {
     if (!args.cloudSkillHome || !args.cloudSkillCatalog) return undefined;
+    if (emptySkillCatalog) {
+      skillsMs = 0;
+      return {
+        loadedAt: args.cloudSkillCatalog.loadedAt,
+        root: CLOUD_SKILL_SANDBOX_ROOT,
+        entries: [],
+      };
+    }
     const started = performance.now();
     turnExecution.assertActive();
     const materialized = await materializeCloudSkillSnapshot({
@@ -1921,40 +2051,36 @@ export const runAgentAttempt = async (
   })();
   skillsReady.catch(() => undefined);
 
-  const nativeStateIntegrityKey = await nativeStateIntegrityKeyFor(
-    host.env,
-    turn,
+  const [
+    [nativeStateIntegrityKey, allIntegrityKeys, threadHash, issuedBroker],
+    worldCapability,
+    rawClaudeAccount,
+    testClaudeSeed,
+    [devicesSection, rulesSection],
+  ] = await Promise.all([
+    cryptoPrep,
+    issueWorldCapability({
+      secret: builderServiceSecret(host.env),
+      worldName: ownerWorld,
+      turnId: turn.turnId,
+      attemptGeneration: turn.attemptGeneration!,
+      now: Date.now(),
+      ttlMs: WORLD_CAPABILITY_TTL_MS,
+    }),
+    claudeAccountPromise,
+    testClaudeSeedPromise,
+    devicesAndRulesPromise,
+  ]);
+  const nativeStatePreviousIntegrityKeys = allIntegrityKeys.filter(
+    (key) => key !== nativeStateIntegrityKey,
   );
-  const handoffAtTokens = parseHandoffTokens(
-    (host.env as { STELLA_HANDOFF_AT_TOKENS?: string }).STELLA_HANDOFF_AT_TOKENS,
-  );
-  const nativeStatePreviousIntegrityKeys = (
-    await nativeStateIntegrityKeysFor(host.env, turn)
-  ).filter((key) => key !== nativeStateIntegrityKey);
-  turnExecution.assertActive();
-
-  if (!turn.turnBrokerRoute) {
-    throw new AgentTurnAuthorityLostError();
-  }
-  const brokerIdentity = {
-    sessionId: turn.turnBrokerRoute.sessionId,
-    ownerId: turn.ownerId,
-    ownerGeneration: turn.ownerGeneration,
-    turnId: turn.turnId,
-    attemptGeneration: turn.attemptGeneration!,
-  };
-  const issuedBroker = await issueTurnBrokerCredential({
-    identity: brokerIdentity,
-    endpoint: turn.turnBrokerRoute.endpoint,
-    now: Date.now(),
-    ttlMs: TURN_BROKER_MAX_TTL_MS,
-  });
   const brokerRecordKey = turnBrokerStorageKey(brokerIdentity);
   await host.ctx.storage.put(brokerRecordKey, issuedBroker.record);
   turnExecution.assertActive();
   setupStep("brokerIssue");
+
   const attemptPaths = cloudTurnAttemptPaths(
-    await nativeStateThreadHash(turn),
+    threadHash,
     turn.attemptGeneration!,
   );
   const brokerCredentialsPath = turnBrokerCredentialsPath(
@@ -1967,43 +2093,20 @@ export const runAgentAttempt = async (
   const endPhase: { first?: string; firstAt?: number; quiescedAt?: number } = {};
   let recordedResultProcessQuiesced = false;
   try {
-    const createdAttemptDirectory = await session.exec(
-      `mkdir -p ${CLOUD_TURN_ATTEMPT_ANCHOR} && chmod 700 ${CLOUD_TURN_ATTEMPT_ANCHOR} && rm -rf ${attemptPaths.directory} && mkdir -m 700 ${attemptPaths.directory}`,
-    );
-    if (!createdAttemptDirectory.success) {
-      throw new Error("Turn attempt directory could not be created.");
-    }
-    turnExecution.assertActive();
-    setupStep("mkdirAttempt");
-    await session.writeFile(
-      brokerCredentialsPath,
-      JSON.stringify(issuedBroker.handoff),
-    );
-    setupStep("writeCredentials");
-    const protectedBrokerHandoff = await session.exec(
-      `chmod 600 ${brokerCredentialsPath}`,
-    );
-    if (!protectedBrokerHandoff.success) {
-      throw new Error("Turn broker handoff could not be protected.");
-    }
-    turnExecution.assertActive();
-    setupStep("chmodCredentials");
-
     if (!turn.execution) throw new AgentTurnAuthorityLostError();
-    const orchestrator = turn.agentRole === "orchestrator";
-    const claudeAccount = await claudeLogins;
-    turnExecution.assertActive();
-    setupStep("claudeLoginsWait");
+    const shouldSeedTestClaude = Boolean(
+      rawClaudeAccount &&
+        rawClaudeAccount.email === TEST_CLAUDE_EMAIL &&
+        testClaudeSeed,
+    );
+    const claudeAccount =
+      rawClaudeAccount && shouldSeedTestClaude
+        ? { ...rawClaudeAccount, seeded: true as const }
+        : rawClaudeAccount;
     const cloudSkills = await skillsReady;
-    await sandboxReadyEvent;
     turnExecution.assertActive();
     setupStep("skillsWait");
 
-    turnExecution.assertActive();
-    const [devicesSection, rulesSection] = orchestrator
-      ? [undefined, undefined]
-      : await Promise.all([agentDevicesSection(host.env, turn), agentRulesSection(host.env, turn)]);
-    setupStep("devicesRules");
     let roleInput: CloudCliTurnRoleInput = {
       role: "agent",
       systemPrompt: [
@@ -2043,51 +2146,76 @@ export const runAgentAttempt = async (
       }
       roleInput = { role: "orchestrator", ...spec };
     }
-    await session.writeFile(
-      attemptPaths.input,
-      JSON.stringify({
-        ...roleInput,
-        kind: "agent",
-        ownerId: turn.ownerId,
-        ownerGeneration: turn.ownerGeneration,
-        conversationId: turn.conversationId,
-        threadId: turn.threadId,
-        turnId: turn.turnId,
-        attemptGeneration: turn.attemptGeneration,
-        prompt: turn.prompt,
-        workspaceRestored: Boolean(args.turnStateWorkspaceRestore),
-        nativeStateIntegrityKey,
-        ...(nativeStatePreviousIntegrityKeys.length > 0
-          ? { nativeStatePreviousIntegrityKeys }
-          : {}),
-        rebuildNativeSession:
-          turn.execution?.engine === "anthropic" &&
-          !nativeRestored &&
-          !adoptedSession,
-        ...(adoptedSession ? { adoptedNativeSession: adoptedSession } : {}),
-        turnBroker: { credentialsPath: brokerCredentialsPath },
-        world: {
-          origin: host.env.CLOUD_BUILDER_PUBLIC_URL.replace(/\/+$/u, ""),
-          name: await turnWorldName(host.env, turn),
-          capability: await issueWorldCapability({
-            secret: builderServiceSecret(host.env),
-            worldName: await turnWorldName(host.env, turn),
-            turnId: turn.turnId,
-            attemptGeneration: turn.attemptGeneration!,
-            now: Date.now(),
-            ttlMs: WORLD_CAPABILITY_TTL_MS,
-          }),
-        },
-        ...(claudeAccount ? { claudeAccount } : {}),
-        ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
-        resultFields: ["finished", "wakers", "admitted"],
-        history: args.history,
-        ...(cloudSkills ? { skills: cloudSkills } : {}),
-        ...(turn.execution ? { execution: turn.execution } : {}),
-      }),
-    );
+    const inputPayload = JSON.stringify({
+      ...roleInput,
+      kind: "agent",
+      ownerId: turn.ownerId,
+      ownerGeneration: turn.ownerGeneration,
+      conversationId: turn.conversationId,
+      threadId: turn.threadId,
+      turnId: turn.turnId,
+      attemptGeneration: turn.attemptGeneration,
+      prompt: turn.prompt,
+      workspaceRestored: Boolean(args.turnStateWorkspaceRestore),
+      nativeStateIntegrityKey,
+      ...(nativeStatePreviousIntegrityKeys.length > 0
+        ? { nativeStatePreviousIntegrityKeys }
+        : {}),
+      rebuildNativeSession:
+        turn.execution?.engine === "anthropic" &&
+        !nativeRestored &&
+        !adoptedSession,
+      ...(adoptedSession ? { adoptedNativeSession: adoptedSession } : {}),
+      turnBroker: { credentialsPath: brokerCredentialsPath },
+      world: {
+        origin: host.env.CLOUD_BUILDER_PUBLIC_URL.replace(/\/+$/u, ""),
+        name: ownerWorld,
+        capability: worldCapability,
+      },
+      ...(claudeAccount ? { claudeAccount } : {}),
+      ...(handoffAtTokens !== undefined ? { handoffAtTokens } : {}),
+      resultFields: ["finished", "wakers", "admitted"],
+      history: args.history,
+      ...(cloudSkills ? { skills: cloudSkills } : {}),
+      ...(turn.execution ? { execution: turn.execution } : {}),
+    });
+    const removePaths = [
+      attemptPaths.directory,
+      ...(deferredClearStateRoot ? [deferredClearStateRoot] : []),
+      ...(emptySkillCatalog ? [CLOUD_SKILL_HOME_ROOT] : []),
+    ];
+    const dirs = [
+      { path: CLOUD_TURN_ATTEMPT_ANCHOR, mode: "700" },
+      { path: attemptPaths.directory, mode: "700" },
+      ...(shouldSeedTestClaude && testClaudeSeed
+        ? [{ path: testClaudeSeed.dir, mode: "700" }]
+        : []),
+    ];
+    const files = [
+      {
+        path: brokerCredentialsPath,
+        content: JSON.stringify(issuedBroker.handoff),
+        mode: "600",
+      },
+      {
+        path: attemptPaths.input,
+        content: inputPayload,
+      },
+      ...(shouldSeedTestClaude && testClaudeSeed
+        ? [
+            {
+              path: testClaudeSeed.path,
+              content: testClaudeSeed.content,
+              mode: "600",
+              onlyIfChanged: true,
+            },
+          ]
+        : []),
+    ];
+    await session.prepareFiles({ removePaths, dirs, files });
+    await sandboxReadyEvent;
     turnExecution.assertActive();
-    setupStep("writeInput");
+    setupStep("prepareFiles");
     const markerKey = agentExecutionMarkerKey(
       turn.turnId,
       turn.attemptGeneration!,
@@ -2103,7 +2231,6 @@ export const runAgentAttempt = async (
       coldContainerStartMs,
       restoreMs,
       setupMs,
-      ...(claudeLoginsMs === undefined ? {} : { claudeLoginsMs }),
       ...(skillsMs === undefined ? {} : { skillsMs }),
     });
     const executorProcessId = sessionName(

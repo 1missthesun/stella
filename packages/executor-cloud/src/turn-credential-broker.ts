@@ -15,7 +15,8 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { open, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect } from "effect";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 import {
   runToolEffect,
   sleepWithAbortEffect,

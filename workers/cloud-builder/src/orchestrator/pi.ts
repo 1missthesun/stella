@@ -398,6 +398,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             }
           },
           claimAgentSpare: (owner, threadId) => this.claimPiAgentSpare(owner, threadId),
+          afterContainerSlotAcquired: (owner) => {
+            if (this.env.AGENT_SPARES !== "1") return;
+            this.agentSpareIneligibleUntil = 0;
+            this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim", { force: true });
+          },
           agentStarted: (event) =>
             this.publishAgentLifecycleCard(event.turnId, Date.now(), {
               type: "agent-lifecycle",

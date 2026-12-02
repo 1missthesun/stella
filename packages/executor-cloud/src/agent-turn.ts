@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import type { AgentMessage } from "@stella/runtime/kernel/agent-core/types.js";
 import {
   extractDriveLinkPaths,
@@ -389,28 +389,97 @@ export const runAgentTurn = (
         }
         return body.capability;
       });
-      markTurnStep("worldPullStarted");
-      yield* Effect.tryPromise({
-        try: () =>
-          pullWorldProjection({ root: workspaceRoot, access: input.world }),
-        catch: asError,
-      });
-      markTurnStep("worldPulled");
-      yield* Effect.tryPromise({
-        try: () =>
-          prepareCloudToolFilesystem({
-            workspaceRoot,
-            workspaceStateDir,
-            driveStateDir: driveWorkspace.stateDir,
-            toolHome,
-          }),
-        catch: asError,
-      });
-      markTurnStep("toolFilesystemPrepared");
       const postJson = async (
         route: string,
         body: unknown,
       ): Promise<Response> => await broker.postJson(route, body);
+
+      let eventChain: Promise<unknown> = Promise.resolve();
+      const emitEvent = (kind: string, payload: unknown): void => {
+        eventChain = eventChain
+          .then(() =>
+            postJson("/api/cloud/events", {
+              turnId: input.turnId,
+              attemptGeneration: input.attemptGeneration,
+              sessionId: input.threadId,
+              seq: "auto",
+              kind,
+              payload,
+            }),
+          )
+          .catch((error) => {
+            console.error(`event ${kind} failed: ${asError(error).message}`);
+          });
+      };
+
+      // Overlap world sync and drive hydration with Claude CLI startup and MCP
+      // tool registration; both finish in `beforePrompt` before the user prompt
+      // is ever sent to the model.
+      markTurnStep("worldPullStarted");
+      const worldPullPromise: Promise<{ ok: true } | { ok: false; error: Error }> =
+        pullWorldProjection({ root: workspaceRoot, access: input.world }).then(
+          () => {
+            markTurnStep("worldPulled");
+            return { ok: true as const };
+          },
+          (error: unknown) => ({ ok: false as const, error: asError(error) }),
+        );
+      const toolFsAndDrivePromise: Promise<
+        | {
+            ok: true;
+            driveSync: DriveSyncResult;
+            driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>>;
+          }
+        | { ok: false; error: Error }
+      > = (async () => {
+        try {
+          await prepareCloudToolFilesystem({
+            workspaceRoot,
+            workspaceStateDir,
+            driveStateDir: driveWorkspace.stateDir,
+            toolHome,
+          });
+          markTurnStep("toolFilesystemPrepared");
+          const driveSync = await hydrateDriveForAgentTurn({
+            turnId: input.turnId,
+            prompt: input.prompt,
+            workspaceRoot: driveWorkspace.root,
+            workspaceRestored: input.workspaceRestored,
+            stateDir: driveWorkspace.stateDir,
+            owner: CLOUD_TOOL_PROCESS_IDENTITY,
+            post: postJson,
+            onProgress: (message) => emitEvent("progress", { message }),
+          });
+          markTurnStep("driveHydrated");
+          const driveBefore = await snapshotDriveTree(driveWorkspace.root).catch(
+            () => new Map(),
+          );
+          markTurnStep("driveSnapshotted");
+          return { ok: true as const, driveSync, driveBefore };
+        } catch (error) {
+          return { ok: false as const, error: asError(error) };
+        }
+      })();
+      let workspacePreparationError: Error | undefined;
+      let driveSync: DriveSyncResult | undefined;
+      let driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>> = new Map();
+      const awaitWorkspacePreparation = async (): Promise<string | undefined> => {
+        const [pulled, hydrated] = await Promise.all([
+          worldPullPromise,
+          toolFsAndDrivePromise,
+        ]);
+        if (!pulled.ok) {
+          workspacePreparationError = pulled.error;
+          throw pulled.error;
+        }
+        if (!hydrated.ok) {
+          workspacePreparationError = hydrated.error;
+          throw hydrated.error;
+        }
+        driveSync = hydrated.driveSync;
+        driveBefore = hydrated.driveBefore;
+        return driveHydrationNotice(driveSync) || undefined;
+      };
 
       const fingerprintsKey = cloudClaudeRoleProfile({
         role: "agent",
@@ -454,68 +523,13 @@ export const runAgentTurn = (
           }),
       );
 
-      let eventChain: Promise<unknown> = Promise.resolve();
-      const emitEvent = (kind: string, payload: unknown): void => {
-        eventChain = eventChain
-          .then(() =>
-            postJson("/api/cloud/events", {
-              turnId: input.turnId,
-              attemptGeneration: input.attemptGeneration,
-              sessionId: input.threadId,
-              seq: "auto",
-              kind,
-              payload,
-            }),
-          )
-          .catch((error) => {
-            console.error(`event ${kind} failed: ${asError(error).message}`);
-          });
-      };
-
-      const hydration = yield* Effect.promise(async () => {
-        try {
-          return {
-            ok: true as const,
-            value: await hydrateDriveForAgentTurn({
-              turnId: input.turnId,
-              prompt: input.prompt,
-              workspaceRoot: driveWorkspace.root,
-              workspaceRestored: input.workspaceRestored,
-              stateDir: driveWorkspace.stateDir,
-              owner: CLOUD_TOOL_PROCESS_IDENTITY,
-              post: postJson,
-              onProgress: (message) => emitEvent("progress", { message }),
-            }),
-          };
-        } catch (error) {
-          return { ok: false as const, error: asError(error) };
-        }
-      });
-      if (!hydration.ok) {
-        return {
-          ok: false,
-          finalText: "",
-          error: hydration.error.message,
-          usage: { inputTokens: 0, outputTokens: 0, llmCalls: 0 },
-          checkpointPolicy: "preserve_prior",
-        };
-      }
-      const driveSync = hydration.value;
-      markTurnStep("driveHydrated");
-      const driveBefore = yield* Effect.promise(() =>
-        snapshotDriveTree(driveWorkspace.root).catch(() => new Map()),
-      );
-      markTurnStep("driveSnapshotted");
-
       const officeBinPath = resolveOfficeBinPath();
       const cloudSystemPrompt = CLOUD_GENERAL_PROMPT({
         body: promptBody,
         threadId: input.threadId,
         ...(input.skills ? { skills: input.skills } : {}),
       });
-      const turnContext = [driveHydrationNotice(driveSync), input.turnContext?.trim()]
-        .filter((part): part is string => Boolean(part))
-        .join("\n\n");
+      const turnContext = input.turnContext?.trim() ?? "";
       const toolHost = yield* Effect.acquireRelease(
         Effect.sync(() =>
           createToolHost({
@@ -873,28 +887,41 @@ export const runAgentTurn = (
                   return IDLE_STOP_NUDGE;
                 },
               },
+              beforePrompt: awaitWorkspacePreparation,
               handoff: {
                 controller: handoff,
                 ...(brief ? { task: brief } : {}),
                 turn: () => turnInputs.filter((text) => text !== brief),
               },
-              ...(await claudeKeeper.then((client) => {
-                markTurnStep("claudeKeeperReady");
-                return client
-                  ? {
-                      keeper: {
-                        client,
-                        toolCatalogHash: claudeToolMcpHost.toolCatalogHash,
-                      },
-                    }
-                  : {};
-              })),
+              keeper: {
+                client: claudeKeeper,
+                toolCatalogHash: claudeToolMcpHost.toolCatalogHash,
+              },
             }),
           };
         } catch (error) {
           return { ok: false as const, error: asError(error) };
         }
       });
+      if (workspacePreparationError) {
+        yield* Effect.promise(() => inbox.close().catch(() => []));
+        return {
+          ok: false,
+          finalText: "",
+          error: workspacePreparationError.message,
+          usage: { inputTokens: 0, outputTokens: 0, llmCalls: 0 },
+          checkpointPolicy: "preserve_prior",
+        };
+      }
+      if (!driveSync) {
+        const [, hydrated] = yield* Effect.promise(() =>
+          Promise.all([worldPullPromise, toolFsAndDrivePromise]),
+        );
+        if (hydrated.ok) {
+          driveSync = hydrated.driveSync;
+          driveBefore = hydrated.driveBefore;
+        }
+      }
       if (!nativeOutcome.ok) {
         forceBuilderFallback = true;
         execution = {
@@ -1015,6 +1042,9 @@ export const runAgentTurn = (
           notice: string;
         }> => {
           try {
+            if (!driveSync) {
+              return { files: [], stored: new Set<string>(), notice: "" };
+            }
             const writeBack = await writeBackDrive({
               turnId: input.turnId,
               driveRoot: driveWorkspace.root,

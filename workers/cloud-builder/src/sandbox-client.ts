@@ -4,11 +4,15 @@ import type {
   SandboxBoot,
   SandboxEgressPolicy,
   SandboxExecResult,
+  SandboxNormalizeWorkspace,
+  SandboxPrepareFilesRequest,
   SandboxProcessInfo,
   SandboxProcessStatus,
   SandboxSessionConfig,
   SandboxState,
 } from "./sandbox-container.js";
+
+export type { SandboxNormalizeWorkspace, SandboxPrepareFilesRequest };
 
 export type ExecResult = SandboxExecResult;
 
@@ -54,6 +58,7 @@ export interface ExecutionSession {
     content: string | ReadableStream<Uint8Array>,
     options?: { encoding?: "base64" | "utf-8" },
   ): Promise<{ success: boolean }>;
+  prepareFiles(request: SandboxPrepareFilesRequest): Promise<{ success: boolean }>;
   deleteFile(path: string): Promise<{ success: boolean }>;
   mkdir(
     path: string,
@@ -71,6 +76,7 @@ export interface SandboxHandle extends Omit<ExecutionSession, "id"> {
     cwd?: string;
     env?: Record<string, string | undefined>;
     commandTimeoutMs?: number;
+    normalize?: SandboxNormalizeWorkspace;
   }): Promise<ExecutionSession>;
   getSession(id: string): Promise<ExecutionSession>;
   deleteSession(id: string): Promise<void>;
@@ -94,6 +100,15 @@ const wrapProcess = (stub: Stub, info: SandboxProcessInfo): Process => ({
     await stub.killProcess(info.id, signal);
   },
 });
+
+const isMissingRpcMethod = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return /does not have method|not a function|is not a function|method .* not found/iu.test(
+    message,
+  );
+};
+
+const quoteSh = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const scoped = (
   stub: Stub,
@@ -121,6 +136,36 @@ const scoped = (
       )) as ExecutionSession["readFile"],
     writeFile: async (path, content, options = {}) =>
       await stub.writeFile(boot, path, content, options.encoding ?? "utf-8"),
+    prepareFiles: async (request) => {
+      try {
+        return await stub.prepareFiles(boot, request);
+      } catch (error) {
+        if (!isMissingRpcMethod(error)) throw error;
+        const preCommands: string[] = [];
+        for (const target of request.removePaths ?? []) {
+          preCommands.push(`rm -rf -- ${quoteSh(target)}`);
+        }
+        for (const dir of request.dirs ?? []) {
+          preCommands.push(`mkdir -p -- ${quoteSh(dir.path)}`);
+          if (dir.owner) preCommands.push(`chown ${quoteSh(dir.owner)} -- ${quoteSh(dir.path)}`);
+          if (dir.mode) preCommands.push(`chmod ${quoteSh(dir.mode)} -- ${quoteSh(dir.path)}`);
+        }
+        if (preCommands.length > 0) {
+          const pre = await stub.exec(boot, { command: preCommands.join(" && ") });
+          if (!pre.success) throw new Error(pre.stderr || "prepareFiles fallback failed.");
+        }
+        for (const file of request.files ?? []) {
+          await stub.writeFile(boot, file.path, file.content, "utf-8");
+          if (file.mode) {
+            const chmodRes = await stub.exec(boot, {
+              command: `chmod ${quoteSh(file.mode)} -- ${quoteSh(file.path)}`,
+            });
+            if (!chmodRes.success) throw new Error(chmodRes.stderr || "chmod fallback failed.");
+          }
+        }
+        return { success: true };
+      }
+    },
     deleteFile: async (path) => await stub.deleteFile(boot, path),
     mkdir: async (path, options = {}) =>
       await stub.mkdir(boot, path, options.recursive === true),
@@ -168,8 +213,23 @@ export const sandboxClient = (
           ? { commandTimeoutMs: options.commandTimeoutMs }
           : {}),
       };
-      await stub.ensure(boot);
-      await stub.putSession(config);
+      try {
+        await stub.ensureSession(boot, config, options.normalize);
+      } catch (error) {
+        if (!isMissingRpcMethod(error)) throw error;
+        await stub.ensure(boot);
+        await stub.putSession(config);
+        if (options.normalize) {
+          const normalized = await stub.exec(boot, {
+            command: options.normalize.command,
+          });
+          if (!normalized.success) {
+            throw new Error(
+              `Cloud workspace mount boundary validation failed: ${normalized.stderr.slice(-800)}`,
+            );
+          }
+        }
+      }
       return session(config);
     },
     getSession: async (id) => {

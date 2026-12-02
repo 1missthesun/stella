@@ -52,6 +52,10 @@ export class WorldStore extends DurableObject<Env> {
     return this.world.readFile(path, options);
   }
 
+  async readFiles(paths: string[]): Promise<Array<Uint8Array | null>> {
+    return await Promise.all(paths.map((path) => this.world.readFile(path)));
+  }
+
   writeFile(
     path: string,
     bytes: Uint8Array,

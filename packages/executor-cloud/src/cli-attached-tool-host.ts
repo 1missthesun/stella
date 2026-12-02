@@ -1,5 +1,5 @@
 import "@stella/node-shared/shared/http-proxy.js";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { readFile, rm } from "node:fs/promises";
 import {
   parseAttachedToolHostInput,

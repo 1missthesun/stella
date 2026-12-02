@@ -29,6 +29,7 @@ export type MemoryWorld = Readonly<{
     options: { limit: number },
   ): Promise<{ entries: WorldEntry[]; cursor?: string }>;
   readFile(path: string): Promise<Uint8Array | null>;
+  readFiles?(paths: readonly string[]): Promise<Array<Uint8Array | null>>;
   putBlob(
     stream: ReadableStream<Uint8Array>,
     input: { sha256: string; size: number },
@@ -53,6 +54,17 @@ export const ownerMemoryWorld = async (
     stat: (path) => stub.stat(path),
     list: (prefix, options) => stub.list(prefix, options),
     readFile: (path) => stub.readFile(path),
+    readFiles: async (paths) => {
+      try {
+        return await stub.readFiles([...paths]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/does not have method|not a function|method .* not found/iu.test(message)) {
+          throw error;
+        }
+        return await Promise.all(paths.map((path) => stub.readFile(path)));
+      }
+    },
     putBlob: (stream, input) => stub.putBlob(stream, input),
     commitShell: (input) => stub.commitShell(input),
     erasePaths: (paths) => stub.erasePaths(paths),
@@ -70,6 +82,17 @@ export const readWorldStellaText = async (
 ): Promise<string | null> => {
   const bytes = await world.readFile(worldStellaPath(relative));
   return bytes === null ? null : decoder.decode(bytes);
+};
+
+export const readWorldStellaTexts = async (
+  world: MemoryWorld,
+  relatives: readonly string[],
+): Promise<Array<string | null>> => {
+  const paths = relatives.map(worldStellaPath);
+  const results = world.readFiles
+    ? await world.readFiles(paths)
+    : await Promise.all(paths.map((path) => world.readFile(path)));
+  return results.map((bytes) => (bytes === null ? null : decoder.decode(bytes)));
 };
 
 const COMMIT_ATTEMPTS = 3;

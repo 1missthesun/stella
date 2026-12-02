@@ -63,8 +63,8 @@ if (parsedInput.role === "orchestrator") {
   markTurnStep("modulesLoaded");
   result = await runOrchestratorCliTurn(attempt, parsedInput);
 } else {
-  const [{ Effect }, { runAgentTurn }] = await Promise.all([
-    import("effect"),
+  const [Effect, { runAgentTurn }] = await Promise.all([
+    import("effect/Effect"),
     import("./agent-turn.js"),
   ]);
   markTurnStep("modulesLoaded");

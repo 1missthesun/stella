@@ -130,6 +130,17 @@ export type SandboxReleaseOptions = {
   sessionId?: string;
 };
 
+export type SandboxPrepareFilesRequest = {
+  removePaths?: string[];
+  dirs?: Array<{ path: string; mode?: string; owner?: string }>;
+  files?: Array<{ path: string; content: string; mode?: string; onlyIfChanged?: boolean }>;
+};
+
+export type SandboxNormalizeWorkspace = {
+  root: string;
+  command: string;
+};
+
 export type SandboxState = {
   status: "running" | "stopped";
   size?: SandboxInstanceSize;
@@ -379,6 +390,7 @@ export class Sandbox extends DurableObject<Env> {
   #inflight = 0;
   #lastActiveAt: number;
   #lastActiveWritten = 0;
+  #normalizedRoots = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -459,15 +471,21 @@ export class Sandbox extends DurableObject<Env> {
     const policy = boot.workload === "app-build" ? "sealed" : "general";
     // The archive's and the code bundle's hosts must be registered before the
     // catch-all, which takes every hostname registered after it.
-    if (boot.world) await this.#dependencyBackups(boot.world).intercept();
+    const specificIntercepts: Promise<unknown>[] = [];
+    if (boot.world) {
+      specificIntercepts.push(this.#dependencyBackups(boot.world).intercept());
+    }
     if (boot.workload === "world") {
-      await container.interceptOutboundHttp(
-        SANDBOX_CODE_HOST,
-        this.ctx.exports.SandboxCode({
-          props: { sha256: sandboxCode().sha256 },
-        }),
+      specificIntercepts.push(
+        container.interceptOutboundHttp(
+          SANDBOX_CODE_HOST,
+          this.ctx.exports.SandboxCode({
+            props: { sha256: sandboxCode().sha256 },
+          }),
+        ),
       );
     }
+    if (specificIntercepts.length > 0) await Promise.all(specificIntercepts);
     const egress =
       boot.workload === "world"
         ? (this.ctx.storage.kv.get<SandboxEgressPolicy>(BOOTED_EGRESS_KEY) ?? null)
@@ -477,9 +495,11 @@ export class Sandbox extends DurableObject<Env> {
         ? { containerId: this.ctx.id.toString(), policy: "slack", team: egress.team, repo: egress.repo ?? "" }
         : { containerId: this.ctx.id.toString(), policy },
     });
-    if (egress) await container.interceptOutboundHttps("*", handler);
-    await container.interceptAllOutboundHttp(handler);
-    await container.setInactivityTimeout(resolvedIdleTimeoutMs(boot));
+    await Promise.all([
+      ...(egress ? [container.interceptOutboundHttps("*", handler)] : []),
+      container.interceptAllOutboundHttp(handler),
+      container.setInactivityTimeout(resolvedIdleTimeoutMs(boot)),
+    ]);
   }
 
   async #extendIdleTimeout(boot: SandboxBoot): Promise<void> {
@@ -505,6 +525,7 @@ export class Sandbox extends DurableObject<Env> {
     ensureTimings?: { openMeterMs: number; capLeaseMs: number },
   ): Promise<void> {
     const container = this.#container;
+    this.#normalizedRoots.clear();
     const image = container.images.sandbox!;
     const world = this.#world(boot);
     const snapshotLookupStartedAt = Date.now();
@@ -783,20 +804,24 @@ export class Sandbox extends DurableObject<Env> {
         throw error;
       }
       if (world.spare) this.ctx.storage.kv.put(SPARE_KEY, sandboxCode().sha256);
-      const baselineStartedAt = Date.now();
-      await this.#freshBootBaseline().catch(() => undefined);
-      const baselineMs = Date.now() - baselineStartedAt;
-      if (baselineMs > 0) {
-        console.log(
-          JSON.stringify({
-            level: "info",
-            event: "sandbox_fresh_boot_baseline",
-            sandbox: this.ctx.id.toString().slice(0, 12),
-            ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
-            baselineMs,
-          }),
-        );
-      }
+      this.ctx.waitUntil(
+        (async () => {
+          const baselineStartedAt = Date.now();
+          await this.#freshBootBaseline().catch(() => undefined);
+          const baselineMs = Date.now() - baselineStartedAt;
+          if (baselineMs > 0) {
+            console.log(
+              JSON.stringify({
+                level: "info",
+                event: "sandbox_fresh_boot_baseline",
+                sandbox: this.ctx.id.toString().slice(0, 12),
+                ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+                baselineMs,
+              }),
+            );
+          }
+        })(),
+      );
     })().finally(() => {
       if (this.#booting === booting) this.#booting = null;
       if (this.#bootingSpare === booting) this.#bootingSpare = null;
@@ -864,12 +889,12 @@ export class Sandbox extends DurableObject<Env> {
       kv.put("boot", { ...owned, idleTimeoutMs });
       try {
         const adoptStartedAt = Date.now();
-        await this.#container.setInactivityTimeout(idleTimeoutMs);
-        const timeoutMs = Date.now() - adoptStartedAt;
         // One reading ends the spare's interval and starts the owner's, so CPU the spare used is never the owner's.
-        const readCpuStartedAt = Date.now();
-        const handoffCpuUsec = await this.#readCpu();
-        const readCpuMs = Date.now() - readCpuStartedAt;
+        const [, handoffCpuUsec] = await Promise.all([
+          this.#container.setInactivityTimeout(idleTimeoutMs),
+          this.#readCpu(),
+        ]);
+        const readCpuMs = Date.now() - adoptStartedAt;
         const closeMeterStartedAt = Date.now();
         await this.#closeMeter(Date.now(), handoffCpuUsec, "succeeded");
         const closeMeterMs = Date.now() - closeMeterStartedAt;
@@ -889,7 +914,7 @@ export class Sandbox extends DurableObject<Env> {
             sandbox: this.ctx.id.toString().slice(0, 12),
             ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
             instanceSize: owned.size,
-            timeoutMs,
+            timeoutMs: 0,
             readCpuMs,
             closeMeterMs,
             reinstallMs,
@@ -1023,8 +1048,10 @@ export class Sandbox extends DurableObject<Env> {
     if (this.ctx.container?.running) {
       const cpuUsec = await this.#readCpu();
       await this.#container.destroy();
+      this.#normalizedRoots.clear();
       await this.#closeMeter(Date.now(), cpuUsec, "succeeded");
     } else {
+      this.#normalizedRoots.clear();
       await this.#closeMeter(Date.now(), undefined, "succeeded");
     }
     await this.#settleCapLease();
@@ -1642,6 +1669,7 @@ export class Sandbox extends DurableObject<Env> {
       failure = errorText(error);
     });
     if (!failure) {
+      this.#normalizedRoots.clear();
       await this.#settleCapLease();
       await this.#closeMeter(Date.now(), cpuUsec, reason === "budget" ? "aborted" : "succeeded");
     }
@@ -1819,6 +1847,91 @@ export class Sandbox extends DurableObject<Env> {
     }
   }
 
+  async ensureSession(
+    boot: SandboxBoot,
+    config: SandboxSessionConfig,
+    normalize?: SandboxNormalizeWorkspace,
+  ): Promise<void> {
+    await this.#active(async () => {
+      await this.#ensure(boot);
+      if (normalize && !this.#normalizedRoots.has(normalize.root)) {
+        const result = await this.#run(["bash", "-c", normalize.command], {
+          cwd: DEFAULT_CWD,
+        });
+        if (!result.success) {
+          throw new Error(
+            `Cloud workspace mount boundary validation failed: ${result.stderr.slice(-800)}`,
+          );
+        }
+        this.#normalizedRoots.add(normalize.root);
+      }
+    });
+    await this.putSession(config);
+  }
+
+  async prepareFiles(
+    boot: SandboxBoot,
+    request: SandboxPrepareFilesRequest,
+  ): Promise<{ success: true }> {
+    return await this.#active(async () => {
+      await this.#ensure(boot);
+      const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+      const preCommands: string[] = [];
+      for (const target of request.removePaths ?? []) {
+        preCommands.push(`rm -rf -- ${quote(target)}`);
+      }
+      for (const dir of request.dirs ?? []) {
+        preCommands.push(`mkdir -p -- ${quote(dir.path)}`);
+        if (dir.owner) preCommands.push(`chown ${quote(dir.owner)} -- ${quote(dir.path)}`);
+        if (dir.mode) preCommands.push(`chmod ${quote(dir.mode)} -- ${quote(dir.path)}`);
+      }
+      if (preCommands.length > 0) {
+        const pre = await this.#run(["sh", "-ec", preCommands.join(" && ")]);
+        if (!pre.success) {
+          throw new Error(
+            `Sandbox prepareFiles directory setup failed: ${pre.stderr.trim().slice(-300)}`,
+          );
+        }
+      }
+      const files = request.files ?? [];
+      if (files.length > 0) {
+        const writtenFlags = await Promise.all(
+          files.map(async (file): Promise<boolean> => {
+            if (file.onlyIfChanged) {
+              try {
+                const existing = await (await this.#fs.readFile(file.path)).text();
+                if (existing === file.content) return false;
+              } catch (error) {
+                if (!SandboxFileError.is(error) || error.code !== "ENOENT") throw error;
+              }
+            }
+            try {
+              await this.#fs.writeFile(file.path, file.content);
+            } catch (error) {
+              if (!SandboxFileError.is(error) || error.code !== "ENOENT") throw error;
+              const parent = file.path.slice(0, file.path.lastIndexOf("/")) || "/";
+              await this.#fs.mkdir(parent, { recursive: true });
+              await this.#fs.writeFile(file.path, file.content);
+            }
+            return true;
+          }),
+        );
+        const modeCommands = files
+          .filter((file, index) => Boolean(file.mode) && (writtenFlags[index] || !file.onlyIfChanged))
+          .map((file) => `chmod ${quote(file.mode!)} -- ${quote(file.path)}`);
+        if (modeCommands.length > 0) {
+          const post = await this.#run(["sh", "-ec", modeCommands.join(" && ")]);
+          if (!post.success) {
+            throw new Error(
+              `Sandbox prepareFiles chmod failed: ${post.stderr.trim().slice(-300)}`,
+            );
+          }
+        }
+      }
+      return { success: true };
+    });
+  }
+
   async putSession(config: SandboxSessionConfig): Promise<void> {
     await waitOut(() => this.#stopping);
     const kv = this.ctx.storage.kv;
@@ -1944,11 +2057,20 @@ export class Sandbox extends DurableObject<Env> {
     return await this.#active(async () => {
       await this.#ensure(boot);
       const dir = processDirectory(request.processId);
-      const existing = await this.getProcess(request.processId);
-      if (existing && (existing.status === "running" || existing.status === "starting")) {
-        throw new Error(`Sandbox process ${request.processId} is already running.`);
+      const dirExists = await this.#fs
+        .lstat(dir)
+        .then(() => true)
+        .catch((error: unknown) => {
+          if (SandboxFileError.is(error) && error.code === "ENOENT") return false;
+          throw error;
+        });
+      if (dirExists) {
+        const existing = await this.getProcess(request.processId);
+        if (existing && (existing.status === "running" || existing.status === "starting")) {
+          throw new Error(`Sandbox process ${request.processId} is already running.`);
+        }
+        await this.#run(["rm", "-rf", "--", dir]);
       }
-      await this.#run(["rm", "-rf", "--", dir]);
       await this.#fs.mkdir(dir, { recursive: true });
       await this.#container.exec(
         [

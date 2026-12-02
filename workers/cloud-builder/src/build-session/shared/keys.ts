@@ -334,10 +334,7 @@ export const HEADER_TURN_BROKER_ENDPOINT = "x-stella-turn-broker-endpoint";
 
 const FORK_WORKSPACE_ROOT = /^\/workspace\/forks\/fork-[0-9a-f-]{36}\/world$/u;
 
-export const normalizeToolWorkspaceRoot = async (
-  session: Pick<ExecutionSession, "exec">,
-  workspaceRoot: string,
-): Promise<void> => {
+export const normalizeToolWorkspaceRootLines = (workspaceRoot: string): string[] => {
   if (
     workspaceRoot !== WORLD_ROOT &&
     workspaceRoot !== APP_BUILD_ROOT &&
@@ -345,8 +342,7 @@ export const normalizeToolWorkspaceRoot = async (
   ) {
     throw new Error("Invalid cloud workspace mount path.");
   }
-  const command = [
-    "set -eux",
+  return [
     "test ! -L /workspace",
     'test "$(readlink -f /workspace)" = /workspace',
     "test \"$(stat -c '%u:%g:%a' /workspace)\" = 0:42424:750",
@@ -371,7 +367,14 @@ export const normalizeToolWorkspaceRoot = async (
     "test ! -L /home/stella-host-state",
     'test "$(readlink -f /home/stella-host-state)" = /home/stella-host-state',
     "test \"$(stat -c '%u:%g:%a' /home/stella-host-state)\" = 0:0:700",
-  ].join("; ");
+  ];
+};
+
+export const normalizeToolWorkspaceRoot = async (
+  session: Pick<ExecutionSession, "exec">,
+  workspaceRoot: string,
+): Promise<void> => {
+  const command = ["set -eux", ...normalizeToolWorkspaceRootLines(workspaceRoot)].join("; ");
   const result = await session.exec(command);
   if (!result.success) {
     log("error", "cloud_workspace_boundary_failed", {

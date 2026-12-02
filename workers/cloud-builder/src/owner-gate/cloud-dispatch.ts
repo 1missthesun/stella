@@ -55,7 +55,13 @@ import {
   DISPATCH_CLOUD_RETRY_DELAY_MS,
   DISPATCH_CLOUD_MAX_ATTEMPTS,
 } from "./constants.js";
-import { log } from "./support.js";
+import { CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE } from "@stella/contracts/backend/billing";
+import {
+  executionUnavailableMessage,
+  log,
+  snapshotAllowsCloudSandbox,
+  snapshotAllowsExecution,
+} from "./support.js";
 import { PASTED_TEXT_ONLY_PROMPT } from "@stella/contracts/pasted-text";
 import { OwnerGateDispatch } from "./dispatch.js";
 
@@ -580,6 +586,46 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
         await this.recordPlacedAgent(started, request, now);
       }
       return started;
+    }
+    if (!snapshot.writable || snapshot.enforcement?.status === "suspended") {
+      return await this.cloudRefusal(
+        row,
+        Response.json(
+          { error: { code: "owner_unavailable", message: "This account can't use Stella's cloud right now." } },
+          { status: 403 },
+        ),
+        now,
+      );
+    }
+    if (!snapshotAllowsCloudSandbox(snapshot)) {
+      return await this.cloudRefusal(
+        row,
+        Response.json(
+          {
+            error: {
+              code: "subscription_required",
+              message: CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE,
+            },
+          },
+          { status: 403 },
+        ),
+        now,
+      );
+    }
+    if (request.execution && !snapshotAllowsExecution(snapshot, request.execution)) {
+      return await this.cloudRefusal(
+        row,
+        Response.json(
+          {
+            error: {
+              code: "execution_unavailable",
+              message: executionUnavailableMessage(request.execution),
+            },
+          },
+          { status: 409 },
+        ),
+        now,
+      );
     }
     const response = await sessions
       .getByName(threadId)

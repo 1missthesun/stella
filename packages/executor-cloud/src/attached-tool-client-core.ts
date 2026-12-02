@@ -1,5 +1,5 @@
 import { connect, type Socket } from "node:net";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -54,10 +54,14 @@ export const attachedToolClientFailure = (
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
 
+export const ATTACHED_TOOL_INLINE_RESULT_PREFIX = "STELLA_INLINE_RESULT:";
+
 export type AttachedToolClientPaths = Readonly<{
   socketPath: string;
   requestPath: string;
   resultPath: string;
+  unlinkRequest?: boolean;
+  inlineLimit?: number;
 }>;
 
 export const attachedToolClientPaths = (
@@ -71,10 +75,18 @@ export const attachedToolClientPaths = (
     }
     return value;
   };
+  const inlineIndex = argv.indexOf("--inline-limit");
+  const inlineRaw = inlineIndex >= 0 ? Number(argv[inlineIndex + 1]) : NaN;
+  const inlineLimit =
+    Number.isSafeInteger(inlineRaw) && inlineRaw > 0
+      ? Math.min(inlineRaw, ATTACHED_TOOL_RESPONSE_MAX_BYTES)
+      : undefined;
   return {
     socketPath: flag("--socket"),
     requestPath: flag("--request"),
     resultPath: flag("--result"),
+    ...(argv.includes("--unlink-request") ? { unlinkRequest: true } : {}),
+    ...(inlineLimit !== undefined ? { inlineLimit } : {}),
   };
 };
 
@@ -123,8 +135,12 @@ const roundTrip = (socketPath: string, frame: unknown): Promise<unknown> =>
 export const runAttachedToolClientAsync = async (
   paths: AttachedToolClientPaths,
 ): Promise<void> => {
+  const requestText = await readFile(paths.requestPath, "utf8");
+  if (paths.unlinkRequest) {
+    await rm(paths.requestPath, { force: true }).catch(() => undefined);
+  }
   const request = decodeAttachedToolFrame(
-    await readFile(paths.requestPath, "utf8"),
+    requestText,
     ATTACHED_TOOL_REQUEST_MAX_BYTES,
   );
   const isControl =
@@ -140,13 +156,21 @@ export const runAttachedToolClientAsync = async (
   } catch (error) {
     answer = attachedToolClientFailure(request, asError(error).message);
   }
+  const encoded = encodeAttachedToolFrame(answer);
+  if (
+    paths.inlineLimit !== undefined &&
+    Buffer.byteLength(encoded, "utf8") <= paths.inlineLimit
+  ) {
+    process.stdout.write(`${ATTACHED_TOOL_INLINE_RESULT_PREFIX}${encoded}\n`);
+    return;
+  }
   await mkdir(path.dirname(paths.resultPath), {
     mode: 0o700,
     recursive: true,
   });
   await writeFile(
     paths.resultPath,
-    `${encodeAttachedToolFrame(answer)}\n`,
+    `${encoded}\n`,
     { encoding: "utf8", mode: 0o600 },
   );
 };

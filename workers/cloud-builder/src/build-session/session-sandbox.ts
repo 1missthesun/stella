@@ -300,6 +300,7 @@ export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
+  options: { mayBeRunning?: boolean } = {},
 ): Promise<AgentSpareClaim | null> => {
   if (host.env.AGENT_SPARES !== "1") return null;
   if (!(await turnWorkIsSpareWorld(host.env, turn))) {
@@ -313,10 +314,13 @@ export const claimOrchestratorSpare = async (
   );
   if (size !== initialInstanceSize({})) return null;
   const checked = performance.now();
-  const running = await agentContainerRunning(
-    sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
-    log,
-  );
+  const running =
+    options.mayBeRunning === false
+      ? false
+      : await agentContainerRunning(
+          sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
+          log,
+        );
   const checkMs = Math.round(performance.now() - checked);
   if (running) return null;
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
@@ -358,9 +362,14 @@ export const orchestratorContainer = (
   const pending = orchestratorContainerClaims.get(key);
   if (pending) return pending;
   const claim = (async () => {
-    const pinned = await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY);
+    const [pinned, existingTurn] = await Promise.all([
+      host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY),
+      host.ctx.storage.get("turn"),
+    ]);
     const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
-    const spare = await claimOrchestratorSpare(host, turn, current);
+    const spare = await claimOrchestratorSpare(host, turn, current, {
+      mayBeRunning: Boolean(pinned || existingTurn),
+    });
     if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) return spare.sandboxId;
     if (spare) await returnAgentSpare(host.env, turn.ownerId, spare);
     return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
@@ -409,9 +418,12 @@ export const claimAgentSpare = async (
     return null;
   }
   // A thread that already ran (before threads were pinned on their first turn) keeps its own warm container.
-  const own = await agentSandboxId(turn.ownerId, turn.threadId);
-  if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {
-    return null;
+  // A brand-new first attempt has never booted a container of its own, so skip probing a cold Sandbox DO.
+  if ((turn.attemptGeneration ?? 1) > 1) {
+    const own = await agentSandboxId(turn.ownerId, turn.threadId);
+    if (await agentContainerRunning(sandboxClient(host.env.Sandbox, own, { size, workload: "world" }), log)) {
+      return null;
+    }
   }
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpareLease()
@@ -551,6 +563,10 @@ export const prewarmOrchestratorContainer = async (
     threadId,
     ...(conversationId ? { conversationId } : {}),
   });
+  // Record the sandbox we are about to boot so a racing or later claim knows this container may be running.
+  if (!(await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY))) {
+    await host.ctx.storage.put(AGENT_THREAD_SANDBOX_KEY, sandboxId);
+  }
   const size = await agentContainerSize(
     host.ctx.storage,
     BUILD_SESSION_CONTAINER_SIZE_KEYS,

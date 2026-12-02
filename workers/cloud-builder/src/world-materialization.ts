@@ -1,6 +1,7 @@
 import { dependencyAdoptionLines } from "./sandbox-dependencies.js";
 import { worldSyncMarkerPath } from "@stella/contracts/cloud-tool-home";
 import { IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
+import { normalizeToolWorkspaceRootLines } from "./build-session/shared/keys.js";
 
 const shellQuote = (value: string): string => {
   if (value.includes("\0")) throw new TypeError("Shell value contains NUL.");
@@ -29,6 +30,7 @@ export const worldMaterializationCommand = (args: {
   }
   const marker = worldSyncMarkerPath(args.worldRoot);
   const index = `${args.worldRoot.slice(0, args.worldRoot.lastIndexOf("/"))}/.stella-world-index.json`;
+  const normalizeLines = normalizeToolWorkspaceRootLines(args.worldRoot);
   return [
     "set -euo pipefail",
     "umask 077",
@@ -39,6 +41,7 @@ export const worldMaterializationCommand = (args: {
     `marker=${shellQuote(marker)}`,
     ...legacyMarkerLines,
     'if [ ! -f "$marker" ]; then',
+    ...normalizeLines,
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
@@ -53,6 +56,7 @@ export const worldMaterializationCommand = (args: {
     'mv -f -- "$marker.tmp" "$marker"',
     ...(args.worldRoot === WORLD_ROOT ? dependencyAdoptionLines(index) : []),
     "fi",
+    ...normalizeLines,
   ].join("\n");
 };
 

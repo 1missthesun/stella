@@ -20,6 +20,7 @@ const MIRROR_SKILLS_SCRIPT = `set -eu
 umask 022
 skills=$1
 shift
+if [ "$#" -eq 0 ] && [ ! -d "$skills" ]; then exit 0; fi
 mkdir -p -- "$skills"
 find "$skills" -mindepth 1 -maxdepth 1 \\( -name '.stage-*' -o -name '.old-*' \\) -mmin +10 -exec rm -rf -- {} +
 stage=$(mktemp -d "$skills/.stage-XXXXXX")
@@ -162,6 +163,13 @@ export const materializeCloudSkillSnapshot = async (args: {
   }
 
   args.assertActive();
+  if (args.snapshot.entries.length === 0) {
+    return {
+      loadedAt: args.snapshot.loadedAt,
+      root: CLOUD_SKILL_SANDBOX_ROOT,
+      entries: [],
+    };
+  }
   await args.session.mkdir(CLOUD_SKILL_SANDBOX_ROOT, { recursive: true });
   args.assertActive();
   const present = await presentSkillFiles(args.session);

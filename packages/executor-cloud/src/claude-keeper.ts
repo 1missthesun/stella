@@ -74,7 +74,7 @@ const killChild = async (): Promise<Child | undefined> => {
 };
 
 const startChild = async (
-  spec: Extract<ClaudeKeeperRequest, { t: "attach" }>,
+  spec: { key: string; spawn: NonNullable<Extract<ClaudeKeeperRequest, { t: "attach" }>["spawn"]> },
 ): Promise<void> => {
   const processHandle = spawn(spec.spawn.command, spec.spawn.args, {
     cwd: spec.spawn.cwd,
@@ -191,7 +191,11 @@ const attach = async (
   }
   await killChild();
   if (attached !== socket) return;
-  await startChild(request);
+  if (!request.spawn) {
+    send(socket, { t: "attached", reused: false, fresh, ...(differs ? { differs } : {}) });
+    return;
+  }
+  await startChild({ key: request.key, spawn: request.spawn });
   send(socket, { t: "attached", reused: false, fresh, ...(differs ? { differs } : {}) });
 };
 

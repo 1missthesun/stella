@@ -699,20 +699,17 @@ export abstract class OrchestratorOwner extends OrchestratorSessionCore {
     timings.homeMetadataRevision = metadata.revision;
     if (this.purged()) throw new Error("Conversation was purged.");
     const memoryPreference = metadata.memory.preference;
-    const [memoryDocuments, personalityOverride] =
+    const { memoryDocuments, personalityOverride } =
       memoryPreference.memoryEnabled
-        ? await Promise.all([
-            measure("memoryDocumentsMs", () =>
-              requireCloudContext("agent_home_memory", home.readDocuments()),
+        ? await measure("memoryDocumentsMs", () =>
+            requireCloudContext(
+              "agent_home_memory",
+              home.readResidentContext({
+                legacyImportNeeded: metadata.memory.legacyMemoryPending !== false,
+              }),
             ),
-            measure("personalityMs", () =>
-              requireCloudContext(
-                "agent_home_personality",
-                home.readPersonality(),
-              ),
-            ),
-          ])
-        : [[], null];
+          )
+        : { memoryDocuments: [], personalityOverride: null };
     return {
       memoryPreference,
       memoryDocuments,

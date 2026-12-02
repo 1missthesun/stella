@@ -184,6 +184,8 @@ export type CloudOrchestratorToolCallRequest = {
   toolCallId: string;
   name: string;
   args: Record<string, unknown>;
+  /** Pending orchestrator events piggybacked on this tool call to avoid a serial flush round-trip. */
+  eventsBatch?: CloudOrchestratorEventBatch;
 };
 
 export type CloudCliTurnToolForward = CloudCliTurnIdentity &

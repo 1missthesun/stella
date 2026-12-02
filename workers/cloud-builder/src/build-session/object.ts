@@ -318,7 +318,6 @@ export class BuildSessionObject extends DurableObject<Env> {
       delete turn.ownerPurgeGeneration;
       delete turn.ownerPurgeLeaseId;
       turn.ownerPurgeGeneration = await this.host.registerTurn(turn);
-      await this.host.assertTurnWritable(turn);
       this.host.assertAgentTurnIdentity(turn);
       const fenceMs = Math.round(performance.now() - fenceStarted);
       return await acceptAgentTurn(this.host, turn, { receivedAt, admitMs, fenceMs });

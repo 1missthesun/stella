@@ -389,6 +389,7 @@ export type PiRuntimeOptions = {
   agentStarted?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
   /** Takes the owner's spare agent container for a new agent thread (see `PiComputeHost`). */
   claimAgentSpare?: PiComputeHost["claimAgentSpare"];
+  afterContainerSlotAcquired?: PiComputeHost["afterContainerSlotAcquired"];
   agentStopped?(event: PiAgentInfo & { threadId: string; turnId: string }): void;
   agentWaiting?(event: PiAgentInfo & { threadId: string; turnId: string; waitingFor: string }): void;
   wakeSources?(threadId: string, authority: PiAuthority): Promise<string[]>;
@@ -1457,6 +1458,9 @@ export class PiConversationRuntime {
       storage: this.#options.storage,
       log: this.#options.log,
       ...(this.#options.claimAgentSpare ? { claimAgentSpare: this.#options.claimAgentSpare } : {}),
+      ...(this.#options.afterContainerSlotAcquired
+        ? { afterContainerSlotAcquired: this.#options.afterContainerSlotAcquired }
+        : {}),
     };
   }
 

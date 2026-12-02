@@ -382,6 +382,8 @@ export interface BuildSessionInternals {
     execution: TurnExecutionContext;
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
     size: InstanceSize;
+    ownerWorld?: string;
+    sessionPromise?: Promise<ExecutionSession>;
     turnStateWorkspaceRestore?: TurnStateWorkspaceHead;
     turnStateThreadRestore?: TurnStateCandidate;
     turnStateThreadRestoreConfirmationRequired: boolean;
@@ -390,16 +392,24 @@ export interface BuildSessionInternals {
     sessionId: string;
   }): Promise<{
     session: ExecutionSession;
+    ownerWorld: string;
     coldContainerStartMs: number;
     restoreMs: number;
     adoptedSession?: { sessionId: string; cliVersion: string; hydrated?: true };
     nativeRestored: boolean;
+    deferredClearStateRoot?: string;
   }>;
   runAgentAttempt(args: {
     turn: TurnRequest;
     execution: TurnExecutionContext;
     sandbox: ReturnType<BuildSessionInternals["sandbox"]>;
     size: InstanceSize;
+    ownerWorld?: string;
+    sessionPromise?: Promise<ExecutionSession>;
+    startedEvent?: Promise<number>;
+    claudeAccountPromise?: Promise<{ key: string; email: string } | null>;
+    testClaudeSeedPromise?: Promise<{ dir: string; path: string; content: string } | null>;
+    devicesAndRulesPromise?: Promise<[string | undefined, string | undefined]>;
     turnStateWorkspaceRestore?: TurnStateWorkspaceHead;
     turnStateThreadRestore?: TurnStateCandidate;
     turnStateThreadRestoreConfirmationRequired: boolean;

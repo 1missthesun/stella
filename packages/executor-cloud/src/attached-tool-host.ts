@@ -1,7 +1,8 @@
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect } from "effect";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 import { createToolHost } from "@stella/runtime/kernel/tools/host.js";
 import type {
   ToolContext,
@@ -309,7 +310,7 @@ const CLOSING =
  */
 export const createAttachedToolDispatcher = (args: {
   identity: Readonly<{ turnId: string; attemptGeneration: number }>;
-  bootNotices: readonly string[];
+  bootNotices: readonly string[] | (() => Promise<readonly string[]>);
   calls: Map<string, CallState>;
   execute: (
     key: string,
@@ -420,7 +421,10 @@ export const createAttachedToolDispatcher = (args: {
       return {
         version: ATTACHED_TOOL_PROTOCOL_VERSION,
         status: "boot_report",
-        notices: args.bootNotices,
+        notices:
+          typeof args.bootNotices === "function"
+            ? await args.bootNotices()
+            : args.bootNotices,
       };
     }
     closing = true;
@@ -485,33 +489,41 @@ export const runAttachedToolHost = (
       const workspaceRoot = WORLD_ROOT;
       const workspaceStateDir = toolStateDir(workspaceRoot);
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
-      yield* Effect.tryPromise({
-        try: () =>
-          prepareCloudToolFilesystem({
-            workspaceRoot,
-            workspaceStateDir,
-            driveStateDir: driveWorkspace.stateDir,
-            toolHome: CLOUD_TOOL_HOME,
-          }),
-        catch: asError,
-      });
+      let bootNoticesDelivered = false;
+      const driveReady = (async () => {
+        await prepareCloudToolFilesystem({
+          workspaceRoot,
+          workspaceStateDir,
+          driveStateDir: driveWorkspace.stateDir,
+          toolHome: CLOUD_TOOL_HOME,
+        });
+        const driveSync = await hydrateDriveForAgentTurn({
+          turnId: input.turnId,
+          prompt: input.prompt,
+          workspaceRoot: driveWorkspace.root,
+          workspaceRestored: input.workspaceRestored,
+          stateDir: driveWorkspace.stateDir,
+          owner: CLOUD_TOOL_PROCESS_IDENTITY,
+          post: postJson,
+        });
+        const driveBefore = await snapshotDriveTree(driveWorkspace.root).catch(
+          () => new Map(),
+        );
+        const notice = driveHydrationNotice(driveSync, workspaceRoot);
+        return {
+          driveSync,
+          driveBefore,
+          bootNotices: notice ? [notice] : ([] as string[]),
+        };
+      })();
+      driveReady.catch(() => undefined);
 
-      const driveSync = yield* Effect.tryPromise({
-        try: () =>
-          hydrateDriveForAgentTurn({
-            turnId: input.turnId,
-            prompt: input.prompt,
-            workspaceRoot: driveWorkspace.root,
-            workspaceRestored: input.workspaceRestored,
-            stateDir: driveWorkspace.stateDir,
-            owner: CLOUD_TOOL_PROCESS_IDENTITY,
-            post: postJson,
-          }),
-        catch: asError,
-      });
-      const driveBefore = yield* Effect.promise(() =>
-        snapshotDriveTree(driveWorkspace.root).catch(() => new Map()),
-      );
+      const takeBootNotices = async (): Promise<readonly string[]> => {
+        const { bootNotices } = await driveReady;
+        if (bootNoticesDelivered) return [];
+        bootNoticesDelivered = true;
+        return bootNotices;
+      };
 
       const officeBinPath = resolveOfficeBinPath();
       const toolHost: ToolHost = yield* Effect.acquireRelease(
@@ -540,8 +552,6 @@ export const runAttachedToolHost = (
       });
 
       const calls = new Map<string, CallState>();
-      const notice = driveHydrationNotice(driveSync, workspaceRoot);
-      const bootNotices = notice ? [notice] : [];
 
       const execute = async (
         key: string,
@@ -561,14 +571,17 @@ export const runAttachedToolHost = (
           toolName === "apply_patch";
         const syncNotices: string[] = [];
         if (syncAtBoundary) {
-          await pullWorldProjection({
-            root: workspaceRoot,
-            access: input.world,
-          }).catch((error) => {
-            const message = asError(error).message;
-            console.error(`world pull failed: ${message}`);
-            syncNotices.push(`pull failed: ${message}`);
-          });
+          await Promise.all([
+            driveReady,
+            pullWorldProjection({
+              root: workspaceRoot,
+              access: input.world,
+            }).catch((error) => {
+              const message = asError(error).message;
+              console.error(`world pull failed: ${message}`);
+              syncNotices.push(`pull failed: ${message}`);
+            }),
+          ]);
           if (!(await worldBaseEstablished(workspaceRoot))) {
             const error = new Error(
               `The workspace could not sync with the world, so ${toolName} did not run. ${syncNotices.join(" ")}`.trim(),
@@ -576,6 +589,8 @@ export const runAttachedToolHost = (
             calls.set(key, { kind: "lost", error: error.message });
             throw error;
           }
+        } else {
+          await driveReady;
         }
         // Quiesce may have closed and canceled the running tools while this
         // call was still pulling; starting it now would outlive the sync.
@@ -618,10 +633,12 @@ export const runAttachedToolHost = (
             syncNotices.push(`push failed: ${message}`);
           });
         }
-        const serialized = appendSyncNotices(
-          serializeToolResult(result),
-          syncNotices,
-        );
+        const pendingNotices =
+          !result.error && !bootNoticesDelivered ? await takeBootNotices() : [];
+        const serialized = appendSyncNotices(serializeToolResult(result), [
+          ...pendingNotices,
+          ...syncNotices,
+        ]);
         if (serialized.outcome.kind === "ok") {
           result[TOOL_RESULT_MEMORY_READ]?.(serialized.outcome.text);
         }
@@ -653,6 +670,7 @@ export const runAttachedToolHost = (
       const deliverDrive = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
+        const { driveSync, driveBefore, bootNotices } = await driveReady;
         const writeBack = await writeBackDrive({
           turnId: input.turnId,
           driveRoot: driveWorkspace.root,
@@ -753,7 +771,7 @@ export const runAttachedToolHost = (
           turnId: input.turnId,
           attemptGeneration: input.attemptGeneration,
         },
-        bootNotices,
+        bootNotices: takeBootNotices,
         calls,
         execute,
         cancel: () => toolHost.shutdown(),

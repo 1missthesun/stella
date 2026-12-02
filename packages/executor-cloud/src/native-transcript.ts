@@ -73,7 +73,7 @@ type OpenAssistant = {
 
 export const createNativeTranscript = (args: {
   prompt: string;
-  inputPrompt: string;
+  inputPrompt: string | (() => string);
   execution: Execution;
   hidden?: (text: string) => boolean;
 }) => {
@@ -136,7 +136,11 @@ export const createNativeTranscript = (args: {
     if (event.isReplay === true) {
       const text = userText(content).trim();
       if (!text) return;
-      if (!promptEchoed && text === args.inputPrompt.trim()) {
+      const expectedPrompt =
+        typeof args.inputPrompt === "function"
+          ? args.inputPrompt()
+          : args.inputPrompt;
+      if (!promptEchoed && text === expectedPrompt.trim()) {
         promptEchoed = true;
         return;
       }

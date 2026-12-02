@@ -7,6 +7,7 @@ import {
 import {
   WORLD_PERSONALITY_FILE,
   readWorldStellaText,
+  readWorldStellaTexts,
   type MemoryEpochFence,
   type MemoryWorld,
 } from "./world-memory.js";
@@ -87,6 +88,41 @@ export class AgentHome {
         );
       }
       return preference.memoryEpoch;
+    };
+  }
+
+  async readResidentContext(options?: {
+    legacyImportNeeded?: boolean;
+  }): Promise<{ memoryDocuments: MemoryDocument[]; personalityOverride: string | null }> {
+    if (!this.world) return { memoryDocuments: [], personalityOverride: null };
+    if (options?.legacyImportNeeded !== false) {
+      await this.importLegacyMemory();
+    } else {
+      legacyMemoryImported.add(this.ownerId);
+    }
+    const world = await this.world();
+    const docNames = RESIDENT_MEMORY_DISPLAY_PATHS.map((displayPath) =>
+      displayPath.slice(DISPLAY_PREFIX.length),
+    );
+    const contents = await readWorldStellaTexts(world, [
+      ...docNames,
+      WORLD_PERSONALITY_FILE,
+    ]);
+    const memoryDocuments: MemoryDocument[] = [];
+    for (let i = 0; i < RESIDENT_MEMORY_DISPLAY_PATHS.length; i += 1) {
+      const content = contents[i] ?? "";
+      if (content.trim()) {
+        memoryDocuments.push({
+          name: docNames[i]!,
+          displayPath: RESIDENT_MEMORY_DISPLAY_PATHS[i]!,
+          content,
+        });
+      }
+    }
+    const personality = contents[RESIDENT_MEMORY_DISPLAY_PATHS.length] ?? null;
+    return {
+      memoryDocuments,
+      personalityOverride: personality?.trim() ? personality : null,
     };
   }
 

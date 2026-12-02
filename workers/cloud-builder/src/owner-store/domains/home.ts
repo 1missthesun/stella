@@ -1256,7 +1256,10 @@ const internal: Record<string, InternalDef> = {
   "memory.context": (ctx, raw) => {
     const args = generationOnly(raw);
     assertMemoryOpen(ctx.db);
-    return readMemoryPolicy(ctx.db, args.ownerGeneration);
+    return {
+      ...readMemoryPolicy(ctx.db, args.ownerGeneration),
+      legacyMemoryPending: hasLegacyMemory(ctx.db) && !legacyImportDone(ctx.db),
+    };
   },
   "memory.legacyImport": async (ctx, raw) => {
     generationOnly(raw);

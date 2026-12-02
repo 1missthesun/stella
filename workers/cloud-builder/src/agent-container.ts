@@ -1,7 +1,6 @@
 import { CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE } from "@stella/contracts/backend/billing";
 import { attachedToolPathsForDirectory } from "@stella/executor-cloud/attached-tool-protocol";
 import {
-  normalizeToolWorkspaceRoot,
   withInfrastructureDeadline,
 } from "./build-session/shared/keys.js";
 import {
@@ -19,6 +18,7 @@ import {
   type ExecResult,
   type ExecutionSession,
   type SandboxHandle,
+  type SandboxNormalizeWorkspace,
 } from "./sandbox-client.js";
 import type { Sandbox, SandboxReleaseOptions } from "./sandbox-container.js";
 import { sandboxLifecycleFailureFields } from "./sandbox-lifecycle.js";
@@ -103,7 +103,13 @@ export const releaseAgentContainerSlot = async (
 
 export const openAgentSession = async (
   sandbox: SandboxHandle,
-  options: { id: string; cwd: string; commandTimeoutMs: number; env: Record<string, string> },
+  options: {
+    id: string;
+    cwd: string;
+    commandTimeoutMs: number;
+    env: Record<string, string>;
+    normalize?: SandboxNormalizeWorkspace;
+  },
 ): Promise<ExecutionSession> =>
   await sandbox.createSession(options).catch(async (error: unknown) => {
     if (!/already exists/iu.test(error instanceof Error ? error.message : String(error))) throw error;
@@ -138,7 +144,6 @@ export const materializeAgentWorld = async (
     { timeout: args.timeoutMs },
   );
   if (!result.success) return { ok: false, message: worldMaterializationFailure(result), result };
-  await normalizeToolWorkspaceRoot(session, args.worldRoot);
   return { ok: true };
 };
 

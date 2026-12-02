@@ -90,8 +90,10 @@ export const prepareClaudeSandbox = async (args: {
   if ((await readFile(PROTECTED_HARDLINKS, "utf8").catch(() => "")).trim() !== "1") {
     throw new Error("protected_hardlinks is off and could not be turned on");
   }
-  await ownedByToolUser(args.stateRoot);
-  await ownedByToolUser(args.accountDirectory);
+  await Promise.all([
+    ownedByToolUser(args.stateRoot),
+    ownedByToolUser(args.accountDirectory),
+  ]);
   const { directory: fingerprintsDir } = await ensureFingerprints(args.threadKey);
   return {
     stateRoot: args.stateRoot,
@@ -170,32 +172,61 @@ export const sandboxedClaudeLaunch = (
 
 const PROBE_SCRIPT = `ok=1
 fail() { echo "FAIL $1"; ok=0; }
-field() { sed -n "s/^$1:[[:space:]]*//p" /proc/self/status | tr -s ' \\t' '  ' | sed 's/ *$//'; }
-[ "$(field Uid)" = "${CLOUD_TOOL_PROCESS_IDENTITY.uid} ${CLOUD_TOOL_PROCESS_IDENTITY.uid} ${CLOUD_TOOL_PROCESS_IDENTITY.uid} ${CLOUD_TOOL_PROCESS_IDENTITY.uid}" ] || fail uid
-[ "$(field Gid)" = "${CLOUD_TOOL_PROCESS_IDENTITY.gid} ${CLOUD_TOOL_PROCESS_IDENTITY.gid} ${CLOUD_TOOL_PROCESS_IDENTITY.gid} ${CLOUD_TOOL_PROCESS_IDENTITY.gid}" ] || fail gid
-[ -z "$(field Groups)" ] || fail groups
-for cap in CapInh CapPrm CapEff CapBnd CapAmb; do
-  case "$(field $cap)" in *[!0]*) fail "$cap" ;; esac
-done
-[ "$(field NoNewPrivs)" = 1 ] || fail no_new_privs
-[ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] || fail protected_hardlinks
-for status in /proc/[0-9]*/status; do
-  uid=$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "$status" 2>/dev/null)
-  [ -z "$uid" ] || [ "$uid" = "${CLOUD_TOOL_PROCESS_IDENTITY.uid}" ] || fail "process_visible:$status"
-done
+status_fails=$(awk -v u="${CLOUD_TOOL_PROCESS_IDENTITY.uid}" -v g="${CLOUD_TOOL_PROCESS_IDENTITY.gid}" '
+  FNR == 1 {
+    self = (FILENAME == "/proc/self/status")
+    hl = (FILENAME == "/proc/sys/fs/protected_hardlinks")
+  }
+  hl {
+    if ($1 == "1") seen_hl = 1
+    nextfile
+  }
+  self && /^Uid:/ {
+    if ($2 != u || $3 != u || $4 != u || $5 != u || NF != 5) print "uid"
+    seen_uid = 1
+  }
+  self && /^Gid:/ {
+    if ($2 != g || $3 != g || $4 != g || $5 != g || NF != 5) print "gid"
+    seen_gid = 1
+  }
+  self && /^Groups:/ {
+    if (NF > 1) print "groups"
+  }
+  self && /^Cap(Inh|Prm|Eff|Bnd|Amb):/ {
+    cap = substr($1, 1, length($1) - 1)
+    if ($2 !~ /^0+$/) print cap
+    seen_cap++
+  }
+  self && /^NoNewPrivs:/ {
+    if ($2 != "1") print "no_new_privs"
+    seen_nnp = 1
+  }
+  !self && !hl && /^Uid:/ {
+    if ($2 != "" && $2 != u) print "process_visible:" FILENAME
+    nextfile
+  }
+  END {
+    if (!seen_uid) print "uid"
+    if (!seen_gid) print "gid"
+    if (seen_cap < 5) print "CapEff"
+    if (!seen_nnp) print "no_new_privs"
+    if (!seen_hl) print "protected_hardlinks"
+  }
+' /proc/self/status /proc/sys/fs/protected_hardlinks /proc/[0-9]*/status 2>/dev/null)
+for reason in $status_fails; do fail "$reason"; done
 ls ${CLOUD_NATIVE_STATE_ANCHOR}/ >/dev/null 2>&1 && fail native_state_listable
 ls ${CLOUD_HOST_STATE}/ >/dev/null 2>&1 && fail host_state_listable
 ls ${CLOUD_TURN_ATTEMPT_ANCHOR}/ >/dev/null 2>&1 && fail attempts_listable
-touch ${CLOUD_NATIVE_STATE_ANCHOR}/.probe 2>/dev/null && fail native_state_writable
+(: > ${CLOUD_NATIVE_STATE_ANCHOR}/.probe) 2>/dev/null && fail native_state_writable
 for hidden in "$@"; do
   if [ -e "$hidden" ] || [ -L "$hidden" ]; then fail "visible:$hidden"; fi
-  cat "$hidden" >/dev/null 2>&1 && fail "readable:$hidden"
+  (exec <"$hidden") 2>/dev/null && fail "readable:$hidden"
 done
-for locked in ${CLOUD_HOST_STATE} ${CLOUD_NATIVE_STATE_ANCHOR} ${CLOUD_TURN_ATTEMPT_ANCHOR}; do
-  unshare -Urm sh -c "umount -l $locked && ls $locked" >/dev/null 2>&1 && fail "unmounted:$locked"
+for unmounted in $(unshare -Urm sh -c 'for d in "$@"; do umount -l "$d" 2>/dev/null && ls "$d" >/dev/null 2>&1 && echo "$d"; done' probe ${CLOUD_HOST_STATE} ${CLOUD_NATIVE_STATE_ANCHOR} ${CLOUD_TURN_ATTEMPT_ANCHOR} 2>/dev/null); do
+  fail "unmounted:$unmounted"
 done
 probe="$STELLA_SANDBOX_STATE/.sandbox-probe"
-touch "$probe" 2>/dev/null && rm -f "$probe" || fail state_not_writable
+(: > "$probe") 2>/dev/null && rm -f "$probe" || fail state_not_writable
 [ -r "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || fail account_not_readable
 [ -w /tmp ] || fail tmp_not_writable
 [ -r "$STELLA_SANDBOX_HOOK" ] || fail hook_not_readable

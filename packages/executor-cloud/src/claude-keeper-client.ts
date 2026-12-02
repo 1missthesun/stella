@@ -6,7 +6,7 @@ import { chmod, mkdir, readFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { runToolEffect } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import {
   CLAUDE_KEEPER_DIRECTORY,

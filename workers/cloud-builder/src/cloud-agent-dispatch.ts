@@ -14,8 +14,13 @@ import {
   type CloudAgentTurnStartRequest,
   type CloudAgentTurnStartResponse,
 } from "@stella/contracts/turn-plane/turn-start";
+import { CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE } from "@stella/contracts/backend/billing";
 import type { OwnerGateAdmission } from "./owner-gate.js";
-import { executionUnavailableMessage, snapshotAllowsExecution } from "./owner-gate.js";
+import {
+  executionUnavailableMessage,
+  snapshotAllowsCloudSandbox,
+  snapshotAllowsExecution,
+} from "./owner-gate.js";
 import { HEADER_GATE_ADMITTED } from "./turn-start-request.js";
 import { parseCloudExecutionSelection } from "./turn-start-request.js";
 import { sha256Hex } from "./hash.js";
@@ -453,6 +458,10 @@ export const dispatchCloudAgentTurn = async (args: {
       }),
     );
     return receipt;
+  }
+  if (!snapshotAllowsCloudSandbox(ownerSnapshot)) {
+    await release();
+    throw new CloudAgentDispatchRefused(CLOUD_SANDBOX_SUBSCRIPTION_REQUIRED_MESSAGE);
   }
   const capsStarted = performance.now();
   try {

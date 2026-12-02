@@ -874,8 +874,36 @@ const forwardOrchestratorBrokerRequest = async (
     ) {
       return brokerFailure(400);
     }
+    let eventsBatch: CloudCliTurnToolForward["eventsBatch"];
+    if (body.eventsBatch !== undefined) {
+      if (
+        !isRecord(body.eventsBatch) ||
+        typeof body.eventsBatch.batchSeq !== "number" ||
+        !Number.isSafeInteger(body.eventsBatch.batchSeq) ||
+        body.eventsBatch.batchSeq < 1 ||
+        !Array.isArray(body.eventsBatch.events)
+      ) {
+        return brokerFailure(400);
+      }
+      const seq = body.eventsBatch.batchSeq;
+      const acknowledged =
+        (await host.ctx.storage.get<number>(orchestratorEventBatchSeqKey(turn))) ??
+        0;
+      if (seq > acknowledged + 1) return brokerFailure(409);
+      batchSeq = seq;
+      eventsBatch = {
+        batchSeq: seq,
+        events: body.eventsBatch.events as CloudCliTurnEventsForward["events"],
+      };
+    }
     path = CLOUD_CLI_TURN_DO_PATHS.tool;
-    forwarded = { ...identity, toolCallId, name, args };
+    forwarded = {
+      ...identity,
+      toolCallId,
+      name,
+      args,
+      ...(eventsBatch ? { eventsBatch } : {}),
+    };
   } else {
     const seq = body.batchSeq;
     if (
@@ -934,20 +962,20 @@ const forwardOrchestratorBrokerRequest = async (
     });
     return brokerFailure(410);
   }
-  if (target.kind === "orchestrator-tool") {
-    if (!isRecord(decoded) || typeof decoded.ok !== "boolean") {
-      return orchestratorUnavailable();
-    }
-    return Response.json(decoded, {
-      headers: { "cache-control": "no-store" },
-    });
-  }
   if (batchSeq !== undefined) {
     const key = orchestratorEventBatchSeqKey(turn);
     await host.ctx.storage.transaction(async (txn) => {
       if ((((await txn.get<number>(key)) ?? 0) as number) < batchSeq!) {
         await txn.put(key, batchSeq!);
       }
+    });
+  }
+  if (target.kind === "orchestrator-tool") {
+    if (!isRecord(decoded) || typeof decoded.ok !== "boolean") {
+      return orchestratorUnavailable();
+    }
+    return Response.json(decoded, {
+      headers: { "cache-control": "no-store" },
     });
   }
   return Response.json(isRecord(decoded) ? decoded : { ok: true }, {

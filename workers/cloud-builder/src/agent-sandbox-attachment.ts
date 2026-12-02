@@ -68,8 +68,9 @@ const CLIENT_ARGV = [SANDBOX_EXECUTOR, "--attached-tool-client"] as const;
 
 const EXECUTOR_ROOT = "/opt/stella";
 
-const READINESS_POLL_MS = 250;
-const READINESS_ATTEMPTS = 240;
+const READINESS_WINDOW_ATTEMPTS = 12;
+const INLINE_RESULT_PREFIX = "STELLA_INLINE_RESULT:";
+const INLINE_RESULT_LIMIT_BYTES = 262_144;
 
 
 const DAEMON_STDERR_EXCERPT_CHARS = 400;
@@ -162,6 +163,13 @@ export type AttachedToolHostHandoff = Readonly<{
   }>;
 }>;
 
+export type PreparedBrokerHandoff =
+  | AttachedToolHostHandoff
+  | Readonly<{
+      handoff: AttachedToolHostHandoff;
+      credentialsFile: Readonly<{ path: string; content: string }>;
+    }>;
+
 export type AgentSandboxAttachmentDeps = Readonly<{
   context: TurnExecutionContext;
   attachWorld(args: {
@@ -177,7 +185,7 @@ export type AgentSandboxAttachmentDeps = Readonly<{
   >;
   prepareBrokerHandoff(args: {
     session: ExecutionSession;
-  }): Promise<AttachedToolHostHandoff>;
+  }): Promise<PreparedBrokerHandoff>;
   startDaemon: (
     command: string,
     options: Readonly<{ cwd: string; processId: string }>,
@@ -260,20 +268,6 @@ export const createAgentSandboxAttachment = (
     return attached;
   };
 
-  const writeProtected = async (
-    session: ExecutionSession,
-    path: string,
-    contents: string,
-  ): Promise<void> => {
-    await session.writeFile(path, contents);
-    const protectedFile = await session.exec(`chmod 600 ${quoted([path])}`);
-    if (!protectedFile.success) {
-      throw new AttachedToolHostUnavailableError(
-        "The workspace bridge handoff could not be protected.",
-      );
-    }
-  };
-
   // Each exchange has its own files; the lane bounds how many run and wait
   // at once on this workspace, and quiesce fences it.
   const lane = createBridgeLane({
@@ -294,12 +288,17 @@ export const createAgentSandboxAttachment = (
     const paths = attachedToolPathsForDirectory(daemonDirectory);
     const exchange = attachedToolExchangePaths(paths, crypto.randomUUID());
     deps.context.assertActive();
+    let needsCleanup = true;
     try {
-      await writeProtected(
-        session,
-        exchange.request,
-        encodeAttachedToolFrame(frame),
-      );
+      await session.prepareFiles({
+        files: [
+          {
+            path: exchange.request,
+            content: encodeAttachedToolFrame(frame),
+            mode: "600",
+          },
+        ],
+      });
       deps.context.assertActive();
       const call = await session.exec(
         quoted([
@@ -310,6 +309,9 @@ export const createAgentSandboxAttachment = (
           exchange.request,
           "--result",
           exchange.result,
+          "--unlink-request",
+          "--inline-limit",
+          String(INLINE_RESULT_LIMIT_BYTES),
         ]),
         {
           cwd: EXECUTOR_ROOT,
@@ -320,11 +322,23 @@ export const createAgentSandboxAttachment = (
           "The workspace could not run that call.",
         );
       }
+      const inlineLine = call.stdout
+        .split("\n")
+        .find((line) => line.startsWith(INLINE_RESULT_PREFIX));
+      if (inlineLine !== undefined) {
+        needsCleanup = false;
+        return decodeAttachedToolFrame(
+          inlineLine.slice(INLINE_RESULT_PREFIX.length),
+          ATTACHED_TOOL_RESPONSE_MAX_BYTES,
+        );
+      }
       return await readBoundedFrame(session, exchange.result);
     } finally {
-      await session
-        .exec(`rm -f ${quoted([exchange.request, exchange.result])}`)
-        .catch(() => undefined);
+      if (needsCleanup) {
+        await session
+          .exec(`rm -f ${quoted([exchange.request, exchange.result])}`)
+          .catch(() => undefined);
+      }
     }
   };
 
@@ -418,20 +432,22 @@ export const createAgentSandboxAttachment = (
     session: ExecutionSession,
     daemon: Process | undefined,
     socketPath: string,
+    processId: string,
   ): Promise<number> => {
-    for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt += 1) {
+    const exitMarker = `/run/stella-processes/${processId}/exit-code`;
+    const waitCommand = `i=0; while [ "$i" -lt 250 ]; do [ -S ${quoted([socketPath])} ] && exit 0; [ -e ${quoted([exitMarker])} ] && exit 2; sleep 0.02; i=$((i+1)); done; exit 1`;
+    for (let attempt = 0; attempt < READINESS_WINDOW_ATTEMPTS; attempt += 1) {
       deps.context.assertActive();
-      const listening = await session.exec(`test -S ${quoted([socketPath])}`);
-      if (listening.success) return attempt + 1;
+      const waited = await session.exec(waitCommand, { timeout: 10_000 });
+      if (waited.success) return attempt + 1;
       const status = await bounded(daemon?.getStatus?.(), "running");
-      if (DAEMON_TERMINAL_STATUSES.has(status)) {
+      if (waited.exitCode === 2 || DAEMON_TERMINAL_STATUSES.has(status)) {
         throw await daemonFailure(
           daemon,
           "The workspace bridge exited before it could listen",
           status,
         );
       }
-      await deps.context.cancellation.sleep(READINESS_POLL_MS);
     }
     throw await daemonFailure(
       daemon,
@@ -519,31 +535,33 @@ export const createAgentSandboxAttachment = (
       daemonDirectory = args.daemonDirectory;
       const paths = attachedToolPathsForDirectory(args.daemonDirectory);
       deps.context.assertActive();
-      const dirStarted = performance.now();
-      const directory = await world.session.exec(
-        `mkdir -p ${quoted([paths.directory])} && chown 0:0 ${quoted([
-          paths.directory,
-        ])} && chmod 0700 ${quoted([paths.directory])}`,
-      );
-      if (!directory.success) {
-        throw new AttachedToolHostUnavailableError(
-          "The workspace bridge directory could not be prepared.",
-        );
-      }
-      const dirMs = Math.round(performance.now() - dirStarted);
-      deps.context.assertActive();
       const brokerStarted = performance.now();
-      const handoff = await deps.prepareBrokerHandoff({
+      const preparedBroker = await deps.prepareBrokerHandoff({
         session: world.session,
       });
       const brokerMs = Math.round(performance.now() - brokerStarted);
+      const handoff =
+        "handoff" in preparedBroker ? preparedBroker.handoff : preparedBroker;
+      const credentialsFile =
+        "credentialsFile" in preparedBroker
+          ? preparedBroker.credentialsFile
+          : undefined;
       deps.context.assertActive();
       const inputStarted = performance.now();
-      await writeProtected(
-        world.session,
-        paths.hostInput,
-        JSON.stringify(handoff),
-      );
+      await world.session.prepareFiles({
+        dirs: [{ path: paths.directory, owner: "0:0", mode: "0700" }],
+        files: [
+          ...(credentialsFile
+            ? [{ ...credentialsFile, mode: "600" }]
+            : []),
+          {
+            path: paths.hostInput,
+            content: JSON.stringify(handoff),
+            mode: "600",
+          },
+        ],
+      });
+      const dirMs = 0;
       const inputMs = Math.round(performance.now() - inputStarted);
       deps.context.assertActive();
       const daemonStarted = performance.now();
@@ -565,6 +583,7 @@ export const createAgentSandboxAttachment = (
         world.session,
         daemon,
         paths.socket,
+        processId,
       );
       const daemonWaitMs = Math.round(performance.now() - waitStarted);
       return {

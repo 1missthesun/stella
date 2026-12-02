@@ -2801,8 +2801,6 @@
       "title": "Work from your other devices"
     },
     "modelPlace": {
-      "runsOn": "Stella runs on {place}.",
-      "runsInCloud": "Stella runs in the cloud.",
       "signInThere": "Sign in on that computer, in {settings}.",
       "computersOnly": "Runs only on your computers, not in the cloud.",
       "signedInElsewhere": "Signed in on {places}. Move Stella there to use it, or sign in on this computer.",

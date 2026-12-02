@@ -2821,8 +2821,6 @@
       "title": "Praca z innych urządzeń"
     },
     "modelPlace": {
-      "runsOn": "Stella działa na: {place}.",
-      "runsInCloud": "Stella działa w chmurze.",
       "signInThere": "Zaloguj się na tamtym komputerze, w {settings}.",
       "computersOnly": "Działa tylko na Twoich komputerach, nie w chmurze.",
       "signedInElsewhere": "Zalogowano na: {places}. Przenieś tam Stellę, aby tego użyć, lub zaloguj się na tym komputerze.",

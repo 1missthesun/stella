@@ -2801,8 +2801,6 @@
       "title": "Arbeid fra de andre enhetene dine"
     },
     "modelPlace": {
-      "runsOn": "Stella kjører på {place}.",
-      "runsInCloud": "Stella kjører i skyen.",
       "signInThere": "Logg på på den datamaskinen, i {settings}.",
       "computersOnly": "Kjører bare på datamaskinene dine, ikke i skyen.",
       "signedInElsewhere": "Pålogget på {places}. Flytt Stella dit for å bruke det, eller logg på på denne datamaskinen.",

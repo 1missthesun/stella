@@ -2801,8 +2801,6 @@
       "title": "Munka a többi eszközödről"
     },
     "modelPlace": {
-      "runsOn": "A Stella itt fut: {place}.",
-      "runsInCloud": "A Stella a felhőben fut.",
       "signInThere": "Jelentkezz be azon a számítógépen, itt: {settings}.",
       "computersOnly": "Csak a számítógépeiden fut, a felhőben nem.",
       "signedInElsewhere": "Bejelentkezve itt: {places}. A használatához vidd oda a Stellát, vagy jelentkezz be ezen a számítógépen.",

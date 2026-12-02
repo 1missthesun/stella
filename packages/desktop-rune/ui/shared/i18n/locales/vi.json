@@ -2791,8 +2791,6 @@
       "title": "Công việc từ các thiết bị khác"
     },
     "modelPlace": {
-      "runsOn": "Stella chạy trên {place}.",
-      "runsInCloud": "Stella chạy trên đám mây.",
       "signInThere": "Đăng nhập trên máy tính đó, trong {settings}.",
       "computersOnly": "Chỉ chạy trên máy tính của bạn, không chạy trên đám mây.",
       "signedInElsewhere": "Đã đăng nhập trên {places}. Chuyển Stella đến đó để dùng, hoặc đăng nhập trên máy tính này.",

@@ -2791,8 +2791,6 @@
       "title": "ほかのデバイスからの作業"
     },
     "modelPlace": {
-      "runsOn": "Stella は {place} で動作しています。",
-      "runsInCloud": "Stella はクラウドで動作しています。",
       "signInThere": "そのコンピュータの{settings}でサインインしてください。",
       "computersOnly": "お使いのコンピュータでのみ動作し、クラウドでは動作しません。",
       "signedInElsewhere": "{places} でサインイン済みです。使うには Stella をそちらに移すか、このコンピュータでサインインしてください。",

@@ -2811,8 +2811,6 @@
       "title": "Lucru de pe celelalte dispozitive"
     },
     "modelPlace": {
-      "runsOn": "Stella rulează pe {place}.",
-      "runsInCloud": "Stella rulează în cloud.",
       "signInThere": "Conectează-te pe acel computer, în {settings}.",
       "computersOnly": "Rulează doar pe computerele tale, nu în cloud.",
       "signedInElsewhere": "Conectat pe {places}. Mută Stella acolo ca să-l folosești sau conectează-te pe acest computer.",

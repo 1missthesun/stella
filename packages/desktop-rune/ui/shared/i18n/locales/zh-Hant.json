@@ -2791,8 +2791,6 @@
       "title": "來自其他裝置的工作"
     },
     "modelPlace": {
-      "runsOn": "Stella 在 {place} 上執行。",
-      "runsInCloud": "Stella 在雲端執行。",
       "signInThere": "請在那台電腦的{settings}中登入。",
       "computersOnly": "只能在你的電腦上執行，無法在雲端執行。",
       "signedInElsewhere": "已在 {places} 上登入。將 Stella 移到那裡即可使用，或在這台電腦上登入。",

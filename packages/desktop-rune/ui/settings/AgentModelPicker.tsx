@@ -893,14 +893,10 @@ function DesktopAgentModelPicker({ active = true, onSelected, surface = "sidebar
             <ProviderOnlyPicker providers={voiceProviderOptions} value={current || "stella"} onSelect={(key) => void handleVoiceProviderSelect(key)} disabled={!preferences || pendingAgent !== null} ariaLabel={t("settings.agentModelPicker.voiceProviderAriaLabel")} />
             <VoiceCatalogPicker voiceProvider={voicePreferences.provider} selectedVoices={voicePreferences.voices} readAloudProvider={voicePreferences.readAloudProvider} onSelectVoice={(underlyingProvider, voiceId) => void handleVoiceSelect(underlyingProvider, voiceId)} onSelectReadAloudProvider={(provider) => void handleReadAloudProviderSelect(provider)} onSelectReadAloudVoice={(voiceId) => void handleReadAloudVoiceSelect(voiceId)} disabled={!preferences || pendingAgent !== null} />
           </>) : (<>
-            {destination.kind === "here" ? null : (<T w="full" {...sEnginePlace.enginePlaceLine} role="note">
-                {destination.kind === "cloud"
-                    ? t("settings.modelPlace.runsInCloud")
-                    : t("settings.modelPlace.runsOn", { place: destination.place })}
-                {currentAnsweredElsewhere
-                    ? ` ${t("settings.modelPlace.currentElsewhere", { place: destination.placeStart })}`
-                    : ""}
-              </T>)}
+            {/* Where Stella works sits right above the picker, so only a note it can't show earns a line here. */}
+            {destination.kind !== "here" && currentAnsweredElsewhere ? (<T w="full" {...sEnginePlace.enginePlaceLine} role="note">
+                {t("settings.modelPlace.currentElsewhere", { place: destination.placeStart })}
+              </T>) : null}
             <ProviderModelPanel destination={destination} value={current} defaultLabel={defaultLabel} currentLabel={currentLabel} groups={groups} disabled={!ready || pendingAgent !== null} restrictStellaPicks={restrictedStellaPicks} restrictedPlanLabel={restrictedPlanLabel} stellaNote={starterTier ? t("settings.modelPicker.starterNote") : null} plansLead={starterTier ? t("settings.modelPicker.plansLead") : null} ariaLabel={t("settings.agentModelPicker.assistantPickerAriaLabel")} onSelect={handleSelect} hideSelectedTitle hideDefaultRow selectedRowExtra={reasoningControl} collapsibleGroups activeSectionKey={activeSectionKey} focusSection={focusSection} hiddenProviders={HIDDEN_CATALOG_PROVIDERS} sectionOrder={SECTION_ORDER} onExtraSectionExpanded={handleExtraSectionExpanded} onRefresh={handleCatalogRefresh} catalogError={catalogError} refreshing={refreshing ||
                 ((claudeCodeSectionOpen || committedEngine === "claude_code_local") &&
                     claudeCodeModelsLoading)} extraSections={[

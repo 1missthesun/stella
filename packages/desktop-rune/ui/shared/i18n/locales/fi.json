@@ -2801,8 +2801,6 @@
       "title": "Työt muilta laitteiltasi"
     },
     "modelPlace": {
-      "runsOn": "Stella toimii kohteessa {place}.",
-      "runsInCloud": "Stella toimii pilvessä.",
       "signInThere": "Kirjaudu sisään siinä tietokoneessa kohdassa {settings}.",
       "computersOnly": "Toimii vain tietokoneillasi, ei pilvessä.",
       "signedInElsewhere": "Kirjautunut: {places}. Siirrä Stella sinne käyttääksesi sitä tai kirjaudu sisään tässä tietokoneessa.",

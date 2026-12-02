@@ -2821,8 +2821,6 @@
       "title": "Práce z vašich dalších zařízení"
     },
     "modelPlace": {
-      "runsOn": "Stella běží na: {place}.",
-      "runsInCloud": "Stella běží v cloudu.",
       "signInThere": "Přihlaste se na tom počítači, v {settings}.",
       "computersOnly": "Běží jen na vašich počítačích, ne v cloudu.",
       "signedInElsewhere": "Přihlášeno: {places}. Přesuňte tam Stellu, nebo se přihlaste na tomto počítači.",

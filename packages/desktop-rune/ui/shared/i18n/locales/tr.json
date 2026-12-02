@@ -2801,8 +2801,6 @@
       "title": "Diğer cihazlarınızdan gelen işler"
     },
     "modelPlace": {
-      "runsOn": "Stella şurada çalışıyor: {place}.",
-      "runsInCloud": "Stella bulutta çalışıyor.",
       "signInThere": "O bilgisayarda {settings} bölümünden oturum açın.",
       "computersOnly": "Yalnızca bilgisayarlarınızda çalışır, bulutta çalışmaz.",
       "signedInElsewhere": "Oturum açılan yer: {places}. Kullanmak için Stella'yı oraya taşıyın veya bu bilgisayarda oturum açın.",

@@ -2801,8 +2801,6 @@
       "title": "Werk vanaf je andere apparaten"
     },
     "modelPlace": {
-      "runsOn": "Stella draait op {place}.",
-      "runsInCloud": "Stella draait in de cloud.",
       "signInThere": "Log in op die computer, in {settings}.",
       "computersOnly": "Werkt alleen op je computers, niet in de cloud.",
       "signedInElsewhere": "Ingelogd op {places}. Verplaats Stella daarheen om het te gebruiken, of log in op deze computer.",

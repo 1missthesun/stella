@@ -2811,8 +2811,6 @@
       "title": "Travail depuis vos autres appareils"
     },
     "modelPlace": {
-      "runsOn": "Stella s’exécute sur {place}.",
-      "runsInCloud": "Stella s’exécute dans le cloud.",
       "signInThere": "Connectez-vous sur cet ordinateur, dans {settings}.",
       "computersOnly": "Fonctionne uniquement sur vos ordinateurs, pas dans le cloud.",
       "signedInElsewhere": "Connecté sur {places}. Déplacez Stella là-bas pour l’utiliser, ou connectez-vous sur cet ordinateur.",

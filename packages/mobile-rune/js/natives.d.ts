@@ -2,6 +2,10 @@
 declare const __native: {
   env: {
     resources: string;
+    /** The folder of the app.js running now: `resources` for the baked bundle, else an over-the-air one's (its assets sit beside it). */
+    bundle?: string;
+    /** Which bundle runs: the baked one or an over-the-air update (ios/StellaRune/Ota.swift, android Ota.kt). */
+    ota?: { source: "baked" | "ota"; jsVersion: number; bundleId?: string; abi: string; channel: string };
     documents: string;
     caches: string;
     tmp: string;

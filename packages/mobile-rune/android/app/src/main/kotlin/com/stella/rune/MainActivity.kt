@@ -9,12 +9,15 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -111,8 +114,13 @@ object App : Engine.Callbacks {
     if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
     traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
     val docs = File(appContext.filesDir, "Documents").also { it.mkdirs() }
+    // The baked app.js, or a newer over-the-air one built for this binary (checked, on trial).
+    val (dir, ota) = Ota.launchBundle(appContext.noBackupFilesDir, res, stellaEnv, intent != null)
+    Ota.fallBack = { reload(baked = true) }
     bootEnv = hashMapOf(
       "resources" to res.path,
+      "bundle" to dir.path,
+      "ota" to ota,
       "documents" to docs.path,
       "caches" to appContext.cacheDir.path,
       "tmp" to File(appContext.cacheDir, "tmp").also { it.mkdirs() }.path,
@@ -129,11 +137,12 @@ object App : Engine.Callbacks {
       "args" to ArrayList<String>(),
       "env" to stellaEnv,
     )
-    bundle = File(res, "app.js")
+    bundle = File(dir, "app.js")
     val runtime = JSRuntime(appContext)
     runtime.onAppCommand = { command(it) }
     js = runtime
     runtime.start(bundle, bootEnv)
+    Ota.started()
     if (intent == null) {
       // Started without a window: the JS runs as a hidden page until an activity shows it.
       visible = false
@@ -147,8 +156,9 @@ object App : Engine.Callbacks {
    * another server, whose address the bundle reads as it starts, or the error screen's Reload.
    * The engine and the window stay. The old runtime is stopped first, then the engine clears what
    * it left in the tree; the new one numbers its elements from `reloads` × 10⁸ (`env.reloads`).
+   * `baked`: the baked bundle in place of an over-the-air one that failed (Ota).
    */
-  private fun reload() {
+  private fun reload(baked: Boolean = false) {
     val old = js ?: return
     old.onAppCommand = null
     old.stop()
@@ -158,6 +168,16 @@ object App : Engine.Callbacks {
     val next = JSRuntime(appContext)
     next.onAppCommand = { command(it) }
     js = next
+    if (baked) {
+      val res = File(bootEnv["resources"] as String)
+      bundle = File(res, "app.js")
+      @Suppress("UNCHECKED_CAST")
+      val info = HashMap(bootEnv["ota"] as? Map<String, Any?> ?: emptyMap())
+      info["source"] = "baked"
+      try { info["jsVersion"] = JSONObject(File(res, "ota-base.json").readText()).getLong("jsVersion").toDouble() } catch (_: Throwable) {}
+      info.remove("bundleId")
+      bootEnv = HashMap(bootEnv).apply { put("bundle", res.path); put("ota", info) }
+    }
     val env = HashMap(bootEnv)
     env["reloads"] = reloads
     env["dark"] = dark
@@ -174,6 +194,7 @@ object App : Engine.Callbacks {
     if (on == visible) return
     visible = on
     js?.deliver(JSONObject().put("t", "app.visible").put("visible", on).toString())
+    Ota.setOnScreen(on)
   }
 
   fun onHostReady(view: RuneView) {
@@ -248,12 +269,21 @@ object App : Engine.Callbacks {
       "haptic" -> haptic(m.optString("kind").ifEmpty { m.optString("style") })
       "app.setBadge" -> {}
       "app.reload" -> reload()
-      "webview.colorScheme" -> themeDark = m.optBoolean("dark")
+      "webview.colorScheme" -> {
+        themeDark = m.optBoolean("dark")
+        activity?.applySystemBars()
+      }
+      "bundle.failed" -> Ota.bundleFailed(m)
       // Back with nothing left to close: leave the app as Android's own back does, keeping it alive (as React Native's).
       "app.background" -> a?.moveTaskToBack(true)
-      "firstContent" -> if (firstContentMs == 0.0) {
-        firstContentMs = SystemClock.uptimeMillis() - processStartMs
-        AppLog.write("info", String.format("first content %.1f ms after process start", firstContentMs))
+      "firstContent" -> {
+        if (firstContentMs == 0.0) {
+          // A newer bundle for the next launch, once this one is up (an OTA bundle checks after its trial).
+          if (Ota.running == null) Handler(Looper.getMainLooper()).postDelayed({ Ota.check(true) }, 3000)
+          firstContentMs = SystemClock.uptimeMillis() - processStartMs
+          AppLog.write("info", String.format("first content %.1f ms after process start", firstContentMs))
+        }
+        Ota.contentVisible()
       }
       "perf.start" -> {
         rune?.resetRecording()
@@ -354,6 +384,7 @@ class MainActivity : ComponentActivity() {
     rune = RuneView(this) { App.dark }
     root.addView(rune, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     setContentView(root)
+    applySystemBars()
     App.rune = rune
     // The text fields a previous activity showed move into this one.
     NativeFields.attach(root)
@@ -404,6 +435,7 @@ class MainActivity : ComponentActivity() {
       if (rune.host != 0L) Engine.nativeSetDark(rune.host, d)
       rune.wake()
     }
+    applySystemBars()
     App.pushAccessibility()
   }
 
@@ -440,6 +472,12 @@ class MainActivity : ComponentActivity() {
     Pickers.detach(this)
     NativeFields.detach(root)
     super.onDestroy()
+  }
+
+  /** Dark status and navigation bar icons over a light app, light ones over a dark app (the bars are transparent). */
+  fun applySystemBars() {
+    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    window.insetsController?.setSystemBarsAppearance(if (App.uiDark) 0 else light, light)
   }
 
   private fun isDark(c: Configuration) = (c.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

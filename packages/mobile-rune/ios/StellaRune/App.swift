@@ -25,6 +25,8 @@ final class App {
   /// What the bundle was started with, for a reload; and how many reloads this process has had.
   private var bootEnv: [String: Any] = [:]
   private var reloads = 0
+  /// The folder of the app.js this process runs: the app's resources, or an over-the-air bundle's (Ota.swift).
+  private var bundleDir = Bundle.main.resourceURL!
   var window: UIWindow?
   var firstFrameMs: Double = 0
   var firstContentMs: Double = 0
@@ -53,6 +55,7 @@ final class App {
       App.shared.native(m)
     }, me)
     let dark = window.traitCollection.userInterfaceStyle == .dark
+    rune.onContentVisible = { Ota.shared.contentVisible() }
     rune.onFirstFrame = { [weak self] in
       self?.firstFrameMs = (CACurrentMediaTime() - processStart) * 1000
       #if STELLA_DEV
@@ -71,8 +74,14 @@ final class App {
     // engine before then waits in the bridge `sme_init` made.
     js.onAppCommand = { [weak self] m in self?.command(m) }
     let res = Bundle.main.resourceURL!
+    // The baked app.js, or a newer over-the-air one built for this binary (checked, on trial).
+    let launch = Ota.shared.launchBundle()
+    bundleDir = launch.dir
+    Ota.shared.fallBack = { [weak self] _ in self?.reload(baked: true) }
     let env: [String: Any] = [
       "resources": res.path,
+      "bundle": launch.dir.path,
+      "ota": launch.info,
       "documents": FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path,
       "caches": FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].path,
       "tmp": NSTemporaryDirectory(),
@@ -96,7 +105,8 @@ final class App {
     if LegacyMigration.run() == .waiting {
       LegacyMigration.retryWhenUnlocked { [weak self] in self?.reload() }
     }
-    js.start(bundle: res.appendingPathComponent("app.js"), env: env)
+    js.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env)
+    Ota.shared.started()
     // Register bundled fonts while the JS thread is already parsing/evaluating app.js in parallel.
     AppFonts.registerBundled()
     #if STELLA_DEV
@@ -180,6 +190,8 @@ final class App {
       Haptics.play(m["kind"] as? String ?? m["style"] as? String ?? "")
     case "app.reload":
       reload()
+    case "bundle.failed":
+      Ota.shared.bundleFailed(m)
     case "keyboard.dismiss":
       // Also forgets the last touch, so a focus the next screen requests at mount doesn't raise the keyboard.
       NativeFields.shared.lastTouchEnd = 0
@@ -196,6 +208,8 @@ final class App {
       Diagnostics.shared.contentShown()
       rune?.contentRendered()
       if firstContentMs == 0 {
+        // A newer bundle for the next launch, once this one is up (an OTA bundle checks after its trial).
+        if Ota.shared.running == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Ota.shared.check(force: true) } }
         firstContentMs = (CACurrentMediaTime() - processStart) * 1000
         AppLog.shared.write("info", String(format: "first content %.1f ms after process start", firstContentMs))
       }
@@ -228,11 +242,12 @@ final class App {
   }
 
   /// Starts the app's JS again in a fresh runtime, as RN reloads its bundle: after a switch to
-  /// another server, whose address the bundle reads as it starts. The old JS has unmounted its
-  /// UI; the engine and the window stay. The new JS numbers its elements, requests and blobs
+  /// another server, whose address the bundle reads as it starts; or with `baked`, in place of an
+  /// over-the-air bundle that failed (Ota.swift), whose UI may be half up or the thread stuck. The
+  /// engine and the window stay. The new JS numbers its elements, requests and blobs
   /// from `reloads` × 10⁸ (`env.reloads`), so nothing the engine still holds from the old one
   /// (an element fading out, a reply in flight) is mistaken for the new one's.
-  private func reload() {
+  private func reload(baked: Bool = false) {
     js.onAppCommand = nil
     js.stop()
     // The new run starts on an empty tree, whatever the old one left up (an error screen whose
@@ -247,6 +262,17 @@ final class App {
     js = next
     var env = bootEnv
     env["reloads"] = reloads
+    if baked {
+      bundleDir = Bundle.main.resourceURL!
+      bootEnv["bundle"] = bundleDir.path
+      var info = bootEnv["ota"] as? [String: Any] ?? [:]
+      info["source"] = "baked"
+      if let v = (try? Data(contentsOf: bundleDir.appendingPathComponent("ota-base.json"))).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["jsVersion"] { info["jsVersion"] = v }
+      info.removeValue(forKey: "bundleId")
+      bootEnv["ota"] = info
+      env["bundle"] = bootEnv["bundle"]
+      env["ota"] = info
+    }
     env["dark"] = window?.traitCollection.userInterfaceStyle == .dark
     // A dev sign-in's one-time token was spent by the first run.
     if var vars = env["env"] as? [String: String] {
@@ -254,7 +280,7 @@ final class App {
       env["env"] = vars
     }
     AppLog.shared.write("info", "reloading the JS (\(reloads))")
-    next.start(bundle: Bundle.main.resourceURL!.appendingPathComponent("app.js"), env: env)
+    next.start(bundle: bundleDir.appendingPathComponent("app.js"), env: env)
     rune?.wake()
   }
 

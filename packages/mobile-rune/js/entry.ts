@@ -80,8 +80,14 @@ try {
     listenForPairingLinks();
     listenForServerPairingLinks();
   }
-  // A render error anywhere shows what failed and a reload, instead of React leaving an empty screen.
-  const guarded = createElement(StartupGuard, { onError: () => diagnostics?.snapshot("ui-error") }, createElement(app.Root));
+  // A render error anywhere shows what failed and a reload, instead of React leaving an empty screen;
+  // an over-the-air bundle that fails so is dropped for the baked one (`bundle.failed`, Ota.swift / Ota.kt).
+  const guarded = createElement(StartupGuard, {
+    onError: (e: unknown) => {
+      diagnostics?.snapshot("ui-error");
+      bundleFailed("ui-error", e);
+    },
+  }, createElement(app.Root));
   render(guarded, { t0: performance.timeOrigin + (t0 - __native.now()) + performance.now() });
   __native.post(JSON.stringify({ cmd: "firstContent" }));
   (globalThis as { __stellaTrace?: { mark(name: string): void } }).__stellaTrace?.mark("js.first.render");
@@ -97,5 +103,12 @@ try {
     console.error("[phone] the error screen failed too", String(inner));
   }
   __native.post(JSON.stringify({ cmd: "diag.snapshot", reason: "boot-failed" }));
+  bundleFailed("boot-failed", e);
   __native.post(JSON.stringify({ cmd: "firstContent" }));
+}
+
+/** Tells the native side this bundle can't run: an over-the-air one is set aside and the baked one starts in its place (the baked one ignores it). */
+function bundleFailed(reason: string, e: unknown) {
+  const message = e instanceof Error ? e.message : String(e ?? "");
+  __native.post(JSON.stringify({ cmd: "bundle.failed", reason, message: message.slice(0, 300) }));
 }

@@ -47,6 +47,9 @@ fi
 if [[ "$(cat "$here/build/iphoneos/js.backend" 2>/dev/null)" != "${STELLA_MOBILE_BACKEND:-prod}" ]]; then
   echo "build/iphoneos/js isn't a ${STELLA_MOBILE_BACKEND:-prod} bundle: build without --skip-js" >&2; exit 2
 fi
+# A store build reads production OTAs only (ios/StellaRune/Ota.swift); its native ABI is what a JS-only OTA must be built for.
+grep -q '"channel":"production"' "$here/build/iphoneos/StellaRune.app/ota-base.json" || { echo "ota-base.json isn't on the production channel" >&2; exit 2; }
+echo "native ABI $(sed -n 's/.*"abi":"\([^"]*\)".*/\1/p' "$here/build/iphoneos/StellaRune.app/ota-base.json") (publish OTAs for this binary with --native-ref $(git -C "$here" rev-parse HEAD))"
 if grep -aq DebugDriver "$here/build/iphoneos/StellaRune.app/StellaRune"; then
   echo "the binary has the debug driver in it: not a store build" >&2; exit 2
 fi

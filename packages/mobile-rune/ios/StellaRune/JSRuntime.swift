@@ -67,6 +67,8 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   let log = AppLog.shared
   /// When JS started and when the bundle finished evaluating (ms since process start).
   private(set) var evalMs: Double = 0
+  /// While the bundle's top level runs (JS thread).
+  private var evaluating = false
 
   func start(bundle: URL, env: [String: Any]) {
     thread = Thread { [weak self] in self?.main(bundle: bundle, env: env) }
@@ -169,6 +171,8 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     ctx.exceptionHandler = { [weak self] _, ex in
       let stack = ex?.objectForKeyedSubscript("stack")?.toString() ?? ""
       self?.log.write("error", "uncaught: \(ex?.toString() ?? "?")\n\(stack)")
+      // A throw out of the bundle's own evaluation (a module failing as it loads) means it can't run.
+      if self?.evaluating == true { Ota.shared.evaluationThrew(ex?.toString() ?? "?") }
     }
     install(ctx, env: env)
     ready.signal()
@@ -178,7 +182,9 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
     #endif
     do {
       let src = try String(contentsOf: bundle, encoding: .utf8)
+      evaluating = true
       ctx.evaluateScript(src, withSourceURL: bundle)
+      evaluating = false
       evalMs = (CACurrentMediaTime() - t0) * 1000
       #if STELLA_DEV
       Trace.mark("js.eval.end")
@@ -186,6 +192,7 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
       log.write("info", String(format: "bundle evaluated in %.1f ms (%d KB)", evalMs, src.utf8.count / 1024))
     } catch {
       log.write("error", "no bundle at \(bundle.path): \(error)")
+      Ota.shared.evaluationThrew("unreadable bundle: \(error.localizedDescription)")
     }
     while !stopped {
       autoreleasepool { _ = CFRunLoopRunInMode(.defaultMode, 1e9, false) }
@@ -245,9 +252,10 @@ final class JSRuntime: NSObject, URLSessionDataDelegate, URLSessionWebSocketDele
   }
 
   private func call(_ name: String, _ args: [Any]) {
-    if stopped { return }
+    // A bundle that threw before it defined its handlers (an OTA being rolled back) gets nothing.
+    guard !stopped, let f = context.globalObject.objectForKeyedSubscript(name), f.isObject else { return }
     let t0 = CACurrentMediaTime()
-    context.globalObject.objectForKeyedSubscript(name)?.call(withArguments: args)
+    f.call(withArguments: args)
     let ms = (CACurrentMediaTime() - t0) * 1000
     busyMs += ms
     if name == "__wsEvent", args.count > 1, args[1] as? String == "message" { socketMessages += 1 }

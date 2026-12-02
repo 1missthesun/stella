@@ -105,7 +105,8 @@ class JSRuntime(private val context: Context) {
       val t0 = SystemClock.elapsedRealtimeNanos()
       // V8's Intl data (ICU), which it reads when its library loads (once per process: a reload's
       // runtime finds the library loaded).
-      if (!v8Loaded) V8RuntimeOptions.V8_FLAGS.setIcuDataFile(File(bundle.parentFile, "icudtl.dat").path)
+      // From the baked resources: an over-the-air bundle's folder holds only its JS and assets.
+      if (!v8Loaded) V8RuntimeOptions.V8_FLAGS.setIcuDataFile(File(env["resources"] as String, "icudtl.dat").path)
       v8Loaded = true
       v8 = V8Host.getV8I18nInstance().createV8Runtime()
       // V8 reports a rejection before an `await` or `.catch` later in the same turn handles it:
@@ -135,6 +136,7 @@ class JSRuntime(private val context: Context) {
         AppLog.write("info", String.format("V8 runtime %.1f ms; bundle evaluated in %.1f ms (%d KB)", tRuntime, evalMs, src.length / 1024))
       } catch (e: Throwable) {
         AppLog.write("error", "bundle failed: ${e.message}")
+        Ota.evaluationThrew(e.message ?: e.toString())
       }
     }
     ready.await()
@@ -216,7 +218,8 @@ class JSRuntime(private val context: Context) {
   private fun call(name: String, vararg args: Any?) {
     if (stopped) return
     try {
-      global.invokeVoid(name, *args)
+      // A bundle that threw before it defined its handlers (an OTA being rolled back) gets nothing.
+      if (global.has(name)) global.invokeVoid(name, *args)
     } catch (e: Throwable) {
       AppLog.write("error", "$name failed: ${e.message}")
     } finally {

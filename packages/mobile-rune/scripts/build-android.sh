@@ -90,15 +90,20 @@ if [[ $release == 1 ]]; then
     bun "$here/js/build.ts" --out "$out/js" --backend prod
   grep -q "stella-v2-cloud-builder-prod.fromyou.workers.dev" "$out/js/app.js" || { echo "the bundle doesn't name the prod backend" >&2; exit 1; }
   if grep -q "stella-v2-cloud-builder-dev.fromyou.workers.dev" "$out/js/app.js"; then echo "the bundle names the dev backend" >&2; exit 1; fi
+  echo prod > "$out/js.backend"
 elif [[ $skip_js == 0 ]]; then
   backend="${STELLA_MOBILE_BACKEND:-$([[ $profile == dist ]] && echo prod || echo dev)}"
   bun "$here/js/build.ts" --out "$out/js" --backend "$backend"
+  # Which backend the bundle talks to, so a later --skip-js build can tell what it reuses.
+  echo "$backend" > "$out/js.backend"
 fi
 find "$out/assets" -mindepth 1 -delete 2>/dev/null || true
 mkdir -p "$out/assets/fonts"
 cp "$out/js/app.js" "$out/assets/app.js"
 cp "$repo"/packages/desktop-rune/ui/theme/fonts/*.ttf "$out/assets/fonts/"
 [[ -d "$out/js/assets" ]] && cp -R "$out/js/assets" "$out/assets/assets"
+# This binary's native ABI, the baked JS's version and its OTA channel (Ota.kt, scripts/ota.ts).
+bun "$here/scripts/ota.ts" base android --js "$out/js" --backend "$(cat "$out/js.backend" 2>/dev/null || echo none)" > "$out/assets/ota-base.json"
 # Javet's V8 (15.8) reads its Intl data from a file: Chromium's ICU 78 data for Android, at the
 # ICU revision V8 15.8.62.52 pins in its DEPS.
 icu_rev=2a51536dfb3b448bdf3dae70c782ea2879c90904
@@ -118,13 +123,14 @@ if [[ $release == 1 ]]; then
   cp "$aab_built" "$aab"
   "$here/scripts/check-android-bundle.sh" "$aab" com.fromyou.stella "$version_code"
   echo "built $aab ($(du -h "$aab" | cut -f1); version $version_name ($version_code))"
+  echo "native ABI $(sed -n 's/.*"abi":"\([^"]*\)".*/\1/p' "$out/assets/ota-base.json") (publish OTAs for this binary with --native-ref $(git -C "$here" rev-parse HEAD))"
   exit 0
 fi
 
 # Development APKs are always the debug variant (the release one needs the upload key).
 (cd "$here/android" && ./gradlew -q assembleDebug)
 apk="$here/android/app/build/outputs/apk/debug/app-debug.apk"
-echo "built $apk ($(du -h "$apk" | cut -f1); js $(du -h "$out/assets/app.js" | cut -f1))"
+echo "built $apk ($(du -h "$apk" | cut -f1); js $(du -h "$out/assets/app.js" | cut -f1); ota $(cat "$out/assets/ota-base.json"))"
 
 if [[ $install == 1 ]]; then
   adb install -r -t "$apk" >/dev/null

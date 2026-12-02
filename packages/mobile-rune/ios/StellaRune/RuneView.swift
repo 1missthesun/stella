@@ -23,6 +23,8 @@ final class RuneView: UIView {
   private var lastSize: CGSize = .zero
   private var lastScale: CGFloat = 0
   var onFirstFrame: (() -> Void)?
+  /// The app's first content is drawn and shown (the view was hidden until then).
+  var onContentVisible: (() -> Void)?
   private var drewFirst = false
   /// Frames presented and their CPU cost, for the perf overlay and measurements.
   private(set) var frames = 0
@@ -300,6 +302,7 @@ final class RuneView: UIView {
       }
       if !contentPending, isHidden {
         isHidden = false
+        onContentVisible?()
         #if STELLA_DEV
         Trace.mark("content.visible")
         #endif

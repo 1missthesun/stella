@@ -41,6 +41,25 @@ A prod device build as `com.stella.rune` ("Stella Rune", App Store Connect app 6
 - **Long session:** `scripts/session-ios.sh <sim udid> 10` on a development build with a real chat in `Documents/replay.json` (`js/replay.ts`). Ten minutes of messages arriving, eight tasks animating the top mascot, and every minute a scroll up, a jump back to the latest, a send and a dictation. It fails when a later minute costs clearly more than the first ones (GPU or CPU per frame, offscreen layer passes, memory still climbing).
 - **Scroll up, jump, still smooth:** the same run covers it: the minutes after each jump must cost what the first did. Offscreen layer passes stay near 0 with the working indicator and the mascot animating; a spinning mark that draws a pass per sparkle again is the regression this caught (2026-11-30).
 
+## Over-the-air JS updates
+
+A store or TestFlight binary can take a newer `app.js` (and its `assets/`) without a new binary: `ios/StellaRune/Ota.swift`, `android/.../Ota.kt`, published by `scripts/ota.ts`.
+
+- **Only for its own native side.** Each build writes `ota-base.json` beside the baked `app.js`: the native ABI (`bun scripts/ota.ts abi ios|android`, a fingerprint of the engine, the Rune fork pin, the platform shell and its build script, the fonts), the baked `jsVersion` (the JS build's Unix time) and the channel (prod backend → `production`, dev → `development`, any other URL → none). A phone reads only `https://dl.stella.sh/mobile-ota/<channel>/<platform>/<abi>.json`; any Swift, Kotlin, engine or Rune change gives a new ABI, so an OTA never reaches a binary it wasn't built for.
+- **Signed.** The pointer is `{manifest, signature, keyId}`; `manifest` is the exact JSON text signed with ECDSA P-256 (`prod-2026-12` for production; `dev-2026-12` is trusted by development builds only). It names each file's path, size and SHA-256 and a `bundleId` over them; files live content-addressed at `mobile-ota/files/<sha256>`. The host is untrusted: a phone checks the signature, platform, channel and ABI, then every byte.
+- **Staged atomically, run next launch.** Checks run 3 s after the first content of a baked launch, after an OTA launch passes its trial, and when the app becomes active (at most every 30 min). Files download to `stella-ota/staging-<id>`, are checked, and the folder is renamed into `stella-ota/bundles/<id>` (iOS Application Support, Android `noBackupFilesDir`). The next launch re-checks every file and runs it; only a `jsVersion` above the baked one and the newest seen is taken.
+- **Crash-safe.** Every OTA launch is on trial until its UI has been on screen for 2 s. A throw while it evaluates, `bundle.failed` from `js/entry.ts` (start or render failed), no UI 10 s into the foreground, or a death on screen before it passed (found at the next launch) puts the bundle on the bad list for good and starts the baked `app.js` at once, in the same launch.
+
+Publish (from a clean tree at or after the binary's commit, with only JS changes since):
+
+```sh
+bun packages/mobile-rune/scripts/ota.ts publish ios --channel production \
+  --key <prod-2026-12 private.pem> --native-ref <commit of the TestFlight/store binary>
+bun packages/mobile-rune/scripts/ota.ts publish ios --channel production --key … --rollback   # back to the baked bundle
+```
+
+It builds a fresh bundle with the prod backend (or takes `--js <dir>`), refuses when native inputs differ from `--native-ref`, signs and checks the manifest, uploads the files and then the pointer with wrangler (`stella-files`), and reads the CDN copy back. Phones see it within about a minute (pointer `max-age=60`, fetched with a per-minute `?m=` key). Development builds take `--channel development --key <dev-2026-12 private.pem>`; dev builds also read `STELLA_OTA_BASE`, `STELLA_OTA_WATCHDOG_S`, `STELLA_OTA_SETTLE_S` and `STELLA_OTA=0` from the launch environment. `package-ios.sh` and `build-android.sh --release` print the binary's native ABI and the `--native-ref` to use.
+
 ## How native fields work
 
 1. The engine lays out an `<input>` and sends `field` (its style) and `place` (its drawn rect, every time it moves) to the app.

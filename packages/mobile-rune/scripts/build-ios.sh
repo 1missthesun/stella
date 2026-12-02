@@ -82,10 +82,12 @@ if [[ $sdk == iphoneos ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 iPhoneOS" "$app/Info.plist"
 fi
 cp "$out/js/app.js" "$app/app.js"
+# This binary's native ABI, the baked bundle's version and its OTA channel (scripts/ota.ts, ios/StellaRune/Ota.swift).
+bun "$here/scripts/ota.ts" base ios --js "$out/js" --backend "$(cat "$out/js.backend" 2>/dev/null || echo none)" > "$app/ota-base.json"
 cp "$repo"/packages/desktop-rune/ui/theme/fonts/*.ttf "$app/fonts/"
 [[ -d "$out/js/assets" ]] && cp -R "$out/js/assets" "$app/assets"
 codesign --force --sign - --timestamp=none "$app" >/dev/null
-echo "built $app ($(du -sh "$app" | cut -f1); binary $(du -h "$app/StellaRune" | cut -f1); js $(du -h "$app/app.js" | cut -f1))"
+echo "built $app ($(du -sh "$app" | cut -f1); binary $(du -h "$app/StellaRune" | cut -f1); js $(du -h "$app/app.js" | cut -f1); ota $(cat "$app/ota-base.json"))"
 
 if [[ -n "$install" ]]; then
   xcrun simctl install "$install" "$app"

@@ -239,7 +239,8 @@ const mobilePlugin: BunPlugin = {
       const rel = `assets/${Bun.hash(a.path).toString(16)}-${name}`;
       fs.mkdirSync(path.join(outDir, "assets"), { recursive: true });
       fs.copyFileSync(a.path, path.join(outDir, rel));
-      return { contents: `export default __native.env.resources + "/" + ${JSON.stringify(rel)};`, loader: "js" };
+      // Beside app.js: the baked bundle's folder or an over-the-air one's (js/natives.d.ts `bundle`).
+      return { contents: `export default (__native.env.bundle ?? __native.env.resources) + "/" + ${JSON.stringify(rel)};`, loader: "js" };
     });
     build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
   },
@@ -311,5 +312,10 @@ const entry = result.outputs.find((o) => o.kind === "entry-point")!;
     }
     fs.writeFileSync(entry.path, out + text.slice(from));
   }
+}
+// Which bundle this is, for over-the-air updates (scripts/ota.ts): a later build is a newer version.
+{
+  const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: REPO }).stdout.toString().trim();
+  fs.writeFileSync(path.join(outDir, "bundle.json"), JSON.stringify({ jsVersion: Math.floor(startedAt / 1000), commit }) + "\n");
 }
 console.log(`app.js ${(fs.statSync(entry.path).size / 1024).toFixed(0)} KB in ${Date.now() - startedAt} ms → ${outDir}`);

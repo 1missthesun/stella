@@ -288,6 +288,13 @@ export class WindowManager {
             this.pendingPresentation.set(window, shown);
         return true;
     }
+    /**
+     * Closing the full window hides it, on every platform; only quitting destroys it. The UI host
+     * draws every window from one realm whose `window.desktop`, live backend views and service
+     * events are bound to this window's webContents (host/services/boot.ts), so a destroyed full
+     * window would leave the reopened one deaf to them: no running tasks, no live views. Its
+     * viewers stay open while it is hidden.
+     */
     observeFullWindow(window) {
         if (this.observedWindows.has(window))
             return;
@@ -295,14 +302,10 @@ export class WindowManager {
         window.on('close', (event) => {
             if (this.options.isQuitting?.())
                 return;
-            if (process.platform !== 'win32') {
-                if (this.options.holdFullClose?.(window))
-                    event.preventDefault();
-                return;
-            }
             event.preventDefault();
             this.hideWindow(window);
-            this.options.onMinimizeFullToTray?.();
+            if (process.platform === 'win32')
+                this.options.onMinimizeFullToTray?.();
         });
     }
     showWindowQuietly(shown) {
@@ -315,7 +318,7 @@ export class WindowManager {
         if (shown === "minimized")
             window.minimize();
     }
-    /** Shows and focuses the full window, creating it when a close destroyed it; returns it. */
+    /** Shows and focuses the full window, creating it when there is none yet; returns it. */
     showWindow(options) {
         const window = this.createFullWindow();
         if (this.holdUntilPainted(window, "focused")) {
@@ -332,7 +335,7 @@ export class WindowManager {
     /**
      * The one primary-window restore every reopen goes through: macOS's Dock icon ("activate"),
      * the launcher's "focus" when Stella is opened again, a second instance. Shows the full window
-     * (rebuilding it when ⌘W destroyed it; a visible viewer or panel is never taken for it) and
+     * (a close only hid it; a visible viewer or panel is never taken for it) and
      * resolves "focused" once the window manager confirmed the focus, "declined" when it didn't
      * within `confirmMs` (Wayland compositors and macOS may refuse a focus; the request then asks
      * for attention instead), "pending" when a rebuilt window hasn't painted yet (it takes focus
@@ -367,7 +370,7 @@ export class WindowManager {
         this.fullWindowController.reloadMainWindow();
     }
     onActivate() {
-        // With no full window left (⌘W destroyed it) this creates it, shown once it has painted.
+        // Shows the hidden full window (a close only hides it; see observeFullWindow).
         void this.restorePrimary();
     }
 }

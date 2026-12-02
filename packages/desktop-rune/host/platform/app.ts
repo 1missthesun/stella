@@ -306,6 +306,6 @@ app.on("newListener", (name) => {
 });
 onEngine("open-url", (event) => deliverOpenUrl(event.url));
 // The app was reopened (macOS: its Dock icon, or opening it again while it runs). Main owns which
-// window is primary and rebuilds it when a close destroyed it, so the engine hands the reopen
-// here instead of unhiding a native window that may have no content left: Electron's "activate".
+// window is primary and shows it again (a close only hides it), so the engine hands the reopen
+// here instead of unhiding a native window itself: Electron's "activate".
 onEngine("reopen", (event) => app.emit("activate", preventable(), event.visible));

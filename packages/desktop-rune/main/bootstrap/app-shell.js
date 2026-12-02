@@ -72,7 +72,6 @@ const initializeWindowShell = (context) => {
         externalLinkService: services.externalLinkService,
         isQuitting: () => state.isQuitting,
         onMinimizeFullToTray: () => state.trayController?.notifyMinimizedToTray(),
-        holdFullClose: (window) => viewerWindows.holdMainClose(window),
     }));
     state.companionController = new CompanionWindowController({
         setupExternalLinkHandlers: (window) => services.externalLinkService.setupExternalLinkHandlers(window),

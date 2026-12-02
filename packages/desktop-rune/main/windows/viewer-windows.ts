@@ -66,7 +66,6 @@ export class ViewerWindowController {
   private readonly windows = new Map<string, ViewerWindow>();
   private readonly openers = new WeakSet<WebContents>();
   private readonly wayland = isNativeWayland();
-  private hideMainUntilLastCloses = false;
 
   constructor(private readonly options: ViewerWindowOptions) {}
 
@@ -129,17 +128,6 @@ export class ViewerWindowController {
     };
   }
 
-  /**
-   * Closing the full window would take its viewers with it. While any are
-   * open it hides instead, and closes once the last of them is gone.
-   */
-  holdMainClose(main: BrowserWindow): boolean {
-    if (this.windows.size === 0) return false;
-    this.hideMainUntilLastCloses = true;
-    main.hide();
-    return true;
-  }
-
   private adopt(full: BrowserWindow): void {
     const opener = full.webContents;
     if (this.openers.has(opener)) return;
@@ -157,9 +145,6 @@ export class ViewerWindowController {
     opener.on("did-navigate", closeAll);
     opener.on("render-process-gone", closeAll);
     opener.on("destroyed", closeAll);
-    full.on("show", () => {
-      this.hideMainUntilLastCloses = false;
-    });
   }
 
   private register(viewer: ViewerWindow): void {
@@ -181,11 +166,6 @@ export class ViewerWindowController {
       this.windows.delete(name);
       if (!opener.isDestroyed()) {
         viewerWindowClosed.send(opener, { name });
-      }
-      if (this.windows.size === 0 && this.hideMainUntilLastCloses) {
-        this.hideMainUntilLastCloses = false;
-        const full = this.options.getFullWindow();
-        if (full && !full.isDestroyed() && !full.isVisible()) full.close();
       }
     });
   }

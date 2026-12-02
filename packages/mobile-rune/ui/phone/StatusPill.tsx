@@ -1,13 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { activityIndicatorTransition, ACTIVITY_INDICATOR_SPAWN_BEAT_MS, type ActivityIndicatorPhase } from "@stella/contracts/activity-indicator";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { countPausedActivityRows, deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
+import { countPausedActivityRows } from "@/features/chat/lib/event-transforms";
+import { useUiState } from "@/context/ui-state";
 import { pickWorkingIndicatorToolPose } from "@/features/chat/working-indicator-state";
 import { useT, useTPlural } from "@/shared/i18n";
 import { StellaCharacter } from "../../../desktop-rune/ui/kit/StellaCharacter";
 import { useTokens } from "../../../desktop-rune/ui/theme";
 import { APP_TEXT, TextScope } from "../../../desktop-rune/ui/kit/compat";
 import { ActivityOverview } from "../../../desktop-rune/ui/shell/sidebar-sections/HomeSection";
+import { useActivityBoard } from "../../../desktop-rune/ui/shell/workspace/ActivityBoard";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../../../desktop-rune/ui/shell/workspace/activity-rows";
 import { useViewport } from "../../../desktop-rune/ui/kit/viewport";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
@@ -54,7 +56,10 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
   const tPlural = useTPlural();
   const chat = useChatRuntime();
   const tasks = chat.conversation.tasks;
-  const running = useMemo(() => deriveRunningActivityIndicatorEntries(tasks), [tasks]);
+  // What spins under Working in the panel it opens (its topics, then running tasks no topic stands
+  // for), as the desktop's pill counts it, so the number and the list always agree.
+  const board = useActivityBoard(useUiState().state.conversationId, tasks);
+  const running = board.workingEntries;
   const count = running.length;
   // Like the desktop's bubble, the count even for one task: its title is in the panel.
   const label = count > 0 ? tPlural("app.chat.activityPill.tasksInProgress", count) : null;

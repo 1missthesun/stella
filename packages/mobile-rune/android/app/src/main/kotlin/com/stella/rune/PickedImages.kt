@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.drawable.AnimatedImageDrawable
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max
@@ -38,16 +39,17 @@ object PickedImages {
    * Fits the picture copied to `src` within the limits, beside it as `base` plus the right
    * extension. Returns the file to send: `src` itself when it is already within them, or a new one
    * (`src` deleted). Null when it isn't a picture Android can read; the caller keeps `src` as it is.
+   * `remake`: made again even when within the limits (a camera photo, as iOS re-encodes one).
    */
-  fun fit(src: File, base: String): File? {
+  fun fit(src: File, base: String, remake: Boolean = false): File? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(src.path, bounds)
     val type = bounds.outMimeType ?: ""
     val bytes = src.length()
     val animated = (type == "image/gif" || type == "image/webp") && isAnimated(src)
     // An animated GIF or WebP would lose its animation: kept as it is, like the web app's passthrough.
-    if (animated || (type in passthrough && bounds.outWidth > 0 && bounds.outHeight > 0 &&
-        max(bounds.outWidth, bounds.outHeight) <= MAX_EDGE && bytes <= MAX_BYTES)) return src
+    if (animated || (!remake && type in passthrough && bounds.outWidth > 0 && bounds.outHeight > 0 &&
+        max(bounds.outWidth, bounds.outHeight) <= MAX_EDGE && bytes <= MAX_BYTES && upright(src, type))) return src
 
     var longEdge = 0
     val decoded = try {
@@ -116,6 +118,21 @@ object PickedImages {
     }
     if (dest.path != src.path) src.delete()
     return dest
+  }
+
+  /**
+   * Whether the picture shows the right way up as stored. A photo whose EXIF turns it (a phone
+   * held sideways) is made again upright: not every viewer, Stella's own included, or model reads
+   * that tag.
+   */
+  private fun upright(src: File, type: String): Boolean {
+    if (type != "image/jpeg" && type != "image/webp" && type != "image/png") return true
+    return try {
+      val o = ExifInterface(src.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+      o == ExifInterface.ORIENTATION_NORMAL || o == ExifInterface.ORIENTATION_UNDEFINED
+    } catch (_: Throwable) {
+      true
+    }
   }
 
   private fun isAnimated(src: File): Boolean = try {

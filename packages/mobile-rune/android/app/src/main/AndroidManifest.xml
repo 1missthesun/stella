@@ -8,6 +8,13 @@
   <!-- Live voice puts the phone in call mode, on the loudspeaker (VoicePeer.kt). -->
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
+  <!-- The composer's Camera row hands the photo to the phone's camera app; a phone without one still installs. -->
+  <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+  <queries>
+    <intent>
+      <action android:name="android.media.action.IMAGE_CAPTURE" />
+    </intent>
+  </queries>
 
   <application
     android:label="Stella"

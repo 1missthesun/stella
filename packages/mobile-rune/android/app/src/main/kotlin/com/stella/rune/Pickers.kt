@@ -7,6 +7,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,14 +16,17 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -35,9 +39,9 @@ import kotlin.math.roundToInt
 /**
  * What only the app can answer about files and the clipboard, as ios/StellaRune/Pickers.swift:
  * - `dialog.openFile {multi, filters?, source?}` (the composer's add button, a view's
- *   `stella.pickFile`): the photo picker or the system file picker, each pick copied into its own
- *   folder under `files/picked/` (pictures made small enough to send, `PickedImages`), in the
- *   order picked; the paths are the reply.
+ *   `stella.pickFile`): the phone's camera app, the photo picker or the system file picker, each
+ *   pick copied into its own folder under `files/picked/` (pictures made small enough to send,
+ *   `PickedImages`), in the order picked; the paths are the reply.
  * - `file.saveAs {path, name, type}` (a view's `saveFile`): the system's Create Document screen,
  *   the file written to where the person chose and closed before the reply `{name, uri}`; `null`
  *   when they cancel.
@@ -56,12 +60,16 @@ object Pickers {
   private val main = Handler(Looper.getMainLooper())
   private lateinit var appContext: Context
 
-  private enum class Kind { PHOTO, PHOTOS, DOCUMENT, DOCUMENTS, SAVE }
-  /** A request from TS waiting on a system screen: `rid` for engine commands, `id` for phone requests. */
-  private class Pending(val kind: Kind, val rid: Long?, val id: Any?, val save: JSONObject? = null)
+  private enum class Kind { CAMERA, PHOTO, PHOTOS, DOCUMENT, DOCUMENTS, SAVE }
+  /**
+   * A request from TS waiting on a system screen: `rid` for engine commands, `id` for phone
+   * requests. `shot`: where the camera app writes the photo it takes.
+   */
+  private class Pending(val kind: Kind, val rid: Long?, val id: Any?, val save: JSONObject? = null, val shot: File? = null)
 
   private class Launchers(
     val owner: ComponentActivity,
+    val camera: ActivityResultLauncher<Uri>,
     val photo: ActivityResultLauncher<PickVisualMediaRequest>,
     val photos: ActivityResultLauncher<PickVisualMediaRequest>,
     val document: ActivityResultLauncher<Array<String>>,
@@ -72,7 +80,7 @@ object Pickers {
   private var launchers: Launchers? = null
   /** The request whose system screen is open; its result is its own. */
   private var open: Pending? = null
-  /** The request whose "Photo Library or Files" choice is showing, with that dialog. */
+  /** The request whose "Take Photo, Photo Library or Files" choice is showing, with that dialog. */
   private var choosing: Pair<Long?, AlertDialog>? = null
 
   /** `ACTION_CREATE_DOCUMENT` for a suggested name and type (`CreateDocument` fixes the type when made). */
@@ -85,12 +93,15 @@ object Pickers {
   fun init(c: Context) {
     appContext = c.applicationContext
     thread(name = "stella-picks-prune", priority = Thread.MIN_PRIORITY) { prune() }
+    // A photo the camera app was taking when the app last went away: its request went with it.
+    thread(name = "stella-capture-prune", priority = Thread.MIN_PRIORITY) { File(appContext.filesDir, "capture").deleteRecursively() }
   }
 
   /** The result contracts of the activity now on screen (its `onCreate`). */
   fun register(a: ComponentActivity) {
     launchers = Launchers(
       owner = a,
+      camera = a.registerForActivityResult(ActivityResultContracts.TakePicture()) { ok -> taken(ok) },
       photo = a.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> picked(Kind.PHOTO, listOfNotNull(uri)) },
       photos = a.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { uris -> picked(Kind.PHOTOS, uris) },
       document = a.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> picked(Kind.DOCUMENT, listOfNotNull(uri)) },
@@ -217,15 +228,21 @@ object Pickers {
       if (multi) l.documents.launch(mimes) else l.document.launch(mimes)
     }
     when {
+      source == "camera" -> return camera(l, rid)
       source == "photos" || (onlyMedia && source != "files") -> return photos()
       source == "files" || !(images || videos) -> return files()
     }
+    // As iOS's sheet: Take Photo when pictures are allowed and the phone has a camera app.
+    val choices = ArrayList<Pair<String, () -> Unit>>()
+    if (images && canTakePhoto()) choices.add("Take Photo" to { camera(l, rid) })
+    choices.add("Photo Library" to { photos() })
+    choices.add("Choose Files" to { files() })
     var chosen = false
     val dialog = AlertDialog.Builder(l.owner, if (App.uiDark) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-      .setItems(arrayOf("Photo Library", "Choose Files")) { _, which ->
+      .setItems(choices.map { it.first }.toTypedArray()) { _, which ->
         chosen = true
         if (choosing?.first == rid) choosing = null
-        if (which == 0) photos() else files()
+        choices[which].second()
       }
       .setNegativeButton(android.R.string.cancel, null)
       .create()
@@ -240,15 +257,81 @@ object Pickers {
     dialog.show()
   }
 
-  private fun launch(kind: Kind, rid: Long?, start: () -> Unit) {
-    val p = Pending(kind, rid, null)
+  private fun launch(kind: Kind, rid: Long?, shot: File? = null, start: () -> Unit) {
+    val p = Pending(kind, rid, null, shot = shot)
     open = p
     try {
       start()
     } catch (e: Throwable) {
       AppLog.write("warn", "picker didn't open: ${e.message}")
       if (open === p) open = null
+      shot?.parentFile?.deleteRecursively()
       reply(rid, null)
+    }
+  }
+
+  // MARK: camera
+
+  /** Whether the phone has a camera and an app that takes a photo for another (the manifest's `<queries>` lets this see it). */
+  private fun canTakePhoto(): Boolean {
+    val pm = appContext.packageManager
+    return pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) &&
+      Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(pm) != null
+  }
+
+  /**
+   * A photo taken with the phone's own camera app (as iOS's UIImagePickerController camera): the
+   * app writes the full-size photo to a file of ours it is lent for that one shot (a
+   * `content://` URI of the FileProvider's `capture/` folder, write access to that URI alone,
+   * so Stella needs no camera permission). Without a camera, nothing is picked and a short note
+   * says why.
+   */
+  private fun camera(l: Launchers, rid: Long?) {
+    if (!canTakePhoto()) {
+      Toast.makeText(l.owner, "No camera on this phone", Toast.LENGTH_SHORT).show()
+      return reply(rid, null)
+    }
+    val dir = File(appContext.filesDir, "capture/${UUID.randomUUID()}").also { it.mkdirs() }
+    val shot = File(dir, "photo.jpg")
+    val uri = try {
+      FileProvider.getUriForFile(appContext, "${appContext.packageName}.files", shot)
+    } catch (e: Throwable) {
+      AppLog.write("warn", "camera file not shareable: ${e.message}")
+      dir.deleteRecursively()
+      return reply(rid, null)
+    }
+    launch(Kind.CAMERA, rid, shot) { l.camera.launch(uri) }
+  }
+
+  /**
+   * The camera app's answer for the request that opened it. A photo taken is staged like a pick
+   * (its own folder under `picked/`, named as a camera names one) and always made again by
+   * `PickedImages`, as iOS's camera path does: upright from its EXIF orientation, within the
+   * limits, with no location or camera details. Cancelled, or a camera app that wrote nothing:
+   * nothing is picked.
+   */
+  private fun taken(ok: Boolean) {
+    val p = open?.takeIf { it.kind == Kind.CAMERA } ?: return
+    open = null
+    val shot = p.shot ?: return reply(p.rid, null)
+    if (!ok || !shot.isFile || shot.length() == 0L) {
+      shot.parentFile?.deleteRecursively()
+      return reply(p.rid, null)
+    }
+    thread(name = "stella-camera") {
+      val dir = File(appContext.filesDir, "picked/${UUID.randomUUID()}").also { it.mkdirs() }
+      val base = "IMG_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+      val out = try {
+        val full = File(dir, "$base.jpg")
+        if (!shot.renameTo(full)) shot.copyTo(full, overwrite = true)
+        PickedImages.fit(full, base, remake = true) ?: full
+      } catch (e: Throwable) {
+        AppLog.write("warn", "photo not kept: ${e.message}")
+        dir.deleteRecursively()
+        null
+      }
+      shot.parentFile?.deleteRecursively()
+      main.post { reply(p.rid, out?.let { JSONArray().put(it.path) }) }
     }
   }
 

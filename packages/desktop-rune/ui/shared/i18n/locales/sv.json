@@ -330,6 +330,21 @@
         "report": "Rapportera emote",
         "reportFailed": "Det gick inte att rapportera emoten.",
         "reported": "{name} rapporterad"
+      },
+      "starters": {
+        "label": "Prova något av det här",
+        "downloads": {
+          "label": "Städa mina Hämtade filer",
+          "prompt": "Städa upp i min mapp Hämtade filer: sortera allt i snygga mappar och berätta vad du flyttade."
+        },
+        "computer": {
+          "label": "Vad gör min dator långsam?",
+          "prompt": "Vad gör min dator långsam? Kolla vad som använder mitt minne, min processor och mitt diskutrymme just nu, och berätta vad jag kan stänga eller rensa."
+        },
+        "look": {
+          "label": "Ändra hur Stella ser ut",
+          "prompt": "Ändra hur du ser ut nu direkt. Ge dig själv en fräsch ny stil som du tror att jag gillar."
+        }
       }
     },
     "media": {

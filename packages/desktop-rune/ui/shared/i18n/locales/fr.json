@@ -336,6 +336,21 @@
         "report": "Signaler l'emote",
         "reportFailed": "Impossible de signaler l'emote.",
         "reported": "{name} signalée"
+      },
+      "starters": {
+        "label": "Essayez l'une de ces idées",
+        "downloads": {
+          "label": "Ranger mes Téléchargements",
+          "prompt": "Range mon dossier Téléchargements : trie tout dans des dossiers bien rangés et dis-moi ce que tu as déplacé."
+        },
+        "computer": {
+          "label": "Qu'est-ce qui ralentit mon ordi ?",
+          "prompt": "Qu'est-ce qui ralentit mon ordinateur ? Regarde ce qui utilise ma mémoire, mon processeur et mon espace disque en ce moment, et dis-moi ce que je peux fermer ou nettoyer."
+        },
+        "look": {
+          "label": "Changer le look de Stella",
+          "prompt": "Change ton apparence tout de suite. Donne-toi un nouveau style qui pourrait me plaire."
+        }
       }
     },
     "media": {

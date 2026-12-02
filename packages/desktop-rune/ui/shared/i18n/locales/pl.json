@@ -342,6 +342,21 @@
         "report": "Zgłoś emotkę",
         "reportFailed": "Nie udało się zgłosić emotki.",
         "reported": "Zgłoszono {name}"
+      },
+      "starters": {
+        "label": "Wypróbuj jedno z tych",
+        "downloads": {
+          "label": "Uporządkuj Pobrane",
+          "prompt": "Uporządkuj mój folder Pobrane: posortuj wszystko do porządnych folderów i powiedz mi, co przeniosłaś."
+        },
+        "computer": {
+          "label": "Co spowalnia mój komputer?",
+          "prompt": "Co spowalnia mój komputer? Sprawdź, co teraz zużywa moją pamięć, procesor i miejsce na dysku, i powiedz mi, co mogę zamknąć albo wyczyścić."
+        },
+        "look": {
+          "label": "Zmień wygląd Stelli",
+          "prompt": "Zmień teraz swój wygląd. Wybierz sobie świeży, nowy styl, który według ciebie mi się spodoba."
+        }
       }
     },
     "media": {

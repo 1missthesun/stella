@@ -324,6 +324,21 @@
         "report": "Laporkan emote",
         "reportFailed": "Tidak dapat melaporkan emote.",
         "reported": "{name} dilaporkan"
+      },
+      "starters": {
+        "label": "Coba salah satu ini",
+        "downloads": {
+          "label": "Rapikan Unduhan saya",
+          "prompt": "Rapikan folder Unduhan saya: kelompokkan semuanya ke folder yang rapi dan beri tahu apa saja yang kamu pindahkan."
+        },
+        "computer": {
+          "label": "Apa yang bikin komputerku lambat?",
+          "prompt": "Apa yang bikin komputerku lambat? Periksa apa yang sedang memakai memori, prosesor, dan ruang disk saya sekarang, lalu beri tahu apa yang bisa saya tutup atau bersihkan."
+        },
+        "look": {
+          "label": "Ubah tampilan Stella",
+          "prompt": "Ubah tampilanmu sekarang. Pakai gaya baru yang segar yang menurutmu bakal saya suka."
+        }
       }
     },
     "media": {

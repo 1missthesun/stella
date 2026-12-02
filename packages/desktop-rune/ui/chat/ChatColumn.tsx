@@ -23,6 +23,7 @@ import { useComposerMessage, type ComposerMessageStore } from "@/features/chat/h
 import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
+import { STARTER_CHIPS_AVAILABLE, StarterChips } from "@/features/welcome/StarterChips";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
 import type { LegendContentStyle } from "./ChatTimeline";
@@ -59,9 +60,10 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
   return <Composer {...props} message={message} canSubmit={canSubmitDraft(submittable, message)} />;
 });
 
-const AboveComposerCards = memo(function AboveComposerCards({ conversationId, onLayout }: { conversationId: string | null; onLayout: (r: Layout) => void }) {
+const AboveComposerCards = memo(function AboveComposerCards({ conversationId, starters, onLayout }: { conversationId: string | null; starters: boolean; onLayout: (r: Layout) => void }) {
   return (
     <col w="full" onLayout={onLayout}>
+      {starters ? <StarterChips conversationId={conversationId} /> : null}
       <ComputerLinkNotice conversationId={conversationId} />
       <ConnectorConnectCard conversationId={conversationId} />
       <CloudConnectorConnectCard conversationId={conversationId} />
@@ -322,6 +324,15 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
 
   const extraTail = conversation.extraTail;
   const replying = Boolean(conversation.streaming.isStreaming);
+  // The starters stay until the user has said something: history fully read, nothing of theirs in it, nothing on its way.
+  const userHasWritten = useMemo(() => liveMessages.some((message) => message.type === "user_message"), [liveMessages]);
+  const showStarters =
+    STARTER_CHIPS_AVAILABLE &&
+    !conversation.history.isInitialLoading &&
+    !conversation.history.hasOlderMessages &&
+    !userHasWritten &&
+    !replying &&
+    !conversation.streaming.pendingUserMessageId;
   const chatTail = useMemo(
     () => (
       <>
@@ -361,7 +372,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             </box>
             <ConversationFocusOverlay conversationId={conversationId} />
           </box>
-          <AboveComposerCards conversationId={conversationId} onLayout={composerArea.chatAbove} />
+          <AboveComposerCards conversationId={conversationId} starters={showStarters} onLayout={composerArea.chatAbove} />
           <col w="full" onLayout={composerArea.chatComposer} enter={composerEntering ? { opacity: 0, y: 12, dur: 0.6, bounce: 0 } : undefined}>
             {renderComposer(chatReplyPeek)}
           </col>

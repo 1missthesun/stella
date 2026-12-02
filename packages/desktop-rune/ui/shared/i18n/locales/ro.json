@@ -336,6 +336,21 @@
         "report": "Raportează emote",
         "reportFailed": "Emote-ul nu a putut fi raportat.",
         "reported": "{name} raportat"
+      },
+      "starters": {
+        "label": "Încearcă una dintre acestea",
+        "downloads": {
+          "label": "Fă ordine în Descărcări",
+          "prompt": "Fă ordine în folderul meu Descărcări: sortează totul în foldere ordonate și spune-mi ce ai mutat."
+        },
+        "computer": {
+          "label": "Ce îmi încetinește calculatorul?",
+          "prompt": "Ce îmi încetinește calculatorul? Verifică ce îmi folosește acum memoria, procesorul și spațiul pe disc și spune-mi ce pot închide sau curăța."
+        },
+        "look": {
+          "label": "Schimbă aspectul Stellei",
+          "prompt": "Schimbă-ți aspectul chiar acum. Alege-ți un stil nou și proaspăt care crezi că o să-mi placă."
+        }
       }
     },
     "media": {

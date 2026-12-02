@@ -330,6 +330,21 @@
         "report": "Emote jelentése",
         "reportFailed": "Nem sikerült jelenteni az emote-ot.",
         "reported": "{name} jelentve"
+      },
+      "starters": {
+        "label": "Próbáld ki valamelyiket",
+        "downloads": {
+          "label": "Letöltések rendbetétele",
+          "prompt": "Tedd rendbe a Letöltések mappámat: rendezz mindent áttekinthető mappákba, és mondd el, mit helyeztél át."
+        },
+        "computer": {
+          "label": "Mi lassítja a gépemet?",
+          "prompt": "Mi lassítja a számítógépemet? Nézd meg, mi használja most a memóriámat, a processzoromat és a lemezterületemet, és mondd el, mit zárhatok be vagy takaríthatok ki."
+        },
+        "look": {
+          "label": "Stella kinézetének módosítása",
+          "prompt": "Változtass most a kinézeteden. Válassz magadnak egy friss, új stílust, ami szerinted tetszeni fog."
+        }
       }
     },
     "media": {

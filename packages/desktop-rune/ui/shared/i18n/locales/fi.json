@@ -330,6 +330,21 @@
         "report": "Ilmoita emotesta",
         "reportFailed": "Emotesta ei voitu ilmoittaa.",
         "reported": "{name} ilmoitettu"
+      },
+      "starters": {
+        "label": "Kokeile jotain näistä",
+        "downloads": {
+          "label": "Siivoa Lataukset",
+          "prompt": "Siivoa Lataukset-kansioni: järjestä kaikki siisteihin kansioihin ja kerro, mitä siirsit."
+        },
+        "computer": {
+          "label": "Mikä hidastaa tietokonettani?",
+          "prompt": "Mikä hidastaa tietokonettani? Tarkista, mikä käyttää muistiani, suoritintani ja levytilaani juuri nyt, ja kerro, mitä voin sulkea tai siivota."
+        },
+        "look": {
+          "label": "Muuta Stellan ulkoasua",
+          "prompt": "Muuta ulkoasuasi heti. Anna itsellesi raikas uusi tyyli, josta uskot minun pitävän."
+        }
       }
     },
     "media": {

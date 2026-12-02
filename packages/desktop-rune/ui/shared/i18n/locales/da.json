@@ -330,6 +330,21 @@
         "report": "Rapportér emote",
         "reportFailed": "Kunne ikke rapportere emoten.",
         "reported": "{name} rapporteret"
+      },
+      "starters": {
+        "label": "Prøv en af disse",
+        "downloads": {
+          "label": "Ryd op i mine Overførsler",
+          "prompt": "Ryd op i min Overførsler-mappe: sortér alt i pæne mapper, og fortæl mig, hvad du flyttede."
+        },
+        "computer": {
+          "label": "Hvad gør min computer langsom?",
+          "prompt": "Hvad gør min computer langsom? Tjek, hvad der bruger min hukommelse, processor og diskplads lige nu, og fortæl mig, hvad jeg kan lukke eller rydde op i."
+        },
+        "look": {
+          "label": "Skift Stellas udseende",
+          "prompt": "Skift dit udseende lige nu. Giv dig selv en frisk ny stil, som du tror, jeg vil kunne lide."
+        }
       }
     },
     "media": {

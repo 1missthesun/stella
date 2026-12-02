@@ -330,6 +330,21 @@
         "report": "Report emote",
         "reportFailed": "Couldn't report the emote.",
         "reported": "Reported {name}"
+      },
+      "starters": {
+        "label": "Try one of these",
+        "downloads": {
+          "label": "Tidy my Downloads",
+          "prompt": "Tidy up my Downloads folder: sort everything into neat folders and tell me what you moved."
+        },
+        "computer": {
+          "label": "What's slowing my computer?",
+          "prompt": "What's slowing my computer down? Check what's using my memory, processor and disk space right now, and tell me what I can close or clean up."
+        },
+        "look": {
+          "label": "Change how Stella looks",
+          "prompt": "Change how you look right now. Give yourself a fresh new style you think I'll like."
+        }
       }
     },
     "media": {

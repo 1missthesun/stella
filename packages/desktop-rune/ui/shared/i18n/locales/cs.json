@@ -342,6 +342,21 @@
         "report": "Nahlásit emote",
         "reportFailed": "Emote se nepodařilo nahlásit.",
         "reported": "{name} nahlášen"
+      },
+      "starters": {
+        "label": "Vyzkoušejte něco z toho",
+        "downloads": {
+          "label": "Uklidit Stažené soubory",
+          "prompt": "Ukliď mi složku Stažené soubory: roztřiď všechno do přehledných složek a řekni mi, co jsi přesunula."
+        },
+        "computer": {
+          "label": "Co zpomaluje můj počítač?",
+          "prompt": "Co zpomaluje můj počítač? Zkontroluj, co teď využívá moji paměť, procesor a místo na disku, a řekni mi, co můžu zavřít nebo vyčistit."
+        },
+        "look": {
+          "label": "Změnit vzhled Stelly",
+          "prompt": "Změň hned svůj vzhled. Dej si nový svěží styl, o kterém si myslíš, že se mi bude líbit."
+        }
       }
     },
     "media": {

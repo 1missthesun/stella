@@ -330,6 +330,21 @@
         "report": "Emote melden",
         "reportFailed": "Das Emote konnte nicht gemeldet werden.",
         "reported": "{name} gemeldet"
+      },
+      "starters": {
+        "label": "Probier eins davon",
+        "downloads": {
+          "label": "Downloads aufräumen",
+          "prompt": "Räum meinen Downloads-Ordner auf: Sortier alles in ordentliche Ordner und sag mir, was du verschoben hast."
+        },
+        "computer": {
+          "label": "Was bremst meinen Computer?",
+          "prompt": "Was bremst meinen Computer aus? Prüf, was gerade meinen Arbeitsspeicher, Prozessor und Speicherplatz belegt, und sag mir, was ich schließen oder aufräumen kann."
+        },
+        "look": {
+          "label": "Stellas Look ändern",
+          "prompt": "Ändere jetzt dein Aussehen. Gib dir einen frischen neuen Stil, der mir gefallen könnte."
+        }
       }
     },
     "media": {

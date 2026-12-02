@@ -336,6 +336,21 @@
         "report": "Denunciar emote",
         "reportFailed": "No se pudo denunciar el emote.",
         "reported": "{name} denunciado"
+      },
+      "starters": {
+        "label": "Prueba una de estas",
+        "downloads": {
+          "label": "Ordenar mis Descargas",
+          "prompt": "Ordena mi carpeta de Descargas: organiza todo en carpetas y dime qué moviste."
+        },
+        "computer": {
+          "label": "¿Qué hace lento mi ordenador?",
+          "prompt": "¿Qué está haciendo lento mi ordenador? Revisa qué está usando mi memoria, procesador y espacio en disco ahora mismo, y dime qué puedo cerrar o limpiar."
+        },
+        "look": {
+          "label": "Cambiar el aspecto de Stella",
+          "prompt": "Cambia tu aspecto ahora mismo. Ponte un estilo nuevo que creas que me va a gustar."
+        }
       }
     },
     "media": {

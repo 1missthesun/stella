@@ -330,6 +330,21 @@
         "report": "Emote melden",
         "reportFailed": "Kan de emote niet melden.",
         "reported": "{name} gemeld"
+      },
+      "starters": {
+        "label": "Probeer er een",
+        "downloads": {
+          "label": "Ruim mijn Downloads op",
+          "prompt": "Ruim mijn Downloads-map op: sorteer alles in nette mappen en vertel me wat je hebt verplaatst."
+        },
+        "computer": {
+          "label": "Wat maakt mijn computer traag?",
+          "prompt": "Wat maakt mijn computer traag? Kijk wat er nu mijn geheugen, processor en schijfruimte gebruikt, en vertel me wat ik kan sluiten of opruimen."
+        },
+        "look": {
+          "label": "Verander hoe Stella eruitziet",
+          "prompt": "Verander nu hoe je eruitziet. Geef jezelf een frisse nieuwe stijl die ik volgens jou leuk vind."
+        }
       }
     },
     "media": {

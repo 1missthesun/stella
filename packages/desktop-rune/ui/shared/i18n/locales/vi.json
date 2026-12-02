@@ -324,6 +324,21 @@
         "report": "Báo cáo emote",
         "reportFailed": "Không thể báo cáo emote.",
         "reported": "Đã báo cáo {name}"
+      },
+      "starters": {
+        "label": "Thử một trong những gợi ý này",
+        "downloads": {
+          "label": "Dọn thư mục Tải về",
+          "prompt": "Dọn thư mục Tải về của tôi: sắp xếp mọi thứ vào các thư mục gọn gàng và cho tôi biết bạn đã chuyển những gì."
+        },
+        "computer": {
+          "label": "Vì sao máy tính tôi chậm?",
+          "prompt": "Vì sao máy tính của tôi chậm? Kiểm tra xem lúc này cái gì đang dùng bộ nhớ, bộ xử lý và dung lượng ổ đĩa của tôi, rồi cho tôi biết có thể đóng hoặc dọn gì."
+        },
+        "look": {
+          "label": "Đổi giao diện của Stella",
+          "prompt": "Đổi giao diện của bạn ngay bây giờ. Chọn cho mình một phong cách mới mẻ mà bạn nghĩ tôi sẽ thích."
+        }
       }
     },
     "media": {

@@ -330,6 +330,21 @@
         "report": "Emote'u bildir",
         "reportFailed": "Emote bildirilemedi.",
         "reported": "{name} bildirildi"
+      },
+      "starters": {
+        "label": "Şunlardan birini deneyin",
+        "downloads": {
+          "label": "İndirilenler'i topla",
+          "prompt": "İndirilenler klasörümü toparla: her şeyi düzenli klasörlere ayır ve neleri taşıdığını söyle."
+        },
+        "computer": {
+          "label": "Bilgisayarımı ne yavaşlatıyor?",
+          "prompt": "Bilgisayarımı ne yavaşlatıyor? Şu anda belleğimi, işlemcimi ve disk alanımı neyin kullandığına bak ve neleri kapatabileceğimi ya da temizleyebileceğimi söyle."
+        },
+        "look": {
+          "label": "Stella'nın görünümünü değiştir",
+          "prompt": "Görünümünü hemen değiştir. Kendine hoşuma gideceğini düşündüğün yepyeni bir tarz seç."
+        }
       }
     },
     "media": {

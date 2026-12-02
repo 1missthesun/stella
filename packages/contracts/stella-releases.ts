@@ -102,6 +102,27 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
+    title: "Updates while you work",
+    summary: "Many updates to Stella now apply while it keeps running, without closing your window.",
+    tags: ["New"],
+    highlights: [
+      "Small updates apply in place; if one doesn't work, Stella goes straight back to the version you had.",
+      "Text and files you hadn't sent yet are still in the message box after Stella restarts.",
+      "Long chats with apps in them use far less power when you leave them alone, and open faster.",
+      "What's new now sits in the account menu, with short demos of what changed.",
+    ],
+    more: [
+      "Searching a task's earlier messages is much faster.",
+      "Empty popovers and sections say what will show up there.",
+      "Menu items and the new-reply button have names for screen readers.",
+      "A task whose run failed with messages waiting no longer looks like it's running forever.",
+      "Escape works right after Stella reopens your workspace.",
+      { text: "Stella's log files stay under 5 MB.", product: "Launcher" },
+      { text: "On Linux, Stella starts faster once it's installed.", product: "Launcher" },
+    ],
+  },
+  {
+    date: "2026-12-02",
     title: "A new look on your computer",
     summary: "Stella's desktop app has a lighter glass look, with what's running at the top and your Inbox beside the message box.",
     tags: ["New"],

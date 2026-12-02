@@ -128,18 +128,16 @@ export function useActivityBoard(conversationId: string | null | undefined, task
 const messageForSeq = (messages: readonly MessageRecord[], seq: number | undefined): MessageRecord | undefined =>
   seq === undefined ? undefined : messages.find((message) => message.sequence === seq);
 
-/**
- * Where an item opens in the focus overlay: its task, where the work and its report are, else the
- * message it came up in. Never a scroll of the chat.
- */
+/** A grouped topic opens its originating message, not an arbitrary member task. */
 export const focusTargetFor = (
   item: PresentedBoardItem,
   messages: readonly MessageRecord[],
 ): { kind: "message"; id: string } | { kind: "agent"; threadId: string } | undefined => {
-  const task = item.tasks?.[0];
-  if (task) return { kind: "agent", threadId: task };
+  const tasks = item.tasks ?? [];
+  if (tasks.length === 1) return { kind: "agent", threadId: tasks[0]! };
   const message = messageForSeq(messages, item.seq);
-  return message ? { kind: "message", id: message._id } : undefined;
+  if (message) return { kind: "message", id: message._id };
+  return tasks[0] ? { kind: "agent", threadId: tasks[0] } : undefined;
 };
 
 export function BoardSectionHead({ label, first, action }: { label: string; first?: boolean; action?: { label: string; onPress: () => void } }) {

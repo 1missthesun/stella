@@ -1,8 +1,8 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback } from "react";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
-import { deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
 import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
+import { useT, useTPlural } from "@/shared/i18n";
 import { BODY_TEXT, TextScope } from "../../kit/compat";
 import { StellaCharacter } from "../../kit/StellaCharacter";
 import { useViewport } from "../../kit/viewport";
@@ -10,6 +10,7 @@ import { useMenuTriggerPress } from "../../kit/menu-switch";
 import { look, useTokens } from "../../theme";
 import { chromeGlass, GlassSheen } from "../glass";
 import { ActivityOverview } from "../sidebar-sections/HomeSection";
+import { useActivityBoard } from "../workspace/ActivityBoard";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../workspace/activity-rows";
 import { Panel } from "./chrome";
 import { stellaBubbleMenu } from "./stella-bubble-menu";
@@ -20,18 +21,17 @@ const MARK_SIZE = 22;
 const COUNT_TEXT = look(13, 500, { lh: 1.3, em: -0.008 });
 
 /**
- * Top-center Liquid Glass Stella bubble. Idle it is the round Stella mark; while background tasks run
- * it widens into `✦ N tasks running`. Pressing it morphs the glass bubble itself
- * into the Working and Done activity panel (Liquid Glass replace-morph) and back.
+ * The Stella bubble counts the running rows of its Working and Done popover.
  */
 export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
   const tk = useTokens();
+  const t = useT();
+  const tPlural = useTPlural();
   const m = chromeGlass(tk).controls;
   const windowVisible = useDocumentVisible();
   const { state: uiState } = useUiState();
   const chat = useChatRuntime();
-  const tasks = chat.conversation.tasks;
-  const runningCount = useMemo(() => deriveRunningActivityIndicatorEntries(tasks).length, [tasks]);
+  const runningCount = useActivityBoard(uiState.conversationId, chat.conversation.tasks).workingEntries.length;
   const open = stellaBubbleMenu.use();
   const setOpen = stellaBubbleMenu.set;
   const close = useCallback(() => setOpen(false), [setOpen]);
@@ -42,7 +42,7 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
   const voiceActive = Boolean(uiState.isVoiceRtcActive);
   const markState = voiceActive ? "speaking" : runningCount > 0 ? "working" : "idle";
   const running = runningCount > 0;
-  const countLabel = `${runningCount} ${runningCount === 1 ? "task" : "tasks"} running`;
+  const countLabel = running ? tPlural("app.chat.activityPill.tasksInProgress", runningCount) : undefined;
   const radius = BUBBLE_SIZE / 2;
 
   return (
@@ -50,7 +50,7 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
       <row
         id="shell-topbar-stella-bubble"
         role="button"
-        label={running ? `Stella, ${countLabel}` : "Stella"}
+        label={countLabel ? t("app.chat.activityPill.openActivity", { label: countLabel }) : "Stella"}
         title={running ? undefined : "Stella"}
         titleSide="bottom"
         focusable

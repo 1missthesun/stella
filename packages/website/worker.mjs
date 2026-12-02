@@ -1,5 +1,6 @@
 import openNext from "./.open-next/worker.js";
 import { shortLinkResponse, shortLinkSource } from "./short-links.mjs";
+import { recordDownload, siteEventResponse } from "./site-events.mjs";
 
 const SHARED_CACHE_ONLY = /^s-maxage=\d+(, stale-while-revalidate=\d+)?$/;
 const BROWSER_CACHE = "public, max-age=0, must-revalidate";
@@ -195,11 +196,13 @@ const handle = {
     const { pathname } = new URL(request.url);
     const shortLink = request.method === "GET" || request.method === "HEAD" ? shortLinkSource(pathname) : null;
     if (shortLink) return shortLinkResponse(request, env, shortLink);
+    if (pathname === "/api/site-event") return siteEventResponse(request, env);
     if (request.method === "GET" && pathname === "/_next/image") {
       return optimizedImage(request, env, ctx);
     }
     const response = await openNext.fetch(request, env, ctx);
     if (response.status === 101) return response;
+    if (pathname.startsWith("/download/")) recordDownload(request, env, response);
     const changes = securityHeaders(pathname, env);
     const cacheControl = response.headers.get("Cache-Control");
     if (!cacheControl || SHARED_CACHE_ONLY.test(cacheControl)) {

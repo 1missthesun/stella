@@ -8,6 +8,7 @@ import {
   PhoneStoreLink,
   PLAY_STORE_URL,
   SendToComputer,
+  siteEvent,
   useDownloadHref,
   usePageGuide,
 } from "@/components/download-button";
@@ -110,7 +111,7 @@ export function DownloadOptions() {
       platforms: ["ios"],
       desktop: false,
       action: (
-        <a className={d.action} href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">
+        <a className={d.action} href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={() => siteEvent("app-store")}>
           Get the app
         </a>
       ),
@@ -122,7 +123,7 @@ export function DownloadOptions() {
       platforms: ["android"],
       desktop: false,
       action: (
-        <a className={d.action} href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
+        <a className={d.action} href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={() => siteEvent("play-store")}>
           Get the app
         </a>
       ),

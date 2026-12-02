@@ -364,7 +364,6 @@ function ComposerImpl({
         <>
           <row align="center" gap={2}>
             {dictation.isTranscribing ? <DictationCancelButton onClick={dictation.cancel} /> : null}
-            {/* Android's app has no microphone capture yet: no dictation there. */}
             {nativeMicrophoneSupported() ? (
               <MemoComposerMicButton
                 isTranscribing={dictation.isTranscribing}

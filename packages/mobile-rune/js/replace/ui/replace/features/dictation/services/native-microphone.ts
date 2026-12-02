@@ -1,5 +1,5 @@
-// The phone's dictation microphone: the app's AVAudioEngine capture (ios/StellaRune/Mic.swift)
-// behind desktop-ui's NativeCapture, so dictation-session records the same 16 kHz mono s16le
+// The phone's dictation microphone: the app's own capture (AVAudioEngine in ios/StellaRune/Mic.swift,
+// AudioRecord in android/…/Mic.kt) behind desktop-ui's NativeCapture, so dictation-session records the same 16 kHz mono s16le
 // frames it gets from the desktop's helper, and never reaches for the browser pipeline
 // (AudioContext and worklets don't exist in JavaScriptCore).
 
@@ -31,8 +31,8 @@ const subscribe = () => {
   onPhoneEvent<MicEvent>("mic", (e) => captures.get(e.gen)?.handle(e));
 };
 
-/** iOS only for now: Android's app has no microphone capture (`mic.*`) yet. */
-export const nativeMicrophoneSupported = (): boolean => __native.env.platform === "ios";
+/** Both apps answer `mic.*`. */
+export const nativeMicrophoneSupported = (): boolean => __native.env.platform === "ios" || __native.env.platform === "android";
 
 /** The app's microphone is always the one dictation uses, so nothing warms a browser pipeline. */
 export const nativeMicrophoneReady = (): boolean => true;

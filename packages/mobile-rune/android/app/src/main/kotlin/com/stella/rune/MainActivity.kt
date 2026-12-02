@@ -72,6 +72,9 @@ object App : Engine.Callbacks {
   var safeArea = floatArrayOf(0f, 0f, 0f, 0f)
   var keyboard = 0f
   val processStartMs: Double = Process.getStartUptimeMillis().toDouble()
+  /** Development builds' `STELLA_*` launch settings (empty in store builds). */
+  var devEnv: Map<String, Any?> = emptyMap()
+    private set
   /** Dev builds: log every engine → app message (`--ez STELLA_TRACE_NATIVE true`). */
   var traceNative = false
   /** What the app calls itself on its HTTP requests and in `navigator.userAgent`: an Android phone, as Chrome on one does. */
@@ -115,6 +118,7 @@ object App : Engine.Callbacks {
     // app or web link can start this exported activity with extras.
     if (BuildConfig.STELLA_DEV) intent?.extras?.let { ex -> for (k in ex.keySet()) if (k.startsWith("STELLA_")) stellaEnv[k] = ex.get(k)?.toString() }
     traceNative = stellaEnv["STELLA_TRACE_NATIVE"] == "true"
+    devEnv = HashMap(stellaEnv)
     val docs = File(appContext.filesDir, "Documents").also { it.mkdirs() }
     // The baked app.js, or a newer over-the-air one built for this binary (checked, on trial).
     val (dir, ota) = Ota.launchBundle(appContext.noBackupFilesDir, res, stellaEnv, intent != null)
@@ -261,7 +265,7 @@ object App : Engine.Callbacks {
    * unsupported, so its caller moves on instead of waiting.
    */
   fun command(m: JSONObject) {
-    if (Push.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
+    if (Push.handle(m) || Mic.handle(m) || Pickers.handle(m) || Menus.handle(m) || Scanner.handle(m) || VideoPoster.handle(m) || PdfPages.handle(m)) return
     val a = activity
     val cmd = m.optString("cmd").ifEmpty { m.optString("t") }
     when (cmd) {
@@ -375,6 +379,7 @@ class MainActivity : ComponentActivity() {
     App.activity = this
     Pickers.register(this)
     Push.registerActivity(this)
+    Mic.registerActivity(this)
     window.setDecorFitsSystemWindows(false)
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT

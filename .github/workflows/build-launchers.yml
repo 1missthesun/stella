@@ -184,6 +184,8 @@ jobs:
         with:
           path: launcher/windows/build/Stella.exe
           key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          # A re-run of failed jobs restores the build of whichever attempt made it.
+          restore-keys: launcher-windows-${{ github.run_id }}-
           enableCrossOsArchive: true
           fail-on-cache-miss: true
 
@@ -265,6 +267,8 @@ jobs:
         with:
           path: launcher/windows/build/Stella.exe
           key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          # A re-run of failed jobs restores the build of whichever attempt made it.
+          restore-keys: launcher-windows-${{ github.run_id }}-
           enableCrossOsArchive: true
           fail-on-cache-miss: true
 
@@ -297,6 +301,8 @@ jobs:
         with:
           path: launcher/windows/build/Stella.exe
           key: launcher-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          # A re-run of failed jobs restores the build of whichever attempt made it.
+          restore-keys: launcher-windows-${{ github.run_id }}-
           enableCrossOsArchive: true
           fail-on-cache-miss: true
 

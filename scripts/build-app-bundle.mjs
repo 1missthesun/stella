@@ -177,7 +177,8 @@ try {
   }
 
   log(
-    `built the runtime bytecode in ${run(process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force"], app, { STELLA_BUN_PATH: process.execPath })}s`,
+    // Bytecode only: an install builds the AOT worker for its own computer, in place.
+    `built the runtime bytecode in ${run(process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force", "--no-aot"], app, { STELLA_BUN_PATH: process.execPath })}s`,
   );
   log(`built the Rune boot bundles in ${run(process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app)}s`);
 

@@ -438,7 +438,7 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       }
 
       await fs.mkdir(path.dirname(filePath), { recursive: true });
-      const helperBefore = helper ? await writeViewHelper(filePath, helper) : null;
+      const helperBefore = helper ? await writeViewHelper(filePath, helper, stellaDataDir) : null;
       const dataPath = viewDataPath(filePath);
       const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
       if (args.data !== undefined) await writeWhole(dataPath, JSON.stringify(args.data, null, 2));

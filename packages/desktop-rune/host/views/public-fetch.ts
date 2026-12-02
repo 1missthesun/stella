@@ -1,13 +1,15 @@
 // A view's `stella.fetch` on the desktop: the public internet only. Every hop of a redirect is
 // followed here, and each connection's address is checked as it is made (the socket's own DNS
 // lookup), so neither a redirect nor a name that resolves (or re-resolves) to a private address
-// reaches this computer, its LAN, a VPN or the cloud metadata service.
+// reaches this computer, its LAN, a VPN or the cloud metadata service. A local desktop App also reaches
+// its own helper: that one endpoint (http, a loopback host, its port), decided again at every hop, and
+// only a hop to it carries the helper's credentials, so a redirect takes them nowhere else.
 import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import type { LookupFunction } from "node:net";
 import zlib from "node:zlib";
-import { isIpLiteral, isLoopbackAddress, isPublicAddress } from "@stella/views/network";
+import { isIpLiteral, isLoopbackAddress, isLoopbackHost, isPublicAddress } from "@stella/views/network";
 
 export type PublicFetchInit = { method?: string; headers?: Record<string, string>; body?: string };
 export type PublicFetchResponse = { status: number; statusText: string; headers: Record<string, string>; url: string; body: string };
@@ -21,7 +23,7 @@ class BlockedAddress extends Error {}
 
 const blockedMessage = (host: string) => `fetch can't reach ${host}: views reach only the public internet`;
 
-/** Where a fetch may go: the public internet, also this computer's loopback (a desktop App's own helper), or anywhere. */
+/** Where a hop may go: the public internet, also this computer's loopback (a hop to a desktop App's own helper), or anywhere. */
 export type FetchReach = "public" | "loopback" | "any";
 
 const reachable = (address: string, reach: FetchReach): boolean => reach === "any" || isPublicAddress(address) || (reach === "loopback" && isLoopbackAddress(address));
@@ -88,8 +90,17 @@ const request = (url: URL, method: string, headers: Record<string, string>, body
     req.end(body);
   });
 
-/** `allowPrivate` reaches anywhere; `allowLoopback` also this computer's loopback (127.0.0.1, ::1, localhost). */
-type PublicFetchOptions = { allowPrivate: boolean; allowLoopback?: boolean; timeoutMs: number; maxBytes: number };
+/** A desktop App's own helper: its port on this computer's loopback, and the headers only a request to it carries. */
+export type HelperEndpoint = { port: number; headers: Record<string, string> };
+
+/** `allowPrivate` reaches anywhere; `helper` also that one loopback endpoint (http://127.0.0.1, [::1] or localhost at its port). */
+type PublicFetchOptions = { allowPrivate: boolean; helper?: HelperEndpoint | null; timeoutMs: number; maxBytes: number };
+
+const portOf = (url: URL): number => Number(url.port || (url.protocol === "https:" ? 443 : 80));
+
+/** Whether this hop goes to the App's own helper. */
+const toHelper = (url: URL, helper: HelperEndpoint | null | undefined): helper is HelperEndpoint =>
+  Boolean(helper) && url.protocol === "http:" && isLoopbackHost(url.hostname) && portOf(url) === helper!.port;
 
 /** `fetch` for a view: http(s) to public addresses only (unless `allowPrivate`), following up to 10 redirects itself. */
 export async function publicFetch(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<PublicFetchResponse> {
@@ -100,16 +111,21 @@ export async function publicFetch(target: URL, init: PublicFetchInit, options: P
 /** `publicFetch`, with the body as it came (an image a view's `ask` looks at). */
 export async function publicFetchBytes(target: URL, init: PublicFetchInit, options: PublicFetchOptions): Promise<Omit<PublicFetchResponse, "body"> & { bytes: Uint8Array }> {
   const signal = AbortSignal.timeout(options.timeoutMs);
-  const reach: FetchReach = options.allowPrivate ? "any" : options.allowLoopback ? "loopback" : "public";
   let url = target;
   let method = (init.method ?? "GET").toUpperCase();
   let body = init.body;
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(init.headers ?? {})) headers[key.toLowerCase()] = String(value);
+  // The helper's credentials come only from here, per hop: never what the caller set.
+  const helperHeaders = Object.entries(options.helper?.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value] as const);
+  for (const [name] of helperHeaders) delete headers[name];
   try {
     for (let hop = 0; ; hop++) {
       if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`fetch can reach only http(s) URLs, not ${url.protocol}`);
-      const { response, body: text } = await request(url, method, headers, body, reach, options.maxBytes, signal);
+      const helperHop = toHelper(url, options.helper);
+      const reach: FetchReach = options.allowPrivate ? "any" : helperHop ? "loopback" : "public";
+      const hopHeaders = helperHop ? { ...headers, ...Object.fromEntries(helperHeaders) } : headers;
+      const { response, body: text } = await request(url, method, hopHeaders, body, reach, options.maxBytes, signal);
       const status = response.statusCode ?? 0;
       if (text === null) {
         if (hop >= MAX_REDIRECTS) throw new Error(`fetch followed ${MAX_REDIRECTS} redirects from ${target.host} without arriving`);

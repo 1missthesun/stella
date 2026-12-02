@@ -10,7 +10,7 @@ name = "stella-engine"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/1missthesun/rune", rev = "5d2342cfe3ad62fcb5fc13f76e7c56da91fc7d80", features = ["tooling"] }
+rune = { git = "https://github.com/1missthesun/rune", rev = "5d2342cfe3ad62fcb5fc13f76e7c56da91fc7d80", features = ["tooling", "native-file-dialog"] }
 rune-kit = { git = "https://github.com/1missthesun/rune", rev = "5d2342cfe3ad62fcb5fc13f76e7c56da91fc7d80", features = ["markdown", "mermaid"] }
 rune-notify = { git = "https://github.com/1missthesun/rune", rev = "5d2342cfe3ad62fcb5fc13f76e7c56da91fc7d80" }
 rune-fx = { git = "https://github.com/1missthesun/rune", rev = "5d2342cfe3ad62fcb5fc13f76e7c56da91fc7d80" }

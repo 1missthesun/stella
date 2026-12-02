@@ -74,6 +74,9 @@ import { cloudAttachmentsStore } from "@/features/cloud/cloud-composer-store";
 import { discardViewState, viewAtom } from "@/platform/view-state/view-state";
 import { useShowStellaRecordings, useShowStellaSends } from "@/features/show-stella/use-show-stella";
 import { closeOpenItems } from "@/features/workspace-display/open-payload";
+import { fileViewer } from "@/features/workspace-display/file-viewer-store";
+import { sidebarSections } from "@/features/workspace-display/sidebar-sections";
+import { displayTabs } from "@/features/workspace-display/tab-store";
 import { router } from "@/router";
 import {
   composerTabMemory,
@@ -641,6 +644,12 @@ export function useFullShellChat({
   });
   useEffect(() => {
     if (!isOnChatRoute) return;
+    // A restored viewer or workspace section is in front. Focusing the chat input here
+    // steals its first Escape; explicit composer focus requests can still come from a viewer.
+    if (
+      fileViewer.getSnapshot().fileId ||
+      (displayTabs.getLayoutSnapshot().panelOpen && sidebarSections.getActiveTab())
+    ) return;
     setComposerFocusRequestId((id) => id + 1);
   }, [isOnChatRoute, activeConversationId]);
   const {

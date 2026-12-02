@@ -91,6 +91,9 @@ final class Launcher {
     private var hydrationFinished = false
     private var hydrationStepName = "pending"
     private var engine: (bin: URL, version: String)?
+    private var setupStartup: SetupStartup?
+    // Provenance only for a bundle this run took from the default published channel.
+    private var setupPublishedBundle = false
     private var recoveryCount = 0
     /// Repair runs once per launcher run.
     private var repairUsed = false
@@ -229,7 +232,7 @@ final class Launcher {
             }
             closeCode = 1
             if setup.active(.install) {
-                setup.end(.install, "failed", failure: failure.reason + " " + (failure.output.last ?? ""))
+                setup.end(.install, "failed", failure: failure.reason + " " + (failure.output.last ?? ""), startup: setupStartup)
                 setup.flushLater()
             }
             recover(reason: failure.reason, output: failure.output, kind: failure.kind,
@@ -439,6 +442,7 @@ final class Launcher {
                 restartHold = nil
             }
             restart = true
+            setupStartup = nil
             do {
                 let electronApp = try prepareForLaunch()
                 if let version = electronApp.pendingVersion { retryIdentityInBackground(version) }
@@ -456,7 +460,7 @@ final class Launcher {
                     log("launcher: Stella quit before it finished starting.")
                     guard recoverStartFailure() || pullForwardAfterFailure() else {
                         if setup.active(.install) {
-                            setup.end(.install, "failed", failure: "Stella quit before it finished starting.")
+                            setup.end(.install, "failed", failure: "Stella quit before it finished starting.", startup: setupStartup)
                         }
                         // Nobody asked it to quit and nothing else can be tried: a Stella that
                         // can't start. Exiting here left nothing on screen at all, so it is a
@@ -593,6 +597,7 @@ final class Launcher {
         if firstInstall && !fm.fileExists(atPath: paths.app.path) && !electronForced {
             // A first install: from the app bundle when there is one.
             var manifest = Options.nonEmpty("STELLA_LAUNCHER_BUNDLE_MANIFEST")
+            let publishedManifest = manifest == nil && options.source == nil && options.backend == nil && paths.server == nil
             if manifest == nil && options.source == nil {
                 setup.step("bootstrap")
                 do {
@@ -602,10 +607,12 @@ final class Launcher {
                 }
             }
             if let manifest {
+                setupPublishedBundle = false
                 setup.step("bundle")
                 do {
                     let bundle = try Install.installBundle(
                         paths: paths, manifest: manifest, prefetchEngine: options.engineBin == nil, progress: status)
+                    setupPublishedBundle = publishedManifest
                     var fresh = LauncherState()
                     fresh.installedAt = ISO8601DateFormatter().string(from: Date())
                     fresh.bundleCommit = bundle.commit
@@ -1117,6 +1124,7 @@ final class Launcher {
         env["STELLA_LAUNCHER_DATA_DIR"] = paths.root.path
         env["STELLA_LAUNCHER_VERSION"] = String(LauncherUpdater.ownVersion)
         env["STELLA_LAUNCHER_PUBLISHED"] = Deployment.published ? "1" : "0"
+        env["STELLA_LAUNCHER_STARTUP_INFO"] = "1"
         // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
         // hands over for launchers without this (launcher-handover.ts).
         env["STELLA_LAUNCHER_HANDOVER"] = "1"
@@ -1168,6 +1176,17 @@ final class Launcher {
         guard signer != nil else { return .failed("The launcher is not set up.", []) }
         // A first install's app bundle has no checkout yet (bundleStage).
         let spawnedHead = (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
+        if setup.active(.install) {
+            var release: String?
+            if options.source == nil, options.backend == nil, paths.server == nil {
+                if bundleStage && setupPublishedBundle { release = state.current.bundleCommit }
+                else if let git, !spawnedHead.isEmpty,
+                        refCommit(git, "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)") == spawnedHead {
+                    release = spawnedHead
+                }
+            }
+            setupStartup = SetupStartup(appRelease: release, engineVersion: engine.map { release == nil ? "other" : $0.version })
+        }
         let child = engine == nil ? "Electron" : "stella-engine"
         let process: ElectronProcess
         do {
@@ -1193,8 +1212,10 @@ final class Launcher {
                     logFile: paths.electronLog)
             }
         } catch {
+            setupStartup?.termination = "spawn-failed"
             return .failed("Stella could not be started: \(error)", [])
         }
+        setupStartup?.spawned()
         current = process
         defer {
             current = nil
@@ -1219,6 +1240,10 @@ final class Launcher {
             switch event {
             case let .message(message):
                 switch message["op"] as? String {
+                case "startup":
+                    if readyAt == nil, pending == nil, announcedExit == nil {
+                        setupStartup?.advance(message["phase"] as? String)
+                    }
                 case "ready":
                     guard readyAt == nil else { break }
                     guard pending == nil, announcedExit == nil else {
@@ -1272,6 +1297,8 @@ final class Launcher {
                     let reason = (message["reason"] as? String) ?? "unknown"
                     log("supervisor: \(child) reported failure: \(reason)")
                     if pending == nil {
+                        setupStartup?.advance("host-connected")
+                        setupStartup?.termination = "reported-failure"
                         pending = ("Stella reported a problem: \(reason)", process.output.lastLines)
                         process.terminate()
                     }
@@ -1282,6 +1309,7 @@ final class Launcher {
                 switch name {
                 case "ready-timeout" where readyAt == nil && pending == nil:
                     log("supervisor: no ready within \(Int(options.readyTimeout))s")
+                    setupStartup?.termination = "timeout"
                     pending = ("Stella didn't finish starting within \(Int(options.readyTimeout)) seconds.", process.output.lastLines)
                     process.terminate()
                 case "stable" where pending == nil && !spawnedHead.isEmpty:
@@ -1348,6 +1376,8 @@ final class Launcher {
                 }
                 let code = announcedExit ?? (signal == 0 ? code : -1)
                 let signal = announcedExit != nil ? 0 : signal
+                if announcedExit != nil { setupStartup?.advance("host-connected") }
+                setupStartup?.termination = SetupStartup.exitBucket(code: code, signal: signal)
                 if signal == 0 && code == Launcher.relaunchExitCode { return .relaunch }
                 if quitRequested && !(signal == 0 && code == 0) {
                     return .failed("Stella didn't quit cleanly when asked (\(detail)).", output)

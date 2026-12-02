@@ -96,6 +96,24 @@ export type SetupFailureCause = (typeof SETUP_FAILURE_CAUSES)[number];
 /** A stage's seconds are capped at a week. */
 export const SETUP_OUTCOME_MAX_SECONDS = 7 * 24 * 60 * 60;
 
+export const SETUP_STARTUP_PHASES = ["not-started", "launching", "spawned", "host-connected", "window-painted"] as const;
+export const SETUP_STARTUP_TERMINATIONS = [
+  "none", "spawn-failed", "timeout", "reported-failure",
+  "exit-0", "exit-1", "exit-126", "exit-127", "exit-other",
+  "signal-abort", "signal-segv", "signal-bus", "signal-ill", "signal-kill", "signal-term", "signal-trap", "signal-other",
+  "windows-access-violation", "windows-illegal-instruction", "windows-dll-not-found", "windows-dll-init",
+  "windows-stack-overflow", "windows-fast-fail", "windows-control-c", "windows-other-exception", "other",
+] as const;
+
+/** First install only. No free-form errors, native codes, local Git IDs, or machine data. */
+export interface SetupStartup {
+  appRelease: string; // A 12-hex published source revision, none, or other.
+  engineVersion: string; // A 12-hex Rune pin, electron, none, or other.
+  termination: (typeof SETUP_STARTUP_TERMINATIONS)[number];
+  phase: (typeof SETUP_STARTUP_PHASES)[number];
+}
+
+
 export const DAY1_MESSAGE_CAP = 30;
 export const TURN_ERRORS_PER_DAY = 10;
 
@@ -236,6 +254,7 @@ export type AnonymousCountEvent =
       outcome: SetupOutcome;
       step?: SetupOutcomeStep;
       cause?: SetupFailureCause;
+      startup?: SetupStartup;
       seconds: number;
     };
 
@@ -299,6 +318,21 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const hasOnlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
+
+const SETUP_RELEASE = /^[0-9a-f]{12}$/;
+const isSetupRevision = (value: unknown) =>
+  value === "none" || value === "other" || (typeof value === "string" && SETUP_RELEASE.test(value));
+const isSetupStartup = (value: unknown): value is SetupStartup =>
+  isRecord(value) &&
+  hasOnlyKeys(value, ["appRelease", "engineVersion", "termination", "phase"]) &&
+  isSetupRevision(value.appRelease) &&
+  (value.engineVersion === "electron" || isSetupRevision(value.engineVersion)) &&
+  isOneOf(value.termination, SETUP_STARTUP_TERMINATIONS) &&
+  isOneOf(value.phase, SETUP_STARTUP_PHASES) &&
+  (value.phase === "not-started"
+    ? value.appRelease === "none" && value.engineVersion === "none" && value.termination === "none"
+    : value.appRelease !== "none" && value.engineVersion !== "none" && value.termination !== "none");
+
 
 const isOneOf = <T extends string>(
   value: unknown,
@@ -377,12 +411,14 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
       return hasOnlyKeys(value, ["type"]);
     case "setup_outcome":
       return (
-        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds"]) &&
+        hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds", "startup"]) &&
         isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
         isOneOf(value.outcome, SETUP_OUTCOMES) &&
         (value.step === undefined || (value.outcome !== "started" && isOneOf(value.step, SETUP_OUTCOME_STEPS))) &&
         (value.cause === undefined ||
           (value.outcome === "failed" && isOneOf(value.cause, SETUP_FAILURE_CAUSES))) &&
+        (value.startup === undefined ||
+          (value.stage === "install" && value.outcome === "failed" && isSetupStartup(value.startup))) &&
         typeof value.seconds === "number" &&
         Number.isInteger(value.seconds) &&
         value.seconds >= 0 &&

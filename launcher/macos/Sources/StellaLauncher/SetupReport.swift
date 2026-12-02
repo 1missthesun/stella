@@ -1,5 +1,68 @@
 import Foundation
 
+/// Startup wire values mirror launcher/common/setup_report.h and the telemetry contract.
+struct SetupStartup {
+    static let key = ",\"startup\":{"
+    let appRelease: String
+    let engineVersion: String
+    var termination = "other"
+    private(set) var phase = "launching"
+
+    init(appRelease: String?, engineVersion: String?) {
+        self.appRelease = Self.revision(appRelease, lengths: [40, 64])
+        self.engineVersion = engineVersion.map { Self.revision($0, lengths: [12]) } ?? "electron"
+    }
+
+    private static func revision(_ value: String?, lengths: [Int]) -> String {
+        guard let value, lengths.contains(value.utf8.count), value.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { return "other" }
+        return String(value.prefix(12))
+    }
+
+    mutating func spawned() { phase = "spawned" }
+
+    mutating func advance(_ phase: String?) {
+        if phase == "window-painted" { self.phase = "window-painted" }
+        else if phase == "host-connected", self.phase == "spawned" { self.phase = "host-connected" }
+    }
+
+    static func exitBucket(code: Int32, signal: Int32) -> String {
+        switch signal {
+        case SIGABRT: return "signal-abort"
+        case SIGSEGV: return "signal-segv"
+        case SIGBUS: return "signal-bus"
+        case SIGILL: return "signal-ill"
+        case SIGKILL: return "signal-kill"
+        case SIGTERM: return "signal-term"
+        case SIGTRAP: return "signal-trap"
+        case 0: break
+        default: return "signal-other"
+        }
+        switch code {
+        case 0: return "exit-0"
+        case 1: return "exit-1"
+        case 126: return "exit-126"
+        case 127: return "exit-127"
+        case ..<0: return "other"
+        default: return "exit-other"
+        }
+    }
+
+    static func json(_ startup: SetupStartup?) -> String {
+        return key + "\"appRelease\":\"\(startup?.appRelease ?? "none")\","
+            + "\"engineVersion\":\"\(startup?.engineVersion ?? "none")\","
+            + "\"termination\":\"\(startup?.termination ?? "none")\","
+            + "\"phase\":\"\(startup?.phase ?? "not-started")\"}"
+    }
+
+    // An old counts worker refuses unrecognized keys. Keep the old count and its event ID.
+    static func withoutDetails(_ line: String) -> String {
+        guard let start = line.range(of: key), let end = line[start.upperBound...].firstIndex(of: "}") else { return line }
+        return String(line[..<start.lowerBound]) + line[line.index(after: end)...]
+    }
+}
+
 /// How a new install's setup ended, counted by the launcher itself in Stella's anonymous counts
 /// (`setup_outcome`, packages/contracts/telemetry/anonymous-counts.ts): an install that fails or
 /// stops before Stella's first window never runs the app that counts everything else.
@@ -147,7 +210,7 @@ final class SetupReport {
     }
 
     /// failure: the error's message for "failed".
-    func end(_ stage: Stage, _ outcome: String, failure: String? = nil) {
+    func end(_ stage: Stage, _ outcome: String, failure: String? = nil, startup: SetupStartup? = nil) {
         lock.lock()
         guard let run = runs.removeValue(forKey: stage) else {
             lock.unlock()
@@ -157,7 +220,7 @@ final class SetupReport {
         if stage == .install && outcome == "failed" { installFailed = true }
         lock.unlock()
         count(stage.rawValue, outcome, step: outcome == "done" ? nil : run.step,
-              cause: outcome == "failed" ? Self.cause(failure ?? "") : nil, ms: Self.nowMs() - run.startedMs)
+              cause: outcome == "failed" ? Self.cause(failure ?? "") : nil, ms: Self.nowMs() - run.startedMs, startup: startup)
     }
 
     /// At start: a stage file left by an earlier launcher is a stage it never finished.
@@ -188,13 +251,15 @@ final class SetupReport {
         }
     }
 
-    private func count(_ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64) {
+    private func count(_ stage: String, _ outcome: String, step: String?, cause: String?, ms: Int64, startup: SetupStartup? = nil) {
         guard enabled else { return }
         let seconds = min(max((ms + 500) / 1000, 0), 7 * 24 * 3600)
         var event = "{\"type\":\"setup_outcome\",\"stage\":\"\(stage)\",\"outcome\":\"\(outcome)\""
         if let step { event += ",\"step\":\"\(step)\"" }
         if let cause { event += ",\"cause\":\"\(cause)\"" }
-        event += ",\"seconds\":\(seconds)}"
+        event += ",\"seconds\":\(seconds)"
+        if stage == "install", outcome == "failed" { event += SetupStartup.json(startup) }
+        event += "}"
         let line = "{\"eventId\":\"\(UUID().uuidString.lowercased())\",\"occurredAtMs\":\(Self.nowMs()),\"event\":\(event)}"
         log("counts: setup \(stage) \(outcome)\(step.map { " at \($0)" } ?? "")\(cause.map { " \($0)" } ?? "") after \(seconds)s")
         sendLock.lock()
@@ -225,26 +290,32 @@ final class SetupReport {
             return false
         }
         guard let id = installId(create: false) else { return false }
-        let payload = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
+        let prefix = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
-            + "\"events\":[\(lines.joined(separator: ","))]}"
         let configured = ProcessInfo.processInfo.environment["STELLA_ANONYMOUS_COUNTS_ENDPOINT"]?
             .trimmingCharacters(in: .whitespaces)
         let endpoint = configured.flatMap { $0.isEmpty ? nil : $0 } ?? (production
             ? "https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
             : "https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts")
         guard let url = URL(string: endpoint) else { return false }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(payload.utf8)
-        var status = 0
-        let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            done.signal()
-        }.resume()
-        _ = done.wait(timeout: .now() + 12)
+        func post(_ lines: [String]) -> Int {
+            var request = URLRequest(url: url, timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data((prefix + "\"events\":[\(lines.joined(separator: ","))]}").utf8)
+            var status = 0
+            let done = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: request) { _, response, _ in
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                done.signal()
+            }.resume()
+            guard done.wait(timeout: .now() + 12) == .success else { return 0 }
+            return status
+        }
+        var status = post(lines)
+        if status == 400, lines.contains(where: { $0.contains(SetupStartup.key) }) {
+            status = post(lines.map(SetupStartup.withoutDetails))
+        }
         log("counts: \(lines.count) setup event(s) to \(endpoint): HTTP \(status)")
         // Sent, or refused for good (an older worker): either way not again.
         guard (200..<300).contains(status) || ((400..<500).contains(status) && status != 429) else { return false }

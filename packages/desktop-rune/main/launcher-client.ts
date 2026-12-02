@@ -49,6 +49,11 @@ const send = (message: Record<string, unknown>): boolean => {
   return true;
 };
 
+// New launchers opt in; these milestones never substitute for the existing ready signal.
+const reportStartupPhase = (phase: "host-connected" | "window-painted") => {
+  if (process.env.STELLA_LAUNCHER_STARTUP_INFO === "1") send({ op: "startup", phase });
+};
+
 const handleMessage = (message: Record<string, unknown>) => {
   if (message.op === "__channel-closed") {
     rejectAllPending("The launcher channel closed.");
@@ -137,6 +142,7 @@ export const connectLauncher = (options: { appDir?: string } = {}) => {
         launcherVault.dispatchMessage({ op: "__channel-closed" });
       });
       socket.unref();
+      reportStartupPhase("host-connected");
     });
   }
 
@@ -153,6 +159,7 @@ export const connectLauncher = (options: { appDir?: string } = {}) => {
         };
         // The full window is shown only once its page has painted, right after this fires.
         window.once("ready-to-show", () => {
+          if (!launcherVault.readySent) reportStartupPhase("window-painted");
           if (window.isVisible() || launcherVault.readyWhileHidden) ready();
           else {
             launcherVault.paintedHidden = ready;

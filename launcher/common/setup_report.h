@@ -9,6 +9,9 @@
 
 #include <ctype.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#endif
 
 static int setup_report_has(const char *lower, const char *needle) { return strstr(lower, needle) != NULL; }
 
@@ -64,6 +67,96 @@ static const char *setup_step_name(const char *step) {
     for (i = 0; step && known[i]; i++)
         if (!strcmp(step, known[i])) return known[i];
     return "other";
+}
+
+
+/* Startup dimension values in packages/contracts/telemetry/anonymous-counts.ts.
+ * Only the main supervisor thread mutates this; hydration never reads it. */
+typedef struct {
+    char app_release[13];
+    char engine_version[13];
+    const char *termination;
+    const char *phase;
+} SetupStartup;
+
+static void setup_startup_revision(char out[13], const char *revision, int app) {
+    size_t n = revision ? strlen(revision) : 0;
+    if ((!app && n == 12) || (app && (n == 40 || n == 64))) {
+        if (strspn(revision, "0123456789abcdef") == n) {
+            memcpy(out, revision, 12);
+            out[12] = 0;
+            return;
+        }
+    }
+    strcpy(out, "other");
+}
+
+static void setup_startup_begin(SetupStartup *startup, const char *app_release, const char *engine_version) {
+    setup_startup_revision(startup->app_release, app_release, 1);
+    if (engine_version) setup_startup_revision(startup->engine_version, engine_version, 0);
+    else strcpy(startup->engine_version, "electron");
+    startup->termination = "other";
+    startup->phase = "launching";
+}
+
+static void setup_startup_progress(SetupStartup *startup, const char *phase) {
+    if (!startup->phase || !phase) return;
+    if (!strcmp(phase, "window-painted")) startup->phase = "window-painted";
+    else if (!strcmp(phase, "host-connected") && !strcmp(startup->phase, "spawned")) startup->phase = "host-connected";
+}
+
+static const char *setup_startup_exit_code(unsigned long code) {
+    switch (code) {
+    case 0: return "exit-0";
+    case 1: return "exit-1";
+    case 126: return "exit-126";
+    case 127: return "exit-127";
+#ifdef _WIN32
+    case 0xC0000005UL: return "windows-access-violation";
+    case 0xC000001DUL: return "windows-illegal-instruction";
+    case 0xC0000135UL: return "windows-dll-not-found";
+    case 0xC0000142UL: return "windows-dll-init";
+    case 0xC00000FDUL: return "windows-stack-overflow";
+    case 0xC0000409UL: return "windows-fast-fail";
+    case 0xC000013AUL: return "windows-control-c";
+    default: return (code & 0xC0000000UL) == 0xC0000000UL ? "windows-other-exception" : "exit-other";
+#else
+    default: return "exit-other";
+#endif
+    }
+}
+
+#ifndef _WIN32
+static const char *setup_startup_signal(int signal_number) {
+    switch (signal_number) {
+    case SIGABRT: return "signal-abort";
+    case SIGSEGV: return "signal-segv";
+    case SIGBUS: return "signal-bus";
+    case SIGILL: return "signal-ill";
+    case SIGKILL: return "signal-kill";
+    case SIGTERM: return "signal-term";
+    case SIGTRAP: return "signal-trap";
+    default: return "signal-other";
+    }
+}
+#endif
+
+#define SETUP_STARTUP_MARK ",\"startup\":{"
+#define SETUP_STARTUP_FORMAT SETUP_STARTUP_MARK "\"appRelease\":\"%s\",\"engineVersion\":\"%s\"," \
+                             "\"termination\":\"%s\",\"phase\":\"%s\"}"
+
+/* Generated startup objects contain only the values above, not escaped strings or nested objects.
+ * Drop just the optional object on a legacy worker's 400; keep the old event and its dedupe ID. */
+static int setup_strip_startup(char *json) {
+    int stripped = 0;
+    char *start = json;
+    while ((start = strstr(start, SETUP_STARTUP_MARK))) {
+        char *end = strchr(start, '}');
+        if (!end) break;
+        memmove(start, end + 1, strlen(end + 1) + 1);
+        stripped = 1;
+    }
+    return stripped;
 }
 
 #endif

@@ -2985,6 +2985,7 @@ static StrList electron_environment(void) {
     snprintf(version, sizeof version, "%d", LAUNCHER_VERSION);
     env_set(&env, "STELLA_LAUNCHER_VERSION", version);
     env_set(&env, "STELLA_LAUNCHER_PUBLISHED", LAUNCHER_PUBLISHED ? "1" : "0");
+    env_set(&env, "STELLA_LAUNCHER_STARTUP_INFO", "1");
     /* Moves onto a staged launcher itself before every start (update_before_restart):
      * Stella hands over for launchers without this (launcher-handover.ts). */
     env_set(&env, "STELLA_LAUNCHER_HANDOVER", "1");
@@ -4406,6 +4407,9 @@ static void hydrate_start(void);
 static int hydration_running(void);
 enum { SETUP_INSTALL, SETUP_HYDRATE, SETUP_STAGES };
 static int g_install_failed;
+static SetupStartup g_setup_startup;
+/* Provenance only for a bundle this run took from the default published channel. */
+static int g_setup_published_bundle;
 static int setup_active(int stage);
 static void setup_end(int stage, const char *outcome, const char *failure);
 static void setup_counts_flush_later(void);
@@ -4427,16 +4431,31 @@ static Outcome supervise(const char *electron_bin) {
 
     memset(&result, 0, sizeof(result));
     const char *child = g_engine_bin && !strcmp(electron_bin, g_engine_bin) ? "stella-engine" : "Electron";
-    spawned_head = GIT("rev-parse", "HEAD");
+    spawned_head = g_bundle_stage ? NULL : GIT("rev-parse", "HEAD");
     if (!spawned_head) spawned_head = xstrdup("");
+    if (setup_active(SETUP_INSTALL)) {
+        int published_channel = !O.source && !O.backend && !g_server;
+        char *published = published_channel && !g_bundle_stage && *spawned_head
+                              ? GIT("rev-parse", "--verify", PUBLISHED_REF "^{commit}") : NULL;
+        const char *release = NULL;
+        int rune = g_engine_bin && !strcmp(electron_bin, g_engine_bin);
+        if (published_channel) {
+            if (g_bundle_stage && g_setup_published_bundle) release = S.bundle_commit;
+            else if (published && !strcmp(published, spawned_head)) release = spawned_head;
+        }
+        setup_startup_begin(&g_setup_startup, release, rune ? (release && g_engine_version ? g_engine_version : "other") : NULL);
+        free(published);
+    }
     e = electron_spawn(electron_bin, &err);
     if (!e) {
+        g_setup_startup.termination = "spawn-failed";
         result.kind = OUT_FAILED;
         result.reason = xasprintf("Stella could not be started: %s", err);
         free(err);
         free(spawned_head);
         return result;
     }
+    if (g_setup_startup.phase) g_setup_startup.phase = "spawned";
     /* Cleared before g_current is set: a quit signal from here on is this run's. */
     g_shutdown = 0;
     g_focus = 0;
@@ -4473,7 +4492,10 @@ static Outcome supervise(const char *electron_bin) {
                     msg = mj_parse(e->chan_buf, line_len);
                     if (!msg) LOG("channel: ignored malformed line %.200s", e->chan_buf);
                     op = mj_get_string(msg, "op");
-                    if (op && !strcmp(op, "ready")) {
+                    if (op && !strcmp(op, "startup")) {
+                        if (!ready_at && !pending_reason && !announced)
+                            setup_startup_progress(&g_setup_startup, mj_get_string(msg, "phase"));
+                    } else if (op && !strcmp(op, "ready")) {
                         if (pending_reason || announced) {
                             /* Already given up on (the ready timeout, a reported failure) or on its
                              * way out: this run failed or is ending, however its ready arrives. */
@@ -4528,6 +4550,8 @@ static Outcome supervise(const char *electron_bin) {
                         const char *reason = mj_get_string(msg, "reason");
                         LOG("supervisor: %s reported failure: %s", child, reason ? reason : "unknown");
                         if (!pending_reason) {
+                            setup_startup_progress(&g_setup_startup, "host-connected");
+                            g_setup_startup.termination = "reported-failure";
                             pending_reason = xasprintf("Stella reported a problem: %s", reason ? reason : "unknown");
                             electron_terminate(e);
                         }
@@ -4575,6 +4599,7 @@ static Outcome supervise(const char *electron_bin) {
             case T_READY_TIMEOUT:
                 if (ready_at == 0 && !pending_reason) {
                     LOG("supervisor: no ready within %ds", (int)O.ready_timeout);
+                    g_setup_startup.termination = "timeout";
                     pending_reason = xasprintf("Stella didn't finish starting within %d seconds.", (int)O.ready_timeout);
                     electron_terminate(e);
                 }
@@ -4655,7 +4680,13 @@ static Outcome supervise(const char *electron_bin) {
             LOG("supervisor: %s's teardown did not finish; its announced exit %d stands but cleanup is incomplete", child,
                 announced_code);
         }
-        if (announced) { code = announced_code; sig = 0; }
+        if (announced) {
+            code = announced_code;
+            sig = 0;
+            setup_startup_progress(&g_setup_startup, "host-connected");
+        }
+        g_setup_startup.termination = sig ? setup_startup_signal(sig)
+                                          : code >= 0 ? setup_startup_exit_code((unsigned long)code) : "other";
         if (shutdown_requested) {
             if (!(sig == 0 && code == 0))
                 LOG("supervisor: %s didn't quit cleanly when shut down (%s); quitting anyway", child, detail);
@@ -6221,6 +6252,12 @@ static int setup_counts_flush_batch(void) {
         if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
             run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) {
             int status = atoi(r.out);
+            if (status == 400 && setup_strip_startup(payload)) {
+                cmd_free(&r);
+                status = 0;
+                if (write_file_atomic(file, payload, strlen(payload), 0600) == 0 &&
+                    run_cmd(argv, NULL, env.items, NULL, 20, &r) == 0) status = atoi(r.out);
+            }
             LOG("counts: %zu setup event(s) to %s: HTTP %d", lines, endpoint, status);
             /* Sent, or refused for good (an older worker): either way not again. */
             if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429)) {
@@ -6270,17 +6307,23 @@ static void setup_counts_flush_later(void) {
     if (pthread_create(&thread, NULL, setup_flush_main, NULL) == 0) pthread_detach(thread);
 }
 
-static void setup_count(const char *stage, const char *outcome, const char *step, const char *cause, long long ms) {
+static void setup_count(const char *stage, const char *outcome, const char *step, const char *cause, long long ms,
+                        const SetupStartup *startup) {
     gchar *event_id;
-    char *line, *queue, *old;
+    char *line, *queue, *old, *fields = NULL;
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7 * 24 * 3600) seconds = 7 * 24 * 3600;
     if (!setup_counts_enabled()) return;
     event_id = g_uuid_string_random();
+    if (startup) fields = xasprintf(SETUP_STARTUP_FORMAT, startup->phase ? startup->app_release : "none",
+                                    startup->phase ? startup->engine_version : "none",
+                                    startup->phase ? startup->termination : "none",
+                                    startup->phase ? startup->phase : "not-started");
     line = xasprintf("{\"eventId\":\"%s\",\"occurredAtMs\":%lld,\"event\":{\"type\":\"setup_outcome\",\"stage\":\"%s\","
-                     "\"outcome\":\"%s\"%s%s%s%s%s%s,\"seconds\":%lld}}\n",
+                     "\"outcome\":\"%s\"%s%s%s%s%s%s,\"seconds\":%lld%s}}\n",
                      event_id, wall_ms(), stage, outcome, step ? ",\"step\":\"" : "", step ? step : "", step ? "\"" : "",
-                     cause ? ",\"cause\":\"" : "", cause ? cause : "", cause ? "\"" : "", seconds);
+                     cause ? ",\"cause\":\"" : "", cause ? cause : "", cause ? "\"" : "", seconds, fields ? fields : "");
+    free(fields);
     g_free(event_id);
     LOG("counts: setup %s %s%s%s%s%s after %llds", stage, outcome, step ? " at " : "", step ? step : "",
         cause ? " " : "", cause ? cause : "", seconds);
@@ -6329,7 +6372,7 @@ static void setup_begin(int stage, const char *step) {
     pthread_mutex_unlock(&setup_lock);
     /* Counted as it starts, so an install that never says how it ended still shows. */
     if (began) {
-        setup_count(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0);
+        setup_count(kSetupStageNames[SETUP_INSTALL], "started", NULL, NULL, 0, NULL);
         setup_counts_flush_later();
     }
 }
@@ -6366,7 +6409,8 @@ static void setup_end(int stage, const char *outcome, const char *failure) {
     free(file);
     pthread_mutex_unlock(&setup_lock);
     setup_count(kSetupStageNames[stage], outcome, strcmp(outcome, "done") ? step : NULL,
-                failure ? setup_failure_cause(failure) : NULL, ms);
+                failure ? setup_failure_cause(failure) : NULL, ms,
+                stage == SETUP_INSTALL && !strcmp(outcome, "failed") ? &g_setup_startup : NULL);
 }
 
 static int setup_active(int stage) {
@@ -6414,7 +6458,7 @@ static void setup_note_abandoned(void) {
             mj_get_number(json, "startedAtMs", &started);
             mj_get_number(json, "atMs", &at);
             setup_count(kSetupStageNames[stage], "abandoned", setup_step_name(mj_get_string(json, "step")), NULL,
-                        (long long)(at - started));
+                        (long long)(at - started), NULL);
         }
         if (text) unlink(file);
         mj_free(json);
@@ -6854,6 +6898,7 @@ static char *prepare_for_launch_steps(void) {
     if (!file_exists(git_dir) && !file_exists(P.app) && !electron_forced()) {
         /* A first install: from the app bundle when there is one. */
         const char *manifest = getenv("STELLA_LAUNCHER_BUNDLE_MANIFEST");
+        int published_manifest = !(manifest && *manifest) && !O.source && !O.backend && !g_server;
         if (!(manifest && *manifest) && !O.source) {
             char *remote = NULL, *token = NULL;
             setup_step("bootstrap");
@@ -6863,8 +6908,11 @@ static char *prepare_for_launch_steps(void) {
             free(token);
         }
         if (manifest && *manifest) setup_step("bundle");
-        if (manifest && *manifest && bundle_install(manifest) != 0)
-            LOG("install: the app bundle failed (%s); cloning instead", last_error());
+        g_setup_published_bundle = 0;
+        if (manifest && *manifest) {
+            if (bundle_install(manifest) == 0) g_setup_published_bundle = published_manifest;
+            else LOG("install: the app bundle failed (%s); cloning instead", last_error());
+        }
     }
     if (!file_exists(git_dir) && S.bundle_commit && file_exists(P.app)) {
         free(git_dir);
@@ -7321,6 +7369,7 @@ static int launcher_run(void) {
         quiet_check = 0;
         command = CMD_NONE;
 
+        memset(&g_setup_startup, 0, sizeof(g_setup_startup));
         electron = prepare_for_launch();
         if (!electron && g_outside.head) {
             trial_give_up("Stella's files were changed outside Stella");

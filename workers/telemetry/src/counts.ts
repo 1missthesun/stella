@@ -120,6 +120,7 @@ export const handleCounts = async (
       item.occurredAtMs <= now + COUNTS_MAX_FUTURE_SKEW_MS,
   );
   for (const item of fresh) {
+    const startup = item.event.type === "setup_outcome" ? item.event.startup : undefined;
     env.COUNTS.writeDataPoint({
       indexes: [install],
       blobs: [
@@ -130,6 +131,8 @@ export const handleCounts = async (
         body.environment,
         item.eventId,
         anonymousCountEngineDetail(item.event),
+        // Metrics uses blob8–11. Older launchers leave these blank.
+        ...(startup ? [startup.appRelease, startup.engineVersion, startup.termination, startup.phase] : []),
       ],
       doubles: [item.occurredAtMs, ...valueOf(item.event)],
     });

@@ -1577,6 +1577,7 @@ static Env electronEnvironment(const wstring &pipeName) {
     env[L"STELLA_LAUNCHER_DATA_DIR"] = P.root;
     env[L"STELLA_LAUNCHER_VERSION"] = std::to_wstring(kLauncherVersion);
     env[L"STELLA_LAUNCHER_PUBLISHED"] = STELLA_LAUNCHER_PUBLISHED_BUILD ? L"1" : L"0";
+    env[L"STELLA_LAUNCHER_STARTUP_INFO"] = L"1";
     // Moves onto a staged launcher itself before every start (updateBeforeRestart): Stella
     // hands over for launchers without this (launcher-handover.ts).
     env[L"STELLA_LAUNCHER_HANDOVER"] = L"1";
@@ -5513,6 +5514,9 @@ static void refreshInstallInfo();
 static void hydrateStart();
 static bool hydrationRunning();
 static bool setupActive(int stage);
+static SetupStartup gSetupStartup;
+// Provenance only for a bundle this run took from the default published channel.
+static bool gSetupPublishedBundle;
 static void setupEnd(int stage, const char *outcome, const string &failure);
 static void setupCountsFlushLater();
 static bool quitDuringSetupTest();
@@ -5522,12 +5526,31 @@ static Outcome supervise(const wstring &electron) {
     string spawnedHead;
     if (!gBundleStage)
         try { spawnedHead = gGit->run({"rev-parse", "HEAD"}, P.app()); } catch (const LauncherError &) {}
+    if (setupActive(0)) {
+        string release;
+        if (O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer) {
+            if (gBundleStage && gSetupPublishedBundle) {
+                std::lock_guard<std::recursive_mutex> lock(gStateLock);
+                release = S.bundleCommit;
+            } else if (!spawnedHead.empty()) {
+                try {
+                    string published = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
+                    if (gGit->run({"rev-parse", "--verify", published + "^{commit}"}, P.app()) == spawnedHead)
+                        release = spawnedHead;
+                } catch (const LauncherError &) {}
+            }
+        }
+        setup_startup_begin(&gSetupStartup, release.c_str(),
+                            isEngine(electron) ? (release.empty() ? "other" : gEngineVersion.c_str()) : nullptr);
+    }
     std::unique_ptr<ElectronProcess> process;
     try {
         process.reset(new ElectronProcess(electron, P.app(), P.electronLog()));
     } catch (const LauncherError &e) {
+        gSetupStartup.termination = "spawn-failed";
         return {OutcomeKind::Failed, 0, string(), "Stella could not be started: " + e.message, {}};
     }
+    if (gSetupStartup.phase) gSetupStartup.phase = "spawned";
     SupervisedRegistration registration(&process->events);
     process->events.after(O.readyTimeout, "ready-timeout");
 
@@ -5549,6 +5572,9 @@ static Outcome supervise(const wstring &electron) {
             const char *op = mj_get_string(message, "op");
             if (!message) {
                 LOG("channel: ignored malformed line %s", event.text.substr(0, 200).c_str());
+            } else if (op && !strcmp(op, "startup")) {
+                if (!ready && !pending && !announced)
+                    setup_startup_progress(&gSetupStartup, mj_get_string(message, "phase"));
             } else if (op && !strcmp(op, "ready")) {
                 if (pending || announced) {
                     // Already given up on (the ready timeout, a reported failure) or on its way out:
@@ -5598,6 +5624,8 @@ static Outcome supervise(const wstring &electron) {
                 if (!pending) {
                     pending = true;
                     profileInUse = true;
+                    setup_startup_progress(&gSetupStartup, "host-connected");
+                    gSetupStartup.termination = "reported-failure";
                     pendingReason = reason ? reason : "Another copy of Stella is still running and isn't responding.";
                     process->terminate();
                 }
@@ -5606,6 +5634,8 @@ static Outcome supervise(const wstring &electron) {
                 LOG("supervisor: %s reported failure: %s", child, reason ? reason : "unknown");
                 if (!pending) {
                     pending = true;
+                    setup_startup_progress(&gSetupStartup, "host-connected");
+                    gSetupStartup.termination = "reported-failure";
                     pendingReason = string("Stella reported a problem: ") + (reason ? reason : "unknown");
                     process->terminate();
                 }
@@ -5617,6 +5647,7 @@ static Outcome supervise(const wstring &electron) {
             const string &name = event.text;
             if (name == "ready-timeout" && !ready && !pending) {
                 LOG("supervisor: no ready within %ds", (int)O.readyTimeout);
+                gSetupStartup.termination = "timeout";
                 pending = true;
                 pendingReason = format("Stella didn't finish starting within %d seconds.", (int)O.readyTimeout);
                 process->terminate();
@@ -5680,6 +5711,8 @@ static Outcome supervise(const wstring &electron) {
                 LOG("supervisor: %s's teardown did not finish; its announced exit %lu stands but cleanup is incomplete",
                     child, announcedCode);
             DWORD code = announced ? announcedCode : event.code;
+            if (announced) setup_startup_progress(&gSetupStartup, "host-connected");
+            gSetupStartup.termination = setup_startup_exit_code(code);
             if (code == kRelaunchExitCode) return {OutcomeKind::Relaunch, 0, detail, string(), output};
             if (quitRequested && code != 0)
                 return {OutcomeKind::Failed, 0, detail, "Stella didn't quit cleanly when asked (" + detail + ").", output};
@@ -6447,6 +6480,10 @@ static bool setupCountsFlushBatch() {
         endpoint = production ? L"https://stella-v2-telemetry.fromyou.workers.dev/v1/counts"
                               : L"https://stella-v2-telemetry-dev.fromyou.workers.dev/v1/counts";
     DWORD status = setupPost(endpoint, payload);
+    if (status == 400 && setup_strip_startup(payload.data())) {
+        payload.resize(strlen(payload.c_str()));
+        status = setupPost(endpoint, payload);
+    }
     LOG("counts: %zu setup event(s) to %s: HTTP %lu", lines.size(), utf8(endpoint).c_str(), status);
     // Sent, or refused for good (an older worker): either way not again.
     if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429)) {
@@ -6473,7 +6510,8 @@ static void setupCountsFlushLater() {
     std::thread([] { setupCountsFlush(); }).detach();
 }
 
-static void setupCount(const char *stage, const char *outcome, const string &step, const char *cause, long long ms) {
+static void setupCount(const char *stage, const char *outcome, const string &step, const char *cause, long long ms,
+                       const SetupStartup *startup = nullptr) {
     if (!setupCountsEnabled()) return;
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7LL * 24 * 3600) seconds = 7LL * 24 * 3600;
@@ -6482,7 +6520,12 @@ static void setupCount(const char *stage, const char *outcome, const string &ste
                          uuidV4().c_str(), wallMs(), stage, outcome);
     if (!step.empty()) line += ",\"step\":\"" + step + "\"";
     if (cause) line += string(",\"cause\":\"") + cause + "\"";
-    line += format(",\"seconds\":%lld}}", seconds);
+    line += format(",\"seconds\":%lld", seconds);
+    if (startup) line += format(SETUP_STARTUP_FORMAT, startup->phase ? startup->app_release : "none",
+                                startup->phase ? startup->engine_version : "none",
+                                startup->phase ? startup->termination : "none",
+                                startup->phase ? startup->phase : "not-started");
+    line += "}}";
     LOG("counts: setup %s %s%s%s%s%s after %llds", stage, outcome, step.empty() ? "" : " at ", step.c_str(),
         cause ? " " : "", cause ? cause : "", seconds);
     std::lock_guard<std::mutex> lock(gSetupSendLock);
@@ -6551,7 +6594,8 @@ static void setupEnd(int stage, const char *outcome, const string &failure = str
     bool failed = !strcmp(outcome, "failed");
     if (stage == SetupInstall && failed) gInstallFailed = true;
     setupCount(kSetupStageNames[stage], outcome, strcmp(outcome, "done") ? step : string(),
-               failed ? setup_failure_cause(failure.c_str()) : nullptr, ms);
+               failed ? setup_failure_cause(failure.c_str()) : nullptr, ms,
+               stage == SetupInstall && failed ? &gSetupStartup : nullptr);
 }
 
 // At start: a stage file left by an earlier launcher is a stage it never finished.
@@ -7029,6 +7073,7 @@ static wstring prepareForLaunch() {
     if (!exists(P.app() + L"\\.git") && !exists(P.app()) && !electronForced()) {
         // A first install: from the app bundle when there is one.
         string manifest = trim(utf8(envVar(L"STELLA_LAUNCHER_BUNDLE_MANIFEST")));
+        bool publishedManifest = manifest.empty() && O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer;
         if (manifest.empty() && O.source.empty()) {
             setupStep("bootstrap");
             try {
@@ -7042,8 +7087,10 @@ static wstring prepareForLaunch() {
         }
         if (!manifest.empty()) {
             setupStep("bundle");
+            gSetupPublishedBundle = false;
             try {
                 bundleInstall(manifest);
+                gSetupPublishedBundle = publishedManifest;
             } catch (const LauncherError &e) {
                 if (e.retryDownload) throw;
                 LOG("install: the app bundle failed (%s); cloning instead", e.message.c_str());
@@ -7289,6 +7336,7 @@ static int run() {
                 return 0;
             }
             handedOver = false;
+            gSetupStartup = {};
             wstring electron = prepareForLaunch();
             gUi->starting("Starting Stella…", 0.94, 1, false);
             Outcome outcome = supervise(electron);

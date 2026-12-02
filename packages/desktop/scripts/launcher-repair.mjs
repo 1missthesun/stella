@@ -860,12 +860,25 @@ const runtimeRoute = async (runModel) => {
   if (runModel && !source.includes('"--run-model"')) {
     return skip(`the last version that started (${commit.slice(0, 12)}) can't switch models`);
   }
+  // Its own data folder, never the live one: a Stella that is running (or starts while Repair runs)
+  // owns that one's chat store and background commands, and a second runtime on it treats that
+  // Stella as crashed. It gets only what a run needs: the preferences, this computer's identity and
+  // the saved API keys (protected per scope, not per folder). Removed when the run ends.
+  const runtimeData = path.join(work, "stella-data");
+  fs.rmSync(runtimeData, { recursive: true, force: true });
+  fs.mkdirSync(runtimeData, { recursive: true, mode: 0o700 });
+  for (const name of ["preferences.json", "device.json", "llm_credentials.json"]) {
+    try {
+      fs.copyFileSync(path.join(dataDir, name), path.join(runtimeData, name));
+      fs.chmodSync(path.join(runtimeData, name), 0o600);
+    } catch {}
+  }
   const cliArgs = [
     cli,
     "--mode", "chat",
     "--agent", "general",
     "--app-dir", runner,
-    "--data-dir", dataDir,
+    "--data-dir", runtimeData,
     "--desktop-user-data", userData,
     // "local_": a conversation of this computer only, with no cloud transcript and no brain
     // placement, so the repair runs here whichever computer the account's Stella is on.
@@ -879,7 +892,12 @@ const runtimeRoute = async (runModel) => {
   say(`stella runtime from ${commit.slice(0, 12)} (${runModel ?? (chosenModel || "default model")})`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("STELLA_DEV_") || key === "STELLA_APP_DIR" || key === "STELLA_PREFERENCES_OVERLAY") delete env[key];
-  const result = await runBounded(process.execPath, cliArgs, { env, cwd: runner });
+  let result;
+  try {
+    result = await runBounded(process.execPath, cliArgs, { env, cwd: runner });
+  } finally {
+    fs.rmSync(runtimeData, { recursive: true, force: true });
+  }
   let last = null;
   for (const line of result.out.split("\n")) {
     try {

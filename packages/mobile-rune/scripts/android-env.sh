@@ -12,7 +12,9 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
   done
 fi
 export JAVA_HOME
-STELLA_ANDROID_API="${STELLA_ANDROID_API:-28}"
+# The app's minSdk (android/app/build.gradle.kts): C and C++ built for it use ELF TLS, as the engine's
+# Rust does (scripts/build-android.sh), instead of emulated TLS's pthread keys.
+STELLA_ANDROID_API="${STELLA_ANDROID_API:-30}"
 ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ndk_bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
 for t in aarch64-linux-android x86_64-linux-android; do

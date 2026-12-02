@@ -76,7 +76,16 @@ for abi in "${abis[@]}"; do
     *) echo "unknown ABI $abi" >&2; exit 2 ;;
   esac
   if [[ $skip_engine == 0 ]]; then
-    (cd "$here/engine" && CARGO_TARGET_DIR="$target_dir" cargo rustc --lib --crate-type cdylib --profile "$profile" --target "$t")
+    # Rust's Android targets ship std built for API 21: no ELF TLS, so every `thread_local!`
+    # (std's, the engine's and its crates', 150+) takes its own pthread key, and bionic has 128 for
+    # the whole process. The WebView (Chromium), V8 and ART take theirs too, and the next Rust
+    # thread-local touched after they ran out aborted the app ("out of TLS keys"). The app needs
+    # API 30 (bionic has ELF TLS from 29), so std is built here with native ELF TLS (none of those
+    # keys): RUSTC_BOOTSTRAP for -Z on the pinned stable toolchain, which needs its rust-src.
+    rustup component add rust-src --toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' "$here/engine/rust-toolchain.toml")" >/dev/null 2>&1 || true
+    (cd "$here/engine" && CARGO_TARGET_DIR="$target_dir" RUSTC_BOOTSTRAP=1 cargo rustc -Zbuild-std \
+      --config "target.$t.rustflags=[\"-Zhas-thread-local\", \"-Ztls-model=global-dynamic\"]" \
+      --lib --crate-type cdylib --profile "$profile" --target "$t")
   fi
   mkdir -p "$out/jniLibs/$abi"
   "$strip" --strip-debug -o "$out/jniLibs/$abi/libstella_mobile_engine.so" "$target_dir/$t/$profile/libstella_mobile_engine.so"

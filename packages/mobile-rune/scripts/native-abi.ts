@@ -31,7 +31,7 @@ export const nativeInputs = (platform: Platform) => [
   "packages/desktop-rune/ui/theme/fonts",
   ...(platform === "ios"
     ? ["packages/mobile-rune/ios", "packages/mobile-rune/scripts/build-ios.sh"]
-    : ["packages/mobile-rune/android", "packages/mobile-rune/scripts/build-android.sh"]),
+    : ["packages/mobile-rune/android", "packages/mobile-rune/scripts/build-android.sh", "packages/mobile-rune/scripts/android-env.sh"]),
 ];
 
 /** The files of those inputs, tracked or not (ignored ones aside), sorted: the same list on any machine. */

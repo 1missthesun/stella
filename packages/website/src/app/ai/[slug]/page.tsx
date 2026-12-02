@@ -127,6 +127,22 @@ function Compare({ page }: { page: AnswerPageData }) {
   );
 }
 
+function Points({ page }: { page: AnswerPageData }) {
+  if (!page.points?.length) return null;
+  return (
+    <section className={a.points} data-tone="light" data-bg="#ffffff" aria-label="What Stella does">
+      {page.points.map((point) => (
+        <div key={point.title} className={a.point}>
+          <h2>{point.title}</h2>
+          <p>
+            <LinkedText text={point.body} />
+          </p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Steps({ page }: { page: AnswerPageData }) {
   if (!page.steps?.length) return null;
   return (
@@ -200,21 +216,11 @@ export default async function AnswerPage({
           </section>
         ) : null}
 
+        {page.kind === "compare" ? <Points page={page} /> : null}
         <Compare page={page} />
         <Steps page={page} />
 
-        {page.points?.length ? (
-          <section className={a.points} data-tone="light" data-bg="#ffffff" aria-label="What Stella does">
-            {page.points.map((point) => (
-              <div key={point.title} className={a.point}>
-                <h2>{point.title}</h2>
-                <p>
-                  <LinkedText text={point.body} />
-                </p>
-              </div>
-            ))}
-          </section>
-        ) : null}
+        {page.kind === "compare" ? null : <Points page={page} />}
 
         <section className={a.qa} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-questions">
           <h2 id="answer-questions" className={a.qaTitle}>

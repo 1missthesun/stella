@@ -275,14 +275,6 @@ object App : Engine.Callbacks {
       "share" -> share(a ?: return, m)
       "haptic" -> haptic(m.optString("kind").ifEmpty { m.optString("style") })
       "app.setBadge" -> {}
-      // The app's page in Settings, where its permissions are (a refused permission's prompt stops appearing).
-      "app.openSettings" -> a?.let {
-        try {
-          it.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", it.packageName, null)))
-        } catch (t: Throwable) {
-          AppLog.write("warn", "app.openSettings: ${t.message}")
-        }
-      }
       "app.reload" -> reload()
       "webview.colorScheme" -> {
         themeDark = m.optBoolean("dark")
@@ -328,7 +320,11 @@ object App : Engine.Callbacks {
   private fun openURL(a: MainActivity, url: String, inApp: Boolean) {
     val u = Uri.parse(url)
     try {
-      if (inApp && (u.scheme == "http" || u.scheme == "https")) {
+      // iOS's address for the app's page in Settings (UIApplication.openSettingsURLString), which
+      // shared code opens to have a refused permission turned on: here, the app's App info page.
+      if (u.scheme == "app-settings") {
+        a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null)))
+      } else if (inApp && (u.scheme == "http" || u.scheme == "https")) {
         CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(a, u)
       } else {
         a.startActivity(Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE))

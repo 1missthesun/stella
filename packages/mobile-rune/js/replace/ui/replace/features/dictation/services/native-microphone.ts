@@ -3,6 +3,7 @@
 // frames it gets from the desktop's helper, and never reaches for the browser pipeline
 // (AudioContext and worklets don't exist in JavaScriptCore).
 
+import { openExternalUrl } from "@/platform/electron/open-external";
 import { onPhoneEvent, phonePost, phoneRequest, PhoneRequestError } from "../../../../../../../ui/native/app";
 
 const DRAIN_TIMEOUT_MS = 500;
@@ -47,9 +48,8 @@ export const armNativeMicrophone = (_captureId: string): void => {
   if (nativeMicrophoneSupported()) phonePost({ cmd: "mic.prewarm" });
 };
 
-/** Android opens Stella's page in Settings (its prompt stops appearing after two refusals); iOS has no command for it yet. */
-export const openMicrophoneSettings = (): (() => void) | null =>
-  __native.env.platform === "android" ? () => phonePost({ cmd: "app.openSettings" }) : null;
+/** The app's page in Settings, where a refused microphone is turned back on (`app-settings:` on both phones). */
+export const openMicrophoneSettings = (): (() => void) | null => () => void openExternalUrl("app-settings:");
 
 export const discardNativeCapture = (_captureId: string): void => {};
 

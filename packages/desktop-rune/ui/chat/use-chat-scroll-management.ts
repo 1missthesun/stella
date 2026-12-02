@@ -17,13 +17,10 @@ import { onPhone } from "../shell/phone";
 /** The response (seconds) of the spring a phone glides to the latest message on. */
 const PHONE_JUMP_SPRING = 0.2;
 /**
- * How long (seconds) a phone takes to bring a sent message, and a reply's rows as they come in,
- * into view, on ease-in-out: UIScrollView's animated scroll, which packages/mobile's list scrolls
- * to both with (`scrollToEnd` and `setFollowTarget`'s `scrollToOffset`, animated).
+ * How long (ms) after its end grew a phone's list may still be rising to it: the rows' growth
+ * glide (CHAT_GLIDE, which the pinned viewport follows) and a few frames.
  */
-export const PHONE_FOLLOW_EASE = 0.3;
-/** How long (ms) after its end grew a phone's list may still be rising to it: the ease and a few frames. */
-const PHONE_RISE_MS = PHONE_FOLLOW_EASE * 1000 + 100;
+const PHONE_RISE_MS = 420;
 /**
  * How far ahead of a phone's reader earlier messages are asked for: this many viewports above
  * what shows, plus what the scroll covers in `PHONE_HISTORY_LEAD_S` at the speed it has, so a
@@ -46,8 +43,6 @@ const MANUAL_SCROLL_SETTLE_MS = 140;
 const FOLLOW_REARM_THRESHOLD_PX = 24;
 const GESTURE_IDLE_MS = 160;
 const PROGRAMMATIC_MS = 700;
-/** packages/mobile's POST_SEND_REANCHOR_WINDOW_MS: how long a sent message is kept placed above the composer as its row settles. */
-const SEND_ANCHOR_MS = 1500;
 /** The scroll's speed is its travel over at least this long, and starts over after a pause this long. */
 const SPEED_WINDOW_MS = 48;
 const SPEED_PAUSE_MS = 150;
@@ -157,7 +152,6 @@ export function useChatScrollManagement({
   const followRef = useRef(true);
   const followRearmBlockedRef = useRef(false);
   const programmaticUntilRef = useRef(0);
-  const sendAnchorUntilRef = useRef(0);
   /** Until when a phone's list is rising to an end that grew under it, and the timer for then. */
   const risingUntilRef = useRef(0);
   const risingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -365,8 +359,8 @@ export function useChatScrollManagement({
       }
       const now = performance.now();
       const phone = onPhone();
-      // A phone's list rises to an end that grew under it (a reply coming in) over
-      // `PHONE_FOLLOW_EASE`: until it is there those reports are the list's own movement, and it
+      // A phone's list rises to an end that grew under it (a sent message, a reply coming in) as
+      // the rows' heights glide: until it is there those reports are the list's own movement, and it
       // still counts as on its end (no jump-to-latest button, no peek of the reply it is rising
       // to). A finger on it ends that: what the list does next (its coast) is the reader's too.
       if (phone && prev) {
@@ -411,14 +405,6 @@ export function useChatScrollManagement({
         // A viewport that changed height (the composer below it grew or shrank) moved it, not the hand.
         const resized = Math.abs(next.viewport - prev.viewport) > 0.5;
         const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && now > programmaticUntilRef.current;
-        // packages/mobile's post-send placement: the sent message's row settles (it grows in, the
-        // working indicator follows it) after the scroll to it began; growth the view didn't
-        // follow is caught up, so the message ends above the composer rather than under it.
-        if (byUser) sendAnchorUntilRef.current = 0;
-        else if (now < sendAnchorUntilRef.current && shifted > 0.5 && Math.abs(raw) < 0.5 && !atEnd) {
-          programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-          void engine().scroll.to(scrollId, "end", { animate: true, ease: PHONE_FOLLOW_EASE });
-        }
         if (raw !== 0 || shifted !== 0) updateThumb(next);
         if (byUser) {
           noteManualScroll();
@@ -577,8 +563,10 @@ export function useChatScrollManagement({
   const followAfterSend = useCallback(() => {
     setFollow(true);
     markProgrammatic();
-    if (onPhone()) sendAnchorUntilRef.current = performance.now() + SEND_ANCHOR_MS;
-    void engine().scroll.to(scrollId, "end", onPhone() ? { animate: true, ease: PHONE_FOLLOW_EASE } : { animate: true });
+    // The desktop's send, on a phone too: the pinned list rises as the sent row and the working
+    // indicator glide open (the list's growth), one ease-out movement, never a timed ease restarted
+    // as each row lands.
+    void engine().scroll.to(scrollId, "end", { animate: true });
   }, [scrollId, setFollow]);
 
   return {

@@ -2,8 +2,7 @@ import { createContext, memo, useCallback, useContext, useDeferredValue, useEffe
 import { onPhone } from "../shell/phone";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import { chatFit } from "./chat-at-end";
-import { PHONE_FOLLOW_EASE, type ChatListBinding } from "./use-chat-scroll-management";
-import { rune as engine } from "./engine";
+import type { ChatListBinding } from "./use-chat-scroll-management";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
 import type { BoxProps } from "../rune";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
@@ -242,12 +241,43 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
   return true;
 };
 
+/**
+ * A message the person just sent rides the list at its full height at once, but its row's height
+ * glides open from nothing on the growth spring while the pinned viewport follows. Drawn whole, the
+ * bubble would hang below that opening row for the glide: down over the working indicator and under
+ * the composer's glass, which shows it a second time. So the row clips to its opening height until
+ * the glide is over, and the bubble rises out of its gap instead, feathered over the gap below it so
+ * its edge is soft and the bubble itself never fades at rest.
+ */
+const SENT_ROW_OPENING_MS = 1_200;
+const SENT_ROW_FEATHER = 16;
+
+/** True from a sent row's arrival until its row has glided open (`SENT_ROW_OPENING_MS`). */
+function useSentRowOpening(arrivedAt: number | undefined): boolean {
+  const [, recheck] = useState(0);
+  const until = arrivedAt === undefined ? 0 : arrivedAt + SENT_ROW_OPENING_MS;
+  const opening = performance.now() < until;
+  useEffect(() => {
+    if (!opening) return;
+    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, until - performance.now()) + 16);
+    return () => clearTimeout(timer);
+  }, [opening, until]);
+  return opening;
+}
+
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
   function TimelineRow({ item, index, conversationId, latestMedia, liveViews, indicator, onVacated, rowKey, followStop }: TimelineRowProps) {
+    const opening = useSentRowOpening(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
     const body = (
-      <col id={`chat-row:${rowKey}`} w="full" arrivesWhole={item.type === "message"} followStop={followStop}>
+      <col
+        id={`chat-row:${rowKey}`}
+        w="full"
+        arrivesWhole={item.type === "message"}
+        followStop={followStop}
+        clipFade={opening ? [0, 0, 0, Math.min(SENT_ROW_FEATHER, item.gapAfter)] : undefined}
+      >
         {item.type === "ask-record" ? (
           <UserAskRecordCard record={item.record} />
         ) : item.type === "working-indicator" ? (
@@ -426,14 +456,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   // the list follows its end again, so a composer or dictation bar growing under it keeps the
   // last lines in view. (`exitImmediately` marks the indicator of a run that's over.)
   const replying = Boolean(indicator && !indicator.exitImmediately);
-  // packages/mobile scrolls to a reply's rows as they lay out with UIScrollView's animated scroll
-  // (`use-chat-scroll`'s `setFollowTarget`), as it does to a sent message: while a reply is coming
-  // in, the phone's list rises to its growing end the same way rather than jumping to it.
-  const followScrollId = list?.scrollId;
-  useEffect(() => {
-    if (!onPhone() || !followScrollId) return;
-    void engine().scroll.follow(followScrollId, { ease: replying ? PHONE_FOLLOW_EASE : 0 });
-  }, [followScrollId, replying]);
   const heldReplyId = useMemo(() => {
     if (!onPhone() || !replying) return null;
     const last = listItems.findLast((item) => item.type === "message");

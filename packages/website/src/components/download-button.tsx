@@ -97,6 +97,20 @@ export function usePlatform(): Platform {
   );
 }
 
+/**
+ * One anonymous count of a visitor's choice that leaves no request of its own on stella.sh (a store
+ * link, sending the link to a computer). The worker records it beside installer clicks.
+ */
+export function siteEvent(event: string, guide?: string) {
+  try {
+    navigator.sendBeacon?.(
+      "/api/site-event",
+      JSON.stringify({ event, page: window.location.pathname, ...(guide ? { guide } : {}) }),
+    );
+  } catch {
+  }
+}
+
 const GUIDE_PATH = /^\/how\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,100})\/?$/;
 
 const readGuideParam = (): string | null => {
@@ -127,6 +141,7 @@ export function SendToComputer({ className, guide }: { className?: string; guide
 
   async function send() {
     const url = `${window.location.origin}${downloadPath}`;
+    siteEvent("send-link", guide);
     if (typeof navigator.share === "function") {
       try {
         await navigator.share({
@@ -168,6 +183,7 @@ function GuideToComputer({ guide }: { guide: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
   async function copy() {
+    siteEvent("copy-link", guide);
     try {
       await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}`);
       setState("copied");
@@ -326,6 +342,7 @@ export function PhoneStoreLink({ platform }: { platform: PhonePlatform }) {
       href={ios ? APP_STORE_URL : PLAY_STORE_URL}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={() => siteEvent(ios ? "app-store" : "play-store")}
       aria-label={ios ? "Get Stella on the App Store" : "Get Stella on Google Play"}
     >
       Get the app

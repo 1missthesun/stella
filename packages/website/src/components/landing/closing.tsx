@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
-import { APP_STORE_URL, DownloadButton, PLAY_STORE_URL, useDownloadHref } from "@/components/download-button";
+import { APP_STORE_URL, DownloadButton, PLAY_STORE_URL, siteEvent, useDownloadHref } from "@/components/download-button";
 import { StellaMark } from "@/components/stella-mark";
 import { AuroraField } from "./aurora-field";
 import { useInViewOnce } from "./motion";
@@ -131,10 +131,10 @@ export function Finale({
         <span className={o.free}>{note}</span>
       </div>
       <div className={o.stores}>
-        <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">
+        <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={() => siteEvent("app-store")}>
           iPhone
         </a>
-        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
+        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={() => siteEvent("play-store")}>
           Android
         </a>
         <Link href="/chat">Web</Link>

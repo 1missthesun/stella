@@ -16,6 +16,7 @@ import {
   flattenActivityTasks,
   getActivityRowCompletedAtMs,
   getActivityRowPause,
+  isActivityRowWorking,
   getActivityRowSearchText,
   getActivityRowStatus,
   groupActivityTasks,
@@ -810,7 +811,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const showNeeds = focus !== "progress";
     const showProgress = focus !== "inbox";
     const showParked = focus === undefined && hasParked;
-    const workingCount = showProgress ? boardWorking.length + runningRows.length + visibleActivity.paused.length : 0;
+    // Working's number is the top pill's: what is actually working (`isActivityRowWorking`), so a
+    // paused or waiting task is listed here but not counted. Counting every running row, then its
+    // pause groups on top, put a paused task in twice and the panel's number over the pill's.
+    const workingCount = showProgress ? boardWorking.length + runningRows.filter(isActivityRowWorking).length : 0;
+    // The section still shows while only paused or waiting tasks remain, under their own labels.
+    const hasWorking = showProgress && (boardWorking.length > 0 || runningRows.length > 0);
     const emailCount = inboxEmails ? emailItems.length : 0;
     const needsCount = showNeeds ? visibleBrowserInteractions.length + boardNeedsYou.length + emailCount : 0;
     const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
@@ -823,9 +829,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const stepsOpenByDefault = foldProgress && workingCount <= 3;
     const isWorkingTaskExpanded = (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault;
     // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
-    if (focus !== undefined && !foldProgress && needsCount === 0 && workingCount === 0 && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
+    if (focus !== undefined && !foldProgress && needsCount === 0 && !hasWorking && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
     // A section's label earns its line only beside another section; alone, the row icons say it.
-    const sections = [needsCount > 0, workingCount > 0, showParked, hasDone].filter(Boolean).length;
+    const sections = [needsCount > 0, hasWorking, showParked, hasDone].filter(Boolean).length;
     const heads: string[] = [];
     const head = (label: string, action?: { label: string; onPress: () => void }) => {
       // Done keeps its line for its Clear even alone.
@@ -847,7 +853,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 {inboxEmails ? <InboxEmailRows items={emailItems} onNavigate={onNavigate} /> : null}
               </col>
             ) : null}
-            {foldProgress && workingCount === 0 ? (
+            {foldProgress && !hasWorking ? (
               hasDone ? (
                 <row id="progress-nothing-running" w="full" px={8} pt={8} pb={4} align="center">
                   <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
@@ -858,7 +864,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
                 <EmptyState id="progress-nothing-running" motif="working" size="compact" title={NOTHING_IN_PROGRESS} />
               )
             ) : null}
-            {workingCount > 0 ? (
+            {hasWorking ? (
               <col role="list" label="Working" gap={2}>
                 {foldProgress ? (
                   (heads.push("Working"),

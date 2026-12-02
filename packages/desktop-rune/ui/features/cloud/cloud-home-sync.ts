@@ -503,12 +503,12 @@ export const runCloudHomeSync = async (
               : "local_owner_mismatch",
           undefined,
           confirmationRequired
-            ? "Confirm which account owns this Mac's custom skills before importing them."
+            ? "Confirm which account owns this computer's custom skills before importing them."
             : importOwnership === "anonymous"
-              ? "Sign in to a connected account before importing this Mac's custom skills."
+              ? "Sign in to a connected account before importing this computer's custom skills."
               : importOwnership === "corrupt"
-                ? "Stella could not verify this Mac's durable local-import owner record, so no local skills were uploaded."
-                : "This Mac's custom skills are already bound to another account and were not uploaded.",
+                ? "Stella could not verify this computer's durable local-import owner record, so no local skills were uploaded."
+                : "This computer's custom skills are already bound to another account and were not uploaded.",
         ),
       ],
     };
@@ -803,7 +803,7 @@ export const runCloudHomeSync = async (
                 safeIssue(
                   "verification_failed",
                   cloud.slug,
-                  "The cloud skill could not be removed after it was deleted on this Mac.",
+                  "The cloud skill could not be removed after it was deleted on this computer.",
                 ),
               ],
             };

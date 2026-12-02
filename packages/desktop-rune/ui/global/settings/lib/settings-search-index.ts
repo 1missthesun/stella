@@ -5,11 +5,14 @@ export type SettingsSearchTranslate = (key: string) => string;
 export type SettingsSearchHost = "native" | "website";
 export type SettingsSearchAvailability = "all" | "native";
 export type SettingsSearchPlatform = "darwin" | "linux" | "win32";
+/** A setting that shows only while something else is on; search hides it otherwise. */
+export type SettingsSearchRequirement = "realtimeVoice";
 
 export interface SettingsSearchEntryDef {
   tab: SettingsTab;
   availability?: SettingsSearchAvailability;
   platforms?: readonly SettingsSearchPlatform[];
+  requires?: SettingsSearchRequirement;
   titleKey: string;
   descriptionKey: string;
   cardTitleKey?: string;
@@ -20,6 +23,7 @@ export interface ResolvedSettingsSearchEntry {
   tab: SettingsTab;
   availability: SettingsSearchAvailability;
   platforms?: readonly SettingsSearchPlatform[];
+  requires?: SettingsSearchRequirement;
   title: string;
   description: string;
   cardKey: string;
@@ -490,6 +494,7 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
   {
     tab: "audio",
     availability: "native",
+    requires: "realtimeVoice",
     titleKey: "settings.audio.wakeWord.label",
     cardTitleKey: "settings.audio.microphone.title",
     descriptionKey: "settings.search.descriptions.wakeWord",
@@ -707,6 +712,7 @@ function resolveEntries(
       tab: def.tab,
       availability: def.availability ?? "all",
       ...(def.platforms ? { platforms: def.platforms } : {}),
+      ...(def.requires ? { requires: def.requires } : {}),
       title: t(def.titleKey),
       description: t(def.descriptionKey),
       cardKey: def.cardTitleKey ?? def.titleKey,
@@ -773,7 +779,11 @@ export interface ScoredSettingsSearchEntry extends ResolvedSettingsSearchEntry {
 export function searchSettings(
   query: string,
   t: SettingsSearchTranslate,
-  options?: { host?: SettingsSearchHost; platform?: string },
+  options?: {
+    host?: SettingsSearchHost;
+    platform?: string;
+    available?: Partial<Record<SettingsSearchRequirement, boolean>>;
+  },
 ): ScoredSettingsSearchEntry[] {
   const tokens = tokenizeQuery(query);
   if (tokens.length === 0) return [];
@@ -795,6 +805,8 @@ export function searchSettings(
     ) {
       return;
     }
+    const requirement = normalized.entry.requires;
+    if (requirement && !options?.available?.[requirement]) return;
     const score = scoreEntry(normalized, tokens);
     if (score < 0) return;
     indexed.push({

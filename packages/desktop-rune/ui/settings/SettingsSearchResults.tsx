@@ -12,6 +12,7 @@ import {
 } from "@/global/settings/settings-tabs";
 import { useT } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
+import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
 
 interface SettingsSearchResultsProps {
   query: string;
@@ -29,14 +30,17 @@ export function SettingsSearchResults({
   const [linkHover, setLinkHover] = useState(false);
   const [hovered, setHovered] = useState<number | null>(null);
 
+  // The wake word row shows only while voice conversations are offered (NativeWakeWordRow).
+  const realtimeVoice = useRealtimeVoiceOffered();
   const highlightTerms = useMemo(() => expandedMatchTerms(query), [query]);
   const results = useMemo(
     () =>
       searchSettings(query, t, {
         host: platformCapabilities.website ? "website" : "native",
         platform: window.desktop?.platform,
+        available: { realtimeVoice },
       }),
-    [query, t],
+    [query, t, realtimeVoice],
   );
   const trimmedQuery = query.trim();
 
@@ -84,10 +88,10 @@ export function SettingsSearchResults({
             <Press {...s.settingsSearchResultButton} role="option" selected={index === 0} onHover={(on: boolean) => setHovered((h) => (on ? index : h === index ? null : h))} onPress={() => onSelect(entry)}>
               <col {...s.settingsSearchResultBody}>
                 <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultTitle}>
-                  {highlightTokens(entry.title, highlightTerms)}
+                  {highlightTokens(entry.title, highlightTerms, s.settingsSearchMatch)}
                 </T>
                 <T {...tx(s.settingsSearchResultButton)} w="full" {...s.settingsSearchResultDesc}>
-                  {highlightTokens(entry.description, highlightTerms)}
+                  {highlightTokens(entry.description, highlightTerms, s.settingsSearchMatch)}
                 </T>
               </col>
               <row {...s.settingsSearchResultMeta}>
@@ -108,8 +112,11 @@ function getTabLabelKey(tab: SettingsTab): string {
   return SETTINGS_TABS.find((entry) => entry.key === tab)?.labelKey ?? "";
 }
 
-function highlightTokens(text: string, terms: string[]): ReactNode {
-  const s = useSettings();
+function highlightTokens(
+  text: string,
+  terms: string[],
+  matchStyle: ReturnType<typeof useSettings>["settingsSearchMatch"],
+): ReactNode {
   if (!text || terms.length === 0) return text;
 
   const sorted = [...terms]
@@ -124,7 +131,7 @@ function highlightTokens(text: string, terms: string[]): ReactNode {
   return parts.map((part, index) => {
     if (index % 2 === 1) {
       return (
-        <T {...s.settingsSearchMatch} key={index}>
+        <T {...matchStyle} key={index}>
           {part}
         </T>
       );

@@ -237,15 +237,19 @@ export function useSignInCard({
     }
   }, [credentials, keyDraft, keyProvider, reloadSelection, t]);
 
-  const handleContinue = useCallback(async () => {
+  const ensureSelection = useCallback(async () => {
     if (!lensOn && accountHasPick === false) {
       const fallback = (["stella", ...options.map((option) => option.id), "apikey"] as const).find(
         (id) => connected[id],
       );
       if (fallback) await applyOption(fallback);
     }
-    onAnswer("done");
-  }, [accountHasPick, applyOption, connected, lensOn, onAnswer, options]);
+  }, [accountHasPick, applyOption, connected, lensOn, options]);
+
+  const continueWithSelection = useCallback(async (next: () => void) => {
+    await ensureSelection();
+    next();
+  }, [ensureSelection]);
 
   const claudeReady = claudeLocal.loaded && claudeLocal.cliInstalled && claudeLocal.signedIn;
   useEffect(() => {
@@ -405,7 +409,8 @@ export function useSignInCard({
     optionDetail,
     rowAction,
     handleRow: (id: SignInOptionId) => void handleRow(id),
-    handleContinue: () => void handleContinue(),
+    startChatting: (start: () => void) => void continueWithSelection(start),
+    openExtras: () => void continueWithSelection(() => onAnswer("done")),
     handleCancel,
     signIn: !selfHosted && stellaAvailable && !signedIn ? () => setAuthOpen(true) : null,
     apiKeysAvailable,

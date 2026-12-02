@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { activityIndicatorTransition, selectActivityIndicatorLabel, ACTIVITY_INDICATOR_SPAWN_BEAT_MS, type ActivityIndicatorPhase } from "@stella/contracts/activity-indicator";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { countPausedActivityRows, deriveRunningActivityIndicatorEntries } from "@/features/chat/lib/event-transforms";
+import { countPausedActivityRows } from "@/features/chat/lib/event-transforms";
 import { pickWorkingIndicatorToolPose } from "@/features/chat/working-indicator-state";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { useT, useTPlural } from "@/shared/i18n";
@@ -30,12 +30,13 @@ export const ShellTopBarActivity = memo(function ShellTopBarActivity({ width, on
   const tasks = chat.conversation.tasks;
   const windowFocused = useWindowFocus();
 
-  const running = useMemo(() => deriveRunningActivityIndicatorEntries(tasks), [tasks]);
-  const count = running.length;
-  const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const pausedCount = useMemo(() => countPausedActivityRows(tasks), [tasks]);
   const conversationId = useUiState().state.conversationId;
   const board = useActivityBoard(conversationId, tasks);
+  // The pill counts what spins under Working in its menu, so its number and the list always agree.
+  const running = board.workingEntries;
+  const count = running.length;
+  const label = selectActivityIndicatorLabel(running, (total) => tPlural("app.chat.activityPill.tasksInProgress", total));
   const needsYouCount = board.board.needsYou.length;
   const [phase, setPhase] = useState<ActivityIndicatorPhase>(count > 0 ? "working" : "idle");
   const [pop, setPop] = useState(0);

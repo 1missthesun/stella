@@ -149,8 +149,8 @@ export const applyBoard = (
       // computer's, overlaid by the devices) can't be read here: a working topic linked to them
       // goes by what the device saw, held to the revision it saw.
       const known = tasks ? (item.tasks ?? []).filter((id) => tasks[id] !== undefined) : [];
-      if (tasks && known.length > 0 && boardItemShownState({ ...item, tasks: known }, tasks) === "working") return false;
-      const shown = tasks ? boardItemShownState(item, tasks) : undefined;
+      if (tasks && known.length > 0 && boardItemShownState({ ...item, tasks: known }, tasks, ctx.now) === "working") return false;
+      const shown = tasks ? boardItemShownState(item, tasks, ctx.now) : undefined;
       if (shown !== undefined) return shown === "done";
       return item.state === "done" || (item.state === "working" && (item.tasks?.length ?? 0) > 0);
     },

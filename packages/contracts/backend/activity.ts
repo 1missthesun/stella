@@ -40,6 +40,11 @@ export const BOARD_AGING = {
   doneVisibleMs: DAY,
   doneVisibleCount: 5,
   doneArchiveMs: 7 * DAY,
+  /**
+   * A working topic with nothing to show it's still running (no task linked, or none of its tasks
+   * known anywhere) is taken at its word this long after it was set working, then rests as parked.
+   */
+  workingUnbackedMs: HOUR,
 } as const;
 
 /** One topic on the board, as stored. */
@@ -55,6 +60,11 @@ export type BoardItem = {
   seq?: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * When work on it last started: added as working, set working again, or given tasks. A linked task
+   * that reported after this did the work, even once it took on more (absent: since `createdAt`).
+   */
+  workingSince?: number;
   /** Goes up by one with every change to the item (absent: never changed since it was added). */
   rev?: number;
 };
@@ -104,6 +114,11 @@ export type BoardTaskStatus = {
   result?: string;
   /** When it finished. */
   finishedAt?: number;
+  /**
+   * When it last reported, even if it has started on more since (a long-lived task given one topic
+   * after another): a topic set working before that report is done.
+   */
+  reportedAt?: number;
 };
 
 export type ActivitySnapshot = {
@@ -197,20 +212,42 @@ export const boardIdHighWater = (items: readonly Pick<BoardItem, "id">[]): numbe
   return max;
 };
 
+/** Whether a linked task finished this topic's work: it ended, or it reported since the topic was set working. */
+const linkedTaskDone = (item: BoardItem, task: BoardTaskStatus): boolean =>
+  TERMINAL.has(task.status) || (task.reportedAt !== undefined && task.reportedAt >= (item.workingSince ?? item.createdAt));
+
 /**
  * What the board shows for an item now: its stored state, except a working topic whose linked tasks
- * all finished (done, or needing the person when one failed). Undefined when a linked task's state
- * isn't known here, so whether it's finished can't be told.
+ * all finished their work on it (done, or needing the person when one failed). A working topic with
+ * nothing behind it (no task linked, or tasks no one knows) rests as parked once
+ * `BOARD_AGING.workingUnbackedMs` passed since it was set working. Undefined while a linked task's
+ * state isn't known here yet, so whether it's finished can't be told.
  */
 export const boardItemShownState = (
   item: BoardItem,
   tasks: Readonly<Record<string, BoardTaskStatus>>,
+  now: number,
 ): BoardState | undefined => {
-  if (item.state !== "working" || !item.tasks || item.tasks.length === 0) return item.state;
-  const linked = item.tasks.map((id) => tasks[id]);
-  if (linked.some((task) => task === undefined)) return undefined;
-  if (!linked.every((task) => TERMINAL.has(task!.status))) return "working";
-  return linked.some((task) => task!.status === "failed") ? "needs_you" : "done";
+  if (item.state !== "working") return item.state;
+  const unbacked = now - (item.workingSince ?? item.updatedAt) > BOARD_AGING.workingUnbackedMs;
+  const ids = item.tasks ?? [];
+  if (ids.length === 0) return unbacked ? "parked" : "working";
+  let unknown = false;
+  let finished = 0;
+  let failed = false;
+  for (const id of ids) {
+    const task = tasks[id];
+    if (!task) {
+      unknown = true;
+      continue;
+    }
+    if (!linkedTaskDone(item, task)) return "working";
+    finished += 1;
+    if (task.status === "failed") failed = true;
+  }
+  if (unknown && !unbacked) return undefined;
+  if (finished === 0) return "parked";
+  return failed ? "needs_you" : "done";
 };
 
 const validSeq = (seq: unknown): number | undefined =>
@@ -274,6 +311,7 @@ export const applyBoardOps = (
         ...(seq !== undefined ? { seq } : {}),
         createdAt: now,
         updatedAt: now,
+        ...(op.state === "working" ? { workingSince: now } : {}),
       });
       results.push({ id, ok: true, added: true });
       continue;
@@ -337,6 +375,10 @@ export const applyBoardOps = (
       if (tasks.length > 0) next.tasks = tasks;
       else delete next.tasks;
     }
+    // Set working (again), or handed to other tasks: what its tasks reported before is not this work.
+    const tasksChanged = tasks !== undefined && (item.tasks ?? []).join("\n") !== tasks.join("\n");
+    if (next.state !== "working") delete next.workingSince;
+    else if (op.state === "working" || tasksChanged || item.state !== "working") next.workingSince = now;
     items[index] = next;
     results.push({ id: op.id, ok: true });
   }
@@ -608,12 +650,14 @@ const SUBSTANTIAL_NOTE_CHARS = 16;
  */
 const finishedNote = (
   item: BoardItem,
-  linked: readonly BoardTaskStatus[],
+  tasks: Readonly<Record<string, BoardTaskStatus>>,
   steps: ActivitySnapshot["steps"] | undefined,
 ): string | undefined => {
-  const report = firstLine(linked[0]?.result)?.replace(REPORT_LABEL_RE, "").trim();
+  // A task that reported on this topic and went on to more work: its result and checklist are that work's.
+  const ended = (item.tasks ?? []).filter((id) => boardTaskFinished(tasks[id]));
+  const report = firstLine(tasks[ended[0] ?? ""]?.result)?.replace(REPORT_LABEL_RE, "").trim();
   if (report && report.length >= SUBSTANTIAL_NOTE_CHARS) return report;
-  const outcomes = (item.tasks ?? []).flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
+  const outcomes = ended.flatMap((id) => (steps?.[id]?.steps ?? []).filter((step) => step.status === "done" && step.outcome));
   const lastOutcome = outcomes.at(-1)?.outcome ? plainLine(outcomes.at(-1)!.outcome!) : undefined;
   return lastOutcome || report || undefined;
 };
@@ -647,17 +691,20 @@ export const presentBoard = (
     let shownState = item.state;
     let shownNote = item.note;
     let finishedAt = item.updatedAt;
-    const derived = boardItemShownState(item, tasks);
+    const derived = boardItemShownState(item, tasks, now);
     if (item.state === "working" && derived !== undefined && derived !== "working") {
-      const linked = (item.tasks ?? []).map((id) => tasks[id]!);
+      const linked = (item.tasks ?? []).map((id) => tasks[id]).filter((task): task is BoardTaskStatus => task !== undefined);
       const failed = linked.find((task) => task.status === "failed");
-      if (failed) {
+      if (derived === "parked") {
+        // Nothing shows it running: it rests where topics nothing runs on go.
+        shownState = "parked";
+      } else if (failed) {
         shownState = "needs_you";
         shownNote = `${failed.title ?? "The task"} failed`;
       } else {
         shownState = "done";
-        shownNote = finishedNote(item, linked, steps) ?? item.note;
-        finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? item.updatedAt));
+        shownNote = finishedNote(item, tasks, steps) ?? item.note;
+        finishedAt = Math.max(item.updatedAt, ...linked.map((task) => task.finishedAt ?? task.reportedAt ?? item.updatedAt));
       }
     }
     // Stored text predates plain writes, and a report's line is the agent's markdown: rows show plain text.

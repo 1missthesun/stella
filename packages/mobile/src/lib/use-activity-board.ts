@@ -9,6 +9,7 @@ import {
   type PresentedBoard,
   type TaskStep,
 } from "@stella/contracts/backend/activity";
+import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { useBackendView } from "./backend";
 import { useActivityHubSelector, type ActivityHubData } from "./main-shell-store";
 import type { MobileTask } from "../types";
@@ -43,6 +44,8 @@ export type MobileActivityBoard = {
   tasks: readonly MobileTask[];
   /** Running top-level tasks no shown topic links to. */
   unlinkedRunning: readonly MobileTask[];
+  /** What shows under Working (its topics, then those tasks), as the status header counts it. */
+  workingEntries: readonly ActivityIndicatorEntry[];
   itemCount: number;
 };
 
@@ -70,6 +73,10 @@ export function useActivityBoard(): MobileActivityBoard {
     const unlinkedRunning = tasks.filter((task) => task.status === "running" && !task.parentAgentId && !linked.has(task.id));
     const itemCount =
       board.needsYou.length + board.working.length + board.parked.length + board.parkedOlder.length + board.done.length;
-    return { conversationId, board, steps, tasks, unlinkedRunning, itemCount };
+    const workingEntries = [
+      ...board.working.map((item) => ({ id: `board:${item.id}`, title: item.title })),
+      ...unlinkedRunning.map((task) => ({ id: task.id, title: task.title.trim() })),
+    ];
+    return { conversationId, board, steps, tasks, unlinkedRunning, workingEntries, itemCount };
   }, [conversationId, snapshot, tasks, now]);
 }

@@ -734,6 +734,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         onToggle={toggleBoardItem}
         {...(boardConversationId === conversationId ? { onDismiss: dismissBoardItem } : {})}
         dot={dot}
+        taskLine={item.shownState !== "working" || board.taskLineItems.has(item.id)}
         onNavigate={onNavigate}
       />
     ) : null;

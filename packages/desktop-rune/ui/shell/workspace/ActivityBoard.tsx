@@ -16,12 +16,13 @@ import {
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { stableStringify } from "@stella/contracts/backend/client";
-import type { TaskItem } from "@/features/chat/lib/event-transforms";
+import { deriveRunningActivityIndicatorEntries, type TaskItem } from "@/features/chat/lib/event-transforms";
+import type { ActivityIndicatorEntry } from "@stella/contracts/activity-indicator";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
 import { Icon, Icons, type IconData } from "../../kit";
 import { mixOklch, useTokens } from "../../theme";
 import { stripLook, useActivityScale, useActivityText } from "./activity-rows";
-import { boardItemLeaving, settleLeaving, useBoardDismissals } from "./board-dismissals";
+import { boardItemLeaving, hiddenTaskIds, settleLeaving, useBoardDismissals } from "./board-dismissals";
 import { ROW_GLYPHS, STATUS_GLYPHS } from "./status-glyphs";
 
 const EMPTY_SNAPSHOT: ActivitySnapshot = { items: [], steps: {}, tasks: {} };
@@ -53,6 +54,16 @@ export type ActivityBoardModel = {
   linkedTaskIds: ReadonlySet<string>;
   /** Items the board shows. */
   itemCount: number;
+  /**
+   * What spins under Working, as the activity pill counts it: the working topics, then running
+   * tasks no shown topic stands for (and the user didn't clear).
+   */
+  workingEntries: readonly ActivityIndicatorEntry[];
+  /**
+   * Working topics that show their task's live line. Several topics handed to one task share its
+   * line; only the newest shows it, the rest their own notes.
+   */
+  taskLineItems: ReadonlySet<string>;
   /**
    * The conversation the shown board belongs to; `null` while it is still the previous
    * conversation's (kept on screen while the new one loads). Dismiss and Clear done act on this one
@@ -94,9 +105,23 @@ export function useActivityBoard(conversationId: string | null | undefined, task
     const shown = [...board.needsYou, ...board.working, ...board.done];
     for (const item of shown) for (const id of item.tasks ?? []) linkedTaskIds.add(id);
     const itemCount = shown.length + board.parked.length + board.parkedOlder.length;
-    return { board, steps, linkedTaskIds, itemCount, conversationId: boardConversationId };
+    const hidden = conversationId ? hiddenTaskIds(conversationId) : new Set<string>();
+    const workingEntries = [
+      ...board.working.map((item) => ({ id: `board:${item.id}`, title: item.title })),
+      ...deriveRunningActivityIndicatorEntries(tasks, new Set([...linkedTaskIds, ...hidden])),
+    ];
+    const taskLineItems = new Set<string>();
+    const lineTasks = new Set<string>();
+    // Newest first, so the topic most recently handed to a task carries its line.
+    for (const item of board.working) {
+      const task = item.tasks?.[0];
+      if (task === undefined || lineTasks.has(task)) continue;
+      lineTasks.add(task);
+      taskLineItems.add(item.id);
+    }
+    return { board, steps, linkedTaskIds, itemCount, workingEntries, taskLineItems, conversationId: boardConversationId };
     // `dismissals` changes when an item starts leaving the board.
-  }, [snapshot, tasks, now, boardConversationId, dismissals]);
+  }, [snapshot, tasks, now, conversationId, boardConversationId, dismissals]);
 }
 
 /** The loaded message the item came up in, for opening it in focus. */
@@ -230,6 +255,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   onToggle,
   onDismiss,
   dot = false,
+  taskLine = true,
   onNavigate,
 }: {
   item: PresentedBoardItem;
@@ -241,6 +267,8 @@ export const BoardItemRow = memo(function BoardItemRow({
   onToggle: (id: string, next: boolean) => void;
   onDismiss?: (item: PresentedBoardItem) => void;
   dot?: boolean;
+  /** Whether a working row shows its task's live line (another topic on the same task may carry it). */
+  taskLine?: boolean;
   onNavigate?: () => void;
 }) {
   const t = useTokens();
@@ -254,17 +282,22 @@ export const BoardItemRow = memo(function BoardItemRow({
   const working = item.shownState === "working";
   const finished = item.shownState === "done";
   const checklists = linked
+    // A topic that's done doesn't show the checklist of a task that reported on it and went on to other work.
+    .filter((id) => !finished || tasks.find((entry) => entry.id === id)?.status !== "running")
     .map((id) => ({ id, steps: steps[id] }))
     .filter((entry): entry is { id: string; steps: readonly TaskStep[] } => Boolean(entry.steps?.length))
     // A topic that's done never spins on a step its task left marked running.
     .map((entry) => (finished ? { ...entry, steps: settleFinishedSteps(entry.steps) } : entry));
   const expandable = checklists.length > 0;
   const task = linked.length > 0 ? tasks.find((entry) => entry.id === linked[0]) : undefined;
-  const line = working
+  // A task's status that only names the task (or the topic) says nothing under the topic's title.
+  const status = task?.statusText ? plainLine(task.statusText) : "";
+  const liveStatus = status && status !== plainLine(task?.description ?? "") && status !== item.title ? status : undefined;
+  const line = working && taskLine
     ? // With a checklist, the step it's on; between steps, nothing (the checklist is the plan).
       expandable
       ? currentStepText(checklists[0]?.steps)
-      : (task?.statusText ? plainLine(task.statusText) || item.shownNote : item.shownNote)
+      : (liveStatus ?? item.shownNote)
     : item.shownNote;
   // Open, the checklist says what the line said.
   const lineShown = Boolean(line) && !(expanded && line && inChecklists(line, checklists));

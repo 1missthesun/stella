@@ -4,7 +4,7 @@
 import type { ActivitySnapshot, BoardTaskStatus } from "@stella/contracts/backend/activity";
 import { BOARD_LIMITS } from "@stella/contracts/backend/activity";
 import { createActivityDomain, readActivity as readStoredActivity, type ActivityTaskSource } from "@stella/owner-store/domains/activity";
-import { placementRemoteThreadAgentId } from "@stella/contracts/placement-thread-id";
+import { isPlacementThreadId, placementRemoteThreadAgentId } from "@stella/contracts/placement-thread-id";
 import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 import { endedWaiting, resultTextOf } from "./agent-reports.js";
 
@@ -35,18 +35,46 @@ const taskStatus = (row: ThreadRow): BoardTaskStatus => {
   };
 };
 
-/** What the account knows of the tasks the board and the checklists name, by thread id or its device alias. */
+const THREAD_COLUMNS = "thread_id, description, status, result_json, updated_at";
+/** Ids per lookup, under the store's limit on bound values. */
+const LOOKUP_CHUNK = 50;
+const NON_TERMINAL = new Set<BoardTaskStatus["status"]>(["running", "waiting"]);
+
+/**
+ * When a task last reported (its attempts each report once, when they end). A task that took on
+ * more work since is running again, but the topics it reported on are done.
+ */
+const lastReportAt = (db: OwnerDbReader, threadId: string): number | undefined =>
+  db.one<{ at: number | null }>("SELECT MAX(created_at) AS at FROM agent_report_outbox WHERE thread_id = ? AND kind = 'report'", threadId)?.at ?? undefined;
+
+/**
+ * What the account knows of the tasks the board and the checklists name, by thread id or its device
+ * alias. Each is read by its id, however long ago it ran or however many tasks the chat had since:
+ * a topic whose task left a newest-tasks window would otherwise never learn it finished.
+ */
 const readTasks = (db: OwnerDbReader, conversationId: string, wanted: ReadonlySet<string>): ActivitySnapshot["tasks"] => {
   const tasks: ActivitySnapshot["tasks"] = {};
   if (wanted.size === 0) return tasks;
-  for (const row of db.all<ThreadRow>(
-    "SELECT thread_id, description, status, result_json, updated_at FROM agent_threads WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 200",
-    conversationId,
-  )) {
-    const direct = wanted.has(row.thread_id);
-    const alias = direct ? undefined : placementRemoteThreadAgentId(row.thread_id);
-    if (direct) tasks[row.thread_id] = taskStatus(row);
-    else if (alias && wanted.has(alias)) tasks[alias] = taskStatus(row);
+  const add = (key: string, row: ThreadRow) => {
+    const status = taskStatus(row);
+    const reportedAt = NON_TERMINAL.has(status.status) ? lastReportAt(db, row.thread_id) : undefined;
+    tasks[key] = reportedAt === undefined ? status : { ...status, reportedAt };
+  };
+  const direct = [...wanted].filter((id) => !isPlacementThreadId(id));
+  for (let i = 0; i < direct.length; i += LOOKUP_CHUNK) {
+    const chunk = direct.slice(i, i + LOOKUP_CHUNK);
+    for (const row of db.all<ThreadRow>(`SELECT ${THREAD_COLUMNS} FROM agent_threads WHERE thread_id IN (${chunk.map(() => "?").join(", ")})`, ...chunk)) add(row.thread_id, row);
+  }
+  const aliases = new Set([...wanted].filter(isPlacementThreadId));
+  if (aliases.size > 0) {
+    // A device's own id for a task placed on it: only the chat's tasks placed on a computer can have one.
+    for (const row of db.all<ThreadRow>(`SELECT ${THREAD_COLUMNS} FROM agent_threads WHERE conversation_id = ? AND executor_device_id IS NOT NULL`, conversationId)) {
+      const alias = placementRemoteThreadAgentId(row.thread_id);
+      if (!aliases.has(alias)) continue;
+      add(alias, row);
+      aliases.delete(alias);
+      if (aliases.size === 0) break;
+    }
   }
   return tasks;
 };

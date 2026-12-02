@@ -872,9 +872,19 @@ static HANDLE openNul() {
 static thread_local DWORD tChildPriority = 0;
 
 static CmdResult runCmd(const vector<wstring> &argv, const wstring &cwd, const Env &env, const wstring &outputFile = L"",
-                        double timeoutSeconds = 0, const wstring &rawCmdline = L"", bool keepBackground = false) {
+                        double timeoutSeconds = 0, const wstring &rawCmdline = L"", bool keepBackground = false,
+                        const wstring &inputFile = L"") {
     CmdResult r;
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
+    HANDLE input = nullptr;
+    if (!inputFile.empty()) {
+        input = CreateFileW(inputFile.c_str(), GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING,
+                            FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (input == INVALID_HANDLE_VALUE) {
+            DWORD error = GetLastError();
+            fail(format("could not open %s for reading (error %lu)", utf8(inputFile).c_str(), error));
+        }
+    }
     HANDLE nul = openNul();
     HANDLE outRead = nullptr, outWrite = nullptr, errRead = nullptr, errWrite = nullptr, logH = INVALID_HANDLE_VALUE;
     if (!outputFile.empty()) {
@@ -903,9 +913,10 @@ static CmdResult runCmd(const vector<wstring> &argv, const wstring &cwd, const E
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
     wstring cmdline = rawCmdline.empty() ? commandLine(argv) : rawCmdline;
-    bool started = createProcess(argv[0], cmdline, cwd, env, nul, outWrite, errWrite,
+    bool started = createProcess(argv[0], cmdline, cwd, env, input ? input : nul, outWrite, errWrite,
                                  CREATE_NO_WINDOW | CREATE_SUSPENDED | tChildPriority, &pi);
     DWORD startError = GetLastError();
+    if (input) CloseHandle(input);
     if (outputFile.empty()) {
         CloseHandle(outWrite);
         CloseHandle(errWrite);
@@ -2854,11 +2865,12 @@ static bool adoptGit() {
     return true;
 }
 
-static void extractZip(const wstring &archive, const wstring &dir) {
-    // tar.exe (bsdtar) ships with Windows 10 1803 and later and reads zips.
+static void extractArchive(const wstring &archive, const wstring &dir) {
+    // Windows bsdtar narrows path arguments to the ANSI code page. Open the
+    // archive and set the working directory through the wide Windows APIs.
     wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
     mkdirs(dir);
-    CmdResult r = runCmd({tar, L"-xf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
+    CmdResult r = runCmd({tar, L"-xf", L"-"}, dir, baseEnvironment(), L"", 600, L"", false, archive);
     if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
 }
 
@@ -2870,7 +2882,7 @@ static bool unpackGitArchive(const wstring &staging) {
     ULONGLONG started = GetTickCount64();
     try {
         download(asset.url, archive, asset.sha256);
-        extractZip(archive, staging);
+        extractArchive(archive, staging);
         DeleteFileW(archive.c_str());
         if (!exists(staging + L"\\cmd\\git.exe")) fail("the archive has no cmd\\git.exe");
         // What the self-extractor runs once it has unpacked (its RunProgram): /dev, /etc and
@@ -2901,6 +2913,16 @@ static bool unpackGitArchive(const wstring &staging) {
     }
 }
 
+static bool moveWithRetry(const wstring &from, const wstring &to);
+
+static void placeGit(const wstring &staging, const wstring &root) {
+    removeTree(root);
+    if (!moveWithRetry(staging, root))
+        fail(format("Could not move git into place (error %lu).", GetLastError()));
+    if (!adoptGit()) fail("The installed PortableGit is missing cmd\\git.exe.");
+    LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
+}
+
 // showProgress is false on hydration's thread (Stella already open).
 static void ensureGit(bool showProgress = true) {
     if (adoptGit()) return;
@@ -2910,9 +2932,7 @@ static void ensureGit(bool showProgress = true) {
     wstring staging = P.runtimes() + L"\\.git-" + wide(kGitVersion) + L".partial";
     removeTree(staging);
     if (unpackGitArchive(staging)) {
-        removeTree(root);
-        if (!MoveFileExW(staging.c_str(), root.c_str(), 0) || !adoptGit()) fail("Could not move git into place.");
-        LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
+        placeGit(staging, root);
         return;
     }
     const Asset &asset = kGitAssets[nativeArm64() ? 1 : 0];
@@ -2925,9 +2945,7 @@ static void ensureGit(bool showProgress = true) {
     if (r.code != 0 || !exists(staging + L"\\cmd\\git.exe"))
         fail(format("Could not unpack git (exit %lu):\n%s", r.code, lastLines(r.err, 10).c_str()));
     DeleteFileW(archive.c_str());
-    removeTree(root);
-    if (!MoveFileExW(staging.c_str(), root.c_str(), 0) || !adoptGit()) fail("Could not move git into place.");
-    LOG("install: git ready: %s", gGit->run({"--version"}, L"").c_str());
+    placeGit(staging, root);
 }
 
 
@@ -2995,7 +3013,7 @@ static void installBun(const string &version, const string &url, const string &s
         download(url, archive, sha);
         wstring staging = P.runtimes() + L"\\.bun-" + wide(version) + L".partial";
         removeTree(staging);
-        extractZip(archive, staging);
+        extractArchive(archive, staging);
         wstring memberPath = staging + L"\\" + wide(member);
         std::replace(memberPath.begin(), memberPath.end(), L'/', L'\\');
         mkdirs(dir);
@@ -3164,7 +3182,7 @@ static void installEngineAsset(const string &version, const string &url, const s
         if (!member.empty()) {
             wstring staging = P.runtimes() + L"\\.stella-engine-" + wide(version) + L".partial";
             removeTree(staging);
-            extractZip(downloaded, staging);
+            extractArchive(downloaded, staging);
             wstring memberPath = staging + L"\\" + wide(member);
             std::replace(memberPath.begin(), memberPath.end(), L'/', L'\\');
             if (!MoveFileExW(memberPath.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING))
@@ -6516,14 +6534,6 @@ static string bundleResolve(const string &manifest, const string &ref) {
     return manifest.substr(0, slash) + (isURL(manifest) ? "/" : "\\") + ref;
 }
 
-// Windows' own bsdtar reads .tar.gz.
-static void extractTarGz(const wstring &archive, const wstring &dir) {
-    wstring tar = envVar(L"SystemRoot") + L"\\System32\\tar.exe";
-    mkdirs(dir);
-    CmdResult r = runCmd({tar, L"-xzf", archive, L"-C", dir}, L"", baseEnvironment(), L"", 600);
-    if (r.code != 0) fail(format("Could not unpack %s: %s", utf8(archive).c_str(), trim(r.err).c_str()));
-}
-
 // Defender and the indexer briefly hold files just written; a rename right
 // after waits them out.
 static bool moveWithRetry(const wstring &from, const wstring &to) {
@@ -6608,7 +6618,7 @@ static void bundleInstall(const string &manifest) {
         ULONGLONG unpacking = GetTickCount64();
         removeTree(staging);
         mkdirs(P.installRoot());
-        extractTarGz(archive, staging);
+        extractArchive(archive, staging);
         LOG("install: unpacked the app bundle in %.1fs", (GetTickCount64() - unpacking) / 1000.0);
         if (!moveWithRetry(staging, P.app()))
             fail(format("could not move the app into place (error %lu)", GetLastError()));

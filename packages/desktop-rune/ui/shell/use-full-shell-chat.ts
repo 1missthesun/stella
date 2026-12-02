@@ -8,7 +8,6 @@ import {
 } from "react";
 import { deriveComposerState } from "@/features/chat/composer-context";
 import { canSubmitDraft } from "@/features/chat/chat-column-types";
-import { conversationTabs } from "@/features/chat/services/conversation-tabs-store";
 import { useConversationActivity } from "@/features/chat/hooks/use-conversation-activity";
 import { newestSequence, placeInConversation } from "@/features/chat/lib/message-order";
 import { useConversationDisplayMessages } from "@/features/chat/hooks/use-conversation-display-messages";
@@ -184,35 +183,25 @@ export function useFullShellChat({
   ]);
   useEffect(() => {
     const previousConversationId = previousComposerConversationIdRef.current;
-    if (previousConversationId === activeConversationId) return;
+    if (!activeConversationId || previousConversationId === activeConversationId) return;
     if (previousConversationId) {
-      const remainsOpen = conversationTabs
-        .getSnapshot()
-        .tabs.some((tab) => tab.conversationId === previousConversationId);
-      if (remainsOpen) {
-        composerTabMemory.set(previousConversationId, {
-          message: composerMessageStore.getSnapshot(),
-          chatContext,
-          selectedText,
-        });
-      }
+      composerTabMemory.set(previousConversationId, {
+        message: composerMessageStore.getSnapshot(),
+        chatContext,
+        selectedText,
+      });
     }
-    if (activeConversationId) {
-      const remembered = composerTabMemory.take(activeConversationId);
-      const pendingDraft = remembered?.message
-        ? null
-        : takePendingComposerDraft();
-      pendingAutoSendTextRef.current = pendingDraft?.send
-        ? pendingDraft.text
-        : null;
-      const cameFromAnother = previousConversationId !== null;
-      if (cameFromAnother || remembered || pendingDraft) {
-        setMessage(remembered?.message ?? pendingDraft?.text ?? "");
-        setChatContext(remembered?.chatContext ?? null);
-        setSelectedText(remembered?.selectedText ?? null);
-      }
-      composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
+    const remembered = composerTabMemory.take(activeConversationId);
+    const pendingDraft = remembered?.message ? null : takePendingComposerDraft();
+    pendingAutoSendTextRef.current = pendingDraft?.send ? pendingDraft.text : null;
+    const cameFromAnother = previousConversationId !== null;
+    if (cameFromAnother || remembered || pendingDraft) {
+      setMessage(remembered?.message ?? pendingDraft?.text ?? "");
     }
+    // On relaunch the capture service restores attachments separately from draft text.
+    if (cameFromAnother || remembered?.chatContext) setChatContext(remembered?.chatContext ?? null);
+    if (cameFromAnother || remembered?.selectedText) setSelectedText(remembered?.selectedText ?? null);
+    composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
     previousComposerConversationIdRef.current = activeConversationId;
   }, [
     activeConversationId,
@@ -230,16 +219,6 @@ export function useFullShellChat({
       composerTabMemory.keepText(activeConversationId, composerMessageStore.getSnapshot());
     });
   }, [activeConversationId, composerMessageStore]);
-  useEffect(
-    () =>
-      conversationTabs.subscribe(() => {
-        const openIds = new Set(
-          conversationTabs.getSnapshot().tabs.map((tab) => tab.conversationId),
-        );
-        composerTabMemory.keepOnly(openIds);
-      }),
-    [],
-  );
   const localMessageFeed = useConversationMessages(
     ownConversationId ?? undefined,
   );

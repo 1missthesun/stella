@@ -59,19 +59,6 @@ export const composerTabMemory = {
     contexts.delete(conversationId);
     return memory;
   },
-  keepOnly(openConversationIds: ReadonlySet<string>) {
-    texts.set((known) => {
-      const kept = Object.entries(known).filter(([id]) =>
-        openConversationIds.has(id),
-      );
-      return kept.length === Object.keys(known).length
-        ? known
-        : Object.fromEntries(kept);
-    });
-    for (const id of contexts.keys()) {
-      if (!openConversationIds.has(id)) contexts.delete(id);
-    }
-  },
   clear() {
     texts.set({});
     contexts.clear();

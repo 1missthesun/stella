@@ -6,7 +6,6 @@ import { UsageNudges } from "@/features/nudges/UsageNudges";
 import { useChatComposer, useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { OPEN_CONNECT_DIALOG_EVENT } from "@/global/integrations/connect-action";
-import { conversationTabs } from "@/features/chat/services/conversation-tabs-store";
 import { setNotificationAccountScope } from "@/features/notifications/notification-store";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useShellConversationSource } from "@/global/auth/hooks/use-shell-conversation-source";
@@ -258,13 +257,6 @@ export function RootLayout() {
       retireCloudExecutionClientAuthority(settledAccountScope);
     }
     cloudAttachmentsStore.clear();
-    conversationTabs.setAccountScope(
-      isPrivate
-        ? "local"
-        : isCloudConversationReady || cloudSession.isCloudConversationPaused
-          ? accountScope
-          : null,
-    );
     setConversationId(null);
   }, [
     accountScope,

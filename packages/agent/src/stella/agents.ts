@@ -2579,20 +2579,16 @@ export function stellaAgents(host: StellaAgentsHost) {
   const LONG_RUN_SCAN_PAGE = 500;
   const LONG_RUN_SCAN_LIMIT = 20_000;
 
-  /** What a task did since `after`: its tool results and its context handoffs and compactions, in order. */
-  const runMarks = async (harness: Harness, conversationId: ConversationId, after: EntryId | undefined, context: Context) =>
+  /** What a task did from entry `from` on: its tool results and its context handoffs and compactions, in order. */
+  const runMarks = async (harness: Harness, conversationId: ConversationId, from: EntryId, context: Context) =>
     await harness.commit(async (tx) => {
       const marks: Array<"tool" | "reset"> = [];
       let cursor: Parameters<typeof tx.scanEntries>[2];
       let seen = 0;
       do {
-        const page = await tx.scanEntries(
-          { conversationId, order: "ascending", ...(after !== undefined ? { minEntryId: after } : {}) },
-          LONG_RUN_SCAN_PAGE,
-          cursor,
-        );
+        const page = await tx.scanEntries({ conversationId, order: "ascending", minEntryId: from }, LONG_RUN_SCAN_PAGE, cursor);
         for (const entry of page.items) {
-          if (after !== undefined && entry.id <= after) continue;
+          if (entry.id < from) continue;
           if (entry.kind === ToolResultEntry.kind) marks.push("tool");
           else if (entry.kind === CompactionEntry.kind || (entry.kind === ResetEntry.kind && entry.model?.length)) marks.push("reset");
         }
@@ -2602,71 +2598,109 @@ export function stellaAgents(host: StellaAgentsHost) {
       return marks;
     }, context);
 
+  /** The task's logical run now: its first entry and when that was written. Undefined while it is idle. */
+  const logicalRun = async (harness: Harness, conversationId: ConversationId, context: Context) => {
+    const first = (await harness.snapshot(LiveDoc, conversationId, context))?.run?.first;
+    if (first === undefined) return undefined;
+    const record = await harness.commit(async (tx) => (await tx.scanEntries({ conversationId, order: "ascending", minEntryId: first }, 1)).items[0], context);
+    const at = record?.id === first ? record.model?.[0]?.timestamp : undefined;
+    return typeof at === "number" && at > 0 ? { first, startedAt: at } : undefined;
+  };
+
+  /** One watch per task conversation, however many deliveries (a starter's notes, steers) are waiting on its run. */
+  const longRunWatches = new Map<ConversationId, { holders: number; stop: () => void }>();
+
   /**
-   * Watches one run of a task for as long as it lasts: its starter hears when it has worked without a break for an hour
-   * (then at 2, 4 and 8 hours, and every 8 hours after), and once if its context keeps resetting with almost no tool
-   * calls in between. Nothing is stopped; the starter decides. Returns the stop for when the run ends.
+   * Watches a task's logical run (the one `LiveDoc.run` names, wherever the task runs) for as long as anything holds
+   * the watch: its starter hears when the run has gone on without a break for an hour (then 2, 4 and 8 hours, and every
+   * 8 hours after), and once if its context keeps resetting with almost no tool calls in between. Timing and keys come
+   * from the run's first entry, so extra messages into the same run or a restart that replays it send nothing twice.
+   * Nothing is stopped; the starter decides. Returns the release for when the holder is done.
    */
   const watchLongRun = async (
     agentConversationId: ConversationId,
-    startedAt: number,
+    _heldSince: number,
     context: Context,
   ): Promise<(() => void) | undefined> => {
     const harness = boundHarness;
     if (!harness) return undefined;
+    const held = longRunWatches.get(agentConversationId);
+    const release = (watch: { holders: number; stop: () => void }) => () => {
+      watch.holders -= 1;
+      if (watch.holders > 0 || longRunWatches.get(agentConversationId) !== watch) return;
+      longRunWatches.delete(agentConversationId);
+      watch.stop();
+    };
+    if (held) {
+      held.holders += 1;
+      return release(held);
+    }
     const self = await roleOf(harness, agentConversationId, context).catch(() => undefined);
     const threadId = self?.threadId;
     if (!self || !threadId || self.agentType === "orchestrator") return undefined;
-    const after = await harness
-      .commit(async (tx) => (await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 1)).items[0]?.id, context)
-      .catch(() => undefined);
+    if (longRunWatches.has(agentConversationId)) return await watchLongRun(agentConversationId, _heldSince, context);
     let ended = false;
-    let checkIns = 0;
-    let stallTold = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async (): Promise<void> => {
-      const ranMs = Date.now() - startedAt;
-      const index = checkIns;
+    // What was told for the run under way: reset when a new run starts.
+    let run: { first: EntryId; startedAt: number; checkIns: number; stallTold: boolean } | undefined;
+    const tick = async (): Promise<number> => {
+      const now = await logicalRun(harness, agentConversationId, BACKGROUND_CONTEXT);
+      if (!now) return LONG_RUN_STALL_CHECK_MS;
+      if (run?.first !== now.first) {
+        // A run first watched already past some check-ins (a restart, a holder that came late) owes only the latest.
+        let checkIns = 0;
+        while (Date.now() - now.startedAt >= longRunCheckInAt(checkIns + 1)) checkIns += 1;
+        run = { ...now, checkIns, stallTold: false };
+      }
+      const current = run;
+      const ranMs = Date.now() - current.startedAt;
+      const index = current.checkIns;
       const due = ranMs >= longRunCheckInAt(index);
-      // Counted as soon as it is due, so a check-in that can't be sent is skipped rather than retried at once.
-      if (due) checkIns += 1;
-      if (!due && stallTold) return;
-      const progress = longRunProgressOf(await runMarks(harness, agentConversationId, after, BACKGROUND_CONTEXT));
-      const stalled = !stallTold && progress.stalledResets >= STALLED_RESETS_TOLD;
-      if (!due && !stalled) return;
-      if (ended) return;
+      if (due) current.checkIns += 1;
+      const untilNext = () => Math.max(1_000, current.startedAt + longRunCheckInAt(current.checkIns) - Date.now());
+      if (!due && current.stallTold) return untilNext();
+      const progress = longRunProgressOf(await runMarks(harness, agentConversationId, current.first, BACKGROUND_CONTEXT));
+      const stalled = !current.stallTold && progress.stalledResets >= STALLED_RESETS_TOLD;
+      if ((!due && !stalled) || ended) return Math.min(untilNext(), LONG_RUN_STALL_CHECK_MS);
       const role = await roleOf(harness, agentConversationId, BACKGROUND_CONTEXT);
       const home = role.parentConversationId as ConversationId | undefined;
       const record = home === undefined ? undefined : (await harness.snapshot(StellaAgentsDoc, home, BACKGROUND_CONTEXT))?.agents[threadId];
-      if (record && wasStopped(record)) return;
-      if (stalled) stallTold = true;
-      const text = longRunCheckInText({
-        threadId,
-        description: role.description ?? record?.description ?? threadId,
-        ranMs,
-        progress,
-        ...(stalled ? { stalled: true } : {}),
-      });
-      const key = `long-run:${threadId}:${startedAt}:${stalled ? "stalled" : index}`;
-      await tellStarter(harness, agentConversationId, role, key, key, text, BACKGROUND_CONTEXT);
+      if (stalled) current.stallTold = true;
+      if (!(record && wasStopped(record))) {
+        const text = longRunCheckInText({
+          threadId,
+          description: role.description ?? record?.description ?? threadId,
+          ranMs,
+          progress,
+          ...(stalled ? { stalled: true } : {}),
+        });
+        const key = `long-run:${threadId}:${current.first}:${stalled ? "stalled" : index}`;
+        await tellStarter(harness, agentConversationId, role, key, key, text, BACKGROUND_CONTEXT);
+      }
+      return current.stallTold ? untilNext() : Math.min(untilNext(), LONG_RUN_STALL_CHECK_MS);
     };
-    const arm = () => {
+    const arm = (delayMs: number) => {
       if (ended) return;
-      const untilDue = Math.max(0, startedAt + longRunCheckInAt(checkIns) - Date.now());
       timer = setTimeout(() => {
         void tick()
           .catch((error: unknown) => {
             console.warn("[stella-agents] checking in on a long run failed", { threadId, error });
+            return LONG_RUN_STALL_CHECK_MS;
           })
-          .finally(arm);
-      }, stallTold ? untilDue : Math.min(untilDue, LONG_RUN_STALL_CHECK_MS));
+          .then(arm);
+      }, delayMs);
       (timer as { unref?: () => void }).unref?.();
     };
-    arm();
-    return () => {
-      ended = true;
-      clearTimeout(timer);
+    const watch = {
+      holders: 1,
+      stop: () => {
+        ended = true;
+        clearTimeout(timer);
+      },
     };
+    longRunWatches.set(agentConversationId, watch);
+    arm(LONG_RUN_STALL_CHECK_MS);
+    return release(watch);
   };
 
   const settleNotes = async (tx: Tx, agentConversationId: ConversationId): Promise<StellaPendingNote[]> => {

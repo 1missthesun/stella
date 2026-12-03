@@ -20,8 +20,6 @@ const KEPT_PER_CHAT = 40;
  */
 export type SentPlace = { sequence?: number; entry?: number };
 
-const cache = new Map<string, Map<string, SentPlace>>();
-
 const placeNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
@@ -33,9 +31,9 @@ const sentPlaceOf = (value: unknown): SentPlace | undefined => {
   return { ...(sequence !== undefined ? { sequence } : {}), ...(entry !== undefined ? { entry } : {}) };
 };
 
+// Read from the shared ui state each time, never cached: another window of this app may have kept
+// a place for the same chat since.
 const read = (conversationId: string): Map<string, SentPlace> => {
-  const cached = cache.get(conversationId);
-  if (cached) return cached;
   const places = new Map<string, SentPlace>();
   try {
     const stored: unknown = JSON.parse(uiState.getItem(KEY_PREFIX + conversationId) ?? "{}");
@@ -44,8 +42,12 @@ const read = (conversationId: string): Map<string, SentPlace> => {
       if (place) places.set(id, place);
     }
   } catch {}
-  cache.set(conversationId, places);
   return places;
+};
+
+const write = (conversationId: string, places: Map<string, SentPlace>): void => {
+  while (places.size > KEPT_PER_CHAT) places.delete(places.keys().next().value!);
+  uiState.setItem(KEY_PREFIX + conversationId, JSON.stringify(Object.fromEntries(places)));
 };
 
 export const sentPlaces = {
@@ -53,12 +55,23 @@ export const sentPlaces = {
   keep(conversationId: string, messageId: string, sent: SentPlace): void {
     const place = sentPlaceOf(sent);
     if (!place) return;
-    const places = new Map(read(conversationId));
+    const places = read(conversationId);
     places.delete(messageId);
     places.set(messageId, place);
-    while (places.size > KEPT_PER_CHAT) places.delete(places.keys().next().value!);
-    cache.set(conversationId, places);
-    uiState.setItem(KEY_PREFIX + conversationId, JSON.stringify(Object.fromEntries(places)));
+    write(conversationId, places);
+  },
+
+  /**
+   * The message sent as `clientId` is recorded as `recordedId` (the cloud's dispatch id): its place
+   * goes with it, for when the chat is opened again and shows it under that id.
+   */
+  recordedAs(conversationId: string | null, clientId: string, recordedId: string): void {
+    if (!conversationId || clientId === recordedId) return;
+    const places = read(conversationId);
+    const place = places.get(clientId);
+    if (!place || places.has(recordedId)) return;
+    places.set(recordedId, place);
+    write(conversationId, places);
   },
 
   of(conversationId: string | null): ReadonlyMap<string, SentPlace> | undefined {

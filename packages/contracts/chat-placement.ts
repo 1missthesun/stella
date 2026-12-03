@@ -81,10 +81,14 @@ export type QueuedRowView =
   | { kind: "message"; sentAfter?: QueuedPlace }
   | { kind: "other" };
 
-/** By the runtime's entries when both have one (a reply can show from the runtime before it is recorded). */
+/**
+ * By the chat's records when both have one: they number every computer's replies alike, where a
+ * runtime entry is only comparable within the computer that wrote it. A reply this computer's
+ * runtime shows before it is recorded has only its entry, compared with this runtime's own.
+ */
 const finishedAfter = (reply: { entry?: number; sequence?: number }, place: QueuedPlace): boolean => {
-  if (place.entry !== undefined && reply.entry !== undefined) return reply.entry > place.entry;
-  return place.sequence !== undefined && reply.sequence !== undefined && reply.sequence > place.sequence;
+  if (place.sequence !== undefined && reply.sequence !== undefined) return reply.sequence > place.sequence;
+  return place.entry !== undefined && reply.entry !== undefined && reply.entry > place.entry;
 };
 
 /**

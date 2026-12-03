@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   AppSourceActionResult,
   AppSourceCommit,
@@ -41,22 +41,45 @@ const subscribe = (listener: () => void) => {
 export const useAppSourceState = () =>
   useSyncExternalStore(subscribe, () => snapshot);
 
+export const useAutoUpdateAvailable = () => {
+  const state = useAppSourceState();
+  return Boolean(appSourceApi() && state && !state.developerCheckout);
+};
+
 export const useAutoUpdate = () => {
   const actual = useAppSourceState()?.autoUpdate ?? true;
   const [asked, setAsked] = useState<boolean | null>(null);
-  useEffect(() => setAsked(null), [actual]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seqRef = useRef(0);
+  useEffect(() => {
+    if (!saving) setAsked(null);
+  }, [actual, saving]);
   const set = (on: boolean) => {
     const api = window.desktop?.appSource;
     if (!api) return;
+    const seq = ++seqRef.current;
     setAsked(on);
+    setSaving(true);
+    setError(null);
     void api
       .setAutoUpdate(on)
       .then((result) => {
-        if (!result.ok) setAsked(null);
+        if (seq !== seqRef.current) return;
+        setSaving(false);
+        setAsked(null);
+        if (!result.ok) {
+          setError(result.error ?? "Could not save automatic update preference.");
+        }
       })
-      .catch(() => setAsked(null));
+      .catch((err: unknown) => {
+        if (seq !== seqRef.current) return;
+        setSaving(false);
+        setAsked(null);
+        setError(err instanceof Error ? err.message : String(err));
+      });
   };
-  return { on: asked ?? actual, set };
+  return { on: asked ?? actual, saving, error, set };
 };
 
 export const appSourceApi = () => window.desktop?.appSource ?? null;

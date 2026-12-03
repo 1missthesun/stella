@@ -293,6 +293,18 @@ export const MANAGED_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   [GEMINI_3_1_FLASH_LITE_MODEL]: 1_048_576,
 };
 
+/**
+ * Provider options a model keeps when picked explicitly, so a picked model runs
+ * at its own configured effort instead of the role default's model's.
+ */
+export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
+  Record<string, NonNullable<ModeConfig["providerOptions"]>>
+> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_FLASH_MODEL_CONFIG.providerOptions!,
+  [GPT_6_1_TERRA_MODEL]: GPT_6_1_TERRA_MODEL_CONFIG.providerOptions!,
+  [MUSE_EMBER_MODEL]: MUSE_EMBER_MODEL_CONFIG.providerOptions!,
+};
+
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   [MUSE_EMBER_MODEL]: MUSE_EMBER_MAX_OUTPUT_TOKENS,
   [GPT_6_LUNA_MODEL]: GPT_6_LUNA_MAX_OUTPUT_TOKENS,

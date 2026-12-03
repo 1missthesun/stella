@@ -335,7 +335,7 @@ export default function LearnMore() {
             <Link key={releaseKey(entry)} href={`/learn-more/whats-new#${releaseAnchor(entry)}`} className={lm.newsCard}>
               <span className={lm.newsMeta}>
                 <b>{entry.title}</b>
-                <span><ReleaseDate {...releaseDateProps(entry)} /></span>
+                <span><ReleaseDate {...releaseDateProps(entry, "short")} /></span>
               </span>
               <ul>
                 {(entry.highlights ?? []).slice(0, 2).map((item, i) => (

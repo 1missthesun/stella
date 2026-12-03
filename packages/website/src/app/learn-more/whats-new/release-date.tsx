@@ -44,10 +44,11 @@ export function ReleaseDate({
   date,
   at,
   release,
-}: { label: string } & Pick<StellaRelease, "date" | "at" | "release">) {
+  month = "long",
+}: { label: string; month?: "long" | "short" } & Pick<StellaRelease, "date" | "at" | "release">) {
   const inBrowser = useSyncExternalStore(never, () => true, () => false);
   const live = useSyncExternalStore(at || release === undefined ? never : subscribe, () => times, () => null);
   const [entry] = withPublishTimes([{ date, at, release }], live);
   if (!entry?.at) return <>{label}</>;
-  return <time dateTime={entry.at}>{inBrowser ? releaseDateLabel(entry, "en-US") : label}</time>;
+  return <time dateTime={entry.at}>{inBrowser ? releaseDateLabel(entry, "en-US", month) : label}</time>;
 }

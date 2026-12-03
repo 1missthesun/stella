@@ -15,7 +15,13 @@ export type StellaReleaseDemo = {
 };
 
 export type StellaRelease = {
+  /** The release's day (YYYY-MM-DD, or YYYY-MM for an era). Part of its key, so it never changes. */
   date: string;
+  /**
+   * When it was published, as a UTC instant ("2026-12-03T02:13:08Z"). Shown as a time beside the
+   * date, in the reader's own time zone, so releases on the same day can be told apart.
+   */
+  at?: string;
   from?: string;
   title?: string;
   era?: string;
@@ -78,15 +84,32 @@ const utcDate = (iso: string) => {
   return new Date(Date.UTC(year, month - 1, day));
 };
 
+/**
+ * The release's date for a reader: "December 2, 2026, 7:13 PM" when its publish time is known, in
+ * `timeZone` (the reader's own when left out), else its day alone. `time: false` gives the day
+ * alone, the same anywhere (what a page rendered before it knows the reader's zone shows).
+ */
 export const releaseDateLabel = (
   release: StellaRelease,
   locale = "en-US",
   month: "long" | "short" = "long",
+  options: { time?: boolean; timeZone?: string } = {},
 ): string => {
   if (release.date.length === 7) {
     return new Intl.DateTimeFormat(locale, { month, year: "numeric", timeZone: "UTC" }).format(
       utcDate(release.date),
     );
+  }
+  const at = release.at && !release.from && options.time !== false ? new Date(release.at) : null;
+  if (at && !Number.isNaN(at.getTime())) {
+    return new Intl.DateTimeFormat(locale, {
+      month,
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(options.timeZone ? { timeZone: options.timeZone } : {}),
+    }).format(at);
   }
   const format = new Intl.DateTimeFormat(locale, {
     month,
@@ -102,6 +125,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
+    at: "2026-12-03T02:58:18Z",
     title: "Quicker cloud tasks, menus that open on press",
     summary: "Tasks in the cloud start working seconds sooner, menus open the moment you press, and Free chats run on DeepSeek V4.1 Flash.",
     tags: ["Speed", "Fixes"],
@@ -129,6 +153,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-02",
+    at: "2026-12-03T00:36:22Z",
     title: "Faster on Windows, steadier on Linux",
     summary: "Stella on Windows is ready for typing seconds sooner, and on Linux with NVIDIA graphics web pages and previews no longer close the app.",
     tags: ["Speed", "Fixes"],
@@ -149,6 +174,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-02",
+    at: "2026-12-02T19:29:29Z",
     title: "Quicker pictures, steadier sending",
     summary: "Pictures in Files open faster with less memory, and a message that can't be sent stays in the chat with Retry.",
     tags: ["Polish", "Fixes"],
@@ -170,6 +196,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-02",
+    at: "2026-12-02T15:16:42Z",
     title: "Updates while you work",
     summary: "Many updates to Stella now apply while it keeps running, without closing your window.",
     tags: ["New"],
@@ -191,6 +218,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-02",
+    at: "2026-12-02T12:44:38Z",
     title: "A new look on your computer",
     summary: "Stella's desktop app has a lighter glass look, with what's running at the top and your Inbox beside the message box.",
     tags: ["New"],
@@ -213,6 +241,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-01",
+    at: "2026-12-02T03:33:06Z",
     title: "Sign in through your browser",
     summary: "Signing in to Stella on your computer now opens your browser, with Google, Apple or an email link.",
     tags: ["New"],
@@ -233,6 +262,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-01",
+    at: "2026-12-01T15:31:49Z",
     title: "One Stella on every computer",
     summary: "Updates and your own changes to Stella now reach every computer you're signed in on, by themselves.",
     tags: ["New"],
@@ -251,6 +281,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   },
   {
     date: "2026-12-01",
+    at: "2026-12-01T06:26:28Z",
     title: "Models on your own computer",
     summary: "Models you run on your computer, like Ollama or LM Studio, now show up in the model picker by themselves.",
     tags: ["New"],

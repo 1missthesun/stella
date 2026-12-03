@@ -57,8 +57,15 @@ export type ChatListBinding = {
   scrollId: string;
   flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
-  /** Set by the timeline while following stops at the top of what came in unseen (its `followStop`). */
+  /**
+   * Set by the timeline while the list itself holds the reader at the top of what came in unseen as it
+   * followed (its `followStop`). The reader's own navigation (a wheel or finger scroll, the scrollbar, a
+   * jump) takes the list back: `released` tells the timeline, which counts what came in as seen.
+   */
   unseenHeld: { current: boolean };
+  released: { subscribe: (listener: () => void) => () => void };
+  /** A jump to the latest is loading its page: the rows that replace the window are where the reader asked to go, not arrivals. */
+  jumpingToLatest: { current: boolean };
   /** Glides the list to `y` and stops following its end there: the reader is taken to read from that place. */
   glideTo: (y: number) => void;
   /**
@@ -148,6 +155,18 @@ export function useChatScrollManagement({
   });
   const hasNewerEventsRef = useRef(hasNewerEvents);
   const unseenHeldRef = useRef(false);
+  const [releaseListeners] = useState(() => new Set<() => void>());
+  const released = useMemo(
+    () => ({
+      subscribe: (listener: () => void) => {
+        releaseListeners.add(listener);
+        return () => {
+          releaseListeners.delete(listener);
+        };
+      },
+    }),
+    [releaseListeners],
+  );
   const showScrollButtonRef = useRef(false);
   const isUserScrollingRef = useRef(false);
   const manualScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -204,6 +223,14 @@ export function useChatScrollManagement({
     followRef.current = following;
     flags.set({ isFollowingLatest: following });
   }, [flags]);
+  // The reader navigated: a hold at what came in unseen is theirs to leave. `following` is where they
+  // left it (at the end, the list follows it again; anywhere else, it stays where they are).
+  const releaseHold = useCallback((following?: boolean) => {
+    if (!unseenHeldRef.current) return;
+    unseenHeldRef.current = false;
+    if (following !== undefined) setFollow(following);
+    for (const listener of releaseListeners) listener();
+  }, [releaseListeners, setFollow]);
 
   // Every glide to the end goes through here, and only callers that passed the gate call it.
   const glideToEnd = useCallback(() => {
@@ -332,6 +359,9 @@ export function useChatScrollManagement({
         const ours = performance.now() <= programmaticUntilRef.current && !(programmaticToEndRef.current && moved < 0);
         const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && !ours;
         if (moved !== 0 || shifted !== 0) updateThumb(next);
+        // Only the engine's word that a wheel or finger moved it (`byHand`) takes a hold back: its own
+        // eased follow reads as the hand's to the heuristic below.
+        if (pos.byHand) releaseHold(atEnd && !hasNewerEventsRef.current);
         if (byUser) {
           programmaticUntilRef.current = 0;
           noteManualScroll();
@@ -355,7 +385,7 @@ export function useChatScrollManagement({
       if (prev) keepFollowing(prev, next);
       if (prev) settleOverscrolledEnd(prev, next);
     },
-    [attemptHistoryLoad, flags, keepFollowing, noteManualScroll, setFollow, settleOverscrolledEnd, updateThumb],
+    [attemptHistoryLoad, flags, keepFollowing, noteManualScroll, releaseHold, setFollow, settleOverscrolledEnd, updateThumb],
   );
 
   const markProgrammatic = (toEnd = false) => {
@@ -376,10 +406,12 @@ export function useChatScrollManagement({
       // The overlay scrollbar's drag (and the welcome chat's start): the hand's scroll, so its motion goes
       // through the gate like a wheel's: dragged up past the near-end distance lets go, to the end follows.
       scrollToOffset: async ({ offset, animated = false }: { offset: number; animated?: boolean }) => {
+        releaseHold(false);
         await engine().scroll.to(scrollId, offset, { animate: animated });
       },
       // Jumping to a message is reading there: the list stops following its end.
       scrollToKey: (key: string, viewPosition = 0.2) => {
+        releaseHold();
         setFollow(false);
         markProgrammatic();
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
@@ -387,7 +419,7 @@ export function useChatScrollManagement({
       getScrollableNode: () => null,
     };
     return { current: ref as ChatListRef | null };
-  }, [scrollId, setFollow]);
+  }, [releaseHold, scrollId, setFollow]);
 
   const dataKey = paginationKey ?? undefined;
   const dataKeyRef = useRef(dataKey);
@@ -449,12 +481,13 @@ export function useChatScrollManagement({
   });
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom }),
-    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, listRef, restAtEnd, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom }),
+    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, listRef, released, restAtEnd, scrollId],
   );
 
   const scrollToBottom = useCallback(
     (behavior: "instant" | "smooth" = "smooth") => {
+      releaseHold();
       setFollow(true);
       const history = historyOptionsRef.current;
       if (history.hasNewerEvents) {
@@ -467,7 +500,7 @@ export function useChatScrollManagement({
       }
       void listRef.current?.scrollToEnd({ animated: behavior !== "instant" });
     },
-    [listRef, setFollow],
+    [listRef, releaseHold, setFollow],
   );
 
   const getIsFollowing = useCallback(() => followRef.current, []);

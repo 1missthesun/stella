@@ -154,17 +154,25 @@ type UnseenState = { conversationId: string | null | undefined; known: string[];
 /**
  * The first message of what came in unseen at the end of the list, or null. What a chat opens with
  * is where the reader is, and an earlier page loading above isn't arriving: only messages after the
- * newest one already known count. One sent from here takes the reader down with it, so everything
- * is seen. A row re-identified (a pending one replaced by its stored copy) leaves as its new id
- * comes: what an update that drops a row brings is that row again, unseen only if it was.
+ * newest one already known count, and only while the list follows its end (one reading higher up
+ * finds them behind the jump button, as ever) or already holds at what came in. A page that replaces
+ * the window (a jump to the latest from deep in the history) is where the reader went, not an
+ * arrival. One sent from here takes the reader down with it, so everything is seen. A row
+ * re-identified (a pending one replaced by its stored copy) leaves as its new id comes: what an
+ * update that drops a row brings is that row again, unseen only if it was.
  */
-const nextUnseen = (state: UnseenState, messages: readonly TimelineMessageItem[]): string | null => {
+const nextUnseen = (state: UnseenState, messages: readonly TimelineMessageItem[], following: boolean, replacing: boolean): string | null => {
   const ids = new Set(messages.map((item) => item.id));
   const known = new Set(state.known);
   let newestKnown = -1;
   messages.forEach((item, index) => {
     if (known.has(item.id)) newestKnown = index;
   });
+  if (replacing || (newestKnown < 0 && messages.length > 0)) {
+    state.unseen.clear();
+    state.known = messages.map((item) => item.id);
+    return null;
+  }
   // Rows trimmed off the top of the window (before the oldest it still holds) aren't dropped.
   const firstKept = state.known.findIndex((id) => ids.has(id));
   let dropped = false;
@@ -177,7 +185,7 @@ const nextUnseen = (state: UnseenState, messages: readonly TimelineMessageItem[]
   const fresh = messages.slice(newestKnown + 1);
   const sentHere = messages.some((item) => item.row.kind === "user" && item.row.arrivedAt !== undefined && (state.unseen.has(item.id) || !known.has(item.id)));
   if (sentHere) state.unseen.clear();
-  else if (!dropped || droppedUnseen) for (const item of fresh) state.unseen.add(item.id);
+  else if ((following || state.unseen.size > 0) && (!dropped || droppedUnseen)) for (const item of fresh) state.unseen.add(item.id);
   for (const id of state.unseen) if (!ids.has(id)) state.unseen.delete(id);
   state.known = messages.map((item) => item.id);
   let first: string | null = null;
@@ -489,6 +497,8 @@ export const ChatTimeline = memo(function ChatTimeline({
   const replying = Boolean(indicator && !indicator.exitImmediately);
   const unseenRef = useRef<UnseenState | null>(null);
   const [seenAt, setSeenAt] = useState(0);
+  const scrollFlags = list?.flags;
+  const jumpingToLatest = list?.jumpingToLatest;
   const unseenId = useMemo(() => {
     const messages = listItems.filter((item): item is TimelineMessageItem => item.type === "message");
     const state = unseenRef.current;
@@ -496,10 +506,9 @@ export const ChatTimeline = memo(function ChatTimeline({
       unseenRef.current = { conversationId, known: messages.map((item) => item.id), unseen: new Set() };
       return null;
     }
-    return nextUnseen(state, messages);
+    return nextUnseen(state, messages, scrollFlags?.get().isFollowingLatest ?? true, jumpingToLatest?.current ?? false);
     // `seenAt` is read through `unseenRef`: the list read to its end marks everything seen.
-  }, [conversationId, listItems, seenAt]);
-  const scrollFlags = list?.flags;
+  }, [conversationId, jumpingToLatest, listItems, scrollFlags, seenAt]);
   const listRef = list?.ref;
   const followEnd = list?.followEnd;
   const engineAtBottom = list?.atBottom;
@@ -539,6 +548,16 @@ export const ChatTimeline = memo(function ChatTimeline({
   useEffect(() => {
     if (unseenHeld) unseenHeld.current = unseenId !== null;
   }, [unseenHeld, unseenId]);
+  // The reader took the list back (scrolled by hand, jumped): what came in is theirs to read, seen.
+  const released = list?.released;
+  useEffect(
+    () =>
+      released?.subscribe(() => {
+        unseenRef.current?.unseen.clear();
+        setSeenAt(performance.now());
+      }),
+    [released],
+  );
 
   // The engine builds only the rows near the end of a list pinned there, so a catch-up longer than
   // that (a reconnect after many messages) would follow past its first row unstopped, onto its last.

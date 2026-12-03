@@ -323,6 +323,46 @@ export const fileEarlierAttemptReport = (
   fileReport(db, { ...thread, attempt_generation: attemptGeneration, status: "completed" }, reportId, "completed", boundReportText(text.trim(), thread.thread_id), now);
 };
 
+/**
+ * The real outcome of an attempt its computer had settled as interrupted (it couldn't find the task, yet the task ran
+ * on): the requester already has that attempt's canceled report under its id, so this one goes to it as a note.
+ */
+export const fileLateOutcome = (ctx: Pick<OwnerContext, "db" | "now">, threadId: string): void => {
+  const thread = readThread(ctx.db, threadId);
+  if (!thread?.owner_generation) return;
+  const heading = `${thread.description.trim() || thread.thread_id} (thread ${thread.thread_id})`;
+  const waiting = endedWaiting(thread);
+  const waitingFor = waiting ? resultWaitingFor(thread.result_json) : undefined;
+  let text: string;
+  if (waiting) {
+    text = `[Agent not canceled] ${heading}\n\nIt was still at work on its computer and is now waiting${waitingFor ? ` for ${waitingFor}` : ""}.`;
+  } else if (thread.status === "completed" || thread.status === "failed") {
+    text = `${reportHeading(thread.status)} ${heading}\n\n${reportText(thread, thread.status)}`;
+  } else {
+    return;
+  }
+  const noteId = `note:late:${agentReportReceipt(agentReportId(thread.thread_id, thread.attempt_generation))}`;
+  const requester = requesterOf(ctx.db, thread);
+  if (requester.kind === "agent") {
+    queueAgentNote(ctx, {
+      noteId,
+      parentThreadId: requester.threadId,
+      conversationId: thread.conversation_id,
+      ownerGeneration: thread.owner_generation,
+      fromThreadId: thread.thread_id,
+      text,
+    });
+  } else {
+    queueStellaNote(ctx, {
+      noteId,
+      conversationId: requester.conversationId,
+      ownerGeneration: thread.owner_generation,
+      fromThreadId: thread.thread_id,
+      text,
+    });
+  }
+};
+
 const VIEWS_TOLD_EVENT = "views_told";
 
 const slugsOf = (rows: readonly { detail: string | null }[], key: "slug" | "slugs"): string[] => {

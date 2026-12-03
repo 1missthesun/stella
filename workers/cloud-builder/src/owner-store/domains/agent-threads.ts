@@ -39,6 +39,7 @@ import {
   type AgentThreadSummary,
   type ComputerThreadRecord,
   type DeviceAgentThread,
+  INTERRUPTED_AGENT_REASON,
 } from "@stella/contracts/backend/agent-threads";
 import {
   AGENT_MESSAGE_MAX_CHARS,
@@ -101,7 +102,7 @@ import { parseCloudExecutionSelection } from "../../turn-start-request.js";
 import { normalizeDrivePath } from "./drive.js";
 import { type AgentChangeApplied, agentChangeHooks, appendAgentEvent, endedKind, recordAgentChange, startedKind } from "./agent-events.js";
 import { agentInvariants } from "./agent-invariants.js";
-import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, reportCommandSettled, resultTextOf, waitOf } from "./agent-reports.js";
+import { boundReportText, deriveAgentReport, endedWaiting, fileEarlierAttemptReport, fileLateOutcome, HELD_WHILE_STOPPED, liveDescendants, queueAgentNote, queueStellaNote, reportCommandSettled, resultTextOf, waitOf } from "./agent-reports.js";
 import {
   WAITING_FOR_MAX_CHARS,
   helperStoppedText,
@@ -5305,7 +5306,12 @@ const completeComputerThread = async (
   if (row.attempt_generation === args.attemptGeneration && finishesWait(row, args, result)) {
     return await settleWaitFinished(ctx, row, `device:${args.originDeviceId}`);
   }
-  if (row.attempt_generation !== args.attemptGeneration || row.status !== "running") {
+  const late =
+    row.attempt_generation === args.attemptGeneration &&
+    row.status === "canceled" &&
+    row.error_message === INTERRUPTED_AGENT_REASON &&
+    args.status !== "canceled";
+  if (!late && (row.attempt_generation !== args.attemptGeneration || row.status !== "running")) {
     if (args.attemptGeneration < row.attempt_generation && args.status === "completed") {
       if (args.waitingFor === undefined && result !== undefined && !isPlaceholderAgentResult(JSON.stringify({ finalText: result }))) {
         fileEarlierAttemptReport(ctx.db, row.thread_id, args.attemptGeneration, result, ctx.now);
@@ -5376,6 +5382,7 @@ const completeComputerThread = async (
     row,
     waitingFor ? { kind: "waiting", waitingFor } : { kind: status, text: status === "completed" ? result : error },
   );
+  if (late) fileLateOutcome(ctx, row.thread_id);
   return { updated: true, status };
 };
 

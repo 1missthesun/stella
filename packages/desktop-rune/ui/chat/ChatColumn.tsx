@@ -175,11 +175,20 @@ function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolea
   // The holder grows by the hit margin above and below; the glass stays where it was.
   const hitX = phone ? SCROLL_BUTTON_HIT_X : 0;
   const hitY = phone ? SCROLL_BUTTON_HIT_Y : 0;
+  // With a hit margin, the whole target is the one button (press, label, focus) and the glass only
+  // shows it: a glass pressable of its own would keep a touch that went down on it and lifted just
+  // past its edge, and that tap would land nowhere.
+  const padded = hitX + hitY > 0;
+  const press = {
+    role: "button",
+    focusable: true,
+    label: t("app.chat.column.scrollToBottom"),
+    pressScale: 0.95,
+    onPress,
+  } as const;
   const button = shown ? (
     <box
-      role="button"
-      focusable
-      label={t("app.chat.column.scrollToBottom")}
+      {...(padded ? { inert: true } : press)}
       w={SCROLL_BUTTON_SIZE}
       h={SCROLL_BUTTON_SIZE}
       center
@@ -188,10 +197,8 @@ function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolea
       fill={glass ? undefined : solid.fill}
       border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
       shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
-      pressScale={0.95}
       hoverGroup
-      focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
-      onPress={onPress}
+      focusRing={padded ? undefined : { color: tokens.c.ring, width: 2, offset: 0 }}
       enter={glass ? undefined : "fade"}
       exit={glass ? undefined : "fade"}
     >
@@ -219,9 +226,9 @@ function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolea
           <ChatTapShield scrollId={shield} />
         </box>
       ) : null}
-      {button && hitX + hitY > 0 ? (
+      {button && padded ? (
         // Over the shield, like the button, so it presses while the chat still coasts.
-        <box w={SCROLL_BUTTON_SIZE + hitX * 2} h={SCROLL_BUTTON_SIZE + hitY * 2} center onPress={onPress}>
+        <box {...press} w={SCROLL_BUTTON_SIZE + hitX * 2} h={SCROLL_BUTTON_SIZE + hitY * 2} center>
           {button}
         </box>
       ) : (

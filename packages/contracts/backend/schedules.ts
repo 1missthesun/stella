@@ -119,6 +119,8 @@ export type ScheduleCalls = {
     result: null;
   };
   "schedules.runNow": { args: { scheduleId: string }; result: null };
+  /** One schedule by id, including one that already ran (which `schedules.list` leaves out); null when there is none. */
+  "schedules.get": { args: { scheduleId: string }; result: ScheduleRow | null };
   /**
    * With `requestId` (8-128 of `A-Za-z0-9._:-`) the action applies at most once and replays its first result;
    * `tappedAt` (ms) orders it against other actions on the fire and starts a snooze from the tap.

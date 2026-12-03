@@ -6,9 +6,8 @@ const CPU_MS = 10_000;
 const SUBREQUESTS = 50;
 const FOUND_MAX_CHARS = 4_000;
 const ERROR_MAX_CHARS = 1_000;
-/** Scripts beyond this many characters go into more than one shared worker. */
-const BUNDLE_MAX_CHARS = 4_000_000;
-const REVISION_CACHE_MAX = 4_096;
+/** Scripts beyond this many UTF-8 bytes go into more than one shared worker. */
+const BUNDLE_MAX_BYTES = 4_000_000;
 const COMPATIBILITY_DATE = "2026-07-22";
 
 /**
@@ -19,6 +18,7 @@ const COMPATIBILITY_DATE = "2026-07-22";
 const runCheck = `const text = (value) => (typeof value === "string" ? value.trim() : "");
 const answer = (body) => new Answer(stringify(body), { headers: { "content-type": "application/json" } });
 const run = async (input, load) => {
+  if (!load) return answer({ ok: false, notRun: true, error: "This watch isn't in this worker." });
   try {
     const check = (await load()).default;
     if (typeof check !== "function") throw new Error("The watch script must export a default function.");
@@ -31,7 +31,8 @@ const run = async (input, load) => {
     });
   } catch (error) {
     const message = error && error.stack ? String(error.stack) : String(error);
-    return answer({ ok: false, error: message });
+    const hardened = HARDENED && error instanceof TypeError && HARDENED_ERROR.test(String(error.message));
+    return answer({ ok: false, error: message, ...(hardened ? { hardened: true } : {}) });
   }
 };
 `;
@@ -39,6 +40,8 @@ const run = async (input, load) => {
 /** One watch alone in its worker: a script being tried before it is saved, or one that broke a shared worker. */
 const SOLO_HARNESS = `const Answer = Response;
 const stringify = JSON.stringify;
+const HARDENED = false;
+const HARDENED_ERROR = /$^/;
 ${runCheck}
 export default {
   async fetch(request) {
@@ -48,40 +51,125 @@ export default {
 `;
 
 /**
- * The globals scripts in a shared worker most often reach for can't be replaced, so one script can't break
- * the rest by assigning over them. Scripts load on their first check, after this has run.
+ * Before any script loads, everything the scripts in a shared worker could reach in common (the global scope, every
+ * built-in, its prototypes and functions) is frozen, so no script can change what another one sees: a shim or a
+ * patched built-in throws in the script that tried it instead. A plain object or error a script makes can still
+ * set its own `toString`, `name`, `message` and the like, which would otherwise hit the frozen prototype's
+ * property. A script that trips over the freeze moves to a worker of its own (`hardened` in its answer).
  */
-const LOCKED_GLOBALS = [
-  "fetch", "Request", "Response", "Headers", "URL", "URLSearchParams", "FormData", "Blob", "JSON", "Math", "Date",
-  "Promise", "Object", "Array", "String", "Number", "Boolean", "Symbol", "Error", "TypeError", "RangeError",
-  "RegExp", "Map", "Set", "WeakMap", "WeakSet", "crypto", "console", "setTimeout", "clearTimeout", "setInterval",
-  "clearInterval", "AbortController", "AbortSignal", "TextEncoder", "TextDecoder", "atob", "btoa",
-  "structuredClone", "queueMicrotask", "ReadableStream", "WritableStream", "TransformStream",
-];
-
-const sharedHarness = (members: readonly string[]): string => `const Answer = Response;
-const stringify = JSON.stringify;
-for (const name of ${JSON.stringify(LOCKED_GLOBALS)}) {
+const HARDEN = String.raw`(() => {
+  const roots = [];
+  const proto = (value) => { try { return Object.getPrototypeOf(value); } catch { return undefined; } };
+  // Built-ins no global names directly.
+  roots.push(
+    proto(async function () {}), proto(function* () {}), proto(async function* () {}),
+    proto(proto([][Symbol.iterator]())), proto([][Symbol.iterator]()), proto(new Map()[Symbol.iterator]()),
+    proto(new Set()[Symbol.iterator]()), proto(""[Symbol.iterator]()), proto(/x/[Symbol.matchAll]("x")),
+    proto(proto((async function* () {})())),
+  );
+  try { roots.push(Object.getOwnPropertyDescriptor(Function.prototype, "caller")?.get); } catch {}
+  // Overridable on objects scripts make: the setter defines the property on that object, never on the shared one.
+  const tame = (target, names) => {
+    for (const key of names ?? Reflect.ownKeys(target)) {
+      const desc = Object.getOwnPropertyDescriptor(target, key);
+      if (!desc || !("value" in desc) || !desc.writable || !desc.configurable) continue;
+      const value = desc.value;
+      try {
+        Object.defineProperty(target, key, {
+          get() { return value; },
+          set(next) {
+            if (this === target) throw new TypeError("Cannot assign to read only property '" + String(key) + "' shared by every watch");
+            Object.defineProperty(this, key, { value: next, writable: true, enumerable: true, configurable: true });
+          },
+          enumerable: desc.enumerable,
+          configurable: false,
+        });
+      } catch {}
+    }
+  };
+  tame(Object.prototype);
+  tame(Function.prototype, ["toString", "constructor"]);
+  for (const error of [Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError, globalThis.AggregateError]) {
+    if (error) tame(error.prototype);
+  }
+  // Libraries set this for longer stacks; on a shared Error it would reach every script, so it is ignored.
   try {
-    // Many globals live on the global scope's prototype: an own, fixed property in front of it locks them too.
-    const own = Object.getOwnPropertyDescriptor(globalThis, name);
-    if (own && !own.configurable) continue;
-    const value = globalThis[name];
-    if (value === undefined) continue;
-    Object.defineProperty(globalThis, name, { value, writable: false, enumerable: false, configurable: false });
+    let limit = Error.stackTraceLimit;
+    Object.defineProperty(Error, "stackTraceLimit", { get() { return limit; }, set() {}, configurable: false });
   } catch {}
+  // Globals that live on the global scope's prototype become fixed properties of the global scope itself.
+  const names = new Set();
+  for (let at = globalThis; at && at !== Object.prototype; at = proto(at)) {
+    for (const key of Reflect.ownKeys(at)) names.add(key);
+  }
+  for (const key of names) {
+    try {
+      const own = Object.getOwnPropertyDescriptor(globalThis, key);
+      if (own && !own.configurable) continue;
+      if (own && !("value" in own)) {
+        Object.defineProperty(globalThis, key, { ...own, configurable: false });
+        continue;
+      }
+      Object.defineProperty(globalThis, key, { value: globalThis[key], writable: false, enumerable: own ? own.enumerable : false, configurable: false });
+    } catch {}
+  }
+  roots.push(globalThis);
+  const seen = new WeakSet();
+  const stack = roots;
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || (typeof value !== "object" && typeof value !== "function") || seen.has(value)) continue;
+    seen.add(value);
+    stack.push(proto(value));
+    let keys = [];
+    try { keys = Reflect.ownKeys(value); } catch {}
+    for (const key of keys) {
+      let desc;
+      try { desc = Object.getOwnPropertyDescriptor(value, key); } catch { continue; }
+      if (!desc) continue;
+      if ("value" in desc) stack.push(desc.value);
+      else stack.push(desc.get, desc.set);
+    }
+    try { Object.freeze(value); } catch {}
+  }
+})();`;
+
+/** What a script that changed something shared gets thrown at it. */
+const HARDENED_ERROR = String.raw`/read[- ]only|not extensible|Cannot redefine|Cannot delete|Cannot add property|Cannot define property|shared by every watch/i`;
+
+/**
+ * `modules` names each script's module: names only the parent knows, so a script can't import another one. `token`
+ * must come with every check, so a script that imports this module can't call another script's check either.
+ */
+const sharedHarness = (modules: ReadonlyArray<readonly [string, string]>, token: string): string => `const Answer = Response;
+const stringify = JSON.stringify;
+const HARDENED = true;
+const HARDENED_ERROR = ${HARDENED_ERROR};
+try {
+${HARDEN}
+} catch (error) {
+  console.log(JSON.stringify({ event: "watch_harden_failed", error: String(error) }));
 }
-try { Object.freeze(JSON); } catch {}
+const TOKEN = ${JSON.stringify(token)};
 const loaders = {
-${members.map((id, index) => `  ${JSON.stringify(id)}: () => import("./w/${index}.js"),`).join("\n")}
+${modules.map(([id, name]) => `  ${JSON.stringify(id)}: () => import("./w/${name}.js"),`).join("\n")}
 };
 ${runCheck}
 export default {
   async fetch(request) {
+    if (request.headers.get("x-watch-token") !== TOKEN) return new Response("Not found", { status: 404 });
     const input = await request.json();
-    const load = Object.hasOwn(loaders, input.id) ? loaders[input.id] : null;
-    if (!load) return answer({ ok: false, error: "This watch isn't in this worker." });
-    return run(input, load);
+    return run(input, Object.hasOwn(loaders, input.id) ? loaders[input.id] : null);
+  },
+};
+`;
+
+/** Stands in for a shared worker whose scripts changed while it loaded: it runs nothing, so the check can go alone. */
+const NOT_RUN_HARNESS = `export default {
+  fetch() {
+    return new Response(JSON.stringify({ ok: false, notRun: true, error: "A watch script changed while its worker was loading." }), {
+      headers: { "content-type": "application/json" },
+    });
   },
 };
 `;
@@ -90,70 +178,90 @@ export default {
 let harnessRevisionMemo: Promise<string> | null = null;
 const harnessRevision = (): Promise<string> =>
   (harnessRevisionMemo ??= sha256Hex(
-    [SOLO_HARNESS, sharedHarness(["watch"]), COMPATIBILITY_DATE, CPU_MS, SUBREQUESTS].join("\u0000"),
+    [SOLO_HARNESS, sharedHarness([["watch", "w"]], "t"), NOT_RUN_HARNESS, COMPATIBILITY_DATE, CPU_MS, SUBREQUESTS].join("\u0000"),
   ).then((hash) => hash.slice(0, 8)));
 
 export type WatchRun =
   | { ok: true; found: string; stateJson: string | null; durationMs: number }
-  | { ok: false; error: string; durationMs: number };
+  /** `notRun`: the script never started, so the check can safely be tried again. */
+  | { ok: false; error: string; durationMs: number; notRun?: true };
 
 /** The account's saved watch scripts, which share one worker. */
 export type WatchBundleSource = {
-  /** Every watch that can share it, with its script's revision (`watchScriptRevision`). */
-  members: () => Promise<Array<{ scheduleId: string; rev: string }>>;
+  /**
+   * Every saved watch script with its revision (`watchScriptRevision`), and whether that revision runs in a worker
+   * of its own (`isolate`).
+   */
+  members: () => Promise<Array<{ scheduleId: string; rev: string; alone: boolean }>>;
   /** Saved scripts by watch, to load the worker from. */
   scripts: (scheduleIds: readonly string[]) => Map<string, string>;
   /** A watch's stored revision doesn't match its script (an older writer changed it): work it out again. */
   stale: (scheduleId: string) => void;
+  /** This revision of a watch's script broke a shared worker or changed something shared: it runs alone from now. */
+  isolate: (scheduleId: string, rev: string) => void;
 };
 
 const clip = (value: string, max: number): string =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
-/** A script's revision, its hash and length: what the shared worker is told apart by. Stored beside each saved script. */
+/**
+ * A script's revision, its hash and its size in UTF-8 bytes: what the shared worker is told apart by, and packed by.
+ * Stored beside each saved script.
+ */
 export const watchScriptRevision = async (script: string): Promise<string> =>
-  `${(await sha256Hex(script)).slice(0, 32)}-${script.length}`;
+  `${(await sha256Hex(script)).slice(0, 32)}-${new TextEncoder().encode(script).length}`;
 
 const revisionSize = (rev: string): number => Number(rev.slice(rev.lastIndexOf("-") + 1)) || 0;
 
-const revisions = new Map<string, { script: string; rev: string }>();
-const revisionOf = async (key: string, script: string): Promise<string> => {
-  const known = revisions.get(key);
-  if (known && known.script === script) return known.rev;
-  const rev = await watchScriptRevision(script);
-  if (revisions.size >= REVISION_CACHE_MAX) revisions.clear();
-  revisions.set(key, { script, rev });
-  return rev;
+type Member = { scheduleId: string; rev: string; alone: boolean };
+type Layout = {
+  /** Each shared worker's watches, by id, together under `BUNDLE_MAX_BYTES`. */
+  bins: Member[][];
+  binOf: Map<string, number>;
+  keys: Map<number, Promise<string>>;
 };
 
 /**
- * Watches whose script broke a worker on its own (it ran past its CPU or memory, or wouldn't load): they keep
- * running in their own worker so they can't take the shared one down again, until their script changes.
+ * How an account's watches split into shared workers: in id order, each worker filled up to `BUNDLE_MAX_BYTES`. Worked
+ * out once for each list of members (`WatchBundleSource.members` hands out the same list until one changes).
  */
-const runsAlone = new Map<string, string>();
-
-/** Which of `chunks` shared workers a watch is in. */
-const chunkOf = (scheduleId: string, chunks: number): number => {
-  if (chunks <= 1) return 0;
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < scheduleId.length; index++) {
-    hash = Math.imul(hash ^ scheduleId.charCodeAt(index), 0x01000193);
+const layouts = new WeakMap<readonly Member[], Layout>();
+const layoutOf = (all: readonly Member[]): Layout => {
+  const known = layouts.get(all);
+  if (known) return known;
+  const sorted = all
+    .filter((member) => !member.alone)
+    .sort((a, b) => (a.scheduleId < b.scheduleId ? -1 : a.scheduleId > b.scheduleId ? 1 : 0));
+  const bins: Member[][] = [];
+  const binOf = new Map<string, number>();
+  let size = 0;
+  for (const member of sorted) {
+    const bytes = revisionSize(member.rev);
+    if (bins.length === 0 || (size + bytes > BUNDLE_MAX_BYTES && size > 0)) {
+      bins.push([]);
+      size = 0;
+    }
+    bins[bins.length - 1]!.push(member);
+    binOf.set(member.scheduleId, bins.length - 1);
+    size += bytes;
   }
-  return (hash >>> 0) % chunks;
+  const layout: Layout = { bins, binOf, keys: new Map() };
+  layouts.set(all, layout);
+  return layout;
 };
 
 type Invoked =
-  | { lost: false; body: { ok?: unknown; found?: unknown; state?: unknown; error?: unknown } }
+  | { lost: false; body: { ok?: unknown; found?: unknown; state?: unknown; error?: unknown; notRun?: unknown; hardened?: unknown } }
   | { lost: false; timedOut: true }
   | { lost: true; error: string };
 
-const invoke = async (worker: WorkerStub, body: Record<string, unknown>): Promise<Invoked> => {
+const invoke = async (worker: WorkerStub, body: Record<string, unknown>, token = ""): Promise<Invoked> => {
   try {
     const response = await worker
       .getEntrypoint(undefined, { limits: { cpuMs: CPU_MS, subRequests: SUBREQUESTS } })
       .fetch("https://watch.stella.internal/check", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(token ? { "x-watch-token": token } : {}) },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
       });
@@ -168,6 +276,10 @@ const invoke = async (worker: WorkerStub, body: Record<string, unknown>): Promis
   }
 };
 
+/** A secret only this backend knows, so module names and tokens can't be worked out from inside a worker. */
+const secretName = async (env: Cloudflare.Env, ...parts: string[]): Promise<string> =>
+  (await sha256Hex([env.CAPABILITY_SIGNING_KEY, "watch-worker", ...parts].join("\u0000"))).slice(0, 32);
+
 const sharedWorker = async (
   env: Cloudflare.Env,
   ownerId: string,
@@ -176,37 +288,55 @@ const sharedWorker = async (
   source: WatchBundleSource,
   /** The script is being tried before it is saved, so it differs from the saved one on purpose. */
   saving: boolean,
-): Promise<WorkerStub | null> => {
-  const members = (await source.members()).filter((member) => runsAlone.get(`${ownerId}:${member.scheduleId}`) !== member.rev);
-  const self = members.find((member) => member.scheduleId === scheduleId);
+): Promise<{ worker: WorkerStub; token: string } | null> => {
+  const all = await source.members();
+  const self = all.find((member) => member.scheduleId === scheduleId);
   if (!self || self.rev !== rev) {
     // Its saved script has another revision than the one stored for it (an older writer saved it): store it again.
     if (self && !saving) source.stale(scheduleId);
     return null;
   }
-  const total = members.reduce((sum, member) => sum + revisionSize(member.rev), 0);
-  const chunks = Math.max(1, Math.ceil(total / BUNDLE_MAX_CHARS));
-  const chunk = chunkOf(scheduleId, chunks);
-  const mine = members
-    .filter((member) => chunkOf(member.scheduleId, chunks) === chunk)
-    .sort((a, b) => (a.scheduleId < b.scheduleId ? -1 : a.scheduleId > b.scheduleId ? 1 : 0));
-  const key = (await sha256Hex(mine.map((member) => `${member.scheduleId}:${member.rev}`).join("\n"))).slice(0, 24);
-  return env.LOADER.get(`watches:${ownerId}:${await harnessRevision()}:${key}`, async () => {
+  if (self.alone) return null;
+  const layout = layoutOf(all);
+  const bin = layout.binOf.get(scheduleId);
+  if (bin === undefined) return null;
+  const mine = layout.bins[bin]!;
+  let keyed = layout.keys.get(bin);
+  if (!keyed) {
+    keyed = sha256Hex(mine.map((member) => `${member.scheduleId}:${member.rev}`).join("\n")).then((hash) => hash.slice(0, 24));
+    layout.keys.set(bin, keyed);
+  }
+  const key = await keyed;
+  const id = `watches:${ownerId}:${await harnessRevision()}:${key}`;
+  const token = await secretName(env, id, "token");
+  const worker = env.LOADER.get(id, async () => {
     const scripts = source.scripts(mine.map((member) => member.scheduleId));
-    const modules: Record<string, string> = { "bundle.js": sharedHarness(mine.map((member) => member.scheduleId)) };
+    const names: Array<[string, string]> = [];
+    const modules: Record<string, string> = {};
     // The worker's id names these exact scripts: one changed since can't be loaded under it. Every such
     // revision is worked out again, so the next check names the worker right.
     let changed = false;
-    for (const [index, member] of mine.entries()) {
+    for (const member of mine) {
       const script = scripts.get(member.scheduleId);
       if (script === undefined || (await watchScriptRevision(script)) !== member.rev) {
         if (script !== undefined) source.stale(member.scheduleId);
         changed = true;
         continue;
       }
-      modules[`w/${index}.js`] = script;
+      const name = await secretName(env, id, member.scheduleId);
+      names.push([member.scheduleId, name]);
+      modules[`w/${name}.js`] = script;
     }
-    if (changed) throw new Error("A watch script changed while its worker was loading.");
+    // Throwing here would look like a check that broke its worker: this one answers that nothing ran.
+    if (changed) {
+      return {
+        compatibilityDate: COMPATIBILITY_DATE,
+        mainModule: "bundle.js",
+        modules: { "bundle.js": NOT_RUN_HARNESS },
+        limits: { cpuMs: CPU_MS, subRequests: SUBREQUESTS },
+      };
+    }
+    modules["bundle.js"] = sharedHarness(names, token);
     return {
       compatibilityDate: COMPATIBILITY_DATE,
       mainModule: "bundle.js",
@@ -214,6 +344,7 @@ const sharedWorker = async (
       limits: { cpuMs: CPU_MS, subRequests: SUBREQUESTS },
     };
   });
+  return { worker, token };
 };
 
 export const runWatchCheck = async (
@@ -266,9 +397,8 @@ export const runWatchCheck = async (
       ...(input.event !== undefined ? { event: input.event } : {}),
       ...(input.loadOnly ? { loadOnly: true } : {}),
     };
-    const aloneKey = `${input.ownerId}:${input.scheduleId}`;
-    const rev = await revisionOf(aloneKey, input.script);
-    const shared = input.bundle && !input.loadOnly && runsAlone.get(aloneKey) !== rev
+    const rev = await watchScriptRevision(input.script);
+    const shared = input.bundle && !input.loadOnly
       ? await sharedWorker(env, input.ownerId, input.scheduleId, rev, input.bundle, input.saving === true).catch((error: unknown) => {
           console.log(JSON.stringify({
             event: "watch_shared_worker_unavailable",
@@ -278,11 +408,30 @@ export const runWatchCheck = async (
           return null;
         })
       : null;
-    if (shared) {
-      const invoked = await invoke(shared, body);
-      if (!invoked.lost) return finish(invoked);
-      // The shared worker broke under this check: maybe this script did it, maybe one beside it. Run it alone.
-      console.log(JSON.stringify({ event: "watch_shared_worker_lost", scheduleId: input.scheduleId, error: clip(invoked.error, 300) }));
+    if (shared && input.bundle) {
+      const invoked = await invoke(shared.worker, body, shared.token);
+      // Nothing ran (its worker was loading other scripts than the ones saved): it can safely run alone now.
+      const notRun = !invoked.lost && !("timedOut" in invoked) && invoked.body.notRun === true;
+      if (!notRun) {
+        // The script may have run before its worker broke (and made requests, or taken an event), so the check
+        // isn't run again: it fails, and the script runs alone from its next check, away from the others.
+        if (invoked.lost || (!("timedOut" in invoked) && invoked.body.hardened === true)) {
+          input.bundle.isolate(input.scheduleId, rev);
+          console.log(JSON.stringify({
+            event: "watch_runs_alone",
+            scheduleId: input.scheduleId,
+            reason: invoked.lost ? "lost" : "hardened",
+            error: clip(invoked.lost ? invoked.error : String(invoked.body.error ?? ""), 300),
+          }));
+          const run = finish(invoked);
+          return run.ok
+            ? run
+            : failed(`${run.error}\n${invoked.lost
+              ? "Its worker stopped during this check; from the next check it runs in a worker of its own."
+              : "It tried to change something every watch shares; from the next check it runs in a worker of its own."}`);
+        }
+        return finish(invoked);
+      }
     }
     const alone = env.LOADER.get(`watch-alone:${input.ownerId}:${input.scheduleId}:${await harnessRevision()}:${rev}`, () => ({
       compatibilityDate: COMPATIBILITY_DATE,
@@ -290,14 +439,9 @@ export const runWatchCheck = async (
       modules: { "harness.js": SOLO_HARNESS, "check.js": input.script },
       limits: { cpuMs: CPU_MS, subRequests: SUBREQUESTS },
     }));
-    const invoked = await invoke(alone, body);
-    if (invoked.lost && input.bundle) {
-      // It broke its own worker too: it stays out of the shared one until its script changes.
-      runsAlone.set(aloneKey, rev);
-      console.log(JSON.stringify({ event: "watch_runs_alone", scheduleId: input.scheduleId, error: clip(invoked.error, 300) }));
-    }
-    return finish(invoked);
+    return finish(await invoke(alone, body));
   } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error));
+    // Everything that can throw here comes before a script is called.
+    return { ok: false, error: clip(error instanceof Error ? error.message : String(error), ERROR_MAX_CHARS), durationMs: Date.now() - started, notRun: true };
   }
 };

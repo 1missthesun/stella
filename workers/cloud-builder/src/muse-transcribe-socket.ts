@@ -433,6 +433,7 @@ const bridge = (
       log("info", "dictation_socket_timing", timing.fields);
     }
     if (settled || closing) return;
+    let isFinal = false;
     if (typeof data === "string") {
       try {
         const frame = JSON.parse(data) as {
@@ -440,13 +441,14 @@ const bridge = (
           final?: unknown;
         };
         if (frame.type === "error") sawUpstreamError = true;
-        if (frame.type === "transcript" && frame.final === true) {
-          sawFinalTranscript = true;
-        }
+        isFinal = frame.type === "transcript" && frame.final === true;
       } catch {
       }
     }
-    if (!trySend(gateway, data)) {
+    // A final counts only once the app has it: a final we failed to forward is not a delivered transcript.
+    if (trySend(gateway, data)) {
+      if (isFinal) sawFinalTranscript = true;
+    } else {
       closeBoth(1001, "Client went away", {
         outcome: sawFinalTranscript ? "succeeded" : "aborted",
         endedBy: "client",
@@ -471,11 +473,13 @@ const bridge = (
       msAfterEnd: inputEndedAt === null ? null : Date.now() - inputEndedAt,
       audioSeconds: Math.round(audioBytes / PCM_BYTES_PER_SECOND),
     });
+    // Success is a delivered final transcript, not a clean close: the apps treat a stream that ends without a
+    // final as failed and transcribe the recording another way, so charging for it would charge twice.
     settle(
-      sawUpstreamError
-        ? providerFailed("provider_error")
-        : event.code === 1000 || sawFinalTranscript
-          ? { outcome: "succeeded", endedBy: "provider", reason: "completed" }
+      sawFinalTranscript
+        ? { outcome: "succeeded", endedBy: "provider", reason: "completed" }
+        : sawUpstreamError
+          ? providerFailed("provider_error")
           : providerFailed(inputEnded ? "provider_no_final" : "provider_closed_mid_stream"),
     );
     // Meta drops some sessions with no close frame (1006) right after the end of the stream; say so plainly

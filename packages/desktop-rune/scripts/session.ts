@@ -322,7 +322,11 @@ const homeJail = (dataDir: string, runDir: string, { writable, readable, overlay
   const realStella = path.join(realHome, ".stella");
   const under = (root: string) => (entry: string) => { const rel = path.relative(root, entry); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
   const unique = (list: string[]) => [...new Set(list.filter(existsSync).map(canonical))].filter(under(realHome));
-  const base = ["--dev-bind", "/", "/", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
+  // The run's own OS machine id: the signed-out trial is one per computer (runtime/kernel/trial-machine.ts), so with
+  // the host's id every test copy shared one long-spent trial and a signed-out copy never got a reply.
+  const machineId = path.join(runDir, "machine-id");
+  if (!existsSync(machineId)) writeFileSync(machineId, `${randomBytes(16).toString("hex")}\n`);
+  const base = ["--dev-bind", "/", "/", "--ro-bind", machineId, "/etc/machine-id", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
   // Read-only ones matter only inside the real ~/.stella, which the run's data covers (an engine built in a worktree there).
   const binds = [...unique(readable).filter(under(realStella)).flatMap((entry) => ["--ro-bind", entry, entry]), ...unique(writable).flatMap((entry) => ["--bind", entry, entry])];
   const layered = unique(overlays).filter((entry) => !under(realStella)(entry));

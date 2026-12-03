@@ -1,5 +1,6 @@
 import { CAPABILITIES, type Capability } from '@stella/contracts/capabilities'
 import { CHATGPT_PLAN_ERROR_MARK } from '@stella/contracts/chatgpt-siwc'
+import { engineFailureMarkOf } from '@stella/contracts/engine-failure-marks'
 import {
   stellaUsageLimitOf,
   stripStellaUsageLimitMark,
@@ -301,7 +302,8 @@ const includesAny = (
 // An engine's own mark in front of its error text, e.g. "[claude-code/process-ended] ".
 const ENGINE_MARK = /^\s*\[([a-z-]+)\/([a-z-]+)\]\s*/
 
-const withoutEngineMark = (text: string): string => text.replace(ENGINE_MARK, '')
+const withoutEngineMark = (text: string): string =>
+  engineFailureMarkOf(text) ? text.replace(ENGINE_MARK, '') : text
 
 const statusCodeFromError = (marked: string): number | null => {
   const normalized = withoutEngineMark(marked)
@@ -712,7 +714,8 @@ export const turnErrorCause = (reason: string | null | undefined): string => {
   const code =
     TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate)) ??
     // The engine's own reason when the text names no known code
-    // ("[claude-code/process-ended] …" → process_ended).
-    ENGINE_MARK.exec(normalized)?.[2]
+    // ("[claude-code/process-ended] …" → process_ended): only Stella's own
+    // marks, never a look-alike in a provider's text.
+    engineFailureMarkOf(normalized)?.reason
   return `${source}:${status ?? 'none'}:${code ? causeToken(code) : 'none'}`
 }

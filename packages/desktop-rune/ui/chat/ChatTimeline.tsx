@@ -494,7 +494,13 @@ export const ChatTimeline = memo(function ChatTimeline({
   const [tailFilled, setTailFilled] = useState(false);
   const tailPulledUp = Boolean(indicator && indicatorVacated && extraTail);
   const listItems = useMemo<TimelineListItem[]>(() => {
-    const items = buildChatTimelineItems({ rows, includeWorkingIndicator: Boolean(indicator), askRecords });
+    const items = buildChatTimelineItems({
+      rows,
+      includeWorkingIndicator: Boolean(indicator),
+      askRecords,
+      // The first draw holds only the newest rows, and a page of history may be on its way.
+      olderHidden: Boolean(hasOlderEvents) || pending,
+    });
     const timeHeaders = timestampHeaders(items.flatMap((item) => (item.type === "message" ? [{ id: item.id, timestampMs: item.row.timestampMs }] : [])));
     const phone = onPhone();
     return items.map((item, index) => {
@@ -506,7 +512,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       const gapAfter = tailPulledUp && next.type === "working-indicator" ? Math.max(0, gap - EXTRA_TAIL_GAP) : gap;
       return item.type === "message" ? { ...item, gapAfter, timeHeaderMs } : { ...item, gapAfter };
     });
-  }, [askRecords, indicator, rows, tailPulledUp]);
+  }, [askRecords, hasOlderEvents, indicator, pending, rows, tailPulledUp]);
   const rowKeys = useContinuousKeys(listItems);
   // On a phone, following the latest stops with the top of what came in unseen under the top bar
   // (`followStop`), a little of the message before it still showing, when it is taller than the

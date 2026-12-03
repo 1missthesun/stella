@@ -236,6 +236,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       rows,
       includeWorkingIndicator: Boolean(indicator),
       askRecords,
+      olderHidden: Boolean(hasOlderEvents),
     });
     const timeHeaders = timestampHeaders(
       items.flatMap((item) =>
@@ -266,7 +267,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       }
       return { ...item, gapAfter: gapAfterItem(item, next) };
     });
-  }, [askRecords, indicator, rows]);
+  }, [askRecords, hasOlderEvents, indicator, rows]);
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];

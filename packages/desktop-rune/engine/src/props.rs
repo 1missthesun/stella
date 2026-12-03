@@ -795,9 +795,10 @@ pub struct Props {
     pub marks: Option<Vec<MarkP>>,
     pub paste_as_event: Option<PasteAsEventP>,
 
-    // Image, icon, video
+    // Image, icon, video, surface
     pub src: Option<String>,
     pub fit: Option<String>,
+    pub touch: Option<String>,
     pub tint: Option<C>,
     pub svg: Option<String>,
     /// `<vector>`: names its `svg`, so a drawing sent before comes back as its key alone

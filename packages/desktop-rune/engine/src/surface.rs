@@ -97,10 +97,14 @@ struct Ptr {
     button: Option<&'static str>,
     buttons: u8,
     clicks: u32,
+    cancelled: bool,
 }
 
 fn pointer(n: u32, p: Ptr, tx: &mut Tx) {
-    let ev: Value = json!({ "kind": p.kind, "x": p.at.0, "y": p.at.1, "button": p.button, "buttons": p.buttons, "clicks": p.clicks, "mods": mods_json(tx.mods()) });
+    let mut ev: Value = json!({ "kind": p.kind, "x": p.at.0, "y": p.at.1, "button": p.button, "buttons": p.buttons, "clicks": p.clicks, "mods": mods_json(tx.mods()) });
+    if p.cancelled {
+        ev["cancelled"] = json!(true);
+    }
     element_event(n, "pointer", ev, Some(tx));
 }
 
@@ -128,11 +132,12 @@ pub fn build(eng: &Engine, n: u32, p: &Props) -> El {
     };
     if p.listens("pointer") {
         let key = crate::view::rune_key(n, p);
+        let focus_on_down = p.listens("keyRaw");
         e = e
             .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
             .on_pointer_move_local(move |_s: &mut Win, ev: rune::PointerEvent, tx: &mut Tx| {
                 if !ev.pressing {
-                    pointer(n, Ptr { kind: "move", at: (ev.x, ev.y), button: None, buttons: 0, clicks: 0 }, tx);
+                    pointer(n, Ptr { kind: "move", at: (ev.x, ev.y), button: None, buttons: 0, clicks: 0, cancelled: false }, tx);
                 }
             })
             .on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
@@ -145,18 +150,26 @@ pub fn build(eng: &Engine, n: u32, p: &Props) -> El {
                 };
                 match d.phase {
                     rune::Phase::Down => {
-                        tx.focus(key.clone(), false);
-                        pointer(n, Ptr { kind: "down", at: (d.x, d.y), button: Some(button_name(b)), buttons: bit, clicks: d.clicks.max(1) }, tx);
+                        if focus_on_down {
+                            tx.focus(key.clone(), false);
+                        }
+                        pointer(n, Ptr { kind: "down", at: (d.x, d.y), button: Some(button_name(b)), buttons: bit, clicks: d.clicks.max(1), cancelled: false }, tx);
                     }
-                    rune::Phase::Move => pointer(n, Ptr { kind: "move", at: (d.x, d.y), button: None, buttons: bit, clicks: 0 }, tx),
-                    rune::Phase::Up => pointer(n, Ptr { kind: "up", at: (d.x, d.y), button: Some(button_name(b)), buttons: 0, clicks: d.clicks.max(1) }, tx),
+                    rune::Phase::Move => pointer(n, Ptr { kind: "move", at: (d.x, d.y), button: None, buttons: bit, clicks: 0, cancelled: false }, tx),
+                    rune::Phase::Up => pointer(n, Ptr { kind: "up", at: (d.x, d.y), button: Some(button_name(b)), buttons: 0, clicks: d.clicks.max(1), cancelled: d.cancelled() }, tx),
                 }
             })
             .on_hover_change(move |_s: &mut Win, inside: bool, tx: &mut Tx| {
                 if !inside {
-                    pointer(n, Ptr { kind: "leave", at: (0.0, 0.0), button: None, buttons: 0, clicks: 0 }, tx);
+                    pointer(n, Ptr { kind: "leave", at: (0.0, 0.0), button: None, buttons: 0, clicks: 0, cancelled: false }, tx);
                 }
             });
+        // Honor `touch="pan-y"` on native touchscreens: horizontal drags stay on the surface
+        // (chart scrubbing, media timeline), while vertical pans yield immediately to the enclosing
+        // scroll viewport instead of stealing touches and triggering per-frame view rebuilds.
+        if p.touch.as_deref() == Some("pan-y") {
+            e = e.touch_drag_axis(true);
+        }
     }
     if p.listens("wheel") {
         e = e.on_wheel(move |_s: &mut Win, w: rune::WheelEvent, tx: &mut Tx| {

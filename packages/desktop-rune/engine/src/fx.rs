@@ -562,10 +562,14 @@ impl Reach {
     }
 }
 
-/// One `fx` layer on screen this frame: its index among the frame's instances and the FxRenderer layer.
+/// One `fx` layer on screen this frame: its index among the frame's instances, the FxRenderer layer,
+/// and its optional backdrop cohort (`Renderer::set_backdrop_cohorts`, non-zero for disjoint chrome glass
+/// lenses floating on the same plane so sibling controls share one backdrop split).
 struct OnScreen {
     instance: u32,
     layer: usize,
+    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+    cohort: u32,
 }
 
 struct Lighting {
@@ -1438,9 +1442,13 @@ impl Compositor<Win> for Comp {
                         let mut alpha = 1.0;
                         let mut reach = None;
                         let mut is_glass = false;
+                        let mut cohort = 0u32;
                         let fx = match &s.effect {
                             Effect::Glass { lens, merge, group, morph, interactive } => {
                                 is_glass = true;
+                                if isolated == 0 && morph.is_none() {
+                                    cohort = 1;
+                                }
                                 let mut lens = *lens;
                                 lens.second = merge.map(|[mx, my, mw, mh, mr]| Shape::rounded(x - s.inset + mx, y - s.inset + my, mw, mh, mr));
                                 let closing = eng.tree.closing.contains_key(&node);
@@ -1704,7 +1712,7 @@ impl Compositor<Win> for Comp {
                         if watch {
                             watched.push((layers.len(), node));
                         }
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort });
                         reaches.push(reach);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
@@ -1713,7 +1721,7 @@ impl Compositor<Win> for Comp {
                         let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
                         let mut l = Fx::lens(content_lens(bulge)).on(shape).at(t).reduced(reduced);
                         l.place = rune_fx::Place::Over;
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len() });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort: 0 });
                         reaches.push(None);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade));
@@ -2034,6 +2042,12 @@ impl Compositor<Win> for Comp {
                 }
             }
             f.ui.set_backdrop_sharp(sharp);
+            f.ui.set_backdrop_cohorts(
+                shown
+                    .iter()
+                    .filter(|o| layers[o.layer].opacity > 0.0 && o.cohort != 0)
+                    .map(|o| (o.instance, o.cohort)),
+            );
             if can_partial {
                 f.ui.set_effect_damage(partial_changed);
                 // Glass whose blur and statistics are still in rune-fx's atlas may draw from them

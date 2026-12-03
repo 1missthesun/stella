@@ -140,6 +140,12 @@ impl ImageStore {
         let key = self.map.iter().filter(|(k, (_, img))| is_variant_of(k, src) && img.is_ready()).max_by_key(|(_, (_, img))| decoded_bytes(img)).map(|(k, _)| k.clone())?;
         self.get(&key)
     }
+
+    /// Drops superseded decoded variants of `src` that no element holds anymore (other than `keep_id`),
+    /// so resizing or zooming an image releases its prior raster immediately instead of lingering idle.
+    fn drop_idle_variants(&mut self, src: &str, keep_id: [u8; 32]) {
+        self.map.retain(|k, (_, img)| !is_variant_of(k, src) || img.id() == keep_id || img.held_elsewhere());
+    }
 }
 
 /// Whether `key` is `src` or one of its sized variants (`\0` SVG rasters, `\u{1}` decode sizes).
@@ -299,25 +305,58 @@ fn natural(src: &str) -> Option<[f32; 2]> {
     NATURAL.with(|m| m.borrow().get(src).copied()).flatten()
 }
 
-fn header_size(bytes: &[u8]) -> Option<[f32; 2]> {
+/// Reads `src`'s upright dimensions from its image header without decoding pixels, caching the
+/// result in `NATURAL`. Used so an unsized/aspect `<image>` can lay out at its exact ratio first
+/// and decode once at its laid-out pixel size instead of decoding at `MAX_DECODE_PX` and again
+/// after layout.
+fn header_natural(eng: &Engine, src: &str) -> Option<[f32; 2]> {
+    if let Some(known) = NATURAL.with(|m| m.borrow().get(src).copied()) {
+        return known;
+    }
+    let size = match src.strip_prefix("blob:") {
+        Some(id) => eng.blobs.get(&id.parse().ok()?).and_then(|bytes| header_size(bytes)),
+        None => {
+            let path = src.strip_prefix("file://").unwrap_or(src);
+            std::fs::File::open(path).ok().and_then(|f| header_size_reader(std::io::BufReader::new(f)))
+        }
+    };
+    NATURAL.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= MAX_IMAGES * 8 {
+            m.clear();
+        }
+        m.insert(src.to_owned(), size);
+    });
+    size
+}
+
+fn header_size_reader<R: std::io::BufRead + std::io::Seek>(mut reader: R) -> Option<[f32; 2]> {
     use image::ImageDecoder;
     use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
-        return Some([f32::from(u16::from_le_bytes([bytes[6], bytes[7]])), f32::from(u16::from_le_bytes([bytes[8], bytes[9]]))]);
+    let mut magic = [0u8; 10];
+    if reader.read_exact(&mut magic).is_ok() && (magic.starts_with(b"GIF87a") || magic.starts_with(b"GIF89a")) {
+        return Some([f32::from(u16::from_le_bytes([magic[6], magic[7]])), f32::from(u16::from_le_bytes([magic[8], magic[9]]))]);
     }
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    reader.seek(std::io::SeekFrom::Start(0)).ok()?;
+    let mut decoder = image::ImageReader::new(reader).with_guessed_format().ok()?.into_decoder().ok()?;
     let (w, h) = decoder.dimensions();
     let turned = matches!(decoder.orientation(), Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH));
     let (w, h) = if turned { (h, w) } else { (w, h) };
     Some([w as f32, h as f32])
 }
 
+fn header_size(bytes: &[u8]) -> Option<[f32; 2]> {
+    header_size_reader(std::io::Cursor::new(bytes))
+}
+
 /// Raster `src` decoded for the size node `n` last drew it at, times its own `zoom`; `None`
 /// until it has drawn once.
 fn drawn_scaled(eng: &Engine, n: u32, src: &str, zoom: f32) -> Option<rune::image::Image> {
     let (side, scale) = DRAWN.with(|d| d.borrow().get(&n).copied())?;
-    // Steps of 256 px keep a pinch from decoding again for every few points of zoom.
-    let px = ((side * scale * zoom).min(MAX_DRAWN_DECODE_PX) / 256.0).ceil() * 256.0;
+    // 128 px buckets at 1× keep 2-column phone photos close to their drawn pixels (avoiding
+    // 1.8× oversizing into 768 px slots); 256 px steps while zooming avoid re-decoding every pinch tick.
+    let step = if zoom > 1.0 { 256.0 } else { 128.0 };
+    let px = ((side * scale * zoom).min(MAX_DRAWN_DECODE_PX) / step).ceil() * step;
     load_scaled(eng, src, px)
 }
 
@@ -426,42 +465,56 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     };
     let svg = is_svg(eng, src);
     // A photo that decodes scaled decodes for the pixels it draws at: a fixed size for that
-    // size, any other once it has laid out, and again larger as it zooms in.
+    // size, any other once it has laid out (reading only its header for layout so we never decode
+    // at 2048 px only to re-decode at drawn size a frame later), and again larger as it zooms in.
     let scaled = decodes_scaled(eng, src);
     let fixed = side(&p.w).is_some() || side(&p.h).is_some();
     let zoom = p.scale.unwrap_or(1.0).max(1.0);
     let drawn = (scaled && (!fixed || zoom > 1.0)).then(|| drawn_scaled(eng, n, src, zoom)).flatten();
     let base = if scaled && !fixed { MAX_DECODE_PX / DECODE_SCALE } else { size };
-    let img = match drawn {
-        Some(d) if d.is_ready() => d,
+    let img: Option<rune::image::Image> = match drawn {
+        Some(d) if d.is_ready() => {
+            IMAGES.with(|m| m.borrow_mut().drop_idle_variants(src, d.id()));
+            Some(d)
+        }
         Some(d) => {
             rebuild_when_decoded(n, &d);
             match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
-                Some(shown) => shown,
-                None => {
-                    let Some(img) = load(eng, src, base) else { return el() };
-                    img
-                }
+                Some(shown) => Some(shown),
+                None if scaled && !fixed && header_natural(eng, src).is_some() => None,
+                None => match load(eng, src, base) {
+                    Some(i) => Some(i),
+                    None => return el(),
+                },
             }
         }
-        None => {
-            let Some(img) = load(eng, src, base) else { return el() };
-            img
-        }
+        None if scaled && !fixed => match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
+            Some(shown) => Some(shown),
+            None if header_natural(eng, src).is_some() => None,
+            None => match load(eng, src, base) {
+                Some(i) => Some(i),
+                None => return el(),
+            },
+        },
+        None => match load(eng, src, base) {
+            Some(i) => Some(i),
+            None => return el(),
+        },
     };
     let shown = match svg.then(|| drawn_svg(eng, n, src)).flatten() {
-        Some(sized) if sized.is_ready() => sized,
+        Some(sized) if sized.is_ready() => Some(sized),
         Some(sized) => {
             rebuild_when_decoded(n, &sized);
             img.clone()
         }
         None => img.clone(),
     };
-    let mut e = match p.fit.as_deref() {
-        Some("stretch") => el().pixels(shown.pixels()),
-        _ => el().pixels_fit(shown.pixels(), fit(p)),
+    let mut e = match (&shown, p.fit.as_deref()) {
+        (Some(shown), Some("stretch")) => el().pixels(shown.pixels()),
+        (Some(shown), _) => el().pixels_fit(shown.pixels(), fit(p)),
+        (None, _) => el(),
     };
-    let natural = if scaled { natural(src).or_else(|| img.intrinsic_size()) } else { img.intrinsic_size() };
+    let natural = if scaled { natural(src).or_else(|| img.as_ref().and_then(|i| i.intrinsic_size())) } else { img.as_ref().and_then(|i| i.intrinsic_size()) };
     if (svg || (scaled && (!fixed || zoom > 1.0))) && let Some(natural) = natural {
         let cover = !matches!(p.fit.as_deref(), Some("contain")) && (p.w.is_some() || p.h.is_some());
         track(n, natural, cover);
@@ -476,12 +529,23 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     if p.w.is_none() && p.h.is_none() {
         match natural {
             Some([w, h]) => e = e.pixels_natural(w, h),
-            None => rebuild_when_decoded(n, &img),
+            None => {
+                if let Some(img) = &img {
+                    rebuild_when_decoded(n, img);
+                }
+            }
         }
     } else if p.w.is_none() || p.h.is_none() {
+        // When deferring decode until layout (`shown.is_none()`), supply the header's natural size
+        // so the unset side computes its exact aspect ratio before pixels land.
+        if shown.is_none() && let Some([w, h]) = natural {
+            e = e.pixels_natural(w, h);
+        }
         // One side set (a chat photo's `h` with its width left to the ratio): that side comes from
         // the decoded image, so it lays out again once the image lands rather than staying empty.
-        rebuild_when_decoded(n, &img);
+        if let Some(img) = &img {
+            rebuild_when_decoded(n, img);
+        }
     }
     e
 }

@@ -1,5 +1,5 @@
 diff --git a/dist/env/node.d.ts b/dist/env/node.d.ts
-index 7dc4337e83009a92045cb0b1ae4fd6a71aa86abe..b0a5e5955cdd66ec364b383fe109e7f349266603 100644
+index b93f63ee6d0f7c02c3248b31dd2ba40e1e0baebd..3027db9bca712e668f4e7489d65c4901152227c9 100644
 --- a/dist/env/node.d.ts
 +++ b/dist/env/node.d.ts
 @@ -9,12 +9,20 @@ export declare class NodeExecutionEnv implements ExecutionEnv {
@@ -24,10 +24,10 @@ index 7dc4337e83009a92045cb0b1ae4fd6a71aa86abe..b0a5e5955cdd66ec364b383fe109e7f3
      absolutePath(path: string, _context: Context): Promise<Result<string, FileError>>;
      joinPath(parts: string[], _context: Context): Promise<Result<string, FileError>>;
 diff --git a/dist/env/node.js b/dist/env/node.js
-index b2e5b3368cafd4ce8fa47a6a3a2a27bbe57108a9..e8b49a3d057150199c14c2f76d726e8e2eacb2fd 100644
+index 118ab7a8ef5ad4604ca2b9306c78c93f8ecdaaf7..ea34d39b9d7d427afdcb1ec2749d0b8955286b9f 100644
 --- a/dist/env/node.js
 +++ b/dist/env/node.js
-@@ -576,11 +576,27 @@ export class NodeExecutionEnv {
+@@ -599,11 +599,27 @@ export class NodeExecutionEnv {
      shellEnv;
      watchOptions;
      activeChildPids = new Set();
@@ -55,7 +55,7 @@ index b2e5b3368cafd4ce8fa47a6a3a2a27bbe57108a9..e8b49a3d057150199c14c2f76d726e8e
      }
      async watch(targets, onChange, context) {
          const aborted = abortResult(context.abortSignal);
-@@ -656,7 +672,7 @@ export class NodeExecutionEnv {
+@@ -681,7 +697,7 @@ export class NodeExecutionEnv {
              let spillBackpressured = false;
              const onAbort = () => {
                  if (child?.pid)
@@ -64,7 +64,7 @@ index b2e5b3368cafd4ce8fa47a6a3a2a27bbe57108a9..e8b49a3d057150199c14c2f76d726e8e
              };
              const failCallback = (error) => {
                  if (callbackError !== undefined)
-@@ -1189,9 +1205,9 @@ export class NodeExecutionEnv {
+@@ -1249,9 +1265,9 @@ export class NodeExecutionEnv {
          }
      }
      async cleanup(_context) {
@@ -78,7 +78,7 @@ index b2e5b3368cafd4ce8fa47a6a3a2a27bbe57108a9..e8b49a3d057150199c14c2f76d726e8e
  //# sourceMappingURL=node.js.map
 \ No newline at end of file
 diff --git a/dist/session/session.js b/dist/session/session.js
-index 86978d80b597c7cd059f36ab23cd4fa115da55f5..3cbde02098da72361d8e1cace31a70c9808b1da3 100644
+index 9167948312733935634f5fa1a34c6e74b778103e..8f1763e3507fc7bf11994fdb67d512087fe05f9c 100644
 --- a/dist/session/session.js
 +++ b/dist/session/session.js
 @@ -1281,6 +1281,7 @@ export class SessionImpl {
@@ -90,10 +90,10 @@ index 86978d80b597c7cd059f36ab23cd4fa115da55f5..3cbde02098da72361d8e1cace31a70c9
          };
          this.#documents.set(addressId, loaded);
 diff --git a/dist/session/transaction.js b/dist/session/transaction.js
-index c8dda056ccd1290af3dd4b1f1a7d153025097113..57a1fbc50d7beb133690a0cbb7d007fab61d8fcd 100644
+index 9ce3e9f7173e24f125a4228d3df3d1f22c7e90a7..8e6931203d96042430e1167af715ee088a4b54b9 100644
 --- a/dist/session/transaction.js
 +++ b/dist/session/transaction.js
-@@ -654,8 +654,10 @@ export class Transaction {
+@@ -657,8 +657,10 @@ export class Transaction {
                      if (loaded.storedVersion < version)
                          loaded.storedVersion = version;
                      if (plan.content?.type === "document.change") {
@@ -105,7 +105,7 @@ index c8dda056ccd1290af3dd4b1f1a7d153025097113..57a1fbc50d7beb133690a0cbb7d007fa
                          else
                              loaded.deltasSinceBase++;
                      }
-@@ -803,7 +805,8 @@ export class Transaction {
+@@ -806,7 +808,8 @@ export class Transaction {
              if (plan.content?.type === "document.change" && plan.content.content.kind === "delta" && change?.loaded) {
                  const { prepared, version } = change;
                  const info = { deltasSinceBase: change.loaded.deltasSinceBase };
@@ -116,16 +116,16 @@ index c8dda056ccd1290af3dd4b1f1a7d153025097113..57a1fbc50d7beb133690a0cbb7d007fa
                  }
              }
 diff --git a/dist/storage/sqlite/storage.js b/dist/storage/sqlite/storage.js
-index 5167818422923a22f5797863276ea12c6ed1b705..41ab7356c8d10a5438bf6cc8fe0324f118ed310b 100644
+index 047a2a4e88a1c9f9bc8b8b34fef411e8d36595a4..9ad37fb0f88d2c70e85426f6f9d8d6068c053346 100644
 --- a/dist/storage/sqlite/storage.js
 +++ b/dist/storage/sqlite/storage.js
 @@ -1,4 +1,4 @@
 -import { apply } from "@earendil-works/chord/delta";
 +import { apply, PathError } from "@earendil-works/chord/delta";
+ import { BOUND_LIMIT } from "@earendil-works/chord/sqlite";
  import { StorageRequestError } from "../../errors.js";
  import { idFromNumber, seqFromNumber } from "../../ids.js";
- import { nextCursor, scanStart } from "../scan.js";
-@@ -484,13 +484,17 @@ export class SqliteStorage {
+@@ -485,13 +485,17 @@ export class SqliteStorage {
          let value = parseJson(base.content);
          const tail = await executor.all(`SELECT seq, kind, version, content FROM ${this.schema.tables.documentRevisions}
  				WHERE document_id = ? AND seq > ? AND seq <= ? ORDER BY seq`, id, base.seq, upper);
@@ -145,7 +145,7 @@ index 5167818422923a22f5797863276ea12c6ed1b705..41ab7356c8d10a5438bf6cc8fe0324f1
      }
      candidateNextId(writes) {
          let nextId = this.nextId;
-@@ -531,4 +535,25 @@ export class SqliteStorage {
+@@ -532,4 +536,25 @@ export class SqliteStorage {
              throw new Error("SqliteStorage is closed");
      }
  }

@@ -121,6 +121,6 @@
     "@siteed/audio-studio@3.2.0": "patches/@siteed%2Faudio-studio@3.2.0.patch",
     "expo-modules-jsi@57.1.1": "patches/expo-modules-jsi@57.1.1.patch",
     "react-native-nitro-markdown@0.6.2": "patches/react-native-nitro-markdown@0.6.2.patch",
-    "@earendil-works/pi-durable@1.7.0": "patches/@earendil-works%2Fpi-durable@1.7.0.patch"
+    "@earendil-works/pi-durable@1.8.0": "patches/@earendil-works%2Fpi-durable@1.8.0.patch"
   }
 }

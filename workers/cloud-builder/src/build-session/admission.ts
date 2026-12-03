@@ -23,8 +23,9 @@ import {
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
 import { releaseAgentContainerSlot } from "../agent-container.js";
-import { agentSandboxId } from "../workspace.js";
-import { claimAgentSpare, orchestratorContainer, returnAgentSpare, settleAgentSpareClaim } from "./session-sandbox.js";
+import { ownerGateStub } from "../rpc-release.js";
+import { agentSandboxId, agentTurnSessionId } from "../workspace.js";
+import { claimAgentSpare, orchestratorContainer, prepareAgentSpare, returnAgentSpare } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -32,6 +33,8 @@ import {
   AGENT_THREAD_SANDBOX_KEY,
   AGENT_TURN_HEARTBEAT_MS,
   AGENT_WATCHDOG_DEADLINE_KEY,
+  LAST_ACCEPTED_TURN_KEY,
+  type LastAcceptedTurn,
   agentLivenessWindowMs,
   agentRecoveryIdentity,
   CLOUD_TURN_SOURCES,
@@ -521,11 +524,20 @@ export const acceptAgentTurn = async (
           turn.orchestratorCli,
         );
       }
+      const watchdogDeadlineAt =
+        Date.now() + agentLivenessWindowMs(turn);
       await host.ctx.storage.put({
         ...(sandboxId ? { sandboxId } : {}),
         ...(!pinned && turn.threadId && turn.agentRole !== "orchestrator" && sandboxId
           ? { [AGENT_THREAD_SANDBOX_KEY]: sandboxId }
           : {}),
+        [LAST_ACCEPTED_TURN_KEY]: {
+          ownerId: turn.ownerId,
+          ownerGeneration: turn.ownerGeneration,
+          turnId: turn.turnId,
+          attemptGeneration: turn.attemptGeneration ?? 1,
+        } satisfies LastAcceptedTurn,
+        [AGENT_WATCHDOG_DEADLINE_KEY]: watchdogDeadlineAt,
         turn: durableTurnRecord(turn),
         turnId: turn.turnId,
         terminal: false,
@@ -537,6 +549,9 @@ export const acceptAgentTurn = async (
         "pendingTerminal",
         AGENT_RECOVERY_PENDING_KEY,
       ]);
+      await host.ctx.storage.setAlarm(
+        Math.min(watchdogDeadlineAt, Date.now() + AGENT_TURN_HEARTBEAT_MS),
+      );
       return {
         kind: "start",
         ...(sandboxId ? { sandboxId } : {}),
@@ -545,22 +560,38 @@ export const acceptAgentTurn = async (
       };
     },
   );
-  if (claimsSpare) {
-    settleAgentSpareClaim(
-      host,
-      turn.ownerId,
-      spareClaim,
-      Boolean(spareContainerId) &&
-        "kind" in admission &&
-        admission.kind === "start" &&
-        admission.sandboxId === spareContainerId,
-    );
-  } else if (turn.preclaimed?.spareClaim) {
-    host.ctx.waitUntil(
-      returnAgentSpare(host.env, turn.ownerId, turn.preclaimed.spareClaim).catch(
-        () => undefined,
-      ),
-    );
+  const candidateSpareClaim = spareClaim ?? turn.preclaimed?.spareClaim ?? null;
+  const isReplayAccepted = "response" in admission && admission.response.ok;
+  const spareUsed =
+    Boolean(candidateSpareClaim) &&
+    "kind" in admission &&
+    admission.kind === "start" &&
+    admission.sandboxId === candidateSpareClaim!.sandboxId;
+  let confirmSpare: Promise<unknown> | undefined;
+  if (!isReplayAccepted) {
+    if (spareUsed && candidateSpareClaim) {
+      confirmSpare = ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+        .confirmAgentSpareClaim(candidateSpareClaim)
+        .catch(() => false);
+      host.ctx.waitUntil(
+        prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
+      );
+    } else if (candidateSpareClaim) {
+      host.ctx.waitUntil(
+        returnAgentSpare(host.env, turn.ownerId, candidateSpareClaim).catch(
+          () => undefined,
+        ),
+      );
+      if ("kind" in admission && admission.kind === "start" && claimsSpare) {
+        host.ctx.waitUntil(
+          prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
+        );
+      }
+    } else if ("kind" in admission && admission.kind === "start" && claimsSpare) {
+      host.ctx.waitUntil(
+        prepareAgentSpare(host.env, turn.ownerId, "claim").catch(() => undefined),
+      );
+    }
   }
   const releasePreclaimedSlot = async () => {
     if (turn.preclaimed?.acquiredSandboxId) {
@@ -568,12 +599,13 @@ export const acceptAgentTurn = async (
         host.env,
         turn.ownerId,
         turn.preclaimed.acquiredSandboxId,
+        turn.preclaimed.slotHolder ?? agentTurnSessionId(turn.turnId),
       );
     }
   };
   if ("response" in admission) {
-    await host.unregisterTurn(turn);
     if (!admission.response.ok) {
+      await host.unregisterTurn(turn);
       await releasePreclaimedSlot();
       await host.releaseOwnerGate(turn);
     }
@@ -639,14 +671,6 @@ export const acceptAgentTurn = async (
         .catch(() => undefined),
     );
   }
-  const watchdogDeadlineAt =
-    Date.now() + agentLivenessWindowMs(turn);
-  await host.mutateExactTurn(turn, async (txn) => {
-    await txn.put(AGENT_WATCHDOG_DEADLINE_KEY, watchdogDeadlineAt);
-    await txn.setAlarm(
-      Math.min(watchdogDeadlineAt, Date.now() + AGENT_TURN_HEARTBEAT_MS),
-    );
-  });
   const storageMs = Math.round(performance.now() - storageStarted);
   // Kick off the container turn immediately so container slot acquisition and
   // boot/adoption overlap with durable owner-event projection.
@@ -654,7 +678,10 @@ export const acceptAgentTurn = async (
     host.startAgentTurn(turn, sandboxId).catch(() => undefined),
   );
   const projectStarted = performance.now();
-  await projectAgentTurnStart(host, turn);
+  await Promise.all([
+    projectAgentTurnStart(host, turn),
+    confirmSpare ?? Promise.resolve(),
+  ]);
   const projectStartMs = Math.round(performance.now() - projectStarted);
   log("info", "agent_turn_admitted", {
     conversationId: turn.conversationId ?? null,

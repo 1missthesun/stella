@@ -24,6 +24,16 @@ export const AGENT_CONTAINER_SIZE_KEY = "agentContainerSize";
 /** The container a thread adopted as its owner's spare; every later turn of the thread runs there too. */
 export const AGENT_THREAD_SANDBOX_KEY = "agentThreadSandbox";
 
+/** Exact identity of the last durably accepted turn, kept across terminal cleanup for dispatch reconciliation. */
+export const LAST_ACCEPTED_TURN_KEY = "lastAcceptedTurn";
+
+export type LastAcceptedTurn = {
+  ownerId: string;
+  ownerGeneration: string;
+  turnId: string;
+  attemptGeneration: number;
+};
+
 export const CONTAINER_OOM_BASELINE_KEY = "containerOomBaseline";
 
 export const BUILD_SESSION_CONTAINER_SIZE_KEYS = {

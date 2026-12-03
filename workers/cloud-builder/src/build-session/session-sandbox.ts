@@ -308,15 +308,16 @@ const bootAgentSpare = async (
         warmBuildSession,
       ]);
     } catch (error) {
-      await Promise.all([
-        spare.destroy().catch(() => undefined),
-        ownerGateStub(env.OWNER_GATES, ownerId)
-          .clearAgentSpare({ sandboxId })
-          .catch(() => undefined),
-      ]);
+      const cleared = await ownerGateStub(env.OWNER_GATES, ownerId)
+        .clearAgentSpare({ sandboxId })
+        .catch(() => false);
+      if (cleared) {
+        await spare.destroy().catch(() => undefined);
+      }
       log("error", "agent_spare_prepare_failed", {
         sandbox: sandboxId.slice(0, 16),
         source,
+        retired: cleared,
         ...sandboxLifecycleFailureFields(error),
       });
       return;
@@ -358,15 +359,16 @@ const bootAgentSpare = async (
       "The spare agent container did not start.",
     );
   } catch (error) {
-    await Promise.all([
-      spare.destroy().catch(() => undefined),
-      ownerGateStub(env.OWNER_GATES, ownerId)
-        .clearAgentSpare({ sandboxId })
-        .catch(() => undefined),
-    ]);
+    const cleared = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .clearAgentSpare({ sandboxId })
+      .catch(() => false);
+    if (cleared) {
+      await spare.destroy().catch(() => undefined);
+    }
     log("error", "agent_spare_prepare_failed", {
       sandbox: sandboxId.slice(0, 16),
       source,
+      retired: cleared,
       ...sandboxLifecycleFailureFields(error),
     });
     return;
@@ -526,7 +528,14 @@ export const orchestratorContainer = (
     const spare = await claimOrchestratorSpare(host, turn, current, {
       mayBeRunning: Boolean(pinned || existingTurn),
     });
-    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) return spare.sandboxId;
+    if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) {
+      host.ctx.waitUntil(
+        ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
+          .confirmAgentSpareClaim(spare)
+          .catch(() => undefined),
+      );
+      return spare.sandboxId;
+    }
     if (spare) await returnAgentSpare(host.env, turn.ownerId, spare);
     return (await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY)) ?? current;
   })().finally(() => orchestratorContainerClaims.delete(key));
@@ -786,6 +795,7 @@ export const acquireAgentContainerSlot = async (
     host.env,
     turn.ownerId,
     sandboxId,
+    agentTurnSessionId(turn.turnId),
   ).catch((error: unknown) => {
     throw error instanceof AgentContainerRefusedError
       ? new AgentTurnError(error.message)
@@ -996,6 +1006,7 @@ export const releaseAgentSessionResources = async (
     ),
     sandboxId: target.sandboxId,
     sessionId: target.sessionId,
+    holder: target.sessionId,
     daemonDirectory: target.daemonDirectory,
     release:
       turn?.agentRole === "orchestrator"

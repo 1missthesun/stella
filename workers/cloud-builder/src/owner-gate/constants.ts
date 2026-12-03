@@ -20,6 +20,9 @@ export const WORLD_MEMORY_EMPTY_KEY = "worldMemoryEmpty";
 export const AGENT_SPARE_CLAIM_PREFIX = "agentSpareClaim:";
 /** A claimed spare's return can be replayed for this long, which outlasts any claimer's retries. */
 export const AGENT_SPARE_CLAIM_RETENTION_MS = 24 * 60 * 60_000;
+/** Persisted first-attempt agent start allocation keyed by turnId so retries reuse instead of leaking. */
+export const AGENT_START_PREFIX = "agentStart:";
+export const AGENT_START_RETENTION_MS = 24 * 60 * 60_000;
 export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
 /** Only an owner who ran a cloud agent container this recently gets a spare booted ahead of the next one. */
 export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;

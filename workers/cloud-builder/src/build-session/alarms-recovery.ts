@@ -13,6 +13,7 @@ import {
 } from "../sandbox-lifecycle.js";
 import type { AgentHistoryRow } from "@stella/executor-cloud/agent-history";
 import { acquireAgentContainerSlot } from "../agent-container.js";
+import { agentTurnSessionId } from "../workspace.js";
 import type { BuildSessionInternals } from "./host.js";
 import { retireLegacyAppTurn } from "./session-core.js";
 import { validBuilderFallbackMessages } from "./public-helpers.js";
@@ -189,7 +190,12 @@ const renewRunningAgentCredentials = async (
     await host.assertTurnWritable(leased);
     const sandboxId = await host.ctx.storage.get<string>("sandboxId");
     if (sandboxId && turn.agentRole !== "orchestrator") {
-      await acquireAgentContainerSlot(host.env, turn.ownerId, sandboxId);
+      await acquireAgentContainerSlot(
+        host.env,
+        turn.ownerId,
+        sandboxId,
+        agentTurnSessionId(turn.turnId),
+      );
     }
   } catch (error) {
     log("error", "agent_turn_lease_renewal_failed", {

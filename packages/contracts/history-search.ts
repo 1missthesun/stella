@@ -1,3 +1,4 @@
+import { journalPastedTexts } from "./pasted-text.js";
 import { parseWelcomeCard, welcomeMarkOf, welcomeText } from "./welcome-message.js";
 
 export const HISTORY_SEARCH_KINDS = [
@@ -36,16 +37,15 @@ export const agentHistoryKind = (role: string, text: string): HistorySearchKind 
 export const historyMessageText = (message: unknown): string => {
   if (!message || typeof message !== "object") return "";
   const content = (message as { content?: unknown }).content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const item of content) {
+  const parts: string[] = typeof content === "string" ? [content] : [];
+  for (const item of Array.isArray(content) ? content : []) {
     if (!item || typeof item !== "object") continue;
     const record = item as { type?: unknown; text?: unknown; content?: unknown };
     if (record.type === "toolCall" || record.type === "thinking") continue;
     if (typeof record.text === "string") parts.push(record.text);
     else if (typeof record.content === "string") parts.push(record.content);
   }
+  for (const pasted of journalPastedTexts(message)) parts.push(`[Pasted text]\n${pasted}`);
   return parts.join("\n");
 };
 

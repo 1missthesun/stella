@@ -9,6 +9,7 @@ import { drivePathFromSignedDriveUrl } from "./attachment-content-type.js";
 import { isSafeguardBlock, SAFEGUARD_TERMINAL_NOTICE, type SafeguardAction, type SafeguardNotice } from "./safeguard-block.js";
 import { stellaUsageLimitText } from "./stella-usage-limit.js";
 import { workingToolName } from "./working-status.js";
+import { pastedTextsInContext } from "./pasted-text.js";
 
 export type PiPartMarks = {
   hidden?: true;
@@ -628,6 +629,16 @@ export const piJournalUserMessage = (
   const providerAttachments = [
     ...new Set([...piProviderAttachmentPaths(message), ...drivePaths]),
   ];
+  const pastedTexts =
+    hidden || typeof message.content === "string"
+      ? []
+      : message.content.flatMap((part) =>
+          part.type === "text" && part.stella?.hidden ? pastedTextsInContext(part.text) : [],
+        );
+  const metadata = {
+    ...(display?.context ? { context: display.context } : {}),
+    ...(pastedTexts.length > 0 ? { pastedTexts } : {}),
+  };
   return {
     hidden,
     ...(clientMsgId ? { clientMsgId } : {}),
@@ -643,7 +654,7 @@ export const piJournalUserMessage = (
       ...(message.voiceSession ? { voiceSession: message.voiceSession } : {}),
       ...(files.length > 0 ? { attachments: files } : {}),
       ...(providerAttachments.length > 0 ? { providerContext: { attachments: providerAttachments } } : {}),
-      ...(display?.context ? { metadata: { context: display.context } } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       ...(agentReport ? { agentReport } : {}),
       ...(sentAfterEntry !== undefined ? { sentAfterEntry } : {}),
     },

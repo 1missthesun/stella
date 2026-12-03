@@ -6,6 +6,7 @@
 //
 //   node .agents/skills/verify-stella/cloud-turn.mjs --prompt "..." [--conversation <id>] [--email <owner>] [--wait 180] [--agent-runtime pi] [--watch-pi] [--locale es] [--attach <drive path>] [--engine chatgpt|provider [--provider <id>] --model <id> [--effort <level>]] [--wait-report]
 //   (--prompt-file <path> instead of --prompt for prompts too long for one argument)
+//   (--paste-file <path> sends that file as text pasted into the composer, as the web and phone send it; run with bun for it)
 //
 // `--agent-runtime pi` creates the conversation on the pi-durable runtime; it
 // only takes effect on the turn that creates the conversation.
@@ -63,6 +64,13 @@ if (!prompt) {
   console.error("--prompt or --prompt-file is required");
   process.exit(2);
 }
+const pasteFile = flag("--paste-file");
+const pasted = pasteFile
+  ? (await import("../../../packages/contracts/pasted-text.ts")).chatSendParts({
+      typed: prompt,
+      pastedTexts: [readFileSync(pasteFile, "utf8")],
+    })
+  : undefined;
 const waitSeconds = Number(flag("--wait", "180"));
 const agentRuntime = flag("--agent-runtime");
 const locale = flag("--locale");
@@ -122,7 +130,8 @@ const started = await authedFetch(`${builderUrl}/conversations/${conversationId}
   body: JSON.stringify({
     protocol: 1,
     clientMsgId: randomUUID(),
-    prompt,
+    prompt: pasted ? pasted.prompt : prompt,
+    ...(pasted?.context ? { context: pasted.context } : {}),
     lane: "chat",
     ...(agentRuntime ? { agentRuntime } : {}),
     ...(locale ? { locale } : {}),

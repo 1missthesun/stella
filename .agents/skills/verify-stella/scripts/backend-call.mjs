@@ -55,8 +55,8 @@ const mintJwt = async () => {
 };
 
 const [mode, name, rawArgs] = process.argv.slice(2);
-if (!mode || !name || !["call", "view", "history"].includes(mode)) {
-  fail("usage: backend-call.mjs call|view <name> [argsJson] | history <conversationId>");
+if (!mode || !name || !["call", "view", "history", "history-query"].includes(mode)) {
+  fail("usage: backend-call.mjs call|view <name> [argsJson] | history <conversationId> | history-query <conversationId> '<{\"op\":\"search\",\"text\":\"…\"}>'");
 }
 const args = rawArgs ? JSON.parse(rawArgs) : {};
 const jwt = await mintJwt();
@@ -71,6 +71,14 @@ if (mode === "call") {
 } else if (mode === "history") {
   const response = await fetch(`${backend}/conversations/${encodeURIComponent(name)}/history`, {
     headers: { authorization: `Bearer ${jwt}` },
+  });
+  console.log(JSON.stringify(await response.json(), null, 2));
+} else if (mode === "history-query") {
+  // What the model's code-tool `history.search` / `history.read` gets for this conversation.
+  const response = await fetch(`${backend}/conversations/${encodeURIComponent(name)}/history/query`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...args, forModel: true }),
   });
   console.log(JSON.stringify(await response.json(), null, 2));
 } else {

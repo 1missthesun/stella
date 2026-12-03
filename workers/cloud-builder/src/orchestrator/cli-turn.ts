@@ -1,3 +1,4 @@
+import { journalPromptMetadata } from "@stella/contracts/pasted-text";
 import type { ExecutionContextSnapshot } from "@stella/contracts/execution-context";
 import { formatTurnClock } from "@stella/contracts/schedule-zone";
 import {
@@ -298,9 +299,7 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
           : {}),
       },
       ...(turn.source ? { source: turn.source } : {}),
-      ...(turn.context?.display
-        ? { metadata: { context: turn.context.display } }
-        : {}),
+      ...journalPromptMetadata(turn.context),
       ...(turn.sentAfterSeq !== undefined
         ? { sentAfterSeq: turn.sentAfterSeq }
         : {}),

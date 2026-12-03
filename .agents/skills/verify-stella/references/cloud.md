@@ -116,6 +116,10 @@ teardown) is faster to drive headless:
   It targets `STELLA_BACKEND_URL` and acts as `STELLA_VERIFY_ACCOUNT_EMAIL`,
   else the current desktop run's account, so it can seed or read back what
   the desktop under test shows (schedules, reminders, conversations).
+  `... history-query <conversationId> '{"op":"search","text":"…"}'` (or
+  `"op":"read"` with `fromSeq`/`toSeq`) answers what the model's `history.search`
+  and `history.read` get. `bun .agents/skills/verify-stella/cloud-turn.mjs
+  --paste-file <file>` sends a file as a composer paste, the way web and phone do.
 - A Preview's owner Durable Objects keep running old code for minutes after
   a redeploy; use a fresh test email to hit new code at once.
 - A worker-only `bun run deploy:dev` takes about two minutes; one that

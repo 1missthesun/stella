@@ -48,6 +48,27 @@ export const CLIP_SETS: Record<"home" | "guide" | "compare" | "model", TaskClip[
  * keyed by guide id (`niche/slug`). Guides without one play the home set.
  */
 export const GUIDE_CLIPS: Record<string, TaskClip> = {
+  "game-mods/gta-6-mods": {
+    id: "guide-game-mods-gta-6-mods",
+    caption: "Asked for a GTA 6 PC port, Stella finds there's no real one: every download is malware bait. It downloads nothing and watches for the PC release.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
+  "downloads/download-youtube-playlist": {
+    id: "guide-downloads-download-youtube-playlist",
+    caption: "A playlist link in, every video saved in order: six NASA videos in about a minute and a half.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
+  "reverse-engineering/decompile-exe-to-source-code": {
+    id: "guide-reverse-engineering-decompile-exe-to-source-code",
+    caption: "An EXE with no source, written back as C you can build and checked against the original.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
   "torrenting/speed-up-qbittorrent": {
     id: "guide-torrenting-speed-up-qbittorrent",
     caption: "qBittorrent at 47 KiB/s. Stella lifts four speed limits and the download takes off.",

@@ -62,7 +62,7 @@ export const DOWNLOADS_PAGES: ProblemPage[] = [
     lede: "Every video in the playlist saved in one go, in the right order.",
     answer:
       "To download a YouTube playlist, give a downloader the playlist link instead of one video. Stella (stella.sh) saves every entry into its own folder, numbers the files in order and picks up where it stopped if your connection drops.",
-    gets: ["Every video, numbered 01, 02, 03", "Video files or MP3s, your pick", "New additions fetched next time, nothing twice"],
+    gets: ["Every video, numbered 01, 02, 03", "Video files or MP3s, your pick", "New additions fetched next time"],
     prompt:
       "Download every video in this cooking course playlist into a folder on my USB stick, in order: youtube.com/playlist?list=PL…",
     demo: {

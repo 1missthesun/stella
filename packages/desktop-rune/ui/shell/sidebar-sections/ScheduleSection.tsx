@@ -532,7 +532,7 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
           />
         </row>
       </row>
-      {job.enabled && job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} /> : null}
+      {job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} /> : null}
       {error ? (
         <text {...XS} pt={2} ml={40} color={tk.c.destructive} nowrap truncate title={error}>
           {error}
@@ -561,7 +561,7 @@ export function ScheduleSection({ active, compact = false }: { active: boolean; 
     return () => clearInterval(timer);
   }, [active, jobs]);
   const { running, paused } = useMemo(() => {
-    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !(job.payload.kind === "watch" && job.payload.on) && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error"));
+    const list = (jobs ?? []).filter((job) => !(job.schedule.kind === "at" && !(job.payload.kind === "watch" && job.payload.on) && !job.enabled && job.lastRunAtMs !== undefined && job.lastRunAtMs >= job.schedule.atMs && job.lastStatus !== "error" && !job.lastError));
     return {
       running: list.filter((job) => job.enabled).sort((a, b) => a.nextRunAtMs - b.nextRunAtMs),
       paused: list.filter((job) => !job.enabled).sort((a, b) => b.updatedAt - a.updatedAt),

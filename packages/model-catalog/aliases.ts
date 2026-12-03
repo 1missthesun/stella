@@ -140,6 +140,12 @@ export const parseStellaModelSelection = (
   return { kind: "upstream", model: aliasOrUpstreamModel };
 };
 
+/** Stella picked the model (stella/default or a mode), not the user from the model list. */
+export const isStellaPickedModel = (selection: string | null | undefined): boolean => {
+  const parsed = parseStellaModelSelection(selection);
+  return parsed?.kind === "default" || parsed?.kind === "mode";
+};
+
 export const isListedStellaModel = (selection: string): boolean => {
   const parsed = parseStellaModelSelection(selection);
   if (!parsed) return false;

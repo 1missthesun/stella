@@ -1,20 +1,26 @@
 /**
- * The managed relay's answer when every provider that serves a Stella model kept refusing
- * (429 or a passing 5xx) or couldn't be reached through the gateway's retries and fallbacks:
- * HTTP 503 with this code and a plain message naming the model. Nothing is charged for it.
+ * The managed relay's answer when nothing could serve a Stella model request (every host, and
+ * when Stella picked the model every fallback model, refused, failed or couldn't be reached):
+ * HTTP 503 with this code and a plain message. Nothing is charged for it.
  */
 export const MODEL_UNAVAILABLE_CODE = "model_unavailable" as const;
 
 export const MODEL_UNAVAILABLE_STATUS = 503;
 
-const GENERIC_MODEL_UNAVAILABLE_MESSAGE =
-  "This model is unavailable right now. Try again in a few minutes, or pick another model.";
+/**
+ * What the user reads when Stella picked the model: no model name, nothing to choose, just
+ * try again. The only wording a model Stella picked ever shows.
+ */
+export const STELLA_COULDNT_ANSWER_MESSAGE = "Stella couldn't answer just now. Try again.";
 
-/** What the user reads, `modelName` being the model's display name ("DeepSeek V4.1 Flash"). */
+/**
+ * What the user reads: with `modelName` (the display name of a model the user chose from the
+ * model list, "DeepSeek V4.1 Flash") it names it and offers another; without, the plain sentence.
+ */
 export const modelUnavailableMessage = (modelName: string | null | undefined): string =>
   modelName?.trim()
-    ? `${modelName.trim()} is unavailable right now. Try again in a few minutes, or pick another model.`
-    : GENERIC_MODEL_UNAVAILABLE_MESSAGE;
+    ? `${modelName.trim()} is unavailable right now. Try again in a few minutes, or choose another model.`
+    : STELLA_COULDNT_ANSWER_MESSAGE;
 
 const CODE_PATTERN = /"code"\s*:\s*"model_unavailable"/u;
 const MESSAGE_PATTERN = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
@@ -32,14 +38,24 @@ export const modelUnavailableText = (text: string | null | undefined): string | 
       const message = (JSON.parse(`"${quoted}"`) as string).trim();
       if (message && message.length <= 400 && !/[{}]/u.test(message)) return message;
     } catch {
-      // Fall through to the generic sentence.
+      // Fall through to the plain sentence.
     }
   }
-  return GENERIC_MODEL_UNAVAILABLE_MESSAGE;
+  return STELLA_COULDNT_ANSWER_MESSAGE;
 };
 
-/** A failed reply's notice when the model was unavailable ("Stella couldn't answer: …"), else null. */
+/** The refusal names a model the user chose, so offering another model makes sense. */
+export const modelUnavailableNamesModel = (text: string | null | undefined): boolean => {
+  const plain = modelUnavailableText(text);
+  return plain !== null && plain !== STELLA_COULDNT_ANSWER_MESSAGE;
+};
+
+/**
+ * A failed reply's notice when the model was unavailable, else null: the plain sentence as it
+ * is, or "Stella couldn't answer: <model> is unavailable…" for a model the user chose.
+ */
 export const modelUnavailableNotice = (text: string | null | undefined): string | null => {
   const plain = modelUnavailableText(text);
-  return plain ? `Stella couldn't answer: ${plain}` : null;
+  if (!plain) return null;
+  return plain === STELLA_COULDNT_ANSWER_MESSAGE ? plain : `Stella couldn't answer: ${plain}`;
 };

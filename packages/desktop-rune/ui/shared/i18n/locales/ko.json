@@ -668,9 +668,9 @@
         "voice": "받아쓰기 및 소리 내어 읽기",
         "drive": "Drive 저장공간 {size}",
         "byok": "내 모델과 키 사용",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
+        "plusReach": "~400 min live voice a month",
+        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
+        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
         "smarterChat": "Smarter model in chat",
         "manyTasks": "Run many tasks at once"
       },

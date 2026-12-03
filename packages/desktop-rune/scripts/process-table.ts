@@ -99,6 +99,25 @@ export const protectedFrom = (table: Map<number, Proc>) => {
   return (p: Proc) => p.pid <= 4 || mine.has(p.pid) || installed.some((dir) => norm(p.command).includes(dir));
 };
 
+/**
+ * Linux: every process of this user whose environment holds `entry` (`KEY=value`), whoever its parent is now.
+ * A test copy marks its environment with a value of its own, and everything it starts inherits it, so this finds
+ * what a helper or an agent's shell left running after its parent died (re-parented to init, out of the tree
+ * `descendants` walks). Never protected processes. Elsewhere: none (no other process's environment to read).
+ */
+export function carrying(entry: string, table: Map<number, Proc>): Proc[] {
+  if (WIN || MAC) return [];
+  const isProtected = protectedFrom(table);
+  const out: Proc[] = [];
+  for (const p of table.values()) {
+    if (isProtected(p)) continue;
+    let environ: string;
+    try { environ = readFileSync(`/proc/${p.pid}/environ`, "utf8"); } catch { continue; }
+    if (`\0${environ}`.includes(`\0${entry}\0`)) out.push(p);
+  }
+  return out;
+}
+
 /** The same process as `p` (same id, same birth), still running in `table`. */
 export const same = (table: Map<number, Proc>, p: Proc) => {
   const now = table.get(p.pid);

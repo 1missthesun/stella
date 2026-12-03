@@ -60,13 +60,13 @@
 // place); SCREEN=WxH sizes the private display. The run name defaults to one per checkout.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
-import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
+import { carrying, descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { forceRemove, markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
 import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
 
@@ -92,7 +92,7 @@ const ENGINE_CACHE = path.join(os.homedir(), ".cache/stella-verify/rune-engine")
 type EngineChoice = { path: string; source: "pinned" | "build" | "path"; version?: string; note?: string };
 type Run = {
   runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
-  display?: string; slot?: string; unseen?: boolean; homeJail?: string; muted?: boolean; engine?: EngineChoice;
+  display?: string; slot?: string; unseen?: boolean; homeJail?: string; runMark?: string; muted?: boolean; engine?: EngineChoice;
   /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
   pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
 };
@@ -492,6 +492,7 @@ async function start() {
   if (!keepData) removeRunDir();
   try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
+  const runMark = `${RUN_DIR}#${randomUUID()}`;
   const dataDir = path.join(RUN_DIR, "data");
   const userDataDir = path.join(RUN_DIR, "user-data");
   const homeDir = path.join(RUN_DIR, "home");
@@ -572,6 +573,8 @@ async function start() {
     STELLA_RUNE_ACCOUNT_HOME: realHome,
     NODE_ENV: "development",
     STELLA_DATA_DIR: dataDir,
+    // Inherited by everything the copy starts: `stop` ends what outlived its parent by it (process-table.ts `carrying`).
+    STELLA_RUNE_RUN_MARK: runMark,
     STELLA_V2_DEV_DATA_DIR: dataDir,
     STELLA_DEV_HARNESS: "1",
     STELLA_DEV_HARNESS_STORAGE_KEY_FILE: keyFile,
@@ -714,7 +717,7 @@ async function start() {
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, runMark, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   sinkRecorded = true;
   const deadline = Date.now() + 90_000;
@@ -988,7 +991,16 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   for (let i = 0; i < 50 && anyAlive(); i++) await Bun.sleep(100);
   if (remaining().length) signal("SIGKILL");
   for (let i = 0; i < 20 && anyAlive(); i++) await Bun.sleep(100);
-  const left = remaining();
+  // What the copy started and that outlived its parent (a helper's exiftool, a build an agent's shell left
+  // running) is no longer under the tree above; its inherited mark finds it. Runs from before the mark: its data dir.
+  const mark = run.runMark ? `STELLA_RUNE_RUN_MARK=${run.runMark}` : `STELLA_DATA_DIR=${run.dataDir}`;
+  const strays = carrying(mark, processTable());
+  for (const sig of ["SIGTERM", "SIGKILL"] as const) {
+    const live = () => { const now = processTable(); return strays.filter((p) => same(now, p)); };
+    for (const p of live()) try { process.kill(p.pid, sig); } catch {}
+    for (let i = 0; i < 30 && live().length; i++) await Bun.sleep(100);
+  }
+  const left = [...remaining(), ...strays.filter((p) => same(processTable(), p))];
   releaseSlot(run.slot);
   if (left.length) throw new Error(`Run ${runName} did not stop: ${left.map((p) => p.pid).join(", ")}`);
   // Its record stays when the unload can't be confirmed, so `stop` can be run again for it.
@@ -1005,7 +1017,7 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
     logs = saveRunLogs(run.evidenceDir);
     removeRunDir();
   }
-  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
+  console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, ...(strays.length ? { strays: strays.map((p) => ({ pid: p.pid, command: p.command.split(/\s+/).slice(0, 3).join(" ") })) } : {}), evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
   return stopped;
 }
 

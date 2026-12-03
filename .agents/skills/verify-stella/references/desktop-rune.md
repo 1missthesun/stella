@@ -81,7 +81,7 @@ Installed Stella runs the UI in production mode; test copies run development mod
 
 ## Stopping
 
-`$S stop` asks the app to quit, then stops exactly the processes the run started (its sway, session bus and stand-in desktop, the engine or headless host, and their children) and deletes a borrowed Claude login. It then copies the run's logs into the evidence folder (`run-logs/`) and deletes the run folder; `stop --keep-data` keeps it (data, logs, `last-run.json`) for a later `start --keep-data` or inspection. `restart` keeps it by itself. Stop the copy before deleting the checkout, from a `trap … EXIT` in scripts.
+`$S stop` asks the app to quit, then stops exactly the processes the run started (its sway, session bus and stand-in desktop, the engine or headless host, and their children; on Linux also anything the copy started that outlived its parent, such as a helper's child or a build an agent left running, found by the `STELLA_RUNE_RUN_MARK` every copy process inherits and listed as `strays`) and deletes a borrowed Claude login. It then copies the run's logs into the evidence folder (`run-logs/`) and deletes the run folder; `stop --keep-data` keeps it (data, logs, `last-run.json`) for a later `start --keep-data` or inspection. `restart` keeps it by itself. Stop the copy before deleting the checkout, from a `trap … EXIT` in scripts.
 
 ## Platform notes
 

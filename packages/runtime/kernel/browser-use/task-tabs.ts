@@ -27,12 +27,18 @@ type OwnerRecord = {
   report?: string;
   left?: Partial<Record<Backend, number[]>>;
   remembered?: Partial<Record<Backend, RememberedTabs>>;
+  handedOff?: Partial<Record<Backend, HandedOffTabs>>;
 };
 
 export type TabsToRetire = Readonly<{
   left: readonly number[];
   report?: string;
 }>;
+
+// Tabs a retire released to the user. Stella's own browser keeps a released tab under the task, and the task's
+// next browser session adopts it again, so the ledger remembers them: later retires release them again instead of
+// closing them, and a resume doesn't take them for the task's own open tabs.
+type HandedOffTabs = { tabIds: number[]; at: number };
 
 const isBackend = (value: unknown): value is Backend =>
   value === "in-app" || value === "external";
@@ -88,6 +94,16 @@ const readOwners = (raw: unknown): Record<string, OwnerRecord> => {
         }
       }
     }
+    const handedOff: Partial<Record<Backend, HandedOffTabs>> = {};
+    if (record.handedOff && typeof record.handedOff === "object") {
+      for (const [backend, set] of Object.entries(record.handedOff)) {
+        const entry = set as Partial<HandedOffTabs> | undefined;
+        if (!isBackend(backend) || !Array.isArray(entry?.tabIds) || typeof entry.at !== "number")
+          continue;
+        const tabIds = entry.tabIds.filter((tabId) => Number.isInteger(tabId));
+        if (tabIds.length > 0) handedOff[backend] = { tabIds, at: entry.at };
+      }
+    }
     owners[owner] = {
       backends,
       usedAt: typeof record.usedAt === "number" ? record.usedAt : 0,
@@ -95,6 +111,7 @@ const readOwners = (raw: unknown): Record<string, OwnerRecord> => {
       ...(typeof record.report === "string" ? { report: record.report } : {}),
       ...(Object.keys(left).length > 0 ? { left } : {}),
       ...(Object.keys(remembered).length > 0 ? { remembered } : {}),
+      ...(Object.keys(handedOff).length > 0 ? { handedOff } : {}),
     };
   }
   return owners;
@@ -184,7 +201,12 @@ export class TaskTabs {
   toRetire(owner: string, backend: Backend): TabsToRetire {
     const record = this.owners[owner];
     return {
-      left: [...(record?.left?.[backend] ?? [])],
+      left: [
+        ...new Set([
+          ...(record?.left?.[backend] ?? []),
+          ...(record?.handedOff?.[backend]?.tabIds ?? []),
+        ]),
+      ],
       ...(record?.report ? { report: record.report } : {}),
     };
   }
@@ -206,11 +228,30 @@ export class TaskTabs {
     return [...(this.owners[owner]?.backends ?? [])];
   }
 
-  retired(owner: string, backend: Backend, remembered?: RememberedTabs): void {
+  handedOff(owner: string, backend: Backend): readonly number[] {
+    return [...(this.owners[owner]?.handedOff?.[backend]?.tabIds ?? [])];
+  }
+
+  retired(
+    owner: string,
+    backend: Backend,
+    remembered?: RememberedTabs,
+    handedOff: readonly number[] = [],
+    now = Date.now(),
+  ): void {
     const record = this.owners[owner];
     if (!record) return;
     record.backends = record.backends.filter((entry) => entry !== backend);
     if (record.left) delete record.left[backend];
+    if (handedOff.length > 0) {
+      record.handedOff = {
+        ...record.handedOff,
+        [backend]: { tabIds: [...new Set(handedOff)], at: now },
+      };
+    } else if (record.handedOff?.[backend]) {
+      delete record.handedOff[backend];
+      if (Object.keys(record.handedOff).length === 0) delete record.handedOff;
+    }
     if (remembered && remembered.tabs.length > 0) {
       record.remembered = {
         ...record.remembered,
@@ -253,7 +294,20 @@ export class TaskTabs {
         }
         if (Object.keys(record.remembered).length === 0) delete record.remembered;
       }
-      if (record.backends.length === 0 && !record.remembered && !this.running.has(owner)) {
+      if (record.handedOff) {
+        for (const backend of Object.keys(record.handedOff) as Backend[]) {
+          if (record.handedOff[backend]!.at < now - REMEMBERED_TABS_MAX_AGE_MS) {
+            delete record.handedOff[backend];
+          }
+        }
+        if (Object.keys(record.handedOff).length === 0) delete record.handedOff;
+      }
+      if (
+        record.backends.length === 0 &&
+        !record.remembered &&
+        !record.handedOff &&
+        !this.running.has(owner)
+      ) {
         delete this.owners[owner];
         this.persistedUsedAt.delete(owner);
       } else {

@@ -1356,7 +1356,12 @@ export class BrowserSession implements BrowserSessionClient {
     idle: () => boolean,
   ): Promise<boolean> {
     if (backend === "in-app" && !this.usedInApp) {
-      this.taskTabs?.retired(this.sessionId, backend);
+      this.taskTabs?.retired(
+        this.sessionId,
+        backend,
+        undefined,
+        this.taskTabs.handedOff(this.sessionId, backend),
+      );
       return true;
     }
     const deadline = performance.now() + BROWSER_TAB_RETIRE_TIMEOUT_MS;
@@ -1419,10 +1424,17 @@ export class BrowserSession implements BrowserSessionClient {
       keep,
       preserveMarked: true,
     });
+    const finalizedData = finalized.data as
+      | { closedTabIds?: unknown; releasedTabIds?: unknown }
+      | undefined;
     const closedTabIds = new Set(
-      ((finalized.data as { closedTabIds?: unknown } | undefined)
-        ?.closedTabIds as number[] | undefined) ?? [],
+      (finalizedData?.closedTabIds as number[] | undefined) ?? [],
     );
+    const releasedTabIds = Array.isArray(finalizedData?.releasedTabIds)
+      ? finalizedData.releasedTabIds.filter((tabId): tabId is number =>
+          Number.isInteger(tabId),
+        )
+      : keep.map((entry) => entry.tabId);
     const closed = open.filter(
       (tab) =>
         closedTabIds.has(tab.tabId) &&
@@ -1447,6 +1459,7 @@ export class BrowserSession implements BrowserSessionClient {
             closedAt: Date.now(),
           }
         : undefined,
+      releasedTabIds,
     );
     return true;
   }
@@ -1484,13 +1497,27 @@ export class BrowserSession implements BrowserSessionClient {
     let reopened = 0;
     try {
       const listed = await send("tab_list");
-      const open = (listed.data as { tabs?: unknown[] } | undefined)?.tabs;
-      if (Array.isArray(open) && open.length > 0) return;
+      // Tabs handed to the user can still be listed for this task (Stella's own browser adopts them again); they
+      // aren't the task's open work.
+      const handedOff = new Set(this.taskTabs.handedOff(this.sessionId, backend));
+      const open = (
+        (listed.data as { tabs?: Array<{ tabId?: unknown }> } | undefined)?.tabs ?? []
+      ).filter((tab) => !(typeof tab.tabId === "number" && handedOff.has(tab.tabId)));
+      if (open.length > 0) return;
+      const reopenedTabIds: Array<number | undefined> = [];
       for (const tab of remembered.tabs) {
-        await send("tab_new", { url: tab.url });
+        const created = await send("tab_new", { url: tab.url });
+        const tabId = (created.data as { tabId?: unknown } | undefined)?.tabId;
+        reopenedTabIds.push(typeof tabId === "number" ? tabId : undefined);
         reopened += 1;
       }
-      await send("tab_switch", { index: remembered.activeIndex });
+      const activeTabId = reopenedTabIds[remembered.activeIndex];
+      await send(
+        "tab_switch",
+        activeTabId !== undefined
+          ? { tabId: activeTabId }
+          : { index: handedOff.size + remembered.activeIndex },
+      );
     } catch {
       if (reopened === 0) {
         this.taskTabs.putBack(this.sessionId, backend, remembered);

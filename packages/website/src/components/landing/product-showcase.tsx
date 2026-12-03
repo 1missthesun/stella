@@ -141,13 +141,25 @@ export function ProductShowcase() {
     return () => cancelAnimationFrame(raf);
   }, [shouldPlay, chapter.duration, index]);
 
-  const selectChapter = useCallback((nextIndex: number) => {
-    setIndex(nextIndex);
-    setVideoReady(false);
-    setPaused(false);
-    setNear(true);
-    if (fillRef.current) fillRef.current.style.transform = "scaleX(0)";
-  }, []);
+  const selectChapter = useCallback(
+    (nextIndex: number) => {
+      setPaused(false);
+      setNear(true);
+      if (fillRef.current) fillRef.current.style.transform = "scaleX(0)";
+      if (nextIndex === index) {
+        const video = videoRef.current;
+        if (video) {
+          video.currentTime = 0;
+          const p = video.play();
+          if (p) p.catch(() => undefined);
+        }
+        return;
+      }
+      setIndex(nextIndex);
+      setVideoReady(false);
+    },
+    [index],
+  );
 
   const handleEnded = useCallback(() => {
     setIndex((curr) => (curr + 1) % CHAPTERS.length);

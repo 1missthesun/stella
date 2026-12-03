@@ -65,6 +65,30 @@ export function panelSurface(): Style {
   } as Style;
 }
 
+const decoding: Promise<unknown>[] = [];
+const decoded: HTMLImageElement[] = [];
+/** Decode pictures before the first frame: the demo starts once they're ready (see demo()). */
+export function preloadImages(...srcs: string[]) {
+  for (const src of srcs) {
+    const img = new Image();
+    img.src = src;
+    decoded.push(img);
+    decoding.push(img.decode().catch(() => undefined));
+  }
+}
+/** Resolves when every preloaded picture can be drawn; null when a scene has none. */
+export const imagesReady = (): Promise<unknown> | null => (decoding.length ? Promise.all(decoding) : null);
+
+/** A picture, fit or filled into its box. */
+export function photo(src: string, style: Style = {}, fit: "contain" | "cover" = "cover") {
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  img.decoding = "sync";
+  css(img, { display: "block", objectFit: fit, ...style });
+  return img;
+}
+
 export const WINDOW = { w: 1200, h: 750 };
 export const CHAT = { x: 280, w: 640 };
 export const COMPOSER = { x: 250, y: 689, w: 750, h: 46 };

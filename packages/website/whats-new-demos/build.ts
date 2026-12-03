@@ -129,6 +129,19 @@ export async function buildDemos(opts: { out: string; minify?: boolean }): Promi
     },
   };
 
+  // `demo-asset:<file>` (assets/<file>) becomes a data URL inside the scene's script, so a picture
+  // is there for the first frame instead of arriving after the page has drawn.
+  const inlineAssets: BunPlugin = {
+    name: "inline-assets",
+    setup(build) {
+      build.onResolve({ filter: /^demo-asset:/ }, (args) => ({ path: path.join(HERE, "assets", args.path.slice("demo-asset:".length)) }));
+      build.onLoad({ filter: /\/assets\/[^/]+\.webp$/ }, (args) => ({
+        contents: `export default ${JSON.stringify(`data:image/webp;base64,${fs.readFileSync(args.path).toString("base64")}`)};`,
+        loader: "js",
+      }));
+    },
+  };
+
   const scenes = fs
     .readdirSync(path.join(HERE, "scenes"))
     .filter((f) => f.endsWith(".ts"))
@@ -158,7 +171,7 @@ export async function buildDemos(opts: { out: string; minify?: boolean }): Promi
       metafile: true,
       naming: { entry: "[name]-[hash].js" },
       define: { "process.env.NODE_ENV": JSON.stringify("production") },
-      plugins: [iconSubset],
+      plugins: [iconSubset, inlineAssets],
       throw: false,
     });
     if (!result.success) {
@@ -172,7 +185,7 @@ export async function buildDemos(opts: { out: string; minify?: boolean }): Promi
       .sort()
       .map((abs) => {
         const rel = path.relative(REPO, abs).split(path.sep).join("/");
-        const body = abs === CATALOG ? catalogSubset : fs.readFileSync(abs, "utf8");
+        const body = abs === CATALOG ? catalogSubset : abs.endsWith(".webp") ? hash(fs.readFileSync(abs)) : fs.readFileSync(abs, "utf8");
         return `${rel}\n${body.replace(/\r\n/g, "\n")}`;
       });
     if (inputs.length === 0) throw new Error("whats-new-demos: the bundler reported no inputs");

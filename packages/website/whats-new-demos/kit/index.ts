@@ -6,7 +6,7 @@
 import type { StellaMarkHandle } from "../../../desktop-rune/ui/ui/stella-character/rig";
 import { createClock, type Clock } from "./motion";
 import { applyTheme, type Mode } from "./theme";
-import { div, setWindow, type Marks } from "./ui";
+import { div, imagesReady, setWindow, type Marks } from "./ui";
 
 export * from "./motion";
 export * from "./ui";
@@ -134,11 +134,14 @@ export function demo<R>(spec: DemoSpec<R>) {
       const { scene, refs } = current;
       const { clock } = scene;
       if (transition) {
-        clock.animate(scene.root, [{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-in-out" });
+        const fade = clock.animate(scene.root, [{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-in-out" });
         await clock.wait(440);
         if (active !== current) return;
         outgoing?.dispose();
         outgoing = undefined;
+        // Drop the finished fade so the run draws as the first one does: a fade held at full opacity keeps
+        // the scene on its own layer, and its text shifts a fraction of a pixel when that layer goes.
+        fade.cancel();
       }
       const playing = spec.play(scene, refs);
       if (reduced) await playing;
@@ -174,6 +177,7 @@ export function demo<R>(spec: DemoSpec<R>) {
   addEventListener("resize", resize);
   // The generated page supplies its typeface before this script. Build in the same
   // task as parsing so its first painted frame is already laid out with that face.
-  if (document.fonts.check("400 15px Manrope")) void play();
-  else void document.fonts.load("400 15px Manrope").catch(() => undefined).then(() => play());
+  const pictures = imagesReady();
+  if (document.fonts.check("400 15px Manrope") && !pictures) void play();
+  else void Promise.all([document.fonts.load("400 15px Manrope").catch(() => undefined), pictures]).then(() => play());
 }

@@ -276,6 +276,7 @@ impl ws::Dispatch<wl_data_source::WlDataSource, Src> for State {
 
     fn destroyed(_: &mut Self, _: ws::backend::ClientId, _: &wl_data_source::WlDataSource, data: &Src) {
         if let Some(r) = lock(&data.st).real.take() {
+            let _w = super::wire();
             r.destroy();
         }
     }
@@ -286,6 +287,7 @@ fn real_source(state: &State, s: &wl_data_source::WlDataSource, data: &Src) -> O
     let ddm = state.g.ddm.as_ref()?;
     let mut st = lock(&data.st);
     if let Some(old) = st.real.take() {
+        let _w = super::wire();
         old.destroy();
     }
     let real = ddm.create_data_source(&state.qh, s.clone());
@@ -420,6 +422,7 @@ impl wc::Dispatch<wc::protocol::wl_data_source::WlDataSource, wl_data_source::Wl
                 if let Some(d) = s.data::<Src>() {
                     lock(&d.st).real = None;
                 }
+                let _w = super::wire();
                 real.destroy();
             }
             E::DndDropPerformed if s.version() >= 3 => s.dnd_drop_performed(),
@@ -479,6 +482,7 @@ impl ws::Dispatch<ps::zwp_primary_selection_source_v1::ZwpPrimarySelectionSource
 
     fn destroyed(_: &mut Self, _: ws::backend::ClientId, _: &ps::zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, data: &PSrc) {
         if let Some(r) = lock(&data.0).1.take() {
+            let _w = super::wire();
             r.destroy();
         }
     }
@@ -495,6 +499,7 @@ impl ws::Dispatch<ps::zwp_primary_selection_device_v1::ZwpPrimarySelectionDevice
         let (Some(m), Some(data)) = (&state.g.primary, source.data::<PSrc>()) else { return };
         let mut st = lock(&data.0);
         if let Some(old) = st.1.take() {
+            let _w = super::wire();
             old.destroy();
         }
         let real = m.create_source(&state.qh, source.clone());
@@ -529,6 +534,7 @@ impl wc::Dispatch<pc::zwp_primary_selection_source_v1::ZwpPrimarySelectionSource
                 if let Some(d) = s.data::<PSrc>() {
                     lock(&d.0).1 = None;
                 }
+                let _w = super::wire();
                 real.destroy();
             }
             _ => {}

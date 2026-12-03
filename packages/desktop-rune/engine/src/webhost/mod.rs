@@ -50,8 +50,9 @@ struct Host {
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     static NEST: RefCell<Option<Rc<Nest>>> = const { RefCell::new(None) };
-    /// Rune's data and primary devices (raw proxies), for selections the web host sets.
-    static DEVICES: RefCell<(usize, usize)> = const { RefCell::new((0, 0)) };
+    /// The engine's display, to find Rune's data and primary devices for what the web host sets.
+    /// (Asked at each use: Rune destroys a device on this thread when its seat goes.)
+    static DISPLAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Rune's primary offer that is the selection now: the only one still sure to live.
     static PRIMARY_NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -78,12 +79,10 @@ pub fn ensure(display: *mut c_void) -> Result<u64, String> {
             }
             let n = Rc::new(Nest::start(display)?);
             NEST.with(|x| *x.borrow_mut() = Some(n.clone()));
-            DEVICES.with(|d| {
-                *d.borrow_mut() = (
-                    rune::wayland_data::share_data_device(display).map(|p| p as usize).unwrap_or(0),
-                    rune::wayland_data::share_primary_device(display).map(|p| p as usize).unwrap_or(0),
-                )
-            });
+            DISPLAY.with(|d| d.set(display as usize));
+            // Shared now, so Rune keeps the devices for the web host's selections.
+            let _ = rune::wayland_data::share_data_device(display);
+            let _ = rune::wayland_data::share_primary_device(display);
             n
         }
     };
@@ -107,6 +106,11 @@ fn spawn(nest: &Nest) -> Result<u64, String> {
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .stdin(std::process::Stdio::null());
+    // The real display, for the host's own dialogs (a colour chooser): a window there is the
+    // host's connection, so whatever goes wrong with it ends the host, never the engine.
+    if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
+        cmd.env("STELLA_WEBHOST_DIALOG_DISPLAY", d);
+    }
     // SAFETY: only async-signal-safe calls between fork and exec: the two sockets go to fds 3 and
     // 4 (dup2 clears close-on-exec there), and the host dies with the engine.
     unsafe {
@@ -327,13 +331,19 @@ unsafe extern "C" {
 pub fn data_up(u: nest::data::DataUp) {
     use nest::data::DataUp as D;
     use wayland_client::Proxy;
-    let (device, primary) = DEVICES.with(|d| *d.borrow());
+    let display = DISPLAY.with(|d| d.get()) as *mut c_void;
+    let device = || rune::wayland_data::share_data_device(display).filter(|d| !d.is_null());
+    let primary = || rune::wayland_data::share_primary_device(display).filter(|d| !d.is_null());
     let p = |x: usize| x as *mut c_void;
+    // The address of a proxy of the nest's, or None once destroyed. Only meaningful under
+    // `nest::wire()`, which the nest holds to destroy them.
+    fn live<P: Proxy>(x: &P) -> Option<*mut c_void> { Some(x.id().as_ptr().cast::<c_void>()).filter(|p| !p.is_null() && x.is_alive()) }
     // SAFETY: each request is made on a live proxy: a data offer Rune handed the tap and the tap
     // hasn't given back (released only by `Release` here, after the web host's own offer went),
-    // the primary offer that is the selection now (Rune destroys others), Rune's devices (kept for
-    // the connection's life), and the proxy's own sources and surfaces. Strings are NUL-ended for
-    // the call and fds stay open across it (libwayland dups them).
+    // the primary offer that is the selection now (Rune destroys others), Rune's devices (asked for
+    // now, on the thread that destroys them), and the nest's sources and surfaces, checked alive
+    // with `nest::wire()` held until the request is sent (the nest destroys them holding it).
+    // Strings are NUL-ended for the call and fds stay open across it (libwayland dups them).
     unsafe {
         match u {
             D::Accept { offer, serial, mime } => {
@@ -357,15 +367,27 @@ pub fn data_up(u: nest::data::DataUp) {
             }
             D::Release(offer) => rune::wayland_data::release_tapped_offer(p(offer)),
             D::SetSelection { source, serial } => {
-                if device != 0 {
-                    let s = source.as_ref().map(|s| s.id().as_ptr().cast::<c_void>()).unwrap_or(std::ptr::null_mut());
-                    wl_proxy_marshal_flags(p(device), 1, std::ptr::null(), wl_proxy_get_version(p(device)), 0, s, serial);
+                let _w = nest::wire();
+                // A source already gone was replaced or withdrawn: setting null would clear the
+                // clipboard instead, so nothing is sent. (None is the web host clearing it.)
+                let s = match &source {
+                    None => std::ptr::null_mut(),
+                    Some(s) => match live(s) {
+                        Some(s) => s,
+                        None => return,
+                    },
+                };
+                if let Some(d) = device() {
+                    wl_proxy_marshal_flags(d, 1, std::ptr::null(), wl_proxy_get_version(d), 0, s, serial);
                 }
             }
             D::StartDrag { source, origin, icon, serial } => {
-                if device != 0 {
-                    let i = icon.as_ref().map(|s| s.id().as_ptr().cast::<c_void>()).unwrap_or(std::ptr::null_mut());
-                    wl_proxy_marshal_flags(p(device), 0, std::ptr::null(), wl_proxy_get_version(p(device)), 0, source.id().as_ptr().cast::<c_void>(), origin.id().as_ptr().cast::<c_void>(), i, serial);
+                let _w = nest::wire();
+                // The source and origin are required; an icon gone just leaves the drag without one.
+                let (Some(s), Some(o)) = (live(&source), live(&origin)) else { return };
+                let i = icon.as_ref().and_then(live).unwrap_or(std::ptr::null_mut());
+                if let Some(d) = device() {
+                    wl_proxy_marshal_flags(d, 0, std::ptr::null(), wl_proxy_get_version(d), 0, s, o, i, serial);
                 }
             }
             D::PrimaryReceive { offer, mime, fd } => {
@@ -377,9 +399,16 @@ pub fn data_up(u: nest::data::DataUp) {
                 }
             }
             D::SetPrimary { source, serial } => {
-                if primary != 0 {
-                    let s = source.as_ref().map(|s| s.id().as_ptr().cast::<c_void>()).unwrap_or(std::ptr::null_mut());
-                    wl_proxy_marshal_flags(p(primary), 0, std::ptr::null(), wl_proxy_get_version(p(primary)), 0, s, serial);
+                let _w = nest::wire();
+                let s = match &source {
+                    None => std::ptr::null_mut(),
+                    Some(s) => match live(s) {
+                        Some(s) => s,
+                        None => return,
+                    },
+                };
+                if let Some(d) = primary() {
+                    wl_proxy_marshal_flags(d, 0, std::ptr::null(), wl_proxy_get_version(d), 0, s, serial);
                 }
             }
         }

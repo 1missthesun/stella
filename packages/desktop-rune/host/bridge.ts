@@ -311,7 +311,7 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
        * (macOS), or WebView2's browser process with every renderer it runs in `pages` (Windows:
        * all of the environment's renderers, not only this page's).
        */
-      debugHost: (target: string, what: "killPage" | "abort" | "hang" | "protocolError" | "pid") => request<{ pid?: number | null; pages?: number[] } | null>("webview.debugHost", { target, what }),
+      debugHost: (target: string, what: "killPage" | "abort" | "hang" | "protocolError" | "clipStorm" | "touchOn" | "touchTap" | "touchSwipe" | "touchCancel" | "colorPick" | "pid") => request<{ pid?: number | null; pages?: number[] } | null>("webview.debugHost", { target, what }),
       /** Every page prefers this color scheme (the app's), as Chromium gives an iframe its owner's. */
       colorScheme: (dark: boolean) => request("webview.colorScheme", { dark }),
       /**

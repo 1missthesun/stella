@@ -1,9 +1,11 @@
-//! The web host's seat: the engine's own pointer and keyboard on the real seat hear what the
-//! compositor sends the app, and what falls on the web host's surfaces (the pointer over them;
-//! keys while a view has them, `Input::keys`) passes on with the compositor's own serials, which
-//! the web host then uses for its cursor and selections as given. Its text input (IME) is a real
-//! `zwp_text_input_v3` of the engine's, its cursor rectangle moved into the engine window.
+//! The web host's seat: the engine's own pointer, keyboard and touch on the real seat hear what
+//! the compositor sends the app, and what falls on the web host's surfaces (the pointer over them;
+//! touch points that went down on them; keys while a view has them, `Input::keys`) passes on with
+//! the compositor's own serials, which the web host then uses for its cursor and selections as
+//! given. Its text input (IME) is a real `zwp_text_input_v3` of the engine's, its cursor rectangle
+//! moved into the engine window.
 
+use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +32,31 @@ pub enum Inject {
     Wheel(f64, f64, f64, f64),
     /// An evdev key code, pressed or released, with Shift, Ctrl and Alt held.
     Key { code: u32, press: bool, shift: bool, ctrl: bool, alt: bool },
+    /// A touchscreen's event on the view, through the same path as the real seat's (which a
+    /// headless test display has none of): the web host's seat gains touch first if it hasn't.
+    Touch(TouchStep),
+}
+
+/// A touch event on a view, in its coordinates.
+#[derive(Clone, Copy, Debug)]
+pub enum TouchStep {
+    Down(i32, f64, f64),
+    Motion(i32, f64, f64),
+    Up(i32),
+    Frame,
+    Cancel,
+}
+
+/// A touch event for the web host, from the real seat or injected.
+enum Touch {
+    /// `surface`: the web host's surface it went down on (None: not a page's; the engine's own).
+    Down { serial: u32, time: u32, surface: Option<wl_surface::WlSurface>, id: i32, x: f64, y: f64 },
+    Up { serial: u32, time: u32, id: i32 },
+    Motion { time: u32, id: i32, x: f64, y: f64 },
+    Shape { id: i32, major: f64, minor: f64 },
+    Orientation { id: i32, orientation: f64 },
+    Frame,
+    Cancel,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -68,6 +95,16 @@ pub struct Input {
     ti_entered: bool,
     /// Buttons `control.input` holds down.
     injected_held: u32,
+    touch: Option<wc::protocol::wl_touch::WlTouch>,
+    touches: Vec<wl_touch::WlTouch>,
+    /// The web host's surface each touch point went down on, by its id: a point stays with its
+    /// surface until it lifts, its coordinates that surface's.
+    points: HashMap<i32, wl_surface::WlSurface>,
+    /// A touch event went to the web host since its last frame.
+    touch_unframed: bool,
+    /// The web host's seats, told when the real seat gains or loses touch.
+    seats: Vec<wl_seat::WlSeat>,
+    has_touch: bool,
 }
 
 impl Input {
@@ -79,6 +116,10 @@ impl Input {
     pub fn reset(&mut self) {
         self.pointers.clear();
         self.keyboards.clear();
+        self.touches.clear();
+        self.points.clear();
+        self.touch_unframed = false;
+        self.seats.clear();
         self.ptr_focus = None;
         self.kb_focus = None;
         self.text_inputs.clear();
@@ -97,6 +138,45 @@ impl Input {
         }
         if self.kb_focus.as_ref() == Some(s) {
             self.kb_focus = None;
+        }
+        self.points.retain(|_, c| c != s);
+    }
+
+    /// What the web host's seat offers: the pointer and keyboard always, touch while the real
+    /// seat has it.
+    fn caps(&self) -> wl_seat::Capability {
+        let mut c = wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard;
+        if self.has_touch {
+            c |= wl_seat::Capability::Touch;
+        }
+        c
+    }
+
+    /// The real seat gained or lost touch: the web host's seats hear it (a touchscreen gone
+    /// cancels what the page was touching).
+    fn set_touch(&mut self, has: bool) {
+        if !has {
+            self.cancel_touch();
+        }
+        if self.has_touch != has {
+            self.has_touch = has;
+            let c = self.caps();
+            for s in &self.seats {
+                s.capabilities(c);
+            }
+        }
+    }
+
+    /// Ends every touch sequence the web host is in (the compositor took the touch back, or the
+    /// touchscreen went away).
+    fn cancel_touch(&mut self) {
+        if self.points.is_empty() && !self.touch_unframed {
+            return;
+        }
+        self.points.clear();
+        self.touch_unframed = false;
+        for t in &self.touches {
+            t.cancel();
         }
     }
 
@@ -203,6 +283,16 @@ impl wc::Dispatch<wc::protocol::wl_seat::WlSeat, ()> for State {
             if caps.contains(C::Keyboard) && inp.keyboard.is_none() {
                 inp.keyboard = Some(seat.get_keyboard(qh, ()));
             }
+            if !caps.contains(C::Touch)
+                && let Some(t) = inp.touch.take()
+                && t.version() >= 3
+            {
+                t.release();
+            }
+            if caps.contains(C::Touch) && inp.touch.is_none() {
+                inp.touch = Some(seat.get_touch(qh, ()));
+            }
+            inp.set_touch(caps.contains(C::Touch));
         }
     }
 }
@@ -337,6 +427,96 @@ impl wc::Dispatch<wc::protocol::wl_pointer::WlPointer, ()> for State {
     }
 }
 
+impl wc::Dispatch<wc::protocol::wl_touch::WlTouch, ()> for State {
+    fn event(state: &mut Self, _: &wc::protocol::wl_touch::WlTouch, event: wc::protocol::wl_touch::Event, _: &(), _: &wc::Connection, _: &wc::QueueHandle<Self>) {
+        use wc::protocol::wl_touch::Event as E;
+        let t = match event {
+            // Only points that go down on a web host's surface are the page's; the rest are the
+            // engine window's, which Rune's own touch hears.
+            E::Down { serial, time, surface, id, x, y } => {
+                let surface = surface.data::<super::surface::SurfLink>().and_then(|l| lock(&l.0).clone());
+                Touch::Down { serial, time, surface, id, x, y }
+            }
+            E::Up { serial, time, id } => Touch::Up { serial, time, id },
+            E::Motion { time, id, x, y } => Touch::Motion { time, id, x, y },
+            E::Shape { id, major, minor } => Touch::Shape { id, major, minor },
+            E::Orientation { id, orientation } => Touch::Orientation { id, orientation },
+            E::Frame => Touch::Frame,
+            E::Cancel => Touch::Cancel,
+            _ => return,
+        };
+        touch(state, t);
+    }
+}
+
+/// Passes a touch event on to the web host: a point that went down on its surface stays with
+/// that surface until it lifts or the sequence is cancelled.
+fn touch(state: &mut State, t: Touch) {
+    let inp = &mut state.input;
+    match t {
+        Touch::Down { serial, time, surface, id, x, y } => {
+            inp.last_serial = serial;
+            let Some(c) = surface.filter(|c| c.is_alive()) else { return };
+            for t in &inp.touches {
+                t.down(serial, time, &c, id, x, y);
+            }
+            inp.points.insert(id, c.clone());
+            inp.touch_unframed = true;
+            // A touch gives the view the keys, as a press does (and a drag may start from it).
+            inp.press_serial = serial;
+            if let Some(n) = state.view_of(&c) {
+                state.up(Up::Pressed(n));
+            }
+        }
+        Touch::Up { serial, time, id } => {
+            inp.last_serial = serial;
+            if inp.points.remove(&id).is_none() {
+                return;
+            }
+            for t in &inp.touches {
+                t.up(serial, time, id);
+            }
+            inp.touch_unframed = true;
+        }
+        Touch::Motion { time, id, x, y } => {
+            if !inp.points.contains_key(&id) {
+                return;
+            }
+            for t in &inp.touches {
+                t.motion(time, id, x, y);
+            }
+            inp.touch_unframed = true;
+        }
+        Touch::Shape { id, major, minor } => {
+            if !inp.points.contains_key(&id) {
+                return;
+            }
+            for t in inp.touches.iter().filter(|t| t.version() >= 6) {
+                t.shape(id, major, minor);
+            }
+            inp.touch_unframed = true;
+        }
+        Touch::Orientation { id, orientation } => {
+            if !inp.points.contains_key(&id) {
+                return;
+            }
+            for t in inp.touches.iter().filter(|t| t.version() >= 6) {
+                t.orientation(id, orientation);
+            }
+            inp.touch_unframed = true;
+        }
+        Touch::Frame => {
+            if !std::mem::take(&mut inp.touch_unframed) {
+                return;
+            }
+            for t in &inp.touches {
+                t.frame();
+            }
+        }
+        Touch::Cancel => inp.cancel_touch(),
+    }
+}
+
 impl wc::Dispatch<wc::protocol::wl_keyboard::WlKeyboard, ()> for State {
     fn event(state: &mut Self, _: &wc::protocol::wl_keyboard::WlKeyboard, event: wc::protocol::wl_keyboard::Event, _: &(), _: &wc::Connection, _: &wc::QueueHandle<Self>) {
         use wc::protocol::wl_keyboard::Event as E;
@@ -395,12 +575,13 @@ impl wc::Dispatch<wc::protocol::wl_keyboard::WlKeyboard, ()> for State {
 // --- The web host's seat -------------------------------------------------------------------------
 
 impl ws::GlobalDispatch<wl_seat::WlSeat, ()> for State {
-    fn bind(_: &mut Self, _: &ws::DisplayHandle, _: &ws::Client, r: ws::New<wl_seat::WlSeat>, _: &(), init: &mut ws::DataInit<'_, Self>) {
+    fn bind(state: &mut Self, _: &ws::DisplayHandle, _: &ws::Client, r: ws::New<wl_seat::WlSeat>, _: &(), init: &mut ws::DataInit<'_, Self>) {
         let seat = init.init(r, ());
-        seat.capabilities(wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard);
+        seat.capabilities(state.input.caps());
         if seat.version() >= 2 {
             seat.name("seat0".into());
         }
+        state.input.seats.push(seat);
     }
 }
 
@@ -431,10 +612,15 @@ impl ws::Dispatch<wl_seat::WlSeat, ()> for State {
                 inp.keyboards.push(k);
             }
             wl_seat::Request::GetTouch { id } => {
-                init.init(id, ());
+                let t = init.init(id, ());
+                state.input.touches.push(t);
             }
             _ => {}
         }
+    }
+
+    fn destroyed(state: &mut Self, _: ws::backend::ClientId, s: &wl_seat::WlSeat, _: &()) {
+        state.input.seats.retain(|x| x != s);
     }
 }
 
@@ -478,6 +664,10 @@ impl ws::Dispatch<wl_keyboard::WlKeyboard, ()> for State {
 
 impl ws::Dispatch<wl_touch::WlTouch, ()> for State {
     fn request(_: &mut Self, _: &ws::Client, _: &wl_touch::WlTouch, _: wl_touch::Request, _: &(), _: &ws::DisplayHandle, _: &mut ws::DataInit<'_, Self>) {}
+
+    fn destroyed(state: &mut Self, _: ws::backend::ClientId, t: &wl_touch::WlTouch, _: &()) {
+        state.input.touches.retain(|x| x != t);
+    }
 }
 
 // --- Text input ----------------------------------------------------------------------------------
@@ -665,6 +855,17 @@ pub fn inject(state: &mut State, n: u32, ev: Inject) {
                 }
             }
             frame(inp);
+        }
+        Inject::Touch(step) => {
+            inp.set_touch(true);
+            let t = match step {
+                TouchStep::Down(id, x, y) => Touch::Down { serial, time, surface: Some(child.clone()), id, x, y },
+                TouchStep::Motion(id, x, y) => Touch::Motion { time, id, x, y },
+                TouchStep::Up(id) => Touch::Up { serial, time, id },
+                TouchStep::Frame => Touch::Frame,
+                TouchStep::Cancel => Touch::Cancel,
+            };
+            touch(state, t);
         }
         Inject::Key { code, press, shift, ctrl, alt } => {
             if inp.kb_focus.as_ref() != Some(&child) {

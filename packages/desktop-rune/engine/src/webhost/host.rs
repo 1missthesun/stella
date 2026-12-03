@@ -65,7 +65,14 @@ thread_local! {
     static MENUS: RefCell<HashMap<u64, Box<dyn FnOnce(Option<&str>)>>> = RefCell::new(HashMap::new());
     /// File choosers waiting for the engine's dialog, by token.
     static CHOOSERS: RefCell<HashMap<u64, webkit2gtk::FileChooserRequest>> = RefCell::new(HashMap::new());
+    /// Colour choosers by token, waiting for their window's export or with their dialog up.
+    static COLORS: RefCell<HashMap<u64, ColorChooser>> = RefCell::new(HashMap::new());
+    /// The real display, opened for the first dialog.
+    static DIALOG_DISPLAY: RefCell<Option<gdk::Display>> = const { RefCell::new(None) };
 }
+
+/// A page's colour chooser: WebKit's request, its dialog once shown, and the page's view.
+type ColorChooser = (webkit2gtk::ColorChooserRequest, Option<gtk::ColorChooserDialog>, webkit2gtk::WebView);
 
 static PENDING: Mutex<Option<HashMap<u64, RequestAsyncResponder>>> = Mutex::new(None);
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -315,6 +322,10 @@ fn handle(v: &Value, mut fds: Vec<OwnedFd>) {
                 settings.set_gtk_application_prefer_dark_theme(dark);
             }
         }
+        "colorParent" => {
+            let token = v.get("token").and_then(Value::as_u64).unwrap_or(0);
+            color_dialog(token, s(v, "handle"));
+        }
         "a11y" => atk_bridge::set(v.get("on").and_then(Value::as_bool).unwrap_or(false)),
         "ping" => send(json!({ "t": "pong", "id": v.get("id") })),
         "debug" => debug(s(v, "what").unwrap_or(""), n),
@@ -344,6 +355,34 @@ fn debug(what: &str, n: u32) {
                 if let Some(d) = gdk::Display::default() {
                     d.flush();
                 }
+            }
+        }
+        // The web host takes the clipboard and the primary selection thousands of times in a
+        // row, each a new source the display makes a real one for and destroys the last: the
+        // engine sets them while the display's thread destroys them.
+        "clipStorm" => {
+            // Test hook: fast clipboard/primary churn, paced so the host keeps reading its socket.
+            let left = Rc::new(Cell::new(1500u32));
+            glib::timeout_add_local(std::time::Duration::from_millis(2), move || {
+                let i = left.get();
+                let clip = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+                if i == 0 {
+                    clip.set_text("storm-done");
+                    return glib::ControlFlow::Break;
+                }
+                left.set(i - 1);
+                clip.set_text(&format!("storm-{i}"));
+                gtk::Clipboard::get(&gdk::SELECTION_PRIMARY).set_text(&format!("storm-p{i}"));
+                glib::ControlFlow::Continue
+            });
+        }
+        "colorPick" => {
+            // Test hook: picks red in the open colour dialog and presses Select.
+            use gtk::prelude::*;
+            let open: Vec<gtk::ColorChooserDialog> = COLORS.with(|c| c.borrow().values().filter_map(|x| x.1.clone()).collect());
+            for d in open {
+                d.set_rgba(&gdk::RGBA::new(0.878, 0.106, 0.141, 1.0));
+                d.response(gtk::ResponseType::Ok);
             }
         }
         "killPage" => {
@@ -377,6 +416,7 @@ fn create(n: u32, v: &Value, html_fd: Option<String>) -> Result<(), String> {
     main_frame_navigations(n, &view);
     page_state(n, &view);
     file_chooser(n, &view);
+    color_chooser(n, &view);
     {
         use webkit2gtk::{SettingsExt, WebViewExt};
         if let Some(settings) = WebViewExt::settings(&view.webview()) {
@@ -541,6 +581,114 @@ fn file_chooser(n: u32, view: &WebView) {
     });
 }
 
+/// `<input type=color>` opens GTK's colour dialog, which WebKit would make a window of the web
+/// host's display, which nothing shows. The engine exports the page's window first (`colorParent`
+/// brings its handle), so the dialog opens as its child.
+fn color_chooser(n: u32, view: &WebView) {
+    use webkit2gtk::{ColorChooserRequestExt, WebViewExt};
+    view.webview().connect_run_color_chooser(move |web, req| {
+        let token = next_token();
+        COLORS.with(|c| c.borrow_mut().insert(token, (req.clone(), None, web.clone())));
+        // WebKit ends a request itself when the page goes or the input is removed.
+        req.connect_finished(move |_| color_done(token));
+        send(json!({ "t": "colorChooser", "n": n, "token": token }));
+        true
+    });
+}
+
+/// Shows colour chooser `token`'s dialog on the real display, the child of the window whose
+/// export `handle` is, if any.
+fn color_dialog(token: u64, handle: Option<&str>) {
+    use gtk::prelude::*;
+    use webkit2gtk::ColorChooserRequestExt;
+    let Some((req, web)) = COLORS.with(|c| c.borrow().get(&token).map(|x| (x.0.clone(), x.2.clone()))) else { return };
+    let Some(display) = dialog_display() else {
+        req.finish();
+        return;
+    };
+    let dialog = gtk::ColorChooserDialog::new(None, None::<&gtk::Window>);
+    dialog.set_screen(&display.default_screen());
+    if let (Some(ours), Some(theirs)) = (gtk::Settings::default(), gtk::Settings::for_screen(&display.default_screen())) {
+        theirs.set_gtk_application_prefer_dark_theme(ours.is_gtk_application_prefer_dark_theme());
+    }
+    dialog.set_use_alpha(false);
+    dialog.set_rgba(&req.rgba());
+    dialog.set_modal(true);
+    dialog.realize();
+    if let (Some(h), Some(w)) = (handle, dialog.window()) {
+        transient_for_exported(&w, h);
+    }
+    dialog.connect_response(move |d, r| {
+        if r == gtk::ResponseType::Ok {
+            req.set_rgba(&d.rgba());
+        }
+        // `finish` ends the request, whose handler closes this dialog.
+        req.finish();
+        end_color_picker(&web);
+    });
+    COLORS.with(|c| {
+        if let Some(x) = c.borrow_mut().get_mut(&token) {
+            x.1 = Some(dialog.clone());
+        }
+    });
+    dialog.present();
+}
+
+/// Ends the page's colour picker after the app finished its request. WebKitGTK (2.54) only drops
+/// its request then and never tells the page, so the input's next click would take down the
+/// stale picker instead of opening one; the input losing focus is the page's own way to end it
+/// (`ColorInputType::elementDidBlur`), and it takes the focus straight back. An isolated world,
+/// so the page's scripts can't stand in for these calls.
+fn end_color_picker(web: &webkit2gtk::WebView) {
+    use webkit2gtk::WebViewExt;
+    const JS: &str = r#"(() => { let d = document, e = d.activeElement;
+  while (e && (e.localName === "iframe" || e.localName === "frame")) { try { d = e.contentDocument; e = d && d.activeElement; } catch { e = null; } }
+  if (e && e.localName === "input" && e.type === "color") { e.blur(); e.focus({ preventScroll: true }); } })()"#;
+    web.evaluate_javascript(JS, Some("stella-color"), None, None::<&gtk::gio::Cancellable>, |_| {});
+}
+
+/// Colour chooser `token` ended: its dialog closes and the window's export goes.
+fn color_done(token: u64) {
+    use gtk::prelude::*;
+    let Some((_, dialog, _)) = COLORS.with(|c| c.borrow_mut().remove(&token)) else { return };
+    if let Some(d) = dialog {
+        // SAFETY: the dialog is ours, made in `color_dialog`, and nothing uses it after.
+        unsafe { d.destroy() };
+    }
+    send(json!({ "t": "colorDone", "token": token }));
+}
+
+/// The real display the engine runs on, for dialogs; `None` (logged) when it can't be opened.
+fn dialog_display() -> Option<gdk::Display> {
+    DIALOG_DISPLAY.with(|d| {
+        let mut d = d.borrow_mut();
+        if d.is_none() {
+            let name = std::env::var("STELLA_WEBHOST_DIALOG_DISPLAY").ok();
+            *d = name.as_deref().and_then(gdk::Display::open);
+            if d.is_none() {
+                eprintln!("stella-web-host: no display for dialogs ({name:?})");
+            }
+        }
+        d.clone()
+    })
+}
+
+/// GDK's `gdk_wayland_window_set_transient_for_exported`: `window` becomes the child of the
+/// window another client exported as `handle`.
+fn transient_for_exported(window: &gdk::Window, handle: &str) {
+    use glib::translate::ToGlibPtr;
+    let Ok(h) = std::ffi::CString::new(handle) else { return };
+    // SAFETY: a lookup in the symbols already loaded (GTK links GDK's Wayland backend).
+    let f = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"gdk_wayland_window_set_transient_for_exported".as_ptr()) };
+    if f.is_null() {
+        return;
+    }
+    // SAFETY: `gboolean gdk_wayland_window_set_transient_for_exported(GdkWindow *, char *)`,
+    // given a realized Wayland window and a NUL-ended handle it copies, on GTK's thread.
+    let f: unsafe extern "C" fn(*mut gdk::ffi::GdkWindow, *mut std::ffi::c_char) -> i32 = unsafe { std::mem::transmute(f) };
+    unsafe { f(window.to_glib_none().0, h.as_ptr().cast_mut()) };
+}
+
 /// A page's own menus (its context menu, a `<select>` list) open as the app's menus, which the
 /// engine draws; tooltips (which GTK places as pop-up windows) don't open.
 fn wayland_input(n: u32, view: &WebView) {
@@ -667,6 +815,7 @@ mod atk_bridge {
             unsafe { cleanup() };
         }
         ON.set(on);
+        eprintln!("stella-web-host: accessibility bridge {}", if on { "on" } else { "off" });
     }
 }
 

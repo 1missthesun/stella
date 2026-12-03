@@ -1735,6 +1735,8 @@ pub fn place(n: u32, window: u32, r: [f32; 4]) {
                 VIEWS.with(|v| {
                     v.borrow_mut().insert(n, View { view, native, window, born: n, key: p.id.clone(), baked: baked(&p), protocols: p.protocols.clone().into(), url: p.url.clone(), html: p.html.clone(), rect: r, visible: true, corners: corners(&p), covered: false, backed: false, failed: None, applied: None, zoom: 1.0, zoomed_at: (0.0, 0.0), #[cfg(target_os = "linux")] backdrop: backdrop(n) })
                 });
+                #[cfg(target_os = "linux")]
+                remote::a11y();
                 element_event(n, "ready", json!({}), None);
                 #[cfg(target_os = "linux")]
                 place_detached();
@@ -2867,6 +2869,35 @@ fn debug_host(n: u32, what: &str) -> Result<serde_json::Value, String> {
     {
         if what == "pid" {
             return Ok(json!({ "pid": crate::webhost::pid() }));
+        }
+        // A touchscreen's sequences on the page's middle, through the web host's seat as the
+        // real seat's touch would send them (a test display has no touchscreen): "touchOn" gives
+        // the seat touch, then "touchTap", "touchSwipe" (upward, scrolling the page) or
+        // "touchCancel" (down, then the compositor takes it back).
+        if let Some(kind) = what.strip_prefix("touch") {
+            use crate::nest::{Inject, TouchStep as T};
+            let r = with_view(n, |w| w.rect)?;
+            let z = f64::from(zoom_of(n));
+            let (x, y) = (f64::from(r[2]) * z / 2.0, f64::from(r[3]) * z / 2.0);
+            let ms = |k: u64| std::time::Instant::now() + std::time::Duration::from_millis(k);
+            let steps: Vec<T> = match kind {
+                "On" => vec![T::Frame],
+                "Tap" => vec![T::Down(7, x, y), T::Frame, T::Up(7), T::Frame],
+                "Swipe" => {
+                    let mut v = vec![T::Down(8, x, y + 150.0), T::Frame];
+                    for i in 1..=15 {
+                        v.extend([T::Motion(8, x, y + 150.0 - 20.0 * f64::from(i)), T::Frame]);
+                    }
+                    v.extend([T::Up(8), T::Frame]);
+                    v
+                }
+                "Cancel" => vec![T::Down(9, x, y), T::Frame, T::Motion(9, x, y - 40.0), T::Frame, T::Cancel],
+                _ => return Err(format!("webview.debugHost: {what}?")),
+            };
+            for (k, s) in steps.into_iter().enumerate() {
+                inject(n, ms(16 * k as u64), Inject::Touch(s));
+            }
+            return Ok(serde_json::Value::Null);
         }
         with_view(n, |w| w.view.debug(what))?;
         Ok(serde_json::Value::Null)

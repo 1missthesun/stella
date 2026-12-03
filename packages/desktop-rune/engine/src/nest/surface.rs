@@ -271,6 +271,8 @@ impl ws::Dispatch<wl_surface::WlSurface, Surf> for State {
             sub.destroy();
         }
         st.deferred.clear();
+        // A drag's origin or icon: the main thread may be sending its request with it right now.
+        let _w = super::wire();
         data.real.destroy();
     }
 }

@@ -72,12 +72,12 @@ pub fn create(n: u32, window: u32, p: &crate::props::Props, r: [f32; 4]) -> Resu
         "visible": false,
     });
     webhost::send(generation, msg, fds);
-    a11y();
     Ok((remote::RemoteView { n, generation }, Rc::new(remote::Child::new(n, generation, std::ptr::null_mut()))))
 }
 
 /// GTK's accessibility bridge in the web host runs while a view sits in a shown window: Electron
-/// exposes nothing of a hidden window, such as the media page's background one.
+/// exposes nothing of a hidden window, such as the media page's background one. Worked out from
+/// the views in `VIEWS`, so it runs once a new one is in (`webview.rs`), as well as when one goes.
 pub fn a11y() {
     let windows: Vec<u32> = VIEWS.with(|v| v.borrow().values().filter(|x| x.failed.is_none()).map(|view| view.window).collect());
     let shown = engine::read(|e| windows.iter().any(|w| e.tree.get(*w).is_some_and(|n| n.props.kind.as_deref() != Some("background"))));
@@ -291,6 +291,20 @@ fn message(generation: u64, v: Value, mut fds: Vec<OwnedFd>) {
                 None => webhost::send(generation, json!({ "t": "fileChosen", "token": token, "paths": [] }), Vec::new()),
             }
         }
+        // `<input type=color>`: the web host shows GTK's colour dialog as a window of its own on
+        // the real display, made the child of the page's window, whose export it asks for here.
+        "colorChooser" if current => {
+            let token = v.get("token").and_then(Value::as_u64).unwrap_or(0);
+            match webhost::nest() {
+                Some(nest) if placed(born).is_some() => nest.send(Cmd::Export { n: born, generation, token }),
+                _ => webhost::send(generation, json!({ "t": "colorParent", "token": token, "handle": null }), Vec::new()),
+            }
+        }
+        "colorDone" => {
+            if let (Some(nest), Some(token)) = (webhost::nest(), v.get("token").and_then(Value::as_u64)) {
+                nest.send(Cmd::Unexport(token));
+            }
+        }
         "crashed" => {
             let reason = v.get("reason").and_then(Value::as_str).unwrap_or("crashed").to_owned();
             eprintln!("stella-engine: webview {born}'s page ended: {reason}");
@@ -361,6 +375,7 @@ fn up(u: Up) {
             }
         }
         Up::Data(d) => webhost::data_up(d),
+        Up::Exported { generation, token, handle } => webhost::send(generation, json!({ "t": "colorParent", "token": token, "handle": handle }), Vec::new()),
     }
 }
 

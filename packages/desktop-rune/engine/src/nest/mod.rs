@@ -39,13 +39,23 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_protocols::wp::linux_dmabuf::zv1::client as dmabuf_c;
 use wayland_protocols::wp::primary_selection::zv1::client as primary_c;
 use wayland_protocols::wp::text_input::zv3::client as ti_c;
+use wayland_protocols::xdg::foreign::zv2::client as foreign_c;
 use wayland_protocols::xdg::xdg_output::zv1::client as xout_c;
 use wayland_server as ws;
 use wayland_server::Resource as _;
 
-pub use input::Inject;
+pub use input::{Inject, TouchStep};
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
+/// The life of the engine-side proxies the main thread sends requests with by address: selection
+/// and drag sources, and the surfaces a drag starts from or shows. A clone of a proxy doesn't keep
+/// the native object from an explicit destroy, so this thread destroys them holding this lock and
+/// the main thread holds it from checking they live until its request is sent.
+/// (Lock order: the nest's own locks, then this; the main thread takes only this.)
+static WIRE: Mutex<()> = Mutex::new(());
+
+pub(crate) fn wire() -> std::sync::MutexGuard<'static, ()> { lock(&WIRE) }
 
 /// A view's place on the engine's side, shared with the main thread.
 #[derive(Default)]
@@ -88,6 +98,10 @@ pub enum Cmd {
     Keys(Option<u32>),
     /// Input for a view from `control.input`, when due.
     Inject(Instant, u32, Inject),
+    /// Export view `n`'s window (xdg-foreign) for a dialog of the web host's: `Up::Exported`.
+    Export { n: u32, generation: u64, token: u64 },
+    /// The dialog closed: the window's export goes.
+    Unexport(u64),
     /// What Rune's data device heard, for the web host.
     Data(data::TapEv),
     Primary(data::PrimaryEv),
@@ -108,6 +122,9 @@ pub enum Up {
     Stopped(String),
     /// Requests on Rune's offers and data devices, made on the main thread, Rune's.
     Data(data::DataUp),
+    /// The compositor's handle for the window of a view, which a dialog of the web host of this
+    /// generation is made the child of (`Cmd::Export`); `None` when there is none.
+    Exported { generation: u64, token: u64, handle: Option<String> },
 }
 
 /// The real compositor's globals the proxy uses, bound on its own queue.
@@ -121,6 +138,7 @@ pub(crate) struct Real {
     primary: Option<primary_c::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
     text_input: Option<ti_c::zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     xdg_output: Option<xout_c::zxdg_output_manager_v1::ZxdgOutputManagerV1>,
+    exporter: Option<foreign_c::zxdg_exporter_v2::ZxdgExporterV2>,
 }
 
 /// The proxy: server side for the web host, client side on the engine's connection.
@@ -141,6 +159,8 @@ pub struct State {
     pub(crate) data: data::Data,
     pub(crate) outputs: shell::Outputs,
     injects: VecDeque<(Instant, u32, Inject)>,
+    /// Window exports for the web host's dialogs, by token, with the view each is for.
+    exports: HashMap<u64, (u32, foreign_c::zxdg_exported_v2::ZxdgExportedV2)>,
 }
 
 impl State {
@@ -228,7 +248,7 @@ fn apply_input(compositor: &wc::protocol::wl_compositor::WlCompositor, qh: &wc::
 }
 
 /// A wl_surface proxy for a surface winit made, on the connection `like` is on.
-fn foreign_surface(like: &wc::protocol::wl_surface::WlSurface, ptr: usize) -> Option<wc::protocol::wl_surface::WlSurface> {
+fn foreign_surface(like: &impl wc::Proxy, ptr: usize) -> Option<wc::protocol::wl_surface::WlSurface> {
     let conn = like.backend().upgrade()?;
     let conn = wc::Connection::from_backend(conn);
     // SAFETY: `ptr` is a live wl_surface proxy on this display (an engine window's, which closes
@@ -432,9 +452,10 @@ fn run(conn: wc::Connection, shared: Arc<Shared>, rx: mpsc::Receiver<Cmd>, wake:
     let primary = globals.bind(&qh, 1..=1, ()).ok();
     let text_input = globals.bind(&qh, 1..=1, ()).ok();
     let xdg_output = globals.bind(&qh, 2..=3, ()).ok();
+    let exporter = globals.bind(&qh, 1..=1, ()).ok();
     let mut display = ws::Display::<State>::new().map_err(|e| e.to_string())?;
     let dh = display.handle();
-    let g = Real { compositor: compositor.clone(), subcompositor: subcompositor.clone(), shm, dmabuf, seat, ddm, primary, text_input, xdg_output };
+    let g = Real { compositor: compositor.clone(), subcompositor: subcompositor.clone(), shm, dmabuf, seat, ddm, primary, text_input, xdg_output, exporter };
     let mut state = State {
         dh: dh.clone(),
         qh: qh.clone(),
@@ -449,6 +470,7 @@ fn run(conn: wc::Connection, shared: Arc<Shared>, rx: mpsc::Receiver<Cmd>, wake:
         data: data::Data::default(),
         outputs: shell::Outputs::default(),
         injects: VecDeque::new(),
+        exports: HashMap::new(),
     };
     // What the real globals tell at once (formats, the seat's devices, outputs).
     state.surface.start(&state.g, &qh);
@@ -509,6 +531,10 @@ fn run(conn: wc::Connection, shared: Arc<Shared>, rx: mpsc::Receiver<Cmd>, wake:
                     }
                     state.input.reset();
                     state.data.reset();
+                    // The dialogs of the host before went with it.
+                    for (_, (_, e)) in state.exports.drain() {
+                        e.destroy();
+                    }
                     let data = Arc::new(ClientState { shared: shared.clone(), generation });
                     match display.handle().insert_client(stream, data) {
                         Ok(client) => state.client = Some(client),
@@ -521,6 +547,13 @@ fn run(conn: wc::Connection, shared: Arc<Shared>, rx: mpsc::Receiver<Cmd>, wake:
                 }
                 Cmd::Unbind(n) => {
                     state.binds.remove(&n);
+                    // A dialog of the view's stays up, no longer tied to the window.
+                    state.exports.retain(|_, (v, e)| {
+                        if *v == n {
+                            e.destroy();
+                        }
+                        *v != n
+                    });
                     state.input.forget(n);
                     let child = lock(&state.shared.views).remove(&n).and_then(|s| s.child);
                     if let Some(c) = child
@@ -537,6 +570,22 @@ fn run(conn: wc::Connection, shared: Arc<Shared>, rx: mpsc::Receiver<Cmd>, wake:
                 Cmd::Inject(due, n, ev) => {
                     let at = state.injects.iter().position(|(d, ..)| *d > due).unwrap_or(state.injects.len());
                     state.injects.insert(at, (due, n, ev));
+                }
+                Cmd::Export { n, generation, token } => {
+                    let parent = lock(&state.shared.views).get(&n).map(|s| s.parent).filter(|p| *p != 0);
+                    let exported = match (parent, &state.g.exporter) {
+                        (Some(p), Some(ex)) => foreign_surface(ex, p).map(|s| ex.export_toplevel(&s, &qh, (generation, token))),
+                        _ => None,
+                    };
+                    match exported {
+                        Some(e) => drop(state.exports.insert(token, (n, e))),
+                        None => state.up(Up::Exported { generation, token, handle: None }),
+                    }
+                }
+                Cmd::Unexport(token) => {
+                    if let Some((_, e)) = state.exports.remove(&token) {
+                        e.destroy();
+                    }
                 }
                 Cmd::Data(ev) => data::tap(&mut state, ev),
                 Cmd::Primary(ev) => data::primary_tap(&mut state, ev),
@@ -581,6 +630,15 @@ wc::delegate_noop!(State: ignore wc::protocol::wl_compositor::WlCompositor);
 wc::delegate_noop!(State: ignore wc::protocol::wl_subcompositor::WlSubcompositor);
 wc::delegate_noop!(State: ignore wc::protocol::wl_subsurface::WlSubsurface);
 wc::delegate_noop!(State: ignore wc::protocol::wl_region::WlRegion);
+wc::delegate_noop!(State: ignore foreign_c::zxdg_exporter_v2::ZxdgExporterV2);
+
+impl wc::Dispatch<foreign_c::zxdg_exported_v2::ZxdgExportedV2, (u64, u64)> for State {
+    fn event(state: &mut Self, _: &foreign_c::zxdg_exported_v2::ZxdgExportedV2, event: foreign_c::zxdg_exported_v2::Event, &(generation, token): &(u64, u64), _: &wc::Connection, _: &wc::QueueHandle<Self>) {
+        if let foreign_c::zxdg_exported_v2::Event::Handle { handle } = event {
+            state.up(Up::Exported { generation, token, handle: Some(handle) });
+        }
+    }
+}
 
 #[allow(dead_code)]
 fn _assert_send() {

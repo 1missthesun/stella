@@ -54,7 +54,6 @@ final class Mic {
   private var launchSettled = false
   // `queue`.
   private var prepared = false
-  private var converter: AVAudioConverter?
   // The generation tap frames belong to (0 drops them); the audio thread reads it.
   private let lock = NSLock()
   private var tapGen = 0
@@ -268,10 +267,14 @@ final class Mic {
         dropEngine()
         throw NSError(domain: "StellaMic", code: 1, userInfo: [NSLocalizedDescriptionKey: "There's no microphone input."])
       }
-      converter = AVAudioConverter(from: format, to: target)
+      // Each tap owns its converter: the audio thread never reads one this queue replaces or drops.
+      guard let converter = AVAudioConverter(from: format, to: target) else {
+        dropEngine()
+        throw NSError(domain: "StellaMic", code: 4, userInfo: [NSLocalizedDescriptionKey: "The microphone's format can't be converted."])
+      }
       let raised = StellaCatchException {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
-          self?.frame(buffer, when: when)
+          self?.frame(buffer, when: when, converter: converter)
         }
         e.prepare()
       }
@@ -296,7 +299,6 @@ final class Mic {
   private func dropEngine() {
     guard let e = engineStorage else { return }
     engineStorage = nil
-    converter = nil
     _ = StellaCatchException {
       e.inputNode.removeTap(onBus: 0)
       e.stop()
@@ -304,13 +306,16 @@ final class Mic {
     }
   }
 
-  /// `queue`: the engine stopped, still prepared for the next tap.
+  /// `queue`: the engine stopped, still prepared for the next tap. It stops even when a hardware
+  /// change marked it stale while a start was on its way (it may be running regardless); only the
+  /// preparing again waits for a setup that is still good.
   private func idle() {
     setTapGen(0)
-    guard prepared, let e = engineStorage else { return }
+    guard let e = engineStorage else { return }
+    let keep = prepared
     let raised = StellaCatchException {
       e.stop()
-      e.prepare()
+      if keep { e.prepare() }
     }
     if raised != nil { prepared = false }
   }
@@ -454,7 +459,7 @@ final class Mic {
   }
 
   /// One tap buffer → 16 kHz mono s16le → TS. Runs on the audio thread.
-  private func frame(_ buffer: AVAudioPCMBuffer, when: AVAudioTime) {
+  private func frame(_ buffer: AVAudioPCMBuffer, when: AVAudioTime, converter: AVAudioConverter) {
     lock.lock()
     let g = tapGen
     let stopping = stopAt
@@ -473,7 +478,7 @@ final class Mic {
         }
       }
     }
-    guard g != 0, let converter else { return }
+    guard g != 0 else { return }
     let ratio = target.sampleRate / buffer.format.sampleRate
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
     guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }

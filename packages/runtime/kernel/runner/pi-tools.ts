@@ -160,7 +160,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
           .map((tool) => tool.name)
           .filter((name) => !call.withheld?.includes(name)),
         ...(model
-          ? { imageCapTarget: { provider: model.provider, api: model.api, modelId: model.id } }
+          ? { imageCapTarget: { provider: model.provider, api: model.api, modelId: model.id, acceptsImages: model.input.includes("image") } }
           : {}),
       },
       {

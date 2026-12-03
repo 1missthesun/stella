@@ -267,8 +267,11 @@ const loadTypeBoxValue = (): Promise<TypeBoxValueModule> =>
     (module) => module.Value,
   ));
 
-/** What one `code` execution lifts out of its nested calls for the chat: map cards and chat-shown calls. */
-type LiftedArtifacts = { maps: MapRouteArtifact[]; shownCalls: CodeShownCall[] };
+/**
+ * What one `code` execution lifts out of its nested calls: map cards and chat-shown calls for the chat,
+ * and pictures a nested tool returned (the view tool's first screen) for the model.
+ */
+type LiftedArtifacts = { maps: MapRouteArtifact[]; shownCalls: CodeShownCall[]; pictures: { data: string; mimeType: string }[] };
 
 const definitionForAgentTool = (
   tool: CloudCodeSourceAgentTool,
@@ -301,6 +304,11 @@ const definitionForAgentTool = (
     const sink = lifted.get(context.executionId);
     if (sink) {
       collectLiftedMaps(result.details, sink.maps);
+      if (!result.isError) {
+        for (const block of result.content) {
+          if (block.type === "image" && sink.pictures.length < MAX_LIFTED_SCREENSHOTS) sink.pictures.push({ data: block.data, mimeType: block.mimeType });
+        }
+      }
       if (CHAT_SHOWN_TOOLS.has(tool.name)) {
         const shown = shownCallParts(tool.name, asRecord(input), result.details);
         sink.shownCalls.push({
@@ -596,7 +604,7 @@ export const createCloudCodeAgentTool = async (
       const executionId = `code:${await sha256Hex(
         `${options.executionScope}\0${toolCallId}`,
       )}`;
-      const sink: LiftedArtifacts = { maps: [], shownCalls: [] };
+      const sink: LiftedArtifacts = { maps: [], shownCalls: [], pictures: [] };
       lifted.set(executionId, sink);
       const screenshots: LiftedScreenshot[] = [];
       liftedScreenshots.set(executionId, screenshots);
@@ -648,7 +656,7 @@ export const createCloudCodeAgentTool = async (
       return {
         content: [
           { type: "text", text },
-          ...screenshots.map((image) => ({
+          ...[...screenshots, ...sink.pictures].map((image) => ({
             type: "image" as const,
             data: image.data,
             mimeType: image.mimeType,

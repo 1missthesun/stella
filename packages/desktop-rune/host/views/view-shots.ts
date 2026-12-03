@@ -1,0 +1,166 @@
+// Pictures of views for the `view` tool (and scripts/check.ts): an asker on this computer drops a
+// request into this data dir's shot folder (@stella/views/files requestViewShot), the app's window
+// draws the view in a hidden window and captures it (ui/views/ViewShots.tsx), and this crops the
+// capture to the view's content, scales it to the size a model reads well and writes the answer.
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { answerViewShot, viewShotDir, type ViewShotAnswer, type ViewShotRequest } from "@stella/views/files";
+import { VIEW_SHOT_HEIGHT, VIEW_SHOT_JPEG_QUALITY, VIEW_SHOT_PAD, VIEW_SHOT_SCALE, VIEW_SHOT_WIDTH, viewShotAlt, type ViewShotElement, type ViewShotProblem } from "@stella/views/shot";
+import { shrinkImage } from "./view-files";
+
+/** A view the window should draw for a picture, and where it writes the window's frame. */
+export type ViewShotJob = { id: string; filePath: string; source: string; png: string };
+
+/** What the window that drew it hands back. */
+export type DrawnViewShot =
+  | {
+      ok: true;
+      /** The window's frame (PNG, physical pixels). */
+      png: string;
+      scale: number;
+      /** Where the view's content ends in the window, in points (its top padding included); null when unknown. */
+      contentBottom: number | null;
+      dark: boolean;
+      problem: ViewShotProblem | null;
+      elements: ViewShotElement[];
+    }
+  | { ok: false; error: string };
+
+/** How long a request waits for a window to take it (the app starting, a UI swap) before it says there is none. */
+const NO_WINDOW_MS = 2_500;
+/** A request older than this is an asker that gave up. */
+const STALE_MS = 30_000;
+
+export function createViewShots(dataDir: string) {
+  const dir = viewShotDir(dataDir);
+  const listeners: ((job: ViewShotJob) => void)[] = [];
+  const waiting = new Map<string, { request: ViewShotRequest; timer: ReturnType<typeof setTimeout> }>();
+  const seen = new Set<string>();
+  const requests = new Map<string, ViewShotRequest>();
+
+  const answer = (a: ViewShotAnswer) => {
+    requests.delete(a.id);
+    return answerViewShot(dataDir, a).catch((error: unknown) => console.error(`[views] couldn't answer a picture request:`, error));
+  };
+
+  const hand = (request: ViewShotRequest) => {
+    const listener = listeners.at(-1);
+    if (!listener) return false;
+    requests.set(request.id, request);
+    listener({ id: request.id, filePath: request.filePath, source: request.source, png: join(tmpdir(), `stella-view-shot-${process.pid}-${request.id}.png`) });
+    return true;
+  };
+
+  const offer = (request: ViewShotRequest) => {
+    if (hand(request)) return;
+    const timer = setTimeout(() => {
+      waiting.delete(request.id);
+      void answer({ id: request.id, ok: false, error: "Stella's window isn't open here, so nothing drew it" });
+    }, NO_WINDOW_MS);
+    timer.unref?.();
+    waiting.set(request.id, { request, timer });
+  };
+
+  const read = (name: string) => {
+    if (!name.endsWith(".req.json") || seen.has(name)) return;
+    const file = join(dir, name);
+    let request: ViewShotRequest;
+    try {
+      request = JSON.parse(readFileSync(file, "utf8")) as ViewShotRequest;
+    } catch {
+      return; // Gone, or still being renamed into place.
+    }
+    seen.add(name);
+    if (seen.size > 512) seen.delete(seen.values().next().value!);
+    if (!request?.id || typeof request.filePath !== "string" || typeof request.out !== "string" || !isAbsolute(request.out) || !/\.jpe?g$/iu.test(request.out)) return;
+    if (Date.now() - (request.at ?? 0) > STALE_MS) return;
+    offer(request);
+  };
+
+  let watcher: FSWatcher | null = null;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    watcher = watch(dir, (_event, name) => {
+      if (name) read(String(name));
+    });
+    // Requests from before this host started (an asker waiting through a restart), and stale leftovers.
+    for (const name of readdirSync(dir)) {
+      const file = join(dir, name);
+      try {
+        if (Date.now() - statSync(file).mtimeMs > STALE_MS) rmSync(file, { force: true });
+        else read(name);
+      } catch {}
+    }
+  } catch (error) {
+    console.error(`[views] can't watch ${dir} for picture requests:`, error);
+  }
+
+  return {
+    /** The window that draws pictures; the newest one registered takes each request. Returns the release. */
+    onRequest(listener: (job: ViewShotJob) => void): () => void {
+      listeners.push(listener);
+      for (const [id, { request, timer }] of waiting) {
+        clearTimeout(timer);
+        waiting.delete(id);
+        hand(request);
+      }
+      return () => {
+        const at = listeners.lastIndexOf(listener);
+        if (at >= 0) listeners.splice(at, 1);
+      };
+    },
+    /** The window's capture of a request: cropped to the content, scaled and written where the asker wants it. */
+    async finish(id: string, drawn: DrawnViewShot): Promise<void> {
+      const request = requests.get(id);
+      if (!request) return;
+      if (!drawn.ok) return void (await answer({ id, ok: false, error: drawn.error }));
+      try {
+        const scale = drawn.scale || 1;
+        // A short view gives a short picture, cut below the last thing drawn (measured in its pixels: a chart
+        // or canvas has no element texts to go by); one with an error bar under it keeps the whole window.
+        const fitWidth = Math.round(VIEW_SHOT_WIDTH * VIEW_SHOT_SCALE);
+        const shrunk = await shrinkImage({
+          path: drawn.png,
+          longEdge: Math.round(VIEW_SHOT_HEIGHT * VIEW_SHOT_SCALE),
+          fitWidth,
+          quality: VIEW_SHOT_JPEG_QUALITY / 100,
+          type: "image/jpeg",
+          cropHeight: Math.round(VIEW_SHOT_HEIGHT * scale),
+          ...(drawn.problem ? {} : { trim: { pad: Math.round(VIEW_SHOT_PAD * scale), minHeight: Math.round(120 * scale) } }),
+        });
+        if (!shrunk) return void (await answer({ id, ok: false, error: "its picture couldn't be read" }));
+        const bottom = Math.round(shrunk.height / VIEW_SHOT_SCALE);
+        const drawnBottom = shrunk.drawnBottom !== undefined ? shrunk.drawnBottom / scale : null;
+        const lowest = Math.max(drawn.contentBottom ?? 0, drawnBottom ?? 0) || null;
+        writeFileSync(request.out, Buffer.from(shrunk.base64, "base64"), { mode: 0o600 });
+        await answer({
+          id,
+          ok: true,
+          out: request.out,
+          mimeType: "image/jpeg",
+          pixelWidth: shrunk.width,
+          pixelHeight: shrunk.height,
+          contentHeight: lowest === null ? null : Math.max(0, Math.round(lowest - VIEW_SHOT_PAD)),
+          dark: drawn.dark,
+          problem: drawn.problem,
+          alt: viewShotAlt(drawn.elements, bottom),
+        });
+      } catch (error) {
+        await answer({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        if (existsSync(drawn.png)) rmSync(drawn.png, { force: true });
+      }
+    },
+    dispose() {
+      try { watcher?.close(); } catch {}
+      watcher = null;
+      for (const { timer } of waiting.values()) clearTimeout(timer);
+      waiting.clear();
+      listeners.length = 0;
+    },
+  };
+}
+
+export type ViewShots = ReturnType<typeof createViewShots>;

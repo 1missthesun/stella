@@ -23,6 +23,8 @@ export type AuthorizedToolImage = {
   data: Uint8Array;
   mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
   sourcePath: string;
+  /** What the picture shows, as text, for a model that can't see pictures (it gets this instead). */
+  alt?: string;
 };
 
 export const TOOL_RESULT_AUTHORIZED_IMAGES = Symbol(
@@ -181,6 +183,8 @@ export type ToolHostOptions = {
   setViewData?: import("./defs/view.js").ViewDataSetter;
   /** Where the host can't read a view's newest version from the account through a Stella Cloud session (the cloud sandbox). */
   lookupView?: import("./defs/view.js").ViewLookup;
+  /** Where the host draws no views, a picture of one from elsewhere (the cloud sandbox: its turn broker's cloud browser). */
+  shootView?: import("./defs/view.js").ViewShooter;
   /** The chat a cloud task's views belong to (its tools otherwise name its own thread). */
   viewConversationId?: string;
   /** Where the host can't write a task's steps or the board through a Stella Cloud session (the cloud sandbox). */

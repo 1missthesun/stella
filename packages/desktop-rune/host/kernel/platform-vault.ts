@@ -1196,6 +1196,7 @@ export class ViewsHostVault {
   private lastBackend: { client: any; account?: string | null } | null = null;
   private readonly noticeListeners = new Set<(notice: any) => void>();
   private readonly historyListeners = new Set<(filePath: string) => void>();
+  private readonly shotListeners = new Set<(job: any) => void>();
   private readonly viewSubs = new Set<ViewSubRecord>();
   private currentUnsubs: Array<() => void> = [];
   readonly facade: any;
@@ -1272,6 +1273,16 @@ export class ViewsHostVault {
         };
       },
       reload: (filePath: string) => call((v) => v.reload(filePath), undefined),
+      isShown: (filePath: string) => call((v) => v.isShown(filePath), false),
+      onShot(listener: (job: any) => void) {
+        self.shotListeners.add(listener);
+        const off = self.current ? runInHostScope(self.scope, () => self.current.onShot(listener)) : null;
+        return () => {
+          self.shotListeners.delete(listener);
+          try { off?.(); } catch {}
+        };
+      },
+      finishShot: (id: string, drawn: any) => call((v) => v.finishShot(id, drawn), Promise.resolve()),
     };
   }
 
@@ -1301,6 +1312,9 @@ export class ViewsHostVault {
       }
       for (const listener of this.historyListeners) {
         this.currentUnsubs.push(next.onHistory(listener));
+      }
+      for (const listener of this.shotListeners) {
+        this.currentUnsubs.push(next.onShot(listener));
       }
       for (const rec of this.viewSubs) {
         try {

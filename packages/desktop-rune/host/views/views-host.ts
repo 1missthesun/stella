@@ -46,6 +46,7 @@ import { HELPER_TOKEN_HEADER, createViewHelpers, type ViewHelpers } from "./view
 import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
 import { viewFileCapabilities } from "./view-files";
+import { createViewShots, type DrawnViewShot, type ViewShotJob } from "./view-shots";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
 import { mainContext } from "../services/main-context";
@@ -1065,6 +1066,9 @@ export function createViewsHost(engine: Engine, on: On) {
     console.error(`[views] can't watch ${outputs}:`, error);
   }
 
+  // Pictures of views for the `view` tool: the app's window draws each one (ui/views/ViewShots.tsx).
+  const shots = createViewShots(dataDir());
+
   const withEntry = (filePath: string, fn: (entry: Entry) => void) => {
     const entry = entries.get(filePath);
     if (entry) fn(entry);
@@ -1181,6 +1185,12 @@ export function createViewsHost(engine: Engine, on: On) {
       return entry ? entry.session.subscribeCanvas(canvasId, listener) : () => undefined;
     },
     snapshot: (filePath: string): ViewSnapshot | null => entries.get(filePath)?.session.current ?? null,
+    /** Whether a surface (the panel, a card taking its still) shows the view now. */
+    isShown: (filePath: string): boolean => (entries.get(filePath)?.shown ?? 0) > 0,
+    /** The window that draws pictures of views for the `view` tool takes each request here; returns the release. */
+    onShot: (listener: (job: ViewShotJob) => void): (() => void) => shots.onRequest(listener),
+    /** What that window drew for a request (or why it couldn't). */
+    finishShot: (id: string, drawn: DrawnViewShot): Promise<void> => shots.finish(id, drawn),
     dispatch: (filePath: string, handler: number, value?: unknown) => withEntry(filePath, (e) => e.session.dispatch(handler, value)),
     key: (filePath: string, chord: string) => withEntry(filePath, (e) => e.session.key(chord)),
     viewport: (filePath: string, width: number, height: number) => withEntry(filePath, (e) => e.session.setViewport(width, height)),
@@ -1271,6 +1281,7 @@ export function createViewsHost(engine: Engine, on: On) {
     /** Tears down all view sessions, watchers, frame clock and helpers for a clean host swap. */
     dispose() {
       try { outputsWatcher?.close(); } catch {}
+      shots.dispose();
       outputsWatcher = null;
       requestFrame.dispose();
       for (const filePath of [...entries.keys()]) {

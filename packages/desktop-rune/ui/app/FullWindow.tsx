@@ -29,6 +29,7 @@ import { LaunchSplash } from "../shell/LaunchSplash";
 import { useNotificationToastSpace } from "../features/notifications/NotificationBell";
 import { UpdateTransitionLayer, useUpdateTransitionAppLook } from "../shell/update-transition/UpdateTransitionLayer";
 import { ViewsAccountBridge } from "../views/ViewsAccountBridge";
+import { ViewShots } from "../views/ViewShots";
 import { RemoteExecutionConsentLayer } from "../global/execution/RemoteExecutionConsentLayer";
 import { DeviceWorkOfferLayer } from "../global/execution/DeviceWorkOfferLayer";
 import { SavedValuesDeviceLayer } from "../features/saved-values/SavedValuesDeviceLayer";
@@ -103,6 +104,7 @@ function App() {
         <CloudHomeSyncBridge />
         <UserAskEventsLayer />
         <ViewsAccountBridge />
+        <ViewShots />
         {platformCapabilities.nativeBridges ? <RemoteExecutionConsentLayer /> : null}
         {platformCapabilities.nativeBridges ? <DeviceWorkOfferLayer /> : null}
         {platformCapabilities.nativeBridges ? <SavedValuesDeviceLayer /> : null}

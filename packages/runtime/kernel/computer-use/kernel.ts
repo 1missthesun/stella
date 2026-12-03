@@ -32,6 +32,7 @@ import {
 } from "@stella/contracts/map-artifact";
 import {
   nestedToolCallId,
+  TOOL_RESULT_AUTHORIZED_IMAGES,
   type CloudBrowserBridge,
   type ToolContext,
   type ToolProcessIdentity,
@@ -2624,6 +2625,12 @@ class NodeReplKernel {
           );
         }
         active.onToolResult?.(result);
+        // A picture the tool returned (the view tool's first screen) comes back with the cell.
+        for (const image of result[TOOL_RESULT_AUTHORIZED_IMAGES] ?? []) {
+          if (!path.isAbsolute(image.sourcePath) || (image.mimeType !== "image/jpeg" && image.mimeType !== "image/png")) continue;
+          const attachments = active.browserActivity.screenshotAttachments;
+          if (!attachments.some((candidate) => candidate.path === image.sourcePath)) attachments.push({ path: image.sourcePath, mimeType: image.mimeType });
+        }
       }
       if (result.error) {
         const taught = teachArgumentError(

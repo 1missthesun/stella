@@ -55,6 +55,8 @@ import {
   type CloudViewLookupResponse,
   type CloudViewRequest,
   type CloudViewResponse,
+  type CloudViewShotRequest,
+  type CloudViewShotResponse,
 } from "./cloud-view-protocol.js";
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
@@ -470,6 +472,16 @@ export const runAgentTurn = (
               if (!body) throw new Error(`the chat didn't answer (${response.status})`);
               if (!body.ok) throw new Error(body.error);
               return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
+            },
+            // A picture of a view: nothing draws it in this sandbox, so the turn broker's cloud browser does.
+            shootView: async ({ title, source, data }) => {
+              const request: CloudViewShotRequest = { turnId: input.turnId, shot: true, title, source, ...(data !== undefined ? { data } : {}) };
+              const response = await postJson(CLOUD_VIEW_PATH, request);
+              const body = (await response.json().catch(() => null)) as CloudViewShotResponse | null;
+              if (!body) return { missing: `the chat didn't answer (${response.status})` };
+              if (!body.ok) return { missing: body.error };
+              if ("missing" in body) return { missing: body.missing };
+              return { shot: { ...body.shot, image: new Uint8Array(Buffer.from(body.shot.image, "base64")) } };
             },
             // A view's newest version (its edits apply to it): the turn broker reads the account's view index.
             lookupView: async (_conversationId, slug) => {

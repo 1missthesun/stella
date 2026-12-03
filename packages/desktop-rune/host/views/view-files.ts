@@ -38,7 +38,7 @@ let jobSeq = 0;
 const jobs = new Map<number, (result: ImageResult) => void>();
 
 /** Shrinks an image in the worker (view-image-worker.ts); null when it can't be decoded. */
-function shrinkImage(job: Omit<ImageJob, "id">): Promise<Extract<ImageResult, { ok: true }> | null> {
+export function shrinkImage(job: Omit<ImageJob, "id">): Promise<Extract<ImageResult, { ok: true }> | null> {
   if (!worker) {
     const w = new Worker(join(import.meta.dir, "view-image-worker.ts"));
     w.onmessage = (e: MessageEvent<ImageResult>) => {

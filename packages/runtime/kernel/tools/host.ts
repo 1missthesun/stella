@@ -188,6 +188,7 @@ export const createToolHost = ({
   publishView,
   setViewData,
   lookupView,
+  shootView,
   viewConversationId,
   activityWriter,
 }: ToolHostOptions) => {
@@ -545,6 +546,7 @@ export const createToolHost = ({
     ...(publishView ? { publishView } : {}),
     ...(setViewData ? { setViewData } : {}),
     ...(lookupView ? { lookupView } : {}),
+    ...(shootView ? { shootView } : {}),
     ...(viewConversationId ? { viewConversationId } : {}),
     ...(activityWriter ? { activityWriter } : {}),
     shellState,

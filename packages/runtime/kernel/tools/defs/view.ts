@@ -10,6 +10,7 @@ import type { ToolContext, ToolDefinition } from "../types.js";
 import { htmlCanvasSlug } from "./html-def.js";
 import { checkViewHelper, readViewHelper, tryViewHelper, viewHelperExists, viewHelperOf, writeViewHelper, type ViewHelperArgs } from "./view-helper.js";
 import { VIEW_TOOL_DESCRIPTION, VIEW_TOOL_NAME, VIEW_TOOL_PARAMETERS } from "./view-def.js";
+import { keepViewShot, shootViewHere, viewShotImage, viewShotText, withViewShot, type ViewShotOutcome } from "./view-shot.js";
 
 /** One version of a task's view, for the user's chat (`@stella/contracts/view-card`). */
 export type PublishedView = {
@@ -35,6 +36,9 @@ export type ViewKindSetter = (conversationId: string, slug: string, kind: ViewKi
 /** The newest version of a view in the account's view index (wherever it was made), or null. */
 export type ViewLookup = (conversationId: string, slug: string) => Promise<IndexedViewSource | null>;
 
+/** A picture of a view drawn somewhere else (a cloud task: its turn broker's cloud browser); null when nothing can draw it. */
+export type ViewShooter = (view: { slug: string; title: string; source: string; data?: unknown }) => Promise<ViewShotOutcome | null>;
+
 /** Replaces a view's live data in the account's view index (every device showing it swaps to it); rejects when it can't. */
 export type ViewDataSetter = (args: { conversationId: string; slug: string; data: unknown; createdAt: number }) => Promise<ViewIndexSetDataResult>;
 
@@ -56,6 +60,11 @@ export type ViewToolOptions = {
   statusWaitMs?: number;
   /** The chat this host's views belong to, when it isn't the caller's own (a cloud task runs as its own thread). */
   conversationId?: string;
+  /**
+   * Where a host that doesn't draw views gets a picture of one (a cloud task: its turn broker draws it
+   * in the cloud browser); null when it can't. A host that draws views takes its own.
+   */
+  shoot?: ViewShooter;
 };
 
 /** How long a new view may take to start and draw its first screen before the tool says it didn't. */
@@ -458,6 +467,30 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         await helperBefore?.putBack();
         return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source), ...misused], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
       }
+      // A picture of the first screen as the user will see it, so the caller sees what it made (and
+      // fixes what only shows on screen). What the view shows wrong while it is drawn (an error under
+      // it) fails the call as a run failure does, with the picture of it.
+      // (A view shown by its slug is already made: no picture.)
+      let pictured: ViewShotOutcome | null = null;
+      if (shown) pictured = null;
+      else if (host && run) pictured = await shootViewHere(stellaDataDir, filePath, source);
+      else if (!options.rendersHere && options.shoot) {
+        pictured = await options
+          .shoot({ slug, title, source, ...(args.data !== undefined ? { data: args.data } : {}) })
+          .catch((error: unknown) => ({ missing: `the cloud couldn't draw it (${error instanceof Error ? error.message : String(error)})` }));
+      }
+      const shot = pictured && "shot" in pictured ? pictured.shot : null;
+      // On disk too, so a `code` cell that called view attaches it by path.
+      const image = pictured && "shot" in pictured ? viewShotImage(pictured.shot, pictured.path ?? (await keepViewShot(stellaDataDir, filePath, pictured.shot))) : null;
+      if (shot?.problem) {
+        await putBack(filePath, before.source);
+        if (args.data !== undefined) await putBack(dataPath, before.data);
+        await helperBefore?.putBack();
+        return withViewShot(
+          { error: `${brokenView(title, [withLine(`${shot.problem.phase}: ${shot.problem.message}`, shot.problem.line, source), ...misused], edited ? "with these edits it showed an error when it drew" : "it showed an error when it drew", edited !== null)}\nThe picture attached is what the user would have seen.` },
+          image,
+        );
+      }
       let notRendered: string | null = null;
       if (host && !run) {
         const last = await readViewStatus(filePath);
@@ -512,10 +545,11 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
           ? ` Its helper (${helperBefore?.name})${helperAnswered !== null ? ` started and answered on 127.0.0.1 in ${(helperAnswered / 1000).toFixed(1)} s, then stopped; it` : ""} runs while the App is open; \`await stella.helper()\` gives its URL.`
           : "") +
         (edited ? viewEditsSummary(edited) : "") +
-        viewPropsNotice(misused);
+        viewPropsNotice(misused) +
+        viewShotText(pictured);
       // Other devices (the phone, the web chat) run the newest version of each slug from this
       // call's arguments, which sync as written; tool results are redacted on the way to the cloud.
-      return {
+      return withViewShot({
         result,
         details: {
           filePath,
@@ -529,8 +563,9 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
           // device runs it from this reply as it runs a view Stella wrote.
           // Edits likewise record the whole new source in place of the edits.
           ...(shown || edited ? { [SHOWN_ARGS_KEY]: args } : {}),
+          ...(shot ? { shot: { width: shot.pixelWidth, height: shot.pixelHeight, contentHeight: shot.contentHeight } } : {}),
         },
-      };
+      }, image);
     },
   };
 };

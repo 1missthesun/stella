@@ -175,11 +175,11 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys, modalOpen, setPressOnDown }, READS);
   if (servicesBooted) {
     g.stella.host = scopeUiFacing(uiHostVault.facade, READS);
-    g.stella.views = scopeUiFacing(viewsHostVault.facade, ["snapshot", "isViewPath", "logs", "syncState", "history", "previewing", "helperStatus"]);
+    g.stella.views = scopeUiFacing(viewsHostVault.facade, ["snapshot", "isViewPath", "isShown", "logs", "syncState", "history", "previewing", "helperStatus"]);
   } else {
     const viewsPath = join(import.meta.dir, "views", "views-host.ts");
     const { createViewsHost } = await import(viewsPath);
-    g.stella.views = scopeUiFacing(createViewsHost(engine, onEngineEvent), ["snapshot", "isViewPath", "logs", "syncState", "history", "previewing", "helperStatus"]);
+    g.stella.views = scopeUiFacing(createViewsHost(engine, onEngineEvent), ["snapshot", "isViewPath", "isShown", "logs", "syncState", "history", "previewing", "helperStatus"]);
   }
 
   /** An app exporting `Root` renders its own `<window>`s; `App` is wrapped in the main window. */

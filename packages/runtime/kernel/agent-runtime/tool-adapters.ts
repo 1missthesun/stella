@@ -915,12 +915,16 @@ export const executeModelToolCall = async (
     opts.executionHost === "sandbox"
       ? []
       : await extractCodeImageBlocks(formatted.details, opts.imageCapTarget);
+  // A model that takes no images reads a picture's own text instead, where it has one.
+  const textOnly = opts.imageCapTarget?.acceptsImages === false;
+  const pictures = toolResult[TOOL_RESULT_AUTHORIZED_IMAGES];
   const authorizedImages = await prepareAuthorizedToolImageBlocks(
-    toolResult[TOOL_RESULT_AUTHORIZED_IMAGES],
+    textOnly ? pictures?.filter((image) => !image.alt) : pictures,
     opts.imageCapTarget,
   );
+  const pictureTexts = textOnly ? (pictures ?? []).flatMap((image) => (image.alt ? [image.alt] : [])) : [];
   const preservedText = await preserveModelVisibleToolText(
-    forwardedText,
+    pictureTexts.length > 0 ? [forwardedText, ...pictureTexts].filter(Boolean).join("\n\n") : forwardedText,
     {
       stellaDataDir: opts.stellaDataDir,
       runId: opts.runId,

@@ -149,6 +149,7 @@ export const buildBuiltinTools = (
         ...(setData ? { setData } : {}),
         ...(lookup ? { lookup } : {}),
         ...(options.viewConversationId ? { conversationId: options.viewConversationId } : {}),
+        ...(options.shootView ? { shoot: options.shootView } : {}),
         ...(ownerAuth
           ? {
               index: cloudSessionViewIndexer(ownerAuth),

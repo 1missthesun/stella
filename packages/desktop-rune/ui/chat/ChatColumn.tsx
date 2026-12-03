@@ -88,6 +88,11 @@ const KEEP_END_PX = 24;
 const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
+/** The phone's jump button answers a thumb that lands this far around its glass (invisible): 64×56
+ *  around the 32 pt circle. Below, it stops 4 pt short of the composer stack (the button floats 16
+ *  above it); beside and above it there's only the chat, which a finger that close meant to skip. */
+const SCROLL_BUTTON_HIT_X = 16;
+const SCROLL_BUTTON_HIT_Y = 12;
 const SCROLLBAR_W = 10;
 
 /** `inputHidden` is the Rune composer's own (desktop-ui's, which the types follow, has none). */
@@ -167,45 +172,61 @@ function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolea
   const solid = chrome.controls;
   // Over the phone's plain chat background the bare glass all but vanishes; packages/mobile rings it, lifts it and tints the chevron.
   const phone = onPhone();
+  // The holder grows by the hit margin above and below; the glass stays where it was.
+  const hitX = phone ? SCROLL_BUTTON_HIT_X : 0;
+  const hitY = phone ? SCROLL_BUTTON_HIT_Y : 0;
+  const button = shown ? (
+    <box
+      role="button"
+      focusable
+      label={t("app.chat.column.scrollToBottom")}
+      w={SCROLL_BUTTON_SIZE}
+      h={SCROLL_BUTTON_SIZE}
+      center
+      radius={SCROLL_BUTTON_SIZE / 2}
+      fx={glass}
+      fill={glass ? undefined : solid.fill}
+      border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
+      shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
+      pressScale={0.95}
+      hoverGroup
+      focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
+      onPress={onPress}
+      enter={glass ? undefined : "fade"}
+      exit={glass ? undefined : "fade"}
+    >
+      <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
+      <box hoverColor={tokens.c.textStrong}>
+        <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={phone ? tokens.c.primary : tokens.c.textWeak} />
+      </box>
+    </box>
+  ) : null;
   return (
     <box
       absolute={
         "bottom" in place
-          ? { bottom: place.bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }
-          : { top: -(place.overTop + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP + SCROLL_BUTTON_SIZE), left: 0, right: 0 }
+          ? { bottom: place.bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP - hitY, left: 0, right: 0 }
+          : { top: -(place.overTop + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP + SCROLL_BUTTON_SIZE + hitY), left: 0, right: 0 }
       }
       raise={2}
-      h={SCROLL_BUTTON_SIZE}
+      h={SCROLL_BUTTON_SIZE + hitY * 2}
       center
       inert={!shown}
     >
-      {shown && shield ? <ChatTapShield scrollId={shield} /> : null}
-      {shown ? (
-        <box
-          role="button"
-          focusable
-          label={t("app.chat.column.scrollToBottom")}
-          w={SCROLL_BUTTON_SIZE}
-          h={SCROLL_BUTTON_SIZE}
-          center
-          radius={SCROLL_BUTTON_SIZE / 2}
-          fx={glass}
-          fill={glass ? undefined : solid.fill}
-          border={glass ? (phone ? chrome.hairline : undefined) : solid.border}
-          shadow={phone ? [2, 6, tokens.dark ? "#00000059" : "#0000001f"] : undefined}
-          pressScale={0.95}
-          hoverGroup
-          focusRing={{ color: tokens.c.ring, width: 2, offset: 0 }}
-          onPress={onPress}
-          enter={glass ? undefined : "fade"}
-          exit={glass ? undefined : "fade"}
-        >
-          <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
-          <box hoverColor={tokens.c.textStrong}>
-            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={phone ? tokens.c.primary : tokens.c.textWeak} />
-          </box>
+      {/* The shield keeps the button's own band, as before: the hit margin answers only near the button. */}
+      {shown && shield ? (
+        <box absolute={{ left: 0, right: 0, top: hitY, bottom: hitY }}>
+          <ChatTapShield scrollId={shield} />
         </box>
       ) : null}
+      {button && hitX + hitY > 0 ? (
+        // Over the shield, like the button, so it presses while the chat still coasts.
+        <box w={SCROLL_BUTTON_SIZE + hitX * 2} h={SCROLL_BUTTON_SIZE + hitY * 2} center onPress={onPress}>
+          {button}
+        </box>
+      ) : (
+        button
+      )}
     </box>
   );
 }

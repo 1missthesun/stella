@@ -702,6 +702,12 @@ const TURN_ERROR_SHAPES: readonly (readonly [string, string])[] = [
   ["isn't a model stella can run", 'model_not_runnable'],
   ['it was not opened on the', 'wrong_engine'],
   ['no other model to continue with', 'no_fallback_model'],
+  // Stella's own start path (attachments, placement, the runtime).
+  ['unable to prepare attachment', 'attachment_prepare_failed'],
+  ["stella's runtime is restarting", 'runtime_restarting'],
+  ['that chat is on another computer', 'chat_elsewhere'],
+  ['sign in to stella to', 'stella_sign_in_needed'],
+  ['not signed in to stella', 'stella_sign_in_needed'],
 ]
 
 // Generic stream failures (a Responses stream's error event, an incomplete
@@ -738,33 +744,6 @@ const CLASSIFIER_PHRASES: readonly string[] = [
 // A JavaScript error's own class name ("TypeError: …").
 const JS_ERROR_CLASS = /\b(type|reference|syntax|range|abort|dom|uri)error\b/
 
-/**
- * A short fingerprint of a message no list above knows, so the same failure
- * still groups across installs without its text leaving the computer:
- * FNV-1a over the first line with ids, numbers, paths, URLs and quoted parts
- * taken out. Compute one for a candidate message to name it.
- */
-export const turnErrorSignature = (reason: string): string => {
-  const shape = withoutEngineMark(reason.toLowerCase())
-    .split(CHATGPT_PLAN_ERROR_MARK)
-    .join('')
-    .split('\n', 1)[0]!
-    .replace(/https?:\/\/\S+/g, 'url')
-    .replace(/(?:[a-z]:)?[\\/][^\s:'"`()]+/g, 'path')
-    .replace(/(['"`])[^'"`]*\1/g, 'q')
-    .replace(/[0-9a-f]{8,}(?:-[0-9a-f]{4,})*/g, 'id')
-    .replace(/\d+/g, 'n')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160)
-  let hash = 0x811c9dc5
-  for (let index = 0; index < shape.length; index += 1) {
-    hash ^= shape.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  return `sig_${hash.toString(16).padStart(8, '0').slice(0, 7)}`
-}
-
 /** Where a failure happened, when the message alone can't say. */
 export type TurnErrorOrigin = 'start'
 
@@ -774,8 +753,9 @@ export type TurnErrorOrigin = 'start'
  * "mint:429:rate_limited", "relay:402:budget_exhausted",
  * "claude_code:none:process_ended", "chatgpt:none:stream_unterminated".
  * Every failure names one: a known code, the engine's own reason, a fixed
- * sentence, the classifier's phrase, a JavaScript error class, or else the
- * message's fingerprint (turnErrorSignature).
+ * sentence, the classifier's phrase, a JavaScript error class, or else
+ * "unknown". The message's own words never leave the computer, not even
+ * hashed: they can hold a file or project name.
  */
 export const turnErrorCause = (
   reason: string | null | undefined,
@@ -800,8 +780,7 @@ export const turnErrorCause = (
             ? 'gateway'
             : origin ?? (normalized ? 'other' : 'empty')
   const status = statusCodeFromError(normalized)
-  // Only Stella's own marks and fixed phrases name a cause: nothing of the
-  // message's own words leaves the computer except as a fingerprint.
+  // Only Stella's own marks and fixed phrases name a cause.
   const mark = engineFailureMarkOf(normalized)?.reason
   const known = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
   const code = !normalized
@@ -812,6 +791,6 @@ export const turnErrorCause = (
       CLASSIFIER_PHRASES.find((phrase) => normalized.includes(phrase)) ??
       LATE_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
       JS_ERROR_CLASS.exec(normalized)?.[0] ??
-      turnErrorSignature(normalized)
+      'unknown'
   return `${source}:${status ?? 'none'}:${causeToken(code)}`
 }

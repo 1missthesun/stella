@@ -492,6 +492,11 @@ const workLeftBehind = async (cwd: string): Promise<string | undefined> => {
 
 export function desktopChats(options: DesktopChatsOptions) {
   const chats = new Map<string, Promise<Chat>>();
+  /**
+   * A chat's generation that failed (its pi session, or its setup) and is still letting go of its store: the next
+   * generation opens once it has, rather than waiting out the store's writer lock or reusing the failed one.
+   */
+  const retiringChats = new Map<string, Promise<void>>();
   let executionContextRead: { snapshot?: ExecutionContextSnapshot; at: number; pending?: Promise<void> } = { at: 0 };
   const sharedExecutionContext = async (): Promise<ExecutionContextSnapshot | undefined> => {
     const loadOnce = () =>
@@ -1758,13 +1763,35 @@ export function desktopChats(options: DesktopChatsOptions) {
     let chat = chats.get(conversationId);
     if (!chat) {
       let opened: Chat | undefined;
+      let generation: Promise<Chat> | undefined;
+      let storageRef: Awaited<ReturnType<typeof openBunSqliteStorage>> | undefined;
+      let harnessRef: Harness | undefined;
+      // What this generation has started, ended in reverse when its setup fails.
+      const undo: Array<() => unknown> = [];
+      let retired = false;
+      let letGo!: () => void;
+      const released = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      /** Take this generation out of use at once (it failed); the next use opens a new one once this one has let go. */
+      const retire = () => {
+        if (retired) return;
+        retired = true;
+        if (generation && chats.get(conversationId) === generation) chats.delete(conversationId);
+        retiringChats.set(conversationId, released);
+        void released.then(() => {
+          if (retiringChats.get(conversationId) === released) retiringChats.delete(conversationId);
+        });
+      };
+      const previous = retiringChats.get(conversationId);
       chat = (async () => {
+        await previous;
         await mkdir(directory, { recursive: true });
         const file = path.join(directory, fileName(conversationId));
         const storage = await openBunSqliteStorage(file);
+        storageRef = storage;
         const devices = options.devices?.(conversationId);
         const brain = options.brain?.(conversationId);
-        let harnessRef: Harness | undefined;
         const agentLogs = options.agentLogs;
         const agentLogTransport: AgentLogTransport | undefined =
           !conversationId.startsWith("local_") && agentLogs && options.deviceId
@@ -2105,7 +2132,11 @@ export function desktopChats(options: DesktopChatsOptions) {
             ],
             env: environments.env,
             turnLimits: { engines: cliEngines },
-            onReport: options.report,
+            onReport: (report: unknown) => {
+              // The session failed (pi-durable reports it before its close drains): nothing more is asked of it.
+              if ((report as { kind?: unknown } | null)?.kind === "storage_failed") retire();
+              options.report(report);
+            },
           },
           context,
         );
@@ -2118,6 +2149,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         const resumed = resumedRun !== undefined;
         const log = options.localLog?.(conversationId);
         const localLog = log ? await localLogMirror({ harness, root, log, report: options.report, context }) : undefined;
+        if (localLog) undo.push(() => localLog.stop());
         const rootAgent = await root.agent(context);
         const rootModel = rootAgent.model;
         if (rootModel && lacksAntigravityEngine(rootAgent)) {
@@ -2191,6 +2223,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               context,
             })
           : undefined;
+        if (ungatedMirror) undo.push(() => ungatedMirror.stop());
         const mirror: JournalMirror | undefined = ungatedMirror
           ? { ...ungatedMirror, importNow: () => modelsReady.then(() => ungatedMirror.importNow()) }
           : undefined;
@@ -2236,6 +2269,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           })().catch((error: unknown) => options.report(error));
         }, IDLE_CHECK_MS);
         idleCheck.unref?.();
+        undo.push(() => clearInterval(idleCheck));
         let following = false;
         let brainReadAt = 0;
         const followCheck = setInterval(() => {
@@ -2254,6 +2288,7 @@ export function desktopChats(options: DesktopChatsOptions) {
             });
         }, FOLLOW_MS);
         followCheck.unref?.();
+        undo.push(() => clearInterval(followCheck));
         const safeguardStream = await onConversationChange(root, context, async (before, after) => {
           const noted: SafeguardEvent[] = [];
           for (const entry of appendedEntries(before, after)) {
@@ -2268,11 +2303,14 @@ export function desktopChats(options: DesktopChatsOptions) {
           }
           if (noted.length > 0) await noteSafeguard(conversationId, { harness, root }, noted).catch(options.report);
         });
+        undo.push(() => safeguardStream.stop());
         // A storage error fails the pi session for good (pi-durable 1.2): drop this chat so the next use opens it
-        const self = chats.get(conversationId);
         void harness.closed.then(async (end) => {
-          if (end.kind !== "failed" || chats.get(conversationId) !== self) return;
-          chats.delete(conversationId);
+          if (end.kind === "failed") retire();
+          // The store is closed and its writer lock let go: a new generation may open it.
+          letGo();
+          // Only the generation in use (`retire` took it out of use): one that was closed on purpose isn't reopened.
+          if (end.kind !== "failed") return;
           options.report(new Error(`The pi session of ${conversationId} failed; it opens again.`, { cause: end.error }));
           clearInterval(idleCheck);
           clearInterval(followCheck);
@@ -2308,10 +2346,20 @@ export function desktopChats(options: DesktopChatsOptions) {
           followCheck,
         };
         return opened;
-      })().catch((error: unknown) => {
-        chats.delete(conversationId);
+      })().catch(async (error: unknown) => {
+        retire();
+        // Let go of what this attempt took, the store's writer lock above all, so the next use can open it at once.
+        for (const step of undo.reverse()) {
+          try {
+            await step();
+          } catch {}
+        }
+        if (harnessRef) await harnessRef.close(context).catch(() => undefined);
+        else await storageRef?.close(context).catch(() => undefined);
+        letGo();
         throw error;
       });
+      generation = chat;
       chats.set(conversationId, chat);
     }
     return chat;

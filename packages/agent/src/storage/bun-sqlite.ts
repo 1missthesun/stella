@@ -510,6 +510,7 @@ export async function openBunSqliteDatabase(path: string): Promise<SqliteDatabas
  * anything reads or migrates the file and let go once the database is closed.
  */
 export async function openBunSqliteStorage(path: string): Promise<SqliteStorage> {
+  if (path !== ":memory:") await mkdir(dirname(path), { recursive: true });
   const release = path === ":memory:" ? ignore : await takeWriterLock(path);
   try {
     await snapshotBeforePiUpgrade(path);

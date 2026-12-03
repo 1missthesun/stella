@@ -416,8 +416,9 @@ export const handleScheduleList = async (
   _context: ToolContext,
 ): Promise<ToolResult> => {
   const api = requireScheduleApi(scheduleApi);
+  const listArgs = scheduleListArgsOf(args);
   const [jobs, heartbeats] = await Promise.all([
-    api.listCronJobs(),
+    api.listCronJobs(listArgs.jobId ? { jobId: listArgs.jobId } : undefined),
     api.listHeartbeats().catch(() => []),
   ]);
   return {

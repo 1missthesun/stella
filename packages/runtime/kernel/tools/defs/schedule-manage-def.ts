@@ -405,8 +405,12 @@ const minuteOf = (iso: string): string =>
 const cell = (value: string): string => value.replace(/\s*\|\s*/gu, " / ");
 
 /** One index line: jobId | name | kind | next fire or event | description, then any of paused, failing, and where it runs. */
+/** The description an index line shows: its own, or else the start of what it says or asks. */
+const aboutOf = (row: ScheduleListRow): string | undefined =>
+  clipLine(row.description || row.message || row.prompt, INDEX_ABOUT_CHARS);
+
 const indexLine = (row: ScheduleListRow): string => {
-  const about = clipLine(row.description || row.message || row.prompt, INDEX_ABOUT_CHARS);
+  const about = aboutOf(row);
   const flags = [
     ...(row.enabled ? [] : ["paused"]),
     ...(row.lastError ? ["failing"] : []),
@@ -426,7 +430,7 @@ const indexLine = (row: ScheduleListRow): string => {
 };
 
 const matchesQuery = (row: ScheduleListRow, words: readonly string[]): boolean => {
-  const text = `${row.jobId} ${row.name} ${row.kind} ${row.description ?? ""}`.toLowerCase();
+  const text = `${row.jobId} ${row.name} ${row.kind} ${aboutOf(row) ?? ""}`.toLowerCase();
   return words.every((word) => text.includes(word));
 };
 

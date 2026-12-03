@@ -138,6 +138,14 @@ export const createCloudSchedules = (options: {
     return true;
   };
 
+  /** One by id, including one that already ran, which the list leaves out. */
+  const get = async (jobId: string): Promise<LocalCronJobRecord | null> => {
+    const backend = options.getClient();
+    if (!backend) return null;
+    const row = await backend.call("schedules.get", { scheduleId: jobId });
+    return row ? toCronJob(row) : null;
+  };
+
   const runNow = async (jobId: string): Promise<boolean> => {
     await client().call("schedules.runNow", { scheduleId: jobId });
     return true;
@@ -151,5 +159,5 @@ export const createCloudSchedules = (options: {
     });
   };
 
-  return { list, add, update, remove, runNow, subscribe };
+  return { list, get, add, update, remove, runNow, subscribe };
 };

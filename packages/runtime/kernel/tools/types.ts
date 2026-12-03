@@ -204,7 +204,8 @@ export type ToolHostOptions = {
 };
 
 export type ScheduleToolApi = {
-  listCronJobs: () => Promise<LocalCronJobRecord[]>;
+  /** `jobId`: a cloud schedule that already ran is included too, for a lookup by id. */
+  listCronJobs: (options?: { jobId?: string }) => Promise<LocalCronJobRecord[]>;
   listHeartbeats: () => Promise<LocalHeartbeatConfigRecord[]>;
   addCronJob: (input: LocalCronJobCreateInput) => Promise<LocalCronJobRecord>;
   updateCronJob: (

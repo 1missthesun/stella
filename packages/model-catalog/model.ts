@@ -102,7 +102,7 @@ export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
 ] as const;
 
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
-  openai: { reasoningEffort: "high" },
+  openai: { reasoningEffort: "low" },
   gateway: {
     order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
     only: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
@@ -111,8 +111,9 @@ export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
 };
 
 /**
- * Stella's own model on Free's chat and every plan's tasks, at high effort
- * (DeepSeek's max/xhigh add cost without helping Stella's short tool steps).
+ * Stella's own model on Free's chat and every plan's tasks, at low effort:
+ * building the same App (2026-12-03) took 45 min and $0.18 at low against
+ * 83 min and $0.44 at high, graded 8.5 and 9 of 10. DeepSeek runs medium as high.
  */
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
   model: DEEPSEEK_V4_1_FLASH_MODEL,

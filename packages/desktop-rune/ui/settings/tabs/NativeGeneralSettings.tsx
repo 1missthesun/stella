@@ -21,6 +21,7 @@ import { MessageSoundCard } from "./MessageSoundCard";
 import { AskNotificationsCard } from "./AskNotificationsCard";
 import { BrowserExtensionClients } from "./BrowserExtensionClients";
 import { OnboardingReplayCard } from "../../global/onboarding/chat/OnboardingReplayCard";
+import { appSourceApi, useAutoUpdate } from "@/features/app-source/app-source-store";
 
 const isMacAdminPromptCancelled = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -34,6 +35,8 @@ const isMacAdminPromptCancelled = (error: unknown) => {
 export function NativeDesktopGeneralSettings() {
   const t = useT();
   const platform = window.desktop?.platform;
+  const autoUpdate = useAutoUpdate();
+  const hasAppSource = appSourceApi() !== null;
   const developerResourcePreviewsEnabled =
     useDeveloperResourcePreviewsEnabled();
   const nativeFontSmoothingEnabled = useNativeFontSmoothingEnabled();
@@ -153,6 +156,16 @@ export function NativeDesktopGeneralSettings() {
       ) : null}
       <MessageSoundCard />
       <AskNotificationsCard />
+      {hasAppSource ? (
+        <SettingsToggleCard
+          titleKey="shell.appSource.autoUpdate.label"
+          description={t("shell.appSource.autoUpdate.detail")}
+          error={null}
+          checked={autoUpdate.on}
+          disabled={false}
+          onChange={(checked) => autoUpdate.set(checked)}
+        />
+      ) : null}
       <SettingsToggleCard titleKey="settings.power.title" description={t("settings.power.description")} error={preventSleepError} checked={preventComputerSleep} disabled={!preventSleepLoaded || isSavingPreventSleep} onChange={(checked) => void handlePreventSleepChange(checked)} />
       <SettingsCard>
         <SettingsCardHeader>

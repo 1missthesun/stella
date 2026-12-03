@@ -28,7 +28,7 @@ function Capsule({ children, variant, ...props }: BoxProps & { children: ReactNo
   );
 }
 
-/** Top-left Liquid Glass controls: macOS window button (left on macOS) + paired Notifications & Schedule pill. */
+/** Top-left Liquid Glass controls: macOS window button (left on macOS) + paired Notifications & Schedule pill + standalone Update button when available. */
 const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: boolean }) {
   return (
     <row gap={8} align="center" h="full">
@@ -36,8 +36,8 @@ const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: 
       <Capsule variant="start" px={CAPSULE_PAD} gap={2}>
         <NotificationBell align="start" roomy />
         <TopBarScheduleControl roomy align="start" />
-        <ShellTopBarUpdatePill />
       </Capsule>
+      <ShellTopBarUpdatePill />
     </row>
   );
 });

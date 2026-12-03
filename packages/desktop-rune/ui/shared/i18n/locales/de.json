@@ -342,25 +342,7 @@
           "prompt": "Was bremst meinen Computer aus? Prüf, was gerade meinen Arbeitsspeicher, Prozessor und Speicherplatz belegt, und sag mir, was ich schließen oder aufräumen kann."
         },
         "look": {
-          "label": "Stellas Look ändern",
-          "options": {
-            "paper": {
-              "label": "Warmes Papier",
-              "prompt": "Gib Stella jetzt einen warmen Papier-Look: Ändere die Oberfläche auf einen sanften cremefarbenen Papierhintergrund, dunklen Espresso-Text, warme Terrakotta-Akzente bei Schaltflächen und Chatblasen sowie dezente Papierflächen."
-            },
-            "terminal": {
-              "label": "Retro-Terminal",
-              "prompt": "Gib Stella jetzt einen Retro-Terminal-Look: tiefschwarzer Hintergrund, klare phosphorgrüne Akzente, Monospace-Schrift im Chat und scharfe Ecken."
-            },
-            "tangerine": {
-              "label": "Sonnenuntergangs-Mandarine",
-              "prompt": "Gib Stella jetzt einen warmen Mandarinen-Look: leuchtende Mandarinen-Akzente auf Schaltflächen und Hervorhebungen mit einem sanften warmen Schein in der gesamten Oberfläche."
-            },
-            "clock": {
-              "label": "Live-Uhr in der oberen Leiste",
-              "prompt": "Füge eine schlichte Live-Uhr mit der aktuellen Uhrzeit zur oberen Leiste von Stella hinzu."
-            }
-          }
+          "label": "Stellas Look ändern"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Es werden die letzten 10.000 Aufrufe in diesem Zeitraum gezeigt. Grenze den Zeitraum ein, um exakte Summen zu erhalten.",
       "tryAgain": "Erneut versuchen",
       "viewAllThreads": "Alle Threads ansehen"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Studio",
+        "horizon": "Horizont",
+        "blockWorld": "Blockwelt",
+        "sketchbook": "Skizzenbuch",
+        "commandCenter": "Kommandozentrale",
+        "cozyIsland": "Gemütliche Insel",
+        "spiritGarden": "Geistergarten"
+      },
+      "title": "Looks",
+      "tryingOn": "Looks anprobieren",
+      "previous": "Vorheriger Look",
+      "next": "Nächster Look",
+      "keep": "Behalten",
+      "undo": "Rückgängig",
+      "kept": "Behalten. Bitte Stella, alles Weitere zu ändern."
     }
   },
   "billing": {

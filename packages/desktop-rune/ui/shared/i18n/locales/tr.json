@@ -342,25 +342,7 @@
           "prompt": "Bilgisayarımı ne yavaşlatıyor? Şu anda belleğimi, işlemcimi ve disk alanımı neyin kullandığına bak ve neleri kapatabileceğimi ya da temizleyebileceğimi söyle."
         },
         "look": {
-          "label": "Stella'nın görünümünü değiştir",
-          "options": {
-            "paper": {
-              "label": "Sıcak kağıt",
-              "prompt": "Stella'ya hemen sıcak bir kağıt görünümü ver: arayüzü yumuşak krem kağıt arka planına, koyu espresso metne, düğmelerde ve sohbet balonlarında sıcak terakota vurgulara ve sade kağıt tonlu yüzeylere dönüştür."
-            },
-            "terminal": {
-              "label": "Retro terminal",
-              "prompt": "Stella'ya hemen retro terminal görünümü ver: derin siyah arka plan, net fosfor yeşili vurgular, sohbette sabit genişlikli yazı tipi ve keskin köşeler."
-            },
-            "tangerine": {
-              "label": "Gün batımı mandalina",
-              "prompt": "Stella'ya hemen sıcak bir mandalina görünümü ver: düğmelerde ve vurgularda canlı mandalina renkleri ve arayüz genelinde yumuşak sıcak bir ışıltı."
-            },
-            "clock": {
-              "label": "Üst çubukta canlı saat",
-              "prompt": "Stella'nın üst çubuğuna geçerli saati gösteren sade bir canlı saat ekle."
-            }
-          }
+          "label": "Stella'nın görünümünü değiştir"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Bu aralıktaki en son 10.000 çağrı gösteriliyor. Tam toplamlar için zaman aralığını daraltın.",
       "tryAgain": "Tekrar deneyin",
       "viewAllThreads": "Tüm iş parçacıklarını gör"
+    },
+    "looks": {
+      "names": {
+        "original": "Özgün",
+        "studio": "Stüdyo",
+        "horizon": "Ufuk",
+        "blockWorld": "Blok Dünyası",
+        "sketchbook": "Eskiz Defteri",
+        "commandCenter": "Komuta Merkezi",
+        "cozyIsland": "Sıcak Ada",
+        "spiritGarden": "Ruhlar Bahçesi"
+      },
+      "title": "Görünümler",
+      "tryingOn": "Görünümler deneniyor",
+      "previous": "Önceki görünüm",
+      "next": "Sonraki görünüm",
+      "keep": "Kalsın",
+      "undo": "Geri al",
+      "kept": "Kaldı. Başka her şeyi değiştirmesini Stella'dan isteyin."
     }
   },
   "billing": {

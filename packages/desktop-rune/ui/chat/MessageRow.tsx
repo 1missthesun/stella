@@ -1,4 +1,5 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Surface } from "../looks/seams";
+import { Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useBubblePressGuard } from "./bubble-press-guard";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
@@ -68,6 +69,7 @@ import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payloa
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { previewCard, pillColors } from "./surfaces";
 import { useBubblePop } from "./bubble-pop";
+import { ChatRowLastContext } from "./row-visibility";
 
 
 type Translate = ReturnType<typeof useT>;
@@ -297,6 +299,7 @@ export const UserMessageRow = memo(
     const surface = useChatSurfaceLook();
     // Opaque from its first frame, so it rises out from behind the composer's glass as a solid
     // bubble rather than a ghost of one (see `TimelineRow`). It only grows in.
+    const last = useContext(ChatRowLastContext);
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
     // A dictation sent before its transcript (`voiceSends`): its bubble is laid out at the size
     // its message is expected to have, holding that many words blurred past reading; when the
@@ -402,7 +405,7 @@ export const UserMessageRow = memo(
             ) : null}
             {showsVoice ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
             {text.trim() || voice ? (
-              <col
+              <Surface slot="bubble.user" as="col" about={{ id: row.id, at: row.timestampMs, last }}
                 maxW={surface.user.maxW}
                 minW={0}
                 mt={reaction ? 14 : 0}
@@ -467,7 +470,7 @@ export const UserMessageRow = memo(
                     </ChatTextColor.Provider>
                   </box>
                 )}
-              </col>
+              </Surface>
             ) : null}
           </row>
         ) : null}
@@ -558,6 +561,7 @@ export const AssistantMessageRow = memo(
     const surface = useChatSurfaceLook();
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
+    const last = useContext(ChatRowLastContext);
     const pop = useBubblePop(row.arrivedAt, ASSISTANT_POP_ORIGIN);
     useReplyArrival(pop.fresh, !row.isIntraTurn);
     const guardPress = useBubblePressGuard();
@@ -711,13 +715,13 @@ export const AssistantMessageRow = memo(
           {row.scheduleNotice ? <ScheduleNotices first={row.scheduleNotice} run={row.scheduleNoticeRun} /> : null}
           {hasBody ? (
             <row w="full" minW={0} align="start" gap={4} onSize={tableWidth.onSize}>
-              <col w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} onContextMenu={menu} onPress={guardPress}>
+              <Surface slot="bubble.assistant" as="col" about={{ id: row.id, at: row.timestampMs, last }} w={widgets ? "full" : "fit"} maxW={surface.assistant.maxW} minW={0} py={surface.assistant.py} px={surface.assistant.px} radius={surface.assistant.radius} fill={tokens.c.chatAssistantBubbleFillTop} gradient={tokens.gradient.assistantBubble} onContextMenu={menu} onPress={guardPress}>
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
                   {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
                   {pillFiles.length > 0 ? <FilePills files={pillFiles} variant="bubble" /> : null}
                 </ChatTextColor.Provider>
-              </col>
+              </Surface>
               {!row.isIntraTurn ? <MessageActions text={copyText} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
             </row>
           ) : null}

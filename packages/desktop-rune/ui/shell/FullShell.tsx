@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useTheme } from "@/context/theme-context";
 import { readLocalOnboardingCompleted, useOnboardingState } from "@/global/onboarding/use-onboarding-state";
 import { setPendingComposerDraft } from "@/global/onboarding/chat/pending-handoff";
 import type { OnboardingChatHandoff } from "@/global/onboarding/chat/use-onboarding-chat";
@@ -7,7 +6,8 @@ import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import { beginFirstRun } from "@/features/welcome/first-run";
 import { platformCapabilities } from "@/platform/capabilities";
 import { reportFirstAppPaint } from "@/shell/app-paint";
-import { ThemeBackdrop } from "../theme";
+import { LookBackdrop, LookDock, LookOverlay, LookSideDock } from "../looks/LookRuntime";
+import { reportStageBand } from "./workspace-stage/viewer-geometry";
 import { appRouter } from "../app/routes";
 import { RouterProvider } from "../app/route-store";
 import { lazyScreen, useLazyReady } from "../kit/lazy";
@@ -41,13 +41,17 @@ function OnboardingExperience({ onEnteredApp }: { onEnteredApp: () => void }) {
 
 /** `.window-shell.full`: the shifting gradient behind `.full-body`. */
 function ShellChrome({ windowMode, children }: { windowMode: "app" | "onboarding"; children: ReactNode }) {
-  const { gradientMode, gradientColor } = useTheme();
   return (
     <col id="window-shell" w="full" h="full" grow={1} minH={0} clip={0} label={windowMode === "onboarding" ? "Onboarding" : undefined}>
-      <ThemeBackdrop mode={gradientMode} colorMode={gradientColor} />
-      <row id="full-body" w="full" grow={1} minH={0}>
+      <LookBackdrop />
+      {windowMode === "app" ? <LookSideDock side="top" /> : null}
+      <row id="full-body" w="full" grow={1} minH={0} onLayout={(r) => reportStageBand(r.y, r.h)}>
+        {windowMode === "app" ? <LookDock /> : null}
         {children}
+        {windowMode === "app" ? <LookSideDock side="end" /> : null}
       </row>
+      {windowMode === "app" ? <LookSideDock side="bottom" /> : null}
+      {windowMode === "app" ? <LookOverlay /> : null}
     </col>
   );
 }

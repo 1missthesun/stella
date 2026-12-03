@@ -475,7 +475,7 @@ function ConnectPlanPill({ conversationId, spacious, hidden }: { conversationId:
   if (!pill) return null;
   return (
     <row w="full" justify="center" px={narrow ? 8 : 48} mb={spacious ? 12 : 8} opacity={hidden ? 0 : 1} inert={hidden} motion={{ dur: 0.14 }} onSize={(r) => setNarrow(r.w < NARROW_W)}>
-      <row role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
+      <row id="connect-plan-note" role="note" w="full" maxW={800} minW={0} align="center" justify="center" wrap gap={6} enter={{ opacity: 0, y: 6, dur: 0.2, bounce: 0 }}>
         <text minW={0} size={12.5} lineHeight={17} tracking={APP_TRACKING} color={tokens.c.textWeaker} align="center">
           {pill.lead}
         </text>

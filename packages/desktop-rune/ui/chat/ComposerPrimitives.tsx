@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import type { ReactNode } from "react";
 import { useT } from "@/shared/i18n";
 import type { InputKeyEvent } from "../../host/rune-jsx/props";
@@ -35,7 +36,7 @@ type ButtonBase = {
 function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fill, hoverFill, hoverColor, disabledOpacity = 0.45, checked, children }: ButtonBase & { fill?: string; hoverFill?: string; hoverColor: string; disabledOpacity?: number; checked?: boolean }) {
   const tokens = useTokens();
   return (
-    <box
+    <Surface slot="composer.control" as="box" variant="tool"
       id={id}
       role="button"
       focusable={!disabled}
@@ -62,7 +63,7 @@ function IconButton({ id, title, label, disabled, onPress, onHover, onFocus, fil
       <box hoverColor={disabled ? undefined : hoverColor} center>
         {children}
       </box>
-    </box>
+    </Surface>
   );
 }
 
@@ -87,7 +88,7 @@ export function ComposerAddButton({
     const size = outerGlass ? COMPOSER_OUTER_ADD_SIZE : COMPOSER_INSET_ADD_SIZE;
     const r = size / 2;
     return (
-      <box
+      <Surface slot="composer.control" as="box" variant="add"
         id={props.id}
         role="button"
         focusable={!disabled}
@@ -115,7 +116,7 @@ export function ComposerAddButton({
         <box hoverColor={disabled ? undefined : tokens.c.textStrong} center>
           {children ?? <Icon icon={withStroke(Icons.stella.Plus, 1.75)} size={16} color={tokens.c.textBase} />}
         </box>
-      </box>
+      </Surface>
     );
   }
   return (
@@ -156,7 +157,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
   const t = useT();
   const canSubmit = !disabled;
   return (
-    <box
+    <Surface slot="composer.control" as="box" variant="send"
       id={id}
       role="button"
       focusable={canSubmit}
@@ -180,7 +181,7 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
       onPress={canSubmit ? onPress : undefined}
     >
       {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, 1.75)} size={16} color={tokens.c.primaryForeground} />}
-    </box>
+    </Surface>
   );
 }
 

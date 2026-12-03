@@ -5,6 +5,7 @@ import { MenuCloseProvider } from "./menu-close";
 import { DismissLayer } from "../../kit/dismiss-layer";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "../../kit/menu-switch";
 import { withStroke, type IconData } from "../../kit";
+import { Surface } from "../../looks/seams";
 
 /** Colours of top-bar capsule controls: muted at rest, concentric pill fills on hover/active. */
 export function topbarLook(t: Tokens) {
@@ -41,7 +42,7 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
   const l = topbarLook(t);
   useMenuTriggerPress(id, disabled ? undefined : onPress);
   return (
-    <row
+    <Surface slot="topbar.button" as="row" about={{ id }}
       id={id}
       role="button"
       label={label}
@@ -69,7 +70,7 @@ export function TopbarButton({ id, label, title, active = false, icon = true, ro
       onHover={onHover}
     >
       {children(active ? l.strong : l.rest)}
-    </row>
+    </Surface>
   );
 }
 
@@ -111,7 +112,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
   const fx = replace ? g.morphReplace : g.morph;
   return (
     <MenuCloseProvider value={onClose}>
-      <col
+      <Surface slot="popover" as="col"
         id={id}
         role="dialog"
         label={label}
@@ -141,7 +142,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         <col w="full" grow={1} minH={0} shrink clip={r - 1}>
           <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
         </col>
-      </col>
+      </Surface>
     </MenuCloseProvider>
   );
 }

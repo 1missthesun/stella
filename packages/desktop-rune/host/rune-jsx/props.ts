@@ -113,6 +113,8 @@ export type Lit = { raised?: number; floating?: [number, number]; bevel?: [numbe
 export type BoxProps = {
   /** Stable identity: Rune key, memo id, anchor target and command target. */
   id?: string;
+  /** Drawn as written under any look: the look's element styler (`ui/looks`) skips it. Not inherited by children. */
+  noLook?: boolean;
   children?: React.ReactNode;
   // Layout
   w?: Size; h?: Size; minW?: Size; maxW?: Size; minH?: Size; maxH?: Size;

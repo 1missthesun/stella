@@ -348,25 +348,7 @@
           "prompt": "Cosa sta rallentando il mio computer? Controlla cosa sta usando memoria, processore e spazio su disco in questo momento e dimmi cosa posso chiudere o pulire."
         },
         "look": {
-          "label": "Cambia l'aspetto di Stella",
-          "options": {
-            "paper": {
-              "label": "Carta calda",
-              "prompt": "Dai subito a Stella un aspetto carta calda: cambia l'interfaccia con uno sfondo carta crema morbido, testo espresso scuro, accenti terracotta caldi su pulsanti e fumetti della chat, e superfici leggere color carta."
-            },
-            "terminal": {
-              "label": "Terminale retrò",
-              "prompt": "Dai subito a Stella un aspetto terminale retrò: sfondo nero profondo, accenti verde fosforo nitidi, testo monospazio nella chat e angoli vivi."
-            },
-            "tangerine": {
-              "label": "Mandarino al tramonto",
-              "prompt": "Dai subito a Stella un aspetto mandarino caldo: accenti mandarino vivaci su pulsanti e dettagli in evidenza con un morbido bagliore caldo in tutta l'interfaccia."
-            },
-            "clock": {
-              "label": "Orologio live nella barra in alto",
-              "prompt": "Aggiungi un orologio live pulito che mostri l'ora corrente nella barra superiore di Stella."
-            }
-          }
+          "label": "Cambia l'aspetto di Stella"
         }
       }
     },
@@ -558,6 +540,25 @@
       "truncatedWarning": "Sono mostrate le ultime 10.000 chiamate di questo intervallo. Restringi l'intervallo di tempo per totali esatti.",
       "tryAgain": "Riprova",
       "viewAllThreads": "Vedi tutti i thread"
+    },
+    "looks": {
+      "names": {
+        "original": "Originale",
+        "studio": "Studio",
+        "horizon": "Orizzonte",
+        "blockWorld": "Mondo a blocchi",
+        "sketchbook": "Album da disegno",
+        "commandCenter": "Centro di comando",
+        "cozyIsland": "Isola accogliente",
+        "spiritGarden": "Giardino degli spiriti"
+      },
+      "title": "Aspetti",
+      "tryingOn": "Prova degli aspetti",
+      "previous": "Aspetto precedente",
+      "next": "Aspetto successivo",
+      "keep": "Tieni",
+      "undo": "Annulla",
+      "kept": "Tenuto. Chiedi a Stella di cambiare qualsiasi altra cosa."
     }
   },
   "billing": {

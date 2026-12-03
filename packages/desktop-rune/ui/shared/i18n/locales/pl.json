@@ -354,25 +354,7 @@
           "prompt": "Co spowalnia mój komputer? Sprawdź, co teraz zużywa moją pamięć, procesor i miejsce na dysku, i powiedz mi, co mogę zamknąć albo wyczyścić."
         },
         "look": {
-          "label": "Zmień wygląd Stelli",
-          "options": {
-            "paper": {
-              "label": "Ciepły papier",
-              "prompt": "Nadaj Stelli teraz wygląd ciepłego papieru: zmień interfejs na miękkie kremowe papierowe tło, ciemny tekst w kolorze espresso, ciepłe terakotowe akcenty na przyciskach i dymkach czatu oraz subtelne papierowe powierzchnie."
-            },
-            "terminal": {
-              "label": "Retro terminal",
-              "prompt": "Nadaj Stelli teraz wygląd retro terminala: głęboko czarne tło, wyraziste fosforowozielone akcenty, czcionkę o stałej szerokości w czacie i ostre rogi."
-            },
-            "tangerine": {
-              "label": "Mandarynkowy zachód",
-              "prompt": "Nadaj Stelli teraz ciepły mandarynkowy wygląd: żywe mandarynkowe akcenty na przyciskach i wyróżnieniach z miękką ciepłą poświatą w całym interfejsie."
-            },
-            "clock": {
-              "label": "Zegar na żywo na górnym pasku",
-              "prompt": "Dodaj na górnym pasku Stelli czysty zegar na żywo pokazujący bieżącą godzinę."
-            }
-          }
+          "label": "Zmień wygląd Stelli"
         }
       }
     },
@@ -564,6 +546,25 @@
       "truncatedWarning": "Pokazujemy ostatnie 10 000 wywołań w tym zakresie. Zawęź zakres czasu, aby uzyskać dokładne sumy.",
       "tryAgain": "Spróbuj ponownie",
       "viewAllThreads": "Pokaż wszystkie wątki"
+    },
+    "looks": {
+      "names": {
+        "original": "Oryginalny",
+        "studio": "Studio",
+        "horizon": "Horyzont",
+        "blockWorld": "Świat klocków",
+        "sketchbook": "Szkicownik",
+        "commandCenter": "Centrum dowodzenia",
+        "cozyIsland": "Przytulna wyspa",
+        "spiritGarden": "Ogród duchów"
+      },
+      "title": "Wyglądy",
+      "tryingOn": "Przymierzanie wyglądów",
+      "previous": "Poprzedni wygląd",
+      "next": "Następny wygląd",
+      "keep": "Zachowaj",
+      "undo": "Cofnij",
+      "kept": "Zachowano. Poproś Stellę o zmianę czegokolwiek innego."
     }
   },
   "billing": {

@@ -687,6 +687,8 @@ async function start() {
           // to see what NVIDIA's driver does to web frames without the user's screen.
           ...(process.env.STELLA_RUNE_WLR_RENDERER ? { WLR_RENDERER: process.env.STELLA_RUNE_WLR_RENDERER } : {}),
           ...(process.env.STELLA_RUNE_WLR_DRM ? { WLR_RENDER_DRM_DEVICE: process.env.STELLA_RUNE_WLR_DRM } : {}),
+          // A Vulkan compositor (STELLA_RUNE_WLR_RENDERER=vulkan) also needs its driver: STELLA_RUNE_VK_ICD=/usr/share/vulkan/icd.d/nvidia_icd.json.
+          ...(process.env.STELLA_RUNE_VK_ICD ? { VK_ICD_FILENAMES: process.env.STELLA_RUNE_VK_ICD } : {}),
           ...(sway.libDir ? { LD_LIBRARY_PATH: sway.libDir } : {}),
         },
       });

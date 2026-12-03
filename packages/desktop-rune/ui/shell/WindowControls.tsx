@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { DropdownMenu, Icons, MenuItem, withStroke, type IconData } from "../kit";
@@ -54,7 +55,7 @@ export function WindowControls({ align = "start" }: { align?: "start" | "end"; u
       minW={164}
       returnFocus={false}
       trigger={(trigger) => (
-        <box
+        <Surface slot="topbar.capsule" as="box" variant="window"
           id={trigger.id}
           role="button"
           label="Window controls"
@@ -82,7 +83,7 @@ export function WindowControls({ align = "start" }: { align?: "start" | "end"; u
             color={open ? tk.c.textStrong : tk.c.textBase}
             hoverColor={tk.c.textStrong}
           />
-        </box>
+        </Surface>
       )}
     >
       <MenuItem

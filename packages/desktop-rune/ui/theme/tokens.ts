@@ -1,5 +1,6 @@
 import { deriveTokens, parseColorOr, THEME_CSS_VARS, type ThemeColors, type ThemeTokens } from "@stella/theme";
 import { hex, mix } from "./color";
+import type { LookDefinition } from "../looks/types";
 
 export type Shadow = { x: number; y: number; blur: number; spread?: number; color: string; inset?: boolean };
 export type Gradient = { angle: number; stops: [number, string][] };
@@ -70,6 +71,8 @@ export type Tokens = {
   gradient: { overlay: Gradient; glass: Gradient; panel: Gradient; assistantBubble: Gradient };
   /** Every desktop-ui CSS custom property that is a colour, by its CSS name (`--text-strong`). */
   vars: Record<string, string>;
+  /** The look these tokens are drawn in (`ui/looks`); absent for Stella's own. */
+  look?: LookDefinition | null;
 };
 
 const s = (x: number, y: number, blur: number, color: string, spread = 0, inset = false): Shadow => ({ x, y, blur, spread, color: hex(color), inset });

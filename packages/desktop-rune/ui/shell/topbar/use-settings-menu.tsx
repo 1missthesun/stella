@@ -4,6 +4,8 @@ import { platformCapabilities } from "@/platform/capabilities";
 import { feedbackDialog } from "@/shell/sidebar-sections/feedback-dialog-store";
 import { whatsNewDialog } from "@/features/whats-new/whats-new-store";
 import { settingsDialog } from "@/shell/settings-dialog-store";
+import { useT } from "@/shared/i18n";
+import { startTryOn } from "../../looks/store";
 import { Icons, type IconData } from "../../kit";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
 import { router } from "../../app/route-store";
@@ -19,6 +21,7 @@ export type SettingsDestination = { id: string; label: string; icon: IconData; o
 
 /** desktop-ui's `useSettingsMenu`: the settings destinations and the Theme / Connectors popovers they open at `anchor`. */
 export function useSettingsMenu(anchor: string) {
+  const t = useT();
   const connectHint = usePostOnboardingHint("connect");
   const [themeOpen, setThemeOpen] = useState(false);
   const themeReady = useLazyReady(themeOpen, ThemePicker);
@@ -41,6 +44,8 @@ export function useSettingsMenu(anchor: string) {
         pendingPopoverRef.current = "theme";
         void ThemePicker.preload();
       } },
+    // The looks that ship with Stella change this computer's app, so the website leaves them out.
+    ...(platformCapabilities.localFiles ? [{ id: "looks", label: t("app.looks.title"), icon: Icons.stella.Wand2, onSelect: () => void startTryOn() }] : []),
     ...(platformCapabilities.phoneAccess
       ? [
           {

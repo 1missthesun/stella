@@ -354,25 +354,7 @@
           "prompt": "Co zpomaluje můj počítač? Zkontroluj, co teď využívá moji paměť, procesor a místo na disku, a řekni mi, co můžu zavřít nebo vyčistit."
         },
         "look": {
-          "label": "Změnit vzhled Stelly",
-          "options": {
-            "paper": {
-              "label": "Teplý papír",
-              "prompt": "Dej Stelle hned teď vzhled teplého papíru: změň rozhraní na jemné krémové papírové pozadí, tmavě espressový text, teplé terakotové akcenty na tlačítkách a bublinách chatu a jemné papírové plochy."
-            },
-            "terminal": {
-              "label": "Retro terminál",
-              "prompt": "Dej Stelle hned teď vzhled retro terminálu: hluboké černé pozadí, ostré fosforově zelené akcenty, neproporcionální písmo v chatu a ostré rohy."
-            },
-            "tangerine": {
-              "label": "Mandarinkový západ",
-              "prompt": "Dej Stelle hned teď teplý mandarinkový vzhled: živé mandarinkové akcenty na tlačítkách a zvýrazněních s jemným teplým nádechem v celém rozhraní."
-            },
-            "clock": {
-              "label": "Živé hodiny v horní liště",
-              "prompt": "Přidej do horní lišty Stelly čisté živé hodiny zobrazující aktuální čas."
-            }
-          }
+          "label": "Změnit vzhled Stelly"
         }
       }
     },
@@ -564,6 +546,25 @@
       "truncatedWarning": "Zobrazujeme posledních 10 000 volání v tomto rozsahu. Pro přesné součty zúžte časový rozsah.",
       "tryAgain": "Zkusit znovu",
       "viewAllThreads": "Zobrazit všechna vlákna"
+    },
+    "looks": {
+      "names": {
+        "original": "Původní",
+        "studio": "Studio",
+        "horizon": "Horizont",
+        "blockWorld": "Svět kostek",
+        "sketchbook": "Skicák",
+        "commandCenter": "Velín",
+        "cozyIsland": "Útulný ostrov",
+        "spiritGarden": "Zahrada duchů"
+      },
+      "title": "Vzhledy",
+      "tryingOn": "Zkoušení vzhledů",
+      "previous": "Předchozí vzhled",
+      "next": "Další vzhled",
+      "keep": "Ponechat",
+      "undo": "Zpět",
+      "kept": "Ponecháno. Požádejte Stellu o jakoukoli další změnu."
     }
   },
   "billing": {

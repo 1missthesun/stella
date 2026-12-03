@@ -1,3 +1,4 @@
+import { useLook } from "../looks/seams";
 import { memo } from "react";
 import { useViewport } from "../kit/viewport";
 import { AssistantReplyPeek, type AssistantReplyPeekProps } from "./AssistantReplyPeek";
@@ -27,10 +28,12 @@ export const ComposerLeadRow = memo(function ComposerLeadRow({
  */
 export const ComposerStackPeek = memo(function ComposerStackPeek({ replyPeek }: { replyPeek: AssistantReplyPeekProps | null }) {
   const narrow = useViewport((w) => w < COMPOSER_NARROW_W);
+  const chat = useLook()?.layout?.chat;
+  const maxW = chat?.composerMaxW ?? COMPOSER_MAX_W;
   if (!replyPeek) return null;
   return (
-    <row w="full" h={0} px={narrow ? 8 : COMPOSER_CAPPED_PAD_X} justify="center">
-      <ComposerLeadRow replyPeek={replyPeek} maxW={narrow ? undefined : COMPOSER_MAX_W} />
+    <row w="full" h={0} px={narrow ? 8 : (chat?.composerPadX ?? COMPOSER_CAPPED_PAD_X)} justify="center">
+      <ComposerLeadRow replyPeek={replyPeek} maxW={narrow ? undefined : maxW} />
     </row>
   );
 });

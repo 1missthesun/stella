@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import { createContext, isValidElement, useContext, useState, type ReactNode } from "react";
 import { DismissLayer } from "./dismiss-layer";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "./menu-switch";
@@ -89,7 +90,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
   const t = useTokens();
   const entry = useMenuEntryFocus();
   return (
-    <col
+    <Surface slot="menu" as="col"
       id={`${id}-content`}
       role="menu"
       dir="ltr"
@@ -109,7 +110,7 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
       <col w="full" minH={0} shrink scrollY>
         <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
       </col>
-    </col>
+    </Surface>
   );
 }
 
@@ -143,7 +144,7 @@ function ItemRow({ id, label, disabled, destructive = false, lead, trailing, rol
   const close = useMenuClose();
   const l = derive(t, `menu-item:${destructive}`, (t) => itemLook(t, destructive));
   return (
-    <row
+    <Surface slot="menu.item" as="row" variant={destructive ? "destructive" : "default"}
       id={id}
       role={role}
       label={label ?? (typeof children === "string" ? children : undefined)}
@@ -181,7 +182,7 @@ function ItemRow({ id, label, disabled, destructive = false, lead, trailing, rol
         </text>
       )}
       {trailing}
-    </row>
+    </Surface>
   );
 }
 
@@ -363,7 +364,7 @@ export function Popover({ id, open, onOpenChange, trigger, side = "bottom", alig
 function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; padded: boolean; close: () => void; children: ReactNode }) {
   const g = menuGlass(useTokens());
   return (
-    <col
+    <Surface slot="popover" as="col"
       id={`${id}-content`}
       role="dialog"
       anchor={{ to: triggerId, side, align, gap: sideOffset }}
@@ -383,6 +384,6 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, c
     >
       <MenuSwitchTargets self={triggerId} close={close} />
       <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
-    </col>
+    </Surface>
   );
 }

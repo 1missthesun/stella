@@ -34,6 +34,8 @@ import { usePersistLastLocation } from "../../shell/root-chrome/use-persist-last
 import { platformCapabilities } from "@/platform/capabilities";
 import { dismissLaunchSplash } from "../../shell/launch-splash";
 import { ShellTopBarFull } from "../../shell/ShellTopBarFull";
+import { ChatReach } from "../../looks/chat-reach";
+import { useLook } from "../../looks/seams";
 import { WorkspaceStage } from "../../shell/workspace-stage/WorkspaceStage";
 import { CloudStartupFailure } from "../../shell/CloudStartupFailure";
 import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
@@ -480,6 +482,8 @@ function RootChrome({ conversationId, confirmedConversationId }: {
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isOnChatRoute = pathname === "/chat";
+  // A look may say where the content region sits (margins, a width, a frame); the element stays the same one.
+  const stage = useLook()?.layout?.stage;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -588,7 +592,7 @@ function RootChrome({ conversationId, confirmedConversationId }: {
       <ScheduleZoneReporter />
       {platformCapabilities.phoneAccess ? <MobileActivityNotificationsBridge /> : null}
 
-      <col id="content-area" grow={1} minW={0} h="full">
+      <col id="content-area" grow={1} minW={0} h="full" {...stage}>
         <box absolute={{ left: 0, top: 0, right: 0 }} h={SHELL_TOPBAR_HEIGHT} windowDrag />
         <col id="persistent-chat-surface" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!isOnChatRoute}>
           <ChatCover isOnChatRoute={isOnChatRoute}>
@@ -601,6 +605,7 @@ function RootChrome({ conversationId, confirmedConversationId }: {
       </col>
 
       <ShellTopBarFull onSignIn={showAuthDialog} />
+      <ChatReach />
 
       <WorkspaceStage ref={workspaceStageRef} />
 

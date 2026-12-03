@@ -336,25 +336,7 @@
           "prompt": "Vì sao máy tính của tôi chậm? Kiểm tra xem lúc này cái gì đang dùng bộ nhớ, bộ xử lý và dung lượng ổ đĩa của tôi, rồi cho tôi biết có thể đóng hoặc dọn gì."
         },
         "look": {
-          "label": "Đổi giao diện của Stella",
-          "options": {
-            "paper": {
-              "label": "Giấy ấm áp",
-              "prompt": "Đổi giao diện Stella sang phong cách giấy ấm áp ngay bây giờ: nền giấy kem dịu nhẹ, chữ màu espresso đậm, điểm nhấn màu đất nung ấm trên nút bấm và bong bóng trò chuyện, cùng các bề mặt tông giấy tinh tế."
-            },
-            "terminal": {
-              "label": "Terminal cổ điển",
-              "prompt": "Đổi giao diện Stella sang phong cách terminal cổ điển ngay bây giờ: nền đen sâu, điểm nhấn xanh phốt-pho sắc nét, chữ monospace trong khung trò chuyện và các góc vuông sắc cạnh."
-            },
-            "tangerine": {
-              "label": "Cam quýt hoàng hôn",
-              "prompt": "Đổi giao diện Stella sang phong cách cam quýt ấm áp ngay bây giờ: điểm nhấn cam quýt rực rỡ trên nút bấm và phần nổi bật cùng ánh ấm dịu khắp giao diện."
-            },
-            "clock": {
-              "label": "Đồng hồ trực tiếp trên thanh trên cùng",
-              "prompt": "Thêm một đồng hồ trực tiếp gọn gàng hiển thị giờ hiện tại vào thanh trên cùng của Stella."
-            }
-          }
+          "label": "Đổi giao diện của Stella"
         }
       }
     },
@@ -546,6 +528,25 @@
       "truncatedWarning": "Đang hiển thị 10.000 lệnh gọi mới nhất trong khoảng này. Hãy thu hẹp khoảng thời gian để có tổng chính xác.",
       "tryAgain": "Thử lại",
       "viewAllThreads": "Xem tất cả luồng"
+    },
+    "looks": {
+      "names": {
+        "original": "Nguyên bản",
+        "studio": "Studio",
+        "horizon": "Chân trời",
+        "blockWorld": "Thế giới khối",
+        "sketchbook": "Sổ phác thảo",
+        "commandCenter": "Trung tâm chỉ huy",
+        "cozyIsland": "Đảo ấm cúng",
+        "spiritGarden": "Khu vườn linh hồn"
+      },
+      "title": "Giao diện",
+      "tryingOn": "Đang thử giao diện",
+      "previous": "Giao diện trước",
+      "next": "Giao diện tiếp theo",
+      "keep": "Giữ",
+      "undo": "Hoàn tác",
+      "kept": "Đã giữ. Hãy nhờ Stella thay đổi bất cứ điều gì khác."
     }
   },
   "billing": {

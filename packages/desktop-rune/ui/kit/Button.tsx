@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import type { ReactNode } from "react";
 import { derive, font, fontSize, look, mix, radius, type Tokens, useTokens } from "../theme";
 import { Icon, type IconData } from "./icons";
@@ -51,7 +52,7 @@ export function Button({ id, variant = "secondary", size = "normal", disabled = 
   const s = SIZES[size];
   const l = derive(t, `button:${variant}:${disabled}`, (t) => looks(t, variant, disabled));
   return (
-    <row
+    <Surface slot="button" as="row" variant={variant}
       id={id}
       role="button"
       label={label ?? (typeof children === "string" ? children : title)}
@@ -83,7 +84,7 @@ export function Button({ id, variant = "secondary", size = "normal", disabled = 
         </text>
       ) : null}
       {iconRight ? <Icon icon={iconRight} size={s.icon} color={l.text} /> : null}
-    </row>
+    </Surface>
   );
 }
 
@@ -159,7 +160,7 @@ export function Pill({ id, large = false, active = false, tone = "default", disa
   });
   const text = look(large ? fontSize.sm : fontSize.xs, 500, { em: 0 });
   return (
-    <row
+    <Surface slot="pill" as="row" variant={active ? "active" : tone}
       id={id}
       role="button"
       title={title}
@@ -190,6 +191,6 @@ export function Pill({ id, large = false, active = false, tone = "default", disa
           {children}
         </text>
       ) : null}
-    </row>
+    </Surface>
   );
 }

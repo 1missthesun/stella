@@ -10,6 +10,7 @@ import { fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "./context-menu";
 import { translateNow, useT, useTPlural } from "@/shared/i18n";
 import { Icon, Icons, withStroke } from "../kit";
+import { Surface } from "../looks/seams";
 import { APP_TRACKING } from "../kit/compat";
 import { derive, fontSize, mix, radius, useTokens } from "../theme";
 import { useChatTextColor } from "./chat-text";
@@ -29,7 +30,7 @@ export const FilePillButton = ({ kind, name, title, onOpen, localFilePath }: { k
   const color = useChatTextColor(tokens.c.textStrong);
   const look = derive(tokens, `file-pill:${color}`, () => ({ fill: mix(color, 12, "transparent"), hover: mix(color, 18, "transparent") }));
   return (
-    <row
+    <Surface slot="file.pill" as="row" about={{ id: kind, name }}
       title={title}
       align="center"
       gap={2}
@@ -51,7 +52,7 @@ export const FilePillButton = ({ kind, name, title, onOpen, localFilePath }: { k
         </text>
       </row>
       {localFilePath ? <OpenWithMenu filePath={localFilePath} /> : null}
-    </row>
+    </Surface>
   );
 };
 

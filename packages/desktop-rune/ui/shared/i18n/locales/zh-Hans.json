@@ -336,25 +336,7 @@
           "prompt": "是什么让我的电脑变慢？看看现在是什么在占用我的内存、处理器和磁盘空间，告诉我哪些可以关掉或清理。"
         },
         "look": {
-          "label": "换个 Stella 外观",
-          "options": {
-            "paper": {
-              "label": "暖色纸感",
-              "prompt": "马上把 Stella 改成暖色纸感风格：将界面换成柔和的米白纸张背景、深浓缩咖啡色文字、按钮和聊天气泡上的暖陶土色点缀，以及细腻的纸感表面。"
-            },
-            "terminal": {
-              "label": "复古终端",
-              "prompt": "马上把 Stella 改成复古终端风格：纯黑背景、利落的荧光绿点缀、聊天区使用等宽字体，并改为硬朗的直角。"
-            },
-            "tangerine": {
-              "label": "落日橘光",
-              "prompt": "马上把 Stella 改成温暖的橘色调风格：在按钮和高亮处使用明快的柑橘色点缀，并在整个界面加入柔和的暖光氛围。"
-            },
-            "clock": {
-              "label": "顶部栏实时时钟",
-              "prompt": "在 Stella 的顶部栏添加一个简洁的实时时钟，显示当前时间。"
-            }
-          }
+          "label": "换个 Stella 外观"
         }
       }
     },
@@ -546,6 +528,25 @@
       "truncatedWarning": "仅显示此范围内最近的 10,000 次调用。缩小时间范围可获得准确总计。",
       "tryAgain": "重试",
       "viewAllThreads": "查看所有线程"
+    },
+    "looks": {
+      "names": {
+        "original": "原版",
+        "studio": "工作室",
+        "horizon": "地平线",
+        "blockWorld": "方块世界",
+        "sketchbook": "速写本",
+        "commandCenter": "指挥中心",
+        "cozyIsland": "温馨小岛",
+        "spiritGarden": "精灵花园"
+      },
+      "title": "外观",
+      "tryingOn": "正在试穿外观",
+      "previous": "上一个外观",
+      "next": "下一个外观",
+      "keep": "保留",
+      "undo": "撤销",
+      "kept": "已保留。还想改什么，尽管告诉 Stella。"
     }
   },
   "billing": {

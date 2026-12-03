@@ -5,6 +5,8 @@ import { SettingsScreenScope } from "../../global/shared/pill.styles";
 import { domEvent, useFormSubmit, type DomEvent } from "./press";
 import { Ink, T, flowChildren } from "./text";
 import { APP_TEXT, TextScope } from "./scope";
+import { Surface } from "../../looks/seams";
+import type { BoxProps } from "../../rune";
 
 export type ButtonProps = Omit<Style, "size" | "onPress"> & {
   variant?: "primary" | "secondary" | "ghost";
@@ -88,40 +90,43 @@ export function Button({ variant = "secondary", size = "normal", className = "",
   const style: Style = {};
   for (const [k, v] of Object.entries(rest)) if (!k.startsWith("data-")) (style as Record<string, unknown>)[k] = v;
   const color = (style.color as string | undefined) ?? text.color;
+  const row = {
+    role: "button",
+    label: ariaLabel ?? (textual(children) ? Children.toArray(children).join("") : title),
+    title,
+    expanded,
+    selected: pressed,
+    focusable: !disabled,
+    disabled,
+    focusRing: { width: 2, offset: 2, color: t.c.ring },
+    align: "center",
+    justify: "center",
+    ...look,
+    ...style,
+    onPress: disabled
+      ? undefined
+      : () => {
+          onClick?.(domEvent());
+          if (type === "submit") submit?.();
+        },
+  } satisfies BoxProps;
+  const content = (
+    <TextScope base={APP_TEXT}>
+      <Ink.Provider value={color}>
+        {textual(children) ? (
+          <T {...text} color={color} nowrap shrink={false}>
+            {children}
+          </T>
+        ) : (
+          flowChildren(children, { ...text, color, nowrap: true })
+        )}
+      </Ink.Provider>
+    </TextScope>
+  );
+  if (!pill) return <row {...row}>{content}</row>;
   return (
-    <row
-      role="button"
-      label={ariaLabel ?? (textual(children) ? Children.toArray(children).join("") : title)}
-      title={title}
-      expanded={expanded}
-      selected={pressed}
-      focusable={!disabled}
-      disabled={disabled}
-      focusRing={{ width: 2, offset: 2, color: t.c.ring }}
-      align="center"
-      justify="center"
-      {...look}
-      {...style}
-      onPress={
-        disabled
-          ? undefined
-          : () => {
-              onClick?.(domEvent());
-              if (type === "submit") submit?.();
-            }
-      }
-    >
-      <TextScope base={APP_TEXT}>
-        <Ink.Provider value={color}>
-          {textual(children) ? (
-            <T {...text} color={color} nowrap shrink={false}>
-              {children}
-            </T>
-          ) : (
-            flowChildren(children, { ...text, color, nowrap: true })
-          )}
-        </Ink.Provider>
-      </TextScope>
-    </row>
+    <Surface slot="pill" as="row" variant={classes.includes("pill-btn--active") ? "active" : tone || "default"} {...row}>
+      {content}
+    </Surface>
   );
 }

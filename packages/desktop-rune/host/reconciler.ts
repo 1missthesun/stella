@@ -389,6 +389,29 @@ export function setPressOnDown(id: string, on: boolean) {
   }
 }
 
+/**
+ * A look's element styler (`ui/looks`): called with every element of the app's own tree as it is
+ * serialized, it may change the plain props in place (corner radii, springs, font families), so a
+ * look reaches every surface without each one asking for it. Scoped roots (Views, the draft
+ * preview) and elements marked `noLook` are left as written.
+ */
+export type ElementStyler = (type: string, props: Record<string, unknown>) => void;
+let elementStyler: ElementStyler | null = null;
+
+/** Sets (or clears) the element styler and restyles every mounted element with it, in one frame. */
+export function setElementStyler(styler: ElementStyler | null) {
+  if (elementStyler === styler) return;
+  elementStyler = styler;
+  for (const inst of instances.values()) {
+    if (inst.scope || inst.text !== undefined) continue;
+    const json = serialize(inst, inst.react);
+    if (json === inst.json) continue;
+    inst.json = json;
+    ops.props(inst.id, json);
+  }
+  scheduleDirectFlush();
+}
+
 /** Props where `false` differs from leaving them out. */
 const KEEPS_FALSE = new Set(["visible", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
 
@@ -443,6 +466,15 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     if (out.emotes && typeof out.emotes === "object") out.emotes = resolveImages(inst, out.emotes as Record<string, unknown>, held, LOADING_EMOTE);
     for (const src of inst.images ?? []) if (!held.has(src)) releaseBlob(inst, src);
     inst.images = held.size ? held : undefined;
+  }
+  if (out.noLook !== undefined) delete out.noLook;
+  else if (elementStyler && !inst.scope) {
+    try {
+      elementStyler(inst.type, out);
+    } catch (err) {
+      console.error("[ui] look styler failed; elements keep their own style:", err);
+      elementStyler = null;
+    }
   }
   shareTexts(inst, out);
   return JSON.stringify(out);
@@ -806,6 +838,22 @@ export function render(el: ReactNode, ctx?: Partial<typeof commitCtx>) {
 }
 
 export const batched = (fn: () => void) => reconciler.batchedUpdates(fn, null);
+
+/**
+ * Runs `change` and commits what it re-renders at once, marked as the commit a swap transition
+ * waits for: after `swapfx.begin`, the engine transitions exactly what this change did to the
+ * window (a look put on or taken off), as it does for a hot swap.
+ */
+export function commitAsSwap(change: () => void) {
+  commitCtx.kind = 1;
+  try {
+    reconciler.batchedUpdates(change, null);
+    reconciler.flushSyncWork();
+  } finally {
+    // Nothing re-rendered (or it threw): the transition still gets the commit it is waiting for.
+    if (commitCtx.kind === 1) flushFrame(true);
+  }
+}
 
 /** Renders `children` (a `<window>`) as a root child from anywhere in the tree, keeping context. */
 export function windowPortal(children: ReactNode, key?: string | null): ReactNode {

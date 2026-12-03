@@ -348,25 +348,7 @@
           "prompt": "¿Qué está haciendo lento mi ordenador? Revisa qué está usando mi memoria, procesador y espacio en disco ahora mismo, y dime qué puedo cerrar o limpiar."
         },
         "look": {
-          "label": "Cambiar el aspecto de Stella",
-          "options": {
-            "paper": {
-              "label": "Papel cálido",
-              "prompt": "Dale a Stella un aspecto de papel cálido ahora mismo: cambia la interfaz a un fondo de papel crema suave, texto espresso oscuro, acentos terracota cálidos en botones y burbujas de chat, y superficies sutiles en tono papel."
-            },
-            "terminal": {
-              "label": "Terminal retro",
-              "prompt": "Dale a Stella un aspecto de terminal retro ahora mismo: fondo negro profundo, acentos verde fósforo nítidos, texto monoespaciado en el chat y esquinas rectas."
-            },
-            "tangerine": {
-              "label": "Mandarina al atardecer",
-              "prompt": "Dale a Stella un aspecto mandarina cálido ahora mismo: acentos mandarina vibrantes en botones y resaltados con un suave resplandor cálido en toda la interfaz."
-            },
-            "clock": {
-              "label": "Reloj en vivo en la barra superior",
-              "prompt": "Añade un reloj en vivo limpio que muestre la hora actual en la barra superior de Stella."
-            }
-          }
+          "label": "Cambiar el aspecto de Stella"
         }
       }
     },
@@ -558,6 +540,25 @@
       "truncatedWarning": "Se muestran las últimas 10.000 llamadas de este intervalo. Reduce el intervalo de tiempo para ver totales exactos.",
       "tryAgain": "Intentar de nuevo",
       "viewAllThreads": "Ver todos los hilos"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Estudio",
+        "horizon": "Horizonte",
+        "blockWorld": "Mundo de bloques",
+        "sketchbook": "Cuaderno de bocetos",
+        "commandCenter": "Centro de mando",
+        "cozyIsland": "Isla acogedora",
+        "spiritGarden": "Jardín de espíritus"
+      },
+      "title": "Aspectos",
+      "tryingOn": "Probando aspectos",
+      "previous": "Aspecto anterior",
+      "next": "Aspecto siguiente",
+      "keep": "Conservar",
+      "undo": "Deshacer",
+      "kept": "Conservado. Pídele a Stella que cambie cualquier otra cosa."
     }
   },
   "billing": {

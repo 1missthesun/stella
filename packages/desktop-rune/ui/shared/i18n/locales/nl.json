@@ -342,25 +342,7 @@
           "prompt": "Wat maakt mijn computer traag? Kijk wat er nu mijn geheugen, processor en schijfruimte gebruikt, en vertel me wat ik kan sluiten of opruimen."
         },
         "look": {
-          "label": "Verander hoe Stella eruitziet",
-          "options": {
-            "paper": {
-              "label": "Warm papier",
-              "prompt": "Geef Stella nu meteen een warme papierstijl: verander de interface naar een zachte crèmekleurige papierachtergrond, donkere espressotekst, warme terracotta-accenten op knoppen en chatballonnen, en subtiele papierachtige oppervlakken."
-            },
-            "terminal": {
-              "label": "Retro-terminal",
-              "prompt": "Geef Stella nu meteen een retro-terminalstijl: diepzwarte achtergrond, scherpe fosvorgroene accenten, monospace-tekst in de chat en strakke hoeken."
-            },
-            "tangerine": {
-              "label": "Zonsondergang-mandarijn",
-              "prompt": "Geef Stella nu meteen een warme mandarijnstijl: levendige mandarijnaccenten op knoppen en highlights met een zachte warme gloed door de hele interface."
-            },
-            "clock": {
-              "label": "Live klok in de bovenbalk",
-              "prompt": "Voeg een strakke live klok met de huidige tijd toe aan de bovenbalk van Stella."
-            }
-          }
+          "label": "Verander hoe Stella eruitziet"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Toont de laatste 10.000 aanroepen in dit bereik. Verklein het tijdbereik voor exacte totalen.",
       "tryAgain": "Opnieuw proberen",
       "viewAllThreads": "Alle threads bekijken"
+    },
+    "looks": {
+      "names": {
+        "original": "Origineel",
+        "studio": "Studio",
+        "horizon": "Horizon",
+        "blockWorld": "Blokkenwereld",
+        "sketchbook": "Schetsboek",
+        "commandCenter": "Commandocentrum",
+        "cozyIsland": "Knus eiland",
+        "spiritGarden": "Geestentuin"
+      },
+      "title": "Looks",
+      "tryingOn": "Looks passen",
+      "previous": "Vorige look",
+      "next": "Volgende look",
+      "keep": "Houden",
+      "undo": "Ongedaan maken",
+      "kept": "Gehouden. Vraag Stella om wat dan ook nog te veranderen."
     }
   },
   "billing": {

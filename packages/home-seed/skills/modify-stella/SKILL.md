@@ -12,6 +12,7 @@ Stella's desktop runs on **Rune**, a native engine.
 ## Layout
 
 - `packages/desktop-rune/ui`: the interface. Engine elements (`col`, `row`, `box`, `text`, `input`, ...), not HTML or CSS. Props are in `packages/desktop-rune/host/ELEMENTS.md`, types in `host/rune-jsx/props.ts`; colours and sizes come from `useTokens()` in `ui/theme`. The chat composer is `ui/chat/Composer.tsx`.
+- `packages/desktop-rune/ui/looks`: the looks that ship with Stella ("Change how Stella looks": Studio, Horizon, Block World and the rest) and the try-on pill; `ui/looks/README.md` is the contract. The user may be wearing one (their kept look is only its id, `stella-look` in the UI state), and a look redraws the standard interface through seams rather than replacing it. So a change the user asks for goes in the standard component when it should show under every look, and in `ui/looks/<id>/` when it belongs to that look; if they wear a look, check your change with it on. A whole new look of their own is a new folder there plus a line in `registry.ts`, not edits scattered over the components.
 - `packages/desktop-rune/host`: the Bun host that drives the engine; `host/platform` is the window, tray, shortcut, clipboard and other OS calls the services use.
 - `packages/desktop-rune/main`: the main services (sign-in, updates, capture, files, voice and the rest), run by the host.
 - `packages/runtime`: the runtime (agents, tools), a Bun process.

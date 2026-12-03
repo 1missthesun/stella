@@ -39,6 +39,8 @@ export function createRowVisibilityStore(): RowVisibilityStore {
 
 export const ChatRowVisibilityContext = createContext<RowVisibilityStore | null>(null);
 export const ChatRowIndexContext = createContext<number | null>(null);
+/** Whether a row is the conversation's newest message, for a look that frames that one its own way. */
+export const ChatRowLastContext = createContext(false);
 
 const NOOP_SUBSCRIBE = () => () => {};
 const ALWAYS_TRUE = () => true;

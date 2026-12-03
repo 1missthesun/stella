@@ -342,25 +342,7 @@
           "prompt": "Mikä hidastaa tietokonettani? Tarkista, mikä käyttää muistiani, suoritintani ja levytilaani juuri nyt, ja kerro, mitä voin sulkea tai siivota."
         },
         "look": {
-          "label": "Muuta Stellan ulkoasua",
-          "options": {
-            "paper": {
-              "label": "Lämmin paperi",
-              "prompt": "Anna Stellalle lämmin paperi-ilme heti: vaihda käyttöliittymään pehmeä kermanvärinen paperitausta, tumma espressoteksti, lämpimät terrakottakorostukset painikkeisiin ja keskustelukupliin sekä hillityt paperisävyiset pinnat."
-            },
-            "terminal": {
-              "label": "Retropääte",
-              "prompt": "Anna Stellalle retropäätteen ilme heti: syvänmusta tausta, kirkkaat fosforinvihreät korostukset, tasalevyinen fontti keskusteluun ja terävät kulmat."
-            },
-            "tangerine": {
-              "label": "Auringonlaskun mandariini",
-              "prompt": "Anna Stellalle lämmin mandariini-ilme heti: eloisat mandariinikorostukset painikkeisiin ja korostuksiin sekä pehmeä lämmin hehku koko käyttöliittymään."
-            },
-            "clock": {
-              "label": "Reaaliaikainen kello yläpalkkiin",
-              "prompt": "Lisää Stellan yläpalkkiin selkeä reaaliaikainen kello, joka näyttää nykyisen ajan."
-            }
-          }
+          "label": "Muuta Stellan ulkoasua"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Näytetään tämän aikavälin 10 000 viimeisintä kutsua. Rajaa aikaväliä saadaksesi tarkat summat.",
       "tryAgain": "Yritä uudelleen",
       "viewAllThreads": "Näytä kaikki säikeet"
+    },
+    "looks": {
+      "names": {
+        "original": "Alkuperäinen",
+        "studio": "Studio",
+        "horizon": "Horisontti",
+        "blockWorld": "Palikkamaailma",
+        "sketchbook": "Luonnoskirja",
+        "commandCenter": "Komentokeskus",
+        "cozyIsland": "Kotoisa saari",
+        "spiritGarden": "Henkien puutarha"
+      },
+      "title": "Ulkoasut",
+      "tryingOn": "Ulkoasujen kokeilu",
+      "previous": "Edellinen ulkoasu",
+      "next": "Seuraava ulkoasu",
+      "keep": "Säilytä",
+      "undo": "Kumoa",
+      "kept": "Säilytetty. Pyydä Stellaa muuttamaan mitä tahansa muuta."
     }
   },
   "billing": {

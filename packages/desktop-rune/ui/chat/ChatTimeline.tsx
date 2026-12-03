@@ -1,3 +1,4 @@
+import { LookEmptyChat } from "../looks/LookRuntime";
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
@@ -22,7 +23,7 @@ import { UserAskRecordCard } from "./UserAskRecordCard";
 import { panelSurface } from "./surfaces";
 import { isViewFile } from "../views/ViewTabContent";
 import { viewLiveKey } from "@stella/views/paths";
-import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
+import { ChatRowIndexContext, ChatRowLastContext, ChatRowVisibilityContext, createRowVisibilityStore } from "./row-visibility";
 import { hasPendingContextMenu } from "./context-menu";
 import { minimizedTray } from "../shell/dock/minimized-tray-store";
 import { CHAT_GLIDE } from "./glide";
@@ -435,6 +436,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       return item.type === "message" ? { ...item, gapAfter, timeHeaderMs } : { ...item, gapAfter };
     });
   }, [askRecords, hasOlderEvents, indicator, pending, rows, tailPulledUp]);
+  const lastMessageId = rows.length > 0 ? rows[rows.length - 1]!.id : null;
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
@@ -634,9 +636,9 @@ export const ChatTimeline = memo(function ChatTimeline({
       {extraTail}
     </col>
   ) : null;
-  // The padded, centred column the rows sit in. Its width cap holds its padding, as the DOM's
+  // The padded column the rows sit in, centred unless its style pins it to the start. Its width cap holds its padding, as the DOM's
   // border-box `max-width` does, so the rows keep their width once the padding moves to the viewport.
-  const column = { w: "full", maxW: maxW === undefined ? undefined : Math.max(0, maxW - padding.pl - padding.pr), selfAlign: "center" } as const;
+  const column = { w: "full", maxW: maxW === undefined ? undefined : Math.max(0, maxW - padding.pl - padding.pr), selfAlign: contentContainerStyle?.marginLeft === 0 ? "start" : "center" } as const;
 
   const onEmptyCanvasContextMenu = useCallback(() => {
     if (surfaceVariant === "sidebar") return;
@@ -709,11 +711,18 @@ export const ChatTimeline = memo(function ChatTimeline({
                 ))}
               </col>
             )
-          : (emptyState ?? (
+          : (emptyState ??
+            (historyNotice ? (
               <text py={40} px={20} size={fontSize.md} color={tokens.c.textWeaker} textAlign="center">
-                {historyNotice ?? t("app.chat.timeline.empty")}
+                {historyNotice}
               </text>
-            ))}
+            ) : (
+              <LookEmptyChat>
+                <text py={40} px={20} size={fontSize.md} color={tokens.c.textWeaker} textAlign="center">
+                  {t("app.chat.timeline.empty")}
+                </text>
+              </LookEmptyChat>
+            )))}
         {tail}
       </>,
     );
@@ -738,6 +747,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                   widget in reply text) can then pause offscreen without redrawing ordinary rows. */}
               {shownItems.map((item, index) => (
                 <ChatRowIndexContext.Provider key={item.id} value={index}>
+                  <ChatRowLastContext.Provider value={item.type === "message" && item.row.id === lastMessageId}>
                   <TimelineRow
                     item={item}
                     conversationId={conversationId}
@@ -748,6 +758,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                     followStop={item.id === unseenId ? unseenStop : undefined}
                     onPlaced={item.id === landingId ? onLandingPlaced : undefined}
                   />
+                  </ChatRowLastContext.Provider>
                 </ChatRowIndexContext.Provider>
               ))}
               {tail ? (

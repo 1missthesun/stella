@@ -1,3 +1,4 @@
+import { Surface } from "../../looks/seams";
 import { SettingsScreenScope } from "../../global/shared/pill.styles";
 import { Children, cloneElement, createContext, isValidElement, useContext, useId, useState, type ReactElement, type ReactNode } from "react";
 import { Scrim } from "../Dialog";
@@ -77,7 +78,7 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
       <Scrim id={`dlg${id}-scrim`} color={t.c.scrim} />
       <col id={`dlg${id}-layer`} fixed inset={0} raise={layer.dialog + 1} center pad={8} modal={{ clickOutside: false }} onDismiss={() => dismiss(false)} onPress={() => dismiss(true)}>
         <col w={s.w} maxW="100%" h={fit ? undefined : s.h} maxH="100%" align="start" justify="start">
-          <col
+          <Surface slot="dialog" as="col" variant={sized}
             id={`dlg${id}`}
             role="dialog"
             label={label}
@@ -106,7 +107,7 @@ export function DialogContent({ size = "md", fit = false, frame, focusSelf = fal
                 <TextScope base={BODY_TEXT}>{children}</TextScope>
               </SettingsScreenScope.Provider>
             </DismissLayer.Provider>
-          </col>
+          </Surface>
         </col>
       </col>
     </>
@@ -250,7 +251,7 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
   const { setOpen, id } = useFloating();
   const entry = useMenuEntryFocus();
   return (
-    <col
+    <Surface slot="menu" as="col"
       id={`fl${id}-content`}
       role="menu"
       label={label}
@@ -271,7 +272,7 @@ function FloatingMenu({ side, align, sideOffset, label, style, children }: { sid
           <TextScope base={BODY_TEXT}>{children}</TextScope>
         </DismissLayer.Provider>
       </col>
-    </col>
+    </Surface>
   );
 }
 
@@ -290,7 +291,7 @@ function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, ancho
   const g = menuGlass(useTokens());
   const { setOpen, id } = useFloating();
   return (
-    <col
+    <Surface slot="popover" as="col"
       id={`fl${id}-content`}
       role="dialog"
       label={label}
@@ -315,7 +316,7 @@ function PopoverGlass({ side = "bottom", align = "center", sideOffset = 4, ancho
           <TextScope base={BODY_TEXT}>{children}</TextScope>
         </SettingsScreenScope.Provider>
       </DismissLayer.Provider>
-    </col>
+    </Surface>
   );
 }
 

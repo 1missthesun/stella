@@ -17,6 +17,10 @@ declare global {
     pressedByKeys: () => boolean;
     /** Marks the element `id` as a menu trigger (or unmarks it): the mouse presses it on the way down, not on release. */
     setPressOnDown?: typeof import("../host/reconciler").setPressOnDown;
+    /** Sets or clears a look's element styler (`ui/looks`); absent on a host from before looks. */
+    setElementStyler?: typeof import("../host/reconciler").setElementStyler;
+    /** Runs a change and commits it as the commit a swap transition (`swapfx.begin`) waits for; absent on a host from before looks. */
+    commitAsSwap?: typeof import("../host/reconciler").commitAsSwap;
     /** Whether a modal layer (a dialog, menu, popover) is open: something that asks the user waits for none. */
     modalOpen?: () => boolean;
     /** The runtime's default conversation, when the host runs Stella's services. */

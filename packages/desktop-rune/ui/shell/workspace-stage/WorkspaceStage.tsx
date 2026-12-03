@@ -18,10 +18,11 @@ import type { DisplayTab } from "@/features/workspace-display/types";
 import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
 import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
-import { translateNow, useT } from "@/shared/i18n";
+import { translateNow, useI18n, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
 import { ViewerItemContext, ViewerSurfaceContext } from "@/shell/workspace-stage/viewer-item-context";
-import { clampFloatRect, defaultFloatRect, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, stageBottom, useGeometry, useGeometryTracking, type Geometry } from "./viewer-geometry";
+import { useLook } from "../../looks/seams";
+import { clampFloatRect, defaultFloatRect, FLOAT_MIN_HEIGHT, FLOAT_MIN_WIDTH, reportStageFrame, stageBottom, useGeometry, useGeometryTracking, type Geometry } from "./viewer-geometry";
 import { canDetachViewer, popOutViewer, reopenViewerWindows, setViewerWindowBackground } from "./viewer-windows";
 import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
@@ -32,7 +33,6 @@ import { useViewerShare } from "./viewer-share";
 import { DropdownMenu, Icon, Icons, ManualCopyField, MenuItem, MenuSeparator, RetainedSurface, withStroke, type IconData } from "../../kit";
 import { look, mixOklch, useTokens, derive, type Tokens } from "../../theme";
 import { useHostWindows, HostWindow } from "../../host/HostWindows";
-import { SHELL_TOPBAR_HEIGHT } from "../metrics";
 import { TopInsetContext } from "../top-inset";
 import { useWindowKeys } from "../window-keys";
 import { addContextMenu } from "../../platform/context-menu/context-menu";
@@ -55,7 +55,6 @@ export interface WorkspaceStageHandle {
 const STAGE_INSET = 20;
 const STAGE_RADIUS = 14;
 /** A stage-mode viewer is a card hanging below the glass top bar, 12px under the floating capsules (y=44 -> y=56). */
-const STAGE_TOP = SHELL_TOPBAR_HEIGHT;
 /** `@container file-viewer (min-width: 760px)`: the strip moves to the left edge and stands up. */
 /** `@container file-viewer (min-width: 760px)`, against the viewer's content box (inside its 1px border). */
 const WIDE_VIEWER = 760;
@@ -81,14 +80,14 @@ const stageLook = (t: Tokens) =>
   }));
 
 /** The rect the stage (and a stage-mode viewer) fills, in the window. */
-const stageInsets = (geo: Geometry) => ({ left: STAGE_INSET, top: STAGE_TOP, right: STAGE_INSET, bottom: stageBottom(geo) });
+const stageInsets = (geo: Geometry) => ({ left: geo.left + STAGE_INSET, top: geo.topbar, right: geo.right + STAGE_INSET, bottom: stageBottom(geo) });
 
 /** The same rect as a viewer rect. */
 const stageRect = (geo: Geometry): FileViewerRect => ({
-  x: STAGE_INSET,
-  y: STAGE_TOP,
-  width: geo.viewportWidth - STAGE_INSET * 2,
-  height: geo.viewportHeight - STAGE_TOP - stageBottom(geo),
+  x: geo.left + STAGE_INSET,
+  y: geo.topbar,
+  width: geo.viewportWidth - geo.left - geo.right - STAGE_INSET * 2,
+  height: geo.viewportHeight - geo.topbar - stageBottom(geo),
 });
 
 const STAGE_SECTION_ICONS: Record<string, IconData> = {
@@ -104,7 +103,7 @@ const STAGE_SECTION_ICONS: Record<string, IconData> = {
 /** The window behind a shown stage, up to its top, so the chat running under the glass top bar doesn't show around it. */
 function StageBackdrop({ visible, geo }: { visible: boolean; geo: Geometry }) {
   const t = useTokens();
-  return <box absolute={{ left: 0, top: 0, right: 0, bottom: stageBottom(geo) }} fill={t.c.background} opacity={visible ? 1 : 0} motion={{ dur: visible ? 0.16 : 0.12 }} inert />;
+  return <box absolute={{ left: geo.left, top: geo.cover, right: geo.right, bottom: stageBottom(geo) }} fill={t.c.background} opacity={visible ? 1 : 0} motion={{ dur: visible ? 0.16 : 0.12 }} inert />;
 }
 
 function StageHeader({
@@ -187,13 +186,13 @@ const useDelayedHidden = (visible: boolean, ms: number) => {
 
 const defaultStageFloatRect = (geo: Geometry): FileViewerRect => {
   const availW = Math.max(FLOAT_MIN_WIDTH, geo.viewportWidth - 40);
-  const availH = Math.max(FLOAT_MIN_HEIGHT, geo.floor - STAGE_TOP - 8);
+  const availH = Math.max(FLOAT_MIN_HEIGHT, geo.floor - geo.topbar - 8);
   const width = Math.min(920, Math.round(availW * 0.72));
   const height = Math.min(660, Math.round(availH * 0.88));
   return clampFloatRect(
     {
       x: Math.round((geo.viewportWidth - width) / 2),
-      y: Math.round(STAGE_TOP + Math.max(0, (availH - height) / 2)),
+      y: Math.round(geo.topbar + Math.max(0, (availH - height) / 2)),
       width,
       height,
     },
@@ -861,7 +860,8 @@ function DockedViewer({ item: docked, carried, bodies, hiddenForExclusiveTab }: 
   const { mode, rect } = useFileViewer();
   const geo = useGeometry();
   const stage = mode === "stage";
-  const floatRect = useMemo(() => clampFloatRect(rect ?? defaultFloatRect(geo), geo), [geo, rect]);
+  const lookRect = t.look?.layout?.viewerRect;
+  const floatRect = useMemo(() => clampFloatRect(rect ?? lookRect?.(geo) ?? defaultFloatRect(geo), geo), [geo, rect, lookRect]);
   const [live, setLive] = useState<FileViewerRect | null>(null);
   const [held, setHeld] = useState<HeldViewer | null>(null);
   const gesture = useRef<{ start: FileViewerRect; stage: boolean } | null>(null);
@@ -1241,6 +1241,12 @@ export const WorkspaceStage = memo(
     }, [activeTab, tabStageVisible]);
 
     useGeometryTracking(tabStageVisible || Boolean(viewer.fileId));
+    const viewerFrame = useLook()?.layout?.viewerFrame;
+    const { isRTL } = useI18n();
+    useLayoutEffect(() => {
+      reportStageFrame(viewerFrame, isRTL);
+      return () => reportStageFrame(undefined, false);
+    }, [viewerFrame, isRTL]);
 
     useWindowKeys(STAGE_CHORDS, (e) => {
       const viewerState = fileViewer.getSnapshot();

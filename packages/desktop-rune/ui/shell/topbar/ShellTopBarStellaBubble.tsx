@@ -1,3 +1,4 @@
+import { Surface } from "../../looks/seams";
 import { memo, useCallback } from "react";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
@@ -47,7 +48,7 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
 
   return (
     <>
-      <row
+      <Surface slot="topbar.stella" as="row"
         id="shell-topbar-stella-bubble"
         role="button"
         label={countLabel ? t("app.chat.activityPill.openActivity", { label: countLabel }) : "Stella"}
@@ -80,7 +81,7 @@ export const ShellTopBarStellaBubble = memo(function ShellTopBarStellaBubble() {
             {countLabel}
           </text>
         ) : null}
-      </row>
+      </Surface>
       <Panel
         id="shell-topbar-stella-menu"
         anchor="shell-topbar-stella-bubble"

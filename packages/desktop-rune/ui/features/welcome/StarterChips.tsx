@@ -1,27 +1,23 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { Surface } from "../../looks/seams";
+import { memo, useState } from "react";
 import { useComposerNotice } from "@/features/chat/composer-notice-store";
 import { platformCapabilities } from "@/platform/capabilities";
 import { STELLA_SEND_MESSAGE_EVENT } from "@/shared/lib/stella-send-message";
 import { useT } from "@/shared/i18n";
-import { DropdownMenu, Icon, Icons, MenuItem, withStroke, type IconData } from "../../kit";
+import { Icon, Icons, type IconData } from "../../kit";
+import { preloadFirstLook, startTryOn } from "../../looks/store";
+import { TRY_ON_MATCH } from "../../looks/TryOnPill";
 import { derive, mixOklch, radius, useTokens } from "../../theme";
 
 /**
  * Three starts over the composer of a chat the user hasn't written in yet. Each is something a
  * browser chatbot can't do: tidy a real folder, look inside this computer, and restyle Stella
- * itself. The first two send on tap; "Change how Stella looks" opens a menu of concrete
- * self-modifications so the user sees what Stella can change about itself.
+ * itself. The first two send on tap; "Change how Stella looks" puts the first of the looks that
+ * ship with Stella on at once (`ui/looks`) and turns into the pill that tries the others on.
  */
 const DIRECT_STARTERS: readonly { id: "downloads" | "computer"; icon: IconData }[] = [
   { id: "downloads", icon: Icons.stella.FolderOpen },
   { id: "computer", icon: Icons.stella.Monitor },
-];
-
-const LOOK_CHOICES: readonly { id: "paper" | "terminal" | "tangerine" | "clock"; icon: IconData }[] = [
-  { id: "paper", icon: Icons.stella.FileText },
-  { id: "terminal", icon: Icons.stella.Code },
-  { id: "tangerine", icon: Icons.stella.Sparkles },
-  { id: "clock", icon: Icons.stella.Clock },
 ];
 
 /** They touch this computer, so the website (which has none of its own) leaves them out. */
@@ -43,30 +39,12 @@ function useStarterLook() {
   }));
 }
 
-export const StarterChips = memo(function StarterChips({
-  conversationId,
-  onMenuOpenChange,
-}: {
-  conversationId: string | null;
-  onMenuOpenChange?: (open: boolean) => void;
-}) {
+export const StarterChips = memo(function StarterChips({ conversationId }: { conversationId: string | null }) {
   const t = useT();
   const tokens = useTokens();
   const look = useStarterLook();
   const notice = useComposerNotice(conversationId);
   const [narrow, setNarrow] = useState(false);
-  const [lookMenuOpen, setLookMenuOpen] = useState(false);
-  const handleMenuOpenChange = useCallback(
-    (open: boolean) => {
-      setLookMenuOpen(open);
-      onMenuOpenChange?.(open);
-    },
-    [onMenuOpenChange],
-  );
-  useEffect(() => {
-    if (notice && lookMenuOpen) handleMenuOpenChange(false);
-  }, [handleMenuOpenChange, lookMenuOpen, notice]);
-  useEffect(() => () => onMenuOpenChange?.(false), [onMenuOpenChange]);
   if (notice) return null;
 
   const lookLabel = t("app.chat.starters.look.label");
@@ -77,7 +55,7 @@ export const StarterChips = memo(function StarterChips({
         {DIRECT_STARTERS.map((starter) => {
           const label = t(`app.chat.starters.${starter.id}.label`);
           return (
-            <row
+            <Surface slot="chip" as="row"
               key={starter.id}
               id={`starter-chip-${starter.id}`}
               role="button"
@@ -103,63 +81,39 @@ export const StarterChips = memo(function StarterChips({
               <text size={13} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
                 {label}
               </text>
-            </row>
+            </Surface>
           );
         })}
-        <DropdownMenu
+        <Surface slot="chip" as="row"
           id="starter-chip-look"
-          open={lookMenuOpen}
-          onOpenChange={handleMenuOpenChange}
-          side="top"
+          role="button"
+          focusable
+          hoverGroup
+          cursor="pointer"
+          label={lookLabel}
+          matched={TRY_ON_MATCH}
+          h={34}
+          px={13}
           align="center"
-          sideOffset={8}
-          minW={220}
-          maxW={280}
-          trigger={(trig) => (
-            <row
-              id={trig.id}
-              role="button"
-              expanded={trig.open}
-              focusable
-              hoverGroup
-              cursor="pointer"
-              label={lookLabel}
-              h={34}
-              pl={13}
-              pr={11}
-              align="center"
-              gap={7}
-              radius={radius.full}
-              fill={trig.open ? look.hover : look.fill}
-              border={trig.open ? tokens.c.borderStrong : look.border}
-              hoverFill={look.hover}
-              focusFill={look.hover}
-              hoverBorder={tokens.c.borderStrong}
-              focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
-              pressScale={0.97}
-              onPress={trig.toggle}
-            >
-              <Icon icon={Icons.stella.Palette} size={14} strokeWidth={1.75} color={trig.open ? tokens.c.textStrong : tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
-              <text size={13} lineHeight={17} weight={500} color={trig.open ? tokens.c.textStrong : tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
-                {lookLabel}
-              </text>
-              <box w={14} h={14} center rotate={trig.open ? Math.PI : 0} motion={{ dur: 0.16 }}>
-                <Icon icon={Icons.stella.ChevronDown} size={13} strokeWidth={1.75} color={trig.open ? tokens.c.textStrong : tokens.c.textWeaker} hoverColor={tokens.c.textStrong} />
-              </box>
-            </row>
-          )}
+          gap={7}
+          radius={radius.full}
+          fill={look.fill}
+          border={look.border}
+          hoverFill={look.hover}
+          focusFill={look.hover}
+          hoverBorder={tokens.c.borderStrong}
+          focusRing={{ width: 2, offset: 0, color: tokens.c.ring }}
+          pressScale={0.97}
+          onHover={(inside) => {
+            if (inside) preloadFirstLook();
+          }}
+          onPress={() => void startTryOn()}
         >
-          {LOOK_CHOICES.map((choice) => (
-            <MenuItem
-              key={choice.id}
-              id={`starter-look-${choice.id}`}
-              icon={withStroke(choice.icon, 1.75)}
-              onSelect={() => sendStarter(t(`app.chat.starters.look.options.${choice.id}.prompt`))}
-            >
-              {t(`app.chat.starters.look.options.${choice.id}.label`)}
-            </MenuItem>
-          ))}
-        </DropdownMenu>
+          <Icon icon={Icons.stella.Palette} size={14} strokeWidth={1.75} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+          <text size={13} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
+            {lookLabel}
+          </text>
+        </Surface>
       </row>
     </row>
   );

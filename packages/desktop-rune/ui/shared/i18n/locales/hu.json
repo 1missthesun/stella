@@ -342,25 +342,7 @@
           "prompt": "Mi lassítja a számítógépemet? Nézd meg, mi használja most a memóriámat, a processzoromat és a lemezterületemet, és mondd el, mit zárhatok be vagy takaríthatok ki."
         },
         "look": {
-          "label": "Stella kinézetének módosítása",
-          "options": {
-            "paper": {
-              "label": "Meleg papír",
-              "prompt": "Adj a Stellának meleg papír megjelenést most azonnal: váltsd a felületet lágy krémszínű papírháttérre, sötét eszpresszó szövegre, meleg terrakotta kiemelésekre a gombokon és chatbuborékokon, valamint finom papírtónusú felületekre."
-            },
-            "terminal": {
-              "label": "Retró terminál",
-              "prompt": "Adj a Stellának retró terminál megjelenést most azonnal: mélyfekete háttér, éles foszforzöld kiemelések, rögzített szélességű betűtípus a chatben és éles sarkok."
-            },
-            "tangerine": {
-              "label": "Naplemente mandarin",
-              "prompt": "Adj a Stellának meleg mandarin megjelenést most azonnal: élénk mandarin kiemelések a gombokon és hangsúlyokon, lágy meleg ragyogással az egész felületen."
-            },
-            "clock": {
-              "label": "Élő óra a felső sávban",
-              "prompt": "Adj hozzá egy letisztult, pontos időt mutató élő órát a Stella felső sávjához."
-            }
-          }
+          "label": "Stella kinézetének módosítása"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Az ebben a tartományban lévő legutóbbi 10 000 hívás látható. Szűkítsd az időtartományt a pontos összesítéshez.",
       "tryAgain": "Újra",
       "viewAllThreads": "Összes szál megtekintése"
+    },
+    "looks": {
+      "names": {
+        "original": "Eredeti",
+        "studio": "Stúdió",
+        "horizon": "Horizont",
+        "blockWorld": "Kockavilág",
+        "sketchbook": "Vázlatfüzet",
+        "commandCenter": "Irányítóközpont",
+        "cozyIsland": "Barátságos sziget",
+        "spiritGarden": "Szellemkert"
+      },
+      "title": "Megjelenések",
+      "tryingOn": "Megjelenések kipróbálása",
+      "previous": "Előző megjelenés",
+      "next": "Következő megjelenés",
+      "keep": "Megtartás",
+      "undo": "Visszavonás",
+      "kept": "Megtartva. Kérd meg Stellát, hogy bármi mást megváltoztasson."
     }
   },
   "billing": {

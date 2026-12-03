@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
@@ -96,7 +97,7 @@ function DockPillTrigger({
 
   return (
     <box shrink={false}>
-      <row
+      <Surface slot="composer.control" as="row" variant="activity"
         id={id}
         role="button"
         label={ariaLabel}
@@ -130,7 +131,7 @@ function DockPillTrigger({
         <text {...labelLook} color={menuOpen ? tk.c.textStrong : tk.c.textBase} hoverColor={tk.c.textStrong} nowrap>
           {label}
         </text>
-      </row>
+      </Surface>
       {unreadDot ? (
         <box
           id={`${id}-dot`}
@@ -293,7 +294,7 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "com
   return (
     <>
       <box shrink={false}>
-        <box
+        <Surface slot="composer.control" as="box" variant="inbox"
           id={id}
           role="button"
           label={ariaLabel}
@@ -317,7 +318,7 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({ id = "com
           <box w={17} h={17} center>
             <Icon icon={INBOX_TRAY_ICON} size={17} color={menuOpen ? tk.c.textStrong : tk.c.textBase} hoverColor={tk.c.textStrong} />
           </box>
-        </box>
+        </Surface>
         {hasUnseen && !menuOpen ? (
           <box
             id={`${id}-dot`}

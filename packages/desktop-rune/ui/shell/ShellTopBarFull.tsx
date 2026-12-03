@@ -1,3 +1,4 @@
+import { Surface, useLook } from "../looks/seams";
 import { memo, type ReactNode } from "react";
 import { getPlatform } from "@/platform/desktop/platform";
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
@@ -17,13 +18,13 @@ import type { BoxProps } from "../../host/rune-jsx/props";
 const CAPSULE_H = 32;
 const CAPSULE_PAD = 3;
 
-function Capsule({ children, ...props }: BoxProps & { children: ReactNode }) {
+function Capsule({ children, variant, ...props }: BoxProps & { children: ReactNode; variant: "start" | "end" }) {
   const m = chromeGlass(useTokens()).controls;
   return (
-    <row h={CAPSULE_H} radius={CAPSULE_H / 2} align="center" windowDrag {...props} fx={m.fx} fill={m.fill} border={m.border} shadows={m.shadows}>
+    <Surface slot="topbar.capsule" as="row" variant={variant} h={CAPSULE_H} radius={CAPSULE_H / 2} align="center" windowDrag {...props} fx={m.fx} fill={m.fill} border={m.border} shadows={m.shadows}>
       <GlassSheen radius={CAPSULE_H / 2} />
       {children}
-    </row>
+    </Surface>
   );
 }
 
@@ -32,7 +33,7 @@ const TopBarLeftControls = memo(function TopBarLeftControls({ isMac }: { isMac: 
   return (
     <row gap={8} align="center" h="full">
       {isMac ? <WindowControls align="start" /> : null}
-      <Capsule px={CAPSULE_PAD} gap={2}>
+      <Capsule variant="start" px={CAPSULE_PAD} gap={2}>
         <NotificationBell align="start" roomy />
         <TopBarScheduleControl roomy align="start" />
         <ShellTopBarUpdatePill />
@@ -52,7 +53,7 @@ const TopBarRightControls = memo(function TopBarRightControls({
   const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
   return (
     <row gap={8} align="center" h="full">
-      <Capsule px={CAPSULE_PAD} gap={2}>
+      <Capsule variant="end" px={CAPSULE_PAD} gap={2}>
         <GlobalModelsControl placement="topbar" />
         <ShellTopBarAccount onSignIn={onSignIn} />
         {!hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null}
@@ -71,6 +72,33 @@ const TopBarRightControls = memo(function TopBarRightControls({
 export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onSignIn?: () => void }) {
   const platform = getPlatform();
   const isMac = platform === "darwin";
+  const layout = useLook()?.layout;
+  const arrange = layout?.topBar;
+  const { hasConnectedAccount, isLoading: sessionIsLoading } = useAuthSessionState();
+
+  // A look may arrange the bar its own way, by its three groups or control by control, and say where its container sits; the controls themselves are the same.
+  if (arrange) {
+    const frame = layout?.topBarFrame ?? { absolute: { left: 0, top: 0, right: 0 }, h: SHELL_TOPBAR_HEIGHT, windowDrag: true };
+    return (
+      <row id="shell-topbar-full" raise={80} {...frame}>
+        {arrange({
+          start: <TopBarLeftControls isMac={isMac} />,
+          center: <ShellTopBarStellaBubble />,
+          end: <TopBarRightControls isMac={isMac} onSignIn={onSignIn} />,
+          controls: {
+            notifications: <NotificationBell align="start" roomy />,
+            schedule: <TopBarScheduleControl roomy align="start" />,
+            update: <ShellTopBarUpdatePill />,
+            stella: <ShellTopBarStellaBubble />,
+            models: <GlobalModelsControl placement="topbar" />,
+            account: <ShellTopBarAccount onSignIn={onSignIn} />,
+            settings: !hasConnectedAccount && !sessionIsLoading ? <SettingsMenuButton /> : null,
+            window: <WindowControls align={isMac ? "start" : "end"} />,
+          },
+        })}
+      </row>
+    );
+  }
 
   return (
     <row

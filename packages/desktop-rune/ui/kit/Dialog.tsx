@@ -1,3 +1,4 @@
+import { Surface } from "../looks/seams";
 import type { ReactNode } from "react";
 import { font, fontSize, look, radius, useTokens } from "../theme";
 import { useT } from "../i18n";
@@ -40,7 +41,7 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
       <Scrim id={`${id}-scrim`} color={t.c.scrim} />
       <col id={`${id}-layer`} fixed inset={0} raise={51} center pad={8} onPress={closeOnBackdrop ? close : undefined}>
         <col id={`${id}-container`} w={s.w} maxW="100%" h={fit ? undefined : s.h} maxH="100%" align="center" justify="start">
-          <col
+          <Surface slot="dialog" as="col" variant={size}
             id={id}
             role="dialog"
             label={label}
@@ -63,7 +64,7 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             onPress={() => {}}
           >
             <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
-          </col>
+          </Surface>
         </col>
       </col>
     </>

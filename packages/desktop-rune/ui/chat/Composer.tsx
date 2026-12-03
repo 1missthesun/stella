@@ -1,3 +1,4 @@
+import { lookMaterial, Surface, useLook } from "../looks/seams";
 import { chromeGlass, COMPOSER_GLASS_ID, composerGroupGlass } from "../shell/glass";
 import { memo, useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ChatContext } from "@/shared/types/desktop";
@@ -62,7 +63,7 @@ const COMPOSER_SHELL_INSET = 24;
  */
 export const COMPOSER_CAPPED_PAD_X = COMPOSER_PAD_X + COMPOSER_SHELL_INSET;
 /** `.composer-shell` / `.composer-context-peek-anchor` max-width: `min(50rem, 100% - 48px)` of the padded `.composer` column. */
-export const composerShellMaxW = (composerW: number) => (composerW > 0 ? Math.min(COMPOSER_MAX_W, composerW - COMPOSER_CAPPED_PAD_X * 2) : COMPOSER_MAX_W);
+export const composerShellMaxW = (composerW: number, max = COMPOSER_MAX_W, padX = COMPOSER_CAPPED_PAD_X) => (composerW > 0 ? Math.min(max, composerW - padX * 2) : max);
 const MENU_KEYS = ["ArrowUp", "ArrowDown", "Tab", "Escape", "Enter"];
 const STOP_KEYS = ["Escape"];
 const NO_KEYS: string[] = [];
@@ -97,16 +98,18 @@ type ComposerProps = {
 
 /** `.composer-shell`'s look: panel surface, primary-tinted border while focused, a glow ring on file drag. */
 export const composerShellLook = (t: ReturnType<typeof useTokens>) =>
-  derive(t, "composer-shell", (k) => ({
-    ...panelSurface(k),
-    focusBorder: mixOklch(k.c.primary, 18, k.c.border),
-    dragBorder: mixOklch(k.c.primary, 42, k.c.border),
-    dragRing: [
-      { x: 0, y: 0, blur: 0, spread: 2, color: mixOklch(k.c.primary, 38, "transparent") },
-      { x: 0, y: 0, blur: 0, spread: 6, color: mixOklch(k.c.primary, 10, "transparent") },
-    ],
-    dictationRule: mixOklch(k.c.border, 50, "transparent"),
-  }));
+  derive(t, "composer-shell", (k) =>
+    lookMaterial(k, "composerShell", {
+      ...panelSurface(k),
+      focusBorder: mixOklch(k.c.primary, 18, k.c.border),
+      dragBorder: mixOklch(k.c.primary, 42, k.c.border),
+      dragRing: [
+        { x: 0, y: 0, blur: 0, spread: 2, color: mixOklch(k.c.primary, 38, "transparent") },
+        { x: 0, y: 0, blur: 0, spread: 6, color: mixOklch(k.c.primary, 10, "transparent") },
+      ],
+      dictationRule: mixOklch(k.c.border, 50, "transparent"),
+    }),
+  );
 
 /**
  * How far before the pill field's right edge the composer already expands. The hidden copy's size
@@ -262,7 +265,8 @@ function ComposerImpl({
   const computerChat = useComputerModelKnown(conversationId);
   // Transcribing keeps the dictation's expanded shape until the text lands, so a long transcript
   // doesn't collapse the composer to the pill and grow it straight back a moment later.
-  const isExpanded = pill.expanded || dictationBelow || transcribingShown || modelPinned;
+  const boxed = useLook()?.layout?.chat?.composer === "box";
+  const isExpanded = pill.expanded || dictationBelow || transcribingShown || modelPinned || boxed;
   const wrap = useWrapReserve(message, isExpanded);
 
   useEffect(() => {
@@ -320,10 +324,11 @@ function ComposerImpl({
   };
 
   const look = composerShellLook(tokens);
+  const wornLook = useLook();
   const mentionMarks = useMentionMarks(message, tokens);
   const capped = !narrow;
-  const shellMaxW = capped ? COMPOSER_MAX_W : undefined;
-  const column = { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
+  const shellMaxW = capped ? (wornLook?.layout?.chat?.composerMaxW ?? COMPOSER_MAX_W) : undefined;
+  const column = { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: 4, px: capped ? (wornLook?.layout?.chat?.composerPadX ?? COMPOSER_CAPPED_PAD_X) : 8 };
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : MIN_COMPOSER_SHELL_HEIGHT / 2;
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} buttonHidden />;
@@ -403,7 +408,7 @@ function ComposerImpl({
         <box key="outer-inbox" shrink={false} pb={(MIN_COMPOSER_SHELL_HEIGHT - COMPOSER_INBOX_SIZE) / 2}>
           <ComposerInboxButton />
         </box>
-        <col
+        <Surface slot="composer" as="col"
           id={COMPOSER_GLASS_ID}
           grow={1}
           minW={0}
@@ -466,7 +471,7 @@ function ComposerImpl({
               </row>
             ) : null}
           </col>
-        </col>
+        </Surface>
       </row>
       {previewScreenshot && previewScreenshotIndex !== null ? <ScreenshotPreviewOverlay screenshot={previewScreenshot} index={previewScreenshotIndex} onClose={() => setPreviewScreenshotIndex(null)} /> : null}
       {modelMentionTrigger && suggestionsActive ? (

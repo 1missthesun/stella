@@ -342,25 +342,7 @@
           "prompt": "What's slowing my computer down? Check what's using my memory, processor and disk space right now, and tell me what I can close or clean up."
         },
         "look": {
-          "label": "Change how Stella looks",
-          "options": {
-            "paper": {
-              "label": "Warm paper",
-              "prompt": "Give Stella a warm paper look right now: change the interface to a soft cream paper background, dark espresso text, warm terracotta accents on buttons and chat bubbles, and subtle paper-toned surfaces."
-            },
-            "terminal": {
-              "label": "Retro terminal",
-              "prompt": "Give Stella a retro terminal look right now: a deep black background, crisp phosphor-green accents, monospace text across the chat, and sharp corners."
-            },
-            "tangerine": {
-              "label": "Sunset tangerine",
-              "prompt": "Give Stella a warm tangerine look right now: vibrant tangerine accents on buttons and highlights with a soft warm glow across the interface."
-            },
-            "clock": {
-              "label": "Live clock in top bar",
-              "prompt": "Add a clean live clock showing the current time to Stella's top bar."
-            }
-          }
+          "label": "Change how Stella looks"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Showing the latest 10,000 calls in this range. Narrow the time range for exact totals.",
       "tryAgain": "Try again",
       "viewAllThreads": "View all threads"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Studio",
+        "horizon": "Horizon",
+        "blockWorld": "Block World",
+        "sketchbook": "Sketchbook",
+        "commandCenter": "Command Center",
+        "cozyIsland": "Cozy Island",
+        "spiritGarden": "Spirit Garden"
+      },
+      "title": "Looks",
+      "tryingOn": "Trying on looks",
+      "previous": "Previous look",
+      "next": "Next look",
+      "keep": "Keep",
+      "undo": "Undo",
+      "kept": "Kept. Ask Stella to change anything else."
     }
   },
   "billing": {

@@ -348,25 +348,7 @@
           "prompt": "Qu'est-ce qui ralentit mon ordinateur ? Regarde ce qui utilise ma mémoire, mon processeur et mon espace disque en ce moment, et dis-moi ce que je peux fermer ou nettoyer."
         },
         "look": {
-          "label": "Changer le look de Stella",
-          "options": {
-            "paper": {
-              "label": "Papier chaud",
-              "prompt": "Donne tout de suite un style papier chaud à Stella : passe l'interface sur un fond papier crème doux, un texte expresso foncé, des accents terre cuite chaleureux sur les boutons et les bulles de discussion, et des surfaces délicatement teintées papier."
-            },
-            "terminal": {
-              "label": "Terminal rétro",
-              "prompt": "Donne tout de suite un style terminal rétro à Stella : fond noir profond, accents vert phosphore nets, police à chasse fixe dans la discussion et coins vifs."
-            },
-            "tangerine": {
-              "label": "Mandarine couchant",
-              "prompt": "Donne tout de suite un style mandarine chaleureux à Stella : des accents mandarine éclatants sur les boutons et les éléments mis en avant, avec une douce lueur chaude dans toute l'interface."
-            },
-            "clock": {
-              "label": "Horloge en direct dans la barre supérieure",
-              "prompt": "Ajoute une horloge en direct épurée affichant l'heure actuelle dans la barre supérieure de Stella."
-            }
-          }
+          "label": "Changer le look de Stella"
         }
       }
     },
@@ -558,6 +540,25 @@
       "truncatedWarning": "Affichage des 10 000 derniers appels de cette plage. Réduisez la plage de temps pour des totaux exacts.",
       "tryAgain": "Réessayer",
       "viewAllThreads": "Voir tous les fils"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Studio",
+        "horizon": "Horizon",
+        "blockWorld": "Monde de blocs",
+        "sketchbook": "Carnet de croquis",
+        "commandCenter": "Centre de commandement",
+        "cozyIsland": "Île douillette",
+        "spiritGarden": "Jardin des esprits"
+      },
+      "title": "Looks",
+      "tryingOn": "Essai des looks",
+      "previous": "Look précédent",
+      "next": "Look suivant",
+      "keep": "Garder",
+      "undo": "Annuler",
+      "kept": "Gardé. Demandez à Stella de changer quoi que ce soit d’autre."
     }
   },
   "billing": {

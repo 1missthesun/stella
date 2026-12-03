@@ -1,3 +1,4 @@
+import { Surface, useLook } from "../looks/seams";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ConnectorConnectCard } from "@/app/chat/ConnectorConnectCard";
 import { SafeguardChatCard } from "@/features/chat/SafeguardChatCard";
@@ -24,6 +25,8 @@ import { useT } from "@/shared/i18n";
 import { SessionPausedBanner } from "@/global/local-mode/SessionPausedBanner";
 import { WaitingMessages } from "@/global/local-mode/WaitingMessages";
 import { STARTER_CHIPS_AVAILABLE, StarterChips } from "@/features/welcome/StarterChips";
+import { useLookState } from "../looks/store";
+import { TryOnRow } from "../looks/TryOnPill";
 import { Icon, Icons, withStroke } from "../kit";
 import { derive, mix, useTokens } from "../theme";
 import { TimelineEndClearanceContext, UnderGlassContext, type LegendContentStyle } from "./ChatTimeline";
@@ -77,6 +80,7 @@ const railSafePadLeft = (r: Layout) => {
   return Math.max(CHAT_PAD_X, Math.ceil(LEFT_RAIL_CLEARANCE - left));
 };
 const COMPOSER_OVERLAP = 12;
+const COMPOSER_GROUND_RISE = 8;
 const COMPOSER_BOTTOM = 10;
 const SCROLL_BUTTON_SIZE = 32;
 const SCROLL_BUTTON_BOTTOM = 28;
@@ -90,8 +94,9 @@ const StoreBackedComposer = memo(function StoreBackedComposer({ messageStore, su
 });
 
 const AboveComposerCards = memo(function AboveComposerCards({ conversationId, starters }: { conversationId: string | null; starters: boolean }) {
-  const [starterMenuOpen, setStarterMenuOpen] = useState(false);
-  const quietHidden = starters && starterMenuOpen;
+  const { tryOn, keptAt } = useLookState();
+  // Trying looks on takes the starters' place: the pill is what the "Change how Stella looks" chip became.
+  const tryingOn = tryOn !== null || keptAt !== null;
   return (
     <col w="full">
       <ComputerLinkNotice conversationId={conversationId} />
@@ -99,8 +104,8 @@ const AboveComposerCards = memo(function AboveComposerCards({ conversationId, st
       <CloudConnectorConnectCard conversationId={conversationId} />
       <CloudBrowserInterventionCard conversationId={conversationId} />
       <UserAskList conversationId={conversationId} />
-      <ComposerNotice conversationId={conversationId} spacious={starters} quietHidden={quietHidden} />
-      {starters ? <StarterChips conversationId={conversationId} onMenuOpenChange={setStarterMenuOpen} /> : null}
+      <ComposerNotice conversationId={conversationId} spacious={starters || tryingOn} />
+      {tryingOn ? <TryOnRow /> : starters ? <StarterChips conversationId={conversationId} /> : null}
     </col>
   );
 });
@@ -109,12 +114,14 @@ type ComposerAreaParts = { above: Layout | null; composer: Layout | null };
 
 function useComposerAreaReport() {
   const parts = useRef<ComposerAreaParts>({ above: null, composer: null });
+  const lookChat = useRef<{ composerMaxW?: number; composerPadX?: number } | undefined>(undefined);
+  lookChat.current = useLook()?.layout?.chat;
   const report = useCallback(() => {
     const area = parts.current;
     const composer = area.composer;
     if (!composer || composer.w <= 0) return reportComposerArea(null);
     const narrow = composer.w < COMPOSER_NARROW_W;
-    const width = narrow ? composer.w - 16 : composerShellMaxW(composer.w);
+    const width = narrow ? composer.w - 16 : composerShellMaxW(composer.w, lookChat.current?.composerMaxW, lookChat.current?.composerPadX);
     const shellTop = composer.y + COMPOSER_PAD_TOP + COMPOSER_GAP;
     const top = area.above && area.above.h > 0 ? Math.min(area.above.y, shellTop) : shellTop;
     reportComposerArea({ top, left: composer.x + (composer.w - width) / 2, width });
@@ -130,9 +137,9 @@ function useComposerAreaReport() {
 }
 
 /** The jump button while the list is away from its end: only this renders as that flips during a scroll. */
-const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bottom, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; onPress: () => void }) {
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bottom, measure, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; bottom: number; measure?: number; onPress: () => void }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} onPress={onPress} />;
+  return <ScrollToBottomButton shown={show && !hidden} bottom={bottom} measure={measure} onPress={onPress} />;
 });
 
 /**
@@ -140,15 +147,15 @@ const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, bot
  * off it, and sinks back into it (one glass group, `composerGroupGlass`); under Reduce Transparency
  * it's a solid button that fades. Its holder stays mounted so the button can morph back as it goes.
  */
-function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPress: () => void; bottom: number }) {
+function ScrollToBottomButton({ shown, onPress, bottom, measure }: { shown: boolean; onPress: () => void; bottom: number; measure?: number }) {
   const t = useT();
   const tokens = useTokens();
   const glass = composerGroupGlass(tokens, true);
   const solid = chromeGlass(tokens).controls;
   return (
-    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: 0 }} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
+    <box absolute={{ bottom: bottom + SCROLL_BUTTON_BOTTOM - COMPOSER_OVERLAP, left: 0, right: measure === undefined ? 0 : undefined }} w={measure === undefined ? undefined : "full"} maxW={measure} raise={2} h={SCROLL_BUTTON_SIZE} center inert={!shown}>
       {shown ? (
-        <box
+        <Surface slot="composer.control" as="box" variant="scroll"
           role="button"
           focusable
           label={t("app.chat.column.scrollToBottom")}
@@ -170,7 +177,7 @@ function ScrollToBottomButton({ shown, onPress, bottom }: { shown: boolean; onPr
           <box hoverColor={tokens.c.textStrong}>
             <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
           </box>
-        </box>
+        </Surface>
       ) : null}
     </box>
   );
@@ -322,19 +329,34 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   );
   const composerArea = useComposerAreaReport();
   const [padLeft, setPadLeft] = useState(CHAT_PAD_X);
-  const onColumnLayout = useCallback((r: Layout) => {
-    reportColumn(r);
-    const next = railSafePadLeft(r);
-    setPadLeft((p) => (p === next ? p : next));
-  }, []);
-  const contentStyle = useMemo<LegendContentStyle>(
-    () => (padLeft === CHAT_PAD_X ? FULL_CHAT_CONTENT_STYLE : { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: padLeft }),
-    [padLeft],
+  const lookLayout = useLook()?.layout;
+  const lookChat = lookLayout?.chat;
+  const lookChatMaxW = lookChat?.maxW;
+  const atStart = lookChat?.align === "start";
+  const composerGround = lookChat?.composerGround;
+  const railCleared = atStart || lookChat?.railClearance === false;
+  const onColumnLayout = useCallback(
+    (r: Layout) => {
+      reportColumn(r);
+      const next = railCleared ? CHAT_PAD_X : railSafePadLeft(r);
+      setPadLeft((p) => (p === next ? p : next));
+    },
+    [railCleared],
   );
+  // The rail's clearance is for the floating rail: a look that hides it or draws the places itself has none to clear.
+  const startPad = lookLayout?.places || lookLayout?.rail === "hidden" ? CHAT_PAD_X : padLeft;
+  const contentStyle = useMemo<LegendContentStyle>(
+    () =>
+      startPad === CHAT_PAD_X && lookChatMaxW === undefined && !atStart
+        ? FULL_CHAT_CONTENT_STYLE
+        : { ...FULL_CHAT_CONTENT_STYLE, paddingLeft: startPad, ...(lookChatMaxW === undefined ? null : { maxWidth: lookChatMaxW }), ...(atStart ? { marginLeft: 0 } : null) },
+    [atStart, lookChatMaxW, startPad],
+  );
+  const startMeasure = atStart ? (lookChatMaxW ?? CHAT_COLUMN_MAX_W) : undefined;
   const [composerStackH, setComposerStackH] = useState(64);
   // The composer stack's room at the list's end glides with it (see TimelineEndClearanceContext);
   // only the fixed part stays as viewport padding.
-  const endClearance = composerStackH + COMPOSER_BOTTOM - COMPOSER_OVERLAP;
+  const endClearance = composerStackH + COMPOSER_BOTTOM + (composerGround ? COMPOSER_GROUND_RISE : -COMPOSER_OVERLAP);
   const { isDragOver, dropHandlers } = useFileDrop({ setChatContext: composer.setChatContext });
 
   const replyComposerRef = useRef(composer);
@@ -370,6 +392,8 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   };
 
   const jumpToBottom = useCallback(() => scrollToBottom("smooth"), [scrollToBottom]);
+  // A look that docks the places beside the chat takes the floating rail away.
+  const railHidden = useLook()?.layout?.rail === "hidden";
   const { visible: replyPeekVisible, previewText: replyPeekText, dismiss: dismissReplyPeek } = assistantReplyPeek;
   const chatReplyPeek = useMemo(
     () => (replyPeekVisible ? { text: replyPeekText, onJumpToBottom: jumpToBottom, onDismiss: dismissReplyPeek } : null),
@@ -432,7 +456,8 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             <ConversationFocusOverlay conversationId={conversationId} bottomClearance={composerStackH + COMPOSER_BOTTOM} />
           </box>
           {/* The composer stack (cards, peek, composer) resizes on the timeline's growth spring, so what sits above the composer and the end-clearance row move with its glass in lockstep. */}
-          <col absolute={{ left: 0, right: 0, bottom: COMPOSER_BOTTOM }} raise={2} motion={CHAT_GLIDE} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+          {composerGround ? <box inert absolute={{ left: 0, right: 0, bottom: 0 }} h={composerStackH + COMPOSER_BOTTOM + COMPOSER_GROUND_RISE} raise={2} {...composerGround} /> : null}
+          <col absolute={{ left: 0, right: atStart ? undefined : 0, bottom: COMPOSER_BOTTOM }} w={atStart ? "full" : undefined} maxW={startMeasure} raise={2} motion={CHAT_GLIDE} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} starters={showStarters} />
@@ -445,12 +470,13 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
             flags={flags}
             hidden={assistantReplyPeek.visible || scroll.isOpeningScroll || Boolean(focus)}
             bottom={composerStackH + COMPOSER_BOTTOM}
+            measure={startMeasure}
             onPress={jumpToBottom}
           />
         </col>
         <ChatScrollbar bind={bindThumb} onDrag={handleThumbDrag} />
       </row>
-      <LeftGlassRail />
+      {railHidden ? null : <LeftGlassRail />}
     </row>
   );
 });

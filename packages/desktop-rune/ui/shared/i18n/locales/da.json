@@ -342,25 +342,7 @@
           "prompt": "Hvad gør min computer langsom? Tjek, hvad der bruger min hukommelse, processor og diskplads lige nu, og fortæl mig, hvad jeg kan lukke eller rydde op i."
         },
         "look": {
-          "label": "Skift Stellas udseende",
-          "options": {
-            "paper": {
-              "label": "Varmt papir",
-              "prompt": "Giv Stella et varmt papirudseende lige nu: skift brugerfladen til en blød cremefarvet papirbaggrund, mørk espressotekst, varme terrakotta-accenter på knapper og chatbobler og afdæmpede papiroverflader."
-            },
-            "terminal": {
-              "label": "Retroterminal",
-              "prompt": "Giv Stella et retroterminal-udseende lige nu: dybsort baggrund, skarpe fosforgrønne accenter, monospace-tekst i chatten og skarpe hjørner."
-            },
-            "tangerine": {
-              "label": "Solnedgangsmandarin",
-              "prompt": "Giv Stella et varmt mandarinudseende lige nu: levende mandarinaccenter på knapper og fremhævelser med en blød varm glød i hele brugerfladen."
-            },
-            "clock": {
-              "label": "Live-ur i toplinjen",
-              "prompt": "Tilføj et rent live-ur, der viser det aktuelle klokkeslæt, i Stellas toplinje."
-            }
-          }
+          "label": "Skift Stellas udseende"
         }
       }
     },
@@ -552,6 +534,25 @@
       "truncatedWarning": "Viser de seneste 10.000 kald i dette interval. Indsnævr tidsintervallet for præcise totaler.",
       "tryAgain": "Prøv igen",
       "viewAllThreads": "Vis alle tråde"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Studie",
+        "horizon": "Horisont",
+        "blockWorld": "Blokverden",
+        "sketchbook": "Skitsebog",
+        "commandCenter": "Kommandocentral",
+        "cozyIsland": "Hyggeøen",
+        "spiritGarden": "Åndehaven"
+      },
+      "title": "Udseender",
+      "tryingOn": "Prøver udseender",
+      "previous": "Forrige udseende",
+      "next": "Næste udseende",
+      "keep": "Behold",
+      "undo": "Fortryd",
+      "kept": "Beholdt. Bed Stella om at ændre hvad som helst andet."
     }
   },
   "billing": {

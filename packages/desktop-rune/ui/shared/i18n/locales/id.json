@@ -336,25 +336,7 @@
           "prompt": "Apa yang bikin komputerku lambat? Periksa apa yang sedang memakai memori, prosesor, dan ruang disk saya sekarang, lalu beri tahu apa yang bisa saya tutup atau bersihkan."
         },
         "look": {
-          "label": "Ubah tampilan Stella",
-          "options": {
-            "paper": {
-              "label": "Kertas hangat",
-              "prompt": "Beri Stella tampilan kertas hangat sekarang: ubah antarmuka menjadi latar kertas krem lembut, teks espresso gelap, aksen terakota hangat pada tombol dan gelembung obrolan, serta permukaan bernuansa kertas yang halus."
-            },
-            "terminal": {
-              "label": "Terminal retro",
-              "prompt": "Beri Stella tampilan terminal retro sekarang: latar hitam pekat, aksen hijau fosfor yang tajam, teks monospace di seluruh obrolan, dan sudut tajam."
-            },
-            "tangerine": {
-              "label": "Tangerine senja",
-              "prompt": "Beri Stella tampilan tangerine hangat sekarang: aksen tangerine cerah pada tombol dan sorotan dengan nuansa hangat yang lembut di seluruh antarmuka."
-            },
-            "clock": {
-              "label": "Jam langsung di bilah atas",
-              "prompt": "Tambahkan jam langsung yang rapi untuk menampilkan waktu saat ini di bilah atas Stella."
-            }
-          }
+          "label": "Ubah tampilan Stella"
         }
       }
     },
@@ -546,6 +528,25 @@
       "truncatedWarning": "Menampilkan 10.000 panggilan terbaru dalam rentang ini. Persempit rentang waktu untuk total yang akurat.",
       "tryAgain": "Coba lagi",
       "viewAllThreads": "Lihat semua utas"
+    },
+    "looks": {
+      "names": {
+        "original": "Asli",
+        "studio": "Studio",
+        "horizon": "Cakrawala",
+        "blockWorld": "Dunia Balok",
+        "sketchbook": "Buku Sketsa",
+        "commandCenter": "Pusat Komando",
+        "cozyIsland": "Pulau Nyaman",
+        "spiritGarden": "Taman Arwah"
+      },
+      "title": "Tampilan",
+      "tryingOn": "Mencoba tampilan",
+      "previous": "Tampilan sebelumnya",
+      "next": "Tampilan berikutnya",
+      "keep": "Simpan",
+      "undo": "Urungkan",
+      "kept": "Disimpan. Minta Stella mengubah apa pun lainnya."
     }
   },
   "billing": {

@@ -1,3 +1,4 @@
+import { LookRuntime } from "../looks/LookRuntime";
 import { memo, useEffect, type ReactNode } from "react";
 import { BackendAuthProvider } from "@/global/auth/BackendAuthProvider";
 import { I18nProvider } from "@/shared/i18n/RemoteI18nProvider";
@@ -112,6 +113,7 @@ function App() {
         {platformCapabilities.nativeBridges ? <NearbyRequestLayer /> : null}
         <FullShell />
       </ChatStoreProvider>
+      <LookRuntime />
       <LaunchSplash />
     </col>
     <UpdateTransitionLayer />

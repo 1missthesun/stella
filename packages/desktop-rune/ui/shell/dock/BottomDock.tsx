@@ -1,3 +1,4 @@
+import { Surface, useLook } from "../../looks/seams";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserViewState } from "@stella/contracts/desktop/browser-view";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
@@ -500,18 +501,46 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
     };
   }, []);
 
+  const lookLayout = useLook()?.layout;
+  const drawPlaces = lookLayout?.places;
+  const panelWay = lookLayout?.placePanels;
+
   const panel = (id: RailMenu) => ({
     id: `left-rail-popover-${id}`,
     anchor: `left-rail-btn-${id}`,
     open: openMenu === id,
     onClose: closeMenu,
-    side: "right" as const,
-    align: "start" as const,
-    gap: RAIL_PAD + 10,
+    side: panelWay?.side ?? ("right" as const),
+    align: panelWay?.align ?? ("start" as const),
+    gap: panelWay?.gap ?? RAIL_PAD + 10,
   });
+
+  // A look that draws the places itself gets each one with its button's props; the panels stay the app's.
+  const ownPlaces = drawPlaces
+    ? drawPlaces(
+        RAIL_ITEMS.map((item) => ({
+          id: item.id,
+          label: item.label,
+          icon: item.icon,
+          open: openMenu === item.id,
+          active: openPermanentCategory === item.id,
+          button: {
+            id: `left-rail-btn-${item.id}`,
+            role: "button",
+            selected: openPermanentCategory === item.id,
+            label: item.label,
+            focusable: true,
+            noWindowDrag: true,
+            cursor: "pointer",
+            onPress: () => handlePress(item.id),
+          },
+        })),
+      )
+    : null;
 
   return (
     <>
+      {drawPlaces ? ownPlaces : (
       <box
         id="left-rail-proximity"
         absolute={{ left: RAIL_LEFT - RAIL_PROXIMITY, top: top - RAIL_PROXIMITY }}
@@ -520,7 +549,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
         noWindowDrag
         onHover={setNear}
       >
-        <col
+        <Surface slot="rail" as="col"
           id="left-glass-rail"
           role="toolbar"
           label="Places"
@@ -586,8 +615,9 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
               </row>
             );
           })}
-        </col>
+        </Surface>
       </box>
+      )}
 
       <Panel {...panel("files")} w={300} label="Files">
         <FilesPopoverBody onClose={closeMenu} />

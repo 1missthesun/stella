@@ -348,25 +348,7 @@
           "prompt": "O que está deixando meu computador lento? Veja o que está usando minha memória, processador e espaço em disco agora e me diga o que posso fechar ou limpar."
         },
         "look": {
-          "label": "Mudar o visual da Stella",
-          "options": {
-            "paper": {
-              "label": "Papel quente",
-              "prompt": "Dê à Stella um visual de papel quente agora mesmo: mude a interface para um fundo de papel creme suave, texto espresso escuro, detalhes em terracota quente nos botões e balões de chat e superfícies sutis em tom de papel."
-            },
-            "terminal": {
-              "label": "Terminal retrô",
-              "prompt": "Dê à Stella um visual de terminal retrô agora mesmo: fundo preto profundo, detalhes em verde fósforo nítidos, texto monoespaçado no chat e cantos retos."
-            },
-            "tangerine": {
-              "label": "Tangerina ao pôr do sol",
-              "prompt": "Dê à Stella um visual tangerina quente agora mesmo: detalhes vibrantes em tangerina nos botões e destaques com um brilho quente suave em toda a interface."
-            },
-            "clock": {
-              "label": "Relógio ao vivo na barra superior",
-              "prompt": "Adicione um relógio ao vivo limpo mostrando a hora atual na barra superior da Stella."
-            }
-          }
+          "label": "Mudar o visual da Stella"
         }
       }
     },
@@ -558,6 +540,25 @@
       "truncatedWarning": "Mostrando as últimas 10.000 chamadas deste intervalo. Reduza o intervalo de tempo para totais exatos.",
       "tryAgain": "Tentar novamente",
       "viewAllThreads": "Ver todas as threads"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Estúdio",
+        "horizon": "Horizonte",
+        "blockWorld": "Mundo de blocos",
+        "sketchbook": "Caderno de esboços",
+        "commandCenter": "Centro de comando",
+        "cozyIsland": "Ilha aconchegante",
+        "spiritGarden": "Jardim dos espíritos"
+      },
+      "title": "Visuais",
+      "tryingOn": "Experimentando visuais",
+      "previous": "Visual anterior",
+      "next": "Próximo visual",
+      "keep": "Manter",
+      "undo": "Desfazer",
+      "kept": "Mantido. Peça à Stella para mudar qualquer outra coisa."
     }
   },
   "billing": {

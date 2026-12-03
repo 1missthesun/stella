@@ -348,25 +348,7 @@
           "prompt": "Ce îmi încetinește calculatorul? Verifică ce îmi folosește acum memoria, procesorul și spațiul pe disc și spune-mi ce pot închide sau curăța."
         },
         "look": {
-          "label": "Schimbă aspectul Stellei",
-          "options": {
-            "paper": {
-              "label": "Hârtie caldă",
-              "prompt": "Oferă-i lui Stella un aspect de hârtie caldă chiar acum: schimbă interfața pe un fundal crem de hârtie, text espresso închis, accente calde de teracotă pe butoane și bulele de chat, și suprafețe discrete în tonuri de hârtie."
-            },
-            "terminal": {
-              "label": "Terminal retro",
-              "prompt": "Oferă-i lui Stella un aspect de terminal retro chiar acum: fundal negru profund, accente clare verde fosfor, text monospațiat în chat și colțuri ascuțite."
-            },
-            "tangerine": {
-              "label": "Mandarină la apus",
-              "prompt": "Oferă-i lui Stella un aspect cald de mandarină chiar acum: accente vibrante de mandarină pe butoane și evidențieri, cu o strălucire caldă discretă în toată interfața."
-            },
-            "clock": {
-              "label": "Ceas live în bara de sus",
-              "prompt": "Adaugă un ceas live curat care afișează ora curentă în bara de sus a lui Stella."
-            }
-          }
+          "label": "Schimbă aspectul Stellei"
         }
       }
     },
@@ -558,6 +540,25 @@
       "truncatedWarning": "Se afișează cele mai recente 10.000 de apeluri din acest interval. Restrânge intervalul de timp pentru totaluri exacte.",
       "tryAgain": "Încearcă din nou",
       "viewAllThreads": "Vezi toate firele"
+    },
+    "looks": {
+      "names": {
+        "original": "Original",
+        "studio": "Studio",
+        "horizon": "Orizont",
+        "blockWorld": "Lumea cuburilor",
+        "sketchbook": "Caiet de schițe",
+        "commandCenter": "Centru de comandă",
+        "cozyIsland": "Insula primitoare",
+        "spiritGarden": "Grădina spiritelor"
+      },
+      "title": "Aspecte",
+      "tryingOn": "Probarea aspectelor",
+      "previous": "Aspectul anterior",
+      "next": "Aspectul următor",
+      "keep": "Păstrează",
+      "undo": "Anulează",
+      "kept": "Păstrat. Cere-i Stellei să schimbe orice altceva."
     }
   },
   "billing": {

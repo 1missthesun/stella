@@ -11,10 +11,16 @@ const FLOAT_TOP_GAP = 10;
 
 export type Geometry = {
   topbar: number;
+  /** The stage's own frame, when a look gives one: its backdrop's top and how far it stands in from the window's left and right edges. */
+  cover: number;
+  left: number;
+  right: number;
   viewportWidth: number;
   viewportHeight: number;
   floor: number;
   composer: { left: number; width: number } | null;
+  /** A look's frame is a bay of its own: a floating viewer opens filling it, edge to edge. */
+  bay: boolean;
 };
 
 /** The shown composer's window rect, with `top` raised to whatever sits above it in the composer area. */
@@ -22,21 +28,43 @@ export type ComposerArea = { top: number; left: number; width: number };
 
 let composerArea: ComposerArea | null = null;
 
+export type StageFrame = { top?: number; start?: number; end?: number; bottom?: number; bay?: boolean };
+export type StageFrameSource = StageFrame | ((viewportWidth: number, viewportHeight: number) => StageFrame);
+let stageFrame: { source: StageFrameSource; rtl: boolean } | null = null;
+
+/** The band of the window the stage's region takes, when a look's top and bottom docks leave it less than all of it. */
+let stageBand: { top: number; height: number } | null = null;
+
 const measureGeometry = (): Geometry => {
-  const viewportHeight = window.innerHeight;
+  const windowHeight = window.innerHeight;
+  const viewportWidth = window.innerWidth;
+  const frame = stageFrame ? (typeof stageFrame.source === "function" ? stageFrame.source(viewportWidth, windowHeight) : stageFrame.source) : null;
+  const start = frame?.start ?? 0;
+  const end = frame?.end ?? 0;
+  const origin = stageBand?.top ?? 0;
+  const viewportHeight = stageBand?.height ?? windowHeight;
+  const floor = frame?.bottom !== undefined ? windowHeight - frame.bottom : composerArea ? composerArea.top - STAGE_GAP_ABOVE_COMPOSER : windowHeight - STAGE_BOTTOM_WITHOUT_COMPOSER;
   return {
-    topbar: SHELL_TOPBAR_HEIGHT,
-    viewportWidth: window.innerWidth,
+    topbar: frame?.top !== undefined ? frame.top - origin : SHELL_TOPBAR_HEIGHT,
+    cover: frame?.top !== undefined ? frame.top - origin : 0,
+    left: stageFrame?.rtl ? end : start,
+    right: stageFrame?.rtl ? start : end,
+    viewportWidth,
     viewportHeight,
-    floor: composerArea ? composerArea.top - STAGE_GAP_ABOVE_COMPOSER : viewportHeight - STAGE_BOTTOM_WITHOUT_COMPOSER,
+    floor: Math.min(floor - origin, viewportHeight),
     composer: composerArea ? { left: composerArea.left, width: composerArea.width } : null,
+    bay: Boolean(frame?.bay),
   };
 };
 
 const sameGeometry = (a: Geometry, b: Geometry) =>
   a.topbar === b.topbar &&
+  a.cover === b.cover &&
+  a.left === b.left &&
+  a.right === b.right &&
   a.viewportWidth === b.viewportWidth &&
   a.viewportHeight === b.viewportHeight &&
+  a.bay === b.bay &&
   Math.round(a.floor) === Math.round(b.floor) &&
   Math.round(a.composer?.left ?? -1) === Math.round(b.composer?.left ?? -1) &&
   Math.round(a.composer?.width ?? -1) === Math.round(b.composer?.width ?? -1);
@@ -71,6 +99,19 @@ export const reportComposerArea = (area: ComposerArea | null): void => {
   refreshGeometry();
 };
 
+/** The frame a look gives the stage and the viewers (`layout.viewerFrame`); `undefined` puts them back under the top bar, window wide. */
+export const reportStageFrame = (source: StageFrameSource | undefined, rtl: boolean): void => {
+  stageFrame = source ? { source, rtl } : null;
+  refreshGeometry();
+};
+
+/** The shell reports where the stage's region stands in the window: its top edge and height (the whole window unless a look docks bands above or below it). */
+export const reportStageBand = (top: number, height: number): void => {
+  if (stageBand && Math.round(stageBand.top) === Math.round(top) && Math.round(stageBand.height) === Math.round(height)) return;
+  stageBand = { top, height };
+  refreshGeometry();
+};
+
 export const useGeometryTracking = (active: boolean) => {
   useEffect(() => {
     if (!active) return;
@@ -86,6 +127,7 @@ export const useGeometry = (): Geometry => useSyncExternalStore(subscribeGeometr
 export const stageBottom = (geo: Geometry): number => Math.max(0, Math.round(geo.viewportHeight - geo.floor));
 
 export const defaultFloatRect = (geo: Geometry): FileViewerRect => {
+  if (geo.bay) return { x: geo.left, y: geo.topbar, width: geo.viewportWidth - geo.left - geo.right, height: Math.round(geo.floor - geo.topbar) };
   const available = geo.floor - geo.topbar - FLOAT_MARGIN * 2;
   const width = Math.min(760, Math.max(FLOAT_MIN_WIDTH, geo.composer?.width ?? 680), geo.viewportWidth - FLOAT_MARGIN * 2);
   const height = Math.max(Math.min(FLOAT_MIN_HEIGHT, available), Math.min(500, available));
@@ -99,13 +141,14 @@ export const defaultFloatRect = (geo: Geometry): FileViewerRect => {
 };
 
 export const clampFloatRect = (rect: FileViewerRect, geo: Geometry): FileViewerRect => {
-  const minTop = geo.topbar + 2;
+  const margin = geo.bay ? 0 : FLOAT_MARGIN;
+  const minTop = geo.topbar + (geo.bay ? 0 : 2);
   const maxBottom = geo.floor;
-  const maxWidth = geo.viewportWidth - FLOAT_MARGIN * 2;
+  const maxWidth = geo.viewportWidth - margin * 2;
   const maxHeight = Math.max(120, maxBottom - minTop);
   const width = Math.min(Math.max(rect.width, FLOAT_MIN_WIDTH), maxWidth);
   const height = Math.min(Math.max(rect.height, Math.min(FLOAT_MIN_HEIGHT, maxHeight)), maxHeight);
-  const x = Math.min(Math.max(rect.x, FLOAT_MARGIN), geo.viewportWidth - FLOAT_MARGIN - width);
+  const x = Math.min(Math.max(rect.x, margin), geo.viewportWidth - margin - width);
   const y = Math.min(Math.max(rect.y, minTop), maxBottom - height);
   return { x: Math.round(x), y: Math.round(Math.max(minTop, y)), width: Math.round(width), height: Math.round(height) };
 };

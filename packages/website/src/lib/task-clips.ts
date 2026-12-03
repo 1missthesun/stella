@@ -92,7 +92,38 @@ export const GUIDE_CLIPS: Record<string, TaskClip> = {
   },
 };
 
+/**
+ * Recordings of Stella doing one real job end to end on a test folder (public/clips/run-<id>/), shown
+ * on every page about that job with what the run left behind (lib/run-results.ts).
+ */
+export const RUN_CLIPS = {
+  "sims-4-mods": {
+    id: "run-sims-4-mods",
+    caption: "A messy Sims 4 Mods folder: nine duplicate CC files to the Trash, a buried script mod moved up, a zip unpacked, and a list of every change.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
+  "stardew-mods": {
+    id: "run-stardew-mods",
+    caption: "Five Stardew mods, two not loading: a duplicate set aside, a zipped mod unpacked, and a straight answer about what it couldn't check.",
+    w: 1280,
+    h: 960,
+    phone: true,
+  },
+} satisfies Record<string, TaskClip>;
+
+/** Guides that play a run recording (the run did that guide's job). */
+const GUIDE_RUNS: Record<string, keyof typeof RUN_CLIPS> = {
+  "game-mods/sims-4-duplicate-cc": "sims-4-mods",
+  "game-mods/stardew-valley-mods-not-working": "stardew-mods",
+};
+
+export const guideRun = (guide: string): keyof typeof RUN_CLIPS | undefined => GUIDE_RUNS[guide];
+
 export const guideClips = (guide: string): TaskClip[] => {
+  const run = GUIDE_RUNS[guide];
+  if (run) return [RUN_CLIPS[run]];
   const own = GUIDE_CLIPS[guide];
   return own ? [own] : CLIP_SETS.guide;
 };

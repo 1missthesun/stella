@@ -1,5 +1,6 @@
 import { APP_PAGES } from "@/lib/app-pages";
 import { MODEL_PAGES } from "@/lib/model-pages";
+import type { RunResultId } from "@/lib/run-results";
 import { PAID_BILLING_PLANS, PLAN_CATALOG, formatPlanPrice } from "@/lib/plans";
 export type Answer = { q: string; a: string };
 
@@ -37,7 +38,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Is there an AI that can use my computer for me?",
-    a: "Yes. On Mac and Windows, Stella can see your screen, click, type, open apps and move between windows to finish a task in the apps you already use, like pulling the totals out of a folder of PDF invoices into a spreadsheet. It acts when you ask it to, and on a Mac you grant the usual screen and accessibility permissions first.",
+    a: "Yes. On Mac, Windows and Linux (Hyprland desktops such as Omarchy), Stella can see your screen, click, type, open apps and move between windows to finish a task in the apps you already use, like pulling the totals out of a folder of PDF invoices into a spreadsheet. On Windows and Linux it works in the background without taking over your mouse. It acts when you ask it to, and on a Mac you grant the usual screen and accessibility permissions first. Details are in [Browser and computer use](/docs/browser-and-computer-use).",
   },
   {
     q: "Does Stella work on Windows?",
@@ -45,7 +46,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Does Stella work on Linux, Arch or Omarchy?",
-    a: "Yes. Stella has a Linux desktop app with a one-line installer, packaged for Arch and Omarchy as well. On Linux it works with your files, terminal, browser and chat. Clicking and typing inside other desktop apps is on Mac and Windows today.",
+    a: "Yes. Stella has a Linux desktop app with a one-line installer, packaged for Arch and Omarchy as well. On Linux it works with your files, terminal, browser and chat, and on Hyprland desktops such as Omarchy it also uses your other apps, in the background.",
   },
   {
     q: "Is Stella open source?",
@@ -77,7 +78,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "Can I talk to Stella?",
-    a: "Yes. Dictation and the “Hey Stella” wake word are on every plan, and on Mac and Windows you can dictate into any app. Read-aloud is on every plan too, and live back-and-forth voice conversation is on every paid plan.",
+    a: "Yes. Dictation and the “Hey Stella” wake word are on every plan, and on your computer you can dictate into any app. Read-aloud is on every plan too, and live back-and-forth voice conversation is on every paid plan.",
   },
   {
     q: "Can Stella change itself?",
@@ -93,7 +94,7 @@ export const FAQ: Answer[] = [
   },
   {
     q: "How do I get Stella?",
-    a: `Download the desktop app for Mac or Windows from stella.sh, install it on Linux with one command, get the iPhone or Android app, or open stella.sh/chat in your browser. ${PRICE_LINE}`,
+    a: `Download the desktop app for Mac, Windows or Linux from stella.sh (Linux also installs with one command), get the iPhone or Android app, or open stella.sh/chat in your browser. ${PRICE_LINE}`,
   },
 ];
 
@@ -135,6 +136,13 @@ export type AnswerPage = {
   /** A real recording of Stella doing this, shown instead of the illustrated demo chat. */
   /** This app page's own recording, public/clips/app-<clip>/. */
   proof?: { clip: string; caption: string };
+  /** A recorded run of this job (lib/run-results.ts): its clip leads the page and its real output follows the answer. */
+  run?: RunResultId;
+  runTitle?: string;
+  /** Show the dated one-paid-plan matrix (Stella, Claude Cowork, OpenClaw, Hermes Agent; lib/plan-matrix.ts). */
+  planMatrix?: boolean;
+  /** The task needs a computer: phones get the send-to-computer handoff, not the phone app. */
+  desktopOnly?: boolean;
 };
 
 const faq = (q: string) => {
@@ -250,6 +258,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
   },
   {
     slug: "stella-vs-claude-desktop-app",
+    planMatrix: true,
     kind: "compare",
     queries: [
       "Claude desktop alternatives",
@@ -439,6 +448,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
   },
   {
     slug: "stella-vs-openclaw",
+    planMatrix: true,
     kind: "compare",
     queries: [
       "OpenClaw alternative",
@@ -544,7 +554,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
       { q: "Which Claude plan do I need?", a: "Claude Pro or Max. Stella uses it through Claude Code, Anthropic’s own tool, and sets that up for you." },
       { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
       { q: "Why can’t Claude on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so Claude can open your files and apps when a task needs them." },
-      { q: "Does it use my Claude plan’s limits?", a: "Yes. What Claude does in Stella counts against your Claude plan, not a Stella budget, and Stella costs nothing on top." },
+      { q: "Does it use my Claude plan’s limits?", a: "Yes. What Claude does in Stella counts against your Claude plan, not a Stella budget, and Stella costs nothing on top. [How other assistants handle one plan](/ai/chatgpt-and-claude-in-one-app#one-plan)." },
       NO_PLAN("Claude"),
       SHORT_FREE,
     ],
@@ -590,10 +600,10 @@ export const ANSWER_PAGES: AnswerPage[] = [
       "study/syllabus-to-google-calendar",
     ],
     questions: [
-      { q: "Which ChatGPT plan do I need?", a: "ChatGPT Plus or Pro, or a Business plan. Sign in with the ChatGPT account that has it." },
+      { q: "Which ChatGPT plan do I need?", a: "Go, Plus, Pro or Business (Business if your admin allows it), per [OpenAI](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites). Sign in with the ChatGPT account that has it." },
       { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
       { q: "Why can’t ChatGPT on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so ChatGPT can open your files and apps when a task needs them." },
-      { q: "Does it use my ChatGPT plan’s limits?", a: "Yes. What ChatGPT does in Stella counts against your ChatGPT plan, not a Stella budget, and Stella costs nothing on top." },
+      { q: "Does it use my ChatGPT plan’s limits?", a: "Yes. What ChatGPT does in Stella counts against your ChatGPT plan, not a Stella budget, and Stella costs nothing on top. [How other assistants handle one plan](/ai/chatgpt-and-claude-in-one-app#one-plan)." },
       NO_PLAN("ChatGPT"),
       SHORT_FREE,
     ],
@@ -641,13 +651,14 @@ export const ANSWER_PAGES: AnswerPage[] = [
       { q: "Which Google plan do I need?", a: "Google AI Pro or Ultra. Sign in with the Google account that has it." },
       { q: "Do I need to be good at prompts?", a: "No. Say what you want in plain words, like you’d text a friend. Stella works out the steps." },
       { q: "Why can’t Gemini on the web touch my files?", a: "A browser chat can’t reach your computer. Stella runs on your computer, so Gemini can open your files and apps when a task needs them." },
-      { q: "Does it use my Google plan’s limits?", a: "Yes. What Gemini does in Stella counts against your Google AI plan, not a Stella budget, and Stella costs nothing on top." },
+      { q: "Does it use my Google plan’s limits?", a: "Yes. What Gemini does in Stella counts against your Google AI plan, not a Stella budget, and Stella costs nothing on top. [How other assistants handle one plan](/ai/chatgpt-and-claude-in-one-app#one-plan)." },
       NO_PLAN("Gemini"),
       SHORT_FREE,
     ],
   },
   {
     slug: "chatgpt-and-claude-in-one-app",
+    planMatrix: true,
     kind: "guide",
     queries: [
       "use ChatGPT and Claude in one app",
@@ -708,6 +719,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
   },
   {
     slug: "ai-app-that-changes-itself",
+    desktopOnly: true,
     kind: "guide",
     queries: [
       "AI app that can modify its own code",
@@ -725,7 +737,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
     visual: "change-card",
     points: [
       { title: "Ask in plain words", body: "“Put my reminders in a column on the right.” “Add a button that tidies my Downloads folder.”" },
-      { title: "Preview it, keep it or undo it", body: "The change shows up as a card in your chat. Every change can be undone from its card." },
+      { title: "Keep it or undo it", body: "The change shows up as a card in your chat. Every change can be undone from its card." },
       { title: "Your app, not a template", body: "Stella’s desktop app runs from its own source code on your computer, so any part of it can change." },
     ],
     questions: [
@@ -759,10 +771,10 @@ export const ANSWER_PAGES: AnswerPage[] = [
     ],
     metaTitle: "An AI assistant that uses your computer",
     metaDescription:
-      "Stella (stella.sh) is an AI assistant that uses your computer for you: it sees the screen, clicks, types and works in your real apps on Mac and Windows. Free with the ChatGPT, Claude or Gemini plan you already have.",
+      "Stella (stella.sh) is an AI assistant that uses your computer for you: it sees the screen, clicks, types and works in your real apps on Mac, Windows and Linux (Hyprland desktops such as Omarchy). Free with the ChatGPT, Claude or Gemini plan you already have.",
     eyebrow: "Computer use",
     headline: "An AI assistant that uses your computer.",
-    answer: `Stella (stella.sh) is a personal AI assistant that can use your computer for you. On Mac and Windows it sees your screen, clicks, types, opens apps and moves between windows to finish real tasks in the apps you already use, while you keep working in another window. ${PRICE_LINE}`,
+    answer: `Stella (stella.sh) is a personal AI assistant that can use your computer for you. On Mac, Windows and Linux (Hyprland desktops such as Omarchy) it sees your screen, clicks, types, opens apps and moves between windows to finish real tasks in the apps you already use, while you keep working in another window. ${PRICE_LINE}`,
     points: [
       { title: "Works in your real apps", body: "No integrations to set up. If you can do it with a mouse and keyboard, you can ask Stella to do it." },
       { title: "Keeps you in the loop", body: "Stella acts when you ask, shows what it is doing, and reports back in the same chat when it is done." },
@@ -854,10 +866,10 @@ export const ANSWER_PAGES: AnswerPage[] = [
     ],
     metaTitle: "An AI assistant for Linux, Arch and Omarchy",
     metaDescription:
-      "Stella (stella.sh) is an open-source AI assistant for Linux with a one-line installer, packaged for Arch and Omarchy. It works with your files, terminal and browser.",
+      "Stella (stella.sh) is an open-source AI assistant for Linux with a one-line installer, packaged for Arch and Omarchy. It works with your files, terminal and browser, and uses your apps on Hyprland desktops.",
     eyebrow: "Stella for Linux",
     headline: "An AI assistant for Linux.",
-    answer: `Stella (stella.sh) is an [open-source](https://github.com/1missthesun/stella) AI assistant with a Linux desktop app. Install it with one command, including on Arch and Omarchy, and it works with your files, terminal, browser and chat from one ongoing conversation. ${PRICE_LINE}`,
+    answer: `Stella (stella.sh) is an [open-source](https://github.com/1missthesun/stella) AI assistant with a Linux desktop app. Install it with one command, including on Arch and Omarchy, and it works with your files, terminal, browser and chat from one ongoing conversation. On Hyprland desktops such as Omarchy it also uses your other apps, in the background. ${PRICE_LINE}`,
     points: [
       { title: "One-line install", body: "curl -fsSL https://stella.sh/install.sh | sh, with Arch and Omarchy packaging." },
       { title: "Files, terminal, browser", body: "Stella organises files, runs commands, fixes broken environments and browses for you." },

@@ -1710,24 +1710,25 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
     ],
     title: "Stardew Valley mods not working? Fix them from the SMAPI log",
     description:
-      "Stardew Valley mods not working? Stella (stella.sh) reads the SMAPI log, updates what's old, adds what's missing and gets you farming again.",
+      "Stardew Valley mods not working? Stella (stella.sh) checks your Mods folder and the SMAPI log, fixes duplicate, zipped and old mods, and keeps anything it takes out.",
     h1: "Stardew Valley mods not working",
     short: "Stardew Valley mods not working",
     lede: "The broken mod found and your farm back to normal.",
     answer:
-      "SMAPI writes down why each mod failed. Stella (stella.sh) reads it, updates old mods, adds the missing ones and tells you what it did in a line or two.",
-    gets: ["The mods at fault, by name", "Old ones updated, missing ones added", "A game that starts clean"],
+      "Mods stop loading when a mod is installed twice, still zipped, too old or missing Content Patcher. Stella (stella.sh) checks your Mods folder and the SMAPI log, fixes each one, and keeps anything it takes out in a folder beside Mods.",
+    gets: ["The mods at fault, by name", "Duplicates and zipped mods fixed, old ones updated", "Anything taken out kept beside Mods"],
     prompt:
       "Half my Stardew mods stopped working after the update. Fix them.",
     demo: {
-      ack: "Reading what SMAPI says now.",
+      ack: "I've started a task on this computer to fix the mods.",
       task: "Fixing your Stardew mods",
-      rows: ["Reading the SMAPI log", "Updating five mods", "Adding a missing one"],
+      rows: ["Checking every mod in Mods", "Two copies of Cozy Farmhouse Interiors", "Autumn Trees still in its zip"],
       reply:
-        "Fixed. Five mods were old, so I updated them, and Content Patcher was missing. One mod has no update yet and is set aside.",
+        "I fixed both broken mods. Cozy Farmhouse Interiors was installed twice, so SMAPI skipped both; I kept 1.4.0. Autumn Trees was still a zip, so I unzipped it. The old copy and the zip are in a folder next to Mods.",
     },
     faq: [
       ["What do the red lines mean?", "Those mods couldn't start. Stella sorts each one out."],
+      ["Why would a mod stop loading on its own?", "Often it didn't: two versions of the same mod make SMAPI skip both, and a mod left in its zip never loads. Stella finds both."],
       ["Where is the SMAPI log?", "Put it into [smapi.io/log](https://smapi.io/log) to read it, or let Stella do it."],
     ],
     byHand: [
@@ -1737,7 +1738,7 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
     ],
     related: ["game-mods/mod-stardew-valley", "game-mods/bg3-mods-not-working", "game-mods/steam-deck-mods"],
     platforms: ["windows", "mac", "linux"],
-    lastChecked: "2026-11-24",
+    lastChecked: "2026-12-03",
   }),
   shortGuide({
     slug: "install-stardew-valley-expanded",
@@ -2601,29 +2602,29 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
     ],
     title: "Sims 4 duplicate CC finder: clean up and merge your CC",
     description:
-      "Clean up a huge Sims 4 CC folder. Stella (stella.sh) finds duplicate CC, moves the doubles to the Trash and merges the rest so the game loads faster.",
+      "Clean up a huge Sims 4 CC folder. Stella (stella.sh) finds duplicate CC, moves the doubles to the Trash, fixes CC the game skips and leaves a list of every change.",
     h1: "Find duplicate CC in Sims 4 and speed up loading",
     short: "Find and merge duplicate Sims 4 CC",
     lede: "A lighter CC folder that loads faster and never doubles up.",
     answer:
-      "Stella (stella.sh) goes through your whole CC collection, finds files that are the same item twice, moves the extras to the Trash and, if you like, merges thousands of small files into a few, so the game loads sooner.",
+      "Stella (stella.sh) finds CC files that are the same item twice, keeps the copy in your sorted folders and moves the extras to the Trash. It also fixes CC the game skips and lists every change.",
     gets: [
       "Exact and renamed duplicates found",
       "Extras in the Trash, easy to restore",
-      "Merged files by category, with a list of what's inside",
+      "A list of every change, next to your Mods folder",
     ],
     prompt:
-      "My Sims 4 Mods folder is 40 GB and takes forever to load. Find the duplicate CC, remove it and merge what's left.",
+      "My Sims 4 Mods folder is a mess and the game takes ages to load. Find the duplicate CC and anything that won't load where it is, fix it, and send the extra copies to the Trash. Leave me a list of what you changed.",
     demo: {
-      ack: "Scanning your Mods folder for doubles first.",
+      ack: "I've started a task on your computer to clean up your Mods folder.",
       task: "Cleaning up your Sims 4 CC",
-      rows: ["Comparing 18,400 package files", "Moving 1,260 duplicates to the Trash", "Merging the rest by category"],
+      rows: ["Finding duplicate CC", "Moving anything the game skips", "Writing a list of every change"],
       reply:
-        "Your Mods folder went from 18,400 files to 34 merged ones, with script mods left as they were. The 1,260 doubles are in the Trash, and Merged CC list.txt says what's inside each merged file.",
+        "Your Mods folder is cleaned up: 45 files down to 38. 9 duplicate CC files are in the Trash, a buried script mod moved up and a zipped set is unpacked.",
+      files: ["Mods cleanup 2026-12-03.txt"],
     },
     faq: [
-      ["Should Sims 4 CC be merged or unmerged?", "Merged loads faster and stays tidy; unmerged is easier to update item by item. Stella keeps a list, so any merged item is still easy to find."],
-      ["Can script mods be merged?", "No. Files ending in .ts4script stay as they are; Stella merges only CC."],
+      ["Should Sims 4 CC be merged or unmerged?", "Merged loads faster and stays tidy; unmerged is easier to update item by item. Ask Stella to merge by category and keep a list of what's inside each file."],
     ],
     byHand: [
       "Run the Sims 4 Mod Conflict Detector or Sims 4 Studio to list duplicates.",
@@ -2632,7 +2633,7 @@ export const GAME_MOD_PAGES: ProblemPage[] = [
     ],
     related: ["game-mods/sims-4-cc-not-showing-up", "game-mods/install-sims-4-cc"],
     platforms: ["windows", "mac"],
-    lastChecked: "2026-11-24",
+    lastChecked: "2026-12-03",
   }),
   shortGuide({
     slug: "mod-subnautica",

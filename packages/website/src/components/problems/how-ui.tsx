@@ -23,10 +23,10 @@ export function HowTitle({ text, id }: { text: string; id?: string }) {
   );
 }
 
-export function HeroCta({ guide }: { guide?: string } = {}) {
+export function HeroCta({ guide, desktopOnly = false }: { guide?: string; desktopOnly?: boolean } = {}) {
   return (
     <div className={`${o.cta} ${h.heroCta}`}>
-      <DownloadButton {...(guide ? { guide } : {})} />
+      <DownloadButton {...(guide ? { guide } : {})} desktopOnly={desktopOnly} />
       <span className={o.free}>{FREE_LINE}</span>
     </div>
   );

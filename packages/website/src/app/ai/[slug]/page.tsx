@@ -22,8 +22,9 @@ import {
 import { getSiteUrl } from "@/lib/site-url";
 import { CLIP_SETS } from "@/lib/task-clips";
 import a from "./answer.module.css";
-import { ChangeCardDemo } from "./change-card-demo";
 import { ModelAnswerPage } from "./model-page";
+import { PlanMatrix } from "./plan-matrix";
+import { SelfChangeProof } from "./self-change-proof";
 
 export const dynamicParams = false;
 
@@ -207,20 +208,17 @@ export default async function AnswerPage({
             <LinkedText text={page.answer} />
           </p>
           <div className={a.cta}>
-            <DownloadButton />
+            <DownloadButton desktopOnly={page.desktopOnly ?? false} />
             <span className={a.free}>{page.answer.includes(PRICE_LINE) ? "No credit card." : PRICE_LINE}</span>
           </div>
           {page.kind === "compare" ? <TaskClips clips={CLIP_SETS.compare} className={a.heroClip} /> : null}
         </section>
 
-        {page.visual === "change-card" ? (
-          <section className={a.visual} data-tone="light" data-bg="#ffffff" aria-label="A change to Stella, in the chat">
-            <ChangeCardDemo />
-          </section>
-        ) : null}
+        {page.visual === "change-card" ? <SelfChangeProof /> : null}
 
         {page.kind === "compare" ? <Points page={page} /> : null}
         <Compare page={page} />
+        {page.planMatrix ? <PlanMatrix /> : null}
         <Steps page={page} />
 
         {page.kind === "compare" ? null : <Points page={page} />}

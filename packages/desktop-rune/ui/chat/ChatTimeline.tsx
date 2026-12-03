@@ -339,7 +339,20 @@ type UnseenState = {
   unseen: Set<string>;
   /** The newest time the reader has seen (`read-through`). */
   readThrough: number;
+  /** A reply is held where it starts (the last answer was a row id): following stops there. */
+  held: boolean;
+  /** The reader jumped to the latest and its page hasn't replaced the window yet (it can land a render or more after the load settles). */
+  jumpPending: boolean;
 };
+
+/** Every row newer than `readThrough` is unseen, apart from this device's own sends. */
+function unseenAfter(messages: readonly TimelineMessageItem[], readThrough: number): Set<string> {
+  const unseen = new Set<string>();
+  for (const item of messages) {
+    if (item.row.timestampMs !== undefined && item.row.timestampMs > readThrough && !item.id.startsWith("dsp:")) unseen.add(item.id);
+  }
+  return unseen;
+}
 
 /** The newest time among the rows not held unseen. A sent message's local copy (`dsp:`) carries this device's clock, not the chat's. */
 function newestShown(rows: Iterable<{ id: string; at: number | undefined }>, unseen: ReadonlySet<string>, floor = Number.NEGATIVE_INFINITY): number {
@@ -525,29 +538,45 @@ export const ChatTimeline = memo(function ChatTimeline({
       const state: UnseenState = {
         conversationId,
         known: new Map(messages.map((item) => [item.id, item.row.timestampMs])),
-        unseen: new Set(),
+        unseen: stored !== null ? unseenAfter(messages, stored) : new Set(),
         readThrough: stored ?? newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), new Set()),
+        held: false,
+        jumpPending: false,
       };
-      if (stored !== null) {
-        for (const item of messages) {
-          if (item.row.timestampMs !== undefined && item.row.timestampMs > stored && !item.id.startsWith("dsp:")) state.unseen.add(item.id);
-        }
-      } else {
-        storeReadThrough(conversationId, state.readThrough);
-      }
+      if (stored === null) storeReadThrough(conversationId, state.readThrough);
       unseenRef.current = state;
       const first = firstOfUnseenRun(messages, state.unseen);
+      state.held = first !== null;
       openOnRef.current = first;
       return first;
     }
-    // A page that replaces the window (a jump to the latest from deep in the history) is where the
-    // reader asked to go, not an arrival: it lands at its end, everything in it seen.
-    if ((jumpingToLatest?.current ?? false) || !messages.some((item) => last.known.has(item.id))) {
+    // A jump to the latest from deep in the history: the page that replaces the window is where the
+    // reader asked to go, not an arrival, and lands at its end, everything in it seen. The intent is
+    // kept here until that page shows, however late it commits; a jump whose page shares rows with
+    // the window (it was near the latest) has nothing to replace once its load is done.
+    const jumping = jumpingToLatest?.current ?? false;
+    if (jumping) last.jumpPending = true;
+    const disjoint = !messages.some((item) => last.known.has(item.id));
+    if (jumping || (disjoint && last.jumpPending)) {
+      if (disjoint) last.jumpPending = false;
       last.unseen.clear();
+      last.held = false;
       last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
       last.readThrough = newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), last.unseen, last.readThrough);
       storeReadThrough(last.conversationId, last.readThrough);
       return null;
+    }
+    if (!pending) last.jumpPending = false;
+    // A page that replaces the window with no jump (the app came back after its journal window
+    // passed, a reconnect) is the chat reopened: it lands on the first of what is newer than what
+    // was read, as opening it does.
+    if (disjoint) {
+      last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
+      last.unseen = unseenAfter(messages, last.readThrough);
+      const first = firstOfUnseenRun(messages, last.unseen);
+      last.held = first !== null;
+      openOnRef.current = first;
+      return first;
     }
     // A row re-identified (a pending one replaced by its stored copy) leaves as its new id comes:
     // what an update that drops a row brings is that row again, unseen only if it was. Rows trimmed
@@ -562,10 +591,11 @@ export const ChatTimeline = memo(function ChatTimeline({
       dropped = true;
       if (last.unseen.has(id)) droppedUnseen = true;
     }
-    // Only while the list follows its end (or already holds at what came in): one reading higher up
-    // finds what came in behind the jump button, and a send from there stays where they read.
+    // Only while the list follows its end (or already holds a reply where it starts): one reading
+    // higher up finds what came in behind the jump button, and a send from there stays where they
+    // read. A message sent elsewhere waiting unseen with no reply under it yet holds nothing.
     const following = scrollFlags?.get().isFollowingLatest ?? true;
-    if ((following || last.unseen.size > 0) && (!dropped || droppedUnseen)) {
+    if ((following || last.held) && (!dropped || droppedUnseen)) {
       // A reply newer than what was last shown is unseen, as is a message sent from another device
       // that landed while the app was away or in a sync; never an earlier page loading above.
       const away = typeof document !== "undefined" && document.visibilityState !== "visible";
@@ -578,10 +608,12 @@ export const ChatTimeline = memo(function ChatTimeline({
     }
     for (const id of last.unseen) if (!ids.has(id)) last.unseen.delete(id);
     last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
-    return firstOfUnseenRun(messages, last.unseen);
+    const first = firstOfUnseenRun(messages, last.unseen);
+    last.held = first !== null;
+    return first;
     // `seenAt` is read through `unseenRef`: the list read to its end marks everything seen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, jumpingToLatest, listItems, scrollFlags, seenAt]);
+  }, [conversationId, jumpingToLatest, listItems, pending, scrollFlags, seenAt]);
   const listRef = list?.ref;
   useEffect(() => {
     if (!unseenId || replying || !scrollFlags) return;
@@ -598,6 +630,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           const state = unseenRef.current;
           if (state) {
             state.unseen.clear();
+            state.held = false;
             state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
             storeReadThrough(state.conversationId, state.readThrough);
           }
@@ -665,6 +698,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         const state = unseenRef.current;
         if (!state) return;
         state.unseen.clear();
+        state.held = false;
         state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
         storeReadThrough(state.conversationId, state.readThrough);
         setSeenAt(performance.now());
@@ -716,6 +750,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     const state = unseenRef.current;
     if (!tailUserRowId?.startsWith("dsp:") || !onPhone() || !state) return;
     state.unseen.clear();
+    state.held = false;
     state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
     storeReadThrough(state.conversationId, state.readThrough);
   }, [tailUserRowId]);

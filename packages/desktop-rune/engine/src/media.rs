@@ -40,6 +40,8 @@ thread_local! {
 
 const MAX_IMAGES: usize = 64;
 const EVICT_IMAGES: usize = 16;
+/// Header-dimension cache cap (keyed by source string, ~100 B/entry).
+const MAX_NATURAL: usize = 4096;
 /// Decoded pixels `IMAGES` keeps at most (estimated from each decoded image's size): 64 chat
 /// screenshots at 2880×1800 would otherwise hold well over a gigabyte.
 const MAX_IMAGE_BYTES: u64 = 192 << 20;
@@ -143,6 +145,7 @@ impl ImageStore {
 
     /// Drops superseded decoded variants of `src` that no element holds anymore (other than `keep_id`),
     /// so resizing or zooming an image releases its prior raster immediately instead of lingering idle.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     fn drop_idle_variants(&mut self, src: &str, keep_id: [u8; 32]) {
         self.map.retain(|k, (_, img)| !is_variant_of(k, src) || img.id() == keep_id || img.held_elsewhere());
     }
@@ -282,7 +285,7 @@ fn load_scaled(eng: &Engine, src: &str, px: f32) -> Option<rune::image::Image> {
         let size = header_size(&bytes);
         NATURAL.with(|m| {
             let mut m = m.borrow_mut();
-            if m.len() >= MAX_IMAGES * 8 {
+            if m.len() >= MAX_NATURAL {
                 m.clear();
             }
             m.insert(src.to_owned(), size);
@@ -297,12 +300,6 @@ fn load_scaled(eng: &Engine, src: &str, px: f32) -> Option<rune::image::Image> {
     let img = CACHE.with(|c| Some(c.borrow().as_ref()?.load_scaled_with_limits(bytes, fit(natural), 1.0, limits)))?;
     IMAGES.with(|m| m.borrow_mut().insert(key, img.clone()));
     Some(img)
-}
-
-/// `src`'s width and height as it shows upright, read from its header when it loaded (`None` for
-/// a format the header reader doesn't know).
-fn natural(src: &str) -> Option<[f32; 2]> {
-    NATURAL.with(|m| m.borrow().get(src).copied()).flatten()
 }
 
 /// Reads `src`'s upright dimensions from its image header without decoding pixels, caching the
@@ -322,7 +319,7 @@ fn header_natural(eng: &Engine, src: &str) -> Option<[f32; 2]> {
     };
     NATURAL.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() >= MAX_IMAGES * 8 {
+        if m.len() >= MAX_NATURAL {
             m.clear();
         }
         m.insert(src.to_owned(), size);
@@ -413,9 +410,6 @@ fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: boo
     let drawn = (k * w.max(h), scale * zoom);
     let changed = DRAWN.with(|d| {
         let mut d = d.borrow_mut();
-        if d.len() >= MAX_IMAGES * 8 {
-            d.clear();
-        }
         let px = |(side, scale): (f32, f32)| (side * scale).ceil();
         let changed = d.get(&n).is_none_or(|was| px(*was) != px(drawn));
         d.insert(n, drawn);
@@ -437,11 +431,7 @@ pub fn laid_out(n: u32, window: u32, rect: [f32; 4], tx: &mut rune::Tx) {
 
 fn track(n: u32, natural: [f32; 2], cover: bool) {
     TRACKED.with(|t| {
-        let mut t = t.borrow_mut();
-        if t.len() >= MAX_IMAGES * 8 && !t.contains_key(&n) {
-            t.clear();
-        }
-        t.insert(n, (natural, cover));
+        t.borrow_mut().insert(n, (natural, cover));
     });
 }
 
@@ -450,13 +440,28 @@ fn track(n: u32, natural: [f32; 2], cover: bool) {
 /// at once it has laid out, the first raster until that one lands.
 pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     let Some(src) = p.src.as_deref() else { return el() };
+    #[derive(Clone, Copy, PartialEq)]
+    enum Dim {
+        Auto,
+        Pt(f32),
+        Frac,
+        Fit,
+    }
+    let dim = |s: &Option<crate::props::Size>| match s {
+        Some(crate::props::Size::Pt(v)) => Dim::Pt(*v),
+        Some(crate::props::Size::Str(s)) if s == "full" => Dim::Frac,
+        Some(crate::props::Size::Str(s)) if s == "fit" => Dim::Fit,
+        Some(crate::props::Size::Str(s)) if s.ends_with('%') && s.trim_end_matches('%').trim().parse::<f32>().is_ok() => Dim::Frac,
+        _ => Dim::Auto,
+    };
+    let (dw, dh) = (dim(&p.w), dim(&p.h));
     // The longest side it draws at; a cover-fitted image crops its long side, so it decodes half
     // again as large to keep a wide photo's short side sharp.
-    let side = |s: &Option<crate::props::Size>| match s {
-        Some(crate::props::Size::Pt(v)) => Some(*v),
+    let side = |d: Dim| match d {
+        Dim::Pt(v) => Some(v),
         _ => None,
     };
-    let size = match (side(&p.w), side(&p.h)) {
+    let size = match (side(dw), side(dh)) {
         (Some(w), Some(h)) if !matches!(p.fit.as_deref(), Some("contain") | Some("stretch")) => w.max(h) * 1.5,
         (Some(w), Some(h)) => w.max(h),
         (Some(w), None) => w,
@@ -468,34 +473,33 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     // size, any other once it has laid out (reading only its header for layout so we never decode
     // at 2048 px only to re-decode at drawn size a frame later), and again larger as it zooms in.
     let scaled = decodes_scaled(eng, src);
-    let fixed = side(&p.w).is_some() || side(&p.h).is_some();
+    let fixed = side(dw).is_some() || side(dh).is_some();
     let zoom = p.scale.unwrap_or(1.0).max(1.0);
     let drawn = (scaled && (!fixed || zoom > 1.0)).then(|| drawn_scaled(eng, n, src, zoom)).flatten();
     let base = if scaled && !fixed { MAX_DECODE_PX / DECODE_SCALE } else { size };
+    let valid_dim = |[w, h]: &[f32; 2]| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0;
+    let header = if scaled && !fixed && dw != Dim::Fit && dh != Dim::Fit {
+        header_natural(eng, src).filter(valid_dim)
+    } else {
+        None
+    };
     let img: Option<rune::image::Image> = match drawn {
         Some(d) if d.is_ready() => {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             IMAGES.with(|m| m.borrow_mut().drop_idle_variants(src, d.id()));
             Some(d)
         }
-        Some(d) => {
-            rebuild_when_decoded(n, &d);
-            match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
-                Some(shown) => Some(shown),
-                None if scaled && !fixed && header_natural(eng, src).is_some() => None,
-                None => match load(eng, src, base) {
-                    Some(i) => Some(i),
-                    None => return el(),
-                },
+        Some(d) => match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
+            Some(shown) => {
+                rebuild_when_decoded(n, &d);
+                Some(shown)
             }
-        }
-        None if scaled && !fixed => match IMAGES.with(|m| m.borrow_mut().largest_ready(src)) {
-            Some(shown) => Some(shown),
-            None if header_natural(eng, src).is_some() => None,
-            None => match load(eng, src, base) {
-                Some(i) => Some(i),
-                None => return el(),
-            },
+            // Bind `d`'s `Pixels` directly onto the element so the mounted node holds `Arc<State>`
+            // even if `IMAGES` evicts it (e.g. a 513-image gallery) and Rune paints it as soon as
+            // the worker finishes decoding.
+            None => Some(d),
         },
+        None if header.is_some() => IMAGES.with(|m| m.borrow_mut().largest_ready(src)),
         None => match load(eng, src, base) {
             Some(i) => Some(i),
             None => return el(),
@@ -514,9 +518,15 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
         (Some(shown), _) => el().pixels_fit(shown.pixels(), fit(p)),
         (None, _) => el(),
     };
-    let natural = if scaled { natural(src).or_else(|| img.as_ref().and_then(|i| i.intrinsic_size())) } else { img.as_ref().and_then(|i| i.intrinsic_size()) };
+    let natural = if scaled {
+        header
+            .or_else(|| header_natural(eng, src).filter(valid_dim))
+            .or_else(|| img.as_ref().and_then(|i| i.intrinsic_size()).filter(valid_dim))
+    } else {
+        img.as_ref().and_then(|i| i.intrinsic_size()).filter(valid_dim)
+    };
     if (svg || (scaled && (!fixed || zoom > 1.0))) && let Some(natural) = natural {
-        let cover = !matches!(p.fit.as_deref(), Some("contain")) && (p.w.is_some() || p.h.is_some());
+        let cover = !matches!(p.fit.as_deref(), Some("contain")) && (dw != Dim::Auto || dh != Dim::Auto);
         track(n, natural, cover);
         e = e.on_layout_tx(move |s: &mut crate::windows::Win, rect: [f32; 4], tx: &mut rune::Tx| {
             tx.live_only();
@@ -526,7 +536,8 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     if let Some(t) = p.tint {
         e = e.pixels_tint(t.0);
     }
-    if p.w.is_none() && p.h.is_none() {
+    let has_ready_pixels = shown.as_ref().is_some_and(|i| i.is_ready());
+    if dw == Dim::Auto && dh == Dim::Auto {
         match natural {
             Some([w, h]) => e = e.pixels_natural(w, h),
             None => {
@@ -535,15 +546,31 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
                 }
             }
         }
-    } else if p.w.is_none() || p.h.is_none() {
-        // When deferring decode until layout (`shown.is_none()`), supply the header's natural size
-        // so the unset side computes its exact aspect ratio before pixels land.
-        if shown.is_none() && let Some([w, h]) = natural {
-            e = e.pixels_natural(w, h);
-        }
-        // One side set (a chat photo's `h` with its width left to the ratio): that side comes from
-        // the decoded image, so it lays out again once the image lands rather than staying empty.
-        if let Some(img) = &img {
+    } else if dw == Dim::Auto || dh == Dim::Auto {
+        if p.aspect.is_none() {
+            // While pixels are absent or still decoding, Rune's `pixel_aspect` sees 0×0 pixels and
+            // cannot size the unset side; supply the header's aspect ratio so layout resolves a
+            // non-zero box (firing `on_layout_tx` to schedule the drawn-size decode). Once pixels
+            // land, drop our ratio if the set side has min/max clamps so Rune's `Picture::Measured`
+            // computes the exact post-clamp aspect size.
+            let is_full = |s: &Option<crate::props::Size>| matches!(s, Some(crate::props::Size::Str(v)) if v == "full");
+            let set_side_clamped = if dh == Dim::Auto {
+                p.min_w.is_some() || (p.max_w.is_some() && !(is_full(&p.w) && is_full(&p.max_w)))
+            } else {
+                p.min_h.is_some() || (p.max_h.is_some() && !(is_full(&p.h) && is_full(&p.max_h)))
+            };
+            if let Some([w, h]) = natural {
+                if !has_ready_pixels || !set_side_clamped {
+                    e = e.aspect_ratio(w / h);
+                }
+                if !has_ready_pixels && set_side_clamped && let Some(img) = &img {
+                    rebuild_when_decoded(n, img);
+                }
+            } else if let Some(img) = &img {
+                // One side set without header dimensions: rebuild once decoded so Rune sizes from pixels.
+                rebuild_when_decoded(n, img);
+            }
+        } else if natural.is_none() && let Some(img) = &img {
             rebuild_when_decoded(n, img);
         }
     }
@@ -1031,6 +1058,7 @@ pub fn forget(n: u32) {
     SHAPES.with(|m| m.borrow_mut().remove(&n));
     SIZING.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
+    TRACKED.with(|t| t.borrow_mut().remove(&n));
 }
 
 pub fn markdown(n: u32, p: &Props) -> El {

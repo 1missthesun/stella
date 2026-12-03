@@ -121,13 +121,15 @@ export const STATIC_MANAGED_MODEL_PRICE_OVERRIDES: Record<
   string,
   StaticManagedModelPrice
 > = {
+  // The 1017 release on DeepInfra's FP8 endpoint, which Stella pins first (model.ts).
   "deepseek/deepseek-v4.1-flash": {
     sourceProvider: "openrouter",
-    sourceModelId: "deepseek-v4.1-flash",
-    inputPerMillionUsd: 0.02,
-    outputPerMillionUsd: 0.45,
-    cacheReadPerMillionUsd: 0.003,
-    reasoningPerMillionUsd: 0.45,
+    sourceModelId: "deepseek/deepseek-v4.1-flash-1017",
+    inputPerMillionUsd: 0.098,
+    outputPerMillionUsd: 0.294,
+    cacheReadPerMillionUsd: 0.00294,
+    cacheWritePerMillionUsd: 0,
+    reasoningPerMillionUsd: 0.294,
     modalitiesInput: ["text", "image"],
     modalitiesOutput: ["text"],
   },

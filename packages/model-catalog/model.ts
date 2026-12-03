@@ -74,7 +74,8 @@ export const DEEPSEEK_V4_FLASH_FIREWORKS_MODEL =
   "accounts/fireworks/models/deepseek-v4-flash-0731";
 export const DEEPSEEK_V4_FLASH_DIRECT_MODEL = "deepseek/deepseek-v4-flash";
 export const DEEPSEEK_V4_1_FLASH_MODEL = "deepseek/deepseek-v4.1-flash";
-export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 393_216;
+/** Same ceiling as Muse Ember, so a request's hold against the allowance stays as small. */
+export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 131_072;
 
 /**
  * DeepSeek V4.1 Flash's 2026-10-17 release, which OpenRouter lists apart from the
@@ -101,7 +102,7 @@ export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
 ] as const;
 
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
-  openai: { reasoningEffort: "xhigh" },
+  openai: { reasoningEffort: "high" },
   gateway: {
     order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
     only: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
@@ -109,6 +110,10 @@ export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
   },
 };
 
+/**
+ * Stella's own model on Free's chat and every plan's tasks, at high effort
+ * (DeepSeek's max/xhigh add cost without helping Stella's short tool steps).
+ */
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
   model: DEEPSEEK_V4_1_FLASH_MODEL,
   managedGatewayProvider: "openrouter",
@@ -140,7 +145,7 @@ export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
 export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
 
 /**
- * Stella's own model on Free's chat and every plan's tasks. Max is Muse Ember's
+ * Muse Ember, still selectable and served to conversations already on it. Max is its
  * top effort (Artificial Analysis Intelligence Index 36.1 at max, 34.2 at
  * xhigh). On Stella's short, heavily cached steps it reasons ~100-250 tokens a
  * call, so max costs ~18% more per call than medium.
@@ -305,17 +310,17 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: MUSE_EMBER_MODEL_CONFIG,
-  priority: MUSE_EMBER_MODEL_CONFIG,
-  light: MUSE_EMBER_MODEL_CONFIG,
-  builder: MUSE_EMBER_MODEL_CONFIG,
-  designer: MUSE_EMBER_MODEL_CONFIG,
-  vision: MUSE_EMBER_MODEL_CONFIG,
-  max: MUSE_EMBER_MODEL_CONFIG,
+  standard: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  priority: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  light: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  builder: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  designer: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  vision: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
+  max: DEEPSEEK_V4_FLASH_MODEL_CONFIG,
 };
 
 /**
- * Paid plans' smarter model is the "standard" mode. "light" stays Muse Ember
+ * Paid plans' smarter model is the "standard" mode. "light" stays DeepSeek
  * everywhere: Free runs on it, every plan's tasks run on it, and paid plans
  * start new conversations on it near a limit.
  */
@@ -334,8 +339,8 @@ const AUDIENCE_MODE_OVERRIDES: Record<
 };
 
 /**
- * The main chat and the tasks it starts, per plan: Free on Muse Ember for both;
- * Plus, Pro and Max with a Terra main chat over Muse Ember tasks, the plans
+ * The main chat and the tasks it starts, per plan: Free on DeepSeek for both;
+ * Plus, Pro and Max with a Terra main chat over DeepSeek tasks, the plans
  * differing only in how much use they include.
  */
 const AUDIENCE_AGENT_MODE_OVERRIDES: Partial<
@@ -541,7 +546,7 @@ export function isModelMode(value: string): value is ModelMode {
   return Object.prototype.hasOwnProperty.call(BASE_MODE_CONFIGS, value);
 }
 
-export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL] as const;
+export const ADDITIONAL_MANAGED_MODEL_IDS = [GPT_6_1_TERRA_MODEL, MUSE_EMBER_MODEL] as const;
 
 export function listManagedModelIds(): string[] {
   const modelIds = new Set<string>();

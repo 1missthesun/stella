@@ -13,8 +13,10 @@ import { UserMessageBody } from "./UserMessageBody";
 
 /** Points per dither block: the bubble's field is a grid of these. */
 const DITHER_CELL = 3;
-/** The field's ink, a share of the bubble's text colour, so the label over it reads first. */
-const DITHER_INK = 0.5;
+/** The field's ink, a share of the bubble's text colour: low enough that it reads as texture on the bubble, not a light. */
+const DITHER_INK = 0.3;
+/** The label's share of the text colour, over the field. */
+const LABEL_INK = 0.72;
 const LABEL = { size: 12, weight: 500, lineHeight: 16, tracking: APP_TRACKING };
 /** Room the label needs beyond its own width before it shows (a one-word dictation's bubble is too narrow for it). */
 const LABEL_ROOM = 20;
@@ -26,6 +28,16 @@ const GONE_AT_ONCE = { opacity: 0, dur: 0.01 } as const;
 
 /** How long the field takes to fade out in place before the bubble turns into the text. */
 export const WAVE_OUT_MS = 110;
+/**
+ * How long a sent dictation's bubble stays plain before its field shows. Its transcript usually
+ * lands first (in the app ~90–180 ms after Send, the bubble drawn ~35 ms after it), so most sends
+ * go from an empty bubble straight to their text and never flash a field they had no time to show.
+ */
+export const FIELD_DELAY_MS = 260;
+/** The field fading in from the bubble's colour, gently. */
+const FIELD_IN_MS = 280;
+/** Once it has started to show, the field stays at least this long (its fade-in included), so it never blinks. */
+export const FIELD_MIN_MS = 600;
 
 /**
  * The waveform in ordered dither (`voiceDitherPath`), filling the bubble: stepped at
@@ -58,7 +70,7 @@ function VoiceDither({ w, h, clear }: { w: number; h: number; clear: DitherClear
  * (`onRetrySize`) so the bubble is never smaller than it. `size`, the field's size when the row
  * already knows it, draws the field in the same frame as the bubble rather than a layout later.
  */
-export function VoicePlaceholder({ id, shape, h, size, overflows, fading = false, failed = false, onRetrySize }: { id: string; shape: string; h?: number; size?: { w: number; h: number }; overflows?: boolean; fading?: boolean; failed?: boolean; onRetrySize?: (size: { w: number; h: number }) => void }) {
+export function VoicePlaceholder({ id, shape, h, size, overflows, shown = true, fading = false, failed = false, onRetrySize }: { id: string; shape: string; h?: number; size?: { w: number; h: number }; overflows?: boolean; shown?: boolean; fading?: boolean; failed?: boolean; onRetrySize?: (size: { w: number; h: number }) => void }) {
   const t = useT();
   const tokens = useTokens();
   const [measured, setField] = useState<{ w: number; h: number } | null>(null);
@@ -78,13 +90,13 @@ export function VoicePlaceholder({ id, shape, h, size, overflows, fading = false
             </box>
           </box>
         ) : (
-          <box key="field" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert role="img" label={t("features.dictation.voiceBubble.transcribing")} exit={GONE_AT_ONCE} opacity={fading ? 0 : 1} motion={{ dur: WAVE_OUT_MS / 1000, bounce: 0 }}>
-            {field ? (
+          <box key="field" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert role="img" label={t("features.dictation.voiceBubble.transcribing")} exit={GONE_AT_ONCE} opacity={shown && !fading ? 1 : 0} motion={{ dur: (fading ? WAVE_OUT_MS : FIELD_IN_MS) / 1000, bounce: 0 }}>
+            {field && (shown || fading) ? (
               <box absolute={{ left: 0, top: 0 }}>
                 <VoiceDither w={field.w} h={field.h} clear={clear} />
               </box>
             ) : null}
-            <text {...LABEL} nowrap color={tokens.c.chatUserBubbleText} opacity={0.88} hidden={!fits} onSize={(r) => setLabelW(Math.ceil(r.w))}>
+            <text {...LABEL} nowrap color={tokens.c.chatUserBubbleText} opacity={LABEL_INK} hidden={!fits} onSize={(r) => setLabelW(Math.ceil(r.w))}>
               {label}
             </text>
           </box>
@@ -132,30 +144,50 @@ export function VoiceFailedMark({ id }: { id: string }) {
 export type VoiceMorph = {
   /** The row was a sent dictation: its bubble resizes to its text on a spring rather than at once. */
   wasVoice: boolean;
+  /** The bubble is still the dictation's, not yet its text (the transcript may be in while a shown field finishes). */
+  showsVoice: boolean;
+  /** Its field is showing (`FIELD_DELAY_MS` after the bubble appeared, while the transcript wasn't in). */
+  waveShown: boolean;
   /** The transcript is in and the field is fading out where it is, before the text fades in. */
   waveFading: boolean;
 };
 
 /**
- * A sent dictation's bubble turning into its message: the field fades out in place first
- * (`WAVE_OUT_MS`), then the text fades in, so the two are never drawn over each other. Decided
- * while rendering, so each step is on in the commit it starts.
+ * A sent dictation's bubble turning into its message. It starts plain; only when its transcript
+ * takes longer than `FIELD_DELAY_MS` does the field fade in, and then it stays at least
+ * `FIELD_MIN_MS` and fades out in place (`WAVE_OUT_MS`) before the text fades in, so the two are
+ * never drawn over each other. A transcript in before the field shows turns straight into its
+ * text. Decided while rendering, so each step is on in the commit it starts.
  */
 export function useVoiceMorph(voice: VoiceRowState | undefined): VoiceMorph {
   const [seen, setSeen] = useState<VoiceRowState | undefined>(voice);
   const [wasVoice, setWasVoice] = useState(Boolean(voice));
+  const [sentAt, setSentAt] = useState(() => (voice ? performance.now() : 0));
   const [landedAt, setLandedAt] = useState(0);
   const [, recheck] = useState(0);
   if (seen !== voice) {
     setSeen(voice);
-    if (voice) setWasVoice(true);
-    else if (seen && seen !== "leaving") setLandedAt(performance.now());
+    if (voice) {
+      setWasVoice(true);
+      if (!seen) setSentAt(performance.now());
+    } else if (seen && seen !== "leaving") setLandedAt(performance.now());
   }
-  const waveFading = landedAt > 0 && !voice && performance.now() - landedAt < WAVE_OUT_MS;
+  const now = performance.now();
+  const revealAt = sentAt + FIELD_DELAY_MS;
+  // Only a transcribing bubble grows a field; a failed one shows Retry at once, a leaving one goes.
+  const waiting = voice === "transcribing";
+  // The transcript came in after the field had started to show: it stays its minimum, then fades out.
+  const wasShown = landedAt > 0 && !voice && sentAt > 0 && landedAt >= revealAt;
+  const fadeAt = wasShown ? Math.max(landedAt, revealAt + FIELD_MIN_MS) : 0;
+  const holding = wasShown && now < fadeAt;
+  const waveFading = wasShown && now >= fadeAt && now < fadeAt + WAVE_OUT_MS;
+  const waveShown = (waiting && sentAt > 0 && now >= revealAt) || holding;
+  // The next moment one of these changes.
+  const next = waiting && now < revealAt ? revealAt : holding ? fadeAt : waveFading ? fadeAt + WAVE_OUT_MS : 0;
   useEffect(() => {
-    if (!waveFading) return;
-    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, WAVE_OUT_MS - (performance.now() - landedAt)) + 8);
+    if (!next) return undefined;
+    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, next - performance.now()) + 8);
     return () => clearTimeout(timer);
-  }, [landedAt, waveFading]);
-  return { wasVoice: wasVoice || Boolean(voice), waveFading };
+  }, [next]);
+  return { wasVoice: wasVoice || Boolean(voice), showsVoice: Boolean(voice) || holding || waveFading, waveShown, waveFading };
 }

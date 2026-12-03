@@ -299,16 +299,15 @@ export const UserMessageRow = memo(
     // (`useSentRowRising`), and fading in would show them through it. It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
     // A dictation sent before its transcript (`voiceSends`): its bubble is laid out at the size
-    // its message is expected to have and shows the dither field, which fades out where it is once
-    // the transcript lands; then the text fades in. It stays one bubble throughout: when the guess
+    // its message is expected to have, plain at first; the dither field fades in only if the
+    // transcript is slow (`useVoiceMorph`), and fades out where it is once it lands; then the text fades in. It stays one bubble throughout: when the guess
     // was off, it eases to the text's size frame by frame (a chat row snaps the heights inside it,
     // and a layout spring restarted every frame by the height would stall), sized from a copy of
     // its contents laid out beside it but not drawn, while the text keeps its final width.
     const voice = row.voice;
     // What it was laid out with stays while it fades out, after the row has its text.
     const voiceShape = useLastDefined(row.voiceShape) ?? "";
-    const { wasVoice, waveFading } = useVoiceMorph(voice);
-    const showsVoice = Boolean(voice) || waveFading;
+    const { wasVoice, showsVoice, waveShown, waveFading } = useVoiceMorph(voice);
     // Its size comes from a copy of its contents measured beside it (`UserMessageMeasure`), of the
     // text from when the transcript lands: the bubble starts settling while the field fades out, and
     // its size is known before the text shows.
@@ -459,6 +458,7 @@ export const UserMessageRow = memo(
                       h={sized ? eased.h - surface.user.py * 2 : undefined}
                       size={sized ? { w: eased.w - surface.user.px * 2, h: eased.h - surface.user.py * 2 } : undefined}
                       overflows={measure?.overflows}
+                      shown={waveShown}
                       fading={waveFading}
                       failed={failed}
                       onRetrySize={setRetrySize}

@@ -30,7 +30,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
       },
       {
         title: "Your whole Claude plan.",
-        body: "Stella runs on the Claude Pro or Max plan you already pay for. One sign-in and Claude can work in your game folders. Nothing extra to pay.",
+        body: "Stella runs on the Claude Pro, Max or Ultra plan you already pay for. One sign-in and Claude can work in your game folders. Nothing extra to pay.",
       },
       {
         title: "Fixes, too.",
@@ -40,7 +40,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
     guides: ["game-mods/mod-skyrim", "game-mods/gta-5-mods-not-working", "game-mods/ai-mod-maker", "game-mods/mod-baldurs-gate-3", "game-mods/install-minecraft-mods", "game-mods/mod-stardew-valley"],
     questions: [
       { q: "Can Claude install mods for me?", a: "Yes, when it runs through Stella on your computer. Tell it the game and the mods, and they're in when you start the game." },
-      { q: "Which Claude plan do I need?", a: "Claude Pro or Max. Stella uses it through Claude Code, Anthropic's own tool, and sets that up for you." },
+      { q: "Which Claude plan do I need?", a: "Pro, Max or Ultra, or a Team or Enterprise seat: any plan with Claude Code. Stella uses it through Claude Code, Anthropic's own tool, and sets that up for you." },
     ],
   },
   {
@@ -69,7 +69,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
       },
       {
         title: "Your whole Claude plan.",
-        body: "Stella runs on the Claude Pro or Max plan you already pay for. One sign-in and Claude can open files on your computer. Nothing extra to pay.",
+        body: "Stella runs on the Claude Pro, Max or Ultra plan you already pay for. One sign-in and Claude can open files on your computer. Nothing extra to pay.",
       },
       {
         title: "Changes you can use.",
@@ -107,7 +107,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
       },
       {
         title: "Your whole Claude plan.",
-        body: "Stella runs on the Claude Pro or Max plan you already pay for. One sign-in and Claude can work in your ComfyUI. Nothing extra to pay.",
+        body: "Stella runs on the Claude Pro, Max or Ultra plan you already pay for. One sign-in and Claude can work in your ComfyUI. Nothing extra to pay.",
       },
       {
         title: "From nothing to images.",
@@ -145,7 +145,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
       },
       {
         title: "Your whole Claude plan.",
-        body: "Stella runs on the Claude Pro or Max plan you already pay for. One sign-in and Claude can set up games on your computer. Nothing extra to pay.",
+        body: "Stella runs on the Claude Pro, Max or Ultra plan you already pay for. One sign-in and Claude can set up games on your computer. Nothing extra to pay.",
       },
       {
         title: "Stutter, black screens and saves.",
@@ -183,7 +183,7 @@ export const MODEL_PAGES_DATA: ModelPage[] = [
       },
       {
         title: "Your whole Claude plan.",
-        body: "Stella runs on the Claude Pro or Max plan you already pay for. One sign-in and Claude can work on your PC. Nothing extra to pay.",
+        body: "Stella runs on the Claude Pro, Max or Ultra plan you already pay for. One sign-in and Claude can work on your PC. Nothing extra to pay.",
       },
       {
         title: "Ask like you'd ask a friend.",

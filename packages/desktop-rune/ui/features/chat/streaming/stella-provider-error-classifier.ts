@@ -299,7 +299,7 @@ const includesAny = (
   matchers: readonly string[],
 ): boolean => matchers.some((matcher) => normalized.includes(matcher))
 
-// An engine's own mark in front of its error text, e.g. "[claude-code/process-ended] ".
+// Stella's own engine mark in front of its error text, e.g. "[claude-code/process-ended] ".
 const ENGINE_MARK = /^\s*\[([a-z-]+)\/([a-z-]+)\]\s*/
 
 const withoutEngineMark = (text: string): string =>
@@ -684,12 +684,103 @@ const TURN_ERROR_CAUSE_CODES = [
 const causeToken = (value: string): string =>
   value.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'none'
 
+// Fixed sentences Stella's providers, pi's model SDK paths and Stella's own
+// start path use for failures that carry no status or error code.
+const TURN_ERROR_SHAPES: readonly (readonly [string, string])[] = [
+  ['no api key for provider', 'no_api_key'],
+  ['stream ended before a terminal response event', 'stream_unterminated'],
+  ['stream ended without a stop reason', 'no_stop_reason'],
+  ['completed with an unfinished tool call', 'unfinished_tool_call'],
+  ['unhandled stop reason', 'unhandled_stop_reason'],
+  ['an unknown error occurred', 'unknown_error'],
+  ['connection error', 'connection_error'],
+  ["chatgpt didn't answer", 'no_answer'],
+  ['ran out of room while thinking', 'ran_out_thinking'],
+  ['stella gateway returned a malformed', 'gateway_malformed'],
+  ['stella provider cannot serve', 'stella_unservable'],
+  ['model catalog names no gateway', 'no_gateway'],
+  ["isn't a model stella can run", 'model_not_runnable'],
+  ['it was not opened on the', 'wrong_engine'],
+  ['no other model to continue with', 'no_fallback_model'],
+]
+
+// Generic stream failures (a Responses stream's error event, an incomplete
+// response): read after the classifier's phrases, which name them better.
+const LATE_SHAPES: readonly (readonly [string, string])[] = [
+  ['response incomplete', 'response_incomplete'],
+  ['error code', 'stream_error_event'],
+]
+
+// Every fixed phrase the classifier reads a kind from: the one a message
+// matched names its cause when nothing more specific does.
+const CLASSIFIER_PHRASES: readonly string[] = [
+  ...signInRequiredMatchers,
+  ...chatGptUsageLimitCodes,
+  ...chatGptPlanUnavailableCodes,
+  ...chatGptSignInRefusedMatchers,
+  ...modelMissingMatchers,
+  ...claudeUsageLimitMatchers,
+  ...providerUsageLimitMatchers,
+  ...chatGptAuthMatchers,
+  ...rateLimitMatchers,
+  ...stellaRateLimitMatchers,
+  ...authMatchers,
+  ...providerCredentialMatchers,
+  ...modelRestrictionMatchers,
+  ...contextLimitMatchers,
+  ...contentBlockedMatchers,
+  ...timeoutMatchers,
+  ...networkMatchers,
+  ...serviceUnavailableMatchers,
+  ...malformedRequestMatchers,
+]
+
+// A JavaScript error's own class name ("TypeError: …").
+const JS_ERROR_CLASS = /\b(type|reference|syntax|range|abort|dom|uri)error\b/
+
+/**
+ * A short fingerprint of a message no list above knows, so the same failure
+ * still groups across installs without its text leaving the computer:
+ * FNV-1a over the first line with ids, numbers, paths, URLs and quoted parts
+ * taken out. Compute one for a candidate message to name it.
+ */
+export const turnErrorSignature = (reason: string): string => {
+  const shape = withoutEngineMark(reason.toLowerCase())
+    .split(CHATGPT_PLAN_ERROR_MARK)
+    .join('')
+    .split('\n', 1)[0]!
+    .replace(/https?:\/\/\S+/g, 'url')
+    .replace(/(?:[a-z]:)?[\\/][^\s:'"`()]+/g, 'path')
+    .replace(/(['"`])[^'"`]*\1/g, 'q')
+    .replace(/[0-9a-f]{8,}(?:-[0-9a-f]{4,})*/g, 'id')
+    .replace(/\d+/g, 'n')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160)
+  let hash = 0x811c9dc5
+  for (let index = 0; index < shape.length; index += 1) {
+    hash ^= shape.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `sig_${hash.toString(16).padStart(8, '0').slice(0, 7)}`
+}
+
+/** Where a failure happened, when the message alone can't say. */
+export type TurnErrorOrigin = 'start'
+
 /**
  * A coarse, text-free cause for a turn error's count: where the message came
- * from, its HTTP status and the first known error code in it, e.g.
- * "mint:429:rate_limited", "relay:402:budget_exhausted", "none:none:none".
+ * from, its HTTP status and what it says went wrong, e.g.
+ * "mint:429:rate_limited", "relay:402:budget_exhausted",
+ * "claude_code:none:process_ended", "chatgpt:none:stream_unterminated".
+ * Every failure names one: a known code, the engine's own reason, a fixed
+ * sentence, the classifier's phrase, a JavaScript error class, or else the
+ * message's fingerprint (turnErrorSignature).
  */
-export const turnErrorCause = (reason: string | null | undefined): string => {
+export const turnErrorCause = (
+  reason: string | null | undefined,
+  origin?: TurnErrorOrigin,
+): string => {
   const normalized = (reason ?? '').trim().toLowerCase()
   const source = normalized.includes('[local-model/')
     ? 'local'
@@ -707,15 +798,20 @@ export const turnErrorCause = (reason: string | null | undefined): string => {
           ? 'codex'
           : normalized.includes('stella model gateway') || normalized.includes('capability')
             ? 'gateway'
-            : normalized
-              ? 'other'
-              : 'empty'
+            : origin ?? (normalized ? 'other' : 'empty')
   const status = statusCodeFromError(normalized)
-  const code =
-    TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate)) ??
-    // The engine's own reason when the text names no known code
-    // ("[claude-code/process-ended] …" → process_ended): only Stella's own
-    // marks, never a look-alike in a provider's text.
-    engineFailureMarkOf(normalized)?.reason
-  return `${source}:${status ?? 'none'}:${code ? causeToken(code) : 'none'}`
+  // Only Stella's own marks and fixed phrases name a cause: nothing of the
+  // message's own words leaves the computer except as a fingerprint.
+  const mark = engineFailureMarkOf(normalized)?.reason
+  const known = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
+  const code = !normalized
+    ? 'no_text'
+    : known ??
+      (mark && mark !== 'failed' ? mark : undefined) ??
+      TURN_ERROR_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
+      CLASSIFIER_PHRASES.find((phrase) => normalized.includes(phrase)) ??
+      LATE_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
+      JS_ERROR_CLASS.exec(normalized)?.[0] ??
+      turnErrorSignature(normalized)
+  return `${source}:${status ?? 'none'}:${causeToken(code)}`
 }

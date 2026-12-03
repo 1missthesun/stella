@@ -161,7 +161,7 @@ export function useLocalAgentStream({
             kind: needsEngineToSend(reason)
               ? "no-engine"
               : classifyStellaProviderError(reason).kind,
-            cause: turnErrorCause(reason),
+            cause: turnErrorCause(reason, "start"),
           });
         }
         if (needsEngineToSend(reason)) {

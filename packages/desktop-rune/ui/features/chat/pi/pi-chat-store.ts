@@ -208,11 +208,14 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[], r
     if (message?.role !== "assistant") continue;
     if (isSafeguardBlock(message)) continue;
     if (message.stopReason === "error") {
-      recordAnonymousCount({
-        type: "turn_error",
-        kind: classifyStellaProviderError(message.errorMessage ?? null).kind,
-        cause: turnErrorCause(message.errorMessage ?? null),
-      });
+      // Counted where the turn ends: an attempt the runtime asks again isn't a failed turn.
+      if (!askingAgain) {
+        recordAnonymousCount({
+          type: "turn_error",
+          kind: classifyStellaProviderError(message.errorMessage ?? null).kind,
+          cause: turnErrorCause(message.errorMessage ?? null),
+        });
+      }
       if (!askingAgain && !presentAllowanceConnectPlan(message.errorMessage ?? null, conversationId)) {
         presentStellaProviderError(message.errorMessage ?? null, {
           conversationId,

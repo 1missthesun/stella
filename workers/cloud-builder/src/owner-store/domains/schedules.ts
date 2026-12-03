@@ -407,6 +407,45 @@ export const SCHEDULES_SCRIPT_REV_MIGRATION = {
   statements: [`ALTER TABLE schedules ADD COLUMN script_rev TEXT`],
 };
 
+/**
+ * `script_alone_rev`: a script revision that broke its shared watch worker or changed something every watch there
+ * shares; while the script is unchanged it runs in a worker of its own. `schedule_watch_generation` goes up whenever
+ * the account's watch scripts or which of them run do, so a check names its shared worker without reading them all.
+ */
+export const SCHEDULES_WATCH_WORKERS_MIGRATION = {
+  id: "schedules.19-watch-workers",
+  statements: [
+    `ALTER TABLE schedules ADD COLUMN script_alone_rev TEXT`,
+    `CREATE TABLE schedule_watch_generation (
+       id INTEGER PRIMARY KEY CHECK (id = 1),
+       generation INTEGER NOT NULL
+     )`,
+    // Starts anywhere, so a store made again under the same account never repeats an old one's numbers.
+    `INSERT INTO schedule_watch_generation (id, generation) VALUES (1, abs(random() % 1000000000000))`,
+    `CREATE TRIGGER schedule_watch_insert AFTER INSERT ON schedules WHEN NEW.kind = 'watch'
+     BEGIN
+       UPDATE schedule_watch_generation SET generation = generation + 1 WHERE id = 1;
+     END`,
+    `CREATE TRIGGER schedule_watch_delete AFTER DELETE ON schedules WHEN OLD.kind = 'watch'
+     BEGIN
+       UPDATE schedule_watch_generation SET generation = generation + 1 WHERE id = 1;
+     END`,
+    `CREATE TRIGGER schedule_watch_update AFTER UPDATE OF kind, status, script, script_rev, script_alone_rev ON schedules
+     WHEN (OLD.kind = 'watch' OR NEW.kind = 'watch')
+       AND (OLD.kind IS NOT NEW.kind OR OLD.status IS NOT NEW.status OR OLD.script_rev IS NOT NEW.script_rev
+         OR OLD.script_alone_rev IS NOT NEW.script_alone_rev OR OLD.script IS NOT NEW.script)
+     BEGIN
+       UPDATE schedule_watch_generation SET generation = generation + 1 WHERE id = 1;
+     END`,
+  ],
+};
+
+/**
+ * An event a watch script was given, before its answer is stored: an event found `running` later was cut off
+ * mid-check (the store restarted), so it is never given to the script again.
+ */
+const EVENT_RUNNING = "running";
+
 type Row = {
   schedule_id: string;
   kind: string;
@@ -415,6 +454,7 @@ type Row = {
   once: number;
   script: string | null;
   script_rev: string | null;
+  script_alone_rev: string | null;
   state_json: string | null;
   pending_finding: string | null;
   last_check_at: number | null;
@@ -634,14 +674,25 @@ const zoneField = (scheduleJson: string, ownerZone?: string): { zone?: string } 
 const readRow = (db: OwnerDbReader, scheduleId: string): Row | null =>
   db.one<Row>("SELECT * FROM schedules WHERE schedule_id = ?", scheduleId);
 
-/** The account's saved watch scripts, which share one watch worker. */
+type WatchMember = { scheduleId: string; rev: string; alone: boolean };
+/** Each account's watch list as of a generation: a check reads one row, not every watch, while nothing changed. */
+const watchMembers = new Map<string, { generation: number; members: WatchMember[] }>();
+const WATCH_MEMBERS_OWNERS_MAX = 64;
+
+/** The account's saved watch scripts, which share watch workers. */
 const watchBundle = (ctx: OwnerContext): WatchBundleSource => ({
   members: async () => {
-    const rows = ctx.db.all<{ schedule_id: string; script_rev: string | null }>(
-      `SELECT schedule_id, script_rev FROM schedules
+    const generation = ctx.db.one<{ generation: number }>(
+      "SELECT generation FROM schedule_watch_generation WHERE id = 1",
+    )?.generation ?? -1;
+    const known = watchMembers.get(ctx.ownerId);
+    if (known && known.generation === generation && generation !== -1) return known.members;
+    const rows = ctx.db.all<{ schedule_id: string; script_rev: string | null; script_alone_rev: string | null }>(
+      `SELECT schedule_id, script_rev, script_alone_rev FROM schedules
         WHERE kind = 'watch' AND script IS NOT NULL AND status IN ('active', 'paused')`,
     );
-    const members: Array<{ scheduleId: string; rev: string }> = [];
+    const members: WatchMember[] = [];
+    let backfilled = false;
     for (const row of rows) {
       let rev = row.script_rev;
       if (!rev) {
@@ -657,8 +708,18 @@ const watchBundle = (ctx: OwnerContext): WatchBundleSource => ({
           row.schedule_id,
           script,
         );
+        backfilled = true;
       }
-      members.push({ scheduleId: row.schedule_id, rev });
+      members.push({ scheduleId: row.schedule_id, rev, alone: row.script_alone_rev === rev });
+    }
+    // A backfill moved the generation on; the next check reads it again and keeps that.
+    if (!backfilled && generation !== -1) {
+      watchMembers.delete(ctx.ownerId);
+      if (watchMembers.size >= WATCH_MEMBERS_OWNERS_MAX) {
+        const oldest = watchMembers.keys().next().value;
+        if (oldest !== undefined) watchMembers.delete(oldest);
+      }
+      watchMembers.set(ctx.ownerId, { generation, members });
     }
     return members;
   },
@@ -677,6 +738,9 @@ const watchBundle = (ctx: OwnerContext): WatchBundleSource => ({
   },
   stale: (scheduleId) => {
     ctx.db.run("UPDATE schedules SET script_rev = NULL WHERE schedule_id = ?", scheduleId);
+  },
+  isolate: (scheduleId, rev) => {
+    ctx.db.run("UPDATE schedules SET script_alone_rev = ? WHERE schedule_id = ?", rev, scheduleId);
   },
 });
 
@@ -782,6 +846,12 @@ const listRows = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }):
       SCHEDULES_MAX * 2,
     )
     .map((row) => toScheduleRow(row, zone, onComputer, ctx.env.CLOUD_BUILDER_PUBLIC_URL));
+};
+
+/** One schedule by id, live or already ran: what a lookup by id shows. */
+const listedRow = (ctx: { db: OwnerDbReader; env: Cloudflare.Env; now: number }, scheduleId: string): ScheduleRow | null => {
+  const row = ctx.db.one<ListedRow>(`SELECT ${LISTED_COLUMNS} FROM schedules WHERE schedule_id = ?`, scheduleId);
+  return row ? toScheduleRow(row, readZone(ctx.db).zone, computerOnly(ctx), ctx.env.CLOUD_BUILDER_PUBLIC_URL) : null;
 };
 
 const bad = (message: string): never => {
@@ -1272,6 +1342,7 @@ const createSchedule = async (
         once: once ? 1 : 0,
         script,
         script_rev: scriptRev,
+        script_alone_rev: null,
         state_json: first?.stateJson ?? null,
         pending_finding: null,
         last_check_at: first && !on ? ctx.now : null,
@@ -1450,6 +1521,14 @@ const updateSchedule = async (
         bad("This one already ran. Give it a new time to run it again.");
       }
       const status = input.status ?? (ran && schedule ? "active" : row.status);
+      if (ran && status !== "done") {
+        // Running again puts it back among the live ones, which the limit counts.
+        const live =
+          ctx.db.one<{ n: number }>("SELECT COUNT(*) AS n FROM schedules WHERE status IN ('active', 'paused')")?.n ?? 0;
+        if (live >= SCHEDULES_MAX) {
+          bad(`You already have ${SCHEDULES_MAX} schedules. Remove one before running this one again.`);
+        }
+      }
       if (event) {
         // What a paused watch held is not delivered late: it starts listening afresh.
         if (status !== "active") ctx.db.run("DELETE FROM schedule_events WHERE schedule_id = ? AND state = 'pending'", row.schedule_id);
@@ -1796,7 +1875,13 @@ const toolParser = object({
 const scheduleTool = async (ctx: OwnerContext, raw: unknown): Promise<ScheduleToolResult> => {
   const args = toolParser(raw);
   const list = (): ScheduleRow[] => listRows(ctx);
-  if (args.action === "list") return { ok: true, replayed: false, schedules: list() };
+  if (args.action === "list") {
+    if (args.scheduleId) {
+      const one = listedRow(ctx, args.scheduleId);
+      return { ok: true, replayed: false, schedules: one ? [one] : [] };
+    }
+    return { ok: true, replayed: false, schedules: list() };
+  }
   if (!args.requestId) bad("requestId is required for schedule changes.");
   const requestId = args.requestId!;
   if (args.action === "create") {
@@ -3285,6 +3370,21 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
   const parts = row.pending_finding ? [row.pending_finding] : [];
   let stateJson = row.state_json;
   let failure = "";
+  // Given to the script by a check the store never heard back from: it may have acted on them, so they aren't
+  // given again.
+  const cut = ctx.db.all<{ event_id: string }>(
+    "SELECT event_id FROM schedule_events WHERE schedule_id = ? AND state = ?",
+    scheduleId,
+    EVENT_RUNNING,
+  );
+  if (cut.length > 0) {
+    ctx.db.run(
+      "UPDATE schedule_events SET state = 'done', payload_json = NULL WHERE schedule_id = ? AND state = ?",
+      scheduleId,
+      EVENT_RUNNING,
+    );
+    failure = `The check of ${cut.length === 1 ? "an event" : `${cut.length} events`} was cut off before it answered; ${cut.length === 1 ? "it isn't" : "they aren't"} checked again, since the script may already have acted on ${cut.length === 1 ? "it" : "them"}.`;
+  }
   const events = ctx.db.all<{ event_id: string; payload_json: string | null; attempts: number }>(
     `SELECT event_id, payload_json, attempts FROM schedule_events
       WHERE schedule_id = ? AND state = 'pending' ORDER BY received_at, rowid LIMIT ?`,
@@ -3311,6 +3411,20 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
     }
     let part = "";
     if (row.script) {
+      // Stored before the script sees the event: whatever happens next, it is given to the script at most once.
+      // A fire taken over after its lease may still be checking: an event it already took is left to it.
+      const claimed = ctx.db.one<{ state: string }>(
+        "SELECT state FROM schedule_events WHERE schedule_id = ? AND event_id = ?",
+        scheduleId,
+        entry.event_id,
+      );
+      if (claimed?.state !== "pending") continue;
+      ctx.db.run(
+        "UPDATE schedule_events SET state = ?, attempts = attempts + 1 WHERE schedule_id = ? AND event_id = ?",
+        EVENT_RUNNING,
+        scheduleId,
+        entry.event_id,
+      );
       const run = await runWatchCheck(ctx.env, {
         ownerId: ctx.ownerId,
         scheduleId,
@@ -3322,19 +3436,24 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       const current = readRow(ctx.db, scheduleId);
       if (!current) return { stop: true };
       if (current.script !== row.script) {
-        // Its script was replaced meanwhile: the events it still holds go through the new one.
+        // Its script was replaced meanwhile: this event was handled by the old one, and the events it still holds
+        // go through the new one.
+        if (run.ok || !run.notRun) done(entry.event_id);
+        else ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
+        if (run.ok && run.found) {
+          const found = clipFinding([...parts, run.found].join("\n\n"));
+          ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
+        }
         finishFire(ctx, scheduleId, fireId, {});
         return { stop: true };
       }
       if (!run.ok) {
-        const attempts = entry.attempts + 1;
-        if (attempts >= EVENT_ATTEMPTS_MAX) done(entry.event_id);
-        ctx.db.run(
-          "UPDATE schedule_events SET attempts = ? WHERE schedule_id = ? AND event_id = ?",
-          attempts,
-          scheduleId,
-          entry.event_id,
-        );
+        // Only a check that never reached the script is tried again; one that did may have acted on the event.
+        if (run.notRun && entry.attempts + 1 < EVENT_ATTEMPTS_MAX) {
+          ctx.db.run("UPDATE schedule_events SET state = 'pending' WHERE schedule_id = ? AND event_id = ?", scheduleId, entry.event_id);
+        } else {
+          done(entry.event_id);
+        }
         ctx.db.run(
           "UPDATE schedules SET last_check_at = ?, failing_since = COALESCE(failing_since, ?) WHERE schedule_id = ?",
           ctx.now,
@@ -3612,6 +3731,7 @@ export const schedulesDomain = {
     SCHEDULES_EVENTS_MIGRATION,
     SCHEDULES_ABOUT_MIGRATION,
     SCHEDULES_SCRIPT_REV_MIGRATION,
+    SCHEDULES_WATCH_WORKERS_MIGRATION,
   ],
   views: {
     "schedules.list": {
@@ -3645,6 +3765,11 @@ export const schedulesDomain = {
         removeSchedule(ctx, args);
         return null;
       },
+    },
+    "schedules.get": {
+      scope: "owner",
+      parse: object({ scheduleId: string({ max: 128, pattern: ID_PATTERN }) }),
+      handler: (ctx: OwnerContext, args: ScheduleCalls["schedules.get"]["args"]) => listedRow(ctx, args.scheduleId),
     },
     "schedules.runNow": {
       scope: "owner",

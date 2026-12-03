@@ -566,9 +566,7 @@ export const toolResultFromOrchestrator = (
         : [],
     )
     .join("\n");
-  if (result.isError) {
-    return { error: text || "The tool failed." };
-  }
+  // A failure's pictures (what a broken view showed) come back with its error, as a success's do.
   const images: AuthorizedToolImage[] = content.flatMap((block) =>
     block?.type === "image" &&
     typeof block.data === "string" &&
@@ -583,7 +581,7 @@ export const toolResultFromOrchestrator = (
       : [],
   );
   return {
-    result: text,
+    ...(result.isError ? { error: text || "The tool failed." } : { result: text }),
     ...(images.length > 0 ? { [TOOL_RESULT_AUTHORIZED_IMAGES]: images } : {}),
   };
 };

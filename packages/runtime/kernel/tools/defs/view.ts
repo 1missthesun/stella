@@ -452,7 +452,18 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const helperBefore = helper ? await writeViewHelper(filePath, helper, stellaDataDir) : null;
       const dataPath = viewDataPath(filePath);
       const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
-      if (args.data !== undefined) await writeWhole(dataPath, JSON.stringify(args.data, null, 2));
+      const writtenData = args.data !== undefined ? JSON.stringify(args.data, null, 2) : null;
+      if (writtenData !== null) await writeWhole(dataPath, writtenData);
+      // A version that fails comes out again, so the file stays the last good version every device has;
+      // but only what this call wrote and the files still hold: a newer save or a restore since then is
+      // the view now, and stays.
+      const rollBack = async (): Promise<string> => {
+        if ((await fs.readFile(filePath, "utf8").catch(() => null)) !== source) return "\nA newer version of the view was saved meanwhile, so it stays as it is.";
+        if (writtenData !== null && (await fs.readFile(dataPath, "utf8").catch(() => null)) === writtenData) await putBack(dataPath, before.data);
+        await putBack(filePath, before.source);
+        await helperBefore?.putBack();
+        return "";
+      };
       // Write the source whole in one rename, so an open view never reads half a file.
       await writeWhole(filePath, source);
 
@@ -461,11 +472,8 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       const host = options.rendersHere && (await liveViewHost(stellaDataDir));
       const run = options.rendersHere ? await awaitViewStatus(filePath, source, host ? FIRST_RENDER_WAIT_MS : (options.statusWaitMs ?? 1500), { appear: host }) : null;
       if (run?.problem) {
-        // The version that failed comes out again, so the file stays the last good version every device has.
-        await putBack(filePath, before.source);
-        if (args.data !== undefined) await putBack(dataPath, before.data);
-        await helperBefore?.putBack();
-        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source), ...misused], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) };
+        const kept = await rollBack();
+        return { error: brokenView(title, [withLine(`${run.problem.phase}: ${run.problem.message}`, run.problem.line, source), ...misused], edited ? "with these edits it failed when it ran" : "it failed when it ran", edited !== null) + kept };
       }
       // A picture of the first screen as the user will see it, so the caller sees what it made (and
       // fixes what only shows on screen). What the view shows wrong while it is drawn (an error under
@@ -483,11 +491,9 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       // On disk too, so a `code` cell that called view attaches it by path.
       const image = pictured && "shot" in pictured ? viewShotImage(pictured.shot, pictured.path ?? (await keepViewShot(stellaDataDir, filePath, pictured.shot))) : null;
       if (shot?.problem) {
-        await putBack(filePath, before.source);
-        if (args.data !== undefined) await putBack(dataPath, before.data);
-        await helperBefore?.putBack();
+        const kept = await rollBack();
         return withViewShot(
-          { error: `${brokenView(title, [withLine(`${shot.problem.phase}: ${shot.problem.message}`, shot.problem.line, source), ...misused], edited ? "with these edits it showed an error when it drew" : "it showed an error when it drew", edited !== null)}\nThe picture attached is what the user would have seen.` },
+          { error: `${brokenView(title, [withLine(`${shot.problem.phase}: ${shot.problem.message}`, shot.problem.line, source), ...misused], edited ? "with these edits it showed an error when it drew" : "it showed an error when it drew", edited !== null)}\nThe picture attached is what the user would have seen.${kept}` },
           image,
         );
       }

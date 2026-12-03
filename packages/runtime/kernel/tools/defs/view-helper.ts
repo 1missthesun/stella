@@ -89,7 +89,7 @@ export async function readViewHelper(viewFile: string): Promise<ViewHelperArgs |
  * Writes the helper beside the App's file (replacing one in another language) and authorizes it: the
  * desktop runs a helper only while it matches what this recorded (@stella/views/helper-trust), so a
  * helper file that arrived any other way never runs. The record goes first, so the open App's reload of
- * the new file finds it trusted. `putBack` undoes both.
+ * the new file finds it trusted. `putBack` undoes both, unless a newer helper has been written since.
  */
 export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs, stellaDataDir: string): Promise<{ name: string; putBack: () => Promise<void> }> {
   const target = helperPath(viewFile, extensionOf(helper.language));
@@ -105,7 +105,9 @@ export async function writeViewHelper(viewFile: string, helper: ViewHelperArgs, 
   await fs.rename(`${target}.tmp`, target);
   return {
     name: path.basename(target),
+    // Only while the helper there is still this one: a newer save's stays.
     putBack: async () => {
+      if ((await fs.readFile(target, "utf8").catch(() => null)) !== helper.source) return;
       await fs.rm(target, { force: true });
       for (const [file, text] of before) await fs.writeFile(file, text, "utf8");
       await untrust();

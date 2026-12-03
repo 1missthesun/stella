@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { answerViewShot, viewShotDir, type ViewShotAnswer, type ViewShotRequest } from "@stella/views/files";
+import { answerViewShot, viewDataPath, viewShotDir, viewSourceHash, viewStatusPath, type ViewShotAnswer, type ViewShotRequest, type ViewStatusFile } from "@stella/views/files";
 import { VIEW_SHOT_HEIGHT, VIEW_SHOT_JPEG_QUALITY, VIEW_SHOT_PAD, VIEW_SHOT_SCALE, VIEW_SHOT_WIDTH, viewShotAlt, type ViewShotElement, type ViewShotProblem } from "@stella/views/shot";
 import { shrinkImage } from "./view-files";
 
@@ -33,21 +33,49 @@ const NO_WINDOW_MS = 2_500;
 /** A request older than this is an asker that gave up. */
 const STALE_MS = 30_000;
 
+/**
+ * Which version of a view is at its path right now: the source file (its text, and the inode and time
+ * a save or restore changes even when the text comes back the same), its data file, and the source the
+ * host's session runs. A picture is of the version asked for only when this is the same before the
+ * window draws it and after it captured it, with that version running.
+ */
+const versionAt = (filePath: string): { source: string; running: string; key: string } | null => {
+  try {
+    const file = statSync(filePath);
+    const source = viewSourceHash(readFileSync(filePath, "utf8"));
+    const data = statSync(viewDataPath(filePath), { throwIfNoEntry: false });
+    const running = (JSON.parse(readFileSync(viewStatusPath(filePath), "utf8")) as ViewStatusFile).source;
+    return { source, running, key: JSON.stringify([source, file.ino, file.mtimeMs, data ? [data.ino, data.mtimeMs] : null, running]) };
+  } catch {
+    return null;
+  }
+};
+
 export function createViewShots(dataDir: string) {
   const dir = viewShotDir(dataDir);
   const listeners: ((job: ViewShotJob) => void)[] = [];
   const waiting = new Map<string, { request: ViewShotRequest; timer: ReturnType<typeof setTimeout> }>();
   const seen = new Set<string>();
   const requests = new Map<string, ViewShotRequest>();
+  /** Each request's view version when its window started drawing it (versionAt). */
+  const versions = new Map<string, string>();
 
   const answer = (a: ViewShotAnswer) => {
     requests.delete(a.id);
+    versions.delete(a.id);
     return answerViewShot(dataDir, a).catch((error: unknown) => console.error(`[views] couldn't answer a picture request:`, error));
   };
 
   const hand = (request: ViewShotRequest) => {
     const listener = listeners.at(-1);
     if (!listener) return false;
+    // Only the version asked for is drawn: one saved or restored over it since gets no picture.
+    const version = versionAt(request.filePath);
+    if (!version || version.source !== request.source || version.running !== request.source) {
+      void answer({ id: request.id, ok: false, error: "the view changed before it was drawn (a newer save or a restore)" });
+      return true;
+    }
+    versions.set(request.id, version.key);
     requests.set(request.id, request);
     listener({ id: request.id, filePath: request.filePath, source: request.source, png: join(tmpdir(), `stella-view-shot-${process.pid}-${request.id}.png`) });
     return true;
@@ -116,6 +144,10 @@ export function createViewShots(dataDir: string) {
       const request = requests.get(id);
       if (!request) return;
       if (!drawn.ok) return void (await answer({ id, ok: false, error: drawn.error }));
+      if (versionAt(request.filePath)?.key !== versions.get(id)) {
+        if (existsSync(drawn.png)) rmSync(drawn.png, { force: true });
+        return void (await answer({ id, ok: false, error: "the view changed while it was drawn (a newer save or a restore)" }));
+      }
       try {
         const scale = drawn.scale || 1;
         // A short view gives a short picture, cut below the last thing drawn (measured in its pixels: a chart

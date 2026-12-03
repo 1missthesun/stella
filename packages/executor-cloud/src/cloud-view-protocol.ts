@@ -45,6 +45,8 @@ export type CloudViewDataResponse = { ok: true; updated: boolean; title: string;
 export type CloudViewShotRequest = {
   turnId: string;
   shot: true;
+  /** The view's slug: without data, it draws with the data that view already has (a save keeps it). */
+  slug?: string;
   title: string;
   source: string;
   data?: unknown;

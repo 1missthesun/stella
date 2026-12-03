@@ -226,8 +226,10 @@ const nestedValueForCode = (
   result: AgentToolResult<unknown>,
 ): unknown => {
   if (result.isError) {
+    // Its text is the error; a picture with it (what a broken view showed) rides with the code call's
+    // result like any other.
     throw new CloudCodeNestedToolError(
-      textOfContent(result.content) ?? `Nested tool "${rawName}" failed.`,
+      textOfContent(result.content.filter((block) => block.type === "text")) ?? `Nested tool "${rawName}" failed.`,
     );
   }
   // Pictures a tool returned ride with the code call's result as images (definitionForAgentTool lifts
@@ -307,10 +309,8 @@ const definitionForAgentTool = (
     const sink = lifted.get(context.executionId);
     if (sink) {
       collectLiftedMaps(result.details, sink.maps);
-      if (!result.isError) {
-        for (const block of result.content) {
-          if (block.type === "image" && sink.pictures.length < MAX_LIFTED_SCREENSHOTS) sink.pictures.push({ data: block.data, mimeType: block.mimeType });
-        }
+      for (const block of result.content) {
+        if (block.type === "image" && sink.pictures.length < MAX_LIFTED_SCREENSHOTS) sink.pictures.push({ data: block.data, mimeType: block.mimeType });
       }
       if (CHAT_SHOWN_TOOLS.has(tool.name)) {
         const shown = shownCallParts(tool.name, asRecord(input), result.details);

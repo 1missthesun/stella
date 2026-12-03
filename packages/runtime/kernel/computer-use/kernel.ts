@@ -33,6 +33,7 @@ import {
 import {
   nestedToolCallId,
   TOOL_RESULT_AUTHORIZED_IMAGES,
+  type AuthorizedToolImage,
   type CloudBrowserBridge,
   type ToolContext,
   type ToolProcessIdentity,
@@ -187,6 +188,8 @@ export type NodeReplCellObservation = Readonly<{
   error?: string;
   mapArtifacts?: readonly MapRouteArtifact[];
   shownCalls?: readonly CodeShownCall[];
+  /** Pictures nested tools returned since the last observation, delivered once. */
+  pictures?: readonly AuthorizedToolImage[];
   responseMeta?: BrowserUseResponseMeta;
 }>;
 
@@ -265,6 +268,7 @@ export type EvaluateOptions = {
   onResponseMeta?: (meta: BrowserUseResponseMeta) => void;
   onContent?: (item: NodeReplContentItem, cursor: number) => void;
   onShownCall?: (call: CodeShownCall) => void;
+  onPicture?: (image: AuthorizedToolImage) => void;
 };
 
 class KernelTerminatedError extends Error {
@@ -401,6 +405,8 @@ type ActiveEvaluation = {
   nextContentCursor: number;
   onContent?: (item: NodeReplContentItem, cursor: number) => void;
   onShownCall?: (call: CodeShownCall) => void;
+  /** A picture a nested tool returned (the view tool's first screen), its bytes kept for the code result. */
+  onPicture?: (image: AuthorizedToolImage) => void;
   browserActivity: {
     callCount: number;
     mutated: boolean;
@@ -1086,6 +1092,7 @@ class NodeReplKernel {
         options.onResponseMeta,
         options.onContent,
         options.onShownCall,
+        options.onPicture,
         connectorToolNames,
         current,
       );
@@ -1123,6 +1130,7 @@ class NodeReplKernel {
     onResponseMeta?: (meta: BrowserUseResponseMeta) => void,
     onContent?: (item: NodeReplContentItem, cursor: number) => void,
     onShownCall?: (call: CodeShownCall) => void,
+    onPicture?: (image: AuthorizedToolImage) => void,
     connectorToolNames: readonly string[] = [],
     connectorsCurrent = true,
   ): Promise<NodeReplEvaluationResult> {
@@ -1162,6 +1170,7 @@ class NodeReplKernel {
         onResponseMeta,
         onContent,
         onShownCall,
+        onPicture,
         content: [],
         nextContentCursor: 1,
         mapArtifacts: [],
@@ -2625,12 +2634,10 @@ class NodeReplKernel {
           );
         }
         active.onToolResult?.(result);
-        // A picture the tool returned (the view tool's first screen) comes back with the cell.
-        for (const image of result[TOOL_RESULT_AUTHORIZED_IMAGES] ?? []) {
-          if (!path.isAbsolute(image.sourcePath) || (image.mimeType !== "image/jpeg" && image.mimeType !== "image/png")) continue;
-          const attachments = active.browserActivity.screenshotAttachments;
-          if (!attachments.some((candidate) => candidate.path === image.sourcePath)) attachments.push({ path: image.sourcePath, mimeType: image.mimeType });
-        }
+        // A picture the tool returned (the view tool's first screen, or the error it drew) comes back
+        // with the cell as the tool's own bytes, whether the call succeeded or failed: every engine
+        // reads them from the code result, a sandboxed one included, with no file reopened by path.
+        for (const image of result[TOOL_RESULT_AUTHORIZED_IMAGES] ?? []) active.onPicture?.(image);
       }
       if (result.error) {
         const taught = teachArgumentError(
@@ -3186,6 +3193,8 @@ type NodeReplCellRecord = {
   settled: Promise<void>;
   shownCalls: CodeShownCall[];
   shownCallsDelivered: number;
+  pictures: AuthorizedToolImage[];
+  picturesDelivered: number;
 };
 
 const notifyCellObservers = (cell: NodeReplCellRecord): void => {
@@ -3418,6 +3427,8 @@ export class NodeReplKernelRegistry {
       settled: Promise.resolve(),
       shownCalls: [],
       shownCallsDelivered: 0,
+      pictures: [],
+      picturesDelivered: 0,
     };
     const callerOnContent = options.onContent;
     const evaluation = this.runKernelEvaluation(id, kernel, code, context, {
@@ -3433,6 +3444,9 @@ export class NodeReplKernelRegistry {
       },
       onShownCall: (call) => {
         cell.shownCalls.push(call);
+      },
+      onPicture: (image) => {
+        cell.pictures.push(image);
       },
     });
     cell.settled = evaluation.then(
@@ -3722,7 +3736,12 @@ export class NodeReplKernelRegistry {
     cell.deliveredCursor = Math.max(cell.deliveredCursor, cursor);
     const shownCalls = cell.shownCalls.slice(cell.shownCallsDelivered);
     cell.shownCallsDelivered = cell.shownCalls.length;
-    const shown = shownCalls.length > 0 ? { shownCalls } : {};
+    const pictures = cell.pictures.slice(cell.picturesDelivered);
+    cell.picturesDelivered = cell.pictures.length;
+    const shown = {
+      ...(shownCalls.length > 0 ? { shownCalls } : {}),
+      ...(pictures.length > 0 ? { pictures } : {}),
+    };
     cell.lastObservedAt = steadyNow();
     const elapsedMs = steadyNow() - cell.startedAt;
     if (!cell.outcome) {

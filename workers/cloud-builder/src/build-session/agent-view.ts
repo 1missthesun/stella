@@ -19,7 +19,15 @@ export const serveAgentViewRequest = async (
   // A picture of the view as the task would save it: its sandbox draws nothing, the cloud browser does.
   if (body.shot === true) {
     if (typeof body.title !== "string" || typeof body.source !== "string" || !body.source) return reply({ ok: false, error: "shot needs a title and source." });
-    const outcome = await renderCloudViewShot(env, turn.ownerId, { title: body.title, source: body.source, ...(body.data !== undefined ? { data: body.data } : {}) });
+    // Without new data it draws with the data the view already has, which the save keeps.
+    let data: { data?: unknown } = body.data !== undefined ? { data: body.data } : {};
+    if (body.data === undefined && typeof body.slug === "string" && body.slug) {
+      const found = (await ownerGateStub(env.OWNER_GATES, turn.ownerId)
+        .ownerInternal({ name: "viewIndex.get", args: { id: viewIndexId(conversationId, body.slug) }, ownerGeneration: turn.ownerGeneration })
+        .catch(() => null)) as RpcResponse<IndexedViewSource | null> | null;
+      if (found?.ok && found.value?.data !== undefined) data = { data: found.value.data };
+    }
+    const outcome = await renderCloudViewShot(env, turn.ownerId, { title: body.title, source: body.source, ...data });
     return reply({ ok: true, ...outcome });
   }
   // A view's newest version, wherever it was made, for the task's edits to it.

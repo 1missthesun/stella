@@ -21,7 +21,7 @@ import type { CloudCodeSourceAgentTool } from "./cloud-code-tool.js";
 import type { DriveTurnFilesResult } from "./owner-store/domains/drive.js";
 import type { OwnerInternalCall } from "./owner-store/registry.js";
 import { driveBatchKey } from "@stella/contracts/backend/drive";
-import { viewShotAltText, viewShotNote } from "@stella/views/shot";
+import { viewShotNote } from "@stella/views/shot";
 import type { CloudViewShotOutcome } from "./cloud-view-shot.js";
 
 export const CLOUD_VIEW_DRIVE_DIR = "outputs/views";
@@ -157,6 +157,9 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
     }
     const editsArg = args.edits ?? args.patch;
     let edited: { counts: number[]; snippets: string[] } | null = null;
+    // The data the view already has: a save without data keeps it (viewIndex keeps it on a source-only
+    // save), so the picture draws with it too. Undefined while not read yet.
+    let savedData: { data?: unknown } | undefined;
     if (editsArg !== undefined) {
       if (source.trim()) return failure("Give either source (the whole file) or edits, not both.");
       if (!slugArg) return failure("slug is required with edits: it names the view to change.");
@@ -177,6 +180,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         throw error;
       }
       title ||= current.title || wanted;
+      savedData = current.data !== undefined ? { data: current.data } : {};
       const { edits: _edits, patch: _patch, ...rest } = args;
       args = { ...rest, slug: wanted, title, source };
     }
@@ -235,12 +239,22 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
 
     // Its first screen as the user will see it, so the model sees what it made (and fixes what only
     // shows on screen). A view that shows an error when it draws isn't saved, as on the desktop.
-    // (One shown by its slug is already made: no picture.)
+    // (One shown by its slug is already made: no picture.) It draws with the data the saved view will
+    // have: the new data, or else what the view already has, which the save keeps (and doesn't rewrite).
+    if (!hasData && !shown && context.shoot && savedData === undefined) {
+      try {
+        const existing = (await context.ownerInternal("viewIndex.get", { id: viewIndexId(context.conversationId, slug) })) as IndexedViewSource | null;
+        savedData = existing?.data !== undefined ? { data: existing.data } : {};
+      } catch {
+        savedData = {};
+      }
+    }
+    const drawnData = hasData ? { data: args.data } : (savedData ?? {});
     const pictured: CloudViewShotOutcome | null =
       shown || !context.shoot
         ? null
         : await context
-            .shoot({ title, source, ...(hasData ? { data: args.data } : {}) })
+            .shoot({ title, source, ...drawnData })
             .catch((error: unknown) => ({ missing: `the cloud couldn't draw it (${error instanceof Error ? error.message : String(error)})` }));
     signal?.throwIfAborted();
     const shot = pictured && "shot" in pictured ? pictured.shot : null;
@@ -252,7 +266,7 @@ export const createCloudViewTool = (context: CloudViewToolContext): CloudCodeSou
         content: [
           {
             type: "text" as const,
-            text: `View "${title}" wasn't saved: ${edited ? "with these edits it" : "it"} showed an error when it drew.\n${shot.problem.phase}: ${shot.problem.message}${where}\n${edited ? "None of the edits were applied; the view is as it was. " : ""}Fix it and call view again; the user's devices keep its last good version until then. The picture attached is what the user would have seen.\n${viewShotAltText(shot.alt)}`,
+            text: `View "${title}" wasn't saved: ${edited ? "with these edits it" : "it"} showed an error when it drew.\n${shot.problem.phase}: ${shot.problem.message}${where}\n${edited ? "None of the edits were applied; the view is as it was. " : ""}Fix it and call view again; the user's devices keep its last good version until then. The picture attached is what the user would have seen.`,
           },
           ...picture,
         ],

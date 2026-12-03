@@ -474,8 +474,8 @@ export const runAgentTurn = (
               return { updated: body.updated, id: "", filePath: body.filePath, title: body.title, dataAt: body.dataAt };
             },
             // A picture of a view: nothing draws it in this sandbox, so the turn broker's cloud browser does.
-            shootView: async ({ title, source, data }) => {
-              const request: CloudViewShotRequest = { turnId: input.turnId, shot: true, title, source, ...(data !== undefined ? { data } : {}) };
+            shootView: async ({ slug, title, source, data }) => {
+              const request: CloudViewShotRequest = { turnId: input.turnId, shot: true, slug, title, source, ...(data !== undefined ? { data } : {}) };
               const response = await postJson(CLOUD_VIEW_PATH, request);
               const body = (await response.json().catch(() => null)) as CloudViewShotResponse | null;
               if (!body) return { missing: `the chat didn't answer (${response.status})` };

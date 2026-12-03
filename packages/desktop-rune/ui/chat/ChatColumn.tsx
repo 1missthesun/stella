@@ -71,6 +71,16 @@ const reportColumn = (r: Layout) => {
 const COMPOSER_OVERLAP = 12;
 /** A press that lands on nothing: the phone composer stack's tap shield over the chat. */
 const SHIELD_PRESS = () => {};
+/**
+ * The phone's tap shield over the chat, as the top bar's: a layer under a piece of floating chrome
+ * that a tap in its gaps lands on (nothing happens) and a drag from them scrolls the chat
+ * (`wheelScrolls`). It sits beside the controls, never around them: a touch lands on what a
+ * shield holds as on the chat itself, so while the chat coasts from a flick, a finger on a button
+ * inside one would only catch the coast and never press it (Rune's `touch_scroll_coasting`).
+ */
+function ChatTapShield({ scrollId }: { scrollId: string }) {
+  return <box absolute={{ left: 0, right: 0, top: 0, bottom: 0 }} onPress={SHIELD_PRESS} wheelScrolls={scrollId} />;
+}
 /** How far the phone's replies follow a larger system text size. */
 const READING_TEXT_SCALE = 2;
 /** How close to its end the chat counts as showing its latest message when the composer grows. */
@@ -139,9 +149,9 @@ function useComposerAreaReport() {
  *  phone's, inside the composer stack) this far above the stack's top edge, so it rides the stack's
  *  glide frame for frame instead of following its measured height a commit later. */
 type ScrollButtonPlace = { bottom: number } | { overTop: number };
-const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, place, onPress }: { flags: ChatScrollFlagStore; hidden: boolean; place: ScrollButtonPlace; onPress: () => void }) {
+const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, place, onPress, shield }: { flags: ChatScrollFlagStore; hidden: boolean; place: ScrollButtonPlace; onPress: () => void; shield?: string }) {
   const show = useChatScrollFlag(flags, "showScrollButton");
-  return <ScrollToBottomButton shown={show && !hidden} place={place} onPress={onPress} />;
+  return <ScrollToBottomButton shown={show && !hidden} place={place} onPress={onPress} shield={shield} />;
 });
 
 /**
@@ -149,7 +159,7 @@ const ScrollToBottomSlot = memo(function ScrollToBottomSlot({ flags, hidden, pla
  * off it, and sinks back into it (one glass group, `composerGroupGlass`); under Reduce Transparency
  * it's a solid button that fades. Its holder stays mounted so the button can morph back as it goes.
  */
-function ScrollToBottomButton({ shown, onPress, place }: { shown: boolean; onPress: () => void; place: ScrollButtonPlace }) {
+function ScrollToBottomButton({ shown, onPress, place, shield }: { shown: boolean; onPress: () => void; place: ScrollButtonPlace; shield?: string }) {
   const t = useT();
   const tokens = useTokens();
   const glass = composerGroupGlass(tokens, true);
@@ -169,6 +179,7 @@ function ScrollToBottomButton({ shown, onPress, place }: { shown: boolean; onPre
       center
       inert={!shown}
     >
+      {shown && shield ? <ChatTapShield scrollId={shield} /> : null}
       {shown ? (
         <box
           role="button"
@@ -550,20 +561,19 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
               grows, so the glass's height eased down from a top that had already risen and its
               bottom edge bounced. Against a parent that doesn't move, the stack's top and height
               ease together and its bottom stays on the keyboard. */}
-          {/* On the phone the stack is a tap shield over the chat: a tap in the gaps around the
-              Inbox, the pill and the cards (beside them, under the pill) is almost always a
-              finger that missed them, so it lands on nothing, while a drag from there still
-              scrolls the chat (`wheelScrolls`). Its controls take their own presses over it. Not
-              over a file or view, whose own drags the gaps keep. */}
+          {/* On the phone a tap shield lies under the stack (`ChatTapShield`): a tap in the gaps
+              around the Inbox, the pill and the cards (beside them, under the pill) is almost
+              always a finger that missed them, so it lands on nothing, while a drag from there
+              still scrolls the chat. Its controls lie over it, not in it, so they press even
+              while the chat coasts. Not over a file or view, whose own drags the gaps keep. */}
           <col
             w="full"
             shrink={false}
             motion={onPhone() ? CHAT_GLIDE : undefined}
             onLayout={onPhone() ? onComposerStackLayout : undefined}
-            onPress={onPhone() && !overViewer ? SHIELD_PRESS : undefined}
-            wheelScrolls={onPhone() && !overViewer ? chatScrollId : undefined}
           >
-            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} /> : null}
+            {onPhone() && !overViewer ? <ChatTapShield scrollId={chatScrollId} /> : null}
+            {onPhone() ? <ScrollToBottomSlot flags={flags} hidden={scrollButtonHidden} place={{ overTop: 0 }} onPress={jumpToBottom} shield={overViewer ? undefined : chatScrollId} /> : null}
             <col id={onPhone() ? PHONE_COMPOSER_ABOVE_ID : undefined} w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} flags={flags} />

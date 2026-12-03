@@ -17,14 +17,38 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
+          paths: [
+            {
+              name: "electron",
+              message: "Electron is retired; Rune UI talks to main only through window.desktop.",
+            },
+          ],
           patterns: [
             {
               group: ["**/runtime/protocol/schemas*"],
               message: "Protocol schemas are runtime-internal. Import from runtime/protocol/index.js instead.",
             },
+            {
+              group: ["**/main/**", "../main/**", "../../main/**", "../../../main/**"],
+              message: "UI modules must not import desktop-rune/main directly; use window.desktop and typed events.",
+            },
           ],
         },
       ],
+      "no-restricted-properties": [
+        "error",
+        {
+          object: "window",
+          property: "electron",
+          message: "Electron is retired; use window.desktop instead.",
+        },
+      ],
+    },
+  },
+  {
+    files: ["ui/looks/**/*.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
     },
   },
 );

@@ -8,7 +8,7 @@ import type { IconData } from "../kit/icons";
  * A look: a whole redesign of Stella that ships inside the app and applies in place, with no AI
  * call and no restart. It is ordinary interface code under `ui/looks/<id>/`, loaded only while it
  * is worn. A look frames and arranges; the app supplies the parts, so everything Stella does stays
- * reachable under every look. README.md beside this file is the author's guide.
+ * reachable under every look.
  */
 export type LookId = string;
 export type LookMode = "light" | "dark";

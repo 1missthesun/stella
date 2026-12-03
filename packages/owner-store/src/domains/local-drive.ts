@@ -21,6 +21,7 @@ import {
   type PagePreviewShape,
 } from "@stella/contracts/page-preview";
 import { listingHidesInternalFiles, NOT_HIDDEN_DRIVE_PATH_SQL } from "@stella/contracts/drive-hidden-paths";
+import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import { array, boolean, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
@@ -227,23 +228,21 @@ const recordOf = (row: FileRow): DriveFileRecord => ({
   updatedAt: row.updated_at,
 });
 
-/** A page of the Drive's files: under `prefix` in path order, after the path `after` when given; without a prefix, the newest first. */
+/** A page of the Drive's files: under `prefix` in path order, past `after` when given (a path, or a folder ending in `/` to skip); without a prefix, the newest first. */
 const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }): DriveFile[] => listPage(db, args, 0).files;
 
 const listPage = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }, extra: 0 | 1): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizePrefix(args.prefix);
   const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
   const limit = pageLimit + extra;
-  const after = prefix && args.after ? args.after : "";
+  const range = driveListRangeSql(driveListRange(prefix, args.after));
   // Stella's own dot-folder files are left out before the limit unless the listing asks for them (drive-hidden-paths).
   const hideInternal = listingHidesInternalFiles(prefix);
   const hidden = hideInternal ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
-        `SELECT * FROM local_drive_files WHERE path >= ? AND path < ? AND path > ?${hidden} ORDER BY path LIMIT ?`,
-        prefix,
-        `${prefix}\uffff`,
-        after,
+        `SELECT * FROM local_drive_files WHERE ${range.sql}${hidden} ORDER BY path LIMIT ?`,
+        ...range.values,
         limit,
       )
     : db.all<FileRow>(`SELECT * FROM local_drive_files${hideInternal ? ` WHERE ${NOT_HIDDEN_DRIVE_PATH_SQL}` : ""} ORDER BY updated_at DESC, path LIMIT ?`, limit);

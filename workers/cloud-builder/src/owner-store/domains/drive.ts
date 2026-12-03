@@ -19,6 +19,7 @@ import {
 } from "@stella/contracts/page-preview";
 import { renderDrivePagePreview } from "../../drive-page-preview.js";
 import { DEVICE_FILE_COPY_LIMITS } from "@stella/contracts/device-files";
+import { driveListRange, driveListRangeSql } from "@stella/contracts/drive-list-range";
 import {
   chatAttachmentDisplayName,
   isUnsavedAttachmentPath,
@@ -1316,8 +1317,9 @@ const pagePreview = async (
 };
 
 /**
- * A page of the Drive's files: under `prefix` in path order, after the path `after` when given (the
- * next page of a folder, or past a subfolder's files); without a prefix, the newest first.
+ * A page of the Drive's files: under `prefix` in path order, past `after` when given (the last path
+ * of the page before, or a folder path ending in `/` to skip what is under it); without a prefix, the
+ * newest first.
  */
 const listFiles = (
   db: OwnerDbReader,
@@ -1334,17 +1336,15 @@ const listPage = (
   const prefix = normalizeDrivePrefix(args.prefix);
   const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
   const limit = pageLimit + extra;
-  const after = prefix && args.after ? args.after.slice(0, MAX_PATH_LENGTH * 4) : "";
+  const range = driveListRangeSql(driveListRange(prefix, args.after?.slice(0, MAX_PATH_LENGTH * 4)));
   // Stella's own files (dot folders: shared-login sync, evidence thumbnails) are filtered here,
   // before the limit, so they never show as the user's files nor push the user's out of the page.
   const hidden = listingHidesInternalFiles(prefix) ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
-        `SELECT * FROM drive_files WHERE space = ? AND path >= ? AND path < ? AND path > ?${hidden} ORDER BY path LIMIT ?`,
+        `SELECT * FROM drive_files WHERE space = ? AND ${range.sql}${hidden} ORDER BY path LIMIT ?`,
         space,
-        prefix,
-        `${prefix}￿`,
-        after,
+        ...range.values,
         limit,
       )
     : db.all<FileRow>(

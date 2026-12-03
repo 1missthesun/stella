@@ -10,11 +10,14 @@ export type Clock = {
   readonly reduced: boolean;
   /** Apply visibility changes to the waits and their animations together. */
   sync(): void;
+  /** Calls `draw(ms)` each frame for `duration` of on-screen time (ms since it started). */
+  frames(duration: number, draw: (ms: number) => void): void;
   /** Stops every pending wait of this run (the loop restarts with a fresh clock). */
   cancel(): void;
 };
 
 type Waiter = { at: number; resolve: () => void };
+type Drawer = { start: number; duration: number; last: number; draw: (ms: number) => void };
 
 export function createClock(reduced: boolean, running: () => boolean): Clock {
   // Waits use the document timeline, just like WAAPI. No timer/animation drift after a
@@ -26,14 +29,23 @@ export function createClock(reduced: boolean, running: () => boolean): Clock {
   let cancelled = false;
   let frame = 0;
   const waiters: Waiter[] = [];
+  // Per-frame drawing shares the waits' frame loop: it runs only while the demo is on screen,
+  // resumes with it, and ends with the run, so nothing keeps asking for frames off screen.
+  const drawers: Drawer[] = [];
   const animations = new Set<Animation>();
   const now = () => elapsed + (on ? Math.max(0, time() - since) : 0);
   const schedule = () => {
-    if (!cancelled && on && waiters.length && !frame) frame = requestAnimationFrame(tick);
+    if (!cancelled && on && (waiters.length || drawers.length) && !frame) frame = requestAnimationFrame(tick);
   };
   function tick() {
     frame = 0;
     const t = now();
+    for (let i = drawers.length - 1; i >= 0; i--) {
+      const d = drawers[i]!;
+      const ms = Math.min(d.duration, t - d.start);
+      if (ms !== d.last) d.draw((d.last = ms));
+      if (ms >= d.duration) drawers.splice(i, 1);
+    }
     for (let i = waiters.length - 1; i >= 0; i--) {
       const w = waiters[i]!;
       if (w.at <= t) { waiters.splice(i, 1); w.resolve(); }
@@ -61,6 +73,11 @@ export function createClock(reduced: boolean, running: () => boolean): Clock {
         schedule();
       });
     },
+    frames(duration, draw) {
+      if (cancelled) return;
+      drawers.push({ start: now(), duration, last: -1, draw });
+      schedule();
+    },
     animate(el, frames, options) {
       const a = el.animate(frames, { fill: "both", ...options, ...(reduced ? { duration: 0, delay: 0, endDelay: 0 } : {}) });
       if (reduced) { a.finish(); return a; }
@@ -73,6 +90,7 @@ export function createClock(reduced: boolean, running: () => boolean): Clock {
       cancelled = true;
       cancelAnimationFrame(frame);
       waiters.length = 0;
+      drawers.length = 0;
       for (const a of animations) a.cancel();
       animations.clear();
     },
@@ -156,13 +174,5 @@ export function ticker(clock: Clock, duration: number, draw: (ms: number) => voi
     return;
   }
   draw(0);
-  const a = clock.animate(document.createElement("i"), [{ opacity: 1 }, { opacity: 1 }], { duration, easing: "linear" });
-  let last = -1;
-  const loop = () => {
-    if (a.playState === "idle") return;
-    const ms = Number(a.currentTime ?? 0);
-    if (ms !== last) draw((last = ms));
-    if (a.playState !== "finished") requestAnimationFrame(loop);
-  };
-  requestAnimationFrame(loop);
+  clock.frames(duration, draw);
 }

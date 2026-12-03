@@ -515,20 +515,26 @@ export const AssistantMessageRow = memo(
         ...(canvasDrivePath ? [canvasDrivePath] : []),
       ]),
     ];
-    const driveCards = useDriveEvidenceCards(linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"), driveOwner);
-    const previewedDrivePaths = new Set(
-      driveCards.flatMap((card) => {
+    // A picture, video, recording or page linked from the Drive is a card under the reply. While its
+    // card is read, its place in the row is already there: never a pill that turns into a card.
+    const { cards: driveCards, pending: pendingDrivePaths } = useDriveEvidenceCards(
+      linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"),
+      driveOwner,
+    );
+    const previewedDrivePaths = new Set([
+      ...driveCards.flatMap((card) => {
         const drivePath = evidenceCardDrivePath(card);
         return drivePath ? [drivePath] : [];
       }),
-    );
+      ...pendingDrivePaths,
+    ]);
     // The reply's views open its media row, each the size of the images and pages beside it.
     const viewTiles: LeadTile[] = viewCards.map((payload) => ({
       key: `view:${payload.filePath}`,
       width: VIEW_TILE_W,
       node: <ViewPreviewCard filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />,
     }));
-    const hasMedia = evidencePaths.length > 0 || driveCards.length > 0 || viewTiles.length > 0;
+    const hasMedia = evidencePaths.length > 0 || driveCards.length > 0 || pendingDrivePaths.length > 0 || viewTiles.length > 0;
     const unpreviewableFiles = linkedFiles.filter((file) => file.cloudDriveFile || !evidencePathSet.has(file.path));
     const resourceShownElsewhere =
       !resourcePayload ||
@@ -561,6 +567,17 @@ export const AssistantMessageRow = memo(
           return hiddenFileKeySet.has(`local:${filePath}`) || (drivePath !== null && hiddenFileKeySet.has(`cloud:${drivePath}`));
         })
       : text;
+    // A Drive link written into a sentence stays where it was written, a link in the text; only one on
+    // a line of nothing but links leaves the text, for its pill (or card) under it.
+    const inlineDrivePaths = new Set(
+      hasText
+        ? extractFileLinkTargets(bodyText).flatMap((target) => {
+            const drivePath = driveLinkPath(target);
+            return drivePath ? [drivePath] : [];
+          })
+        : [],
+    );
+    const pillFiles = replyFiles.filter((file) => !(file.cloudDriveFile && inlineDrivePaths.has(file.cloudDriveFile.path)));
     const tableWidth = useBubbleTableWidth(bodyText, surface.assistant);
     const hasBody = !row.reminder && bodyText.trim().length > 0;
     // A reply with widgets in it takes the bubble's full width, which they size to.
@@ -593,7 +610,7 @@ export const AssistantMessageRow = memo(
                 <ChatTextColor.Provider value={tokens.c.chatAssistantBubbleText}>
                   {row.welcome ? <WelcomeMessage mark={row.welcome} conversationId={conversationId ?? null} /> : <ReplyBody text={bodyText} messageKey={row.sourceMessageId ?? row.id} cacheKey={row.cacheKey} hiddenFilePaths={hiddenFileKeys} onContextMenu={menu} textWidth={tableWidth.textWidth} driveOwner={driveOwner} />}
                   {evidencePaths.length > 0 ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" /> : null}
-                  {replyFiles.length > 0 ? <FilePills files={replyFiles} variant="bubble" /> : null}
+                  {pillFiles.length > 0 ? <FilePills files={pillFiles} variant="bubble" /> : null}
                 </ChatTextColor.Provider>
               </col>
               {!row.isIntraTurn ? <MessageActions text={copyText} messageKey={row.id} showReadAloud align="start" timestampMs={row.timestampMs} onReply={reply ?? undefined} /> : null}
@@ -603,16 +620,16 @@ export const AssistantMessageRow = memo(
           {hasBody && (inlineImageStrip || hasMedia) ? (
             <col w="full" gap={PART_GAP}>
               {inlineImageStrip}
-              {hasMedia ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
+              {hasMedia ? <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} pending={pendingDrivePaths} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} /> : null}
             </col>
           ) : null}
           {!hasBody && hasMedia ? (
             <col w="full" gap={PART_GAP}>
-              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} />
+              <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="media" driveCards={driveCards} pending={pendingDrivePaths} lead={viewTiles} expansionKey={row.id} expandedByDefault={latestMedia} />
               <MessageAttachments filePaths={evidencePaths} conversationId={conversationId} part="documents" />
             </col>
           ) : null}
-          {!hasBody && replyFiles.length > 0 ? <FilePills files={replyFiles} /> : null}
+          {!hasBody && pillFiles.length > 0 ? <FilePills files={pillFiles} /> : null}
           {hasText ? extractStellaAppLinkSlugs(text).map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
           {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}

@@ -1,4 +1,5 @@
 import { EVIDENCE_TILE_WIDTH, type EvidenceCard } from "@stella/contracts/chat-evidence";
+import { evidenceSourceKind, humanTitleFor } from "@stella/contracts/chat-evidence-naming";
 import { cloudWorldDriveName, driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
@@ -87,4 +88,30 @@ export const MediaTile = ({ card, driveOwner }: { card: EvidenceCard; driveOwner
       )}
     </col>
   );
+};
+
+/**
+ * The place a Drive file's card takes while it is read (its link, size and still): the same size
+ * as the card, so a reply lands with its row already laid out and each card fills its own place.
+ */
+export const PendingMediaTile = ({ drivePath }: { drivePath: string }) => {
+  const tokens = useTokens();
+  const kind = pendingCardKind(drivePath);
+  return (
+    <col w={EVIDENCE_TILE_WIDTH[kind]} gap={5} inert>
+      <box h={MEDIA_TILE_HEIGHT} w="full" radius={radius.lg} fill={kind === "page" ? "#ffffff" : tokens.c.surfaceInset} border={tokens.c.panelSurfaceBorder} />
+      {VISUAL_KINDS.has(kind) ? null : (
+        <text size={fontSize.xs} lineHeight={fontSize.xs * 1.3} color={tokens.c.mutedForeground} nowrap truncate>
+          {humanTitleFor(drivePath, kind === "audio" ? "audio" : "page")}
+        </text>
+      )}
+    </col>
+  );
+};
+
+export const pendingTileWidth = (drivePath: string): number => EVIDENCE_TILE_WIDTH[pendingCardKind(drivePath)];
+
+const pendingCardKind = (drivePath: string): EvidenceCard["kind"] => {
+  const kind = evidenceSourceKind(drivePath, false);
+  return kind === "image" || kind === "video" || kind === "audio" ? kind : "page";
 };

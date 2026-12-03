@@ -230,7 +230,8 @@ type ManagedUpstream = {
 /**
  * Dev-only switches (the dev gateway sets STELLA_TEST_ACCOUNTS): `x-stella-test-upstreams:
  * order=meta,openrouter;fail=openrouter:429;or=meta` puts those providers first, answers a
- * provider's calls with that status instead of sending them, and pins OpenRouter to those
+ * provider's calls with that status instead of sending them (`:200` is a streamed reply that
+ * fails mid-way, as OpenRouter reports it), and pins OpenRouter to those
  * of its endpoints, to prove fallbacks and replays for real. A request without the header
  * takes the owner's stored switches (`OwnerRelayGate.setTestUpstreams`, set for a test
  * account through cloud-builder's admin API), so cloud turns can be steered too.
@@ -266,7 +267,7 @@ const upstreamTestControls = async (
       for (const entry of value.split(",")) {
         const [provider, status] = entry.split(":").map((piece) => piece.trim());
         const code = Number(status);
-        if (provider && Number.isInteger(code) && code >= 400 && code <= 599) fail.set(provider, code);
+        if (provider && Number.isInteger(code) && ((code >= 400 && code <= 599) || code === 200)) fail.set(provider, code);
       }
     }
   }
@@ -1468,7 +1469,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
      */
     const modelUnavailable = (upstreamStatus: number | null): GatewayError => {
       const displayName = managedModelDisplayName(route.resolvedModel);
-      const injected = upstreamStatus !== null && testControls?.fail.get(served.provider) === upstreamStatus;
+      const injected = testControls?.fail.has(served.provider) ?? false;
       console.error(
         JSON.stringify({
           event: "managed_route_unavailable",
@@ -1547,6 +1548,24 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       providerDispatched = true;
       const sendUpstream = (): Promise<Response> => {
         const injected = testControls?.fail.get(served.provider);
+        if (injected === 200) {
+          const chunk = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
+          return Promise.resolve(
+            new Response(
+              chunk({ id: "gen-injected", object: "chat.completion.chunk", model: route.resolvedModel, choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] }) +
+                chunk({
+                  id: "gen-injected",
+                  object: "chat.completion.chunk",
+                  model: route.resolvedModel,
+                  error: { code: 502, message: `Injected mid-reply failure (${TEST_UPSTREAMS_HEADER}).` },
+                  choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }],
+                  usage: { prompt_tokens: 1000, completion_tokens: 5, total_tokens: 1005 },
+                }) +
+                "data: [DONE]\n\n",
+              { status: 200, headers: { "content-type": "text/event-stream" } },
+            ),
+          );
+        }
         if (injected !== undefined) {
           return withNoServingHostMark(
             new Response(

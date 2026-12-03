@@ -220,6 +220,8 @@ const DEPENDENCY_BASELINE_KEY = "dependencyBaseline";
 const SPARE_KEY = "spare";
 /** Set from the start of a spare's handoff until its owner's meter is open or the VM is stopped. */
 const ADOPTING_KEY = "adopting";
+/** Set from the moment a VM is started until it is fully prepared (configured, code installed); such a VM is never used. */
+const BOOT_INCOMPLETE_KEY = "bootIncomplete";
 const STOP_DUE_KEY = "stopDueAt";
 const STOP_GENERATION_KEY = "stopGeneration";
 const SESSION_GENERATION_KEY = "sessionGeneration";
@@ -486,7 +488,8 @@ export class Sandbox extends DurableObject<Env> {
       this.#keeperThreadId =
         ctx.storage.kv.get<string>(KEEPER_THREAD_KEY) ?? null;
       const boot = ctx.storage.kv.get<SandboxBoot>("boot");
-      if (boot) {
+      // A VM whose preparation this object never finished (it was reset mid-boot) is stopped by the next ensure.
+      if (boot && !ctx.storage.kv.get<boolean>(BOOT_INCOMPLETE_KEY)) {
         // Cleared however it settles: #stopReleased waits in a loop until #booting is null, and a
         // settled promise left here spun that loop until the platform reset the object for CPU.
         const configuring: Promise<void> = this.#configure(boot)
@@ -497,6 +500,7 @@ export class Sandbox extends DurableObject<Env> {
         this.#booting = configuring;
       }
     } else {
+      ctx.storage.kv.delete(BOOT_INCOMPLETE_KEY);
       ctx.storage.kv.delete(NORMALIZED_ROOTS_KEY);
       ctx.storage.kv.delete(MATERIALIZED_WORLD_KEY);
       ctx.storage.kv.delete(MATERIALIZED_SKILLS_KEY);
@@ -748,6 +752,7 @@ export class Sandbox extends DurableObject<Env> {
         );
       }
     }
+    this.ctx.storage.kv.delete(BOOT_INCOMPLETE_KEY);
     console.log(
       JSON.stringify({
         level: "info",
@@ -855,6 +860,7 @@ export class Sandbox extends DurableObject<Env> {
       },
     } as ContainerStartupOptions);
     this.#meterStarting();
+    this.ctx.storage.kv.put(BOOT_INCOMPLETE_KEY, true);
     this.ctx.storage.kv.put("boot", boot);
     if (egress) this.ctx.storage.kv.put(BOOTED_EGRESS_KEY, egress);
     else this.ctx.storage.kv.delete(BOOTED_EGRESS_KEY);
@@ -984,6 +990,9 @@ export class Sandbox extends DurableObject<Env> {
       else await booting;
     }
     const kv = this.ctx.storage.kv;
+    if (this.#container.running && kv.get<boolean>(BOOT_INCOMPLETE_KEY)) {
+      await this.#discardIncomplete();
+    }
     if (this.#container.running && kv.get<string>(ADOPTING_KEY) !== undefined) {
       // An earlier handoff stopped short with the VM still up: finish it for this owner, or stop the VM.
       if (boot.spare || !boot.owner || (boot.world && kv.get<string>(WORLD_KEY) !== boot.world)) {
@@ -1183,6 +1192,36 @@ export class Sandbox extends DurableObject<Env> {
 
   // Stops a spare that was handed to work of another world, so the caller boots a clean container for its own world.
   // The spare stays marked until it is gone: a failed stop must never leave it to be relabelled and reused.
+  // Stops a VM whose boot never finished preparing it (a failed stop after a failed start, or a reset mid-boot), so the
+  // caller boots a prepared one instead of running work on it. It holds no state worth keeping: no snapshot is taken.
+  async #discardIncomplete(): Promise<void> {
+    const discarding: Promise<void> = (async () => {
+      const cpuUsec = await this.#readCpu();
+      await this.#container.destroy();
+      if (this.ctx.container?.running) {
+        throw new Error("The cloud workspace is still being reset. Try again shortly.");
+      }
+      await this.#closeMeter(Date.now(), cpuUsec, "failed");
+      const kv = this.ctx.storage.kv;
+      kv.delete(BOOT_INCOMPLETE_KEY);
+      kv.delete(SPARE_KEY);
+      kv.delete(ADOPTING_KEY);
+      this.#clearRuntimeHints();
+      await this.#settleCapLease();
+      console.log(
+        JSON.stringify({
+          level: "warn",
+          event: "sandbox_incomplete_boot_discarded",
+          sandbox: this.ctx.id.toString().slice(0, 12),
+        }),
+      );
+    })().finally(() => {
+      if (this.#booting === discarding) this.#booting = null;
+    });
+    this.#booting = discarding;
+    await discarding;
+  }
+
   async #discardSpare(): Promise<void> {
     const discarding: Promise<void> = (async () => {
       const cpuUsec = await this.#readCpu();

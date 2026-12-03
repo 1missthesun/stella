@@ -63,6 +63,7 @@ import { getClaudeCodeConfig } from "../storage/local-llm-credential-access.js";
 import { prepareClaudeHostLogin, CLAUDE_HOST_LOGIN_FD, type ClaudeHostLogin } from "./claude-code-host-login.js";
 import {
   claudeCliHasOption,
+  claudeCliTakesSystemPromptFile,
   claudeCliResumesAtMessage,
   claudeSessionProjectDir,
   resolveClaudeWorkingFolder,
@@ -413,6 +414,8 @@ type ClaudeCodeSession = {
   mcpHost?: ClaudeCodeToolMcpHost;
   mcpToolCatalogKey?: string;
   settingsPath?: string;
+  /** The system prompt file the last launch passed (`--system-prompt-file`). */
+  systemPromptPath?: string;
   settingsText?: string;
   activeMcpTurn?: ClaudeCodeToolMcpActiveTurn;
   activeNativeToolUseCorrelator?: ClaudeNativeToolUseCorrelator;
@@ -619,6 +622,8 @@ const summarizeMcpLedgerValue = (value: unknown, maxChars: number) => {
     : serialized;
 };
 export class ClaudeCodeProcessEndedError extends Error {
+  code = "CLAUDE_CODE_PROCESS_ENDED";
+
   exitCode: number | null;
 
   mcpCalls: McpCallRecord[];
@@ -654,6 +659,8 @@ export class ClaudeCodeSafeguardBlockError extends Error {
   }
 }
 export class ClaudeCodeMalformedResultError extends Error {
+  code: string;
+
   kind: "result_error" | "empty_result";
 
   mcpCalls: McpCallRecord[];
@@ -665,10 +672,13 @@ export class ClaudeCodeMalformedResultError extends Error {
     super(message);
     this.name = "ClaudeCodeMalformedResultError";
     this.kind = kind;
+    this.code = kind === "result_error" ? "CLAUDE_CODE_RESULT_ERROR" : "CLAUDE_CODE_EMPTY_RESULT";
     this.mcpCalls = mcpCalls;
   }
 }
 export class ClaudeCodeCompactionLoopError extends Error {
+  code = "CLAUDE_CODE_COMPACTION_LOOP";
+
   mcpCalls: McpCallRecord[];
   constructor(mcpCalls: McpCallRecord[] = []) {
     super(CLAUDE_CODE_COMPACTION_LOOP_MESSAGE);
@@ -834,7 +844,10 @@ const withStepRecoveryExhausted = (error: unknown) => {
       ? `${normalizeErrorMessage(error)} Stella started it ${MAX_STEP_RECOVERIES_PER_TURN + 1} times and it ended before starting each time. Check that \`${program} --version\` runs in a terminal on this computer, or reinstall Claude Code.`
       : `${normalizeErrorMessage(error)} Stella retried ${MAX_STEP_RECOVERIES_PER_TURN} time(s) but Claude Code kept ending the step without a usable result. Try the request again; if it keeps failing, check that \`claude --version\` runs on this computer.`,
   );
+  // The failure's own code goes with it, so its cause is still counted.
+  const code = (error as { code?: unknown } | null)?.code;
   if (program) failure.code = CLAUDE_CLI_UNUSABLE_CODE;
+  else if (typeof code === "string") failure.code = code;
   return failure;
 };
 const describeClaudeUsageLimit = (limit: ClaudeUsageLimit) =>
@@ -1914,6 +1927,24 @@ const writeSessionSettings = (session: ClaudeCodeSession) => {
   session.settingsPath = settingsPath;
 };
 /**
+ * Writes the system prompt a launch passes as `--system-prompt-file`, named by
+ * its content so a retry reuses it, and removes the one an earlier launch of
+ * this session wrote (its process is gone by now: a new prompt restarts it).
+ */
+const writeSessionSystemPrompt = (session: ClaudeCodeSession, prompt: string): string => {
+  const hash = crypto.createHash("sha256").update(prompt).digest("hex").slice(0, 16);
+  const promptPath = path.join(ensureArtifactDir(session), `claude-code-system-prompt-${hash}.md`);
+  if (session.systemPromptPath !== promptPath || !fs.existsSync(promptPath)) {
+    fs.writeFileSync(promptPath, prompt, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(promptPath, 0o600);
+  }
+  if (session.systemPromptPath && session.systemPromptPath !== promptPath) {
+    fs.rmSync(session.systemPromptPath, { force: true });
+  }
+  session.systemPromptPath = promptPath;
+  return promptPath;
+};
+/**
  * What keeps a session's process open right now: a turn, Claude Code's own background commands or monitors (which
  * wake the task when they end, and end with the process), or a wake it is answering.
  */
@@ -2905,6 +2936,7 @@ class ClaudeCodeSessionRuntime {
     useResume: boolean,
     mcpHost: ClaudeCodeToolMcpHost | undefined,
     cliHasSystemPromptSnapshot = false,
+    systemPromptFile?: string,
   ) {
     const modelName =
       session.modelOverride ?? parseClaudeCodeModel(request.modelId);
@@ -2941,9 +2973,12 @@ class ClaudeCodeSessionRuntime {
       args.push("--setting-sources", request.settingSources.join(","));
     }
     if (effectiveSystemPrompt.trim()) {
+      // From a file when the CLI takes one: Windows caps a whole command line
+      // at 32,767 characters, and Stella's prompt alone comes close to that.
       args.push(
-        "--system-prompt",
-        effectiveSystemPrompt.trim(),
+        ...(systemPromptFile
+          ? ["--system-prompt-file", systemPromptFile]
+          : ["--system-prompt", effectiveSystemPrompt.trim()]),
       );
       if (cliHasSystemPromptSnapshot) {
         args.push("--system-prompt-snapshot", "off");
@@ -3131,32 +3166,49 @@ class ClaudeCodeSessionRuntime {
       "--system-prompt-snapshot",
       selected,
     );
+    const systemPromptFile =
+      effectiveSystemPrompt.trim() && (await claudeCliTakesSystemPromptFile(selected))
+        ? writeSessionSystemPrompt(session, effectiveSystemPrompt.trim())
+        : undefined;
     const resumeAt =
       useResume && session.resumeAtNextSpawn && (await claudeCliResumesAtMessage(selected))
         ? session.resumeAtNextSpawn
         : undefined;
     session.resumeAtNextSpawn = undefined;
-    const child = spawn(
-      executablePath,
-      [
-        ...this.buildClaudeCodeArgs(
-          session,
-          request,
-          effectiveSystemPrompt,
-          useResume,
-          mcpHost,
-          cliHasSystemPromptSnapshot,
-        ),
-        ...(resumeAt ? ["--resume-session-at", resumeAt] : []),
-      ],
-      {
-        stdio: hostLogin?.stdio ?? ["pipe", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        windowsHide: true,
-        cwd: request.cwd,
-        env: childEnv,
-      },
-    ) as ClaudeCodeChild;
+    let child: ClaudeCodeChild;
+    try {
+      child = spawn(
+        executablePath,
+        [
+          ...this.buildClaudeCodeArgs(
+            session,
+            request,
+            effectiveSystemPrompt,
+            useResume,
+            mcpHost,
+            cliHasSystemPromptSnapshot,
+            systemPromptFile,
+          ),
+          ...(resumeAt ? ["--resume-session-at", resumeAt] : []),
+        ],
+        {
+          stdio: hostLogin?.stdio ?? ["pipe", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          cwd: request.cwd,
+          env: childEnv,
+        },
+      ) as ClaudeCodeChild;
+    } catch (error) {
+      // Some launch failures throw here instead of arriving as an 'error'
+      // event (Windows: a command line over 32,767 characters, ENAMETOOLONG).
+      hostLogin?.close();
+      const failure: ClaudeCodeError = new Error(
+        `Failed to start Claude Code (${executablePath}): ${normalizeErrorMessage(error)}`,
+      );
+      failure.code = "CLAUDE_CODE_SPAWN_FAILED";
+      throw failure;
+    }
     // Its own memory scope (Linux) / job (Windows): a runaway command it runs
     // is OOM-killed there instead of taking Stella's own cgroup down with it.
     const containment = createTaskContainment("claude-code");
@@ -4037,13 +4089,13 @@ class ClaudeCodeSessionRuntime {
       }
       this.detachAbortListener(pending);
       abortProcess(processState.child);
-      pending.reject(
-        new Error(
-          toolsInFlight
-            ? `Claude Code produced no output for ${Math.round(timeoutMs / 1000)}s with ${pending.activeNativeToolUseIds.size} native tool call(s) still unresolved.`
-            : `Claude Code did not produce output for ${Math.round(timeoutMs / 1000)}s.`,
-        ),
+      const failure: ClaudeCodeError = new Error(
+        toolsInFlight
+          ? `Claude Code produced no output for ${Math.round(timeoutMs / 1000)}s with ${pending.activeNativeToolUseIds.size} native tool call(s) still unresolved.`
+          : `Claude Code did not produce output for ${Math.round(timeoutMs / 1000)}s.`,
       );
+      failure.code = "CLAUDE_CODE_IDLE_TIMEOUT";
+      pending.reject(failure);
     }, timeoutMs);
     pending.idleTimer.unref?.();
   }

@@ -4,7 +4,8 @@ import { withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/conte
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import path from "node:path";
-import { AgentDoc, defineExtension, type Extension, type ToolRegistration, type Wrap, wrapTool } from "@earendil-works/pi-durable";
+import { AgentDoc, defineExtension, type Extension, type ToolRegistration, UsageDoc, type Wrap, wrapTool } from "@earendil-works/pi-durable";
+import { slimWorkerHarness } from "@stella/contracts/worker-harness";
 import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
@@ -120,6 +121,39 @@ const providerSchema = (
   };
 };
 
+const meterStarts = new Map<string, { at: number; calls: number }>();
+
+const compact = (tokens: number): string =>
+  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : tokens >= 1_000 ? `${Math.round(tokens / 1_000)}k` : String(tokens);
+
+/**
+ * The slim worker's meter: one line after a Stella tool's result (never in the cached prefix) with this task's
+ * calls, elapsed time and spend so far.
+ */
+const slimWorkerMeter = async (
+  api: Parameters<ToolRegistration["execute"]>[1],
+  context: Context,
+): Promise<string> => {
+  const key = String(api.conversationId);
+  const start = meterStarts.get(key) ?? { at: api.now(), calls: 0 };
+  start.calls += 1;
+  meterStarts.set(key, start);
+  const usage = await api.snapshot(UsageDoc, api.conversationId, context).catch(() => undefined);
+  let fresh = 0;
+  let cached = 0;
+  let output = 0;
+  let cost = 0;
+  for (const model of Object.values(usage?.models ?? {})) {
+    fresh += (model.input ?? 0) + (model.cacheWrite ?? 0);
+    cached += model.cacheRead ?? 0;
+    output += model.output ?? 0;
+    cost += model.cost?.total ?? 0;
+  }
+  const seconds = Math.max(0, Math.round((api.now() - start.at) / 1000));
+  const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
+  return `[meter · call ${start.calls} · ${elapsed} · in ${compact(fresh + cached)} (${compact(cached)} cached) · out ${compact(output)}${cost > 0 ? ` · $${cost.toFixed(2)}` : ""}]`;
+};
+
 const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHost): ToolRegistration => ({
   name: spec.name,
   description: spec.description,
@@ -192,8 +226,10 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
       await holdTold;
     }
     const details = jsonDetails(outcome.details);
+    const meter = role === "general" && slimWorkerHarness() ? await slimWorkerMeter(api, context).catch(() => undefined) : undefined;
+    const content = outcome.content.length > 0 ? outcome.content : [{ type: "text" as const, text: "(no output)" }];
     return {
-      output: outcome.content.length > 0 ? outcome.content : [{ type: "text", text: "(no output)" }],
+      output: meter ? [...content, { type: "text" as const, text: meter }] : content,
       ...(outcome.isError ? { isError: true } : {}),
       ...(details === undefined ? {} : { details }),
     };

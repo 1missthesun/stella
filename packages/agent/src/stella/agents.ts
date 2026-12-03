@@ -1,8 +1,9 @@
 import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
+import { SLIM_WORKER_MODEL_TOOLS, slimWorkerHarness } from "@stella/contracts/worker-harness";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
-import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type ToolRegistration, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,
@@ -1996,6 +1997,7 @@ export function stellaAgents(host: StellaAgentsHost) {
           ...(switchTo && !agentsMove && !host.agentModel ? [switchTo] : []),
         ],
       },
+      ...(slimWorkerHarness() ? { modelTools: SLIM_WORKER_MODEL_TOOLS.map((name) => ({ name }) as ToolRegistration) } : {}),
     });
     const role = await tx.doc(StellaAgentDoc, child.id);
     role.agentType = "general";

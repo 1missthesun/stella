@@ -1,6 +1,11 @@
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import { ORCHESTRATOR_CODE_ONLY_TOOLS } from "@stella/contracts/code-nested-tools";
 import {
+  SLIM_WORKER_CODE_DESCRIPTION,
+  SLIM_WORKER_MODEL_TOOLS,
+  slimWorkerHarness,
+} from "@stella/contracts/worker-harness";
+import {
   collectVisibleDemotedTools,
   executeModelToolCall,
 } from "../agent-runtime/tool-adapters.js";
@@ -82,9 +87,22 @@ const offeredTools = (
 
 const runIdFor = (owner: string) => `pi-${owner.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
+const slimWorkerCodeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
+  agentType === "general" && slimWorkerHarness() && !SLIM_WORKER_MODEL_TOOLS.includes(tool.name);
+
 const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
-  Boolean(tool.demoted || (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name))) &&
-  !toolRequiresExplicitApproval(tool.approval);
+  Boolean(
+    tool.demoted ||
+      (agentType === "orchestrator" && ORCHESTRATOR_CODE_ONLY_TOOLS.has(tool.name)) ||
+      slimWorkerCodeOnly(agentType, tool),
+  ) && !toolRequiresExplicitApproval(tool.approval);
+
+const codeDescription = (agentType: PiToolAgentType, tool: ToolMetadata): string =>
+  agentType === "orchestrator"
+    ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION
+    : slimWorkerHarness()
+      ? SLIM_WORKER_CODE_DESCRIPTION
+      : tool.description;
 
 export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
   ...(context.cliBridgeSocketPath ? { cliBridgeSocketPath: context.cliBridgeSocketPath } : {}),
@@ -117,7 +135,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => ({
       name: tool.name,
       description:
         tool.name === CODE_TOOL_NAME
-          ? `${agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : tool.description}${buildDemotedCodeSuffix(inCode)}`
+          ? `${codeDescription(agentType, tool)}${buildDemotedCodeSuffix(inCode)}`
           : tool.description,
       parameters: tool.parameters,
       ...(tool.replay ? { replay: tool.replay } : {}),

@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { slimWorkerHarness } from "@stella/contracts/worker-harness";
 import { engineFailureMarkOf } from "@stella/contracts/engine-failure-marks";
 import {
   createAssistantMessageEventStream,
@@ -1115,6 +1116,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       catalog,
       builtinsOff: binding.builtinsOff,
     });
+    if (binding.session.role === "worker" && slimWorkerHarness()) return { tools: set.tools, nativeTools: [] };
     const nativeTools = flavor === CLAUDE_CODE_FLAVOR ? set.nativeTools.filter((name) => offered.has(name)) : set.nativeTools;
     return { tools: set.tools, nativeTools };
   };

@@ -3387,7 +3387,7 @@
     "toAgent": "Avvia un’attività",
     "toStella": "Va a Stella",
     "once": "Si ferma quando trova",
-    "lastFailed": "Ultima esecuzione non riuscita: {error}",
+    "lastFailed": "Ultima esecuzione non riuscita",
     "pause": "Metti in pausa",
     "resume": "Riprendi",
     "delete": "Elimina",

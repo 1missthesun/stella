@@ -3369,7 +3369,7 @@
     "toAgent": "Aloittaa tehtävän",
     "toStella": "Menee Stellalle",
     "once": "Pysähtyy, kun löytyy",
-    "lastFailed": "Viimeisin suoritus epäonnistui: {error}",
+    "lastFailed": "Viimeisin suoritus epäonnistui",
     "pause": "Keskeytä",
     "resume": "Jatka",
     "delete": "Poista",

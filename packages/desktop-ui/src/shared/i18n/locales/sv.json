@@ -3369,7 +3369,7 @@
     "toAgent": "Startar en uppgift",
     "toStella": "Går till Stella",
     "once": "Slutar när det hittas",
-    "lastFailed": "Senaste körningen misslyckades: {error}",
+    "lastFailed": "Senaste körningen misslyckades",
     "pause": "Pausa",
     "resume": "Återuppta",
     "delete": "Ta bort",

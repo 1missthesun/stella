@@ -332,3 +332,33 @@ export const describeScheduleTiming = (
   if (schedule.kind === "every") return timingOfInterval(schedule.everyMs);
   return timingOfCron(schedule.expr, schedule.tz || options.zone, options.nextRunAtMs);
 };
+
+const RUN_ERROR_SUMMARY_CHARS = 160;
+const RUN_STATUS_LINE = /^(?:exit -?\d+|script timed out after \d+ms)$/;
+const RUN_ERROR_LINE = /^(?:[A-Z]\w*(?:Error|Exception)\b|E[A-Z]{2,}\b|(?:error|fatal|panic)\b)/i;
+const RUN_NOISE_LINE = [
+  /^\d+\s*\|/, // a code frame line: `10 |   const pid = …`
+  /^[\s^~]+$/, // the caret under a code frame
+  /^at\s/, // a stack frame
+  /^Bun v\d/, // Bun's version footer
+  /^Traceback \(most recent call last\)/,
+  /^\.\.\.$/,
+];
+
+/**
+ * One short line for a failed run's raw error (a script's exit status, stderr, a stack trace or a
+ * code frame): the line that names the error, else the first line that isn't code, else the exit
+ * status. The raw error stays for whoever opens its details.
+ */
+export const summarizeRunError = (raw: string): string => {
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim() !== "");
+  const plain = lines
+    .filter((line) => !/^\s/.test(line))
+    .map((line) => line.trim())
+    .filter((line) => !RUN_NOISE_LINE.some((noise) => noise.test(line)));
+  const status = plain.find((line) => RUN_STATUS_LINE.test(line));
+  const named = plain.find((line) => !RUN_STATUS_LINE.test(line) && RUN_ERROR_LINE.test(line));
+  const line = named ?? plain.find((candidate) => !RUN_STATUS_LINE.test(candidate)) ?? status ?? lines[0]?.trim() ?? "";
+  const flat = line.replace(/\s+/g, " ");
+  return flat.length > RUN_ERROR_SUMMARY_CHARS ? `${flat.slice(0, RUN_ERROR_SUMMARY_CHARS - 1).trimEnd()}…` : flat;
+};

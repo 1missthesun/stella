@@ -3349,7 +3349,7 @@
     "toAgent": "啟動一項任務",
     "toStella": "交給 Stella",
     "once": "找到後停止",
-    "lastFailed": "上次執行失敗：{error}",
+    "lastFailed": "上次執行失敗",
     "pause": "暫停",
     "resume": "繼續",
     "delete": "刪除",

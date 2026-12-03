@@ -3387,7 +3387,7 @@
     "toAgent": "מתחיל משימה",
     "toStella": "עובר ל-Stella",
     "once": "נעצר כשנמצא",
-    "lastFailed": "ההרצה האחרונה נכשלה: {error}",
+    "lastFailed": "ההרצה האחרונה נכשלה",
     "pause": "השהיה",
     "resume": "המשך",
     "delete": "מחיקה",

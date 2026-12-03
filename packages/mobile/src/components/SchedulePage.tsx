@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { Text } from "./Text";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { describeScheduleTiming } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming, summarizeRunError } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import { useLocale, useT, useTPlural } from "../i18n";
 import {
@@ -235,7 +235,7 @@ export function SchedulePage() {
         ].join(" · "),
         schedule.enabled && schedule.lastError
           ? t("mobile.activityHub.schedule.lastRunFailed", {
-              error: schedule.lastError,
+              error: summarizeRunError(schedule.lastError),
             })
           : null,
       ]

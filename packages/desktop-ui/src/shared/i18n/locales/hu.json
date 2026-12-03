@@ -3369,7 +3369,7 @@
     "toAgent": "Feladatot indít",
     "toStella": "Stellához kerül",
     "once": "Leáll, ha megtalálja",
-    "lastFailed": "Az utolsó futás sikertelen: {error}",
+    "lastFailed": "Az utolsó futás sikertelen",
     "pause": "Szüneteltetés",
     "resume": "Folytatás",
     "delete": "Törlés",

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ScheduleRow } from "@stella/contracts/backend/schedules";
 import type { LocalCronSchedule } from "@stella/contracts/scheduling";
-import { describeScheduleTiming, formatNextRun, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming, formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
@@ -165,7 +165,7 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
       if (busyKey) return;
       const cadence = summarizeSchedule(s.schedule, undefined, s.nextRunAtMs, s.zone) || t("mobile.activityHub.schedule.customCadence");
       const status = !s.enabled ? t("mobile.activityHub.schedule.paused") : s.waitingSinceMs !== undefined ? t("schedule.waiting") : t("mobile.activityHub.schedule.next", { when: formatNextRun(s.nextRunAtMs, Date.now()) });
-      const message = [[cadence, status].join(" · "), s.enabled && s.lastError ? t("mobile.activityHub.schedule.lastRunFailed", { error: s.lastError }) : null].filter(Boolean).join("\n");
+      const message = [[cadence, status].join(" · "), s.enabled && s.lastError ? t("mobile.activityHub.schedule.lastRunFailed", { error: summarizeRunError(s.lastError) }) : null].filter(Boolean).join("\n");
       const picked = await phoneSheet({
         title: s.title,
         message,

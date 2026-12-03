@@ -3349,7 +3349,7 @@
     "toAgent": "Bắt đầu một tác vụ",
     "toStella": "Gửi đến Stella",
     "once": "Dừng khi tìm thấy",
-    "lastFailed": "Lần chạy gần nhất thất bại: {error}",
+    "lastFailed": "Lần chạy gần nhất thất bại",
     "pause": "Tạm dừng",
     "resume": "Tiếp tục",
     "delete": "Xóa",

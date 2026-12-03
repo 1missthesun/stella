@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getCronTriggerKind, type LocalCronJobRecord, type LocalCronJobUpdatePatch, type LocalCronPayload } from "@stella/contracts/scheduling";
-import { formatNextRun, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
 import { cronJobOfScheduleRow, scheduleUpdateArgsOf } from "@stella/contracts/schedule-records";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
@@ -344,6 +344,56 @@ function ItemIconButton({ id, label, icon, disabled, confirm = false, confirmLab
   );
 }
 
+/**
+ * A failed run reads as one line under the schedule's name. The raw error (exit status, stderr, a code
+ * frame or stack trace) is for a terminal, so it waits behind a press, in a bounded box that scrolls.
+ */
+function FailedRun({ id, error }: { id: string; error: string }) {
+  const t = useT();
+  const tk = useTokens();
+  const [open, setOpen] = useState(false);
+  const summary = summarizeRunError(error);
+  const raw = error.trim();
+  return (
+    <col ml={40} pt={2} minW={0} align="start">
+      <row
+        id={id}
+        role="button"
+        label={t("schedule.lastFailed")}
+        expanded={open}
+        focusable
+        cursor="pointer"
+        align="center"
+        gap={3}
+        h={18}
+        maxW="full"
+        radius={4}
+        focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
+        onPress={() => setOpen((value) => !value)}
+      >
+        <text {...XS} color={tk.c.destructive} nowrap truncate>
+          {t("schedule.lastFailed")}
+        </text>
+        <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={12} strokeWidth={2} color={tk.c.destructive} />
+      </row>
+      {open ? (
+        <col id={`${id}-details`} w="full" gap={6} pt={6} pb={2} pr={4} minW={0}>
+          {summary && summary !== raw ? (
+            <text {...XS} color={tk.c.textBase} selectable>
+              {summary}
+            </text>
+          ) : null}
+          <col w="full" maxH={160} scrollY minW={0} px={10} py={8} radius={8} fill={mixOklch(tk.c.foreground, 5, "transparent")}>
+            <text family="mono" size={11} lineHeight={16} color={tk.c.textWeak} selectable>
+              {raw}
+            </text>
+          </col>
+        </col>
+      ) : null}
+    </col>
+  );
+}
+
 const FOCUS_PULSE: Loop = { kind: "sequence", period: 2.4, times: 1, frames: [{ at: 0, opacity: 1 }, { at: 0.45, opacity: 1 }, { at: 1, opacity: 0 }] };
 
 function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { job: LocalCronJobRecord; nowMs: number; editing: boolean; focusedAt: number | null; onEdit: () => void; onEditDone: () => void }) {
@@ -442,16 +492,6 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
           <text {...XS} pt={1} color={tk.c.textWeak} nowrap truncate title={detail}>
             {detail}
           </text>
-          {job.enabled && job.lastError ? (
-            <text {...XS} pt={2} color={tk.c.destructive}>
-              {t("schedule.lastFailed", { error: job.lastError })}
-            </text>
-          ) : null}
-          {error ? (
-            <text {...XS} pt={2} color={tk.c.destructive}>
-              {error}
-            </text>
-          ) : null}
         </col>
         <row align="center" gap={2} shrink={false} hoverOpacity={confirmDelete ? undefined : [0, 1]} opacity={confirmDelete ? 1 : undefined} motion={{ dur: 0.12 }}>
           <ItemIconButton id={`schedule-pause-${job.id}`} label={pauseLabel} icon={job.enabled ? Icons.stella.Pause : Icons.stella.Play} disabled={busy} onPress={toggle} />
@@ -473,6 +513,12 @@ function ScheduleItem({ job, nowMs, editing, focusedAt, onEdit, onEditDone }: { 
           />
         </row>
       </row>
+      {job.enabled && job.lastError ? <FailedRun id={`schedule-failed-${job.id}`} error={job.lastError} /> : null}
+      {error ? (
+        <text {...XS} pt={2} ml={40} color={tk.c.destructive} nowrap truncate title={error}>
+          {error}
+        </text>
+      ) : null}
       {editing ? <ScheduleEditor job={job} onDone={onEditDone} /> : null}
     </col>
   );

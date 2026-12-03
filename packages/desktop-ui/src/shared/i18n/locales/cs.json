@@ -3405,7 +3405,7 @@
     "toAgent": "Spustí úlohu",
     "toStella": "Jde Stelle",
     "once": "Skončí po nalezení",
-    "lastFailed": "Poslední spuštění selhalo: {error}",
+    "lastFailed": "Poslední spuštění selhalo",
     "pause": "Pozastavit",
     "resume": "Pokračovat",
     "delete": "Smazat",

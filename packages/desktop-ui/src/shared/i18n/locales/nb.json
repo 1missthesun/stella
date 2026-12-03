@@ -3369,7 +3369,7 @@
     "toAgent": "Starter en oppgave",
     "toStella": "Går til Stella",
     "once": "Stopper når det er funnet",
-    "lastFailed": "Siste kjøring mislyktes: {error}",
+    "lastFailed": "Siste kjøring mislyktes",
     "pause": "Sett på pause",
     "resume": "Fortsett",
     "delete": "Slett",

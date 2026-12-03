@@ -3349,7 +3349,7 @@
     "toAgent": "작업 시작",
     "toStella": "Stella에게 전달",
     "once": "찾으면 중지",
-    "lastFailed": "마지막 실행 실패: {error}",
+    "lastFailed": "마지막 실행 실패",
     "pause": "일시 중지",
     "resume": "재개",
     "delete": "삭제",

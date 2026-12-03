@@ -3441,7 +3441,7 @@
     "toAgent": "تبدأ مهمة",
     "toStella": "يذهب إلى Stella",
     "once": "يتوقف عند العثور عليه",
-    "lastFailed": "فشل آخر تشغيل: {error}",
+    "lastFailed": "فشل آخر تشغيل",
     "pause": "إيقاف مؤقت",
     "resume": "استئناف",
     "delete": "حذف",

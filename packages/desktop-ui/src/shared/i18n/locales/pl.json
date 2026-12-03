@@ -3405,7 +3405,7 @@
     "toAgent": "Uruchamia zadanie",
     "toStella": "Trafia do Stelli",
     "once": "Kończy się po znalezieniu",
-    "lastFailed": "Ostatnie uruchomienie nie powiodło się: {error}",
+    "lastFailed": "Ostatnie uruchomienie nie powiodło się",
     "pause": "Wstrzymaj",
     "resume": "Wznów",
     "delete": "Usuń",

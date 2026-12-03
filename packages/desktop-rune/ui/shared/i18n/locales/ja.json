@@ -3319,7 +3319,7 @@
     "toAgent": "タスクを開始",
     "toStella": "Stellaに送信",
     "once": "見つかったら停止",
-    "lastFailed": "前回の実行に失敗しました: {error}",
+    "lastFailed": "前回の実行に失敗しました",
     "pause": "一時停止",
     "resume": "再開",
     "delete": "削除",

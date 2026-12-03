@@ -3339,7 +3339,7 @@
     "toAgent": "Start een taak",
     "toStella": "Gaat naar Stella",
     "once": "Stopt zodra gevonden",
-    "lastFailed": "Laatste uitvoering mislukt: {error}",
+    "lastFailed": "Laatste uitvoering mislukt",
     "pause": "Pauzeren",
     "resume": "Hervatten",
     "delete": "Verwijderen",

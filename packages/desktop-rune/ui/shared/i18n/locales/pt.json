@@ -3357,7 +3357,7 @@
     "toAgent": "Inicia uma tarefa",
     "toStella": "Vai para a Stella",
     "once": "Para quando encontrar",
-    "lastFailed": "A última execução falhou: {error}",
+    "lastFailed": "A última execução falhou",
     "pause": "Pausar",
     "resume": "Retomar",
     "delete": "Excluir",

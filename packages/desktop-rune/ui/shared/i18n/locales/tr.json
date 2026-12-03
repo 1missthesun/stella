@@ -3339,7 +3339,7 @@
     "toAgent": "Bir görev başlatır",
     "toStella": "Stella'ya gider",
     "once": "Bulunca durur",
-    "lastFailed": "Son çalıştırma başarısız: {error}",
+    "lastFailed": "Son çalıştırma başarısız",
     "pause": "Duraklat",
     "resume": "Devam et",
     "delete": "Sil",

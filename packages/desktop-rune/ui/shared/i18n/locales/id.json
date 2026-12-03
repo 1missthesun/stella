@@ -3319,7 +3319,7 @@
     "toAgent": "Memulai tugas",
     "toStella": "Dikirim ke Stella",
     "once": "Berhenti setelah ditemukan",
-    "lastFailed": "Proses terakhir gagal: {error}",
+    "lastFailed": "Proses terakhir gagal",
     "pause": "Jeda",
     "resume": "Lanjutkan",
     "delete": "Hapus",

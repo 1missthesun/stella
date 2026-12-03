@@ -3339,7 +3339,7 @@
     "toAgent": "Starter en opgave",
     "toStella": "Går til Stella",
     "once": "Stopper, når det er fundet",
-    "lastFailed": "Seneste kørsel mislykkedes: {error}",
+    "lastFailed": "Seneste kørsel mislykkedes",
     "pause": "Sæt på pause",
     "resume": "Genoptag",
     "delete": "Slet",

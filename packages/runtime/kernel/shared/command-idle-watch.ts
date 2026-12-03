@@ -11,6 +11,7 @@ import { processTreeWorked, sampleProcessTree, type ProcessTreeSample } from "./
 export const COMMAND_IDLE_WAKE_MS = 5 * 60_000;
 export const COMMAND_IDLE_BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
 const SAMPLE_INTERVAL_MS = 30_000;
+const REMEMBERED_COMMANDS = 256;
 
 export type CommandIdleTarget = {
   key: string;
@@ -57,6 +58,19 @@ export const createCommandIdleWatch = (options: {
   const sampleMs = options.sampleMs ?? Math.min(SAMPLE_INTERVAL_MS, Math.max(1_000, Math.floor(idleMs / 4)));
   const now = options.now ?? (() => Date.now());
   const watched = new Map<string, Watched>();
+  // A command is watched again each time its task goes back to waiting; what it showed so far (and how often it woke
+  // the task) carries over, so the backoff holds across those turns.
+  const remembered = new Map<string, Pick<Watched, "output" | "quietSince" | "wakes" | "lastWakeAt">>();
+  const remember = (entry: Watched) => {
+    remembered.delete(entry.target.key);
+    remembered.set(entry.target.key, {
+      output: entry.output,
+      quietSince: entry.quietSince,
+      wakes: entry.wakes,
+      ...(entry.lastWakeAt !== undefined ? { lastWakeAt: entry.lastWakeAt } : {}),
+    });
+    while (remembered.size > REMEMBERED_COMMANDS) remembered.delete(remembered.keys().next().value!);
+  };
   let stopTimer: (() => void) | undefined;
   let ticking = false;
 
@@ -118,12 +132,16 @@ export const createCommandIdleWatch = (options: {
 
   return {
     watch(target, onIdle) {
-      const entry: Watched = { target, onIdle, output: target.outputMark(), quietSince: now(), wakes: 0 };
+      const before = remembered.get(target.key);
+      const entry: Watched = before ? { target, onIdle, ...before } : { target, onIdle, output: target.outputMark(), quietSince: now(), wakes: 0 };
       watched.set(target.key, entry);
       stopTimer ??= forkCancelableInterval(sampleMs, () => void tick());
       void check(entry).catch((error: unknown) => options.report?.(error));
       return () => {
-        if (watched.get(target.key) === entry) watched.delete(target.key);
+        if (watched.get(target.key) === entry) {
+          remember(entry);
+          watched.delete(target.key);
+        }
         stopIfEmpty();
       };
     },

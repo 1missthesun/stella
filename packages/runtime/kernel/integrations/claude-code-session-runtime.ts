@@ -41,6 +41,7 @@ import {
   CLAUDE_CODE_MODEL_ALIASES,
   formatClaudeCodeResolvedModel,
   readClaudeCodeResolvedModels,
+  readClaudeCodeContextWindows,
   recordClaudeCodeContextWindows,
   recordClaudeCodeResolvedModel,
 } from "./claude-code-resolved-models.js";
@@ -3544,6 +3545,11 @@ class ClaudeCodeSessionRuntime {
           parseClaudeCodeModel(request.modelId) ?? "default",
           parsedLine.model,
         );
+        // Claude Code compacts at the smaller of the model's window and the one it was given.
+        const modelWindow = readClaudeCodeContextWindows(request.stellaAppDir)[parsedLine.model];
+        if (session.gauge && modelWindow) {
+          session.gauge.window = Math.min(modelWindow, request.autoCompactWindowTokens ?? modelWindow);
+        }
       }
       if (parsedLine.type === "assistant" && parsedLine.parent_tool_use_id == null) {
         processState.stalledCompactions = 0;

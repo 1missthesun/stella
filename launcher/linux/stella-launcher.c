@@ -6989,7 +6989,12 @@ static long long setup_counts_round(void) {
     char removed_ids[SETUP_QUEUE_MAX_EVENTS][37];
     char *queue, *text, *kept, *id = NULL, *payload = NULL, *answer = NULL, *endpoint = NULL;
     const char *env_endpoint = getenv("STELLA_ANONYMOUS_COUNTS_ENDPOINT");
-    int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated;
+    /* Our own computers (a `.stella-internal` file in the home folder) and copies started with STELLA_COUNTS_INTERNAL=1 count in the development dataset, as Stella does (anonymous-counts.ts). */
+    const char *internal_env = getenv("STELLA_COUNTS_INTERNAL"), *home_dir = getenv("HOME");
+    char *marker = home_dir && *home_dir ? xasprintf("%s/.stella-internal", home_dir) : NULL;
+    int internal = (internal_env && !strcmp(internal_env, "1")) || (marker && file_exists(marker));
+    free(marker);
+    int production = LAUNCHER_PUBLISHED && LAUNCHER_VERSION != 0 && !P.isolated && !internal;
     char gen[SETUP_GEN_MAX + 1], gen_now[SETUP_GEN_MAX + 1];
     int fd, state, dropped = 0, stale = 0, removed = 0, deferred = 0, status, verdict, stripped = 0, known;
     long long now = wall_ms(), wake = 0, retry_after = 0, next;

@@ -93,7 +93,13 @@ final class SetupReport {
 
     private let root: URL
     private let dataDir: URL
-    private let production: Bool
+    private let isPublishedLauncher: Bool
+    // Our own computers (a `.stella-internal` file in the home folder) and copies started with STELLA_COUNTS_INTERNAL=1 count in the development dataset, as Stella does (anonymous-counts.ts).
+    private var production: Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".stella-internal").path
+        let internal = ProcessInfo.processInfo.environment["STELLA_COUNTS_INTERNAL"] == "1" || FileManager.default.fileExists(atPath: home)
+        return isPublishedLauncher && !internal
+    }
     private let selfHosted: () -> Bool
     private let lock = NSLock()
     private let sendLock = NSLock() // one sender at a time; it also guards the sender's state below
@@ -115,7 +121,7 @@ final class SetupReport {
         } else {
             dataDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".stella")
         }
-        production = Deployment.published && LauncherUpdater.ownVersion != 0 && !paths.isolated
+        isPublishedLauncher = Deployment.published && LauncherUpdater.ownVersion != 0 && !paths.isolated
         self.selfHosted = selfHosted
     }
 
@@ -741,6 +747,7 @@ final class SetupReport {
         // Looked at again just before anything leaves, with the install id: still on, and not turned off (and
         // maybe on again) since the batch was picked.
         guard let id = installId(), countsState == .on, countsGen == gen else { return backoff(0) }
+        let production = self.production
         let prefix = "{\"schemaVersion\":1,\"environment\":\"\(production ? "production" : "development")\","
             + "\"installId\":\"\(id)\",\"release\":\"0.0.0+l\(LauncherUpdater.ownVersion)\",\"platform\":\"darwin\","
         let configured = ProcessInfo.processInfo.environment["STELLA_ANONYMOUS_COUNTS_ENDPOINT"]?

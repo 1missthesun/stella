@@ -7240,7 +7240,10 @@ static long long setupCountsRound() {
     string id = setupInstallId(), genNow;
     if (id.empty() || setupCountsState() != SetupCountsOn || !setupCountsGen(genNow) || genNow != gen)
         return setup_queue_backoff(s, 0);
-    bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated;
+    // Our own computers (a `.stella-internal` file in the home folder) and copies started with STELLA_COUNTS_INTERNAL=1 count in the development dataset, as Stella does (anonymous-counts.ts).
+    wstring profile = envVar(L"USERPROFILE");
+    bool internal = envVar(L"STELLA_COUNTS_INTERNAL") == L"1" || (!profile.empty() && exists(profile + L"\\.stella-internal"));
+    bool production = STELLA_LAUNCHER_PUBLISHED_BUILD && kLauncherVersion != 0 && !P.isolated && !internal;
     string payload = format("{\"schemaVersion\":1,\"environment\":\"%s\",\"installId\":\"%s\",\"release\":\"0.0.0+l%llu\","
                             "\"platform\":\"win32\",\"events\":[%s]}",
                             production ? "production" : "development", id.c_str(), kLauncherVersion, b.events);

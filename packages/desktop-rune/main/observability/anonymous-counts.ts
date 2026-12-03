@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   ANONYMOUS_COUNTS_ENABLED,
@@ -400,11 +401,30 @@ const localDay = (date = new Date()): string =>
  * run's artifact or a local build given a version number). Launchers from
  * before that variable leave it unset and count as published. Agents'
  * first-install runs otherwise show up as new production installs.
+ *
+ * Our own computers and agents' copies count there too, so they never land in
+ * user numbers: a computer is ours when a file named `.stella-internal` sits in
+ * the user's home folder (outside Stella's data, so a reinstall or a wiped
+ * data folder keeps it), and a copy is ours when started with
+ * STELLA_COUNTS_INTERNAL=1. Read before every send, so marking a computer takes
+ * effect without a restart, including for counts already waiting to go.
  */
+export const INTERNAL_MARKER_FILE = ".stella-internal";
+
+const isInternal = (): boolean => {
+  if (process.env.STELLA_COUNTS_INTERNAL?.trim() === "1") return true;
+  try {
+    return existsSync(path.join(os.homedir(), INTERNAL_MARKER_FILE));
+  } catch {
+    return false;
+  }
+};
+
 const countsEnvironment = (
   environment: AnonymousCountsOptions["environment"],
 ): AnonymousCountsOptions["environment"] => {
   if (environment !== "production") return environment;
+  if (isInternal()) return "development";
   const testRoot = Boolean(process.env.STELLA_LAUNCHER_USER_DATA_DIR?.trim());
   const unpublishedLauncher =
     process.env.STELLA_LAUNCHER_VERSION?.trim() === "0" ||
@@ -461,10 +481,12 @@ export class AnonymousCounts {
   private offSeen = false;
   private readonly spoolDir: string;
   private readonly consentPath: string;
-  private readonly environment: AnonymousCountsOptions["environment"];
+  /** Where counts go right now; re-read for every batch (see countsEnvironment). */
+  private get environment(): AnonymousCountsOptions["environment"] {
+    return countsEnvironment(this.options.environment);
+  }
 
   constructor(private readonly options: AnonymousCountsOptions) {
-    this.environment = countsEnvironment(options.environment);
     this.statePath = path.join(
       options.stellaDataDirPath,
       "telemetry",
@@ -959,7 +981,7 @@ export class AnonymousCounts {
   private async send(batch: AnonymousCountsBatch, gen: string): Promise<SendResult> {
     const endpoint =
       process.env.STELLA_ANONYMOUS_COUNTS_ENDPOINT?.trim() ||
-      ANONYMOUS_COUNTS_ENDPOINTS[this.environment];
+      ANONYMOUS_COUNTS_ENDPOINTS[batch.environment];
     // Checked again right before it leaves: off, unknown, or turned off and on since this batch was made.
     if (!this.active() || this.generation() !== gen) return { outcome: "retry" };
     const controller = new AbortController();

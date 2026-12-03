@@ -52,7 +52,8 @@ const versionAt = (filePath: string): { source: string; running: string; key: st
   }
 };
 
-export function createViewShots(dataDir: string) {
+/** `onFolderGone`: the shot folder was removed (a temp cleaner); it is made again, and the host puts back what else it keeps beside it. */
+export function createViewShots(dataDir: string, onFolderGone?: () => void) {
   const dir = viewShotDir(dataDir);
   const listeners: ((job: ViewShotJob) => void)[] = [];
   const waiting = new Map<string, { request: ViewShotRequest; timer: ReturnType<typeof setTimeout> }>();
@@ -128,7 +129,17 @@ export function createViewShots(dataDir: string) {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // The folder is in the temp folder, which a cleaner may empty: it is watched again once it's back.
-    unwatch = watchDir(dir, (_event, name) => (name === null ? scan() : read(name)));
+    unwatch = watchDir(dir, (_event, name) => {
+      if (name !== null) return read(name);
+      // Gone: made again (its watch comes back with it), so askers keep finding this host.
+      if (!existsSync(dir)) {
+        try {
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+        } catch {}
+        onFolderGone?.();
+      }
+      scan();
+    });
     scan();
   } catch (error) {
     console.error(`[views] can't watch ${dir} for picture requests:`, error);

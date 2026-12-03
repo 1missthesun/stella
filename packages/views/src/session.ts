@@ -487,7 +487,11 @@ export class ViewSession {
    */
   async load(source: string, fileName = this.fileName, options: { freshIfStateBreaks?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
-    if (source === this.source && fileName === this.fileName && this.run) return;
+    if (source === this.source && fileName === this.fileName && this.run) {
+      // The file is back as it was (a folder moved back, a save rolled back): its "gone" problem goes.
+      if (this.snapshot.problem?.phase === "file") this.publish({ problem: null });
+      return;
+    }
     this.loadStartedAt = this.options.now();
     this.source = source;
     this.fileName = fileName;

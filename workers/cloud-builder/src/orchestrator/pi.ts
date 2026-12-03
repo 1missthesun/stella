@@ -210,22 +210,30 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected async claimPiAgentSpare(
     owner: import("../pi-agent-compute.js").PiComputeOwner,
     threadId: string,
-  ): Promise<string | null> {
+    holder?: string,
+  ): Promise<{ sandboxId: string; slotAcquired?: boolean } | null> {
     if (this.env.AGENT_SPARES !== "1") return null;
     const claimed = await this.ownerGate(owner.ownerId)
-      .claimAgentSpareLease({ requireReady: true })
-      .then((spare) => spare?.sandboxId ?? null)
+      .claimAgentSpareLease({
+        requireReady: true,
+        ...(holder ? { acquireHolder: holder } : {}),
+      })
       .catch(() => null);
     if (claimed) {
       this.prepareAgentSpareFor(owner.ownerId, owner.conversationId, "pi_claim", { force: true });
       log("info", "agent_spare_claimed", {
         conversationId: owner.conversationId,
         threadId,
-        sandbox: claimed.slice(0, 16),
+        sandbox: claimed.sandboxId.slice(0, 16),
         orchestrator: "pi",
+        ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
       });
+      return {
+        sandboxId: claimed.sandboxId,
+        ...(claimed.slotAcquired ? { slotAcquired: true } : {}),
+      };
     }
-    return claimed;
+    return null;
   }
 
   protected async acquireOwnerModelGrant(
@@ -397,7 +405,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
               );
             }
           },
-          claimAgentSpare: (owner, threadId) => this.claimPiAgentSpare(owner, threadId),
+          claimAgentSpare: (owner, threadId, holder) =>
+            this.claimPiAgentSpare(owner, threadId, holder),
           afterContainerSlotAcquired: (owner) => {
             if (this.env.AGENT_SPARES !== "1") return;
             this.agentSpareIneligibleUntil = 0;

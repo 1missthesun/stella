@@ -197,7 +197,12 @@ export type OwnerGateStatusResult =
   | { ok: false; error: DispatchError["error"] };
 
 /** One handout of the owner's spare agent container; only its claimer can give it back. */
-export type AgentSpareClaim = { sandboxId: string; claim: string; threadId?: string };
+export type AgentSpareClaim = {
+  sandboxId: string;
+  claim: string;
+  threadId?: string;
+  slotAcquired?: boolean;
+};
 
 export type AgentSpareReturnDisposition = "kept" | "displaced" | "unrecognized";
 

@@ -52,7 +52,11 @@ export type PiComputeHost = {
   storage: DurableObjectStorage;
   log(event: string, fields: Record<string, unknown>): void;
   /** Takes the owner's running spare agent container for a new agent thread, and starts booting the next one. */
-  claimAgentSpare?(owner: PiComputeOwner, threadId: string): Promise<string | null>;
+  claimAgentSpare?(
+    owner: PiComputeOwner,
+    threadId: string,
+    holder?: string,
+  ): Promise<{ sandboxId: string; slotAcquired?: boolean } | string | null>;
   /** Called once a cold agent container slot is acquired, marking the owner eligible to prewarm a spare. */
   afterContainerSlotAcquired?(owner: PiComputeOwner): void;
 };
@@ -159,18 +163,29 @@ export const releasePiCompute = async (
  */
 const piAgentSandboxId = async (
   host: PiComputeHost,
-  args: { owner: PiComputeOwner; threadId: string; attemptGeneration: number; size: InstanceSize },
-): Promise<{ sandboxId: string; spare: boolean }> => {
+  args: {
+    owner: PiComputeOwner;
+    threadId: string;
+    attemptGeneration: number;
+    size: InstanceSize;
+    holder: string;
+  },
+): Promise<{ sandboxId: string; spare: boolean; slotAcquired?: boolean }> => {
   const { owner, threadId } = args;
   const slack = isSlackConversationId(owner.conversationId);
   const pinnedKey = piAgentThreadSandboxKey(threadId);
   const pinned = await host.storage.get<string>(pinnedKey);
   if (pinned) return { sandboxId: pinned, spare: false };
   if (host.claimAgentSpare && !slack && args.attemptGeneration === 1 && args.size === initialInstanceSize({})) {
-    const spare = await host.claimAgentSpare(owner, threadId).catch(() => null);
+    const claimed = await host.claimAgentSpare(owner, threadId, args.holder).catch(() => null);
+    const spare = typeof claimed === "string" ? claimed : claimed?.sandboxId ?? null;
     if (spare) {
       await host.storage.put(pinnedKey, spare);
-      return { sandboxId: spare, spare: true };
+      return {
+        sandboxId: spare,
+        spare: true,
+        slotAcquired: typeof claimed === "object" && claimed !== null ? Boolean(claimed.slotAcquired) : false,
+      };
     }
   }
   return {
@@ -191,10 +206,17 @@ export const openPiComputeLease = async (
   await host.storage.put(generationKey(agentConversationId), attemptGeneration);
   const identity = { turnId, attemptGeneration };
   const hash = (await hex(`${turnId}:${attemptGeneration}`)).slice(0, 32);
+  const sessionId = `pi-agent-${hash}`;
   const sizeKeys = piAgentContainerSizeKeys(threadId);
   const size = await agentContainerSize(host.storage, sizeKeys, "small");
   const leaseOpened = Date.now();
-  const container = await piAgentSandboxId(host, { owner, threadId, attemptGeneration, size });
+  const container = await piAgentSandboxId(host, {
+    owner,
+    threadId,
+    attemptGeneration,
+    size,
+    holder: sessionId,
+  });
   const record: PiComputeRecord = {
     version: 1,
     owner,
@@ -203,7 +225,7 @@ export const openPiComputeLease = async (
     size,
     threadId,
     sandboxId: container.sandboxId,
-    sessionId: `pi-agent-${hash}`,
+    sessionId,
     daemonDirectory: attachedToolPathsForDirectory(`/workspace/attached/pi-${hash}-${attemptGeneration}`).directory,
   };
   await host.storage.put(piComputeKey(agentConversationId), record);
@@ -232,8 +254,10 @@ export const openPiComputeLease = async (
     const started = Date.now();
     // Held as this attempt's (its session), so an earlier attempt's late release leaves this one's hold in place.
     const slotStarted = performance.now();
-    await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
-    if (!container.spare) host.afterContainerSlotAcquired?.(owner);
+    if (!container.slotAcquired) {
+      await acquireAgentContainerSlot(host.env, owner.ownerId, target.sandboxId, target.sessionId);
+      if (!container.spare) host.afterContainerSlotAcquired?.(owner);
+    }
     const slotMs = Math.round(performance.now() - slotStarted);
     sandbox = sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId });
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {

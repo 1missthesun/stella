@@ -170,6 +170,14 @@ export type SandboxState = {
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
 const MAX_IDLE_TIMEOUT_MS = 6 * 60 * 60_000;
 const READY_DEADLINE_MS = 120_000;
+const SNAPSHOT_RESTORE_DEADLINE_MS = 5_000;
+
+class SnapshotRestoreTimeoutError extends Error {
+  constructor(elapsedMs: number) {
+    super(`Snapshot restore exceeded ${elapsedMs}ms.`);
+    this.name = "SnapshotRestoreTimeoutError";
+  }
+}
 const SESSION_PREFIX = "session:";
 const PROCESS_ROOT = "/run/stella-processes";
 const WORLD_KEY = "world";
@@ -602,16 +610,29 @@ export class Sandbox extends DurableObject<Env> {
         bootDetail = await this.#boot(boot, { containerSnapshot: { id: snapshot.id } });
         restored = true;
       } catch (error) {
-        await world
-          ?.forgetContainerSnapshot({ id: snapshot.id })
-          .catch(() => undefined);
-        console.log(
-          JSON.stringify({
-            level: "error",
-            event: "sandbox_snapshot_restore_failed",
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        );
+        if (error instanceof SnapshotRestoreTimeoutError) {
+          console.log(
+            JSON.stringify({
+              level: "warn",
+              event: "sandbox_snapshot_restore_timed_out",
+              sandbox: this.ctx.id.toString().slice(0, 12),
+              ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+              snapshotId: snapshot.id,
+              elapsedMs: Date.now() - startedAt,
+            }),
+          );
+        } else {
+          await world
+            ?.forgetContainerSnapshot({ id: snapshot.id })
+            .catch(() => undefined);
+          console.log(
+            JSON.stringify({
+              level: "error",
+              event: "sandbox_snapshot_restore_failed",
+              message: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }
       }
     }
     if (!restored) bootDetail = await this.#boot(boot, { image });
@@ -773,30 +794,52 @@ export class Sandbox extends DurableObject<Env> {
     this.ctx.storage.kv.put("boot", boot);
     if (egress) this.ctx.storage.kv.put(BOOTED_EGRESS_KEY, egress);
     else this.ctx.storage.kv.delete(BOOTED_EGRESS_KEY);
+    const isSnapshot = "containerSnapshot" in from;
+    const deadlineMs = isSnapshot
+      ? SNAPSHOT_RESTORE_DEADLINE_MS
+      : boot.spare
+        ? 25_000
+        : READY_DEADLINE_MS;
+    const timeoutError = (): Error =>
+      isSnapshot
+        ? new SnapshotRestoreTimeoutError(Date.now() - startedAt)
+        : new Error("The sandbox container did not become ready.");
     try {
       const configureStartedAt = Date.now();
-      await this.#configure(boot);
+      const configuring = this.#configure(boot);
+      configuring.catch(() => undefined);
+      await Promise.race([
+        configuring,
+        scheduler.wait(deadlineMs).then(() => {
+          throw timeoutError();
+        }),
+      ]);
       const configureMs = Date.now() - configureStartedAt;
       // `start()` returns before the container accepts commands.
       const probeStartedAt = Date.now();
-      const deadlineMs = boot.spare ? 25_000 : READY_DEADLINE_MS;
       let readyAttempts = 0;
       let delayMs = 25;
       while (true) {
         readyAttempts += 1;
+        const remainingMs = deadlineMs - (Date.now() - startedAt);
+        if (remainingMs <= 0) throw timeoutError();
         try {
+          const probe = container.exec(["true"]).then((result) => result.exitCode);
+          probe.catch(() => -1);
           const code = await Promise.race([
-            container.exec(["true"]).then((probe) => probe.exitCode),
-            scheduler.wait(15_000).then(() => -1),
+            probe,
+            scheduler.wait(Math.min(15_000, remainingMs)).then(() => -1),
           ]);
           if (code === 0) break;
         } catch (error) {
-          if (Date.now() - startedAt > deadlineMs) throw error;
+          if (Date.now() - startedAt >= deadlineMs) {
+            throw isSnapshot ? timeoutError() : error;
+          }
         }
-        if (Date.now() - startedAt > deadlineMs) {
-          throw new Error("The sandbox container did not become ready.");
+        if (Date.now() - startedAt >= deadlineMs) {
+          throw timeoutError();
         }
-        await scheduler.wait(delayMs);
+        await scheduler.wait(Math.min(delayMs, Math.max(10, deadlineMs - (Date.now() - startedAt))));
         delayMs = Math.min(500, delayMs * 2);
       }
       return {

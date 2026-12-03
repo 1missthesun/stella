@@ -1737,7 +1737,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
    * Takes the owner's spare for a new agent thread; the caller boots the next one. The claim names this one handout,
    * so only its claimer can give the spare back, and a replayed return answers as the first did.
    */
-  async claimAgentSpareLease(input: { now?: number; requireReady?: boolean } = {}): Promise<AgentSpareClaim | null> {
+  async claimAgentSpareLease(
+    input: { now?: number; requireReady?: boolean; acquireHolder?: string } = {},
+  ): Promise<AgentSpareClaim | null> {
     this.ensureSchema();
     const now = input.now ?? Date.now();
     const kv = this.ctx.storage.kv;
@@ -1749,6 +1751,16 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return null;
     }
     if (input.requireReady && current.readyAt === undefined) return null;
+    let slotAcquired = false;
+    if (input.acquireHolder) {
+      const slot = await this.acquireAgentContainer({
+        sandboxId: current.sandboxId,
+        holder: input.acquireHolder,
+        now,
+      });
+      if (!slot.ok) return null;
+      slotAcquired = true;
+    }
     const claim = crypto.randomUUID();
     kv.delete(AGENT_SPARE_KEY);
     kv.put(AGENT_SPARE_CLAIM_PREFIX + claim, {
@@ -1761,6 +1773,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       sandboxId: current.sandboxId,
       claim,
       ...(current.threadId ? { threadId: current.threadId } : {}),
+      ...(slotAcquired ? { slotAcquired: true } : {}),
     };
   }
 

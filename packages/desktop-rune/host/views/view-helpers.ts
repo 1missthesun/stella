@@ -19,11 +19,12 @@
 //   confirmed gone; a host that starts finds the records a dead one left and stops those groups, but
 //   only while the process is still the one recorded (same start time), never a reused PID.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { basename, dirname, extname, join } from "node:path";
 import { verifyViewHelper } from "@stella/views/helper-trust";
 import { VIEW_FILE_RE, viewKey } from "@stella/views/paths";
+import { watchDir } from "./dir-watch";
 
 export const HELPER_EXTENSIONS = ["py", "ts", "js", "mjs"] as const;
 export const HELPER_TOKEN_HEADER = "x-stella-helper-token";
@@ -47,6 +48,17 @@ export const helperFileFor = (viewFile: string): string | null => {
     if (existsSync(file)) return file;
   }
   return null;
+};
+
+/** Which file is at `file` now (path, inode and time), or null when none is. */
+const stampOf = (file: string | null): string | null => {
+  if (!file) return null;
+  try {
+    const stat = statSync(file);
+    return `${file}:${stat.ino}:${stat.mtimeMs}`;
+  } catch {
+    return null;
+  }
 };
 
 /** What runs a helper file: Python 3 for `.py`, Stella's own Bun for the rest. */
@@ -167,7 +179,10 @@ type Helper = {
   /** Resolves with the URL once it listens; settled by each start. */
   ready: { promise: Promise<string>; resolve: (url: string) => void; reject: (error: Error) => void };
   stopTimer: ReturnType<typeof setTimeout> | null;
-  watcher: FSWatcher | null;
+  /** Stops following its file (watchFiles). */
+  unwatch: (() => void) | null;
+  /** Its file as the running helper was started from it (path, inode, time), to tell a new one after its folder was made again. */
+  stamp: string | null;
   restarts: number[];
   generation: number;
 };
@@ -307,6 +322,7 @@ export function createViewHelpers(dataDir: () => string) {
       return;
     }
     const { command, args, env } = commandFor(helper.file);
+    helper.stamp = stampOf(helper.file);
     let child: ChildProcess;
     try {
       child = spawn(command, args, {
@@ -424,23 +440,19 @@ export function createViewHelpers(dataDir: () => string) {
   };
 
   const watchFiles = (helper: Helper) => {
-    if (helper.watcher) return;
-    const dir = dirname(helper.viewFile);
+    if (helper.unwatch) return;
     const stem = basename(helper.viewFile).replace(VIEW_FILE_RE, "");
     const names = new Set(HELPER_EXTENSIONS.map((ext) => `${stem}.helper.${ext}`));
     let pending: ReturnType<typeof setTimeout> | null = null;
-    try {
-      helper.watcher = watch(dir, (_event, name) => {
-        if (!name || !names.has(String(name))) return;
-        if (pending) clearTimeout(pending);
-        pending = setTimeout(() => {
-          pending = null;
-          void restart(helper);
-        }, 150);
-      });
-    } catch (error) {
-      console.error(`[views] can't watch ${dir}:`, error);
-    }
+    // Null: the App's folder was deleted and made again: a helper file there now is a new one unless it is the one running.
+    helper.unwatch = watchDir(dirname(helper.viewFile), (_event, name) => {
+      if (name === null ? helper.stamp === null || stampOf(helperFileFor(helper.viewFile)) === helper.stamp : !names.has(name)) return;
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => {
+        pending = null;
+        void restart(helper);
+      }, 150);
+    });
   };
 
   const helperFor = (viewFile: string): Helper | null => {
@@ -460,7 +472,8 @@ export function createViewHelpers(dataDir: () => string) {
       log: [],
       ready: deferred(),
       stopTimer: null,
-      watcher: null,
+      unwatch: null,
+      stamp: null,
       restarts: [],
       generation: 0,
     };
@@ -471,7 +484,8 @@ export function createViewHelpers(dataDir: () => string) {
 
   const stopAll = () => {
     for (const helper of helpers.values()) {
-      helper.watcher?.close();
+      helper.unwatch?.();
+      helper.unwatch = null;
       const pid = helper.child?.pid;
       helper.child = null;
       if (pid) signalGroup(pid, "SIGTERM");
@@ -529,6 +543,15 @@ export function createViewHelpers(dataDir: () => string) {
         void start(helper);
       }
       return helper.ready.promise;
+    },
+    /** The App's view closed everywhere: a helper that isn't running or held lets go of its file. */
+    forget(viewFile: string) {
+      const helper = helpers.get(viewFile);
+      if (!helper || helper.holds > 0 || helper.child || helper.stopTimer || helper.state === "starting") return;
+      helper.unwatch?.();
+      helper.unwatch = null;
+      helper.generation += 1;
+      helpers.delete(viewFile);
     },
     /** The helper's port and token, for the App's own fetches to it. */
     endpoint(viewFile: string): { port: number; token: string } | null {

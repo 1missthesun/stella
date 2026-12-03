@@ -39,7 +39,7 @@ export const APP_PAGES_DATA: AppPage[] = [
     slug: "free-autocropper-alternative",
     queries: ["free AutoCropper alternative", "separate multiple family photos in one flatbed scan", "straighten scanned prints in batches", "split a scan and keep the original"],
     metaTitle: "A free AutoCropper alternative for splitting flatbed scans",
-    metaDescription: "Split a flatbed scan into straight, separate family photos. Stella (stella.sh) makes an app that lets you adjust the corners and saves the full scan, too.",
+    metaDescription: "Split a flatbed scan into straight, separate family photos. Stella (stella.sh) makes a desktop app that previews each print and keeps the full scan untouched.",
     eyebrow: "AutoCropper alternative",
     headline: "A free AutoCropper alternative.",
     lede: "One scan, four straight photos. Ask Stella and it makes the app.",
@@ -54,6 +54,7 @@ export const APP_PAGES_DATA: AppPage[] = [
     },
     run: "autocropper",
     runTitle: "One scan, four photos.",
+    desktopOnly: true,
     proof: {"clip": "autocropper", "caption": "Recorded in Stella: the ask, the Scan Splitter app Stella made, and four straightened photos saved from one scan. The wait while Stella made the app, about 7 minutes, is cut."},
     whyTitle: "Better than another subscription.",
     why: [

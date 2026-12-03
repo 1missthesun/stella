@@ -27,8 +27,8 @@ const MODELS = (): string => `Stella is the app; the thinking comes from a model
 ## Use an AI plan you already pay for
 Stella adds no charge and no limit of its own on these; use counts against that plan. Sign in under Settings › AI plans.
 - **ChatGPT** (Plus, Pro and other ChatGPT plans): Sign in with ChatGPT, then turn on "Enable ChatGPT plan use" for the account. Works on your computers and in the cloud.
-- **Claude** (Pro or Max): through Claude Code, Anthropic's own tool. Stella installs it in one click if it's missing, keeps it updated and repairs a broken install. Sign in on each computer or in the cloud; connect several Claude accounts and choose which one each computer uses.
-- **Gemini** (Google AI Pro or Ultra): Sign in with Google in the same tab. Gemini runs on the computer you signed in on and shows in the model picker on that computer and on your phone.
+- **Claude** (Pro, Max, Ultra, or a Team or Enterprise seat): through Claude Code, Anthropic's own tool. Stella installs it in one click if it's missing, keeps it updated and repairs a broken install. Sign in on each computer or in the cloud; connect several Claude accounts and choose which one each computer uses.
+- **Gemini** (a personal Google account; Google AI Pro and Ultra give the most use): Sign in with Google in the same tab. Gemini runs on the computer you signed in on and shows in the model picker on that computer and on your phone.
 
 When a plan hits its own usage limit, a card in the chat shows what paused, with a Resume button.
 

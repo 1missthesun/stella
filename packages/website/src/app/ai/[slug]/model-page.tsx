@@ -29,7 +29,7 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
         <BackLink href="/ai">Stella answers</BackLink>
         <HowTitle text={page.headline} />
         {page.lede ? <p className={h.sub}>{page.lede}</p> : null}
-        <HeroCta desktopOnly={page.kind === "model"} />
+        <HeroCta desktopOnly={page.kind === "model" || Boolean(page.desktopOnly)} />
         <TaskClips clips={heroClips(page)} className={h.heroClip} />
         {page.planCallout ? (
           <PlanCallout recommended={page.recommended} body={niche?.planBody} className={h.plan} />

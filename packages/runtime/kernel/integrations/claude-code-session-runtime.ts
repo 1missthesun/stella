@@ -46,7 +46,7 @@ import {
   recordClaudeCodeResolvedModel,
 } from "./claude-code-resolved-models.js";
 import { buildExternalCliChildEnv } from "@stella/node-shared/integrations/external-cli-resolution.js";
-import { CLAUDE_CODE_GUARDED_SHELL_TOOLS } from "./claude-code-output-redaction.js";
+import { CLAUDE_CODE_GUARDED_SHELL_TOOLS, redactClaudeCodeToolOutput } from "./claude-code-output-redaction.js";
 import {
   CLAUDE_CLI_UNUSABLE_CODE,
   noteClaudeCliLaunchFailed,
@@ -2134,22 +2134,35 @@ const syncBackgroundIdle = (session: ClaudeCodeSession, processState: ClaudeCode
             return found.pid;
           },
           outputMark: () => size,
+          // Only while the task waits: a busy task would take a wake as an extra turn after the one it is in.
+          ready: () => processState.pending.length === 0 && !processState.adrift,
         },
         (notice) =>
-          void outputTail(found.path).then((tail) => {
+          void (async () => {
+            const tail = await outputTail(found.path);
             if (stopped || processState.closed || claudeCodeQuitting()) return;
-            const summary = [
-              `"${task.description}" (task ${task.id}) has run in the background for ${Math.max(1, Math.round((Date.now() - startedAt) / 60_000))} min.`,
-              ...commandIdleWakeLines(notice, `stop it with TaskStop (task_id ${task.id})`),
-              ...(tail ? ["Last output:", tail] : ["It has printed nothing."]),
-            ].join("\n  ");
+            const summaryOf = (lastOutput: string | undefined) =>
+              [
+                `"${task.description}" (task ${task.id}) has run in the background for ${Math.max(1, Math.round((Date.now() - startedAt) / 60_000))} min.`,
+                ...commandIdleWakeLines(notice, `stop it with TaskStop (task_id ${task.id})`),
+                ...(lastOutput === undefined
+                  ? ["Its last output is in the output file."]
+                  : lastOutput
+                    ? ["Last output:", lastOutput]
+                    : ["It has printed nothing."]),
+              ].join("\n  ");
+            // The same safeguards as its tool output: secure values and secret patterns are masked, or the output is left out.
+            const summary = await redactClaudeCodeToolOutput(CLAUDE_CODE_GUARDED_SHELL_TOOLS, summaryOf(tail)).then(
+              ({ output }) => (typeof output === "string" ? output : summaryOf(undefined)),
+              () => summaryOf(undefined),
+            );
             try {
               session.onBackgroundWake?.({
-                id: `idle:${task.id}:${notice.wake}`,
+                id: `idle:${task.id}:${notice.quietSince}:${notice.wake}`,
                 tasks: [{ summary, status: "stuck", outputFile: found.path }],
               });
             } catch {}
-          }),
+          })(),
       );
     };
     void attach(FIND_TASK_PROCESS_TRIES).catch(() => {});

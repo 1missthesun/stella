@@ -350,7 +350,7 @@ export const createBackgroundExitWake = (deps: BackgroundExitWakeDeps) => {
     const text = await buildIdleWakeText(shell, notice, now());
     if (!isCurrent()) return;
     const eventId = `background-idle:${createHash("sha256")
-      .update(JSON.stringify([entry.conversationId, entry.agentId, sessionId, shell.startedAt, notice.wake, Math.floor(notice.quietMs / 60_000)]))
+      .update(JSON.stringify([entry.conversationId, entry.agentId, sessionId, shell.startedAt, notice.quietSince, notice.wake]))
       .digest("hex")}`;
     try {
       if (await deps.deliver({ conversationId: entry.conversationId, agentId: entry.agentId, eventId, isCurrent, text })) {

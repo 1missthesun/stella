@@ -19,6 +19,11 @@ export type CommandIdleTarget = {
   pid(): number | undefined;
   /** A number that grows whenever the command prints (bytes written so far). */
   outputMark(): number;
+  /**
+   * Whether a wake can be delivered now (its task is waiting, not mid-turn). While false a due wake is held, not
+   * counted against the backoff, and comes once the task is waiting again.
+   */
+  ready?(): boolean;
 };
 
 export type CommandIdleNotice = {
@@ -27,6 +32,11 @@ export type CommandIdleNotice = {
   stdinWait: boolean;
   /** 1 for the first wake since the command last showed life, then 2, 3… */
   wake: number;
+  /**
+   * When this quiet spell began: with `wake`, it names this wake for good, so a later spell (after the command showed
+   * life) is a new wake, never mistaken for one already delivered.
+   */
+  quietSince: number;
   nextWakeAfterMs: number;
 };
 
@@ -100,11 +110,13 @@ export const createCommandIdleWatch = (options: {
     if (first) return;
     const since = entry.lastWakeAt ?? entry.quietSince;
     if (at - since < waitAfter(entry.wakes)) return;
+    if (entry.target.ready && !entry.target.ready()) return;
     entry.wakes += 1;
     entry.lastWakeAt = at;
     entry.onIdle({
       key: entry.target.key,
       quietMs: at - entry.quietSince,
+      quietSince: entry.quietSince,
       stdinWait: sample.stdinWait,
       wake: entry.wakes,
       nextWakeAfterMs: waitAfter(entry.wakes),

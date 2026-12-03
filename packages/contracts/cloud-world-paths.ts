@@ -34,6 +34,13 @@ export const isCloudWorldAppPath = (filePath: string): boolean =>
 export const cloudWorldDriveName = (drivePath: string): string =>
   drivePath.slice(drivePath.lastIndexOf("/") + 1);
 
+/**
+ * A Drive path whose last part has no file extension names a folder: Stella links a folder of
+ * proof or outputs as `stella://drive/<folder>`, and a link drops a trailing slash.
+ */
+export const isDriveFolderPath = (drivePath: string): boolean =>
+  !/\.[A-Za-z0-9]{1,10}$/u.test(cloudWorldDriveName(drivePath));
+
 export const DRIVE_LINK_SCHEME = "stella://drive/";
 
 const decodeLinkPart = (value: string): string => {

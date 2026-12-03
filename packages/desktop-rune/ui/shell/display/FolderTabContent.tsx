@@ -7,6 +7,40 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { PreviewProblem } from "./preview-states";
+import { remoteConversations } from "@stella/contracts/remote-conversations";
+import { backendClient } from "@/platform/backend/backend-client";
+import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
+
+/** How many of a Drive folder's files one listing reads (its subfolders come from their paths). */
+const DRIVE_LIST_LIMIT = 2_000;
+
+/**
+ * A Drive folder's listing: its own files, and a folder for each first part of a deeper path. A
+ * paired computer's chat (`owner`) reads that computer's own Drive.
+ */
+const listDriveFolder = async (folder: string, owner: string | null): Promise<DisplayFolderListing> => {
+  const drive = owner ? (remoteConversations()?.drive?.(owner) ?? null) : backendClient;
+  if (!drive) throw new Error("That computer isn't connected right now.");
+  const prefix = `${folder}/`;
+  const { files } = await drive.call("drive.list", { prefix, limit: DRIVE_LIST_LIMIT });
+  const folders = new Map<string, number>();
+  const entries: DisplayFolderListing["entries"] = [];
+  for (const file of files) {
+    if (!file.path.startsWith(prefix)) continue;
+    const rest = file.path.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    if (slash < 0) {
+      entries.push({ name: file.name || rest, path: file.path, kind: "file", sizeBytes: file.sizeBytes, modifiedAt: file.updatedAt });
+      continue;
+    }
+    const name = rest.slice(0, slash);
+    folders.set(name, Math.max(folders.get(name) ?? 0, file.updatedAt));
+  }
+  const directories = [...folders].map(([name, modifiedAt]) => ({ name, path: `${prefix}${name}`, kind: "directory" as const, sizeBytes: 0, modifiedAt }));
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  return { path: folder, entries: [...directories.sort(byName), ...entries.sort(byName)], truncated: files.length >= DRIVE_LIST_LIMIT };
+};
 
 const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -52,8 +86,12 @@ function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: Fold
   );
 }
 
-/** desktop-ui's `.folder-tab`: a folder's listing, opening subfolders in place and files in their viewer. */
-export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
+/**
+ * desktop-ui's `.folder-tab`: a folder's listing, opening subfolders in place and files in their
+ * viewer. With `drive`, `folderPath` is a folder in Stella Drive (a reply's folder link), read from
+ * there: from the paired computer's own Drive when `owner` names its chat.
+ */
+export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; drive?: { owner: string | null } }) => {
   const t = useT();
   const tk = useTokens();
   const [trail, setTrail] = useState<string[]>([folderPath]);
@@ -64,11 +102,13 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
   useEffect(() => {
     setTrail([folderPath]);
   }, [folderPath]);
+  const inDrive = drive !== undefined;
+  const owner = drive?.owner ?? null;
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    const list = window.desktop?.display?.listFolder;
+    const list = inDrive ? (path: string) => listDriveFolder(path, owner) : window.desktop?.display?.listFolder;
     if (!list) {
       setState({ status: "failed", error: t("shell.display.folder.failedBody") });
       return;
@@ -85,15 +125,19 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
     return () => {
       cancelled = true;
     };
-  }, [current, attempt, t]);
+  }, [current, attempt, t, inDrive, owner]);
 
   const openEntry = useCallback((entry: FolderEntry) => {
     if (entry.kind === "directory") {
       setTrail((previous) => [...previous, entry.path]);
       return;
     }
+    if (inDrive) {
+      void openConversationFile(cloudDriveEntry({ path: entry.path, name: entry.name, sizeBytes: entry.sizeBytes, contentType: "application/octet-stream" }, entry.modifiedAt, owner));
+      return;
+    }
     openLocalPathOrExplain(entry.path);
-  }, []);
+  }, [inDrive, owner]);
 
   const goUp = useCallback(() => {
     setTrail((previous) => (previous.length > 1 ? previous.slice(0, -1) : previous));
@@ -114,7 +158,7 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
         <text role="heading" {...look(15, 600, { em: -0.01 })} color={tk.c.textStrong} nowrap truncate title={current}>
           {nameOf(current)}
         </text>
-        <Subtitle>{state.status === "ready" && state.listing.deviceName ? t("shell.display.folder.onDevice", { device: state.listing.deviceName }) : current}</Subtitle>
+        <Subtitle>{state.status === "ready" && state.listing.deviceName ? t("shell.display.folder.onDevice", { device: state.listing.deviceName }) : inDrive ? `Stella Drive / ${current}` : current}</Subtitle>
       </col>
     </row>
   );

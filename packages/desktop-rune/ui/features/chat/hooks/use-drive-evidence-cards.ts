@@ -1,6 +1,6 @@
 import { remoteConversations } from "@stella/contracts/remote-conversations";
 import { serverNow } from "@stella/contracts/server-clock";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EvidenceCard } from "@stella/contracts/chat-evidence";
 import { driveLinkPath, driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { humanTitleFor } from "@stella/contracts/chat-evidence-naming";
@@ -139,11 +139,14 @@ const loadCards = async (
 export const evidenceCardDrivePath = (card: EvidenceCard): string | null =>
   card.sourcePaths[0] ? driveLinkPath(card.sourcePaths[0]) : null;
 
+/** A reply's Drive cards, and the files whose cards are still being read (each shown as its card's place). */
+export type DriveEvidenceCards = { cards: readonly EvidenceCard[]; pending: readonly string[] };
+
 export const useDriveEvidenceCards = (
   requestedPaths: readonly string[],
   /** The paired computer's chat these links are in: its own Drive has them. */
   owner?: string | null,
-): readonly EvidenceCard[] => {
+): DriveEvidenceCards => {
   const drivePaths = hostRendersCards()
     ? requestedPaths
     : requestedPaths.filter((path) => isHtmlPagePath(path));
@@ -151,26 +154,41 @@ export const useDriveEvidenceCards = (
   const key = owner && joined ? `${OWNER_MARK}${owner}${OWNER_MARK}${joined}` : joined;
   // Another computer's Drive versions aren't watched here.
   const versions = useDriveFileVersions(owner ? NO_PATHS : drivePaths);
-  const [cards, setCards] = useState<readonly EvidenceCard[]>(
-    () => resolved.get(key)?.cards ?? EMPTY,
-  );
+  // `key`: the paths these cards answer. Until they answer this reply's, its files wait in their
+  // cards' places rather than as pills that turn into cards a moment later.
+  const [shown, setShown] = useState<{ key: string; cards: readonly EvidenceCard[] }>(() => {
+    const cached = resolved.get(key);
+    return { key: cached ? key : "", cards: cached?.cards ?? EMPTY };
+  });
 
   useEffect(() => {
     if (!key) {
-      setCards(EMPTY);
+      setShown({ key, cards: EMPTY });
       return;
     }
     const cached = resolved.get(key);
-    if (cached) setCards(cached.cards);
+    if (cached) setShown({ key, cards: cached.cards });
     if (cached && isFresh(cached) && versionsMatch(versions, cached.versions)) return;
     let live = true;
     void loadCards(key, versions).then((next) => {
-      if (live && next) setCards(next.cards);
+      // A file that can't be read (gone, or its computer away) is left to its pill.
+      if (live) setShown((current) => (next ? { key, cards: next.cards } : current.key === key ? current : { key, cards: EMPTY }));
     });
     return () => {
       live = false;
     };
   }, [key, versions]);
 
-  return cards;
+  return useMemo(() => {
+    if (shown.key === key) return { cards: shown.cards, pending: NO_PATHS };
+    const paths = joined.split("\n");
+    const wanted = new Set(paths);
+    const cards = shown.cards.filter((card) => {
+      const path = evidenceCardDrivePath(card);
+      return path !== null && wanted.has(path);
+    });
+    const covered = new Set(cards.map(evidenceCardDrivePath));
+    const pending = paths.filter((path) => !covered.has(path));
+    return { cards: cards.length === 0 ? EMPTY : cards, pending: pending.length === 0 ? NO_PATHS : pending };
+  }, [joined, key, shown]);
 };

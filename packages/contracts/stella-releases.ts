@@ -166,11 +166,11 @@ export const stellaReleases: readonly StellaRelease[] = [
     more: [
       "Tasks in the cloud that use your Claude plan start sooner still.",
       "A file with no preview shows a simple download card, without repeating its name.",
-      "A file from your other computer's Drive can be shared from the viewer.",
       "The Update card looks like the replies around it and sits right under its reply.",
-      "Working and finished tasks on the Activity board no longer show a remove button.",
+      "Stella uses much less CPU while tasks run.",
       "The chat keeps its place when messages load above it.",
-      "A voice message you send shows from its very first frame, Retry is never cut off, and with Reduce Motion it appears without moving.",
+      "A voice message you send shows from its very first frame and turns straight into its words; the shimmer appears only when they're slow. Retry is never cut off, and with Reduce Motion it appears without moving.",
+      "On the web, the microphone button is hidden until dictation works there.",
       "What's New shows each release's time in your own time zone, including the one you just updated to.",
     ],
   },
@@ -201,6 +201,8 @@ export const stellaReleases: readonly StellaRelease[] = [
       "On Linux, read-aloud is no longer silent, text copied in another app pastes into Stella, and web pages on NVIDIA graphics no longer flash an older frame.",
       "Dictation that ends without any words costs nothing.",
       "A voice message you send shows in the chat at its full size while it's transcribed, and its words take its place without a jump.",
+      "A file from your other computer's Drive can be shared from the viewer.",
+      "Working and finished tasks on the Activity board no longer show a remove button.",
     ],
   },
   {

@@ -15,17 +15,17 @@ path = "src/lib.rs"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-rune = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b", features = ["tooling"] }
-rune-kit = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b", features = ["markdown", "mermaid"] }
-rune-fx = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-rune-light = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
+rune = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb", features = ["tooling"] }
+rune-kit = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb", features = ["markdown", "mermaid"] }
+rune-fx = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+rune-light = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
 wgpu = { version = "~30.0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Stella Views: view programs run in PsychoScript live runs (the desktop's src/views.rs, included
 # by path). No GPU canvases (the default `widget-gpu` feature): views draw through Rune.
-psychoscript-mobile = { git = "https://github.com/1missthesun/psychoscript", rev = "afe04d3e371c1f4317da348ab429b4081a952e65", default-features = false, features = ["locale"] }
+psychoscript-mobile = { git = "https://github.com/1missthesun/psychoscript", rev = "42f5998bdf37f908eec4c53706be8b402fabee23", default-features = false, features = ["locale"] }
 # Direct device link (Iroh): the desktop engine's crate, so a phone pairs with a computer's Stella
 # without an account (the desktop's src/p2p.rs, included by path).
 stella-p2p = { path = "../../desktop-rune/p2p" }
@@ -51,14 +51,14 @@ ndk-context = "0.1.1"
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-naga = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-winit = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-sctk-adwaita = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-parley_engine = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-accesskit_windows = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-accesskit_atspi_common = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
-accesskit_macos = { git = "https://github.com/1missthesun/rune", rev = "7bf9a3ee4aec584a1ff98984c2735022ba72e22b" }
+wgpu-hal = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+naga = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+winit = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+sctk-adwaita = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+parley_engine = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+accesskit_windows = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+accesskit_atspi_common = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
+accesskit_macos = { git = "https://github.com/1missthesun/rune", rev = "b1562a69d1f08c52386d752242a1e48ecb8166cb" }
 
 [profile.release]
 codegen-units = 16

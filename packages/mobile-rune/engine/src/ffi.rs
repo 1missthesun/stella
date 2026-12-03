@@ -174,7 +174,9 @@ pub unsafe extern "C" fn sme_create(layer: *mut c_void, w: f32, h: f32, scale: f
     let host = unsafe { LayerHost::from_core_animation_layer(layer, &spec, state, (w, h), scale, dark, waker) };
     match host {
         Ok(host) => {
-            let mut host = host.with_compositor(comp);
+            // Rune's own copy and paste (a selection's Copy, ⌘C/⌘V on a hardware keyboard) go
+            // through UIPasteboard. It reads the pasteboard only for a paste, so no paste banner.
+            let mut host = host.with_compositor(comp).with_system_clipboard();
             // The drawers blur the page and panel (layer blur on isolated layers) and the glass
             // blurs its backdrop: compiled after the first frame instead of on the first open.
             host.set_prewarm_effects(rune::PrewarmEffects::ALL);
@@ -298,7 +300,9 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
     let t0 = crate::trace::begin();
     crate::stage::step();
     let t_frame = crate::trace::begin();
-    let f = h.host.frame_at((ahead > 0.0).then_some(ahead));
+    // At most 0.1 s ahead: a link target further off is a stall, not a frame to step towards.
+    let ahead = if ahead.is_finite() && ahead > 0.0 { ahead.min(0.1) } else { 0.0 };
+    let f = h.host.frame_at(rune::time::now() + std::time::Duration::from_secs_f64(ahead));
     let t_sync = crate::trace::begin();
     #[cfg(any(target_os = "ios", target_os = "android"))]
     crate::webview::check_seen();
@@ -339,16 +343,13 @@ pub extern "C" fn sme_resize(h: *mut Host, w: f32, ht: f32, scale: f32) {
     }
 }
 
-/// The status bar was tapped (`UIScrollView.scrollsToTop`): the vertical viewport under
-/// (`x`, `y`) (points, the screen's middle) glides back to its top, as UIKit's does.
+/// The status bar was tapped (`UIScrollView.scrollsToTop`): the focused element's viewport, or
+/// else the largest one scrolled down, glides back to its top (`Runtime::scroll_to_top`), as
+/// UIKit's does.
 #[unsafe(no_mangle)]
-pub extern "C" fn sme_status_bar_tap(h: *mut Host, x: f32, y: f32) {
-    if let Some(h) = host(h) {
-        let rt = h.host.runtime_mut();
-        if let Some(path) = rt.scroll_path_at(x, y) {
-            rt.update(|_, tx| tx.scroll_to(path, 0.0, 0.0));
-            windows::wake_all();
-        }
+pub extern "C" fn sme_status_bar_tap(h: *mut Host) {
+    if let Some(h) = host(h) && h.host.runtime_mut().scroll_to_top() {
+        windows::wake_all();
     }
 }
 
@@ -596,11 +597,11 @@ fn purge_native_heap() {
 
 /// The app has been left alone for a while (`all` false), or left the screen (`all` true): the
 /// engine gives back the GPU textures and caches its next frames can make again
-/// (`LayerHost::rest`). On a phone those textures are most of the app's memory.
+/// (`LayerHost::trim_memory`). On a phone those textures are most of the app's memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_rest(h: *mut Host, all: bool) {
     if let Some(h) = host(h) {
-        h.host.rest(all);
+        h.host.trim_memory(all);
     }
     crate::media::trim_idle_images(all);
     #[cfg(target_os = "android")]
@@ -609,12 +610,12 @@ pub extern "C" fn sme_rest(h: *mut Host, all: bool) {
     }
 }
 
-/// The system is short of memory: a rest, and every decoded image nothing draws goes too. Main
-/// thread.
+/// The system is short of memory: everything [`sme_rest`] gives back when the app leaves the
+/// screen (`LayerHost::trim_memory(true)`), and every decoded image nothing draws. Main thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn sme_memory_low(h: *mut Host) {
     if let Some(h) = host(h) {
-        h.host.rest(false);
+        h.host.trim_memory(true);
     }
     crate::media::trim_idle_images(true);
     #[cfg(target_os = "android")]

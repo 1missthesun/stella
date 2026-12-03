@@ -131,7 +131,7 @@ final class RuneView: UIView {
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
       AppLog.shared.write("info", "[statusbar] tap: to the top")
       if let rune, let host = rune.host {
-        sme_status_bar_tap(host, Float(rune.bounds.midX), Float(rune.bounds.midY))
+        sme_status_bar_tap(host)
         rune.wake()
       }
       return false

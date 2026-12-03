@@ -127,7 +127,7 @@ enum DebugDriver {
       // The status-bar tap's scroll to top.
       if let h = app.host {
         FileHandle.standardError.write(String(format: "RPL %.5f top\n", CACurrentMediaTime()).data(using: .utf8)!)
-        sme_status_bar_tap(h, Float(app.bounds.midX), Float(app.bounds.midY)); app.wake()
+        sme_status_bar_tap(h); app.wake()
       }
     case "/replay":
       // A gesture file ({"samples": [[t, x, y, phase], …]} in Documents) played once a display

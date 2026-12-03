@@ -61,10 +61,10 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
+import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
@@ -286,38 +286,59 @@ const evidenceRoot = () => {
 };
 
 /**
- * Linux: the engine and host run in a mount namespace where the real home is read-only and the real ~/.stella
- * is the run's data, so an agent in the test copy that writes an absolute real-home path (models expand `~`
- * themselves: a build once installed 703 MB into the real ~/.local) gets a read-only error or lands in the run.
+ * Linux: the engine and host run in a mount namespace where the account's real home is read-only and the real
+ * ~/.stella is the run's data, so an agent in the test copy that writes an absolute real-home path (models expand
+ * `~` themselves: a build once installed 703 MB into the real ~/.local) gets a read-only error or lands in the run.
  * `writable` paths under the real home (the checkout, the run's evidence) stay writable, `readable` ones inside the
- * real ~/.stella stay visible, and `overlays` (the shared bun and mise caches the copy points at) read the real
- * folder and write into the run's own layer.
+ * real ~/.stella stay visible, and `overlays` read the real folder and write into the run's own layer: the shared
+ * bun and mise caches, and the checkout's node_modules trees, whose files are hardlinks into the bun cache, so an
+ * in-place edit there would otherwise change the real cache and every other checkout. The boundary is the account's
+ * home (canonical), not an inherited HOME. Without a jail, `start` refuses to run on Linux (`prefix` undefined).
  */
-const homeJail = (dataDir: string, runDir: string, { writable, readable, overlays }: { writable: string[]; readable: string[]; overlays: string[] }): { prefix: string[]; status: string } => {
+const homeJail = (dataDir: string, runDir: string, { writable, readable, overlays }: { writable: string[]; readable: string[]; overlays: string[] }): { prefix?: string[]; status: string } => {
   if (WIN || MAC) return { prefix: [], status: "unavailable on this platform" };
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
   const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].find(existsSync);
-  if (!bwrap) return { prefix: [], status: "missing bwrap (install bubblewrap)" };
-  const realHome = os.homedir();
+  if (!bwrap) return { status: "missing bwrap (install bubblewrap)" };
+  const canonical = (entry: string) => { try { return realpathSync(entry); } catch { return path.resolve(entry); } };
+  const realHome = canonical(realUserHome());
   const realStella = path.join(realHome, ".stella");
   const under = (root: string) => (entry: string) => { const rel = path.relative(root, entry); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
-  const unique = (list: string[]) => [...new Set(list.map((entry) => path.resolve(entry)))].filter((entry) => under(realHome)(entry) && existsSync(entry));
+  const unique = (list: string[]) => [...new Set(list.filter(existsSync).map(canonical))].filter(under(realHome));
   const base = ["--dev-bind", "/", "/", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
   // Read-only ones matter only inside the real ~/.stella, which the run's data covers (an engine built in a worktree there).
   const binds = [...unique(readable).filter(under(realStella)).flatMap((entry) => ["--ro-bind", entry, entry]), ...unique(writable).flatMap((entry) => ["--bind", entry, entry])];
-  const layers = unique(overlays).filter((entry) => !under(realStella)(entry)).flatMap((entry, index) => {
+  const layered = unique(overlays).filter((entry) => !under(realStella)(entry));
+  const layers = layered.flatMap((entry, index) => {
     const layer = path.join(runDir, "home-jail", String(index));
     for (const dir of ["upper", "work"]) mkdirSync(path.join(layer, dir), { recursive: true });
     return ["--overlay-src", entry, "--overlay", path.join(layer, "upper"), path.join(layer, "work"), entry];
   });
   const probe = (args: string[]) => spawnSync(bwrap, [...args, "true"], { encoding: "utf8", timeout: 10_000 });
-  const full = [...base, ...layers, ...binds];
+  // Overlays after the binds: the checkout's node_modules sit inside the writable checkout.
+  const full = [...base, ...binds, ...layers];
   if (probe(full).status === 0) return { prefix: [bwrap, ...full], status: "on" };
-  // Older kernels or bwrap without overlay support: the caches stay readable but not writable.
-  const plain = [...base, ...binds];
+  // Without overlay support (older kernels or bwrap) the same folders are read-only instead.
+  const plain = [...base, ...binds, ...layered.flatMap((entry) => ["--ro-bind", entry, entry])];
   const result = probe(plain);
-  if (result.status !== 0) return { prefix: [], status: `bwrap failed: ${(result.stderr || result.error?.message || "").trim()}` };
-  return { prefix: [bwrap, ...plain], status: layers.length ? "on (shared caches read-only: overlay unavailable)" : "on" };
+  if (result.status !== 0) return { status: `bwrap failed: ${(result.stderr || result.error?.message || "").trim()}` };
+  return { prefix: [bwrap, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on" };
+};
+
+/** Every node_modules tree in the checkout (the root's and each workspace's), not the ones nested inside them. */
+const nodeModulesTrees = (root: string): string[] => {
+  const found: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    const entries = (() => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } })();
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === ".git" || entry.name === "target" || entry.name === ".cache") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.name === "node_modules") found.push(full);
+      else if (depth < 4) walk(full, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return found;
 };
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -522,7 +543,7 @@ async function start() {
     if (flag("--mic") !== "real") env.PIPEWIRE_NODE = sink.name;
   }
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter((p) => path.basename(p) !== "shell-shims").join(path.delimiter);
-  const realHome = os.homedir();
+  const realHome = realUserHome();
   for (const [key, rel] of [["BUN_INSTALL_CACHE_DIR", ".bun/install/cache"], ["MISE_DATA_DIR", ".local/share/mise"]] as const) {
     if (existsSync(path.join(realHome, rel))) env[key] = path.join(realHome, rel);
   }
@@ -563,8 +584,10 @@ async function start() {
   const jail = homeJail(dataDir, RUN_DIR, {
     writable: [REPO, RUN_DIR, evidenceDir],
     readable: engineChoice ? [path.dirname(engineChoice.path)] : [],
-    overlays: [env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir),
+    overlays: [...[env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir), ...nodeModulesTrees(REPO)],
   });
+  if (!jail.prefix) fail(`no home jail (${jail.status}), so agents in the test copy could write anywhere in your real home. Fix that, or start with STELLA_VERIFY_HOME_JAIL=0 to run without one.`);
+  const jailPrefix = jail.prefix ?? [];
 
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
@@ -572,7 +595,7 @@ async function start() {
   let spawnError: string | undefined;
   const unseen = MAC && !headless && !has("--show");
   const launch = (command: string[], stdio: ("ignore" | number)[]) => {
-    const [bin, ...rest] = [...jail.prefix, ...command];
+    const [bin, ...rest] = [...jailPrefix, ...command];
     const child = spawn(bin!, rest, { cwd: REPO, env, stdio, detached: true });
     child.on("error", (error) => { spawnError = `${bin}: ${error.message}`; });
     child.unref();
@@ -664,7 +687,7 @@ async function start() {
     });
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;
-    if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jail.prefix, engineChoice!.path], w, h);
+    if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jailPrefix, engineChoice!.path], w, h);
     else pids.engine = launch([engineChoice!.path], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }
   closeSync(log);

@@ -151,6 +151,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-03T22:12:13Z",
     release: 73,
     title: "Seven new looks for Stella, one tap to try",
     summary: "Try on a whole new look for Stella from an empty chat and keep it or undo it, Stella's own model gets tasks done faster, and scrolling, dragging and typing feel smoother.",

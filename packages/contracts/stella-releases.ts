@@ -102,6 +102,28 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
+    title: "Quicker cloud tasks, menus that open on press",
+    summary: "Tasks in the cloud start working seconds sooner, menus open the moment you press, and Free chats run on DeepSeek V4.1 Flash.",
+    tags: ["Speed", "Fixes"],
+    highlights: [
+      "Tasks in the cloud start working several seconds sooner.",
+      "Menus and popovers open as you press, not a click later.",
+      "Free chats and every plan's tasks run on DeepSeek V4.1 Flash. Muse Ember is still in the picker.",
+      "Change how Stella looks from one menu.",
+    ],
+    more: [
+      "A long reply, or one that arrives after a reconnect, opens at its start.",
+      "Drive links show in their final form, and folder links open as folders.",
+      "When no host can serve a model, the reply ends with a plain message instead of waiting, and costs nothing.",
+      "You can keep up to 300 schedules.",
+      "A browser tab a task handed to you stays open when that task picks up again.",
+      "Repair uses only the accounts you chose in Stella.",
+      "On Linux, read-aloud is no longer silent, text copied in another app pastes into Stella, and web pages on NVIDIA graphics no longer flash an older frame.",
+      "Dictation that ends without any words costs nothing.",
+    ],
+  },
+  {
+    date: "2026-12-02",
     title: "Faster on Windows, steadier on Linux",
     summary: "Stella on Windows is ready for typing seconds sooner, and on Linux with NVIDIA graphics web pages and previews no longer close the app.",
     tags: ["Speed", "Fixes"],

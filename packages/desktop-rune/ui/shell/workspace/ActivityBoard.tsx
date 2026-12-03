@@ -241,7 +241,7 @@ export const openLabelFor = (target: { kind: "message" } | { kind: "agent" } | u
  * One topic on the board: its title and one line (the step it's on, its outcome or its open
  * question). A topic with a checklist unfolds it in place when pressed, with Open under the
  * checklist for its task in focus; one without opens in focus (the overlay over the chat, never a
- * scroll). Under the pointer a row also shows × to clear it off the board.
+ * scroll). Under the pointer a row the user can clear (a question or a parked topic) also shows ×.
  */
 export const BoardItemRow = memo(function BoardItemRow({
   item,

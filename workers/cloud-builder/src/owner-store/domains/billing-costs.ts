@@ -284,13 +284,17 @@ export const purgeCostExport = async (ctx: OwnerContext, mode: OwnerPurgeMode): 
     database.prepare("DELETE FROM owner_cost_daily WHERE owner_id = ?").bind(ctx.ownerId),
     database.prepare("DELETE FROM owner_billing_state WHERE owner_id = ?").bind(ctx.ownerId),
   ]);
+  // Only a D1 that doesn't have the table yet (migration 0041 not applied) is safe to skip: it holds no rows. Any
+  // other failure throws, like the deletes above, so the purge is retried rather than leaving usage behind.
   await database
     ?.prepare("DELETE FROM owner_outcome_daily WHERE owner_id = ?")
     .bind(ctx.ownerId)
     .run()
-    .catch((error: unknown) =>
-      log("error", "outcome_purge_failed", { message: error instanceof Error ? error.message : String(error) }),
-    );
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/no such table/i.test(message)) throw error;
+      log("info", "outcome_purge_skipped", { message });
+    });
   return { pending: false };
 };
 

@@ -549,24 +549,22 @@ const settleJob = (
       chargeMicroCents: charge,
       reservationId: spendId(jobId),
       release: true,
-      ...(input.reachedProvider
-        ? {
-            cost: {
-              id: spendId(jobId),
-              category: "media",
-              provider: "fal",
-              sku: row.model,
-              quantity: { jobs: 1 },
-              providerCostMicroCents: providerCost,
-              basis: "estimated",
-              outcome: input.outcome,
-              ...costEnding(mediaEnding(row, input.outcome, input.reachedProvider)),
-              attempt: 1,
-              requestId: row.provider_request_id ?? jobId,
-              tariffVersion: TARIFF_VERSION,
-            },
-          }
-        : {}),
+      // Every job leaves a usage record, including one refused or lost before it reached the provider (at zero
+      // cost), so failure counts have both their numerator and their denominator.
+      cost: {
+        id: spendId(jobId),
+        category: "media",
+        provider: "fal",
+        sku: row.model,
+        quantity: { jobs: 1 },
+        providerCostMicroCents: input.reachedProvider ? providerCost : 0,
+        basis: "estimated",
+        outcome: input.outcome,
+        ...costEnding(mediaEnding(row, input.outcome, input.reachedProvider)),
+        attempt: 1,
+        requestId: row.provider_request_id ?? jobId,
+        tariffVersion: TARIFF_VERSION,
+      },
     },
   );
   ctx.db.run(

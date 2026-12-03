@@ -830,7 +830,8 @@ const settleTts = (
       chargeMicroCents: charge,
       reservationId: ttsSpendId(input.id),
       release: true,
-      ...(input.chars > 0
+      // A read-aloud that failed or was stopped before any audio still counts as an attempt (at zero cost).
+      ...(input.chars > 0 || input.outcome !== "succeeded"
         ? {
             cost: {
               id: ttsSpendId(input.id),
@@ -1041,7 +1042,9 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
     chargeMicroCents: charged,
     reservationId: id,
     release: true,
-    ...(audioBytes > 0
+    // Sessions with no audio are mostly prewarmed sockets nobody used; one that failed on the provider's or
+    // Stella's side before any audio is still a failed attempt, recorded at zero cost.
+    ...(audioBytes > 0 || (finalOutcome === "failed" && (ending.endedBy === "provider" || ending.endedBy === "stella"))
       ? {
           cost: {
             id,
@@ -1112,9 +1115,13 @@ const chargeClipSegment = (ctx: OwnerContext, sessionId: string, input: ClipSegm
   const costMicroCents =
     input.costUsd !== undefined ? usdToMicroCents(input.costUsd) : clipFallbackCost(input.audioBytes);
   const id = `${dictationSpendId(sessionId)}:${input.segment}`;
+  // A segment that failed, or that the app abandoned because the live transcript won, gave the person nothing:
+  // its provider cost is recorded, but they pay only for a transcript they got.
+  const outcome = input.outcome ?? "succeeded";
+  const charged = outcome === "succeeded" ? costMicroCents : 0;
   settleSpend(ctx, {
     receiptId: id,
-    chargeMicroCents: costMicroCents,
+    chargeMicroCents: charged,
     reservationId: dictationSpendId(sessionId),
     cost: {
       id,
@@ -1124,13 +1131,13 @@ const chargeClipSegment = (ctx: OwnerContext, sessionId: string, input: ClipSegm
       quantity: { audioSeconds: Math.round(input.audioBytes / PCM_BYTES_PER_SECOND) },
       providerCostMicroCents: costMicroCents,
       basis: input.costUsd !== undefined ? "actual" : "estimated",
-      outcome: input.outcome ?? "succeeded",
+      outcome,
       attempt: 1,
       requestId: sessionId,
       tariffVersion: TARIFF_VERSION,
     },
   });
-  return costMicroCents;
+  return charged;
 };
 
 const settleDictationSegment = (ctx: OwnerContext, raw: unknown) => {

@@ -150,6 +150,31 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-03",
+    release: 71,
+    title: "One Download for every file, Drive folders in full",
+    summary: "Every file in the viewer has one Download and one Share, Drive folders linked in chat list everything in them, and on Linux read-aloud starts with the first words.",
+    tags: ["Files", "Fixes"],
+    highlights: [
+      "Every file in the viewer has one Download and one Share, Drive files included.",
+      "A Drive folder linked in chat opens with everything in it, however many files it holds.",
+      "On Linux, read-aloud starts speaking as soon as the first words arrive.",
+    ],
+    demos: [
+      { id: "drive-folder", label: "A Drive folder linked in a reply opens in the viewer with everything in it; a photo opens from its row, and Download saves it." },
+    ],
+    more: [
+      "Tasks in the cloud that use your Claude plan start sooner still.",
+      "A file with no preview shows a simple download card, without repeating its name.",
+      "A file from your other computer's Drive can be shared from the viewer.",
+      "The Update card looks like the replies around it and sits right under its reply.",
+      "Working and finished tasks on the Activity board no longer show a remove button.",
+      "The chat keeps its place when messages load above it.",
+      "A voice message you send shows from its very first frame, Retry is never cut off, and with Reduce Motion it appears without moving.",
+      "What's New shows each release's time in your own time zone, including the one you just updated to.",
+    ],
+  },
+  {
     date: "2026-12-02",
     at: "2026-12-03T02:58:18Z",
     release: 70,

@@ -72,6 +72,7 @@ import {
   type AgentMoveSettlement,
   type AgentTaskWakersResult,
 } from "@stella/contracts/backend/agent-threads";
+import { longRunCheckInText } from "@stella/contracts/long-run";
 import { completedResultJson, DONE_ACCEPTED_TEXT, doneNotToStarterText, doneWhileHelpersWorkText, finishedAgainResultJson, helperWait } from "@stella/contracts/agent-messaging";
 import { CONVERSATION_TITLE_MAX } from "@stella/contracts/backend/conversations";
 import { readMainConversationId } from "./conversations.js";
@@ -2292,6 +2293,41 @@ const taskMessage = async (ctx: OwnerContext, args: TaskMessageArgs): Promise<Ag
           ? "It was idle, so this started its next run."
           : "It is held until it can take it.";
   return { text: [`Delivered to ${toStella ? "Stella" : delivery.threadId}. ${how}`, delivery.note].filter(Boolean).join(" "), starter };
+};
+
+type TaskNoticeArgs = {
+  ownerGeneration: string;
+  threadId: string;
+  turnId: string;
+  notice: { key: string; ranMs: number; toolCalls: number; resets: number; stalledResets: number; stalled?: boolean | undefined };
+};
+
+/**
+ * A cloud task's automatic long-run notice (contracts/long-run), sent to whoever started it as its computer sends
+ * one: worded here, where the task's description and starter are known, and delivered once per run and notice.
+ */
+const taskNotice = async (ctx: OwnerContext, args: TaskNoticeArgs): Promise<{ sent: boolean }> => {
+  const sender = readThread(ctx.db, args.threadId);
+  if (!sender || (sender.owner_generation !== null && sender.owner_generation !== args.ownerGeneration)) return { sent: false };
+  if (sender.status !== "running") return { sent: false };
+  const to = sender.parent_thread_id ?? sender.conversation_id;
+  const { notice } = args;
+  const text = longRunCheckInText({
+    threadId: sender.thread_id,
+    description: sender.description.trim() || sender.thread_id,
+    ranMs: notice.ranMs,
+    progress: { toolCalls: notice.toolCalls, resets: notice.resets, stalledResets: notice.stalledResets },
+    ...(notice.stalled ? { stalled: true } : {}),
+  });
+  const messageId = `task-notice:${(await sha256Hex(`${sender.thread_id}\0${args.turnId}\0${notice.key}`)).slice(0, 48)}`;
+  await messageAgent(ctx, {
+    ownerGeneration: args.ownerGeneration,
+    messageId,
+    to,
+    text,
+    from: { threadId: sender.thread_id, label: sender.description.trim() || "An agent" },
+  });
+  return { sent: true };
 };
 
 type TaskWakersArgs = { ownerGeneration: string; threadId: string; teammates?: string[] | undefined; turnId?: string | undefined };
@@ -6907,6 +6943,23 @@ export const agentThreadsDomain = {
           to: id(256),
           text: optional(string({ max: AGENT_MESSAGE_MAX_CHARS * 2 })),
           done: optional(boolean()),
+        })(raw),
+      ),
+    "agentThreads.taskNotice": async (ctx, raw) =>
+      await taskNotice(
+        ctx,
+        object({
+          ownerGeneration: generation,
+          threadId: id(256),
+          turnId: id(256),
+          notice: object({
+            key: string({ max: 200 }),
+            ranMs: number({ int: true, min: 0 }),
+            toolCalls: number({ int: true, min: 0 }),
+            resets: number({ int: true, min: 0 }),
+            stalledResets: number({ int: true, min: 0 }),
+            stalled: optional(boolean()),
+          }),
         })(raw),
       ),
     "agentThreads.taskWakers": async (ctx, raw) =>

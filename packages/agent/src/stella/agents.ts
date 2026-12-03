@@ -4241,176 +4241,182 @@ export function stellaAgents(host: StellaAgentsHost) {
       }, context);
     let content = [...carried, args.prompt].join("\n\n");
     let requestId = `placed:${args.runKey}`;
-    for (let retry = 1; ; retry += 1) {
-      await harness.commit(async (tx) => {
-        const role = await tx.doc(StellaAgentDoc, agent.id);
-        if (role.waiting) delete role.waiting;
-        return undefined;
-      }, context);
-      await switchSettled(agent.id);
-      const switchesAtSubmit = await switchesOf(harness, agent.id, context);
-      const submission = await agent.submit({ type: "input", content, whenBusy: "steer", requestId }, context);
-      const stop = async () => {
-        const withdrawn = await harness.abortSubmission(submission.id, context, agent.id);
-        if (withdrawn === "already_placed") await agent.abort(context);
-      };
-      const onAbort = () => void stop().catch(() => undefined);
-      args.signal?.addEventListener("abort", onAbort, { once: true });
-      if (args.signal?.aborted) await stop();
-      let settled: Awaited<ReturnType<typeof submission.wait>>;
-      let first: Awaited<ReturnType<typeof submission.wait>>;
-      try {
-        settled = first = await submission.wait(context);
-        const waited = new Set<string>();
-        while (settled.status === "done" && settled.type === "input" && !args.signal?.aborted) {
-          const steer = (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.steers?.find(
-            (candidate) => !waited.has(candidate.key),
-          );
-          if (!steer) break;
-          waited.add(steer.key);
-          const late = await agent.submit({ type: "input", content: steer.message, whenBusy: "steer", requestId: `steer:${steer.key}` }, context);
-          const stopLate = async () => {
-            if ((await harness.abortSubmission(late.id, context, agent.id)) === "already_placed") await agent.abort(context);
-          };
-          const onLateAbort = () => void stopLate().catch(() => undefined);
-          args.signal?.addEventListener("abort", onLateAbort, { once: true });
-          try {
-            const end = await late.wait(context);
-            if (end.status !== "done" || (end.type === "input" && end.answer > settled.answer)) settled = end;
-          } finally {
-            args.signal?.removeEventListener("abort", onLateAbort);
+    // Its starter hears if it works without a break for long, wherever it runs (see `watchLongRun`).
+    const longRun = await watchLongRun(agent.id, runStartedAt, context);
+    try {
+      for (let retry = 1; ; retry += 1) {
+        await harness.commit(async (tx) => {
+          const role = await tx.doc(StellaAgentDoc, agent.id);
+          if (role.waiting) delete role.waiting;
+          return undefined;
+        }, context);
+        await switchSettled(agent.id);
+        const switchesAtSubmit = await switchesOf(harness, agent.id, context);
+        const submission = await agent.submit({ type: "input", content, whenBusy: "steer", requestId }, context);
+        const stop = async () => {
+          const withdrawn = await harness.abortSubmission(submission.id, context, agent.id);
+          if (withdrawn === "already_placed") await agent.abort(context);
+        };
+        const onAbort = () => void stop().catch(() => undefined);
+        args.signal?.addEventListener("abort", onAbort, { once: true });
+        if (args.signal?.aborted) await stop();
+        let settled: Awaited<ReturnType<typeof submission.wait>>;
+        let first: Awaited<ReturnType<typeof submission.wait>>;
+        try {
+          settled = first = await submission.wait(context);
+          const waited = new Set<string>();
+          while (settled.status === "done" && settled.type === "input" && !args.signal?.aborted) {
+            const steer = (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.steers?.find(
+              (candidate) => !waited.has(candidate.key),
+            );
+            if (!steer) break;
+            waited.add(steer.key);
+            const late = await agent.submit({ type: "input", content: steer.message, whenBusy: "steer", requestId: `steer:${steer.key}` }, context);
+            const stopLate = async () => {
+              if ((await harness.abortSubmission(late.id, context, agent.id)) === "already_placed") await agent.abort(context);
+            };
+            const onLateAbort = () => void stopLate().catch(() => undefined);
+            args.signal?.addEventListener("abort", onLateAbort, { once: true });
+            try {
+              const end = await late.wait(context);
+              if (end.status !== "done" || (end.type === "input" && end.answer > settled.answer)) settled = end;
+            } finally {
+              args.signal?.removeEventListener("abort", onLateAbort);
+            }
           }
+        } finally {
+          args.signal?.removeEventListener("abort", onAbort);
+          host.agentLog?.kick(agent.id);
         }
-      } finally {
-        args.signal?.removeEventListener("abort", onAbort);
-        host.agentLog?.kick(agent.id);
-      }
-      const stopped = args.signal?.aborted === true || (settled.status === "unanswered" && settled.reason === "aborted");
-      // A newer run of it switched its model and interrupted this one; that run carries on.
-      const switchedAway = stopped && args.signal?.aborted !== true && (await switchesOf(harness, agent.id, context)) !== switchesAtSubmit;
-      const rewake =
-        retry === 1
-          ? await keepWithdrawn(harness, root.id, threadId, args.runKey, first, [...carried, args.prompt], stopped && !switchedAway, args.signal?.reason === PLACED_AGENT_STOPPED, context)
-          : [];
-      if (switchedAway) {
-        await settle();
-        return { threadId, status: "canceled", error: "It moved on to another model; its newer run carries on." };
-      }
-      if (stopped) {
-        await dropMove(harness, agent.id, context);
-        await settle();
-        const unsent: string[] = [];
-        for (const report of rewake) {
-          const from = parseAgentReportId(report.key)?.threadId;
-          const sent =
-            from && args.threadId && report.message.trim().length <= AGENT_MESSAGE_MAX_CHARS
-              ? await host.directory
-                  ?.message({ key: `rewake:${report.key}`, to: args.threadId, text: report.message, from: { threadId: from, label: "An agent you started" } }, context)
-                  .catch(() => undefined)
-              : undefined;
-          if (!sent) unsent.push(report.message);
+        const stopped = args.signal?.aborted === true || (settled.status === "unanswered" && settled.reason === "aborted");
+        // A newer run of it switched its model and interrupted this one; that run carries on.
+        const switchedAway = stopped && args.signal?.aborted !== true && (await switchesOf(harness, agent.id, context)) !== switchesAtSubmit;
+        const rewake =
+          retry === 1
+            ? await keepWithdrawn(harness, root.id, threadId, args.runKey, first, [...carried, args.prompt], stopped && !switchedAway, args.signal?.reason === PLACED_AGENT_STOPPED, context)
+            : [];
+        if (switchedAway) {
+          await settle();
+          return { threadId, status: "canceled", error: "It moved on to another model; its newer run carries on." };
         }
-        if (unsent.length > 0) {
-          await harness.commit(async (tx) => {
-            const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
-            if (current) current.held = [...(current.held ?? []), ...unsent];
-            return undefined;
-          }, context);
+        if (stopped) {
+          await dropMove(harness, agent.id, context);
+          await settle();
+          const unsent: string[] = [];
+          for (const report of rewake) {
+            const from = parseAgentReportId(report.key)?.threadId;
+            const sent =
+              from && args.threadId && report.message.trim().length <= AGENT_MESSAGE_MAX_CHARS
+                ? await host.directory
+                    ?.message({ key: `rewake:${report.key}`, to: args.threadId, text: report.message, from: { threadId: from, label: "An agent you started" } }, context)
+                    .catch(() => undefined)
+                : undefined;
+            if (!sent) unsent.push(report.message);
+          }
+          if (unsent.length > 0) {
+            await harness.commit(async (tx) => {
+              const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
+              if (current) current.held = [...(current.held ?? []), ...unsent];
+              return undefined;
+            }, context);
+          }
+          return args.signal?.aborted
+            ? stoppedPlacedRun(threadId, args.signal)
+            : { threadId, status: "canceled", error: AGENT_STOPPED_REASON, stopped: true };
         }
-        return args.signal?.aborted
-          ? stoppedPlacedRun(threadId, args.signal)
-          : { threadId, status: "canceled", error: AGENT_STOPPED_REASON, stopped: true };
-      }
-      if (settled.status !== "done" || settled.type !== "input") {
+        if (settled.status !== "done" || settled.type !== "input") {
+          await settle();
+          const done = await takeDone();
+          if (done !== undefined) {
+            await markFinished(true);
+            return { threadId, status: "ok", finalText: done };
+          }
+          return { threadId, status: "error", error: settled.status === "unanswered" ? unansweredText(settled) : "The agent did not answer." };
+        }
+        const move = await takeMove(harness, agent.id, context, async (tx, moved) => {
+          const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
+          if (current) {
+            current.moved = true;
+            current.away = true;
+            current.placement = moved.deviceId === AGENT_MOVE_CLOUD ? { kind: "cloud" } : { kind: "device", deviceId: moved.deviceId };
+          }
+        });
+        if (move) await settle();
+        if (move && "moved" in move) return { threadId, status: "moved", where: move.moved };
+        if (move && "failed" in move) {
+          content = moveFailedText(move.failed);
+          requestId = `placed:${args.runKey}:stayed:${retry}`;
+          continue;
+        }
+        const ownSwitch = await takeSwitch(harness, agent.id, context, args.threadId ? { threadId: args.threadId } : undefined);
+        if (ownSwitch) await settle();
+        if (ownSwitch && "moved" in ownSwitch) return { threadId, status: "moved", where: ownSwitch.moved };
+        if (ownSwitch) {
+          content = ownSwitch.text;
+          requestId = `placed:${args.runKey}:switched:${retry}`;
+          continue;
+        }
         await settle();
         const done = await takeDone();
         if (done !== undefined) {
           await markFinished(true);
           return { threadId, status: "ok", finalText: done };
         }
-        return { threadId, status: "error", error: settled.status === "unanswered" ? unansweredText(settled) : "The agent did not answer." };
-      }
-      const move = await takeMove(harness, agent.id, context, async (tx, moved) => {
-        const current = (await tx.doc(StellaAgentsDoc, root.id)).agents[threadId];
-        if (current) {
-          current.moved = true;
-          current.away = true;
-          current.placement = moved.deviceId === AGENT_MOVE_CLOUD ? { kind: "cloud" } : { kind: "device", deviceId: moved.deviceId };
+        const answer = await harness.commit(async (tx) => tx.entry(AssistantEntry, settled.answer), context);
+        const message = answer?.model?.[0] as AssistantMessage | undefined;
+        if (message?.stopReason === "error") return { threadId, status: "error", error: agentFailureText(message) };
+        const stella = await host.directory?.conversationId(context).catch(() => undefined);
+        const turn = await harness.commit((tx) => turnToStarter(tx, agent.id, requestId, settled.answer, stella), context);
+        if (turn.tookStarter) {
+          tookStarter = true;
+          await markFinished(false);
         }
-      });
-      if (move) await settle();
-      if (move && "moved" in move) return { threadId, status: "moved", where: move.moved };
-      if (move && "failed" in move) {
-        content = moveFailedText(move.failed);
-        requestId = `placed:${args.runKey}:stayed:${retry}`;
-        continue;
-      }
-      const ownSwitch = await takeSwitch(harness, agent.id, context, args.threadId ? { threadId: args.threadId } : undefined);
-      if (ownSwitch) await settle();
-      if (ownSwitch && "moved" in ownSwitch) return { threadId, status: "moved", where: ownSwitch.moved };
-      if (ownSwitch) {
-        content = ownSwitch.text;
-        requestId = `placed:${args.runKey}:switched:${retry}`;
-        continue;
-      }
-      await settle();
-      const done = await takeDone();
-      if (done !== undefined) {
-        await markFinished(true);
-        return { threadId, status: "ok", finalText: done };
-      }
-      const answer = await harness.commit(async (tx) => tx.entry(AssistantEntry, settled.answer), context);
-      const message = answer?.model?.[0] as AssistantMessage | undefined;
-      if (message?.stopReason === "error") return { threadId, status: "error", error: agentFailureText(message) };
-      const stella = await host.directory?.conversationId(context).catch(() => undefined);
-      const turn = await harness.commit((tx) => turnToStarter(tx, agent.id, requestId, settled.answer, stella), context);
-      if (turn.tookStarter) {
-        tookStarter = true;
-        await markFinished(false);
-      }
-      const standing = await waitStanding(harness, agent.id, context, { atEnd: true }).catch(() => undefined);
-      const wakers = standing?.wakers;
-      const waitingOnYou = await harness.commit(
-        (tx) => takeWaitingOnYou(tx, agent.id, standing?.elsewhereWaitingOnYou ?? [], turn.messaged),
-        context,
-      );
-      // Its report was in, but this run started something that wakes it: a promised follow-up it waits for like any task.
-      if (
-        !tookStarter &&
-        wakers !== undefined &&
-        wakers.length > 0 &&
-        (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true &&
-        (await (host.startedWakeSince?.(threadId, runStartedAt) ?? Promise.resolve(false)).catch(() => false))
-      ) {
-        await markFinished(false);
-      }
-      // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
-      const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
-      // A teammate's possible reply wakes it but is owed nothing, so it doesn't stand in for the reminder.
-      const ownLive = wakers === undefined ? undefined : wakers.some((waker) => !isTeammateWaker(waker));
-      const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || ownLive === false);
-      if (remind || waitingOnYou.length > 0) {
-        if (remind) {
-          nudged = true;
-          backstop = !turn.tookStarter;
+        const standing = await waitStanding(harness, agent.id, context, { atEnd: true }).catch(() => undefined);
+        const wakers = standing?.wakers;
+        const waitingOnYou = await harness.commit(
+          (tx) => takeWaitingOnYou(tx, agent.id, standing?.elsewhereWaitingOnYou ?? [], turn.messaged),
+          context,
+        );
+        // Its report was in, but this run started something that wakes it: a promised follow-up it waits for like any task.
+        if (
+          !tookStarter &&
+          wakers !== undefined &&
+          wakers.length > 0 &&
+          (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true &&
+          (await (host.startedWakeSince?.(threadId, runStartedAt) ?? Promise.resolve(false)).catch(() => false))
+        ) {
+          await markFinished(false);
         }
-        content = [waitingOnYou.length > 0 ? helperWaitsOnYouText(waitingOnYou) : "", remind ? IDLE_STOP_NUDGE : ""].filter(Boolean).join("\n\n");
-        requestId = remind ? `placed:${args.runKey}:nudge` : `placed:${args.runKey}:waiting-on-you:${retry}`;
-        continue;
+        // Its report is already in and nothing from its starter came since (a teammate's note woke it): a quiet end owes nothing.
+        const finished = !tookStarter && (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.finished === true;
+        // A teammate's possible reply wakes it but is owed nothing, so it doesn't stand in for the reminder.
+        const ownLive = wakers === undefined ? undefined : wakers.some((waker) => !isTeammateWaker(waker));
+        const remind = !turn.sent && !nudged && !finished && (turn.tookStarter || ownLive === false);
+        if (remind || waitingOnYou.length > 0) {
+          if (remind) {
+            nudged = true;
+            backstop = !turn.tookStarter;
+          }
+          content = [waitingOnYou.length > 0 ? helperWaitsOnYouText(waitingOnYou) : "", remind ? IDLE_STOP_NUDGE : ""].filter(Boolean).join("\n\n");
+          requestId = remind ? `placed:${args.runKey}:nudge` : `placed:${args.runKey}:waiting-on-you:${retry}`;
+          continue;
+        }
+        const owedHelpers =
+          (standing?.elsewhereWaitingOnYou.length ?? 0) > 0 ||
+          (await harness.commit((tx) => helpersWaitingOnStarter(tx, agent.id), context)).length > 0;
+        if (!turn.sent && nudged && backstop && !finished && !owedHelpers && wakers?.length === 0) {
+          await markFinished(true);
+          return { threadId, status: "ok", finalText: silentEndReport(turn.lastWords) };
+        }
+        // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
+        const doneNow = !turn.sent && nudged && !backstop && !owedHelpers && wakers?.length === 0;
+        if (doneNow) await markFinished(true);
+        // A finished task's run that sends nothing new (its report is in) stays finished: never waiting.
+        if ((finished || doneNow) && !owedHelpers) return { threadId, status: "ok", finalText: "", finished: true };
+        return { threadId, status: "ok", finalText: "", waitingFor: idleWaitingFor(wakers) };
       }
-      const owedHelpers =
-        (standing?.elsewhereWaitingOnYou.length ?? 0) > 0 ||
-        (await harness.commit((tx) => helpersWaitingOnStarter(tx, agent.id), context)).length > 0;
-      if (!turn.sent && nudged && backstop && !finished && !owedHelpers && wakers?.length === 0) {
-        await markFinished(true);
-        return { threadId, status: "ok", finalText: silentEndReport(turn.lastWords) };
-      }
-      // Reminded after its starter's message, it had nothing to send, and nothing of its own is live: it is done.
-      const doneNow = !turn.sent && nudged && !backstop && !owedHelpers && wakers?.length === 0;
-      if (doneNow) await markFinished(true);
-      // A finished task's run that sends nothing new (its report is in) stays finished: never waiting.
-      if ((finished || doneNow) && !owedHelpers) return { threadId, status: "ok", finalText: "", finished: true };
-      return { threadId, status: "ok", finalText: "", waitingFor: idleWaitingFor(wakers) };
+    } finally {
+      longRun?.();
     }
   };
 

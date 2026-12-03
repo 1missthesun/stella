@@ -69,6 +69,7 @@ import {
   CLOUD_AGENT_MESSAGE_TOOL,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
+import { watchCloudLongRun } from "./cloud-long-run.js";
 import { WAKERS_MAX, isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
 import {
   finishedBefore,
@@ -566,6 +567,7 @@ export const runAgentTurn = (
       let nudged = false;
       let wakers: string[] = [];
       let finishedAgain = false;
+      const longRun = watchCloudLongRun({ turnId: input.turnId, post: postJson });
       const handoff = createCloudAgentHandoff({
         model: nativeExecution.model,
         atTokens: input.handoffAtTokens ?? process.env.STELLA_HANDOFF_AT_TOKENS,
@@ -580,7 +582,11 @@ export const runAgentTurn = (
         onUpdate?: ToolUpdateCallback,
       ): Promise<ToolResult> => {
         markTurnStep("firstToolCall");
-        if (name === CONTEXT_HANDOFF_TOOL) return handoff.run(params);
+        if (name === CONTEXT_HANDOFF_TOOL) {
+          const handed = await handoff.run(params);
+          if (!("error" in handed && handed.error)) longRun.handedOff();
+          return handed;
+        }
         if (handoff.pending()) {
           return { error: "You handed off, so nothing more runs in this context; end this turn now with no reply." };
         }
@@ -719,6 +725,7 @@ export const runAgentTurn = (
                 return (event: Parameters<typeof progress>[0]) => {
                   progress(event);
                   steps(event);
+                  longRun.observe(event as Record<string, unknown>);
                 };
               })(),
               inbox: {
@@ -789,6 +796,8 @@ export const runAgentTurn = (
           };
         } catch (error) {
           return { ok: false as const, error: asError(error) };
+        } finally {
+          longRun.end();
         }
       });
       if (workspacePreparationError) {

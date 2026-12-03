@@ -24,7 +24,6 @@ import { AppsPage } from "./pages/AppsPage";
 import { FilesPage } from "./pages/FilesPage";
 import { topBarOverride, useTopBarOverride } from "./topbar-override";
 import { FilesTopBarAccessory } from "./pages/files/top-bar";
-import { AppsTopBarAccessory } from "./pages/apps-shelf";
 
 // The phone's navigation over the shared Stella UI, in place of the desktop's top bar (the phone
 // build swaps `ui/shell/ShellTopBarFull` for this), laid out as packages/mobile's main layout:
@@ -106,9 +105,9 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
           <GlassCircle id="phone-account-button" icon={glyph("person-circle")} iconSize={20} label={tr("mobile.nav.account")} onPress={() => phoneNav.openDrawer("account")} />
         )}
       </box>
-      {tab === "files" || tab === "apps" ? (
+      {tab === "files" ? (
         <row absolute={{ right: EDGE, bottom: 0 }} h={BUTTON} align="center">
-          {tab === "files" ? <FilesTopBarAccessory /> : <AppsTopBarAccessory />}
+          <FilesTopBarAccessory />
         </row>
       ) : null}
       {tab === "chat" ? (

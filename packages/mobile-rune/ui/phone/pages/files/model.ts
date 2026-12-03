@@ -1,18 +1,22 @@
+import type { IndexedView } from "@stella/contracts/backend/view-index";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
+import { viewIdentityFromPath } from "@stella/views/paths";
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 
 // packages/mobile's FilesPage model: what a file is called and what type it is, where it came
-// from, which Drive folder holds it, and the sections and tile rows the page lays out.
+// from, which Drive folder holds it, and the sections and tile rows the page lays out. The account's
+// views (all but the ones kept in Apps) are rows of their own that open live, in place of their
+// Drive copies' source and data files.
 
 export type SortOrder = "newest" | "oldest" | "name";
 export type SourceFilter = "all" | "cloud" | "computer";
-export type FileType = "images" | "videos" | "audio" | "documents" | "pages" | "code" | "other";
+export type FileType = "views" | "images" | "videos" | "audio" | "documents" | "pages" | "code" | "other";
 export type TypeFilter = "all" | FileType;
 export type ThumbnailKind = "image" | "video" | "audio" | "html" | "document" | "text" | "none";
 
-export const FILE_TYPES: readonly FileType[] = ["images", "videos", "audio", "documents", "pages", "code", "other"];
+export const FILE_TYPES: readonly FileType[] = ["views", "images", "videos", "audio", "documents", "pages", "code", "other"];
 
 const EXTENSION_TYPES: Record<string, FileType> = {};
 const types = (type: FileType, list: string) => {
@@ -52,9 +56,12 @@ export type FileRow = {
   /** The Drive folder holding it ("" at the top of the Drive), or null outside the Drive. */
   inFolder: string | null;
   createdAt: number;
-  payload: DisplayTabPayload;
+  /** What opens it, for a file (null for a view). */
+  payload: DisplayTabPayload | null;
   /** The desktop Files list's entry it came from, for its "Remove from list". */
   local: FileEntry | null;
+  /** The view it is, when it is one (it opens from the view index, not as a file). */
+  view: IndexedView | null;
 };
 
 const payloadType = (payload: DisplayTabPayload): FileType => {
@@ -95,19 +102,52 @@ const row = (key: string, title: string, path: string, drivePath: string | null,
     createdAt,
     payload,
     local,
+    view: null,
   };
 };
 
-/** FilesSection's entries (the conversation's own files, and the Drive's) as the page's rows. */
-export function fileRows(local: readonly FileEntry[], drive: readonly DriveListing[]): FileRow[] {
+const viewRow = (view: IndexedView): FileRow => ({
+  key: `view:${view.id}`,
+  title: view.title,
+  extension: "",
+  type: "views",
+  thumbnail: "none",
+  bucket: "cloud",
+  drivePath: null,
+  inFolder: null,
+  createdAt: view.updatedAt,
+  payload: null,
+  local: null,
+  view,
+});
+
+/** The indexed view (`<conversation>/<slug>`) a Drive file is the source or data copy of, if any. */
+const viewCopyOf = (path: string): string | null => {
+  const identity = viewIdentityFromPath(path.replace(/\.data\.json$/iu, ".view.tsx"));
+  return identity ? `${identity.conversationId}/${identity.slug}` : null;
+};
+
+/**
+ * FilesSection's entries (the conversation's own files, and the Drive's) as the page's rows, with
+ * `views` (the ones listed here) as rows of their own. A copy of any view the account indexes
+ * (`indexed`, Apps' included), in the Drive or on this device, is left out: it opens as the view.
+ */
+export function fileRows(local: readonly FileEntry[], drive: readonly DriveListing[], views: readonly IndexedView[] = [], indexed: ReadonlySet<string> = new Set()): FileRow[] {
   const inDrive = new Set(drive.map((file) => file.path));
-  const rows: FileRow[] = [];
+  const rows: FileRow[] = views.map(viewRow);
+  const isIndexedCopy = (path: string | null | undefined): boolean => {
+    if (!path || indexed.size === 0) return false;
+    const copyOf = viewCopyOf(path);
+    return copyOf !== null && indexed.has(copyOf);
+  };
   for (const entry of local) {
     const cloud = entry.payload?.cloudDrivePath;
     if (cloud && inDrive.has(cloud)) continue;
+    if (isIndexedCopy(entry.filePath) || isIndexedCopy(cloud)) continue;
     rows.push(row(`local:${entry.id}`, entry.title, entry.filePath ?? "", cloud ?? null, entry.createdAt, entry.payload, entry));
   }
   for (const file of drive) {
+    if (isIndexedCopy(file.path)) continue;
     const entry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
     const payload = { ...entry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
     // A chat upload by the name it was attached with, not its stored one ("1f0f19f4-photo.png").

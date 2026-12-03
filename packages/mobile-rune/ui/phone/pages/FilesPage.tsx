@@ -6,12 +6,19 @@ import { forgetArtifactFileEntry, useFileEntries } from "@/features/workspace-di
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
+import type { IndexedView } from "@stella/contracts/backend/view-index";
+import { showToast } from "@/ui/toast";
+import { Icon } from "../../../../desktop-rune/ui/kit";
+import { openIndexedView } from "../../../../desktop-rune/ui/apps/open-indexed-view";
+import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-rune/ui/apps/view-kind";
 import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
+import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
+import { glyph } from "../icons";
 import { topBarOverride } from "../topbar-override";
 import { useWindowSize } from "../stage";
 import { GUTTER, PRESS, rt, TEXT, useRn } from "../rn";
 import { EmptyState } from "./EmptyState";
-import { FileThumbnail } from "./files/FileThumbnail";
+import { FileThumbnail, frameFill } from "./files/FileThumbnail";
 import { FolderShelf } from "./files/FolderShelf";
 import { columnsFor, FILE_TYPES, fileRows, fileTime, folderEntries, pastSection, shownName, TILE_GAP, type DriveListing, type FileRow, type FileType, type FolderEntry, type SortOrder, type SourceFilter, type TypeFilter } from "./files/model";
 import { SEARCH_STACK_HEIGHT, SearchStack } from "./files/SearchStack";
@@ -20,10 +27,12 @@ import { TypeStrip, type TypeOption } from "./files/TypeStrip";
 
 // packages/mobile's FilesPage: every file Stella made or kept for you, newest first in sections by
 // day (or by name), as a grid of tiles or a list of rows, with the Drive's folders on a shelf above,
-// the types present as a strip at the top, and search, source filter and sort at the bottom.
+// the types present as a strip at the top, and search, source filter and sort at the bottom. The
+// account's views (all but the ones kept in Apps) are here too, opening live when tapped.
 
 const DRIVE_VIEW_ARGS = { limit: 200 };
 const NO_DRIVE: DriveListing[] = [];
+const NO_VIEWS: IndexedView[] = [];
 const ROW_THUMBNAIL = { width: 52, height: 60 };
 
 type ListItem =
@@ -69,16 +78,45 @@ const forget = (row: FileRow) => {
   else forgetArtifactFileEntry(entry.id);
 };
 
-const open = (row: FileRow) => openDisplayPayloadTab(row.payload);
+const open = (row: FileRow) => {
+  if (row.view) {
+    openIndexedView(row.view).catch(() => showToast(translateNow("app.apps.viewOpenFailed")));
+    return;
+  }
+  if (row.payload) openDisplayPayloadTab(row.payload);
+};
 
 const fileMenuFor = (row: FileRow) =>
-  contextMenu(() => [[{ label: translateNow("contextMenu.open"), run: () => open(row) }], ...(row.local ? [[{ label: translateNow("contextMenu.removeFromList"), run: () => forget(row) }]] : [])]);
+  contextMenu(() => {
+    const view = row.view;
+    return [
+      [{ label: translateNow("contextMenu.open"), run: () => open(row) }],
+      ...(view ? [[{ label: translateNow("app.apps.addToApps"), run: () => void setViewKind(view, "app") }]] : []),
+      ...(row.local ? [[{ label: translateNow("contextMenu.removeFromList"), run: () => forget(row) }]] : []),
+    ];
+  });
+
+/** A view's tile: its own icon on the files' quiet frame. */
+function ViewThumbnail({ icon, row, width, height }: { icon: string | null; row: boolean; width: number; height: number }) {
+  const c = useRn();
+  const data = useViewIcon(icon) ?? glyph("apps");
+  const radius = row ? 10 : 18;
+  return (
+    <box w={width} h={height} radius={radius} fill={frameFill(c.text, c.dark)} center shrink={false}>
+      <Icon icon={data} size={row ? 22 : Math.round(width * 0.24)} color={c.text} />
+    </box>
+  );
+}
 
 const FileTile = memo(function FileTile({ row, width, detail, wanted }: { row: FileRow; width: number; detail: string; wanted: boolean }) {
   const c = useRn();
   return (
     <col role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable w={width} shrink={false} {...PRESS} onPress={() => open(row)} onContextMenu={fileMenuFor(row)}>
-      <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="tile" width={width} height={Math.round(width * 1.06)} wanted={wanted} />
+      {row.view ? (
+        <ViewThumbnail icon={row.view.icon} row={false} width={width} height={Math.round(width * 1.06)} />
+      ) : (
+        <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="tile" width={width} height={Math.round(width * 1.06)} wanted={wanted} />
+      )}
       <text {...TILE_TITLE} color={c.text} mt={10} maxLines={1}>
         {shownName(row)}
       </text>
@@ -93,7 +131,11 @@ const FileListRow = memo(function FileListRow({ row, detail, wanted }: { row: Fi
   const c = useRn();
   return (
     <row role="button" label={[row.title, detail].filter(Boolean).join(", ")} focusable w="full" minH={60} py={9} gap={16} align="center" {...PRESS} onPress={() => open(row)} onContextMenu={fileMenuFor(row)}>
-      <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="row" {...ROW_THUMBNAIL} wanted={wanted} />
+      {row.view ? (
+        <ViewThumbnail icon={row.view.icon} row width={ROW_THUMBNAIL.width} height={ROW_THUMBNAIL.height} />
+      ) : (
+        <FileThumbnail kind={row.thumbnail} drivePath={row.drivePath} version={row.createdAt} extension={row.extension} size="row" {...ROW_THUMBNAIL} wanted={wanted} />
+      )}
       <col grow={1} minW={0} gap={2}>
         <text {...TEXT.listTitle} color={c.text} maxLines={1}>
           {shownName(row)}
@@ -143,7 +185,11 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   const local = useFileEntries();
   const driveValue = useBackendValue("drive.files", session.isCloudConversationReady ? DRIVE_VIEW_ARGS : "skip") as DriveListing[] | undefined;
   const drive = driveValue ?? NO_DRIVE;
-  const rows = useMemo(() => fileRows(local, drive), [drive, local]);
+  const indexedViews = useIndexedViews().value ?? NO_VIEWS;
+  const rows = useMemo(() => {
+    const listed = indexedViews.filter((view) => viewKindOf(view) !== "app");
+    return fileRows(local, drive, listed, new Set(indexedViews.map((view) => view.id)));
+  }, [drive, indexedViews, local]);
   const mode = useFilesViewMode();
   const windowWidth = useWindowSize().w;
   const [measured, setMeasured] = useState<number | null>(null);
@@ -239,7 +285,7 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   }, [folderGone]);
   useEffect(() => filesView.showToggle(hasAnything), [hasAnything]);
 
-  const typeOptions = useMemo<TypeOption<TypeFilter>[]>(() => [{ value: "all", label: t("mobile.activityHub.files.types.all") }, ...presentTypes.map((type) => ({ value: type, label: t(`mobile.activityHub.files.types.${type}`) }))], [presentTypes, t]);
+  const typeOptions = useMemo<TypeOption<TypeFilter>[]>(() => [{ value: "all", label: t("mobile.activityHub.files.types.all") }, ...presentTypes.map((type) => ({ value: type, label: type === "views" ? t("app.apps.viewsHeading") : t(`mobile.activityHub.files.types.${type}`) }))], [presentTypes, t]);
   const filtering = needle.length > 0 || sourceFilter !== "all" || activeType !== "all";
 
   if (!signedIn && !hasAnything) return <EmptyState id="phone-files-empty" motif="files" message={t("mobile.sidebar.signedOutHint")} bottom={bottom} live={active} />;

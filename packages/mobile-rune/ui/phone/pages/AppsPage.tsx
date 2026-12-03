@@ -17,14 +17,13 @@ import { useStartChatWith } from "../ask";
 import { Dot, GUTTER, rt, TEXT, useRn } from "../rn";
 import { topBarOverride } from "../topbar-override";
 import { EmptyState } from "./EmptyState";
-import { appsShelf, useAppsShelf } from "./apps-shelf";
 import { EmailPage } from "./email/EmailPage";
 import { emailTarget as emailTargetStore, useEmailTarget } from "./email/email-target";
 
 // packages/mobile's Apps tab (AppsPage): Email at the top, then the account's apps (views kept as
-// apps, and its cloud apps), every row in Email's big type with nothing between them, with its
-// other views (reports, comparisons and other one-offs) under Views, chosen at the top bar's end,
-// or the orbiting empty state. Holding a view moves it between Apps and Views.
+// apps, and its cloud apps), every row in Email's big type with nothing between them, or the
+// orbiting empty state. Other views (reports, comparisons, one-offs) live in the Files tab;
+// holding an app here moves it back there.
 
 const TITLE = rt(28, 700, -1, 34);
 const ROW_H = 72;
@@ -93,25 +92,15 @@ function EmailEntry({ onPress }: { onPress: () => void }) {
   );
 }
 
-function AppsList({ state, views, active, bottom, onEmail, topBar }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; active: boolean; bottom: number; onEmail: (() => void) | null; topBar: boolean }) {
+function AppsList({ state, views, active, bottom, onEmail }: { state: CloudAppsState; views: readonly IndexedView[] | undefined; active: boolean; bottom: number; onEmail: (() => void) | null }) {
   const c = useRn();
   const t = useT();
   const startChatWith = useStartChatWith();
-  const shelf = useAppsShelf();
-  const hasViews = (views?.length ?? 0) > 0;
   const appViews = useMemo(() => views?.filter((view) => viewKindOf(view) === "app") ?? [], [views]);
-  const otherViews = useMemo(() => views?.filter((view) => viewKindOf(view) !== "app") ?? [], [views]);
   const apps = state.phase === "ready" || state.apps.length > 0 ? state.apps : state.phase === "loading" ? null : [];
   const error = state.phase === "error" ? state.error : null;
   const email = onEmail ? <EmailEntry onPress={onEmail} /> : null;
-  const empty = state.signedIn && !hasViews && views !== undefined && apps?.length === 0 && !error;
-  // The switch shows at the top bar's end once there are views to switch to (Views only has one
-  // then; before that Apps is all there is), and not over the Email page.
-  const switchable = state.signedIn && hasViews && !empty && topBar;
-  useEffect(() => {
-    appsShelf.showToggle(switchable);
-  }, [switchable]);
-  useEffect(() => () => appsShelf.showToggle(false), []);
+  const empty = state.signedIn && views !== undefined && appViews.length === 0 && apps?.length === 0 && !error;
 
   if (!state.signedIn) {
     return (
@@ -130,28 +119,19 @@ function AppsList({ state, views, active, bottom, onEmail, topBar }: { state: Cl
       </col>
     );
   }
-  const on = hasViews ? shelf : "apps";
-  const shown = on === "apps" ? appViews : otherViews;
-  const cloud = on === "apps" ? apps : null;
-  const emptyShelf = on === "views" ? otherViews.length === 0 : appViews.length === 0 && apps?.length === 0 && !error;
   return (
     <col id="phone-apps-list" role="list" grow={1} minH={0} scrollY px={GUTTER} pb={bottom + 32}>
       <box h={8} />
       {email}
-      {emptyShelf ? (
-        <text {...TEXT.listDetail} color={c.textMuted} pt={14}>
-          {t(on === "views" ? "app.apps.viewsEmptyBody" : "app.apps.emptyBodyWithViews")}
-        </text>
-      ) : null}
-      {shown.map((view) => (
+      {appViews.map((view) => (
         <ViewRow key={view.id} view={view} />
       ))}
-      {error && on === "apps" ? (
+      {error ? (
         <text role="alert" {...TEXT.listDetail} color={c.danger} py={12}>
           {error}
         </text>
       ) : null}
-      {cloud?.map((app) => (
+      {apps?.map((app) => (
         <AppRow
           key={app.appId}
           id={`phone-app-${app.slug}`}
@@ -207,7 +187,7 @@ export function AppsPage({ active, bottom }: { active: boolean; bottom: number }
   return (
     <col w="full" grow={1} minH={0}>
       <col w="full" grow={1} minH={0} hidden={showEmail}>
-        <AppsList state={cloudApps} views={views.value} active={active && !showEmail} bottom={bottom} onEmail={emailOn ? () => setEmail(true) : null} topBar={!showEmail} />
+        <AppsList state={cloudApps} views={views.value} active={active && !showEmail} bottom={bottom} onEmail={emailOn ? () => setEmail(true) : null} />
       </col>
       {emailSeen && emailOn ? (
         <col id="phone-email-page" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} hidden={!showEmail} x={showEmail ? 0 : 40} opacity={showEmail ? 1 : 0} motion={{ dur: 0.3, bounce: 0 }}>

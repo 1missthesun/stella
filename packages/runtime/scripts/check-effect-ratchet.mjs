@@ -290,9 +290,9 @@ if (isEntryPoint(import.meta.url)) {
       }
     }
     console.error(
-      "\nRewrite these with Effect idioms (Effect.timeout / Schedule / fiber interruption" +
-        " — see docs/effect-architecture.md). The allowlist only ratchets down; new or" +
-        " grown entries are never added.",
+      "\nRewrite these with Effect idioms (Effect.timeout / Schedule / fiber interruption)." +
+        " The allowlist (packages/runtime/scripts/effect-ratchet-allowlist.json) only" +
+        " ratchets down; new or grown entries are never added.",
     );
     process.exit(1);
   }

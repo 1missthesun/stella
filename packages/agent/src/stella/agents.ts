@@ -288,8 +288,11 @@ type PendingSpawn = {
   engine?: string;
 };
 
+/** `StellaAgentsDoc`'s kind, as commit observers see it. */
+export const STELLA_AGENTS_DOC_KIND = "stella.agents";
+
 export const StellaAgentsDoc = defineDoc<StellaAgents>({
-  kind: "stella.agents",
+  kind: STELLA_AGENTS_DOC_KIND,
   version: 1,
   scope: "conversation",
   history: "latest",

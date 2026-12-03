@@ -166,7 +166,9 @@ export type PiChatEvent =
   | { type: "send_failed"; requestId: string; message: string }
   | { type: "send_moved"; requestId: string; userMessageId: string }
   /** Stella put this conversation on another model (switch_to); the app's model picker follows. */
-  | { type: "model_picked"; pick: string };
+  | { type: "model_picked"; pick: string }
+  /** Something about the chat's agents changed (a transcript, run state, task or the list itself): ask for them again. */
+  | { type: "agents_changed" };
 
 export type PiRemoteTurn = {
   turnId: string;

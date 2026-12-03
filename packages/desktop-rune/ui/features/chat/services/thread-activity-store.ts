@@ -13,7 +13,9 @@ const LOAD_RETRY_BASE_MS = 1_000;
 const LOAD_RETRY_MAX_ATTEMPTS = 5;
 const RETAINED_CONVERSATION_LIMIT = 10;
 
-const PI_AGENT_POLL_MS = 2_000;
+// The worker sends `agents_changed` when anything about the chat's agents changes; this slower
+// read only catches what changes with time alone (a tool call turning "long").
+const PI_AGENT_POLL_MS = 30_000;
 const piAgentsRunning = new Set<string>();
 
 export const listThreadActivity = async (
@@ -39,12 +41,17 @@ const subscribeToThreadActivityUpdates = (
     if (
       events.some(
         (event) =>
+          event.type === "agents_changed" ||
+          event.type === "engine_status" ||
           event.type === "entry_appended" ||
           event.type === "message_end" ||
           event.type === "tool_execution_end",
       )
     ) {
+      // What the worker says changed the agents, and reports, come in now rather than at the
+      // fallback read's time.
       const reported = events.some((event) => {
+        if (event.type === "agents_changed" || event.type === "engine_status") return true;
         if (event.type !== "entry_appended" && event.type !== "message_end") return false;
         const message = event.entry.model?.[0];
         return event.entry.kind === "pi.user" && message?.role === "user" && PI_REPORT_RE.test(piMessageText(message).trimStart());
@@ -227,7 +234,7 @@ const refreshEntry = (entry: ThreadActivityEntry): Promise<void> => {
   return entry.loading;
 };
 
-// Reports can advance the fallback poll; ordinary chat traffic keeps its existing cadence. Keep
+// Agent changes and reports advance the fallback read; ordinary chat traffic keeps its existing cadence. Keep
 // the earliest due read so a burst of reports coalesces without ever pushing that read back.
 function scheduleRefresh(entry: ThreadActivityEntry, delay: number, advance = false) {
   const due = performance.now() + delay;

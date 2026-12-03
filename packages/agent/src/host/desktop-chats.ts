@@ -17,7 +17,7 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type SubmissionRecord, type TaskId, type UserInput } from "@earendil-works/pi-durable";
+import { ConversationBusy, defineDoc, InboxDoc, LiveDoc, type Agent, type CommitPublication, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type Harness, type ModelRef, type Submission, type SubmissionRecord, type TaskId, type UserInput } from "@earendil-works/pi-durable";
 import {
   formatAgentMessage,
   type AgentDirectoryAgentRow,
@@ -103,6 +103,7 @@ import {
   agentRunOutcome,
   noteRemoteReport,
   remoteAgentHome,
+  STELLA_AGENTS_DOC_KIND,
   StellaAgentsDoc,
   type AgentDirectoryHost,
   type AgentModelChoice,
@@ -439,11 +440,16 @@ type Chat = {
   stream?: ConversationEvents;
   safeguardStream: { stop(): Promise<unknown> };
   watchers: number;
+  /** Set once the board has asked for this chat's agents: its commits then tell the board when to ask again. */
+  agentsObserved?: boolean;
   idleCheck: ReturnType<typeof setInterval>;
   followCheck: ReturnType<typeof setInterval>;
 };
 
 const context = BACKGROUND_CONTEXT;
+
+/** How long the board's `agents_changed` waits to take in the commits after the first. */
+const AGENTS_CHANGED_MS = 250;
 
 const CLOUD_THREAD_ENGINE = "cloud-thread";
 
@@ -3103,11 +3109,52 @@ export function desktopChats(options: DesktopChatsOptions) {
     return "refused" in plan ? plan.refused : undefined;
   };
 
+  /**
+   * Tells the board when this chat's agents changed, so it asks again only then (it used to ask
+   * every 2 s while one ran). Each chat has its own store, so any commit that writes an agent's
+   * transcript, run state or tasks, or the chat's list of agents, is one; the chat's own entries
+   * already reach the board as chat events. Coalesced to one `agents_changed` per
+   * `AGENTS_CHANGED_MS`.
+   */
+  const observeAgents = (conversationId: string, chat: Chat): void => {
+    if (chat.agentsObserved) return;
+    chat.agentsObserved = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rootId = chat.root.id;
+    const concernsAgents = (change: CommitPublication["changes"][number]): boolean => {
+      if (change.type === "document") return change.conversationId !== rootId || change.record.kind === STELLA_AGENTS_DOC_KIND;
+      if (change.type === "document.copy") return change.conversationId !== rootId;
+      if (change.type === "entry") return change.value.conversationId !== rootId;
+      if (change.type === "conversation") return change.value.id !== rootId;
+      return change.type === "task";
+    };
+    try {
+      chat.harness.observeCommits({
+        advance: (publication) => {
+          if (timer !== undefined || !publication.changes.some(concernsAgents)) return;
+          timer = setTimeout(() => {
+            timer = undefined;
+            options.emit({ conversationId, events: [{ type: "agents_changed" }] });
+          }, AGENTS_CHANGED_MS);
+        },
+        end: () => {
+          clearTimeout(timer);
+          timer = undefined;
+          chat.agentsObserved = false;
+        },
+      });
+    } catch (error) {
+      chat.agentsObserved = false;
+      options.report(error);
+    }
+  };
+
   const agents = async (conversationId: string): Promise<PiChatAgentsResult> => {
     if (!chats.has(conversationId) && !(await stat(path.join(directory, fileName(conversationId))).catch(() => undefined))) {
       return { agents: [] };
     }
     const chat = await open(conversationId);
+    observeAgents(conversationId, chat);
     const records = await chat.agentRecords(context);
     const pausedBy = (threadId: string): LocalAgentPause | undefined =>
       usageLimitPaused(conversationId, threadId)

@@ -230,7 +230,7 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[], r
   }
 };
 
-const changesWhatShows = (event: PiChatEvent) => event.type !== "message_update";
+const changesWhatShows = (event: PiChatEvent) => event.type !== "message_update" && event.type !== "agents_changed";
 
 let runtimeReady = true;
 

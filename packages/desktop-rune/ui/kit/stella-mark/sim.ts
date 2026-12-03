@@ -211,8 +211,10 @@ export type EyeStep = { from: EyePoseName; to: EyePoseName; mix: number; blink: 
 /**
  * A loop of the eyes' poses and blinks for `state`, every `stepMs`, from a schedule seeded by the
  * state so the same state always plays the same loop. It starts and ends on the state's first pose.
+ * When `alignSteps` is given, the loop's length is an exact multiple of `alignSteps` so eye motion
+ * can compose with an activity's body loop in one `FlipSlot` without drift.
  */
-export function eyeSchedule(state: StellaCharacterState, stepMs: number): EyeStep[] {
+export function eyeSchedule(state: StellaCharacterState, stepMs: number, alignSteps?: number): EyeStep[] {
   const pool = POSES[state] ?? POSES.idle;
   const blinks = BLINK_EVERY[state];
   const every = POSE_EVERY[state] ?? POSE_EVERY.idle;
@@ -220,14 +222,14 @@ export function eyeSchedule(state: StellaCharacterState, stepMs: number): EyeSte
   const rand = mulberry(seedOf(state));
   const pick = (a: number, b: number) => a + rand() * (b - a);
   const grid = (ms: number) => Math.max(1, Math.round(ms / stepMs));
-  const window = grid(36000);
+  const baseWindow = alignSteps ? Math.max(alignSteps, Math.round(grid(20000) / alignSteps) * alignSteps) : grid(36000);
   const poseSteps = grid(posePickMs(state));
   const curve = blinkCurve(stepMs);
   const poseAt: { at: number; to: number }[] = [];
   let idx = 0;
   let t = grid(pick(every[0], every[1]));
   if (pool.length > 1) {
-    while (t < window) {
+    while (t < baseWindow) {
       idx = (idx + 1 + Math.floor(rand() * (pool.length - 1))) % pool.length;
       poseAt.push({ at: t, to: idx });
       t += grid(pick(every[0], every[1]));
@@ -237,7 +239,8 @@ export function eyeSchedule(state: StellaCharacterState, stepMs: number): EyeSte
       t += grid(every[0]);
     }
   }
-  const length = Math.max(t, window);
+  const rawLength = Math.max(t, baseWindow);
+  const length = alignSteps ? Math.ceil(rawLength / alignSteps) * alignSteps : rawLength;
   const blinkAt: number[] = [];
   if (blinks) for (let b = grid(pick(blinks[0], blinks[1])); b + curve.length < length; b += grid(pick(blinks[0], blinks[1]))) blinkAt.push(b);
   const steps: EyeStep[] = [];

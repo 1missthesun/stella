@@ -1,6 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { StellaCharacterShape, StellaCharacterState } from "@/ui/stella-character/rig-model";
-import { GLOW_STOPS } from "./stella-mark/art";
 import { MarkDirector } from "./stella-mark/director";
 import type { MarkNode, MarkScene } from "./stella-mark/scene";
 import type { Pose } from "./stella-mark/tracks";
@@ -30,61 +29,48 @@ export type StellaMarkHandle = {
   resume(): void;
 };
 
-const hexAlpha = (o: number) => Math.round(o * 255).toString(16).padStart(2, "0");
-const GLOW = GLOW_STOPS.map(([color, opacity, offset]) => [offset, `${color}${hexAlpha(opacity)}`] as [number, string]);
-
 const resolveVar = (value: string, vars: Record<string, string>) =>
   value.replace(/var\((--[\w-]+)(?:,\s*([^)]+))?\)/g, (_m, name: string, fallback?: string) => vars[name] ?? fallback?.trim() ?? "#000");
 
 const still = (p: Pose) => ({ x: p.x, y: p.y, scale: p.scale, rotate: p.rotate, opacity: p.opacity });
 
-function renderNode(node: MarkNode, scene: MarkScene, px: number): ReactNode {
+function renderNode(node: MarkNode, scene: MarkScene): ReactNode {
   switch (node.kind) {
     case "eyes": {
-      const eyes = scene.eyes?.(node.scale);
-      return eyes ? renderNode(eyes, scene, px) : null;
+      const eyes = scene.eyes?.(node.motion);
+      return eyes ? renderNode(eyes, scene) : null;
     }
-    case "levels":
-      return node.levels.map((level) => (
-        <box key={level.key} absolute={{ left: 0, top: 0 }} w={px} h={px} enter="none" exit="none" {...(level.loop ? { loop: level.loop } : still(level.still))}>
-          {renderNode(level.child, scene, px)}
-        </box>
-      ));
-    case "group":
-      return (
-        <box key={node.key} absolute={{ left: 0, top: 0 }} w={px} h={px} origin={node.origin} enter="none" exit="none" {...(node.loop ? { loop: node.loop } : still(node.still))}>
-          {node.children.map((child) => renderNode(child, scene, px))}
-        </box>
-      );
     case "flip":
       return (
-        <box key={node.key} absolute={{ left: node.x, top: node.y }} w={node.layout.cellW} h={node.layout.cellH} clip={0} enter="none" exit="none">
+        <box key={node.key} absolute={{ left: node.x, top: node.y }} w={node.layout.clipW} h={node.layout.clipH} clip={0} enter="none" exit="none">
           <vector absolute={{ left: 0, top: 0 }} w={node.layout.w} h={node.layout.h} svg={node.svg} enter="none" exit="none" {...(node.loop ? { loop: node.loop } : still(node.still))} />
         </box>
       );
     case "image":
       return <vector key={node.key} absolute={{ left: node.x, top: node.y }} w={node.w} h={node.h} svg={node.svg} enter="none" exit="none" />;
-    case "glow":
+    case "spinIcon":
       return (
-        <box
+        <icon
           key={node.key}
-          absolute={{ left: node.x, top: node.y }}
-          w={node.d}
-          h={node.d}
-          radius={node.d / 2}
-          radial={{ radius: node.d / 2, stops: GLOW }}
+          absolute={{ left: 0, top: 0 }}
+          name={node.name}
+          svg={node.svg}
+          view={node.view}
+          size={node.size}
+          color={node.color}
+          opacity={node.opacity}
           enter="none"
           exit="none"
-          {...(node.loop ? { loop: node.loop } : still({ ...node.still, opacity: node.opacity }))}
+          loop={{ kind: "rotation", period: node.period, essential: true }}
         />
       );
   }
 }
 
 /**
- * The Stella mark drawn by the engine: the rig's motion is laid out ahead as static drawings and
- * short sheets, and engine loops play them, so nothing is redrawn on the host while it moves. It
- * renders again only when its own props or scene change, not with the indicator around it.
+ * The Stella mark drawn by the engine: every state is laid out once as static drawings, compact
+ * `FlipSlot` sheets, and GPU-rotated `<icon>` arcs (`RotationSlot`), so every frame runs through
+ * Rune's `loop_step()` fast path with zero host commits, zero paint walk, and a single render pass.
  */
 export const StellaCharacter = memo(function StellaCharacter({ size, state = "idle", shape = "star", ink = "aurora", eyeColor, glow = false, paused = false, handleRef }: StellaCharacterProps) {
   const t = useTokens();
@@ -151,8 +137,8 @@ export const StellaCharacter = memo(function StellaCharacter({ size, state = "id
   }, [director, handleRef]);
 
   const scene = director.scene;
-  const layers = useMemo(() => scene.layers.map((node) => renderNode(node, scene, px)), [scene, px]);
-  const burst = useMemo(() => (scene.burst ? renderNode(scene.burst, scene, px) : null), [scene, px]);
+  const layers = useMemo(() => scene.layers.map((node) => renderNode(node, scene)), [scene]);
+  const burst = useMemo(() => (scene.burst ? renderNode(scene.burst, scene) : null), [scene]);
   return (
     <box w={px} h={px} shrink={false} inert>
       {layers}

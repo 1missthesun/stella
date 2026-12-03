@@ -151,6 +151,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-03T23:27:59Z",
     release: 75,
     title: "Updates that stay put, and an Update button you can't miss",
     summary: "An update that arrives while Stella is open now always stays, the Update button is a clear round button in the top bar, and you can turn automatic updates off.",

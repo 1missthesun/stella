@@ -15,6 +15,8 @@ declare global {
     windowPortal: typeof import("../host/reconciler").windowPortal;
     /** Whether the press being handled came from Return or Space, not the pointer (a menu the keys opened focuses its first item). */
     pressedByKeys: () => boolean;
+    /** Marks the element `id` as a menu trigger (or unmarks it): the mouse presses it on the way down, not on release. */
+    setPressOnDown?: typeof import("../host/reconciler").setPressOnDown;
     /** Whether a modal layer (a dialog, menu, popover) is open: something that asks the user waits for none. */
     modalOpen?: () => boolean;
     /** The runtime's default conversation, when the host runs Stella's services. */

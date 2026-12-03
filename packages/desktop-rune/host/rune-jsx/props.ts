@@ -260,6 +260,8 @@ export type BoxProps = {
   modal?: { clickOutside?: boolean; wheelOutside?: boolean; /** `false`: closing leaves nothing focused (a Radix `onCloseAutoFocus` that prevents the return). */ returnFocus?: boolean; /** Native pages under it stay live and take their own presses, as under a non-modal Radix popover. */ livePages?: boolean };
   // Events
   onPress?: () => void;
+  /** A menu trigger: the mouse's primary button presses it as it goes down, not on release (as native menus and Radix/Kobalte triggers open). Keys, touch and assistive tech still press on the click. Set for you on every element a menu registers as its trigger (`useMenuTriggerPress`). */
+  pressOnDown?: boolean;
   /** Where the second press landed, in the element's own points (NaN when a press has no point). */
   onDoublePress?: (at: { x: number; y: number }) => void;
   onContextMenu?: (at: { x: number; y: number }) => void;

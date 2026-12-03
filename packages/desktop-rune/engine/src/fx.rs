@@ -1147,6 +1147,8 @@ struct Morph {
     /// When a non-unified morph's content was last posed for (`Ride`): a pose set while one frame
     /// draws shows on the next, so that's when its glass is drawn there.
     posed: Option<f64>,
+    /// Whether the open has visibly begun (`glass_morph` metric, measured runs only).
+    shown: bool,
     seen: bool,
 }
 
@@ -1441,6 +1443,9 @@ impl Compositor<Win> for Comp {
         let ptr = f.rt.pointer();
         let is_down = f.rt.pressing() || f.rt.primary_down();
         let just_pressed = is_down && !self.was_down;
+        if just_pressed {
+            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({ "metric": "pointer_down_frame", "at": crate::metrics::epoch_ms() }));
+        }
         if !is_down {
             self.active_press = None;
         }
@@ -1556,6 +1561,7 @@ impl Compositor<Win> for Comp {
                                             let trigger_node = eng.tree.find_key(&key).filter(|&t_id| t_id != node);
                                             let unified = !kin && trigger_node.is_some() && ms.unified.unwrap_or(from_lens.is_some());
                                             WHOLE.with(|w| w.borrow_mut().insert(node, [shape.rect.w, shape.rect.h]));
+                                            crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({ "metric": "glass_morph_start", "node": node, "at": crate::metrics::epoch_ms() }));
                                             morphs.entry(node).or_insert(Morph {
                                                 from,
                                                 to: shape,
@@ -1571,6 +1577,7 @@ impl Compositor<Win> for Comp {
                                                 t0: now,
                                                 round0: 1.0,
                                                 posed: None,
+                                                shown: false,
                                                 seen: false,
                                             })
                                         }),
@@ -1607,6 +1614,15 @@ impl Compositor<Win> for Comp {
                                                 m.from = from;
                                             }
                                             let at = if settled { m.target } else { m.at(now).0 };
+                                            if !m.shown && m.target == 1.0 && (settled || at > 0.02) {
+                                                // Click-to-glass timing for measured runs: when an opening glass first
+                                                // shows it has left its source, and how long after it began.
+                                                m.shown = true;
+                                                let ms = crate::metrics::epoch_ms();
+                                                crate::metrics::METRICS.lock().unwrap_or_else(|e| e.into_inner()).log(serde_json::json!({
+                                                    "metric": "glass_morph", "node": node, "at": ms, "since_start_ms": (now - m.t0) * 1000.0, "progress": at,
+                                                }));
+                                            }
                                             let at_c = at.clamp(0.0, 1.0);
                                             let kin = group.is_some() && source_group(eng, &m.key) == *group;
                                             // Unified single-view morph (`glassEffectID`-style): one

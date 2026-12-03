@@ -365,6 +365,30 @@ function shareTexts(inst: Instance, out: Record<string, unknown>) {
   inst.texts = held;
 }
 
+/** Ids of menu triggers (`setPressOnDown`): pressed as the mouse goes down rather than on release. */
+const pressOnDownIds = new Map<string, number>();
+
+/**
+ * Marks the element `id` as a menu trigger, or unmarks it: its `onPress` runs as the mouse's
+ * primary button goes down, as native menus and Radix/Kobalte triggers open, rather than a
+ * click's hold later. Counted, so two menus sharing a trigger keep it marked until both let go.
+ */
+export function setPressOnDown(id: string, on: boolean) {
+  const n = (pressOnDownIds.get(id) ?? 0) + (on ? 1 : -1);
+  const was = pressOnDownIds.has(id);
+  if (n > 0) pressOnDownIds.set(id, n);
+  else pressOnDownIds.delete(id);
+  if (was === n > 0) return;
+  for (const inst of instances.values()) {
+    if (inst.react.id !== id) continue;
+    const json = serialize(inst, inst.react);
+    if (json === inst.json) continue;
+    inst.json = json;
+    ops.props(inst.id, json);
+    scheduleDirectFlush();
+  }
+}
+
 /** Props where `false` differs from leaving them out. */
 const KEEPS_FALSE = new Set(["visible", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
 
@@ -386,6 +410,7 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
     }
     out[k] = v;
   }
+  if (inst.handlers.press && typeof props.id === "string" && pressOnDownIds.has(props.id)) out.pressOnDown = true;
   const size = inst.handlers.size;
   // The engine's `size` event fires only when the size changes, so content moving under a scroll
   // sends nothing. An `id`'d element rides its layout events instead: those are replayed to an

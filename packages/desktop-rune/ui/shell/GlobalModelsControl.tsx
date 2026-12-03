@@ -33,6 +33,9 @@ import { useViewport } from "../kit/viewport";
 import { useChatComputer } from "../global/devices/use-devices";
 import { followModelChat, modelPreferences } from "../settings/model-preferences";
 
+/** After launch, once the first frames are out, before anyone reaches for the AI button. */
+const PICKER_WARM_DELAY_MS = 1500;
+
 const AgentModelPicker = lazyScreen(
   () => import("../global/settings/AgentModelPicker"),
   (module) => module.AgentModelPicker,
@@ -163,6 +166,16 @@ export function GlobalModelsControl({ visible = true }: { visible?: boolean; pla
   useEffect(() => {
     if (visible && open) preloadModelsPicker();
   }, [open, visible]);
+
+  // The panel opens only once its picker can draw (`useLazyReady`), so a first open that has to
+  // load the module waits for it, a press that visibly does nothing. Load it once the window has
+  // settled instead, so every open, the first included, starts on the press.
+  useEffect(() => {
+    if (!visible) return;
+    const warm = () => { preloadModelsPicker(); void AgentModelPicker.preload(); };
+    const handle = setTimeout(warm, PICKER_WARM_DELAY_MS);
+    return () => clearTimeout(handle);
+  }, [visible]);
 
   useEffect(() => {
     const handleOpenModelPicker = (event: Event) => {

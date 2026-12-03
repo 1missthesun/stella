@@ -492,7 +492,12 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
   railPress.current = handlePress;
   useEffect(() => {
     const offs = RAIL_ITEMS.map((item) => addMenuTriggerPress(`left-rail-btn-${item.id}`, { current: () => railPress.current(item.id) }));
-    return () => offs.forEach((off) => off());
+    // Their menus open as the mouse goes down, as native menus do, not a click's hold later.
+    for (const item of RAIL_ITEMS) globalThis.stella?.setPressOnDown?.(`left-rail-btn-${item.id}`, true);
+    return () => {
+      offs.forEach((off) => off());
+      for (const item of RAIL_ITEMS) globalThis.stella?.setPressOnDown?.(`left-rail-btn-${item.id}`, false);
+    };
   }, []);
 
   const panel = (id: RailMenu) => ({

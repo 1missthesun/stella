@@ -12,6 +12,12 @@ export function useMenuTriggerPress(id: string | undefined, press: (() => void) 
   holder.current.current = press ?? (() => {});
   const enabled = !!id && !!press;
   useEffect(() => (enabled && id ? addMenuTriggerPress(id, holder.current) : undefined), [id, enabled]);
+  // A menu opens as the mouse goes down, as native menus do, not a click's hold later.
+  useEffect(() => {
+    if (!enabled || !id) return;
+    globalThis.stella?.setPressOnDown?.(id, true);
+    return () => globalThis.stella?.setPressOnDown?.(id, false);
+  }, [id, enabled]);
 }
 
 type Rect = { id: string; x: number; y: number; w: number; h: number };
@@ -84,6 +90,7 @@ export function MenuSwitchTargets({ self, close }: { self: string | readonly str
               w={r.w}
               h={r.h}
               noWindowDrag
+              pressOnDown
               onPress={() => {
                 const press = menuTriggerPresses.get(r.id);
                 close();

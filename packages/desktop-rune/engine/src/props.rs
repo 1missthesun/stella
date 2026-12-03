@@ -706,6 +706,8 @@ pub struct Props {
     pub cursor: Option<String>,
     pub inert: bool,
     pub focusable: bool,
+    /// A menu trigger: a mouse's primary button presses it as it goes down (`El::press_on_down`).
+    pub press_on_down: bool,
     pub tab_index: Option<i32>,
     pub auto_focus: bool,
     pub focus_group: bool,

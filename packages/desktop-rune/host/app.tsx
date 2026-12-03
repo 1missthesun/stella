@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { createElement } from "react";
 import * as bridge from "./bridge";
 import { command, commitCtx, engine, listen, now, onEngineEvent, stats } from "./bridge";
-import { batched, modalOpen, pressedByKeys, render, replayLayouts, windowPortal } from "./reconciler";
+import { batched, modalOpen, pressedByKeys, render, replayLayouts, setPressOnDown, windowPortal } from "./reconciler";
 import { createStore, makeUseStore } from "./store";
 import { applyUiEnv } from "./services/ui-env";
 import { createUiLoader } from "./services/ui-loader";
@@ -172,7 +172,7 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   const g = globalThis as any;
   const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "modalOpen", "peers", "computerForConversation", "nearby", "confirming"];
   const uiEngine = bridge.engineApi(bridge.request, bridge.command);
-  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys, modalOpen }, READS);
+  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys, modalOpen, setPressOnDown }, READS);
   if (servicesBooted) {
     g.stella.host = scopeUiFacing(uiHostVault.facade, READS);
     g.stella.views = scopeUiFacing(viewsHostVault.facade, ["snapshot", "isViewPath", "logs", "syncState", "history", "previewing", "helperStatus"]);

@@ -151,6 +151,25 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 73,
+    title: "Seven new looks for Stella, one tap to try",
+    summary: "Try on a whole new look for Stella from an empty chat and keep it or undo it, Stella's own model gets tasks done faster, and scrolling, dragging and typing feel smoother.",
+    tags: ["New", "Improvements"],
+    highlights: [
+      "\"Change how Stella looks\" in an empty chat puts on a ready-made look at once: Studio, Horizon, Block World, Sketchbook, Command Center, Cozy Island or Spirit Garden.",
+      "Step through the looks, then Keep the one you like or Undo back to the original. They're all under Looks in the settings menu.",
+      "Tasks on Stella's own model finish faster and cost less.",
+    ],
+    more: [
+      "Picking DeepSeek in the model menu starts it at Low effort.",
+      "Dragging near the edge of a list scrolls it.",
+      "On a Mac, Emoji & Symbols and dictation type straight into the field you're in.",
+      "Double-clicks register reliably on Windows.",
+      "Animations and scrolling are smoother on 120 Hz screens.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-03T20:44:28Z",
     release: 72,
     title: "Long tasks that keep going, and notifications that know what's urgent",

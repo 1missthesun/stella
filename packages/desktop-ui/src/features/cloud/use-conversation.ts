@@ -150,6 +150,8 @@ export type CloudConversationView = {
     onQueued?: (queued: QueuedSend | null) => void,
     /** The message's id when its bubble already shows under it (a sent dictation, `voiceSends`). */
     clientMsgId?: string,
+    /** When Send was pressed, if that was before now (a sent dictation, once its transcript is in). */
+    sentAt?: number,
   ) => Promise<void>;
   /** The account's outbox has loaded what it kept, so a send made now is kept too. */
   outboxReady: boolean;
@@ -718,6 +720,7 @@ export const useConversation = (
       files: readonly RemoteTurnFile[] | undefined,
       tell: (queued: QueuedSend | null) => void,
       requestedClientMsgId?: string,
+      sentAt?: number,
     ): Promise<void> => {
       if (remote) {
         if (!authority || !conversationId) return;
@@ -737,7 +740,7 @@ export const useConversation = (
           ...(context ? { context } : {}),
           locale: locale !== "en" ? locale : null,
           execution: null,
-        });
+        }, sentAt);
         tell({ clientMsgId, durable: entry.durable });
         if (entry.durable && entry.send.kind === "queued") await dispatch(entry);
         return;
@@ -781,6 +784,7 @@ export const useConversation = (
         text,
         conversationId,
         submission,
+        sentAt,
       );
       browserAttachmentUploads.claimForMessage(clientMsgId, uploadIds);
       tell({ clientMsgId, durable: entry.durable });
@@ -807,6 +811,7 @@ export const useConversation = (
       files?: readonly RemoteTurnFile[],
       onQueued?: (queued: QueuedSend | null) => void,
       clientMsgId?: string,
+      sentAt?: number,
     ): Promise<void> => {
       let told = false;
       const tell = (queued: QueuedSend | null) => {
@@ -815,7 +820,7 @@ export const useConversation = (
         onQueued?.(queued);
       };
       try {
-        await sendNow(prompt, context, files, tell, clientMsgId);
+        await sendNow(prompt, context, files, tell, clientMsgId, sentAt);
       } finally {
         tell(null);
       }

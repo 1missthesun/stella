@@ -4,6 +4,7 @@ import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import { groupEventsIntoMessages } from "@/features/chat/lib/group-events-into-messages";
 import { assistantOwnerId, keepRepliesBelowQueuedMessages, placeInConversation } from "@/features/chat/lib/message-order";
 import { scheduledEventAnchors } from "@/features/chat/lib/scheduled-event-anchors";
+import { sentPlaces, withSentPlace } from "@/features/chat/lib/sent-places";
 import {
   createLifecycleRoutingState,
   routeLifecycleEvents,
@@ -134,14 +135,17 @@ export const useConversationDisplayMessages = ({
 
   const merged = useMemo(() => {
     const overlays = unrecordedOverlays(persistedMessages, overlayMessages);
-    return keepRepliesBelowQueuedMessages(
-      keepAssistantTurnsContiguous(
-        overlays.length > 0
-          ? placeInConversation(persistedMessages, overlays)
-          : persistedMessages,
-      ),
+    const placed = keepAssistantTurnsContiguous(
+      overlays.length > 0
+        ? placeInConversation(persistedMessages, overlays)
+        : persistedMessages,
     );
-  }, [overlayMessages, persistedMessages]);
+    // Read with the rows: a place is kept as its message's bubble first shows (`sentPlaces`).
+    const places = sentPlaces.of(conversationId);
+    return keepRepliesBelowQueuedMessages(
+      places ? placed.map((message) => withSentPlace(message, places)) : placed,
+    );
+  }, [conversationId, overlayMessages, persistedMessages]);
 
   const lifecycleRoutingRef = useRef<LifecycleRoutingState>(
     createLifecycleRoutingState(),

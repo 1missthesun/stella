@@ -130,6 +130,7 @@ export function useLocalAgentStream({
               : {}),
             ...(storageMode ? { storageMode } : {}),
           },
+          args.userMessageTimestamp,
         );
         if (
           placed &&

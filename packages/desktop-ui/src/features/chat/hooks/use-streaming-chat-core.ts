@@ -291,7 +291,7 @@ export function useStreamingChatCore({
       const optimisticUserMessageId = options.clientMessageId ?? createLocalMessageId();
       const optimisticText = visibleUserMessageText(cleanedText);
 
-      const messageTimestamp = serverNow();
+      const messageTimestamp = options.sentAt ?? serverNow();
       const optimisticEvent = buildOptimisticUserEvent({
         id: optimisticUserMessageId,
         text: optimisticText,

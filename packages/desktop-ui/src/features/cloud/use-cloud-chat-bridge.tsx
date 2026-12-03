@@ -600,7 +600,7 @@ export function useCloudChatBridge({
         });
         return false;
       }
-      void send(prompt, context, files, args.onQueued, args.clientMessageId);
+      void send(prompt, context, files, args.onQueued, args.clientMessageId, args.sentAt);
       args.onClear();
       args.onOptimisticStart?.();
       return true;

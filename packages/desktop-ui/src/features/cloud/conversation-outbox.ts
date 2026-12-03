@@ -625,13 +625,15 @@ const createPendingPrompts = (
       text: string,
       conversationId: string | null,
       submission: PendingCloudTurnSubmission,
+      /** When Send was pressed, if that was before now. */
+      sentAt?: number,
     ): PendingPrompt {
       const sentAfterSequence = chatHead(conversationId);
       const base: PendingPrompt = {
         ...authority,
         clientMsgId,
         text,
-        createdAtMs: serverNow(),
+        createdAtMs: sentAt ?? serverNow(),
         order: pending.reduce((latest, queued) => Math.max(latest, queued.order ?? 0), 0) + 1,
         ...(sentAfterSequence !== undefined ? { sentAfterSequence } : {}),
         conversationId,

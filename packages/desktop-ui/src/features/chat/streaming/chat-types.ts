@@ -24,6 +24,8 @@ export type SendMessageArgs = {
   onQueued?: (queued: QueuedSend | null) => void
   /** The sent message's id, when its bubble already shows under it (a dictation sent before its transcript, `voiceSends`). */
   clientMessageId?: string
+  /** When Send was pressed, when that was before this send (a dictation sent before its transcript). */
+  sentAt?: number
 }
 
 export type QueuedSend = { clientMsgId: string; durable: boolean }

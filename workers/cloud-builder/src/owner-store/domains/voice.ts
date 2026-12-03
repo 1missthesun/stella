@@ -32,7 +32,7 @@ import { array, empty, literal, number, object, optional, string, type Parser } 
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
 import type { OwnerContext, OwnerDomain, OwnerPurgeMode } from "../registry.js";
-import { billingAccess, billingPlan, releaseSpend, reserveSpend, settleSpend } from "./billing.js";
+import { billingAccess, billingPlan, receiptCharged, releaseSpend, reserveSpend, settleSpend } from "./billing.js";
 import { cancelSpendExpiry, expireSpendAt, spendExpiryJobs } from "./spend-expiry.js";
 import { costEnding, costEndingArgs, type CostEnding } from "../../billing/cost-ending.js";
 
@@ -165,9 +165,10 @@ export const VOICE_LEASE_PLATFORM_MIGRATION = {
 
 /**
  * One dictated recording can reach Stella twice: as the live stream and as the app's backup transcription of the
- * same audio (sent when the stream is slow to finish or ends without a final). Each transport that produced a
- * transcript adds what it would charge under the recording (the stream's session id, which the backup names);
- * the person pays for the recording once, at the larger transport's total. Rows are kept a day.
+ * same audio (sent when the stream is slow to finish or ends without a final). The app names the recording with
+ * an id it makes when the mic opens and sends with both. `transport` is `stream:<session>` or `backup:<session>`,
+ * at most one of each per recording; each adds what it would charge, and the person pays once, at the larger
+ * total. Rows are kept a day.
  */
 export const DICTATION_RECORDINGS_MIGRATION = {
   id: "voice.7-dictation-recordings",
@@ -984,18 +985,35 @@ const largestTransport = (ctx: OwnerContext, recordingId: string): number =>
     recordingId,
   )?.cost ?? 0;
 
+type RecordingTransport = "stream" | "backup";
+
 /**
- * What a transport that transcribed a recording still owes for it: its charge less what the recording's other
- * transports already paid. Over the stream and the backup together the person pays the larger of the two once.
+ * What a transport that transcribed a recording still owes for it, settling under `receiptId`: its charge less what
+ * the recording's other transport already paid. A recording (the app's id for one press of the mic) has at most
+ * one live stream and one backup transcription; over the two the person pays the larger once. A second stream or a
+ * second backup under the same id is a different recording's work and pays in full. A retried settle gets what its
+ * receipt was first charged, leaving the recording as it was.
  */
 const chargeForRecording = (
   ctx: OwnerContext,
   recordingId: string | undefined,
-  transport: string,
+  kind: RecordingTransport,
+  sessionId: string,
+  receiptId: string,
   charge: number,
 ): number => {
+  const settled = receiptCharged(ctx, receiptId);
+  if (settled !== null) return settled;
   if (!recordingId || charge <= 0) return charge;
   ctx.db.run("DELETE FROM dictation_recordings WHERE at < ?", ctx.now - RECORDING_RECEIPT_MS);
+  const transport = `${kind}:${sessionId}`;
+  const sameKind = ctx.db.one(
+    "SELECT 1 AS taken FROM dictation_recordings WHERE recording_id = ? AND transport LIKE ? AND transport != ?",
+    recordingId,
+    `${kind}:%`,
+    transport,
+  );
+  if (sameKind) return charge;
   const paid = largestTransport(ctx, recordingId);
   ctx.db.run(
     `INSERT INTO dictation_recordings (recording_id, transport, cost, at) VALUES (?, ?, ?, ?)
@@ -1090,8 +1108,9 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
   // that the app dropped because its own batch transcription won, costs them nothing.
   const owed = finalOutcome === "succeeded" || ending.endedBy === "user" || !ending.endedBy ? costMicroCents : 0;
   // A transcript the app also got from its backup transcription is paid for once.
-  const charged = finalOutcome === "succeeded" ? chargeForRecording(ctx, recordingId, sessionId, owed) : owed;
   const id = dictationSpendId(sessionId);
+  const charged =
+    finalOutcome === "succeeded" ? chargeForRecording(ctx, recordingId, "stream", sessionId, id, owed) : owed;
   settleSpend(ctx, {
     receiptId: id,
     chargeMicroCents: charged,
@@ -1180,7 +1199,7 @@ const chargeClipSegment = (
   // stream also transcribed.
   const outcome = input.outcome ?? "succeeded";
   const owed = outcome === "succeeded" ? costMicroCents : 0;
-  const charged = chargeForRecording(ctx, recordingId, sessionId, owed);
+  const charged = chargeForRecording(ctx, recordingId, "backup", sessionId, id, owed);
   const ending: CostEnding =
     outcome === "succeeded"
       ? { endedBy: "provider", reason: charged < owed ? "recording_already_charged" : "completed" }
@@ -1368,7 +1387,8 @@ export const voiceDomain = {
       handler: (ctx) => {
         const relayOrigin = ctx.env.CLOUD_BUILDER_PUBLIC_URL?.trim().replace(/\/+$/u, "");
         if (!relayOrigin) throw new RpcError("UNAVAILABLE", "Muse dictation is not configured.", { retryable: false });
-        return { relayOrigin, modelId: MUSE_DICTATION_MODEL };
+        // recordingIds: the relay's start frame takes the app's recording id (older relays refuse it).
+        return { relayOrigin, modelId: MUSE_DICTATION_MODEL, recordingIds: true };
       },
     },
   },

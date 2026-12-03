@@ -11,6 +11,7 @@ const ALLOWED_HEADERS = new Set([
   "content-type",
   "x-stella-expected-subject",
   "x-stella-voice-lease",
+  "x-stella-dictation-recording",
 ]);
 
 const isUserAsksRoute = (path: string): boolean =>

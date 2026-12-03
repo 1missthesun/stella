@@ -93,8 +93,8 @@ class BilledSegmentError extends Error {}
 /** The app stopped waiting (its live transcript won, or the person cancelled): the segment gave them nothing. */
 class AbandonedSegmentError extends BilledSegmentError {}
 
-/** The live stream whose audio this recording repeats: the session id the app was given when that stream opened. */
-const STREAM_HEADER = "x-stella-dictation-stream";
+/** The app's id for the recording, which its live stream of the same audio (if any) sent when it started. */
+const RECORDING_HEADER = "x-stella-dictation-recording";
 const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 const transcribeSegment = async (
@@ -168,8 +168,8 @@ const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Res
 
   const ownerId = verified.caller.ownerId;
   const sessionId = `muse_${crypto.randomUUID()}`;
-  const stream = request.headers.get(STREAM_HEADER)?.trim();
-  const recording = stream && RECORDING_ID.test(stream) ? { recordingId: stream } : {};
+  const named = request.headers.get(RECORDING_HEADER)?.trim();
+  const recording = named && RECORDING_ID.test(named) ? { recordingId: named } : {};
   let call: <T>(name: string, args: unknown) => Promise<T>;
   try {
     const generation = await ownerGeneration(env, ownerId);
@@ -198,6 +198,10 @@ const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Res
       unsettled.push(charge);
     }
   };
+  // Each chunk's provider cost is kept as it finishes, but the person pays only once the whole clip is transcribed:
+  // a clip that fails or is abandoned part-way delivers no text, so its finished chunks cost them nothing.
+  const finished: Array<Record<string, unknown>> = [];
+  let ending: "succeeded" | "failed" | "aborted" = "succeeded";
   try {
     for (let offset = 0, segment = 0; offset < pcm.byteLength; offset += SEGMENT_BYTES, segment += 1) {
       // Nobody is waiting for the rest: stop before sending it to the provider.
@@ -208,7 +212,7 @@ const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Res
         result = await transcribeSegment(key, model, slice, request.signal, !ownerModeEnabled(env));
       } catch (error) {
         if (error instanceof BilledSegmentError) {
-          await settle({
+          finished.push({
             segment,
             audioBytes: slice.byteLength,
             model,
@@ -217,7 +221,7 @@ const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Res
         }
         throw error;
       }
-      await settle({
+      finished.push({
         segment,
         audioBytes: slice.byteLength,
         model,
@@ -227,12 +231,15 @@ const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Res
     }
   } catch (error) {
     if (error instanceof AbandonedSegmentError) {
+      ending = "aborted";
       console.log(JSON.stringify({ event: "dictation_transcribe_abandoned", sessionId }));
       return fail(499, "Transcription cancelled.");
     }
+    ending = "failed";
     console.error(JSON.stringify({ event: "dictation_transcribe_failed", message: (error as Error).message.slice(0, 300) }));
     return fail(502, "Stella couldn't transcribe that recording. Try again.");
   } finally {
+    for (const charge of finished) await settle(ending === "succeeded" || charge.outcome ? charge : { ...charge, outcome: ending });
     await call("dictation.releaseClip", { sessionId, ...recording, unsettled }).catch((error: unknown) =>
       console.error(JSON.stringify({ event: "dictation_finish_failed", message: String(error).slice(0, 300) })),
     );

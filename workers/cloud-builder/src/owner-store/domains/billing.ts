@@ -1016,6 +1016,10 @@ export const settleSpend = (
   return { charged: fresh };
 };
 
+/** What a settled receipt charged, or null when nothing has settled under it yet. */
+export const receiptCharged = (ctx: OwnerContext, id: string): number | null =>
+  ctx.db.one<{ charged: number }>("SELECT charged FROM billing_receipts WHERE id = ?", id)?.charged ?? null;
+
 const claimReceipt = (ctx: OwnerContext, id: string, charged: number): boolean => {
   if (ctx.db.one("SELECT 1 AS seen FROM billing_receipts WHERE id = ?", id)) return false;
   ctx.db.run(

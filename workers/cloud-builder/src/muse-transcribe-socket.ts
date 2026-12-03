@@ -42,12 +42,11 @@ export type MuseControl = {
     audioBytes: number;
     durationMs: number;
     ending: DictationEnding;
-    /** The session id the app was told when the stream opened; its backup transcription of the same audio names it. */
+    /** The app's id for the recording this stream carries; its backup transcription of the same audio names it too. */
     recordingId?: string;
   }): Promise<void>;
 };
 
-/** The provider's session id as forwarded to the app, which the app's backup transcription names. */
 const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export const createMuseHandshake = (apiKey: string) => ({
@@ -288,6 +287,7 @@ const bridge = (
   start: Extract<ProviderStart, { ok: true }>,
   timing: StartupTiming,
   pending: readonly (ArrayBuffer | string)[] = [],
+  recordingId?: string,
 ): void => {
   const { prepared, upstream, reportUsage } = start;
   let audioBytes = 0;
@@ -297,7 +297,6 @@ const bridge = (
   let cancelDeadline: (() => void) | undefined;
   let sawFinalTranscript = false;
   let sawUpstreamError = false;
-  let recordingId: string | undefined;
   const startedAt = Date.now();
   // The first side to end the session says why; the provider's close only settles it.
   let ending: DictationEnding | null = null;
@@ -443,26 +442,20 @@ const bridge = (
     }
     if (settled || closing) return;
     let isFinal = false;
-    let sessionAck: string | undefined;
     if (typeof data === "string") {
       try {
         const frame = JSON.parse(data) as {
           type?: unknown;
           final?: unknown;
-          sessionId?: unknown;
         };
         if (frame.type === "error") sawUpstreamError = true;
         isFinal = frame.type === "transcript" && frame.final === true;
-        if (frame.type === undefined && typeof frame.sessionId === "string" && RECORDING_ID.test(frame.sessionId)) {
-          sessionAck = frame.sessionId;
-        }
       } catch {
       }
     }
     // A final counts only once the app has it: a final we failed to forward is not a delivered transcript.
     if (trySend(gateway, data)) {
       if (isFinal) sawFinalTranscript = true;
-      recordingId ??= sessionAck;
     } else {
       closeBoth(1001, "Client went away", {
         outcome: sawFinalTranscript ? "succeeded" : "aborted",
@@ -543,13 +536,16 @@ const acceptClientSocket = () => {
 const DEFERRED_START_IDLE_MS = 60_000;
 const DEFERRED_START_MAX_PENDING_BYTES = 8 * PCM_BYTES_PER_SECOND;
 
-const isStartFrame = (value: unknown): boolean => {
-  if (typeof value !== "string") return false;
+/** `{type:"start"}`, optionally with the app's `recordingId`; null for anything else. */
+const parseStartFrame = (value: unknown): { recordingId?: string } | null => {
+  if (typeof value !== "string") return null;
   try {
-    const parsed = JSON.parse(value) as { type?: unknown };
-    return parsed.type === "start" && Object.keys(parsed).length === 1;
+    const { type, recordingId, ...rest } = JSON.parse(value) as { type?: unknown; recordingId?: unknown };
+    if (type !== "start" || Object.keys(rest).length > 0) return null;
+    if (recordingId === undefined) return {};
+    return typeof recordingId === "string" && RECORDING_ID.test(recordingId) ? { recordingId } : null;
   } catch {
-    return false;
+    return null;
   }
 };
 
@@ -561,6 +557,7 @@ const handleDeferredStart = (
   let phase: "idle" | "starting" | "live" | "closed" = "idle";
   const pending: (ArrayBuffer | string)[] = [];
   let pendingBytes = 0;
+  let recordingId: string | undefined;
   const cancelIdle = forkAbortTimer(DEFERRED_START_IDLE_MS, () => {
     if (phase === "idle") closeSocket(gateway, 1000, "Dictation idle");
   });
@@ -595,16 +592,18 @@ const handleDeferredStart = (
     }
     phase = "live";
     gateway.removeEventListener("message", onPreStartFrame);
-    bridge(args, gateway, start, timing, pending.splice(0));
+    bridge(args, gateway, start, timing, pending.splice(0), recordingId);
   };
 
   const onPreStartFrame = (event: MessageEvent) => {
     if (phase === "idle") {
-      if (!isStartFrame(event.data)) {
+      const startFrame = parseStartFrame(event.data);
+      if (!startFrame) {
         phase = "closed";
         closeSocket(gateway, 1008, "Send start first");
         return;
       }
+      recordingId = startFrame.recordingId;
       phase = "starting";
       cancelIdle();
       args.waitUntil(run());

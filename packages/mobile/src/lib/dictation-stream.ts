@@ -5,7 +5,7 @@ import { getBackendClient } from "./backend";
 
 const MAX_PCM_FRAME_BYTES = 16_000 * 2;
 
-type RealtimeConfig = { relayOrigin: string; modelId: string };
+type RealtimeConfig = { relayOrigin: string; modelId: string; recordingIds?: boolean };
 
 const CONFIG_TTL_MS = 10 * 60_000;
 let cachedConfig: { value: Promise<RealtimeConfig>; at: number } | null = null;
@@ -165,8 +165,6 @@ export class DictationStream {
   private cancelled = false;
   private rejectOpening: ((error: Error) => void) | null = null;
   private rejectFinishing: ((error: Error) => void) | null = null;
-  /** The relay's id for this stream; a backup transcription of the same recording names it. */
-  sessionId: string | null = null;
 
   constructor(
     private readonly onFailure?: (error: Error) => void,
@@ -202,9 +200,12 @@ export class DictationStream {
     else this.onFailure?.(error);
   }
 
-  async open(): Promise<void> {
+  /** `recordingId`: the press's id, which a backup transcription of the same audio sends too. */
+  async open(recordingId?: string): Promise<void> {
     if (this.cancelled) throw new Error("Dictation cancelled.");
     const socket = await (takeWarmSocket() ?? connectRelay());
+    // A relay that predates recording ids refuses a start frame carrying one.
+    const named = recordingId && (await loadDictationRealtimeConfig().catch(() => null))?.recordingIds === true;
     if (this.cancelled) {
       try {
         socket.close(1000, "Cancelled");
@@ -270,7 +271,6 @@ export class DictationStream {
           frame.sessionId.trim() &&
           this.rejectOpening
         ) {
-          this.sessionId ??= frame.sessionId.trim();
           clearTimeout(timer);
           this.rejectOpening = null;
           resolve();
@@ -300,7 +300,7 @@ export class DictationStream {
         }
       };
       try {
-        socket.send(JSON.stringify({ type: "start" }));
+        socket.send(JSON.stringify(named ? { type: "start", recordingId } : { type: "start" }));
       } catch {
         failOpening(new Error("Could not connect to dictation."));
       }

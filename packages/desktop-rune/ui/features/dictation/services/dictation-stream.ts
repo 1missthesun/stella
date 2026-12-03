@@ -5,7 +5,7 @@ import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 import { backendClient } from "@/platform/backend/backend-client";
 import type { DictationPartial } from "@stella/contracts/dictation-estimate";
 
-type RealtimeConfig = { relayOrigin: string; modelId: string };
+type RealtimeConfig = { relayOrigin: string; modelId: string; recordingIds?: boolean };
 type DictationTranscriptFrame = {
   type?: unknown;
   sessionId?: unknown;
@@ -153,8 +153,6 @@ export class DictationStream {
   private cancelled = false;
   private failed = false;
   private openSettle: ((error: Error | null) => void) | null = null;
-  /** The relay's id for this stream; a backup transcription of the same recording names it. */
-  sessionId: string | null = null;
 
   constructor(
     private readonly onFailure?: (error: Error) => void,
@@ -166,7 +164,8 @@ export class DictationStream {
     this.onFailure?.(error);
   }
 
-  async open(): Promise<void> {
+  /** `recordingId`: the press's id, which a backup transcription of the same audio sends too. */
+  async open(recordingId?: string): Promise<void> {
     const socket = await (takeWarmSocket() ?? connectRelay());
     if (this.cancelled) {
       socket.close(1000, "Cancelled");
@@ -211,7 +210,9 @@ export class DictationStream {
       }
       this.clearFinishHandlers();
     };
-    socket.send(JSON.stringify({ type: "start" }));
+    // A relay that predates recording ids refuses a start frame carrying one.
+    const named = recordingId && (await loadDictationRealtimeConfig().catch(() => null))?.recordingIds === true;
+    socket.send(JSON.stringify(named ? { type: "start", recordingId } : { type: "start" }));
     await acknowledged;
   }
 
@@ -295,7 +296,6 @@ export class DictationStream {
       typeof frame.sessionId === "string" &&
       frame.sessionId.trim()
     ) {
-      this.sessionId ??= frame.sessionId.trim();
       this.openSettle?.(null);
       return;
     }

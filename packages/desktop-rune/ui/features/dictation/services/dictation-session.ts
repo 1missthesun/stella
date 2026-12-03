@@ -89,13 +89,13 @@ const retryable = (error: unknown): boolean =>
 const transcribeRecording = async (
   wav: ArrayBuffer,
   signal: AbortSignal,
-  stream?: string,
+  recording?: string,
 ): Promise<string> => {
   try {
-    return await transcribeDictation(wav, signal, stream);
+    return await transcribeDictation(wav, signal, recording);
   } catch (error) {
     if (signal.aborted || !retryable(error)) throw error;
-    return await transcribeDictation(wav, signal, stream);
+    return await transcribeDictation(wav, signal, recording);
   }
 };
 
@@ -398,6 +398,12 @@ export class DictationSession {
   private marks: Record<string, number> = {};
   /** The recording (as WAV) whose transcription failed, kept so it can be transcribed again (`retranscriber`). */
   private failedWav: ArrayBuffer | null = null;
+  /**
+   * This press's id, made when the mic opens: the live stream starts with it and the backup transcription of the
+   * same audio sends it, so Stella charges the recording once whichever settles first.
+   */
+  private recordingId = "";
+  private failedRecordingId = "";
 
   isActive(): boolean {
     return (
@@ -416,6 +422,7 @@ export class DictationSession {
     this.marks = {};
     this.callbacks = callbacks;
     this.failedWav = null;
+    this.recordingId = crypto.randomUUID();
     this.cancelled = false;
     this.stopRequested = false;
     this.needsKey = false;
@@ -531,7 +538,7 @@ export class DictationSession {
         ? await this.finishOnDevice()
         : this.streaming
           ? await this.finishStreamed(wav, speech, controller.signal)
-          : await transcribeDictation(wav, controller.signal);
+          : await transcribeDictation(wav, controller.signal, this.recordingId);
       if (this.cancelled || !transcript) {
         this.settleCancelled();
         return;
@@ -544,7 +551,10 @@ export class DictationSession {
         return;
       }
       console.error("[dictation] transcription failed:", err);
-      if (speech) this.failedWav = wav;
+      if (speech) {
+        this.failedWav = wav;
+        this.failedRecordingId = this.recordingId;
+      }
       this.setState("error", (err as Error).message);
     } finally {
       if (this.transcription === controller) this.transcription = null;
@@ -593,9 +603,10 @@ export class DictationSession {
   /** Transcribes the recording whose transcription failed again; null when none was kept. */
   retranscriber(): (() => Promise<string>) | null {
     const wav = this.failedWav;
+    const recordingId = this.failedRecordingId;
     if (!wav) return null;
     return async () => {
-      return await transcribeRecording(wav, new AbortController().signal);
+      return await transcribeRecording(wav, new AbortController().signal, recordingId || undefined);
     };
   }
 
@@ -757,7 +768,7 @@ export class DictationSession {
     this.stream = stream;
     const ingress = new DictationIngressQueue((bytes) => stream.send(bytes));
     this.ingress = ingress;
-    this.streamOpened = stream.open().then(
+    this.streamOpened = stream.open(this.recordingId).then(
       () => {
         this.marks.socket = performance.now() - this.pressedAt;
         if (this.stream !== stream || this.streamFailure) return;
@@ -784,7 +795,10 @@ export class DictationSession {
       return;
     }
     console.error("[dictation] relay failed while recording:", error);
-    if (this.recording.hasSpeech()) this.failedWav = this.recording.toWav();
+    if (this.recording.hasSpeech()) {
+      this.failedWav = this.recording.toWav();
+      this.failedRecordingId = this.recordingId;
+    }
     await this.cleanup();
     this.setState("error", error.message);
   }
@@ -837,12 +851,13 @@ export class DictationSession {
     signal: AbortSignal,
   ): Promise<string> {
     const stream = this.stream;
+    const recordingId = this.recordingId;
     const batch = new AbortController();
     const abortBatch = () => batch.abort();
     signal.addEventListener("abort", abortBatch, { once: true });
     let transcribing: Promise<string> | null = null;
     const transcribe = () =>
-      (transcribing ??= transcribeRecording(wav, batch.signal, stream?.sessionId ?? undefined));
+      (transcribing ??= transcribeRecording(wav, batch.signal, recordingId));
     let hedged: (text: string) => void = () => undefined;
     const hedge = new Promise<string>((resolve) => {
       hedged = resolve;

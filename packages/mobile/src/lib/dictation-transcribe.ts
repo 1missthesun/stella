@@ -106,13 +106,13 @@ export const loadDictationStreamingAvailable = (): Promise<boolean> => {
 };
 
 /**
- * `stream`: the session id of the live stream that already carried this recording's audio, so the backup
- * transcription of the same recording is paid for once.
+ * `recording`: the press's recording id, which its live stream also started with, so a backup transcription of
+ * the same audio is paid for once.
  */
 export const transcribeDictationWav = async (
   wav: Uint8Array,
   signal?: AbortSignal,
-  stream?: string,
+  recording?: string,
 ): Promise<string> => {
   const seconds = Math.max(
     1,
@@ -132,7 +132,7 @@ export const transcribeDictationWav = async (
           headers: {
             Authorization: `Bearer ${await getAuthToken()}`,
             "Content-Type": "audio/wav",
-            ...(stream ? { "X-Stella-Dictation-Stream": stream } : {}),
+            ...(recording ? { "X-Stella-Dictation-Recording": recording } : {}),
           },
           body: wav.buffer as BodyInit,
           signal,

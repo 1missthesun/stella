@@ -151,6 +151,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-03T22:30:22Z",
     release: 74,
     title: "Paid plans include more",
     summary: "Every paid plan now includes usage worth its full monthly price: Plus $20, Pro $50 and Max $100 a month.",

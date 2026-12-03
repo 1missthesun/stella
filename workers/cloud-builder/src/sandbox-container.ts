@@ -186,6 +186,14 @@ class SnapshotRestoreTimeoutError extends Error {
   }
 }
 
+// Waits for every registration, even after one fails: a rejected sibling must never let a caller treat the batch as
+// done while another registration is still on its way to the container.
+const settleAll = async (registrations: Promise<unknown>[]): Promise<void> => {
+  const results = await Promise.allSettled(registrations);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
+};
+
 class ConfigureAbandonedError extends Error {
   constructor() {
     super("The sandbox's container was replaced while it was being configured.");
@@ -456,6 +464,9 @@ export class Sandbox extends DurableObject<Env> {
   // Bumped by every configuration and by every boot that gives up on its container; a configuration whose number is
   // no longer current registers nothing more.
   #configureAttempt = 0;
+  // An abandoned configuration that had not settled when its boot gave up. Until it settles no container starts: one of
+  // its registrations could still land on it.
+  #unsettledConfigure: Promise<void> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -579,7 +590,7 @@ export class Sandbox extends DurableObject<Env> {
         ),
       );
     }
-    if (specificIntercepts.length > 0) await Promise.all(specificIntercepts);
+    if (specificIntercepts.length > 0) await settleAll(specificIntercepts);
     // A boot that gave up while this ran has started another container. The catch-all must not reach that one ahead of
     // its own code and archive hosts: it would take them, and their requests would leave for the internet (HTTP 530).
     if (attempt !== this.#configureAttempt) throw new ConfigureAbandonedError();
@@ -592,7 +603,7 @@ export class Sandbox extends DurableObject<Env> {
         ? { containerId: this.ctx.id.toString(), policy: "slack", team: egress.team, repo: egress.repo ?? "" }
         : { containerId: this.ctx.id.toString(), policy },
     });
-    await Promise.all([
+    await settleAll([
       ...(egress ? [container.interceptOutboundHttps("*", handler)] : []),
       container.interceptAllOutboundHttp(handler),
       container.setInactivityTimeout(resolvedIdleTimeoutMs(boot)),
@@ -829,6 +840,7 @@ export class Sandbox extends DurableObject<Env> {
     from: { image: string } | { containerSnapshot: { id: string } },
   ): Promise<{ configureMs: number; readyProbeMs: number; readyAttempts: number }> {
     const container = this.#container;
+    await this.#awaitUnsettledConfigure();
     const startedAt = Date.now();
     const egress = this.#egress(boot);
     container.start({
@@ -922,6 +934,17 @@ export class Sandbox extends DurableObject<Env> {
       ),
       scheduler.wait(ABANDONED_CONFIGURE_WAIT_MS).then(() => "pending" as const),
     ]);
+    if (outcome === "pending") {
+      const unsettled: Promise<void> = configuring
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          if (this.#unsettledConfigure === unsettled) this.#unsettledConfigure = null;
+        });
+      this.#unsettledConfigure = unsettled;
+    }
     console.log(
       JSON.stringify({
         level: outcome === "pending" ? "error" : "info",
@@ -932,6 +955,18 @@ export class Sandbox extends DurableObject<Env> {
         settleMs: Date.now() - startedAt,
       }),
     );
+  }
+
+  async #awaitUnsettledConfigure(): Promise<void> {
+    const unsettled = this.#unsettledConfigure;
+    if (!unsettled) return;
+    const settled = await Promise.race([
+      unsettled.then(() => true),
+      scheduler.wait(ABANDONED_CONFIGURE_WAIT_MS).then(() => false),
+    ]);
+    if (!settled) {
+      throw new Error("The cloud workspace is still being reset. Try again shortly.");
+    }
   }
 
   async #ensure(boot: SandboxBoot): Promise<void> {

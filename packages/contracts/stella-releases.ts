@@ -151,6 +151,21 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 75,
+    title: "Updates that stay put, and an Update button you can't miss",
+    summary: "An update that arrives while Stella is open now always stays, the Update button is a clear round button in the top bar, and you can turn automatic updates off.",
+    tags: ["Fixes", "Improvements"],
+    highlights: [
+      "An update that arrives while Stella is open always stays. Before, one could slip back to the previous version.",
+      "Update is now a round button in the top bar. Turn automatic updates on or off in Settings, under General.",
+      "A message you dictate stays where you sent it, even when Stella answers while you're still talking.",
+    ],
+    more: [
+      "Views keep updating after their folder is removed and made again, and Stella always gets a picture of each one.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-03T22:30:22Z",
     release: 74,
     title: "Paid plans include more",

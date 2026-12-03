@@ -238,9 +238,9 @@ jobs:
           run_dir="$("$BUN" scripts/session.ts dir)"
           trap '"$BUN" scripts/session.ts stop --keep-data || true; cp "$run_dir/host.log" "$out/services-host.log" 2>/dev/null || true' EXIT
           # The copy plays and records through the runner's Pulse (null sink, ci_mic = its monitor): the
-          # harness's muting and stand-in microphone protect a developer's machine, and would leave the
-          # voice loop below nothing to hear.
-          "$BUN" scripts/session.ts start --account signed-out --audible --mic real | tail -n 5
+          # harness's muting, private per-run sink and stand-in microphone protect a developer's machine,
+          # and would leave the voice loop below nothing to hear. --speakers: this runner has no speakers.
+          "$BUN" scripts/session.ts start --account signed-out --audible --mic real --speakers | tail -n 5
           audio='const a = new Audio("/sounds/message-chime.mp3"); a.volume = 0.5; const t0 = performance.now();
             const ended = new Promise((resolve, reject) => { a.onended = () => resolve(performance.now() - t0); a.onerror = () => reject(new Error(a.error?.message ?? "error")); setTimeout(() => reject(new Error("no ended in 15 s")), 15000); });
             await a.play(); const playingMs = performance.now() - t0; const endedMs = await ended;

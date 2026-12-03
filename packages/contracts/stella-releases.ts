@@ -120,6 +120,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Repair uses only the accounts you chose in Stella.",
       "On Linux, read-aloud is no longer silent, text copied in another app pastes into Stella, and web pages on NVIDIA graphics no longer flash an older frame.",
       "Dictation that ends without any words costs nothing.",
+      "A voice message you send shows in the chat at its full size while it's transcribed, and its words take its place without a jump.",
     ],
   },
   {

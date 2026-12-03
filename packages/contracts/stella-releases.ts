@@ -150,7 +150,8 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
-    date: "2026-12-03",
+    date: "2026-12-02",
+    at: "2026-12-03T05:26:33Z",
     release: 71,
     title: "One Download for every file, Drive folders in full",
     summary: "Every file in the viewer has one Download and one Share, Drive folders linked in chat list everything in them, and on Linux read-aloud starts with the first words.",

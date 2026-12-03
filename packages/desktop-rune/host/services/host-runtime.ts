@@ -290,7 +290,13 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
     if (voicePage !== mediaPage) voicePage.dispose();
   });
 
-  safe("app-source", () => state.appSourceService?.dispose?.());
+  // Handed over, not just stopped: the next generation's service owns the checkout, and anything this one still has in
+  // flight or queued refuses to move it (app-source-service `assertLive`).
+  safe("app-source", () => {
+    const service = state.appSourceService;
+    if (typeof service?.handOver === "function") service.handOver();
+    else service?.dispose?.();
+  });
   safe("backend-live", () => state.backendLiveDispose?.());
   safe("ui-state-kv", () => state.uiStateKvDispose?.());
   safe("wakeword", () => state.wakewordDispose?.());

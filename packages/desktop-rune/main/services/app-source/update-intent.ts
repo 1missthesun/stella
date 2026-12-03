@@ -44,10 +44,16 @@ export type UpdateIntent = {
   /**
    * The version an automatic update is taking right now, saved before it starts. A try whose outcome its own generation
    * never records (a host swap, which hands over to a new generation; an emergency relaunch after a swap that couldn't
-   * be put back; a crash) leaves it here, and the next generation or start counts it as done, so Stella never keeps
-   * restarting into the same broken update.
+   * be put back; a crash) leaves it here, and the next generation or start settles it by what the checkout holds: in
+   * HEAD, it is done; not in HEAD, it was taken back or cut short, and is tried again (see `autoCutShort`).
    */
   autoTaking?: string | null;
+  /**
+   * A version whose automatic tries were cut short without it staying in, and how many times. Each is tried again,
+   * up to a limit, then left for Update: Stella never keeps restarting into a broken update, and a try taken back by
+   * something else never strands a version as "done".
+   */
+  autoCutShort?: { version: string; tries: number } | null;
   /** This computer's copy of the account's automatic-updates switch (its own while signed out). */
   autoUpdate: boolean;
   /**
@@ -113,6 +119,14 @@ export const readIntent = async (commonDir: string): Promise<UpdateIntent> => {
       handled: strings(value.handled),
       autoDone: strings(value.autoDone),
       autoTaking: typeof value.autoTaking === "string" && value.autoTaking !== "" ? value.autoTaking : null,
+      autoCutShort:
+        value.autoCutShort &&
+        typeof value.autoCutShort.version === "string" &&
+        value.autoCutShort.version !== "" &&
+        typeof value.autoCutShort.tries === "number" &&
+        value.autoCutShort.tries > 0
+          ? { version: value.autoCutShort.version, tries: Math.floor(value.autoCutShort.tries) }
+          : null,
       autoUpdate: value.autoUpdate !== false,
       announces: readAnnounces(value, now),
     };

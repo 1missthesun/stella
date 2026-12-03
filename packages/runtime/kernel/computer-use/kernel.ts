@@ -135,6 +135,12 @@ import {
 import type { ReplConnectClient } from "../connectors/connect-service.js";
 import { resolveToolFallbackCwd } from "../tools/cwd.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
+import {
+  SLIM_CODE_HARNESS_TOOLS,
+  slimCodeEnv,
+  slimHarnessBridge,
+  slimWorkerHarness,
+} from "@stella/contracts/worker-harness";
 import { CHAT_SHOWN_TOOLS, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { codeShownCall } from "../tools/tool-result-format.js";
 
@@ -879,6 +885,7 @@ class NodeReplKernel {
       toolNames: options.toolNames,
       memory: options.memory !== undefined,
       deviceControl: options.deviceControl,
+      ...(slimWorkerHarness() ? { codeShell: true, codeEnv: slimCodeEnv() } : {}),
       ...(this.cloudBrowser
         ? { cloudBrowserMethods: [...this.cloudBrowser.methods] }
         : {}),
@@ -2571,6 +2578,25 @@ class NodeReplKernel {
       return;
     }
 
+    if (slimWorkerHarness() && SLIM_CODE_HARNESS_TOOLS.includes(message.toolName)) {
+      try {
+        const bridge = slimHarnessBridge(active.context.agentId);
+        if (!bridge) {
+          throw new Error(
+            `${message.toolName} is reachable from code only while the code call that runs it is in flight; await it in the cell.`,
+          );
+        }
+        const outcome = await bridge(message.toolName, message.args);
+        if (outcome.isError) throw new Error(outcome.text);
+        if (!this.closed && this.active === active) {
+          this.post({ type: "tool-result", callId: message.callId, ok: true, value: outcome.text });
+        }
+      } catch (error) {
+        if (!this.closed && this.active === active) this.postToolError(message.callId, error);
+      }
+      return;
+    }
+
     const allowedToolNames = new Set(active.context.allowedToolNames ?? []);
     if (
       active.connectorToolNames.has(message.toolName) &&
@@ -2687,6 +2713,7 @@ class NodeReplKernel {
     if (message.toolName.startsWith("$") || !message.args || typeof message.args !== "object") {
       return message;
     }
+    if (slimWorkerHarness() && SLIM_CODE_HARNESS_TOOLS.includes(message.toolName)) return message;
     const callable = [
       ...new Set([
         ...(active.context.allowedToolNames ?? []).filter(

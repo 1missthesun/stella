@@ -5,7 +5,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import path from "node:path";
 import { AgentDoc, defineExtension, type Extension, type ToolRegistration, UsageDoc, type Wrap, wrapTool } from "@earendil-works/pi-durable";
-import { slimWorkerHarness } from "@stella/contracts/worker-harness";
+import { registerSlimHarnessBridge, SLIM_CODE_HARNESS_TOOLS, slimWorkerHarness } from "@stella/contracts/worker-harness";
 import {
   needsProviderToolSchemaNormalization,
   normalizeProviderToolInputSchema,
@@ -202,6 +202,22 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
       holdTold = holdTold.then(() => api.details(details, context)).catch(() => undefined);
     };
     let outcome: StellaToolOutcome;
+    // Code mode: the agent tools a cell calls (`tools.spawn_agent(...)`) run as nested calls of this code call.
+    const releaseBridge =
+      role === "general" && spec.name === STELLA_CODE_TOOL_NAME && agent?.threadId && slimWorkerHarness()
+        ? registerSlimHarnessBridge(agent.threadId, async (name, nestedArgs) => {
+            if (!SLIM_CODE_HARNESS_TOOLS.includes(name)) return { text: `${name} is not an agent tool.`, isError: true };
+            const nested = await api.executeTool(name, nestedArgs as never, context);
+            const value = nested.structuredOutput;
+            const text =
+              typeof value === "string"
+                ? value
+                : value === undefined
+                  ? nested.diagnostics.map((note) => note.message).join("\n") || (nested.isError ? `${name} failed.` : "")
+                  : JSON.stringify(value);
+            return { text, isError: nested.isError };
+          })
+        : undefined;
     try {
       const running = host.run(
         {
@@ -220,6 +236,7 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
       stopped.catch(() => undefined);
       outcome = await Promise.race([running, stopped]);
     } finally {
+      releaseBridge?.();
       parent?.removeEventListener("abort", fromParent);
       abandonment.signal.removeEventListener("abort", fromAbandonment);
       abandonment.release();

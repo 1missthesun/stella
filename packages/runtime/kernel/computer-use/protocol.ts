@@ -78,6 +78,9 @@ export type NodeReplWorkerData = {
   memory: boolean;
   deviceControl: boolean;
   cloudBrowserMethods?: string[];
+  /** Code mode (slim worker harness): an `sh` global and a read-only `process` with `env`. */
+  codeShell?: boolean;
+  codeEnv?: Record<string, string>;
 };
 
 export type ParentToNodeReplWorkerMessage =

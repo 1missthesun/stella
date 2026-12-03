@@ -947,6 +947,71 @@ const nodeReplWorkerMain = async (
     }
     return kernelRequire(specifier);
   };
+  // Code mode's shell: one awaited call per command, with a structured result. Runs through the Bash tool, so its
+  // safety checks, process tracking and timeouts still apply.
+  const SH_MARK = "__STELLA_SH_STDERR_9d41__";
+  const shQuote = (value: unknown): string =>
+    Array.isArray(value)
+      ? value.map(shQuote).join(" ")
+      : `'${String(value).replace(/'/g, `'\\''`)}'`;
+  type ShOptions = { cwd?: string; timeout?: number; background?: boolean; check?: boolean };
+  const runSh = async (command: string, options: ShOptions = {}) => {
+    const wrapped = options.background
+      ? command
+      : `__se=$(mktemp); (\n${command}\n) 2>"$__se"; __sc=$?; printf '\\n${SH_MARK}\\n'; cat "$__se"; rm -f "$__se"; exit $__sc`;
+    const raw = String(
+      await callTool("Bash", {
+        cmd: wrapped,
+        ...(options.cwd ? { workdir: options.cwd } : {}),
+        ...(options.timeout ? { timeout_ms: options.timeout } : {}),
+        ...(options.background ? { run_in_background: true } : {}),
+        max_output_tokens: 250_000,
+      }),
+    );
+    const outputAt = raw.indexOf("\nOutput:\n");
+    let body = outputAt >= 0 ? raw.slice(outputAt + 9) : raw;
+    const hintAt = body.lastIndexOf("\nHint: ");
+    if (hintAt >= 0 && body.lastIndexOf(SH_MARK) < hintAt) body = body.slice(0, hintAt);
+    const exited = /Process exited with code (-?\d+)/.exec(raw);
+    const session = /still running with session ID (\S+?)\./.exec(raw);
+    const markAt = body.lastIndexOf(`\n${SH_MARK}\n`);
+    const stdout = markAt >= 0 ? body.slice(0, markAt) : body;
+    const stderr = markAt >= 0 ? body.slice(markAt + SH_MARK.length + 2).replace(/\n$/, "") : "";
+    const exitCode = exited ? Number(exited[1]) : null;
+    const result = {
+      stdout,
+      stderr,
+      exitCode,
+      ok: exitCode === 0,
+      ...(session ? { running: true, sessionId: session[1] } : {}),
+    };
+    Object.defineProperty(result, "toString", { value: () => stdout, enumerable: false });
+    if (options.check && exitCode !== 0 && !session) {
+      throw new Error(`sh exited ${exitCode}: ${command.slice(0, 200)}\n${stderr || stdout}`.slice(0, 4000));
+    }
+    return result;
+  };
+  const sh = (first: unknown, ...rest: unknown[]) => {
+    if (Array.isArray(first) && "raw" in (first as object)) {
+      const parts = first as unknown as string[];
+      const command = parts.reduce(
+        (acc, part, index) => acc + part + (index < rest.length ? shQuote(rest[index]) : ""),
+        "",
+      );
+      return runSh(command);
+    }
+    return runSh(String(first), (rest[0] ?? {}) as ShOptions);
+  };
+  const codeProcess = workerData.codeShell
+    ? Object.freeze({
+        env: Object.freeze({ ...(workerData.codeEnv ?? {}) }),
+        cwd: () => workerData.cwd,
+        platform: ipcProcess.platform,
+        arch: ipcProcess.arch,
+        version: ipcProcess.version,
+        versions: Object.freeze({ ...ipcProcess.versions }),
+      })
+    : undefined;
   Object.defineProperties(server.context, {
     codeRuntime: {
       value: codeRuntime,
@@ -1052,11 +1117,14 @@ const nodeReplWorkerMain = async (
       configurable: true,
     },
     process: {
-      value: undefined,
+      value: codeProcess,
       enumerable: false,
       writable: false,
       configurable: false,
     },
+    ...(workerData.codeShell
+      ? { sh: { value: sh, enumerable: true, writable: true, configurable: true } }
+      : {}),
     require: {
       value: guardedRequire,
       enumerable: false,

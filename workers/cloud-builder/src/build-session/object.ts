@@ -29,6 +29,7 @@ import {
   retryDueSandboxDestroyDebts,
 } from "./session-sandbox.js";
 import { releaseAgentContainerSlot } from "../agent-container.js";
+import { agentTurnSessionId } from "../workspace.js";
 import type { PreclaimedAgentStart } from "../owner-gate/types.js";
 import type { Env } from "./shared/env.js";
 import {
@@ -55,6 +56,7 @@ import {
   cancelForOwnerPurge,
   expireCurrentAgentTurn,
   handleAgentAttemptState,
+  handleDispatchReconcile,
   handleOrchestratorTurnStatus,
 } from "./terminal-delivery.js";
 import { handleTurnBroker } from "./turn-broker.js";
@@ -109,6 +111,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     }
     if (url.pathname === "/attempt-state") {
       return await handleAgentAttemptState(this.host, request);
+    }
+    if (url.pathname === "/dispatch-reconcile") {
+      return await handleDispatchReconcile(this.host, request);
     }
     if (url.pathname === "/orchestrator-turn/status") {
       return await handleOrchestratorTurnStatus(this.host, request);
@@ -255,7 +260,6 @@ export class BuildSessionObject extends DurableObject<Env> {
         stableValueMarker(turnDispatchIdentity(turn)),
       ]);
       if (storedFingerprint !== replayFingerprint) {
-        await this.host.releaseOwnerGate(turn);
         return json(
           {
             error: "Turn dispatch was replayed with different input.",
@@ -345,22 +349,26 @@ export class BuildSessionObject extends DurableObject<Env> {
       const fenceMs = Math.round(performance.now() - fenceStarted);
       return await acceptAgentTurn(this.host, turn, { receivedAt, admitMs, fenceMs });
     } catch (error) {
-      await this.host.unregisterTurn(turn);
-      if (turn.preclaimed?.acquiredSandboxId) {
-        await releaseAgentContainerSlot(
-          this.env,
-          turn.ownerId,
-          turn.preclaimed.acquiredSandboxId,
-        );
+      const committed = await this.host.ownsExactTurn(turn).catch(() => true);
+      if (!committed) {
+        await this.host.unregisterTurn(turn);
+        if (turn.preclaimed?.acquiredSandboxId) {
+          await releaseAgentContainerSlot(
+            this.env,
+            turn.ownerId,
+            turn.preclaimed.acquiredSandboxId,
+            turn.preclaimed.slotHolder ?? agentTurnSessionId(turn.turnId),
+          );
+        }
+        if (turn.preclaimed?.spareClaim) {
+          await returnAgentSpare(
+            this.env,
+            turn.ownerId,
+            turn.preclaimed.spareClaim,
+          ).catch(() => undefined);
+        }
+        await this.host.releaseOwnerGate(turn);
       }
-      if (turn.preclaimed?.spareClaim) {
-        await returnAgentSpare(
-          this.env,
-          turn.ownerId,
-          turn.preclaimed.spareClaim,
-        ).catch(() => undefined);
-      }
-      await this.host.releaseOwnerGate(turn);
       if (error instanceof OwnerFenceUnavailableError) {
         return json({ error: "Owner fence is unavailable; try again." }, 503);
       }

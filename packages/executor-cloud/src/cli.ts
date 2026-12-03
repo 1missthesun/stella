@@ -78,9 +78,11 @@ await writeFile(attempt.resultStaging, `${serialized}\n`, {
   mode: 0o600,
 });
 await rename(attempt.resultStaging, attempt.result);
-const forceExit = setTimeout(() => process.exit(0), 1_000);
-forceExit.unref?.();
-process.stdout.write(`${serialized}\n`, () => {
-  clearTimeout(forceExit);
-  process.exit(0);
+const Effect = await import("effect/Effect");
+const stdoutFlushed = Effect.callback<void>((resume) => {
+  process.stdout.write(`${serialized}\n`, () => resume(Effect.void));
 });
+await Effect.runPromise(
+  Effect.raceFirst(stdoutFlushed, Effect.sleep(1_000)),
+);
+process.exit(0);

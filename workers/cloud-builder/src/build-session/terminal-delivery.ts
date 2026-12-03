@@ -33,6 +33,8 @@ import { userAskTurnAttempt } from "./turn-broker.js";
 import { retireLegacyAppTurn } from "./session-core.js";
 import {
   AGENT_WATCHDOG_DEADLINE_KEY,
+  LAST_ACCEPTED_TURN_KEY,
+  type LastAcceptedTurn,
   OWNER_PURGE_STALE_LEASE_GRACE_MS,
   callOrchestratorCliTurnRoute,
   errorMessage,
@@ -424,6 +426,70 @@ export const handleAgentAttemptState = async (
     return json({ state: "gone" });
   }
   return json({ state: terminal === true ? "finishing" : "running" });
+};
+
+export const handleDispatchReconcile = async (
+  host: TerminalDeliveryHost,
+  request: Request,
+): Promise<Response> => {
+  const raw = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const ownerId = typeof raw?.ownerId === "string" ? raw.ownerId.trim() : "";
+  const ownerGeneration =
+    typeof raw?.ownerGeneration === "string" ? raw.ownerGeneration.trim() : "";
+  const turnId = typeof raw?.turnId === "string" ? raw.turnId.trim() : "";
+  const attemptGeneration = raw?.attemptGeneration;
+  if (
+    !ownerId ||
+    !ownerGeneration ||
+    !turnId ||
+    typeof attemptGeneration !== "number" ||
+    !Number.isSafeInteger(attemptGeneration) ||
+    attemptGeneration < 1
+  ) {
+    return json(
+      { error: "ownerId, ownerGeneration, turnId, and attemptGeneration are required." },
+      400,
+    );
+  }
+  const [stored, terminal, delivered, lastAccepted, cancellation] = await Promise.all([
+    host.ctx.storage.get<TurnRequest>("turn"),
+    host.ctx.storage.get<boolean>("terminal"),
+    host.ctx.storage.get<boolean>("terminalDelivered"),
+    host.ctx.storage.get<LastAcceptedTurn>(LAST_ACCEPTED_TURN_KEY),
+    host.exactTurnCancellations.matching({
+      turnId,
+      ownerId,
+      ownerGeneration,
+      attemptGeneration,
+    }),
+  ]);
+  if (
+    stored &&
+    stored.ownerId === ownerId &&
+    stored.ownerGeneration === ownerGeneration &&
+    stored.turnId === turnId &&
+    stored.attemptGeneration === attemptGeneration
+  ) {
+    return json({
+      status: "owned",
+      active: host.agentTurnExecutions.has(turnId),
+      terminal: terminal === true,
+      delivered: delivered === true,
+    });
+  }
+  if (
+    lastAccepted &&
+    lastAccepted.ownerId === ownerId &&
+    lastAccepted.ownerGeneration === ownerGeneration &&
+    lastAccepted.turnId === turnId &&
+    lastAccepted.attemptGeneration === attemptGeneration
+  ) {
+    return json({ status: "completed" });
+  }
+  if (cancellation) {
+    return json({ status: "canceled" });
+  }
+  return json({ status: "absent" });
 };
 
 export const deliverExecutorLossTerminal = async (

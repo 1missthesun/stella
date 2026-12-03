@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmod, readdir, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import {
   CLAUDE_KEEPER_IDLE_MS,
   type ClaudeKeeperEvent,
@@ -11,11 +13,15 @@ import {
 } from "./claude-keeper-protocol.js";
 
 const sleepMs = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+  Effect.runPromise(Effect.sleep(ms));
 
 const scheduleTimer = (ms: number, onFire: () => void): (() => void) => {
-  const timer = setTimeout(onFire, ms);
-  return () => clearTimeout(timer);
+  const fiber = Effect.runFork(
+    Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(onFire))),
+  );
+  return () => {
+    void Effect.runFork(Fiber.interrupt(fiber));
+  };
 };
 
 const socketPath = process.argv[2];

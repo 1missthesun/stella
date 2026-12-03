@@ -204,7 +204,7 @@ export type AgentSpareClaim = {
   slotAcquired?: boolean;
 };
 
-export type AgentSpareReturnDisposition = "kept" | "displaced" | "unrecognized";
+export type AgentSpareReturnDisposition = "kept" | "displaced" | "consumed" | "unrecognized";
 
 export type PreclaimedAgentStart = {
   lease?: {
@@ -216,6 +216,8 @@ export type PreclaimedAgentStart = {
   spareClaim?: AgentSpareClaim;
   /** Present when OwnerGate already acquired the agent_containers slot for this sandboxId. */
   acquiredSandboxId?: string;
+  /** Holder recorded on the agent_containers slot so every release is holder-scoped. */
+  slotHolder?: string;
   claudeAccount?: { key: string; email: string } | { missing: true; email?: string };
   devices?: DevicesResponse;
   generalSkills?: CloudSkillCatalogSnapshot;
@@ -229,6 +231,7 @@ export type OwnerGateAdmitAgentStartInput = {
   turnId: string;
   conversationId: string;
   expectedGeneration: string;
+  attemptGeneration?: number;
   execution: CloudExecutionSelection;
   fallbackThreadId: string;
   allowSpareThreadId?: boolean;

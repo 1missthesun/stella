@@ -29,6 +29,7 @@ import {
 import { releaseAgentContainerSlot } from "./agent-container.js";
 import { ownerFenceClient } from "./owner-fence-client.js";
 import { ownerGateStub } from "./rpc-release.js";
+import { agentTurnSessionId } from "./workspace.js";
 import { isSlackConversationId } from "./slack/conversation-id.js";
 import { HEADER_GATE_ADMITTED } from "./turn-start-request.js";
 import { parseCloudExecutionSelection } from "./turn-start-request.js";
@@ -376,6 +377,52 @@ export const toolScopedId = async (args: {
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+type BuildSessionDispatchReconcileResult =
+  | "owned_active"
+  | "owned_inactive"
+  | "completed"
+  | "canceled"
+  | "absent"
+  | "unknown";
+
+const reconcileBuildSessionDispatch = async (
+  buildSessions: Cloudflare.Env["BUILD_SESSIONS"],
+  threadId: string,
+  probe: {
+    ownerId: string;
+    ownerGeneration: string;
+    turnId: string;
+    attemptGeneration: number;
+  },
+): Promise<BuildSessionDispatchReconcileResult> => {
+  try {
+    const response = await buildSessions
+      .getByName(threadId)
+      .fetch("https://build-session/dispatch-reconcile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(probe),
+      });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return "unknown";
+    }
+    const body = (await response.json().catch(() => null)) as {
+      status?: unknown;
+      active?: unknown;
+    } | null;
+    if (body?.status === "owned") {
+      return body.active === true ? "owned_active" : "owned_inactive";
+    }
+    if (body?.status === "completed") return "completed";
+    if (body?.status === "canceled") return "canceled";
+    if (body?.status === "absent") return "absent";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+};
+
 export const dispatchCloudAgentTurn = async (args: {
   dependencies: CloudAgentDispatchDependencies;
   caller: CloudAgentDispatchCaller;
@@ -392,6 +439,7 @@ export const dispatchCloudAgentTurn = async (args: {
   let ownerSnapshot: Extract<OwnerGateAdmission, { ok: true }>["snapshot"];
   let chosenThreadId = attempt.threadId;
   let preclaimed: PreclaimedAgentStart | undefined;
+  let admissionReplayed = false;
   const spareEligibleWorld = !isSlackConversationId(
     attempt.originConversationId ?? caller.conversationId,
   );
@@ -400,6 +448,7 @@ export const dispatchCloudAgentTurn = async (args: {
       turnId: attempt.turnId,
       conversationId: caller.conversationId,
       expectedGeneration: caller.ownerGeneration,
+      attemptGeneration: attempt.attemptGeneration,
       execution: attempt.execution,
       fallbackThreadId: attempt.threadId,
       ...(attempt.allowSpareThreadId ? { allowSpareThreadId: true } : {}),
@@ -435,6 +484,7 @@ export const dispatchCloudAgentTurn = async (args: {
     ownerSnapshot = started.snapshot;
     chosenThreadId = started.threadId;
     preclaimed = started.preclaimed;
+    admissionReplayed = started.replayed;
   } else {
     const admission = await dependencies.ownerGateAdmit({
       ownerId: caller.ownerId,
@@ -448,6 +498,7 @@ export const dispatchCloudAgentTurn = async (args: {
         : new CloudAgentDispatchRefused(admission.message);
     }
     ownerSnapshot = admission.snapshot;
+    admissionReplayed = admission.replayed;
   }
   const admitMs = Math.round(performance.now() - t0);
   const effectiveAttempt: CloudAgentDispatchAttempt =
@@ -455,6 +506,9 @@ export const dispatchCloudAgentTurn = async (args: {
       ? attempt
       : { ...attempt, threadId: chosenThreadId };
   const release = async (options?: { rollbackPreclaimed?: boolean }) => {
+    // Retries reuse the first attempt's durable allocation and must never roll back
+    // resources that the first attempt may already own or be committing.
+    if (admissionReplayed) return;
     if (options?.rollbackPreclaimed && preclaimed && dependencies.env.OWNER_GATES) {
       const gates = dependencies.env.OWNER_GATES;
       const tasks: Promise<unknown>[] = [];
@@ -477,6 +531,7 @@ export const dispatchCloudAgentTurn = async (args: {
             { OWNER_GATES: gates },
             caller.ownerId,
             preclaimed.acquiredSandboxId,
+            preclaimed.slotHolder ?? agentTurnSessionId(attempt.turnId),
           ).catch(() => undefined),
         );
       }
@@ -621,8 +676,15 @@ export const dispatchCloudAgentTurn = async (args: {
     ...(effectiveAttempt.workspace ? { workspace: effectiveAttempt.workspace } : {}),
     ...(preclaimed ? { preclaimed } : {}),
   };
-  let response: Response;
+  let response: Response | undefined;
+  let reconciledAccepted = false;
   const dispatchStarted = performance.now();
+  const reconcileProbe = {
+    ownerId: caller.ownerId,
+    ownerGeneration: caller.ownerGeneration,
+    turnId: effectiveAttempt.turnId,
+    attemptGeneration: effectiveAttempt.attemptGeneration,
+  };
   try {
     response = await dependencies.env.BUILD_SESSIONS.getByName(
       chosenThreadId,
@@ -638,18 +700,43 @@ export const dispatchCloudAgentTurn = async (args: {
       ...(args.signal ? { signal: args.signal } : {}),
     });
   } catch (error) {
-    await release({ rollbackPreclaimed: true });
-    throw new Error(
-      `Spawning the agent failed: ${errorMessage(error)}`.slice(0, 400),
+    const reconciled = await reconcileBuildSessionDispatch(
+      dependencies.env.BUILD_SESSIONS,
+      chosenThreadId,
+      reconcileProbe,
     );
+    if (reconciled === "owned_active" || reconciled === "completed") {
+      reconciledAccepted = true;
+    } else {
+      if (reconciled === "absent") {
+        await release({ rollbackPreclaimed: true });
+      }
+      if (reconciled === "canceled") {
+        throw new CloudAgentDispatchRefused("The agent was stopped.");
+      }
+      throw new Error(
+        `Spawning the agent failed: ${errorMessage(error)}`.slice(0, 400),
+      );
+    }
   }
-  if (!response.ok) {
+  if (!reconciledAccepted && response && !response.ok) {
     const body = (await response.json().catch(() => ({}))) as {
       error?: unknown;
       message?: unknown;
       reason?: unknown;
     };
-    await release({ rollbackPreclaimed: response.status === 400 || response.status >= 500 });
+    if (response.status === 400) {
+      await release({ rollbackPreclaimed: true });
+    } else if (response.status >= 500 || response.status === 429) {
+      const reconciled = await reconcileBuildSessionDispatch(
+        dependencies.env.BUILD_SESSIONS,
+        chosenThreadId,
+        reconcileProbe,
+      );
+      if (reconciled === "absent") {
+        await release({ rollbackPreclaimed: true });
+      }
+    }
     // The thread's previous turn is still ending (a Stop or a superseded run cancelling in its container): this one
     // starts once it has, so it is retried rather than refused (as a Claude Code orchestrator turn is).
     if (
@@ -668,9 +755,12 @@ export const dispatchCloudAgentTurn = async (args: {
       ? new Error(detail)
       : new CloudAgentDispatchRefused(detail);
   }
-  const accepted = (await response
-    .json()
-    .catch(() => null)) as Partial<CloudAgentTurnStartResponse> | null;
+  const accepted =
+    !reconciledAccepted && response
+      ? ((await response
+          .json()
+          .catch(() => null)) as Partial<CloudAgentTurnStartResponse> | null)
+      : null;
   if (
     accepted &&
     ((typeof accepted.turnId === "string" &&

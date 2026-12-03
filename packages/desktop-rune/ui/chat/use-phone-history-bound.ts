@@ -12,9 +12,10 @@ const QUIET_MS = 1_500;
 
 /**
  * On a phone, the history read back or grown past `PHONE_HISTORY_BOUND` goes again while the reader
- * is at the chat's end: when a reply finishes, the list comes back to its end, more arrives while
- * it rests there, or the app goes to the background. Never during a touch, a fling or a rise,
- * while older history loads or a reply streams, or while a viewer is open.
+ * is at the chat's end and following it: when a reply finishes, the list comes back to its end, or
+ * more arrives while it rests there. Never during a touch, a fling or a rise, while older history
+ * loads or a reply streams, while a viewer is open, or with the app in the background, where the
+ * list keeps its place (use-chat-scroll-management's `keepRef`) and trimming above it would move it.
  */
 export function usePhoneHistoryBound({
   bound,
@@ -43,6 +44,7 @@ export function usePhoneHistoryBound({
     const restingAtEnd = () => {
       const f = flags.get();
       return (
+        document.visibilityState === "visible" &&
         f.isAtBottom &&
         f.isFollowingLatest &&
         !f.isUserScrolling &&
@@ -73,14 +75,9 @@ export function usePhoneHistoryBound({
       if (f.isUserScrolling || !f.isAtBottom) busyAt = performance.now();
       else schedule();
     });
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden" && restingAtEnd()) release();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       scheduleRef.current = null;
       unsubscribe();
-      document.removeEventListener("visibilitychange", onVisibility);
       if (timer) clearTimeout(timer);
     };
   }, [flags, list]);

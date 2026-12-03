@@ -50,6 +50,13 @@ const SPEED_PAUSE_MS = 150;
 const HISTORY_LANDING_MS = 400;
 const AT_END_PX = 1;
 /**
+ * Back in the app, how long a list that kept its place (`keepRef`) and still rests at its end waits
+ * before it follows the latest again: the reconnect's catch-up lands in that time, below it.
+ */
+const RETURN_KEEP_MS = 3_000;
+/** How long the list rests before the row at the top of what it shows is noted (`placeRef`). */
+const PLACE_SETTLE_MS = 250;
+/**
  * How long a list that follows its end may stand short of it before it is put back there: longer
  * than a row's growth glide (CHAT_GLIDE) and the engine's eased follow of a send, so this never
  * cuts into a follow still on its way.
@@ -70,8 +77,6 @@ export type ChatScrollThumbHandle = (thumb: ChatScrollThumb) => void;
 /** A row the list can bring into view without it being built: `scroll_key_to` in the engine. */
 export type ChatListRef = LegendListRef & {
   scrollToKey: (key: string, viewPosition?: number) => void;
-  /** Lands the row keyed `key` `at` points below the top of the viewport, at once. */
-  scrollToKeyAt: (key: string, at: number) => void;
 };
 
 /**
@@ -97,6 +102,10 @@ export type ChatListBinding = {
   released: { subscribe: (listener: () => void) => () => void };
   /** A jump to the latest is loading its page: the rows that replace the window are where the reader asked to go, not arrivals. */
   jumpingToLatest: { current: boolean };
+  /** The rows a list kept its place among since the app went away are gone (a replaced window): it follows the latest again. */
+  letGoOfPlace: () => void;
+  /** Set by the timeline: the element keys of the rows in view, top to bottom. */
+  rowsInView: { current: (() => string[]) | null };
 };
 
 type ChatScrollManagementOptions = {
@@ -242,8 +251,18 @@ export function useChatScrollManagement({
     manualScrollTimerRef.current = setTimeout(settle, MANUAL_SCROLL_SETTLE_MS);
   }, [flags]);
 
+  /**
+   * The phone app went to the background with the list following the latest: it stops following,
+   * so coming back finds the chat exactly where it was left, and what came in meanwhile waits below
+   * it (the jump button shows). The reader's scroll, a jump, a send, or the list still resting at
+   * its end `RETURN_KEEP_MS` after coming back has it follow again.
+   */
+  const keepRef = useRef<{ keeping: boolean; returnedAt: number | null }>({ keeping: false, returnedAt: null });
   const setFollow = useCallback((following: boolean) => {
-    if (following) followRearmBlockedRef.current = false;
+    if (following) {
+      followRearmBlockedRef.current = false;
+      keepRef.current = { keeping: false, returnedAt: null };
+    }
     if (followRef.current === following) return;
     followRef.current = following;
     flags.set({ isFollowingLatest: following });
@@ -266,8 +285,100 @@ export function useChatScrollManagement({
     newerPaginationGateRef.current = new ChatHistoryPaginationGate("end");
     jumpToLatestPendingRef.current = false;
     metricsRef.current = null;
+    placeRef.current = null;
     setFollow(true);
   }, [paginationKey, setFollow]);
+
+  /**
+   * The row at the top of what the list shows and how far below the viewport's top it starts,
+   * noted each time the list comes to rest. Coming back to the app lands that row there again
+   * (`scroll.toKey`): the engine lays the list out afresh then, and an offset alone would land on
+   * whatever the fresh layout's first frame puts there.
+   */
+  const rowsInViewRef = useRef<(() => string[]) | null>(null);
+  const placeRef = useRef<{ key: string; at: number } | null>(null);
+  const placeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const placeAskedAtRef = useRef(0);
+  /** Counts the times the app went away: a place measured across one is the fresh layout's, not the reader's. */
+  const awayRef = useRef(0);
+  const notePlace = useCallback(() => {
+    placeTimerRef.current = null;
+    const left = PLACE_SETTLE_MS - (performance.now() - placeAskedAtRef.current);
+    if (left > 1) {
+      placeTimerRef.current = setTimeout(notePlace, left);
+      return;
+    }
+    const keys = rowsInViewRef.current?.() ?? [];
+    if (document.visibilityState !== "visible" || keys.length === 0) return;
+    const away = awayRef.current;
+    const rectOf = (key: string) =>
+      engine()
+        .control.elements(undefined, key)
+        .then((found) => found.find((e) => e.key === key)?.rect ?? null)
+        .catch(() => null);
+    void Promise.all([rectOf(scrollId), ...keys.slice(0, 3).map(rectOf)]).then(([view, ...rows]) => {
+      if (!view || awayRef.current !== away || document.visibilityState !== "visible") return;
+      const top = view[1];
+      const at = rows.findIndex((r) => r !== null && r[3] > 0 && r[1] + r[3] > top);
+      const row = at < 0 ? null : rows[at];
+      if (row) placeRef.current = { key: keys[at]!, at: row[1] - top };
+    });
+  }, [scrollId]);
+  const notePlaceSoon = useCallback(() => {
+    if (!onPhone()) return;
+    placeAskedAtRef.current = performance.now();
+    if (!placeTimerRef.current) placeTimerRef.current = setTimeout(notePlace, PLACE_SETTLE_MS);
+  }, [notePlace]);
+  useEffect(() => () => { if (placeTimerRef.current) clearTimeout(placeTimerRef.current); }, []);
+
+  const letGoOfPlace = useCallback(() => {
+    if (keepRef.current.keeping) setFollow(true);
+  }, [setFollow]);
+  useEffect(() => {
+    if (!onPhone()) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const settle = () => {
+      timer = null;
+      const keep = keepRef.current;
+      if (!keep.keeping || keep.returnedAt === null || document.visibilityState !== "visible") return;
+      const left = RETURN_KEEP_MS - (performance.now() - keep.returnedAt);
+      if (left > 1) {
+        timer = setTimeout(settle, left);
+        return;
+      }
+      const m = metricsRef.current;
+      if (m && m.maxY - m.y <= AT_END_PX && !isUserScrollingRef.current && !hasNewerEventsRef.current) setFollow(true);
+    };
+    const onVisibility = () => {
+      const keep = keepRef.current;
+      if (document.visibilityState !== "visible") {
+        awayRef.current += 1;
+        keep.returnedAt = null;
+        // Reading back up, the list already stays where it is.
+        if (keep.keeping || !followRef.current) return;
+        keepRef.current = { keeping: true, returnedAt: null };
+        followRearmBlockedRef.current = true;
+        followRef.current = false;
+        flags.set({ isFollowingLatest: false });
+        return;
+      }
+      // Back where it was: the row noted at the top of the screen lands where it was, before the
+      // first frame draws the list laid out afresh. A list following its end has nothing to keep.
+      const place = placeRef.current;
+      if (place && !followRef.current) {
+        markProgrammatic();
+        void engine().scroll.toKey(scrollId, place.key, place.at);
+      }
+      if (!keep.keeping) return;
+      keep.returnedAt = performance.now();
+      if (!timer) timer = setTimeout(settle, RETURN_KEEP_MS);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timer) clearTimeout(timer);
+    };
+  }, [flags, scrollId, setFollow]);
 
   const thumbShownAtRef = useRef(0);
   const hideThumb = useCallback(() => {
@@ -369,8 +480,9 @@ export function useChatScrollManagement({
       const before = prev.maxY - prev.y;
       if (before > NEAR_END_PX) return;
       if (followRef.current && before <= 0.5) return;
-      // A phone holding what just came in at its top stopped there on purpose (`followStop`).
-      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current) return;
+      // A phone holding what just came in at its top stopped there on purpose (`followStop`), as one
+      // keeping its place since the app went away does.
+      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || keepRef.current.keeping) return;
       setFollow(true);
       programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
       void engine().scroll.to(scrollId, "end", { animate: true });
@@ -416,6 +528,7 @@ export function useChatScrollManagement({
     (pos?: ScrollPos) => {
       if (!pos) return;
       lastReportAtRef.current = performance.now();
+      if (document.visibilityState === "visible") notePlaceSoon();
       if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
       else if (replyHeldRef.current) restingShortRef.current = true;
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
@@ -482,6 +595,7 @@ export function useChatScrollManagement({
         const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && now > programmaticUntilRef.current;
         if (raw !== 0 || shifted !== 0) updateThumb(next);
         if (byUser) {
+          keepRef.current = { keeping: false, returnedAt: null };
           noteManualScroll();
           jumpToLatestPendingRef.current = false;
           const direction: HistoryScrollDirection = moved < 0 ? "up" : "down";
@@ -504,7 +618,7 @@ export function useChatScrollManagement({
       if (prev) settleOverscrolledEnd(prev, next);
       if (followRef.current && next.maxY - next.y > AT_END_PX && endCheckRef.current === null) endCheckRef.current = setTimeout(checkEnd, END_SETTLE_MS);
     },
-    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, pullToEndIfNear, releaseHold, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
+    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, notePlaceSoon, pullToEndIfNear, releaseHold, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
   );
 
   const markProgrammatic = () => {
@@ -533,10 +647,6 @@ export function useChatScrollManagement({
         markProgrammatic();
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
       },
-      scrollToKeyAt: (key: string, at: number) => {
-        markProgrammatic();
-        void engine().scroll.toKey(scrollId, key, at);
-      },
       getScrollableNode: () => null,
     } as unknown as ChatListRef;
     return { current: ref as ChatListRef | null };
@@ -555,8 +665,8 @@ export function useChatScrollManagement({
   }, [flags, hasNewerEvents]);
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef, released, jumpingToLatest: jumpToLatestPendingRef }),
-    [dataKey, flags, handleListReady, handleScroll, listRef, released, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef, released, jumpingToLatest: jumpToLatestPendingRef, letGoOfPlace, rowsInView: rowsInViewRef }),
+    [dataKey, flags, handleListReady, handleScroll, letGoOfPlace, listRef, released, scrollId],
   );
 
   const scrollToBottom = useCallback(

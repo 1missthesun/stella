@@ -28,8 +28,6 @@ import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore
 import { hasPendingContextMenu } from "./context-menu";
 import { minimizedTray } from "../shell/dock/minimized-tray-store";
 import { CHAT_GLIDE } from "./glide";
-import { storedReadThrough, storeReadThrough } from "./read-through";
-import { rune } from "./engine";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -98,8 +96,6 @@ const MESSAGE_GROWTH = { ...CHAT_GLIDE, edge: "none", clip: false } as const;
  * commit at their full height, so the pinned end moves once instead of gliding with each row.
  */
 const SETTLED_LANDING_MS = 600;
-/** How long a list following its end takes to ease up to what a sync brought in that the reader hasn't seen. */
-const CATCH_UP_EASE_S = 0.4;
 
 /** The cards under the last message (usage limit, safeguard, waiting messages) ride the list as its
  *  last row: the pinned viewport follows the rows' eased heights only, so anything below them in
@@ -337,22 +333,13 @@ type UnseenState = {
   /** Each message shown, by id, with its time. */
   known: Map<string, number | undefined>;
   unseen: Set<string>;
-  /** The newest time the reader has seen (`read-through`). */
+  /** The newest time the reader has seen. */
   readThrough: number;
   /** A reply is held where it starts (the last answer was a row id): following stops there. */
   held: boolean;
   /** The reader jumped to the latest and its page hasn't replaced the window yet (it can land a render or more after the load settles). */
   jumpPending: boolean;
 };
-
-/** Every row newer than `readThrough` is unseen, apart from this device's own sends. */
-function unseenAfter(messages: readonly TimelineMessageItem[], readThrough: number): Set<string> {
-  const unseen = new Set<string>();
-  for (const item of messages) {
-    if (item.row.timestampMs !== undefined && item.row.timestampMs > readThrough && !item.id.startsWith("dsp:")) unseen.add(item.id);
-  }
-  return unseen;
-}
 
 /** The newest time among the rows not held unseen. A sent message's local copy (`dsp:`) carries this device's clock, not the chat's. */
 function newestShown(rows: Iterable<{ id: string; at: number | undefined }>, unseen: ReadonlySet<string>, floor = Number.NEGATIVE_INFINITY): number {
@@ -527,9 +514,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   const replying = Boolean(indicator && !indicator.exitImmediately);
   const unseenRef = useRef<UnseenState | null>(null);
   const [seenAt, setSeenAt] = useState(0);
-  // A chat opened with messages newer than what this device last showed (the app was closed while
-  // they came) opens on the first of them, once the list has laid out.
-  const openOnRef = useRef<string | null>(null);
   const scrollFlags = list?.flags;
   const jumpingToLatest = list?.jumpingToLatest;
   const unseenId = useMemo(() => {
@@ -538,23 +522,16 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (messages.length === 0) return null;
     const last = unseenRef.current;
     if (!last || last.conversationId !== conversationId) {
-      // What a chat opens with is where the reader is, not something arriving, apart from what came
-      // after what this device last showed of it.
-      const stored = storedReadThrough(conversationId);
-      const state: UnseenState = {
+      // What a chat opens with is where the reader is, not something arriving.
+      unseenRef.current = {
         conversationId,
         known: new Map(messages.map((item) => [item.id, item.row.timestampMs])),
-        unseen: stored !== null ? unseenAfter(messages, stored) : new Set(),
-        readThrough: stored ?? newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), new Set()),
+        unseen: new Set(),
+        readThrough: newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), new Set()),
         held: false,
         jumpPending: false,
       };
-      if (stored === null) storeReadThrough(conversationId, state.readThrough);
-      unseenRef.current = state;
-      const first = firstOfUnseenRun(messages, state.unseen);
-      state.held = first !== null;
-      openOnRef.current = first;
-      return first;
+      return null;
     }
     // A jump to the latest from deep in the history: the page that replaces the window is where the
     // reader asked to go, not an arrival, and lands at its end, everything in it seen. The intent is
@@ -569,20 +546,19 @@ export const ChatTimeline = memo(function ChatTimeline({
       last.held = false;
       last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
       last.readThrough = newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), last.unseen, last.readThrough);
-      storeReadThrough(last.conversationId, last.readThrough);
       return null;
     }
     if (!pending) last.jumpPending = false;
     // A page that replaces the window with no jump (the app came back after its journal window
-    // passed, a reconnect) is the chat reopened: it lands on the first of what is newer than what
-    // was read, as opening it does.
+    // passed, a reconnect) is the chat reopened: what it opens with is where the reader is, as
+    // opening it is, and a place the list kept for rows that are gone is let go (below).
     if (disjoint) {
       last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
-      last.unseen = unseenAfter(messages, last.readThrough);
-      const first = firstOfUnseenRun(messages, last.unseen);
-      last.held = first !== null;
-      openOnRef.current = first;
-      return first;
+      last.unseen.clear();
+      last.held = false;
+      last.readThrough = newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), last.unseen, last.readThrough);
+      replacedRef.current = true;
+      return null;
     }
     // A row re-identified (a pending one replaced by its stored copy) leaves as its new id comes:
     // what an update that drops a row brings is that row again, unseen only if it was. Rows trimmed
@@ -603,18 +579,17 @@ export const ChatTimeline = memo(function ChatTimeline({
     for (const at of last.known.values()) if (at !== undefined) shownFrom = Math.min(shownFrom, at);
     // Only while the list follows its end (or already holds a reply where it starts): one reading
     // higher up finds what came in behind the jump button, and a send from there stays where they
-    // read. A message sent elsewhere waiting unseen with no reply under it yet holds nothing.
+    // read. A message sent elsewhere waiting unseen with no reply under it yet holds nothing. Nor
+    // what came while the app was away: the list keeps its place (use-chat-scroll-management's `keepRef`) and it lands below.
     const following = scrollFlags?.get().isFollowingLatest ?? true;
     if ((following || last.held) && (!dropped || droppedUnseen)) {
-      // A reply newer than what was last shown is unseen, as is a message sent from another device
-      // that landed while the app was away or in a sync; never an earlier page loading above.
-      const away = typeof document !== "undefined" && document.visibilityState !== "visible";
+      // A reply newer than what was last shown is unseen; never an earlier page loading above.
       for (const item of messages) {
         if (last.known.has(item.id)) continue;
         const at = item.row.timestampMs;
         if (at !== undefined && at < shownFrom) continue;
         const newer = at === undefined || at > last.readThrough;
-        if (newer && (item.row.kind === "assistant" || settling || away)) last.unseen.add(item.id);
+        if (newer && item.row.kind === "assistant") last.unseen.add(item.id);
       }
     }
     for (const id of last.unseen) if (!ids.has(id)) last.unseen.delete(id);
@@ -643,7 +618,6 @@ export const ChatTimeline = memo(function ChatTimeline({
             state.unseen.clear();
             state.held = false;
             state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
-            storeReadThrough(state.conversationId, state.readThrough);
           }
           setSeenAt(performance.now());
         }, HOLD_RELEASE_MS);
@@ -661,42 +635,15 @@ export const ChatTimeline = memo(function ChatTimeline({
       if (timer !== null) clearTimeout(timer);
     };
   }, [listRef, replying, scrollFlags, unseenId]);
-  // Leaving the app: what it showed is read, what is still held below isn't.
+  // A window replaced under a list that kept its place (`unseenId`) has nothing left to keep it at.
+  const replacedRef = useRef(false);
+  const letGoOfPlace = list?.letGoOfPlace;
   useEffect(() => {
-    if (!onPhone()) return;
-    const leave = () => {
-      const state = unseenRef.current;
-      if (document.visibilityState === "visible" || !state) return;
-      state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
-      storeReadThrough(state.conversationId, state.readThrough);
-    };
-    document.addEventListener("visibilitychange", leave);
-    return () => document.removeEventListener("visibilitychange", leave);
-  }, []);
+    if (!replacedRef.current) return;
+    replacedRef.current = false;
+    letGoOfPlace?.();
+  });
   const heldReplyId = unseenId;
-  // A sync bringing in what the reader hasn't seen (coming back to the app) lands whole below the
-  // end, and a list following it eases up to the first one's top (`followStop`) on one movement,
-  // as a reply rising into view does, rather than jumping there: Rune's eased follow, from the
-  // landing's commit until its rows have settled.
-  const easedFollowRef = useRef(false);
-  if (settling && heldReplyId !== null && openOnRef.current === null && !easedFollowRef.current && list?.scrollId) {
-    easedFollowRef.current = true;
-    void rune().scroll.follow(list.scrollId, { ease: CATCH_UP_EASE_S });
-  }
-  useEffect(() => {
-    if (settling || !easedFollowRef.current || !list?.scrollId) return;
-    easedFollowRef.current = false;
-    void rune().scroll.follow(list.scrollId, { ease: 0 });
-  }, [settling, list?.scrollId]);
-  const placeOpen = () => {
-    const id = openOnRef.current;
-    const ref = listRef?.current;
-    if (!id || !ref) return;
-    openOnRef.current = null;
-    const item = listItems.find((entry) => entry.id === id);
-    const key = rowKeys.get(id) ?? id;
-    ref.scrollToKeyAt(item?.type === "message" && item.timeHeaderMs !== undefined ? `time:${key}` : key, PHONE_REPLY_TOP);
-  };
   const replyHeld = list?.replyHeld;
   useEffect(() => {
     if (replyHeld) replyHeld.current = heldReplyId !== null;
@@ -711,7 +658,6 @@ export const ChatTimeline = memo(function ChatTimeline({
         state.unseen.clear();
         state.held = false;
         state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
-        storeReadThrough(state.conversationId, state.readThrough);
         setSeenAt(performance.now());
       }),
     [released],
@@ -763,7 +709,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     state.unseen.clear();
     state.held = false;
     state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
-    storeReadThrough(state.conversationId, state.readThrough);
   }, [tailUserRowId]);
 
   const laidOutRef = useRef(false);
@@ -777,10 +722,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     onReady?.();
   }, [dataKey, onReady]);
   useEffect(markReady, [markReady]);
-  // A chat switched to in the same list has laid out already: it lands on its unseen messages now.
-  useEffect(() => {
-    if (laidOutRef.current) placeOpen();
-  });
   const padding = contentPadding(contentContainerStyle);
   const underGlass = useContext(UnderGlassContext);
   const contextVariant = useContext(ChatVariantContext);
@@ -790,12 +731,30 @@ export const ChatTimeline = memo(function ChatTimeline({
   const scrollId = list?.scrollId;
 
   const rowVisibility = useMemo(() => createRowVisibilityStore(), []);
+  // The rows in view by element key (`rowsInView`): the list's children by index, as
+  // `onVisibleRows` counts them, a time divider standing for the row under it.
+  const rowIdsRef = useRef<string[]>([]);
+  const inViewRef = useRef<{ first: number; last: number } | null>(null);
   const onVisibleRows = useCallback(
     (r: { first: number; last: number; end: number }) => {
-      if (r.end > r.first) rowVisibility.update(r.first, r.last);
+      if (r.end <= r.first) return;
+      inViewRef.current = { first: r.first, last: r.last };
+      rowVisibility.update(r.first, r.last);
     },
     [rowVisibility],
   );
+  const rowsInView = list?.rowsInView;
+  useEffect(() => {
+    if (!rowsInView) return;
+    rowsInView.current = () => {
+      const range = inViewRef.current;
+      if (!range) return [];
+      return [...new Set(rowIdsRef.current.slice(range.first, range.last + 1))];
+    };
+    return () => {
+      rowsInView.current = null;
+    };
+  }, [rowsInView]);
 
   const tail = extraTail ? (
     <col w="full" gap={6} mt={!tailPulledUp && tailFilled ? EXTRA_TAIL_GAP : 0} onSize={(r) => setTailFilled(r.h > 0)}>
@@ -849,7 +808,6 @@ export const ChatTimeline = memo(function ChatTimeline({
       onContextMenu={onEmptyCanvasContextMenu}
       onLayout={() => {
         laidOutRef.current = true;
-        placeOpen();
         markReady();
       }}
       {...padding}
@@ -912,6 +870,8 @@ export const ChatTimeline = memo(function ChatTimeline({
               {(() => {
                 // `<list>` reports visible rows by its direct child index, which includes time dividers.
                 let childIndex = 0;
+                const rowIds: string[] = [];
+                rowIdsRef.current = rowIds;
                 return listItems.flatMap((item) => {
                   const key = rowKeys.get(item.id) ?? item.id;
                   const followStop = item.id === heldReplyId ? PHONE_REPLY_TOP : undefined;
@@ -922,8 +882,12 @@ export const ChatTimeline = memo(function ChatTimeline({
                         <ChatTimeDivider timestampMs={timeHeaderMs} />
                       </col>
                     );
-                  if (header) childIndex += 1;
+                  if (header) {
+                    childIndex += 1;
+                    rowIds.push(`chat-row:${key}`);
+                  }
                   const rowIndex = childIndex++;
+                  rowIds.push(`chat-row:${key}`);
                   const row = (
                     <TimelineRow
                       key={key}

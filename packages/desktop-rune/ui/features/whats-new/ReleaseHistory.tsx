@@ -89,7 +89,8 @@ const DemoFrame = ({ demo, url, theme, reduced }: { demo: StellaReleaseDemo; url
   // without one the demo leaves.
   const [stopped, setStopped] = useState(false);
   const giveUp = () => (poster ? setStopped(true) : setGone(true));
-  const ready = useRef(false);
+  const documentReady = useRef(false);
+  const painted = useRef(false);
   const [shown, setShown] = useState(false);
   const readyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(readyTimer.current), []);
@@ -125,24 +126,30 @@ const DemoFrame = ({ demo, url, theme, reduced }: { demo: StellaReleaseDemo; url
           // each document without restoring the cover over an already visible one.
           void stella.engine.webview.post(frameId, { stellaDemo: "ping" });
           clearTimeout(readyTimer.current);
-          readyTimer.current = setTimeout(() => {
-            if (!ready.current) giveUp();
+          if (!documentReady.current) readyTimer.current = setTimeout(() => {
+            if (!documentReady.current) giveUp();
           }, DEMO_READY_MS);
         }}
         onMessage={(m) => {
           const phase = (m.data as { stellaDemo?: unknown } | null)?.stellaDemo;
           if (phase === "ready") {
+            // A clipped or offscreen page can answer ping while its frame callbacks
+            // are suspended. Keep it mounted behind the poster until it can paint.
+            documentReady.current = true;
+            clearTimeout(readyTimer.current);
             void stella.engine.webview.post(frameId, { stellaDemo: "prepare" });
             return;
           }
           if (phase !== "painted") return;
-          if (ready.current) void stella.engine.webview.post(frameId, { stellaDemo: "show" });
-          ready.current = true;
+          if (painted.current) void stella.engine.webview.post(frameId, { stellaDemo: "show" });
+          documentReady.current = true;
+          painted.current = true;
           clearTimeout(readyTimer.current);
           setShown(true);
         }}
         onError={() => {
-          ready.current = false;
+          documentReady.current = false;
+          painted.current = false;
           setShown(false);
           clearTimeout(readyTimer.current);
           if (attempt + 1 < DEMO_LOAD_TRIES) {

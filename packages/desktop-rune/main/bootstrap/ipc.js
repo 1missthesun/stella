@@ -248,6 +248,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     state.uiStateKvStore = uiStateKv.store;
     state.uiStateKvDispose = uiStateKv.dispose;
+    state.processRuntime.registerCleanup("will-quit", "ui-state-session", uiStateKv.closeSession);
     const captureApi = createCaptureApi({
         captureService: services.captureService,
         windowManager: state.windowManager,

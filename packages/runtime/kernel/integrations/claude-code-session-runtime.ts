@@ -3,6 +3,7 @@ import { forkTimeoutFiber } from "../cli/effect-runtime.js";
 import { spawn } from "child_process";
 import { claudeCodeQuitting, claudeCodeResumed, markClaudeCodeQuitting } from "./claude-code-quitting.js";
 import { signalOwnChild } from "@stella/node-shared/shared/process-identity.js";
+import { ensurePrivateDirSync } from "@stella/node-shared/shared/private-fs.js";
 import {
   claudeUsageLimitOf,
   formatClaudeUsageLimitReset,
@@ -1432,15 +1433,58 @@ const parseDataUrlAttachment = (attachment: {
 // Each session object gets its own folder: several can carry the same Claude
 // session id (a handoff fork, a replaced session), and one closing must not
 // remove the files another one's process is launched with.
+//
+// They hold the user's attachments and Stella's whole prompt (rules, memories),
+// so they live where only this user can open them: Stella's data folder
+// (private, user-only on Windows too), or else a fresh private folder of this
+// process's own in the temp folder, never a shared fixed path there. Folders
+// are named `<pid>-…`: this process removes its own when it exits, and the
+// next one to start removes those of a process that is gone (a crash), never
+// another live worker's.
+let artifactRootPath: string | undefined;
+const processAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+const artifactRoot = (): string => {
+  if (artifactRootPath && fs.existsSync(artifactRootPath)) return artifactRootPath;
+  const dataDir = process.env.STELLA_DATA_DIR?.trim();
+  if (dataDir) {
+    const root = path.join(dataDir, "cache", "claude-code-sessions");
+    ensurePrivateDirSync(root);
+    for (const name of fs.readdirSync(root)) {
+      const pid = Number(/^(\d+)-/.exec(name)?.[1]);
+      if (pid > 0 && pid !== process.pid && !processAlive(pid)) {
+        fs.rmSync(path.join(root, name), { recursive: true, force: true });
+      }
+    }
+    artifactRootPath = root;
+  } else {
+    artifactRootPath = fs.mkdtempSync(path.join(os.tmpdir(), "stella-claude-code-"));
+    ensurePrivateDirSync(artifactRootPath);
+  }
+  const root = artifactRootPath;
+  const own = `${process.pid}-`;
+  process.once("exit", () => {
+    try {
+      if (!dataDir) fs.rmSync(root, { recursive: true, force: true });
+      else for (const name of fs.readdirSync(root)) if (name.startsWith(own)) fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    } catch {}
+  });
+  return root;
+};
 const ensureArtifactDir = (session: ClaudeCodeSession) => {
   if (!session.artifactDir) {
     session.artifactDir = path.join(
-      os.tmpdir(),
-      "stella-claude-code",
-      `${session.sessionId}-${crypto.randomUUID().slice(0, 8)}`,
+      artifactRoot(),
+      `${process.pid}-${session.sessionId}-${crypto.randomUUID().slice(0, 8)}`,
     );
   }
-  fs.mkdirSync(session.artifactDir, { recursive: true });
+  fs.mkdirSync(session.artifactDir, { recursive: true, mode: 0o700 });
   return session.artifactDir;
 };
 const materializeAttachments = (
@@ -3215,6 +3259,13 @@ class ClaudeCodeSessionRuntime {
     adoptContainedProcess(containment, child.pid);
     child.once("exit", () => releaseContainment(containment));
     hostLogin?.handOver(child.stdio[CLAUDE_HOST_LOGIN_FD] as Writable | null | undefined);
+    // Claude Code reads its prompt file once, at launch: the file goes as soon
+    // as it prints, or when it ends without printing (a relaunch writes it again).
+    if (systemPromptFile) {
+      const dropPromptFile = () => fs.rm(systemPromptFile, { force: true }, () => undefined);
+      child.stdout?.once("data", dropPromptFile);
+      child.once("exit", dropPromptFile);
+    }
     watchChildStdio(child, `claude-code ${request.sessionKey}`);
     trackAgentProcess(child, `claude-code ${request.sessionKey}`, {
       processGroup: process.platform !== "win32",

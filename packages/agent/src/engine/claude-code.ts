@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { engineFailureMarkOf } from "@stella/contracts/engine-failure-marks";
 import {
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
@@ -384,7 +385,9 @@ const CLI_FAILURE_MARKS: Readonly<Record<string, string>> = {
 
 const markedError = (error: unknown, flavor: CliEngineFlavor = CLAUDE_CODE_FLAVOR): string => {
   const marked = knownMarkedError(error);
-  if (/^\s*\[[a-z-]+\/[a-z-]+\]/.test(marked)) return marked;
+  // Already carries one of Stella's own marks (from the code above, or the
+  // runtime's); a look-alike in the CLI's or a provider's text doesn't count.
+  if (engineFailureMarkOf(marked)) return marked;
   const code = (error as { code?: unknown })?.code;
   const reason = (typeof code === "string" && CLI_FAILURE_MARKS[code]) || "failed";
   return `[${flavor === ANTIGRAVITY_CLI_FLAVOR ? "antigravity" : "claude-code"}/${reason}] ${marked}`;

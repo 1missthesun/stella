@@ -1,7 +1,9 @@
 import { helperWait, helperWaitsOnYouText, INPUT_ON_ITS_WAY_WAKER, resultFinishedAgain } from "@stella/contracts/agent-messaging";
+import { AGENT_MESSAGE_MAX_CHARS } from "@stella/contracts/agent-directory";
 import {
   AGENT_REPORT_OFFER_MS,
   agentReportId,
+  agentReportNoteId,
   agentReportReceipt,
   type AgentReportOutcome,
   type DeviceAgentReport,
@@ -341,7 +343,13 @@ export const fileLateOutcome = (ctx: Pick<OwnerContext, "db" | "now">, threadId:
   } else {
     return;
   }
-  const noteId = `note:late:${agentReportReceipt(agentReportId(thread.thread_id, thread.attempt_generation))}`;
+  // A note wakes its requester like a message, so its id and text stay within a message's limits; a longer report
+  // points to the thread, where the whole result is.
+  if (text.length > AGENT_MESSAGE_MAX_CHARS) {
+    const shortened = `\n\n[Report shortened: the whole result is on thread_id ${thread.thread_id}.]`;
+    text = `${text.slice(0, AGENT_MESSAGE_MAX_CHARS - shortened.length)}${shortened}`;
+  }
+  const noteId = agentReportNoteId("note:late", agentReportId(thread.thread_id, thread.attempt_generation));
   const requester = requesterOf(ctx.db, thread);
   if (requester.kind === "agent") {
     queueAgentNote(ctx, {
@@ -1053,7 +1061,7 @@ const missingReportNote = (
   const conversationId = requester.kind === "conversation" ? requester.conversationId : conversationOf(thread);
   if (!conversationExists(ctx.db, conversationId)) return;
   queueStellaNote(ctx, {
-    noteId: `missing:${agentReportReceipt(agentReportId(thread.thread_id, thread.attempt_generation))}`,
+    noteId: agentReportNoteId("missing", agentReportId(thread.thread_id, thread.attempt_generation)),
     conversationId,
     ownerGeneration: thread.owner_generation ?? "",
     fromThreadId: thread.thread_id,

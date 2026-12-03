@@ -534,7 +534,7 @@ fn link_styles(md: Markdown, styles: Vec<crate::props::LinkStyleP>) -> Markdown 
 
 pub fn build(n: u32, p: &Props) -> El {
     let src = p.src.clone().unwrap_or_default();
-    let mut md = Markdown::new(src).streaming(p.streaming).selectable(p.selectable || p.selection_group);
+    let mut md = Markdown::new(src).streaming(p.streaming).selectable(p.selectable || p.selection_group).wrap_anywhere(p.wrap_anywhere);
     if p.md_style.as_ref().and_then(|v| v.get("scrollWide")).and_then(Value::as_bool) == Some(true) {
         md = md.scroll_wide(true);
     }

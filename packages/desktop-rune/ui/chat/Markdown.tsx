@@ -105,14 +105,14 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   );
   if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (
-      <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} selectable onContextMenu={onContextMenu}>
+      <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} wrapAnywhere selectable onContextMenu={onContextMenu}>
         {text}
       </text>
     );
   }
   return (
     <>
-      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable mdStyle={mdStyle} linkStyles={linkStyles} images={images} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
+      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable wrapAnywhere mdStyle={mdStyle} linkStyles={linkStyles} images={images} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
       {tables.overlay}
     </>
   );

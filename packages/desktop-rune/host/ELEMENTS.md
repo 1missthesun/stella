@@ -327,7 +327,8 @@ Text inside is lit with the surface it sits on.
 - Selection: `selectable`, `selectionColor`. Selectable text without a `selectionColor` selects in Chromium's default colours (active and inactive).
 - Wrapping: `maxLines`, `truncate` (`true` | `end` | `middle` | `head` | `fade`), `nowrap`,
   `balance` (CSS `text-wrap: balance`: 2 to 6 lines break at the narrowest width that keeps their
-  count, still aligned in the element's width), `textAlign`, `textCase`.
+  count, still aligned in the element's width), `wrapAnywhere` (CSS `overflow-wrap: anywhere`: a
+  word wider than the line, such as a URL, breaks inside itself; wrapping text only), `textAlign`, `textCase`.
 
 ### input
 
@@ -399,7 +400,8 @@ For a page screencast or any frames produced elsewhere (an in-app browser tab st
 
 ### markdown
 
-`src`, `streaming`, `selectable`, `onLink(href)`, `onCodeAction(...)`, and `mdStyle`, an object
+`src`, `streaming`, `selectable`, `wrapAnywhere` (CSS `overflow-wrap: anywhere`: a word wider than
+the line breaks inside itself), `onLink(href)`, `onCodeAction(...)`, and `mdStyle`, an object
 whose keys are rune-kit `MarkdownStyle` builders in camelCase.
 
 **Colours.** `text muted link linkUnderline linkHover inlineCodeBg inlineCodeText codeBlockText

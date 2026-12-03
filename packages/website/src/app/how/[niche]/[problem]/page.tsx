@@ -12,7 +12,7 @@ import f from "@/components/landing/faq.module.css";
 import h from "@/components/problems/how.module.css";
 import { ModelStrip, PlanCallout } from "@/components/problems/model-strip";
 import { TaskClips } from "@/components/task-clip";
-import { CLIP_SETS } from "@/lib/task-clips";
+import { guideClips } from "@/lib/task-clips";
 import { BackLink, GuideGrid, HeroCta, HowTitle, PromptCard } from "@/components/problems/how-ui";
 import { StellaDemo } from "@/components/stella-demo/stella-demo";
 import {
@@ -103,7 +103,7 @@ export default async function ProblemPageRoute({ params }: Params) {
             <HowTitle text={page.h1} />
             <p className={h.sub}>{page.lede}</p>
             <HeroCta guide={`${niche.slug}/${page.slug}`} />
-            <TaskClips clips={CLIP_SETS.guide} className={h.heroClip} />
+            <TaskClips clips={guideClips(`${niche.slug}/${page.slug}`)} className={h.heroClip} />
             {niche.needsTopModel ? (
               <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
             ) : niche.recommended ? (

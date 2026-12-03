@@ -1,6 +1,6 @@
 import type { IndexedView } from "@stella/contracts/backend/view-index";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
-import { viewIdentityFromPath } from "@stella/views/paths";
+import { conversationViewRelPath, viewDataPath } from "@stella/views/paths";
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
@@ -121,25 +121,38 @@ const viewRow = (view: IndexedView): FileRow => ({
   view,
 });
 
-/** The indexed view (`<conversation>/<slug>`) a Drive file is the source or data copy of, if any. */
-const viewCopyOf = (path: string): string | null => {
-  const identity = viewIdentityFromPath(path.replace(/\.data\.json$/iu, ".view.tsx"));
-  return identity ? `${identity.conversationId}/${identity.slug}` : null;
+const samePath = (path: string): string => path.replace(/\\/gu, "/");
+
+/**
+ * Every file that is an indexed view's own source or data: the path the index has for it (a
+ * computer's or the Drive's, flat legacy paths included) and the Drive copy the cloud keeps at
+ * `outputs/views/<conversation>/<slug>.view.tsx`, each with its `.data.json`. Exact paths only, so
+ * an archive of views elsewhere in the Drive stays an ordinary file.
+ */
+const viewFilePaths = (views: readonly IndexedView[]): Set<string> => {
+  const paths = new Set<string>();
+  for (const view of views) {
+    const drive = view.conversationId.trim() ? conversationViewRelPath(view.conversationId.trim(), view.slug) : `outputs/views/${view.slug}.view.tsx`;
+    for (const file of [view.filePath, drive]) {
+      if (!file) continue;
+      paths.add(samePath(file));
+      paths.add(samePath(viewDataPath(file)));
+    }
+  }
+  return paths;
 };
 
 /**
  * FilesSection's entries (the conversation's own files, and the Drive's) as the page's rows, with
- * `views` (the ones listed here) as rows of their own. A copy of any view the account indexes
- * (`indexed`, Apps' included), in the Drive or on this device, is left out: it opens as the view.
+ * `views` (the ones listed here) as rows of their own. The source and data files of any view the
+ * account indexes (`indexed`, Apps' included), in the Drive or on this device, are left out: they
+ * open as the view.
  */
-export function fileRows(local: readonly FileEntry[], drive: readonly DriveListing[], views: readonly IndexedView[] = [], indexed: ReadonlySet<string> = new Set()): FileRow[] {
+export function fileRows(local: readonly FileEntry[], drive: readonly DriveListing[], views: readonly IndexedView[] = [], indexed: readonly IndexedView[] = []): FileRow[] {
   const inDrive = new Set(drive.map((file) => file.path));
   const rows: FileRow[] = views.map(viewRow);
-  const isIndexedCopy = (path: string | null | undefined): boolean => {
-    if (!path || indexed.size === 0) return false;
-    const copyOf = viewCopyOf(path);
-    return copyOf !== null && indexed.has(copyOf);
-  };
+  const viewFiles = viewFilePaths(indexed);
+  const isIndexedCopy = (path: string | null | undefined): boolean => Boolean(path) && viewFiles.has(samePath(path!));
   for (const entry of local) {
     const cloud = entry.payload?.cloudDrivePath;
     if (cloud && inDrive.has(cloud)) continue;

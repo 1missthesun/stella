@@ -230,6 +230,7 @@
       "files": {
         "empty": "File yang dibuat atau dibagikan Stella akan muncul di sini.",
         "emptyFiltered": "Tidak ada file yang cocok.",
+        "loadFailed": "Sebagian file Anda tidak dapat dimuat.",
         "filterAll": "Semua file",
         "filterLabel": "Filter dan urutkan file",
         "searchPlaceholder": "Cari file",

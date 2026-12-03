@@ -232,6 +232,7 @@
       "files": {
         "empty": "קבצים ש-Stella יוצרת או משתפת יופיעו כאן.",
         "emptyFiltered": "אין קבצים תואמים.",
+        "loadFailed": "לא ניתן היה לטעון חלק מהקבצים שלך.",
         "filterAll": "כל הקבצים",
         "filterLabel": "סינון ומיון קבצים",
         "searchPlaceholder": "חיפוש קבצים",

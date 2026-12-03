@@ -231,6 +231,7 @@
       "files": {
         "empty": "Filer som Stella lager eller deler, vises her.",
         "emptyFiltered": "Ingen filer samsvarer.",
+        "loadFailed": "Noen av filene dine kunne ikke lastes.",
         "filterAll": "Alle filer",
         "filterLabel": "Filtrer og sorter filer",
         "searchPlaceholder": "Søk i filer",

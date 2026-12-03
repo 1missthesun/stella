@@ -480,9 +480,12 @@ export const deleteAuthUser = async (): Promise<{
   if (!window.electronAPI) {
     const result = await authClient.deleteUser();
     if (result.error || result.data?.success !== true) {
-      throw new Error(
-        result.error?.message ||
-          `Account deletion was not recorded (HTTP ${result.error?.status ?? "unknown"}).`,
+      throw Object.assign(
+        new Error(
+          result.error?.message ||
+            `Account deletion was not recorded (HTTP ${result.error?.status ?? "unknown"}).`,
+        ),
+        { status: result.error?.status },
       );
     }
     scheduled = result.data.message !== "User deleted";

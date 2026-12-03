@@ -230,6 +230,7 @@
       "files": {
         "empty": "ไฟล์ที่ Stella สร้างหรือแชร์จะแสดงที่นี่",
         "emptyFiltered": "ไม่มีไฟล์ที่ตรงกัน",
+        "loadFailed": "โหลดไฟล์บางส่วนของคุณไม่สำเร็จ",
         "filterAll": "ไฟล์ทั้งหมด",
         "filterLabel": "กรองและจัดเรียงไฟล์",
         "searchPlaceholder": "ค้นหาไฟล์",

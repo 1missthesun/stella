@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { translateNow, useT } from "@/shared/i18n";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
-import { useBackendValue } from "@/platform/backend/use-backend-view";
+import { useBackendView } from "@/platform/backend/use-backend-view";
 import { forgetArtifactFileEntry, useFileEntries } from "@/features/workspace-display/files-index";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { removeCanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
@@ -183,13 +183,11 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   const session = useCloudConversationSession();
   const signedIn = session.isCloudConversationReady || Boolean(session.accountUser);
   const local = useFileEntries();
-  const driveValue = useBackendValue("drive.files", session.isCloudConversationReady ? DRIVE_VIEW_ARGS : "skip") as DriveListing[] | undefined;
-  const drive = driveValue ?? NO_DRIVE;
-  const indexedViews = useIndexedViews().value ?? NO_VIEWS;
-  const rows = useMemo(() => {
-    const listed = indexedViews.filter((view) => viewKindOf(view) !== "app");
-    return fileRows(local, drive, listed, new Set(indexedViews.map((view) => view.id)));
-  }, [drive, indexedViews, local]);
+  const driveState = useBackendView("drive.files", session.isCloudConversationReady ? DRIVE_VIEW_ARGS : "skip");
+  const drive = (driveState.value as DriveListing[] | undefined) ?? NO_DRIVE;
+  const viewsState = useIndexedViews();
+  const indexedViews = viewsState.value ?? NO_VIEWS;
+  const rows = useMemo(() => fileRows(local, drive, indexedViews.filter((view) => viewKindOf(view) !== "app"), indexedViews), [drive, indexedViews, local]);
   const mode = useFilesViewMode();
   const windowWidth = useWindowSize().w;
   const [measured, setMeasured] = useState<number | null>(null);
@@ -277,8 +275,10 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
   }, [allFilesLabel, folder]);
   useEffect(() => () => topBarOverride.set("files", null), []);
 
-  const loading = signedIn && driveValue === undefined && local.length === 0;
+  // Each source shows as soon as it arrives: one that is slow or failing never hides the others.
+  const loadFailed = (driveState.status === "error" && driveState.value === undefined) || (viewsState.status === "error" && viewsState.value === undefined);
   const hasAnything = rows.length > 0;
+  const loading = signedIn && !hasAnything && !loadFailed && (driveState.status === "loading" || viewsState.status === "loading");
   const folderGone = folder !== "" && !loading && !rows.some((row) => `${row.inFolder ?? ""}/`.startsWith(`${folder}/`));
   useEffect(() => {
     if (folderGone) setFolder("");
@@ -296,12 +296,17 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
       </col>
     );
   }
-  if (!hasAnything) return <EmptyState id="phone-files-empty" motif="files" message={t("mobile.activityHub.files.empty")} bottom={bottom} live={active} />;
+  if (!hasAnything) return <EmptyState id="phone-files-empty" motif="files" message={t(loadFailed ? "mobile.activityHub.files.loadFailed" : "mobile.activityHub.files.empty")} bottom={bottom} live={active} />;
 
   return (
     <col id="phone-files" grow={1} minH={0} w="full">
       <col id="phone-files-scroll" scrollY grow={1} minH={0} px={GUTTER} pb={SEARCH_STACK_HEIGHT + bottom + 28} onSize={(size) => setMeasured((w) => (w !== null && Math.abs(w - (size.w - GUTTER * 2)) < 0.5 ? w : size.w - GUTTER * 2))}>
         {folder === "" && presentTypes.length > 1 ? <TypeStrip options={typeOptions} value={activeType} onChange={setTypeFilter} /> : null}
+        {loadFailed ? (
+          <text id="phone-files-load-failed" {...EMPTY_FILTERED} color={c.textMuted} pt={4} pb={8}>
+            {t("mobile.activityHub.files.loadFailed")}
+          </text>
+        ) : null}
         {items.length === 0 ? (
           <text {...EMPTY_FILTERED} color={c.textMuted} textAlign="center" py={48}>
             {filtering ? t("mobile.activityHub.files.emptyFiltered") : t("mobile.activityHub.files.empty")}

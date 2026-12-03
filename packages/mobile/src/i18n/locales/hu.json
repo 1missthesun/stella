@@ -231,6 +231,7 @@
       "files": {
         "empty": "Itt jelennek meg a fájlok, amelyeket Stella készít vagy megoszt.",
         "emptyFiltered": "Nincs egyező fájl.",
+        "loadFailed": "Néhány fájlodat nem sikerült betölteni.",
         "filterAll": "Minden fájl",
         "filterLabel": "Fájlok szűrése és rendezése",
         "searchPlaceholder": "Fájlok keresése",

@@ -231,6 +231,7 @@
       "files": {
         "empty": "Stellan tekemät tai jakamat tiedostot näkyvät täällä.",
         "emptyFiltered": "Mikään tiedosto ei vastaa hakua.",
+        "loadFailed": "Joitakin tiedostojasi ei voitu ladata.",
         "filterAll": "Kaikki tiedostot",
         "filterLabel": "Suodata ja lajittele tiedostot",
         "searchPlaceholder": "Hae tiedostoja",

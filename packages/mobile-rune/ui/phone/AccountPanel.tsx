@@ -212,22 +212,28 @@ function AccountRoot({
     let scheduled: boolean;
     let appleManual: boolean;
     try {
-      // Withdrawn first: the account's saved-logins roster and push need the session.
-      await leaveAccount();
+      // Nothing on the phone changes until the server has recorded the deletion: a failed
+      // request leaves the account, its saved-logins keys and its chats exactly as they were.
       ({ scheduled, appleManual } = await deleteAuthUser());
     } catch (e) {
       setDeleting(false);
-      const retry = await phoneSheet({
+      // An expired session can't ask for deletion: signing in again is the way forward.
+      const expired = (e as { status?: unknown } | null)?.status === 401;
+      const next = await phoneSheet({
         title: t("mobile.settings.deleteFailedTitle"),
         message: `${t("mobile.settings.deleteFailedBody")}\n\n${errorText(e)}`,
-        actions: [{ id: "retry", label: t("mobile.settings.deleteRetry") }],
-        destructive: "retry",
+        actions: [expired ? { id: "signIn", label: t("mobile.settings.signIn") } : { id: "retry", label: t("mobile.settings.deleteRetry") }],
+        ...(expired ? {} : { destructive: "retry" }),
         cancel: t("mobile.common.cancel"),
         alert: true,
       });
-      if (retry === "retry") await runDelete();
+      if (next === "retry") await runDelete();
+      if (next === "signIn") await signOut();
       return;
     }
+    // Recorded: the server has signed every device out and dropped its push sessions. What's
+    // left is this phone's own copy: saved-logins keys, the push token and cached chats.
+    await leaveAccount().catch(() => undefined);
     clearCachedToken();
     accountHintChanged();
     setDeleting(false);

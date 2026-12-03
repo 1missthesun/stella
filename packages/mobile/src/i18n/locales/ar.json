@@ -235,6 +235,7 @@
       "files": {
         "empty": "ستظهر هنا الملفات التي تنشئها Stella أو تشاركها.",
         "emptyFiltered": "لا توجد ملفات مطابقة.",
+        "loadFailed": "تعذّر تحميل بعض ملفاتك.",
         "filterAll": "كل الملفات",
         "filterLabel": "تصفية الملفات وترتيبها",
         "searchPlaceholder": "البحث في الملفات",

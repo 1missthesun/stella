@@ -231,6 +231,7 @@
       "files": {
         "empty": "Filer som Stella skapar eller delar visas här.",
         "emptyFiltered": "Inga filer matchar.",
+        "loadFailed": "Några av dina filer kunde inte läsas in.",
         "filterAll": "Alla filer",
         "filterLabel": "Filtrera och sortera filer",
         "searchPlaceholder": "Sök filer",

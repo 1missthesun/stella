@@ -231,6 +231,7 @@
       "files": {
         "empty": "Bestanden die Stella maakt of deelt, verschijnen hier.",
         "emptyFiltered": "Geen bestanden gevonden.",
+        "loadFailed": "Sommige van je bestanden konden niet worden geladen.",
         "filterAll": "Alle bestanden",
         "filterLabel": "Bestanden filteren en sorteren",
         "searchPlaceholder": "Bestanden zoeken",

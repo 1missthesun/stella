@@ -231,6 +231,7 @@
       "files": {
         "empty": "Files from Stella show up here.",
         "emptyFiltered": "No files match.",
+        "loadFailed": "Couldn’t load some of your files.",
         "filterAll": "All files",
         "filterLabel": "Filter and sort files",
         "searchPlaceholder": "Search files",

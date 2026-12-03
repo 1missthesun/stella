@@ -232,6 +232,7 @@
       "files": {
         "empty": "Fișierele pe care Stella le creează sau le partajează vor apărea aici.",
         "emptyFiltered": "Niciun fișier nu se potrivește.",
+        "loadFailed": "Unele dintre fișierele tale nu au putut fi încărcate.",
         "filterAll": "Toate fișierele",
         "filterLabel": "Filtrează și sortează fișierele",
         "searchPlaceholder": "Caută fișiere",

@@ -230,6 +230,7 @@
       "files": {
         "empty": "Stella 创建或分享的文件会显示在这里。",
         "emptyFiltered": "没有匹配的文件。",
+        "loadFailed": "部分文件无法加载。",
         "filterAll": "所有文件",
         "filterLabel": "筛选和排序文件",
         "searchPlaceholder": "搜索文件",

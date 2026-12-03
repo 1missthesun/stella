@@ -230,6 +230,7 @@
       "files": {
         "empty": "Các tệp Stella tạo hoặc chia sẻ sẽ hiển thị ở đây.",
         "emptyFiltered": "Không có tệp nào khớp.",
+        "loadFailed": "Không tải được một số tệp của bạn.",
         "filterAll": "Tất cả tệp",
         "filterLabel": "Lọc và sắp xếp tệp",
         "searchPlaceholder": "Tìm tệp",

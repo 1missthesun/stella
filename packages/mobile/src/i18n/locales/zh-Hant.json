@@ -230,6 +230,7 @@
       "files": {
         "empty": "Stella 建立或分享的檔案會顯示在這裡。",
         "emptyFiltered": "沒有相符的檔案。",
+        "loadFailed": "部分檔案無法載入。",
         "filterAll": "所有檔案",
         "filterLabel": "篩選與排序檔案",
         "searchPlaceholder": "搜尋檔案",

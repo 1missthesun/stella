@@ -231,6 +231,7 @@
       "files": {
         "empty": "Stella’nın oluşturduğu veya paylaştığı dosyalar burada görünecek.",
         "emptyFiltered": "Eşleşen dosya yok.",
+        "loadFailed": "Dosyalarınızın bazıları yüklenemedi.",
         "filterAll": "Tüm dosyalar",
         "filterLabel": "Dosyaları filtrele ve sırala",
         "searchPlaceholder": "Dosyalarda ara",

@@ -233,6 +233,7 @@
       "files": {
         "empty": "Zde se zobrazí soubory, které Stella vytvoří nebo sdílí.",
         "emptyFiltered": "Žádné soubory neodpovídají.",
+        "loadFailed": "Některé vaše soubory se nepodařilo načíst.",
         "filterAll": "Všechny soubory",
         "filterLabel": "Filtrovat a řadit soubory",
         "searchPlaceholder": "Hledat soubory",

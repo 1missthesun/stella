@@ -232,6 +232,7 @@
       "files": {
         "empty": "Aquí aparecerán los archivos que Stella cree o comparta.",
         "emptyFiltered": "Ningún archivo coincide.",
+        "loadFailed": "No se pudieron cargar algunos de tus archivos.",
         "filterAll": "Todos los archivos",
         "filterLabel": "Filtrar y ordenar archivos",
         "searchPlaceholder": "Buscar archivos",

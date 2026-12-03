@@ -230,6 +230,7 @@
       "files": {
         "empty": "Stella が作成・共有したファイルはここに表示されます。",
         "emptyFiltered": "一致するファイルはありません。",
+        "loadFailed": "一部のファイルを読み込めませんでした。",
         "filterAll": "すべてのファイル",
         "filterLabel": "ファイルの絞り込みと並べ替え",
         "searchPlaceholder": "ファイルを検索",

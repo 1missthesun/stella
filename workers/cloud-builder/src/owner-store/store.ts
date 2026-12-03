@@ -7,12 +7,6 @@ import {
   type LiveClientFrame,
   type LiveServerFrame,
 } from "@stella/contracts/backend/protocol";
-import {
-  diffLiveRows,
-  liveRowKeys,
-  type LivePatch,
-  type LiveRowsSnapshot,
-} from "@stella/contracts/backend/live-patch";
 import { forkAbortTimer } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import { RpcError, toBackendError, unknownOperation } from "./errors.js";
 import { sessionRevokedBy, type SessionRevocations } from "../session-revocation.js";
@@ -106,13 +100,6 @@ const PLATFORM_DDL = [
      hash TEXT,
      PRIMARY KEY (conn_id, sub_id)
    )`,
-  // The rows a keyed list view last went out with, per view, args and caller, so the next change can go as a patch.
-  `CREATE TABLE IF NOT EXISTS owner_live_snapshots (
-     eval_key TEXT PRIMARY KEY,
-     view TEXT NOT NULL,
-     hash TEXT NOT NULL,
-     rows TEXT NOT NULL
-   )`,
 ];
 
 /**
@@ -145,16 +132,6 @@ type LiveAttachment = {
   closed?: true;
   /** Compact JSON map `{ [subId]: hash }` kept in Hibernation attachment to avoid SQLite hash writes. */
   hashes?: string;
-  /** The client takes keyed list views as patches. */
-  patch?: true;
-};
-
-type ViewSnapshot = { hash: string; rows: LiveRowsSnapshot };
-
-const rowsSnapshot = (value: unknown, key: string): LiveRowsSnapshot | null => {
-  if (!Array.isArray(value)) return null;
-  const keys = liveRowKeys(value, key);
-  return keys ? { keys, hashes: value.map((row) => valueHash(JSON.stringify(row))) } : null;
 };
 
 const parseAttachmentHashes = (raw: string | undefined): Record<string, string> => {
@@ -290,8 +267,6 @@ export class OwnerStore {
   private readonly queryTables = new Map<string, string[]>();
   private readonly writeTables = new Map<string, string[] | null>();
   private readonly viewDeps = new Map<string, ViewDeps>();
-  /** `owner_live_snapshots` rows read so far, by eval key (null: none kept). */
-  private readonly viewSnapshots = new Map<string, ViewSnapshot | null>();
   private readonly memory = new Map<string, unknown>();
 
   constructor(options: OwnerStoreOptions) {
@@ -818,7 +793,6 @@ export class OwnerStore {
               askAgainAtMs: this.liveReauthRetryAt(attempt, now),
             },
             ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
-            ...(attachment.patch ? { patch: true } : {}),
           };
           if (!trySerializeAttachment(socket, next)) {
             const { hashes: _dropped, ...withoutHashes } = next;
@@ -832,7 +806,6 @@ export class OwnerStore {
           caller,
           auth: { phase: "authenticated" },
           ...(attachment.hashes ? { hashes: attachment.hashes } : {}),
-          ...(attachment.patch ? { patch: true } : {}),
         };
         if (!trySerializeAttachment(socket, next)) {
           const { hashes: _dropped, ...withoutHashes } = next;
@@ -868,15 +841,10 @@ export class OwnerStore {
         });
         const hashes = parseAttachmentHashes(attachment.hashes);
         hashes[frame.id] = evaluated.hash;
-        const patchable = frame.patch === 1 || attachment.patch === true;
         const storedInAttachment = trySerializeAttachment(socket, {
           ...attachment,
-          ...(patchable ? { patch: true } : {}),
           hashes: JSON.stringify(hashes),
         });
-        if (!storedInAttachment && patchable && !attachment.patch) {
-          trySerializeAttachment(socket, { ...attachment, patch: true });
-        }
         const sqlHash = storedInAttachment ? null : evaluated.hash;
         if (
           !existing ||
@@ -913,15 +881,6 @@ export class OwnerStore {
             ? { t: "value", id: frame.id, value: evaluated.value }
             : { t: "error", id: frame.id, error: evaluated.error },
         );
-        const key = patchable ? this.registry.views.get(frame.view)?.key : undefined;
-        const rows = key && evaluated.ok ? rowsSnapshot(evaluated.value, key) : null;
-        if (rows) {
-          this.keepViewSnapshot(
-            `${frame.view}\u0000${argsJson}\u0000${attachment.caller.subject}`,
-            frame.view,
-            { hash: evaluated.hash, rows },
-          );
-        }
         return frame.view === "devices.list";
       }
       case "unsub": {
@@ -950,12 +909,10 @@ export class OwnerStore {
                   caller: attachment.caller,
                   ...(attachment.auth ? { auth: attachment.auth } : {}),
                   ...(attachment.closed ? { closed: true } : {}),
-                  ...(attachment.patch ? { patch: true } : {}),
                 };
             trySerializeAttachment(socket, next);
           }
         }
-        if (removedView) this.forgetUnwatchedSnapshots();
         return removedView === "devices.list";
       }
       default:
@@ -986,44 +943,6 @@ export class OwnerStore {
     for (const key of this.viewDeps.keys()) {
       if (key.startsWith(prefix)) this.viewDeps.delete(key);
     }
-    if (hadRows) this.forgetUnwatchedSnapshots();
-  }
-
-  /** What a keyed list view last went out with to patch-taking clients, or null when nothing is kept. */
-  private viewSnapshot(evalKey: string): ViewSnapshot | null {
-    const cached = this.viewSnapshots.get(evalKey);
-    if (cached !== undefined) return cached;
-    const row = this.sql
-      .exec<{ hash: string; rows: string }>("SELECT hash, rows FROM owner_live_snapshots WHERE eval_key = ?", evalKey)
-      .toArray()[0];
-    let snapshot: ViewSnapshot | null = null;
-    if (row) {
-      try {
-        snapshot = { hash: row.hash, rows: JSON.parse(row.rows) as LiveRowsSnapshot };
-      } catch {
-        snapshot = null;
-      }
-    }
-    this.viewSnapshots.set(evalKey, snapshot);
-    return snapshot;
-  }
-
-  private keepViewSnapshot(evalKey: string, view: string, snapshot: ViewSnapshot): void {
-    if (this.viewSnapshot(evalKey)?.hash === snapshot.hash) return;
-    this.viewSnapshots.set(evalKey, snapshot);
-    this.sql.exec(
-      `INSERT INTO owner_live_snapshots (eval_key, view, hash, rows) VALUES (?, ?, ?, ?)
-       ON CONFLICT (eval_key) DO UPDATE SET view = excluded.view, hash = excluded.hash, rows = excluded.rows`,
-      evalKey,
-      view,
-      snapshot.hash,
-      JSON.stringify(snapshot.rows),
-    );
-  }
-
-  private forgetUnwatchedSnapshots(): void {
-    this.viewSnapshots.clear();
-    this.sql.exec("DELETE FROM owner_live_snapshots WHERE view NOT IN (SELECT view FROM owner_live_subs)");
   }
 
   flush(): void {
@@ -1083,11 +1002,6 @@ export class OwnerStore {
     const orphaned: string[] = [];
     const stats = { rowsRead: 0 };
     const evaluatedCache = new Map<string, EvaluatedView>();
-    // Per eval key: the change from what patch-taking clients last got, worked out once and kept once sent.
-    const keyedChanges = new Map<
-      string,
-      { view: string; hash: string; before: string | null; rows: LiveRowsSnapshot; patch: LivePatch | null; sent: boolean } | null
-    >();
     let totalSubs = 0;
     let rerun = 0;
     for (const [connId, subs] of subsByConn) {
@@ -1123,39 +1037,13 @@ export class OwnerStore {
         if (evaluated.hash === previousHash) continue;
         live.hashes[row.sub_id] = evaluated.hash;
         live.pendingHashUpdates.push({ row, hash: evaluated.hash });
-        let frame: LiveServerFrame = evaluated.ok
-          ? { t: "value", id: row.sub_id, value: evaluated.value }
-          : { t: "error", id: row.sub_id, error: evaluated.error };
-        if (evaluated.ok && live.attachment.patch) {
-          let change = keyedChanges.get(evalKey);
-          if (change === undefined) {
-            const key = this.registry.views.get(row.view)?.key;
-            const rows = key ? rowsSnapshot(evaluated.value, key) : null;
-            const before = rows ? this.viewSnapshot(evalKey) : null;
-            change = rows
-              ? {
-                  view: row.view,
-                  hash: evaluated.hash,
-                  before: before?.hash ?? null,
-                  rows,
-                  patch: before ? diffLiveRows(before.rows, evaluated.value as unknown[], rows, key!) : null,
-                  sent: false,
-                }
-              : null;
-            keyedChanges.set(evalKey, change);
-          }
-          if (change) {
-            change.sent = true;
-            if (change.patch && previousHash !== null && previousHash === change.before) {
-              frame = { t: "patch", id: row.sub_id, patch: change.patch };
-            }
-          }
-        }
-        this.send(live.socket, frame);
+        this.send(
+          live.socket,
+          evaluated.ok
+            ? { t: "value", id: row.sub_id, value: evaluated.value }
+            : { t: "error", id: row.sub_id, error: evaluated.error },
+        );
       }
-    }
-    for (const [evalKey, change] of keyedChanges) {
-      if (change?.sent) this.keepViewSnapshot(evalKey, change.view, { hash: change.hash, rows: change.rows });
     }
     for (const live of byConn.values()) {
       if (live.pendingHashUpdates.length === 0) continue;

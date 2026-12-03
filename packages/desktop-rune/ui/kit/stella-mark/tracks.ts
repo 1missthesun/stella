@@ -37,6 +37,13 @@ const round = (v: Pose): Pose => {
   return r;
 };
 
+/**
+ * The step Stella's status motion shares (her mark while it works, spinners, shimmering labels):
+ * on one beat, they all change on the same frames, so a window full of them draws 20 frames a
+ * second rather than 20 for each.
+ */
+export const STATUS_STEP_MS = 50;
+
 /** How long a stepped value takes to jump: short enough that a frame almost never lands inside it. */
 const JUMP_S = 1e-6;
 const F32_ULP_NEAR_1 = 2 ** -24;
@@ -46,6 +53,9 @@ const F32_ULP_NEAR_1 = 2 ** -24;
  * it asks for a frame only when the value changes. Repeating loops wrap to the first value;
  * one-shots hold the last. Nothing moves when every value is the same: `null`, and the caller
  * shows `values[0]` as plain props.
+ *
+ * It starts on the window's beat of `stepMs` (`beat`), so every stepped loop at the same rate
+ * (Stella's mark, each spinner) steps on the same frames.
  *
  * Each hold is two equal beats (so the engine sleeps through it) and a tiny jump to the next.
  * The engine wakes exactly where a hold ends, so its frame samples inside the jump: the jump
@@ -75,5 +85,5 @@ export function steppedLoop(values: readonly Pose[], stepMs: number, opts: { rep
     push(start, run.v);
     push(i + 1 < runs.length ? end - jump : 1, run.v);
   });
-  return { kind: "sequence", essential: true, period, ease: "step", ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
+  return { kind: "sequence", essential: true, period, ease: "step", beat: stepMs / 1000, ...(opts.repeat ? {} : { times: 1 }), ...(opts.origin ? { origin: opts.origin } : {}), frames };
 }

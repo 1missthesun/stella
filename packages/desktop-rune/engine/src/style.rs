@@ -499,6 +499,9 @@ fn sequence(e: El, l: &crate::props::LoopP) -> El {
     if let Some(d) = l.delay {
         seq = seq.delay(d as f64);
     }
+    if let Some(b) = l.beat {
+        seq = seq.on_beat(f64::from(b));
+    }
     e.sequence(seq)
 }
 

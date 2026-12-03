@@ -28,6 +28,8 @@ export type Loop = {
   ease?: "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "step";
   /** A status indicator (working dots, a spinner, a progress bar, Stella's mark): keeps playing when the system asks for reduced motion, as the system's own spinners do. Only Stella's Reduce motion set to On stills it. */
   essential?: boolean;
+  /** `sequence`: starts on the animation clock's next multiple of this many seconds, so sequences on the same beat change on the same frames (one frame for all, not one each). */
+  beat?: number;
 };
 export type Cursor =
   | "default" | "pointer" | "text" | "grab" | "grabbing" | "notAllowed" | "move"

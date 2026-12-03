@@ -430,6 +430,10 @@ pub struct LoopP {
     /// A status indicator's loop: plays on under the system's reduced motion (`motion.rs`).
     #[serde(default)]
     pub essential: bool,
+    /// A `sequence` starts on the animation clock's next multiple of this many seconds, so
+    /// sequences on the same beat step on the same frames (`Sequence::on_beat`).
+    #[serde(default)]
+    pub beat: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]

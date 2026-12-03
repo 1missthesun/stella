@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useExclusiveAnimation } from "@/shared/hooks/use-exclusive-animation";
+import { STATUS_STEP_MS, steppedLoop } from "../kit/stella-mark/tracks";
 import { useTokens } from "../theme";
-import type { Frame } from "../rune";
 
 export const CHAT_ACTIVITY_SHIMMER_GROUP = "chat-activity";
 const SHIMMER_WINDOW_FRACTION = 0.44;
@@ -32,21 +32,16 @@ export function TextShimmer({ text, look, active = true, durationMs, exclusiveGr
     if (!width) return null;
     const sweep = Math.min(2200, Math.max(1400, duration * 0.85));
     const rest = Math.max(3000, duration * 1.5);
-    const period = (sweep + rest) / 1000;
-    const span = sweep / (sweep + rest);
+    // One place per status step, on the beat Stella's mark and spinners step on: swept at the
+    // display's rate it drew every frame of the sweep (120 a second on a 120 Hz screen) for a
+    // highlight whose soft edges hide a step. The rest is one held place, so the engine sleeps.
+    const sweepSteps = Math.round(sweep / STATUS_STEP_MS);
+    const steps = sweepSteps + Math.round(rest / STATUS_STEP_MS);
     const win = width * SHIMMER_WINDOW_FRACTION;
-    const steps = 16;
-    const window: Frame[] = [];
-    const inner: Frame[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const p = easeInOut(i / steps);
-      const x = -win + p * (width + win);
-      window.push({ at: (i / steps) * span, x });
-      inner.push({ at: (i / steps) * span, x: -x });
-    }
-    window.push({ at: 1, x: width });
-    inner.push({ at: 1, x: -width });
-    return { window: { kind: "sequence" as const, essential: true, period, ease: "linear" as const, frames: window }, inner: { kind: "sequence" as const, essential: true, period, ease: "linear" as const, frames: inner } };
+    const xs = Array.from({ length: steps }, (_, k) => (k <= sweepSteps ? -win + easeInOut(k / sweepSteps) * (width + win) : width));
+    const window = steppedLoop(xs.map((x) => ({ x })), STATUS_STEP_MS, { repeat: true });
+    const inner = steppedLoop(xs.map((x) => ({ x: -x })), STATUS_STEP_MS, { repeat: true });
+    return window && inner ? { window, inner } : null;
   }, [duration, width]);
   return (
     <box onSize={(r) => setWidth(Math.round(r.w))} maxW="full" minW={0} clip={0}>

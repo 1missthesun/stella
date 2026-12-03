@@ -461,8 +461,9 @@ async function start() {
   // STELLA_RUNTIME_AOT=0 / STELLA_RUNTIME_BYTECODE=0 / STELLA_RUNTIME_FROM_SOURCE=1 pick how the runtime worker runs.
   // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
   // virtual one a proof plays speech into; PULSE_SOURCE does the same for Pulse clients (the media page's
-  // browser microphone, which dictation falls back to), so neither path can reach the real microphone.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$)/.test(key) && value) env[key] = value;
+  // browser microphone, which dictation falls back to), so neither path can reach the real microphone;
+  // PULSE_SINK sends the media page's sound (WebKit plays through Pulse) to one sink, e.g. a null sink a proof records.
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|PULSE_SOURCE$|PULSE_SINK$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";

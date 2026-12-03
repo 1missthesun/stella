@@ -763,6 +763,11 @@ fn ensure_gtk(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) ->
         return Ok(());
     }
     gtk::glib::set_prgname(Some("electron"));
+    // The prgname names the AT-SPI application; the application name names the pages' sound streams
+    // (WebKit hands it to its page processes, and GStreamer's Pulse sink uses it). Left unset it falls
+    // back to "electron", which PipeWire's stream-restore shares with every Electron app, so muting any
+    // of them once in a mixer muted read-aloud, voice and cues for good.
+    gtk::glib::set_application_name("Stella");
     let backend = std::env::var_os("GDK_BACKEND");
     // NVIDIA's GL driver crashes the page's process (SIGFPE in libnvidia-eglcore, under GStreamer's
     // GL framebuffer) when WebKit plays a video through its GL sink, in any WebKitGTK app on X11 or

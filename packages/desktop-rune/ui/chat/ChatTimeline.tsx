@@ -426,14 +426,20 @@ export const ChatTimeline = memo(function ChatTimeline({
 }: ChatTimelineProps) {
   const t = useT();
   const tokens = useTokens();
-  const { rows, olderPending } = useShownRows(incomingRows, conversationId);
+  const { rows, pending, olderPending } = useShownRows(incomingRows, conversationId);
   const [replyHandoffController] = useState(createReplyHandoffController);
   const askRecords = useConversationUserAskRecords(conversationId);
   const [indicatorVacated, setIndicatorVacated] = useState(false);
   const [tailFilled, setTailFilled] = useState(false);
   const tailPulledUp = Boolean(indicator && indicatorVacated && extraTail);
   const listItems = useMemo<TimelineListItem[]>(() => {
-    const items = buildChatTimelineItems({ rows, includeWorkingIndicator: Boolean(indicator), askRecords });
+    const items = buildChatTimelineItems({
+      rows,
+      includeWorkingIndicator: Boolean(indicator),
+      askRecords,
+      // The first draw holds only the newest rows, and a page of history may be on its way.
+      olderHidden: Boolean(hasOlderEvents) || pending,
+    });
     const timeHeaders = timestampHeaders(items.flatMap((item) => (item.type === "message" ? [{ id: item.id, timestampMs: item.row.timestampMs }] : [])));
     return items.map((item, index) => {
       const next = items[index + 1];
@@ -444,7 +450,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       const gapAfter = tailPulledUp && next.type === "working-indicator" ? gap - EXTRA_TAIL_GAP : gap;
       return item.type === "message" ? { ...item, gapAfter, timeHeaderMs } : { ...item, gapAfter };
     });
-  }, [askRecords, indicator, rows, tailPulledUp]);
+  }, [askRecords, hasOlderEvents, indicator, pending, rows, tailPulledUp]);
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];

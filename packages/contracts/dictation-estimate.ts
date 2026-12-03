@@ -198,8 +198,11 @@ export type SpokenEstimate = {
   source: "partial" | "speech";
 };
 
-/** How long the transcript of what was said so far should be. */
-export function estimateSpoken(tracker: SpeechTracker, partial: DictationPartial | null): SpokenEstimate {
+/**
+ * How long the transcript of what was said so far should be. `sentMs` is how much of the recording
+ * has gone to the relay (all of it, without one): what it has had long enough to answer.
+ */
+export function estimateSpoken(tracker: SpeechTracker, partial: DictationPartial | null, sentMs?: number): SpokenEstimate {
   const heard = partial?.text.trim() ?? "";
   const now = tracker.audioMs;
   const pressTail = tracker.voiceNow ? PRESS_TAIL_MS : 0;
@@ -211,8 +214,11 @@ export function estimateSpoken(tracker: SpeechTracker, partial: DictationPartial
   const spokenCovered = tracker.speechMs(0, covered) / 1000;
   // The speaker's own pace, leaning on the usual one until there is enough of theirs to go on.
   const pace = (heard.length + DICTATION_CHARS_PER_SPEECH_S * OWN_PACE_WEIGHT_S) / (spokenCovered + OWN_PACE_WEIGHT_S);
-  // Words still to come were said after the relay's last word, and recently enough that it may not have answered yet.
-  const tail = (tracker.speechMs(Math.max(covered, now - RELAY_SETTLE_MS), now) + pressTail) / 1000;
+  // Words still to come were said after the relay's last word, and after the audio it has had long enough to
+  // answer: the last moments before Send, or everything not sent yet when its stream fell behind (a slow
+  // connect). Speech it heard long ago without a new word wasn't words (noise read as voice).
+  const answered = Math.min(now, sentMs ?? now) - RELAY_SETTLE_MS;
+  const tail = (tracker.speechMs(Math.max(covered, answered), now) + pressTail) / 1000;
   return { heard, chars: heard.length + Math.round(tail * pace), source: "partial" };
 }
 

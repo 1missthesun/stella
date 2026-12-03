@@ -51,7 +51,7 @@ try {
   // A finished media job's file (a generated picture), saved on the phone for its card to show.
   (globalThis as { __stellaMediaOutputs?: unknown }).__stellaMediaOutputs = phoneMediaOutputs;
   onEngineEvent("appearance", (a: any) => {
-    dom.setAppearance({ dark: !!a.dark });
+    dom.setAppearance({ dark: !!a.dark, reducedMotion: a.reducedMotion === true });
     notePhoneAppearance(a);
   });
   // After a reload (app.reload, on switching servers) the engine's appearance is already settled
@@ -60,7 +60,7 @@ try {
     // The engine's drawer stage outlives a run too: the new one starts with it shut.
     command({ cmd: "stage", reset: true });
     void engine.appearance.get().then((a: any) => {
-      dom.setAppearance({ dark: !!a.dark });
+      dom.setAppearance({ dark: !!a.dark, reducedMotion: a.reducedMotion === true });
       notePhoneAppearance(a);
     }, () => {});
   }

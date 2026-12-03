@@ -111,7 +111,7 @@ fn view_inner(s: &Win, cx: &mut Cx<Win>) -> El {
         }
         root
     });
-    note_state(node, dark, safe, [cx.system_reduced_transparency(), cx.system_increased_contrast(), cx.system_contrast().is_some()]);
+    note_state(node, dark, safe, [cx.system_reduced_transparency(), cx.system_increased_contrast(), cx.system_contrast().is_some(), cx.system_reduced_motion()]);
     // As in CSS, a change lands at once unless its element asks for motion (`motion`, `layout`).
     let root = root.motion(rune::Spring::NONE);
     root.on_layout(move |s: &mut Win, r: [f32; 4]| {
@@ -141,7 +141,7 @@ thread_local! {
     static KEYBOARD_LIVE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     /// Elements with a `keyboard` prop, rebuilt whenever the live keyboard moves.
     static RIDERS: std::cell::RefCell<std::collections::HashSet<u32>> = std::cell::RefCell::new(std::collections::HashSet::new());
-    static A11Y: std::cell::Cell<[bool; 3]> = const { std::cell::Cell::new([false; 3]) };
+    static A11Y: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
     static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
@@ -152,10 +152,11 @@ pub fn system_dark() -> Option<bool> {
 /// What `appearance.get` answers and `appearance` events carry, plus the phone's insets.
 pub fn appearance() -> serde_json::Value {
     let [t, r, b, l] = SAFE.with(|s| s.get());
-    let [reduce_transparency, increase_contrast, forced_colors] = A11Y.with(|a| a.get());
+    let [reduce_transparency, increase_contrast, forced_colors, reduced_motion] = A11Y.with(|a| a.get());
     json!({
         "dark": system_dark().unwrap_or(false),
         "accentColor": null,
+        "reducedMotion": reduced_motion,
         "reduceTransparency": reduce_transparency,
         "increaseContrast": increase_contrast,
         "forcedColors": forced_colors,
@@ -165,7 +166,7 @@ pub fn appearance() -> serde_json::Value {
     })
 }
 
-fn note_state(_node: u32, dark: bool, safe: [f32; 4], a11y: [bool; 3]) {
+fn note_state(_node: u32, dark: bool, safe: [f32; 4], a11y: [bool; 4]) {
     let safe_changed = SAFE.with(|s| s.replace(safe)) != safe;
     let a11y_changed = A11Y.with(|a| a.replace(a11y)) != a11y;
     let scale = crate::text::system_scale();

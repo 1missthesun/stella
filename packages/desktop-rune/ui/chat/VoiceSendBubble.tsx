@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_DITHER_FPS, voiceDitherPath, type DitherClear } from "@stella/contracts/voice-dither";
 import type { HostElement } from "../../host/reconciler";
-import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
+import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import type { VoiceRowState } from "@/features/chat/conversation-row-types";
 import { voiceSends } from "@/features/dictation/services/voice-sends";
 import { useT } from "@/shared/i18n";
@@ -33,7 +33,7 @@ export const WAVE_OUT_MS = 110;
  */
 function VoiceDither({ w, h, clear }: { w: number; h: number; clear: DitherClear | null }) {
   const tokens = useTokens();
-  const still = useInterfacePreferences().reduceMotion === "on";
+  const still = useReducedMotion();
   const vector = useRef<HostElement | null>(null);
   const color = tokens.c.chatUserBubbleText;
   const clearKey = clear ? `${clear.x},${clear.y},${clear.w},${clear.h}` : "";
@@ -54,12 +54,15 @@ function VoiceDither({ w, h, clear }: { w: number; h: number; clear: DitherClear
  * A sent dictation's bubble while its transcript isn't in (`voiceSends`): laid out with text as
  * long as the message is expected to be (`shape`, drawn as nothing, its four-line clamp and Show
  * more included), so the bubble already has the message's size, and filled with the dither
- * waveform and a quiet "Transcribing…". A failed one shows Retry on the same footprint.
+ * waveform and a quiet "Transcribing…". A failed one shows Retry, whose own size it reports
+ * (`onRetrySize`) so the bubble is never smaller than it. `size`, the field's size when the row
+ * already knows it, draws the field in the same frame as the bubble rather than a layout later.
  */
-export function VoicePlaceholder({ id, shape, h, overflows, fading = false, failed = false }: { id: string; shape: string; h?: number; overflows?: boolean; fading?: boolean; failed?: boolean }) {
+export function VoicePlaceholder({ id, shape, h, size, overflows, fading = false, failed = false, onRetrySize }: { id: string; shape: string; h?: number; size?: { w: number; h: number }; overflows?: boolean; fading?: boolean; failed?: boolean; onRetrySize?: (size: { w: number; h: number }) => void }) {
   const t = useT();
   const tokens = useTokens();
-  const [field, setField] = useState<{ w: number; h: number } | null>(null);
+  const [measured, setField] = useState<{ w: number; h: number } | null>(null);
+  const field = size ? { w: Math.round(size.w), h: Math.round(size.h) } : measured;
   const [labelW, setLabelW] = useState(0);
   const label = t("app.chat.composer.transcribing");
   const fits = field !== null && labelW > 0 && labelW + LABEL_ROOM <= field.w;
@@ -70,7 +73,9 @@ export function VoicePlaceholder({ id, shape, h, overflows, fading = false, fail
       <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} onSize={(r) => setField({ w: Math.round(r.w), h: Math.round(r.h) })}>
         {failed ? (
           <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center>
-            <VoiceRetry id={id} />
+            <box shrink={false} onSize={onRetrySize ? (r) => onRetrySize({ w: Math.ceil(r.w), h: Math.ceil(r.h) }) : undefined}>
+              <VoiceRetry id={id} />
+            </box>
           </box>
         ) : (
           <box key="field" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert role="img" label={t("features.dictation.voiceBubble.transcribing")} exit={GONE_AT_ONCE} opacity={fading ? 0 : 1} motion={{ dur: WAVE_OUT_MS / 1000, bounce: 0 }}>

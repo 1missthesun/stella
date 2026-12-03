@@ -495,12 +495,12 @@ Scripts send the service token from `STELLA_CF_ACCESS_CLIENT_ID` and
 `STELLA_CF_ACCESS_CLIENT_SECRET` when they are set. On the owner's Mac they are in the
 keychain (services `stella-prod-cf-access-client-id` and
 `stella-prod-cf-access-client-secret`, and the prod admin bearer under
-`stella-prod-admin-api-secret`, all under the same keychain account, as below):
+`stella-prod-admin-api-secret`):
 
 ```bash
-export STELLA_CF_ACCESS_CLIENT_ID="$(security find-generic-password -s stella-prod-cf-access-client-id -a rahul -w)"
-export STELLA_CF_ACCESS_CLIENT_SECRET="$(security find-generic-password -s stella-prod-cf-access-client-secret -a rahul -w)"
-export STELLA_ADMIN_API_SECRET="$(security find-generic-password -s stella-prod-admin-api-secret -a rahul -w)"
+export STELLA_CF_ACCESS_CLIENT_ID="$(security find-generic-password -s stella-prod-cf-access-client-id -w)"
+export STELLA_CF_ACCESS_CLIENT_SECRET="$(security find-generic-password -s stella-prod-cf-access-client-secret -w)"
+export STELLA_ADMIN_API_SECRET="$(security find-generic-password -s stella-prod-admin-api-secret -w)"
 curl -s -H "CF-Access-Client-Id: $STELLA_CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $STELLA_CF_ACCESS_CLIENT_SECRET" \
   -H "Authorization: Bearer $STELLA_ADMIN_API_SECRET" "https://auth.stella.sh/api/admin/owners/top?limit=5"
 ```

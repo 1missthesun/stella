@@ -19,7 +19,8 @@ import {
   type SendState,
 } from "@stella/contracts/send-state";
 import { isWebShell } from "./cloud-composer-store";
-import { rememberSentMessageId } from "./sent-message-ids";
+import { journalUserMessageId, rememberSentMessageId } from "./sent-message-ids";
+import { sentPlaces } from "@/features/chat/lib/sent-places";
 import { pendingStops } from "./pending-stops";
 
 export type CloudConversationOutboxAuthority = {
@@ -679,6 +680,10 @@ const createPendingPrompts = (
       if (!found) return null;
       const send = transitionSend(found.send, event);
       if (!send) return null;
+      // Its record comes back under the dispatch id, maybe before the send is matched to it.
+      if (bindings.dispatchId) {
+        sentPlaces.recordedAs(bindings.conversationId ?? found.conversationId, clientMsgId, bindings.dispatchId);
+      }
       const settled = send.kind === "settled";
       let next: PendingPrompt = { ...found, ...bindings, send };
       if (settled && stopPendingIn(found.send) && keepUnconfirmedStop && !keepUnconfirmedStop(next)) {
@@ -797,6 +802,7 @@ const createPendingPrompts = (
         if (stopPendingIn(entry.send) && keepUnconfirmedStop && !keepUnconfirmedStop(entry)) continue;
         if (record.kind === "message" && record.role === "user") {
           rememberSentMessageId(record, entry.clientMsgId);
+          sentPlaces.recordedAs(entry.conversationId, entry.clientMsgId, journalUserMessageId(record));
         }
         try {
           if (!entry.durable || outbox.remove(entry)) {

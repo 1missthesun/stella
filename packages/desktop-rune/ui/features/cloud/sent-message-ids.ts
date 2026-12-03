@@ -7,7 +7,7 @@ import type { JournalMessageRecord } from "@stella/contracts/conversation-protoc
 // remembered here and the message keeps the client's id for the rest of the session.
 const clientIdByJournalId = new Map<string, string>();
 
-const journalUserMessageId = (record: JournalMessageRecord): string =>
+export const journalUserMessageId = (record: JournalMessageRecord): string =>
   record.clientMsgId ?? `cloud:${record.turnId}:message:${record.seq}`;
 
 export const rememberSentMessageId = (

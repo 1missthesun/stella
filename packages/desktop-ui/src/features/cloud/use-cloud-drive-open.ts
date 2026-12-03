@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import type { ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { cloudDriveEntry, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { driveFolderExists } from "@/features/cloud/drive-folder";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { showToast } from "@/ui/toast";
 
@@ -17,10 +18,26 @@ export const conversationFileOpenKind = (
     : "cloud-signed-url";
 };
 
+/**
+ * A linked Drive path (`kind: "link"`) opens as what the Drive says it is: a folder when something is
+ * stored under it, else a file, whatever its name suggests (`reports/README`, `proof/v1.2`).
+ */
+const resolveLinkedDrivePath = async (entry: ConversationFileEntry): Promise<ConversationFileEntry> => {
+  const file = entry.cloudDriveFile;
+  if (file?.kind !== "link") return entry;
+  const owner = entry.payload.cloudDriveOwner ?? null;
+  const folder = await driveFolderExists(file.path, owner);
+  if (folder === null) return entry;
+  const { kind: _link, ...rest } = file;
+  const resolved = cloudDriveEntry(folder ? { ...rest, kind: "folder" } : rest, entry.timestamp, owner);
+  return { ...resolved, ...(entry.set ? { set: entry.set } : {}) };
+};
+
 export const openConversationFile = async (
-  entry: ConversationFileEntry,
+  linked: ConversationFileEntry,
   onOpened?: () => void,
 ): Promise<boolean> => {
+  const entry = await resolveLinkedDrivePath(linked);
   const kind = conversationFileOpenKind(entry);
   if (kind === "local") {
     openDisplayPayloadTab(entry.payload);

@@ -696,7 +696,7 @@ export const AssistantMessageRow = memo(
         ...(canvasDrivePath ? [canvasDrivePath] : []),
       ]),
     ];
-    const driveCards = useDriveEvidenceCards(
+    const { cards: driveCards } = useDriveEvidenceCards(
       linkedDrivePaths.filter(
         (drivePath) => replyAttachmentPlacement(drivePath) === "media",
       ),

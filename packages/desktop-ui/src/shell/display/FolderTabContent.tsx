@@ -7,6 +7,9 @@ import { DisplayTabIcon } from "@/features/workspace-display/icons";
 import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
 import { PreviewProblem } from "./preview-states";
+import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
+import { listDriveFolder } from "@/features/cloud/drive-folder";
 import "./folder-tab.css";
 
 const formatSize = (bytes: number): string => {
@@ -29,7 +32,8 @@ type LoadState =
   | { status: "ready"; listing: DisplayFolderListing }
   | { status: "failed"; error: string };
 
-export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
+/** With `drive`, `folderPath` is a Stella Drive folder (a reply's folder link), from the paired computer's own Drive when `owner` names its chat. */
+export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; drive?: { owner: string | null } }) => {
   const t = useT();
   const [trail, setTrail] = useState<string[]>([folderPath]);
   const current = trail[trail.length - 1] ?? folderPath;
@@ -39,11 +43,13 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
   useEffect(() => {
     setTrail([folderPath]);
   }, [folderPath]);
+  const inDrive = drive !== undefined;
+  const owner = drive?.owner ?? null;
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    const list = window.electronAPI?.display?.listFolder;
+    const list = inDrive ? (path: string) => listDriveFolder(path, owner) : window.electronAPI?.display?.listFolder;
     if (!list) {
       setState({ status: "failed", error: t("shell.display.folder.failedBody") });
       return;
@@ -63,7 +69,7 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
     return () => {
       cancelled = true;
     };
-  }, [current, attempt, t]);
+  }, [current, attempt, t, inDrive, owner]);
 
   const openEntry = useCallback(
     (entry: DisplayFolderListing["entries"][number]) => {
@@ -71,9 +77,13 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
         setTrail((previous) => [...previous, entry.path]);
         return;
       }
+      if (inDrive) {
+        void openConversationFile(cloudDriveEntry({ path: entry.path, name: entry.name, sizeBytes: entry.sizeBytes, contentType: "application/octet-stream" }, entry.modifiedAt, owner));
+        return;
+      }
       openLocalPathOrExplain(entry.path);
     },
-    [],
+    [inDrive, owner],
   );
 
   const goUp = useCallback(() => {
@@ -102,7 +112,9 @@ export const FolderTabContent = ({ folderPath }: { folderPath: string }) => {
         <p className="folder-tab__subtitle">
           {state.status === "ready" && state.listing.deviceName
             ? t("shell.display.folder.onDevice", { device: state.listing.deviceName })
-            : current}
+            : inDrive
+              ? `Stella Drive / ${current}`
+              : current}
         </p>
       </div>
     </header>

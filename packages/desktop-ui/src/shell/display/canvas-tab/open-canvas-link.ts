@@ -26,6 +26,7 @@ export const openCanvasLink = (link: CanvasLink): void => {
             name: cloudWorldDriveName(link.path),
             sizeBytes: 0,
             contentType: "application/octet-stream",
+            kind: "link",
           },
           Date.now(),
         ),

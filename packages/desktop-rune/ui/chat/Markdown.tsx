@@ -92,7 +92,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
       if (filePath !== null) {
         const drivePath = driveLinkPath(filePath);
         if (drivePath) {
-          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now(), driveOwner));
+          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream", kind: "link" }, Date.now(), driveOwner));
           return;
         }
         return openLocal(filePath);

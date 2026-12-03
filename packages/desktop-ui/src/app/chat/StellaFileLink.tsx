@@ -37,6 +37,7 @@ const CloudDriveFileLink = ({
           name: cloudWorldDriveName(drivePath),
           sizeBytes: 0,
           contentType: "application/octet-stream",
+          kind: "link",
         },
         Date.now(),
       ),

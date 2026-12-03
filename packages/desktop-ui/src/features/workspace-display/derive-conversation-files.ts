@@ -33,6 +33,12 @@ export type CloudDriveConversationFile = {
   sizeBytes: number;
   contentType: string;
   stored?: boolean;
+  /**
+   * A Drive object is a file unless it says otherwise. `folder`: known to be one. `link`: a path a
+   * message linked to, which may name either; it reads as the path suggests (no extension, a
+   * folder) until opened, when the Drive itself says which (`openConversationFile`).
+   */
+  kind?: "folder" | "link";
 };
 
 const cloudDriveFilesFrom = (value: unknown): CloudDriveConversationFile[] => {
@@ -87,7 +93,8 @@ export const cloudDriveEntry = (
 ): ConversationFileEntry => {
   const iconPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
   // A folder opens as one, listing what is in it (FolderTabContent's Drive listing).
-  const typed = isDriveFolderPath(file.path)
+  const folder = file.kind === "folder" || (file.kind === "link" && isDriveFolderPath(file.path));
+  const typed = folder
     ? ({ kind: "folder", filePath: iconPath, title: file.name, createdAt: timestamp } as const)
     : displayPayloadForStellaFile(iconPath, timestamp);
   const payload: DisplayTabPayload =
@@ -151,6 +158,7 @@ export function deriveConversationFiles(
                 name: cloudWorldDriveName(drivePath),
                 sizeBytes: 0,
                 contentType: "application/octet-stream",
+                kind: "link",
               },
               event.timestamp,
             ),

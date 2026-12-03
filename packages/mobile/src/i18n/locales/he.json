@@ -983,6 +983,9 @@
       "description": "שימוש בזיכרונות שמורים בתשובות. כיבוי לא מוחק אותם.",
       "title": "זיכרון"
     },
+    "askNotifications": {
+      "title": "להודיע לי כש-Stella צריכה אותי"
+    },
     "reasoningEffort": {
       "high": "גבוה",
       "low": "נמוך",

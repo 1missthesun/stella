@@ -2547,6 +2547,9 @@
       },
       "title": "صوت الرسائل"
     },
+    "askNotifications": {
+      "title": "أعلمني عندما تحتاجني Stella"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "أعد تشغيل الإعداد الأولي. تبقى بياناتك كما هي.",

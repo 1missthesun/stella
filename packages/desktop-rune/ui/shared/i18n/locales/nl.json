@@ -2507,6 +2507,9 @@
       },
       "title": "Berichtgeluid"
     },
+    "askNotifications": {
+      "title": "Meld het als Stella me nodig heeft"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Doorloop de introductie opnieuw. Je gegevens blijven bewaard.",

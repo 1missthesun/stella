@@ -296,6 +296,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         listStoredSecureValues: () => services.userAskService.listStoredSecureValues(),
         deleteStoredSecureValues: (payload) => services.userAskService.deleteStoredSecureValues(payload),
         renameStoredSecureValue: (payload) => services.userAskService.renameStoredSecureValue(payload),
+        getUserAskNotifications: () => services.userAskService.getAskNotifications(),
+        setUserAskNotifications: (enabled) => services.userAskService.setAskNotifications(enabled),
         getSavedValuesSync: () => services.userAskService.getSavedValuesSync(),
         setSavedValuesSync: (payload) => services.userAskService.setSavedValuesSync(payload),
         savedValuesSyncAction: (payload) => services.userAskService.savedValuesSyncAction(payload),

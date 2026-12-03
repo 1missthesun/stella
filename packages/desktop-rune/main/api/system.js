@@ -1574,6 +1574,14 @@ export const createSystemApi = (options) => {
             secureValuesRename: (payload) => {
                 return options.renameStoredSecureValue(payload);
             },
+            /** @type {() => { enabled: boolean }} */
+            notificationsGet: () => {
+                return options.getUserAskNotifications();
+            },
+            /** @type {(payload: { enabled: boolean }) => Promise<{ enabled: boolean }>} */
+            notificationsSet: async (payload) => {
+                return await options.setUserAskNotifications(payload?.enabled !== false);
+            },
             /** @type {() => SavedValuesSyncStatus | Promise<SavedValuesSyncStatus>} */
             secureValuesSyncGet: () => {
                 return options.getSavedValuesSync();

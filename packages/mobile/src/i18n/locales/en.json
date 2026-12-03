@@ -982,6 +982,9 @@
       "description": "Use saved memories in replies. Turning off doesn’t delete them.",
       "title": "Memory"
     },
+    "askNotifications": {
+      "title": "Notify me when Stella needs me"
+    },
     "reasoningEffort": {
       "high": "High",
       "low": "Low",

@@ -2497,6 +2497,9 @@
       },
       "title": "Âm báo tin nhắn"
     },
+    "askNotifications": {
+      "title": "Thông báo khi Stella cần tôi"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Chạy lại phần giới thiệu. Dữ liệu của bạn vẫn giữ nguyên.",

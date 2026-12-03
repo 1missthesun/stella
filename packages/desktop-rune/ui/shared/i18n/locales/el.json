@@ -2507,6 +2507,9 @@
       },
       "title": "Ήχος μηνυμάτων"
     },
+    "askNotifications": {
+      "title": "Ειδοποίησέ με όταν η Stella με χρειάζεται"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Επανάληψη της αρχικής ρύθμισης. Τα δεδομένα σας μένουν.",

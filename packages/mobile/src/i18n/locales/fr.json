@@ -983,6 +983,9 @@
       "description": "Utilise les souvenirs enregistrés dans les réponses. Désactiver ne les supprime pas.",
       "title": "Mémoire"
     },
+    "askNotifications": {
+      "title": "M’avertir quand Stella a besoin de moi"
+    },
     "reasoningEffort": {
       "high": "Élevé",
       "low": "Faible",

@@ -982,6 +982,9 @@
       "description": "Använd sparade minnen i svar. Att stänga av raderar dem inte.",
       "title": "Minne"
     },
+    "askNotifications": {
+      "title": "Meddela mig när Stella behöver mig"
+    },
     "reasoningEffort": {
       "high": "Hög",
       "low": "Låg",

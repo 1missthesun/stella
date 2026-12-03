@@ -31,6 +31,7 @@ import { FeedbackSheet } from "./FeedbackSheet";
 import { Dot, Hairline, SectionLabel } from "./chat-settings/kit";
 import { AppearanceSubView } from "./settings/AppearanceSubView";
 import { SettingsScroll } from "./settings/SettingsScroll";
+import { useAskNotifications } from "../lib/ask-notifications";
 import { PanelPageHeader } from "./sidebar/PanelPageHeader";
 import { SIDEBAR_BRAND_ROW } from "./sidebar/SidebarPanel";
 import { drawerProgress } from "../lib/drawer";
@@ -170,6 +171,7 @@ export function SettingsContent({
   const userName = user?.name?.trim() ?? "";
 
   const isSignedIn = Boolean(user);
+  const askNotifications = useAskNotifications(isSignedIn, user?.id ?? null);
   const showFeedback = isSignedIn && !isSelfHostedLaunch;
   const showLoadingHeader = session.isPending && !user;
 
@@ -429,6 +431,20 @@ export function SettingsContent({
                     value={!notificationsMuted}
                     onValueChange={toggleNotifications}
                     accessibilityLabel={t("mobile.settings.pushToggleA11y")}
+                  />
+                </View>
+              ) : null}
+              {isSignedIn && askNotifications.enabled !== null ? (
+                <View style={settingsStyles.row}>
+                  <View style={settingsStyles.rowCopy}>
+                    <Text style={settingsStyles.rowLabel}>
+                      {t("settings.askNotifications.title")}
+                    </Text>
+                  </View>
+                  <GlassToggle
+                    value={askNotifications.enabled}
+                    onValueChange={askNotifications.update}
+                    accessibilityLabel={t("settings.askNotifications.title")}
                   />
                 </View>
               ) : null}

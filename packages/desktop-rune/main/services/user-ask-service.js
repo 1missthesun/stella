@@ -14,6 +14,7 @@ import {
   redactSecretFingerprints,
 } from "@stella/contracts/secret-redaction";
 import { PI_LATE_ANSWER_PREFIX } from "@stella/contracts/pi-chat";
+import { getUserAskNotifications, setUserAskNotifications } from "@stella/node-shared/preferences/local-preferences";
 import { secureFieldScript, secureFillHash, secureFillReceipt } from "@stella/contracts/secure-fill";
 import {
   USER_ASK_EXPIRED_NOTE,
@@ -80,6 +81,7 @@ const COMMAND_TIMEOUT_MS = 2 * 60_000;
 const COMMAND_OUTPUT_LIMIT = 4000;
 const RECEIPT_DETAIL_LIMIT = 2000;
 const CLOUD_ASKS_PATH = "/api/user-asks";
+const CLOUD_NOTIFICATIONS_PATH = "/api/user-asks/notifications";
 const CLOUD_OPEN_ASKS_VIEW = "userAsks.open";
 const CLOUD_REQUEST_TIMEOUT_MS = 10_000;
 const REMOTE_ANSWER_POLL_MS = 15_000;
@@ -382,6 +384,9 @@ export class UserAskService {
                 return;
             }
             const body = await response.json().catch(() => null);
+            if (typeof body?.notifications === "boolean") {
+                this.storeAskNotifications(body.notifications);
+            }
             if (body && Array.isArray(body.open)) {
                 this.applyMirror(body.open);
             }
@@ -451,6 +456,10 @@ export class UserAskService {
     }
     /** A desktop banner: quiet for a normal ask; sound and the system's urgent treatment for an urgent one. */
     showAskBanner(ask, reason) {
+        if (!this.askNotificationsEnabled()) {
+            this.options.log?.("user_ask_banner", { askId: ask.askId, tier: ask.tier, reason, shown: false, notifications: "off" });
+            return;
+        }
         const detail = ask.detail;
         const who = typeof ask.agentLabel === "string" && ask.agentLabel.trim() ? ask.agentLabel.trim() : "Stella";
         const urgent = ask.tier === "urgent";
@@ -1418,6 +1427,28 @@ export class UserAskService {
             ...(resolved.expiresAt ? { expiresAt: resolved.expiresAt } : {}),
         };
     }
+    /** Whether questions may show a banner or reach the phone; kept on the account, cached here. */
+    askNotificationsEnabled() {
+        const dir = this.options.getStellaAppDir();
+        return dir ? getUserAskNotifications(dir) : true;
+    }
+    storeAskNotifications(enabled) {
+        const dir = this.options.getStellaAppDir();
+        if (dir) {
+            setUserAskNotifications(dir, enabled);
+        }
+    }
+    getAskNotifications() {
+        return { enabled: this.askNotificationsEnabled() };
+    }
+    async setAskNotifications(enabled) {
+        this.storeAskNotifications(enabled);
+        await this.cloudRequest(CLOUD_NOTIFICATIONS_PATH, {
+            method: "PUT",
+            body: JSON.stringify({ enabled }),
+        });
+        return { enabled };
+    }
     getSavedValuesSync() {
         return this.sync.getStatus();
     }
@@ -1655,10 +1686,15 @@ export class UserAskService {
         }
     }
     async tellCloudUserAway(askId) {
-        await this.cloudRequest(`${CLOUD_ASKS_PATH}/${encodeURIComponent(askId)}/escalate`, {
+        const path = `${CLOUD_ASKS_PATH}/${encodeURIComponent(askId)}/escalate`;
+        const response = await this.cloudRequest(path, {
             method: "POST",
             body: JSON.stringify({ away: true }),
         });
+        // A backend from before the two tiers only knows numbered levels; 3 was its first phone push.
+        if (response?.status === 400) {
+            await this.cloudRequest(path, { method: "POST", body: JSON.stringify({ level: 3 }) });
+        }
     }
     async cloudRequest(pathname, init) {
         const backendUrl = this.options.getBackendUrl?.();
@@ -1809,7 +1845,16 @@ export class UserAskService {
     }
     async sendAskOpen(ask) {
         const present = this.asks.get(ask.askId)?.present === true;
-        const response = await this.cloudRequest(CLOUD_ASKS_PATH, {
+        const response = await this.postAskOpen(ask, present);
+        // A backend from before `present` rejects the unknown key with a 400, which would
+        // otherwise settle the entry and leave the ask unpublished; it gets the ask without it.
+        if (present && response?.status === 400) {
+            return cloudPublishSettled(await this.postAskOpen(ask, false));
+        }
+        return cloudPublishSettled(response);
+    }
+    async postAskOpen(ask, present) {
+        return await this.cloudRequest(CLOUD_ASKS_PATH, {
             method: "POST",
             body: JSON.stringify({
                 askId: ask.askId,
@@ -1829,7 +1874,6 @@ export class UserAskService {
                 ...(ask.recipientKey ? { recipientKey: ask.recipientKey } : {}),
             }),
         });
-        return cloudPublishSettled(response);
     }
     ensureBackendClient() {
         const baseUrl = this.options.getBackendUrl?.();

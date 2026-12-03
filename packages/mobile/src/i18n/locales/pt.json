@@ -983,6 +983,9 @@
       "description": "Usa memórias salvas nas respostas. Desativar não as apaga.",
       "title": "Memória"
     },
+    "askNotifications": {
+      "title": "Avisar-me quando a Stella precisar de mim"
+    },
     "reasoningEffort": {
       "high": "Alto",
       "low": "Baixo",

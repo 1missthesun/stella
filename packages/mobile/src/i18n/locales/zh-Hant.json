@@ -981,6 +981,9 @@
       "description": "在回覆中使用已儲存的記憶。關閉不會刪除它們。",
       "title": "記憶"
     },
+    "askNotifications": {
+      "title": "Stella 需要我時通知我"
+    },
     "reasoningEffort": {
       "high": "高",
       "low": "低",

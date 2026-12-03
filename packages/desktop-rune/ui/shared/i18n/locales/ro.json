@@ -2517,6 +2517,9 @@
       },
       "title": "Sunet pentru mesaje"
     },
+    "askNotifications": {
+      "title": "Anunță-mă când Stella are nevoie de mine"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Reia ghidul de început. Datele tale rămân.",

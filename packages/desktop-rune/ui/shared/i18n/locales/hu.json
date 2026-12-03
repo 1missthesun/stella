@@ -2507,6 +2507,9 @@
       },
       "title": "Üzenethang"
     },
+    "askNotifications": {
+      "title": "Értesítsen, ha Stellának szüksége van rám"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "A bevezetés újrafuttatása. Az adataid megmaradnak.",

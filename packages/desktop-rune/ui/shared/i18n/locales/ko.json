@@ -2497,6 +2497,9 @@
       },
       "title": "메시지 소리"
     },
+    "askNotifications": {
+      "title": "Stella가 나를 필요로 할 때 알림"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "온보딩을 다시 진행합니다. 데이터는 유지됩니다.",

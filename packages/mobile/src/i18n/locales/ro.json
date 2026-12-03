@@ -983,6 +983,9 @@
       "description": "Folosește amintirile salvate în răspunsuri. Dezactivarea nu le șterge.",
       "title": "Memorie"
     },
+    "askNotifications": {
+      "title": "Anunță-mă când Stella are nevoie de mine"
+    },
     "reasoningEffort": {
       "high": "Ridicat",
       "low": "Scăzut",

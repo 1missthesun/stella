@@ -2527,6 +2527,9 @@
       },
       "title": "Звук сообщений"
     },
+    "askNotifications": {
+      "title": "Уведомлять, когда я нужен Stella"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Пройти знакомство заново. Ваши данные сохранятся.",

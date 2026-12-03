@@ -2507,6 +2507,9 @@
       },
       "title": "Viestin ääni"
     },
+    "askNotifications": {
+      "title": "Ilmoita, kun Stella tarvitsee minua"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Käy käyttöönotto uudelleen läpi. Tietosi säilyvät.",

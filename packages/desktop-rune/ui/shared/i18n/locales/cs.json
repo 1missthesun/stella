@@ -2527,6 +2527,9 @@
       },
       "title": "Zvuk zpráv"
     },
+    "askNotifications": {
+      "title": "Upozornit mě, když mě Stella potřebuje"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Projděte úvodní nastavení znovu. Vaše data zůstanou.",

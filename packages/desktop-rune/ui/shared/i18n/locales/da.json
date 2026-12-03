@@ -2507,6 +2507,9 @@
       },
       "title": "Beskedlyd"
     },
+    "askNotifications": {
+      "title": "Giv mig besked, når Stella har brug for mig"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Kør introduktionen igen. Dine data bevares.",

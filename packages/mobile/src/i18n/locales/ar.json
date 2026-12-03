@@ -986,6 +986,9 @@
       "description": "استخدم الذكريات المحفوظة في الردود. الإيقاف لا يحذفها.",
       "title": "الذاكرة"
     },
+    "askNotifications": {
+      "title": "أعلمني عندما تحتاجني Stella"
+    },
     "reasoningEffort": {
       "high": "مرتفع",
       "low": "منخفض",

@@ -982,6 +982,9 @@
       "description": "Gebruik opgeslagen herinneringen in antwoorden. Uitzetten verwijdert ze niet.",
       "title": "Geheugen"
     },
+    "askNotifications": {
+      "title": "Meld het als Stella me nodig heeft"
+    },
     "reasoningEffort": {
       "high": "Hoog",
       "low": "Laag",

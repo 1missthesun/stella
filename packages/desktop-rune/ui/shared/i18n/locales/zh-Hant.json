@@ -2497,6 +2497,9 @@
       },
       "title": "訊息提示音"
     },
+    "askNotifications": {
+      "title": "Stella 需要我時通知我"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "重新進行新手導覽。你的資料會保留。",

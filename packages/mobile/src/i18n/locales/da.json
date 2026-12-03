@@ -982,6 +982,9 @@
       "description": "Brug gemte minder i svar. Slås det fra, slettes de ikke.",
       "title": "Hukommelse"
     },
+    "askNotifications": {
+      "title": "Giv mig besked, når Stella har brug for mig"
+    },
     "reasoningEffort": {
       "high": "Høj",
       "low": "Lav",

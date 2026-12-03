@@ -2497,6 +2497,9 @@
       },
       "title": "Suara pesan"
     },
+    "askNotifications": {
+      "title": "Beri tahu saya saat Stella membutuhkan saya"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Jalankan orientasi lagi. Data Anda tetap ada.",

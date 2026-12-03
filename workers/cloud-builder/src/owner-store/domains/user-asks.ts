@@ -166,7 +166,8 @@ export const USER_ASKS_MIGRATION = {
        late INTEGER NOT NULL,
        answered_at INTEGER NOT NULL
      )`,
-    // Held the four-level escalation settings; unused since asks became normal or urgent, kept so no data is dropped.
+    // Whether questions may notify outside the chat: {"notifications": boolean}. Rows from the
+    // four-level settings hold {"ceiling": 1..4, ...}; a ceiling of 1 ("Chat only") reads as off.
     `CREATE TABLE user_ask_policy (
        id INTEGER PRIMARY KEY CHECK (id = 1),
        policy TEXT NOT NULL,
@@ -759,6 +760,38 @@ const otherAskPushedRecently = (ctx: OwnerContext, askId: string): boolean =>
     ctx.now - COALESCE_WINDOW_MS,
   )?.n ?? 0) > 0;
 
+const parseStoredNotifications = (
+  text: string,
+): { notifications?: unknown; ceiling?: unknown } | null => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as { notifications?: unknown; ceiling?: unknown }) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Off only when the user turned it off, or chose "Chat only" under the old four-level settings. */
+export const readAskNotifications = (db: OwnerDbReader): boolean => {
+  const row = db.one<{ policy: string }>("SELECT policy FROM user_ask_policy WHERE id = 1");
+  if (!row) return true;
+  const stored = parseStoredNotifications(row.policy);
+  if (typeof stored?.notifications === "boolean") return stored.notifications;
+  return !(typeof stored?.ceiling === "number" && stored.ceiling < 2);
+};
+
+const writeAskNotifications = (ctx: OwnerContext, enabled: boolean): boolean => {
+  ctx.db.run(
+    `INSERT INTO user_ask_policy (id, policy, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET policy = excluded.policy, updated_at = excluded.updated_at`,
+    JSON.stringify({ notifications: enabled }),
+    ctx.now,
+  );
+  return enabled;
+};
+
+const notificationsParser = object({ enabled: boolean() });
+
 const pushesInWindow = (ctx: OwnerContext): number =>
   ctx.db.one<{ n: number }>(
     "SELECT COUNT(*) AS n FROM user_ask_pushes WHERE sent_at >= ?",
@@ -775,7 +808,7 @@ const recordPush = (ctx: OwnerContext, row: AskRow, tier: UserAskTier): void => 
   );
 };
 
-type PushOutcome = "sent" | "no_push_target" | "send_failed" | "held_cap";
+type PushOutcome = "sent" | "no_push_target" | "send_failed" | "held_cap" | "notifications_off";
 
 /** Why the phone is being reached: the ask just opened, the user left the card, or an urgent ask is still waiting. */
 type PushReason = "open" | "away" | "repeat";
@@ -901,8 +934,9 @@ const pushAsk = async (
   repeat = 0,
 ): Promise<PushOutcome> => {
   const tier = userAskTierOf(row.urgency);
-  const outcome =
-    pushesInWindow(ctx) >= PUSH_BUDGET_PER_HOUR
+  const outcome: PushOutcome = !readAskNotifications(ctx.db)
+    ? "notifications_off"
+    : pushesInWindow(ctx) >= PUSH_BUDGET_PER_HOUR
       ? "held_cap"
       : await sendAskPush(ctx, row, tier);
   log(outcome === "send_failed" ? "error" : "info", "user_ask_push", {
@@ -912,7 +946,12 @@ const pushAsk = async (
     outcome,
     ...(reason === "repeat" ? { repeat } : {}),
   });
-  if (tier === "urgent" && outcome !== "no_push_target" && repeat < URGENT_REPEAT_DELAYS_MS.length) {
+  if (
+    tier === "urgent" &&
+    outcome !== "no_push_target" &&
+    outcome !== "notifications_off" &&
+    repeat < URGENT_REPEAT_DELAYS_MS.length
+  ) {
     ctx.jobs.schedule(
       USER_ASKS_REPEAT_JOB,
       ctx.now + URGENT_REPEAT_DELAYS_MS[repeat]!,
@@ -1626,12 +1665,26 @@ const route = async (
         body: {
           schemaVersion: USER_ASK_SCHEMA_VERSION,
           now: ctx.now,
+          notifications: readAskNotifications(ctx.db),
           open: openAsks(ctx.db).map(askView),
           resolved: resolvedAsks(ctx.db, ctx.now).map((row) =>
             resolvedView(ctx.db, row),
           ),
         },
       };
+    }
+    case "GET notifications":
+      return { status: 200, body: { enabled: readAskNotifications(ctx.db) } };
+    case "PUT notifications": {
+      enforceOwnerRateLimit(
+        ctx.db,
+        ctx.now,
+        "userAsks.notifications",
+        { count: 60, windowMs: 60_000 },
+        "Too many settings changes. Please wait a moment.",
+      );
+      const { enabled } = notificationsParser(input.body);
+      return { status: 200, body: { enabled: writeAskNotifications(ctx, enabled) } };
     }
     case "POST answer":
       return {

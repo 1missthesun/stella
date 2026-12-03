@@ -982,6 +982,9 @@
       "description": "Gespeicherte Erinnerungen in Antworten nutzen. Ausschalten löscht sie nicht.",
       "title": "Erinnerung"
     },
+    "askNotifications": {
+      "title": "Benachrichtigen, wenn Stella mich braucht"
+    },
     "reasoningEffort": {
       "high": "Hoch",
       "low": "Niedrig",

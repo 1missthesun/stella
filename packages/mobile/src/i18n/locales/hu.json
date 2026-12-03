@@ -982,6 +982,9 @@
       "description": "Mentett emlékek használata a válaszokban. A kikapcsolás nem törli őket.",
       "title": "Memória"
     },
+    "askNotifications": {
+      "title": "Értesítsen, ha Stellának szüksége van rám"
+    },
     "reasoningEffort": {
       "high": "Magas",
       "low": "Alacsony",

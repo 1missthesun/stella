@@ -1,6 +1,6 @@
 # Mobile account and pairing
 
-The phone's sidebar (`components/sidebar/SidebarNav.tsx`) lists the places **Chat, Schedule, Email, Apps, Files**, with the account entry at its foot opening Settings (`components/SettingsContent.tsx`). Settings sections, in order: Subscription, Server (self-hosted), Cloud Home, Appearance, Notifications (push), Voice, About (terms, privacy), Sign out, Delete account. The account's computers are in the chat settings sheet.
+The phone's sidebar (`components/sidebar/SidebarNav.tsx`) lists the places **Chat, Schedule, Email, Apps, Files**, with the account entry at its foot opening Settings (`components/SettingsContent.tsx`). Settings sections, in order: Subscription, Server (self-hosted), Cloud Home, Appearance, Notifications (push on this phone; "Notify me when Stella needs me" for the account), Voice, About (terms, privacy), Sign out, Delete account. The account's computers are in the chat settings sheet.
 
 ## Sub-features
 

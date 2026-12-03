@@ -2507,6 +2507,9 @@
       },
       "title": "संदेश ध्वनि"
     },
+    "askNotifications": {
+      "title": "जब Stella को मेरी ज़रूरत हो, मुझे सूचित करें"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "ऑनबोर्डिंग फिर से चलाएँ। आपका डेटा बना रहेगा।",

@@ -981,6 +981,9 @@
       "description": "저장된 기억을 답변에 사용합니다. 꺼도 삭제되지 않습니다.",
       "title": "메모리"
     },
+    "askNotifications": {
+      "title": "Stella가 나를 필요로 할 때 알림"
+    },
     "reasoningEffort": {
       "high": "높음",
       "low": "낮음",

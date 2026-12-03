@@ -981,6 +981,9 @@
       "description": "Gunakan memori tersimpan dalam balasan. Menonaktifkan tidak menghapusnya.",
       "title": "Memori"
     },
+    "askNotifications": {
+      "title": "Beri tahu saya saat Stella membutuhkan saya"
+    },
     "reasoningEffort": {
       "high": "Tinggi",
       "low": "Rendah",

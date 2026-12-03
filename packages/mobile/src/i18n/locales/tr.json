@@ -982,6 +982,9 @@
       "description": "Kayıtlı anıları yanıtlarda kullan. Kapatmak onları silmez.",
       "title": "Bellek"
     },
+    "askNotifications": {
+      "title": "Stella bana ihtiyaç duyduğunda bildir"
+    },
     "reasoningEffort": {
       "high": "Yüksek",
       "low": "Düşük",

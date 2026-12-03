@@ -981,6 +981,9 @@
       "description": "在回复中使用已保存的记忆。关闭不会删除它们。",
       "title": "记忆"
     },
+    "askNotifications": {
+      "title": "Stella 需要我时通知我"
+    },
     "reasoningEffort": {
       "high": "高",
       "low": "低",

@@ -982,6 +982,9 @@
       "description": "Bruk lagrede minner i svar. Å slå av sletter dem ikke.",
       "title": "Minne"
     },
+    "askNotifications": {
+      "title": "Varsle meg når Stella trenger meg"
+    },
     "reasoningEffort": {
       "high": "Høy",
       "low": "Lav",

@@ -2507,6 +2507,9 @@
       },
       "title": "Nachrichtenton"
     },
+    "askNotifications": {
+      "title": "Benachrichtigen, wenn Stella mich braucht"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Onboarding erneut durchlaufen. Deine Daten bleiben erhalten.",

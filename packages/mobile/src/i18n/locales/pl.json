@@ -984,6 +984,9 @@
       "description": "Używaj zapisanych wspomnień w odpowiedziach. Wyłączenie ich nie usuwa.",
       "title": "Pamięć"
     },
+    "askNotifications": {
+      "title": "Powiadamiaj, gdy Stella mnie potrzebuje"
+    },
     "reasoningEffort": {
       "high": "Wysoki",
       "low": "Niski",

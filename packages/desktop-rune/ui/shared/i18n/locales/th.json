@@ -2497,6 +2497,9 @@
       },
       "title": "เสียงข้อความ"
     },
+    "askNotifications": {
+      "title": "แจ้งเตือนเมื่อ Stella ต้องการฉัน"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "เริ่มการแนะนำใหม่ ข้อมูลของคุณยังอยู่",

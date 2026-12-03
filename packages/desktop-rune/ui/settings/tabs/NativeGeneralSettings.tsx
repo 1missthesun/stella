@@ -18,6 +18,7 @@ import { STELLA_BROWSER_EXTENSION_STORE_URL } from "@stella/contracts/browser-ex
 import { getSettingsErrorMessage } from "@/global/settings/tabs/shared";
 import { SettingsToggleCard } from "./settings-toggle-card";
 import { MessageSoundCard } from "./MessageSoundCard";
+import { AskNotificationsCard } from "./AskNotificationsCard";
 import { BrowserExtensionClients } from "./BrowserExtensionClients";
 import { OnboardingReplayCard } from "../../global/onboarding/chat/OnboardingReplayCard";
 
@@ -151,6 +152,7 @@ export function NativeDesktopGeneralSettings() {
         <SettingsToggleCard titleKey="settings.nativeFontSmoothing.title" description={t("settings.nativeFontSmoothing.description")} error={null} checked={nativeFontSmoothingEnabled} disabled={false} onChange={(checked) => setNativeFontSmoothingEnabled(checked)} />
       ) : null}
       <MessageSoundCard />
+      <AskNotificationsCard />
       <SettingsToggleCard titleKey="settings.power.title" description={t("settings.power.description")} error={preventSleepError} checked={preventComputerSleep} disabled={!preventSleepLoaded || isSavingPreventSleep} onChange={(checked) => void handlePreventSleepChange(checked)} />
       <SettingsCard>
         <SettingsCardHeader>

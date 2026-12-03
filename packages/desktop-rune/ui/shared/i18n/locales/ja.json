@@ -2497,6 +2497,9 @@
       },
       "title": "メッセージ音"
     },
+    "askNotifications": {
+      "title": "Stella が私を必要とするときに通知"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "オンボーディングをやり直します。データはそのままです。",

@@ -2517,6 +2517,9 @@
       },
       "title": "Son des messages"
     },
+    "askNotifications": {
+      "title": "M’avertir quand Stella a besoin de moi"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Relancez l'accueil. Vos données sont conservées.",

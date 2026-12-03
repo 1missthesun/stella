@@ -2507,6 +2507,9 @@
       },
       "title": "Message sound"
     },
+    "askNotifications": {
+      "title": "Notify me when Stella needs me"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Run onboarding again. Your data stays.",

@@ -98,6 +98,8 @@ export type LocalPreferences = {
   onboardingCompleted: boolean;
   wakeWordThreshold: number;
   promptPresetSelections: Record<string, string>;
+  /** Whether questions may show a banner or reach the phone; off only by the user's choice. */
+  userAskNotifications: boolean;
 };
 
 export type LocalModelPreferencesSnapshot = Pick<
@@ -170,6 +172,20 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   chronicleEnabled: false,
   chroniclePendingEnable: false,
   promptPresetSelections: {},
+  userAskNotifications: true,
+};
+
+/** "Chat only" under the old four-level settings (a ceiling of 1) carries over as off. */
+const normalizeUserAskNotifications = (
+  parsed: Partial<LocalPreferences> & {
+    userAskEscalationPolicy?: { ceiling?: unknown };
+  },
+): boolean => {
+  if (typeof parsed.userAskNotifications === "boolean") {
+    return parsed.userAskNotifications;
+  }
+  const ceiling = parsed.userAskEscalationPolicy?.ceiling;
+  return !(typeof ceiling === "number" && ceiling < 2);
 };
 
 const normalizePromptPresetSelections = (
@@ -312,6 +328,7 @@ const normalizeCurrentPreferences = (
   promptPresetSelections: normalizePromptPresetSelections(
     parsed.promptPresetSelections,
   ),
+  userAskNotifications: normalizeUserAskNotifications(parsed),
 });
 
 const normalizeStoredPreferences = (
@@ -887,6 +904,17 @@ export const setCompanionEnabled = (
 ): void => {
   if (loadLocalPreferences(stellaDataDir).companionEnabled === enabled) return;
   updateLocalPreferences(stellaDataDir, { companionEnabled: enabled });
+};
+
+export const getUserAskNotifications = (stellaDataDir: string): boolean =>
+  loadLocalPreferences(stellaDataDir).userAskNotifications;
+
+export const setUserAskNotifications = (
+  stellaDataDir: string,
+  enabled: boolean,
+): void => {
+  if (loadLocalPreferences(stellaDataDir).userAskNotifications === enabled) return;
+  updateLocalPreferences(stellaDataDir, { userAskNotifications: enabled });
 };
 
 export const getCompanionAnchor = (

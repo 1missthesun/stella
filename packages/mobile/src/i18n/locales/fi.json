@@ -982,6 +982,9 @@
       "description": "Käytä tallennettuja muistoja vastauksissa. Poistaminen käytöstä ei poista niitä.",
       "title": "Muisti"
     },
+    "askNotifications": {
+      "title": "Ilmoita, kun Stella tarvitsee minua"
+    },
     "reasoningEffort": {
       "high": "Korkea",
       "low": "Matala",

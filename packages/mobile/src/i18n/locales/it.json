@@ -983,6 +983,9 @@
       "description": "Usa i ricordi salvati nelle risposte. Disattivarlo non li elimina.",
       "title": "Memoria"
     },
+    "askNotifications": {
+      "title": "Avvisami quando Stella ha bisogno di me"
+    },
     "reasoningEffort": {
       "high": "Alto",
       "low": "Basso",

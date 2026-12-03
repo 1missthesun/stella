@@ -981,6 +981,9 @@
       "description": "Dùng ký ức đã lưu trong câu trả lời. Tắt sẽ không xóa chúng.",
       "title": "Bộ nhớ"
     },
+    "askNotifications": {
+      "title": "Thông báo khi Stella cần tôi"
+    },
     "reasoningEffort": {
       "high": "Cao",
       "low": "Thấp",

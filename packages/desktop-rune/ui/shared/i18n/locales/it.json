@@ -2517,6 +2517,9 @@
       },
       "title": "Suono dei messaggi"
     },
+    "askNotifications": {
+      "title": "Avvisami quando Stella ha bisogno di me"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Ripeti l’onboarding. I tuoi dati restano.",

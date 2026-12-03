@@ -2507,6 +2507,9 @@
       },
       "title": "Meldingslyd"
     },
+    "askNotifications": {
+      "title": "Varsle meg når Stella trenger meg"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Kjør introduksjonen på nytt. Dataene dine beholdes.",

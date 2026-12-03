@@ -2517,6 +2517,9 @@
       },
       "title": "צליל הודעות"
     },
+    "askNotifications": {
+      "title": "להודיע לי כש-Stella צריכה אותי"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "הפעלה מחדש של תהליך ההיכרות. הנתונים שלכם נשמרים.",

@@ -2507,6 +2507,9 @@
       },
       "title": "Mesaj sesi"
     },
+    "askNotifications": {
+      "title": "Stella bana ihtiyaç duyduğunda bildir"
+    },
     "onboardingReplay": {
       "action": "Replay",
       "description": "Başlangıç turunu yeniden çalıştır. Verilerin korunur.",

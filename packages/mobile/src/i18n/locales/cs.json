@@ -984,6 +984,9 @@
       "description": "Používat uložené vzpomínky v odpovědích. Vypnutí je nesmaže.",
       "title": "Paměť"
     },
+    "askNotifications": {
+      "title": "Upozornit mě, když mě Stella potřebuje"
+    },
     "reasoningEffort": {
       "high": "Vysoká",
       "low": "Nízká",

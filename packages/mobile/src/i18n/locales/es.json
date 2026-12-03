@@ -983,6 +983,9 @@
       "description": "Usa los recuerdos guardados en las respuestas. Desactivarlo no los borra.",
       "title": "Memoria"
     },
+    "askNotifications": {
+      "title": "Avisarme cuando Stella me necesite"
+    },
     "reasoningEffort": {
       "high": "Alto",
       "low": "Bajo",

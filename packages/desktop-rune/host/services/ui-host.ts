@@ -15,6 +15,7 @@ import type { P2pApi } from "@stella/contracts/p2p";
 import { p2pApi } from "./p2p";
 import { localOwnerApi, type LocalOwnerApi } from "./local-owner";
 import { scheduleHostShrink } from "./memory-trim";
+import { playAudioStream, type AudioStreamPlayback } from "../platform/audio-player";
 
 export type ImagePreview = { dataUrl: string; width: number; height: number };
 
@@ -27,6 +28,8 @@ export type UiHost = {
   media: MediaPage;
   /** The page realtime voice runs in: `media`, or on Linux its own page in the on-demand Chromium. */
   voice: MediaPage;
+  /** Plays bytes through the engine's own player as they arrive (Linux, Windows); null where this engine can't. */
+  playAudioStream(options: { volume: number; deviceId: string | null; format?: string }): AudioStreamPlayback | null;
   /** An image file decoded off the UI thread and scaled to fit `maxEdge`: a WebP data URL and the full image's size, or null when it isn't an image. */
   imagePreview(file: string, maxEdge: number): Promise<ImagePreview | null>;
   windows: { subscribe(listener: () => void): () => void; snapshot(): WindowSnapshot[] };
@@ -233,6 +236,7 @@ export function createUiHost(): UiHost {
   return {
     media: mediaPage,
     voice: voicePage,
+    playAudioStream,
     imagePreview,
     windows: { subscribe: hostWindows.subscribe, snapshot: hostWindows.snapshot },
     apiFor(windowId) {

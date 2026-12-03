@@ -1,5 +1,6 @@
 // Audio file playback for the host's HTMLMediaElement: AVPlayer on macOS
-// (macos-audio-player.ts), the engine's player elsewhere (engine/src/audio.rs).
+// (macos-audio-player.ts), the engine's player elsewhere (engine/src/audio.rs). On Linux and
+// Windows the engine also plays a stream as its bytes arrive (`playAudioStream`).
 
 import { audioDevices as macAudioDevices, type AudioDevice } from "./macos-media";
 import { playAudioFile as playOnMac, type PlaybackEnd } from "./macos-audio-player";
@@ -43,7 +44,11 @@ class EnginePlayback implements AudioPlayback {
   private resumedAt = 0;
   private paused = false;
 
-  constructor(private readonly api: NonNullable<ReturnType<typeof engine>>, file: string, options: { volume: number; deviceId: string | null }) {
+  constructor(
+    protected readonly api: NonNullable<ReturnType<typeof engine>>,
+    source: { path: string } | { stream: true; format?: string },
+    options: { volume: number; deviceId: string | null },
+  ) {
     this.finished = new Promise((resolve) => {
       this.settle = (end) => {
         if (!this.settle) return;
@@ -55,7 +60,7 @@ class EnginePlayback implements AudioPlayback {
       };
     });
     engineEnds.set(this.id, (end) => this.settle?.(end));
-    this.playing = api.audio.play({ id: this.id, path: file, volume: options.volume, device: options.deviceId }).then(
+    this.playing = api.audio.play({ id: this.id, ...source, volume: options.volume, device: options.deviceId }).then(
       () => {
         if (!this.settle) return false;
         if (!this.paused) this.resumedAt = performance.now();
@@ -102,6 +107,50 @@ class EnginePlayback implements AudioPlayback {
   }
 }
 
+export type AudioStreamPlayback = AudioPlayback & {
+  /** Hands the next bytes over, in order; false once the playback is gone. */
+  write(bytes: Uint8Array): Promise<boolean>;
+  /** No more bytes come: it ends after what it has. */
+  end(): void;
+};
+
+class EngineStreamPlayback extends EnginePlayback implements AudioStreamPlayback {
+  private feeding: Promise<boolean> = Promise.resolve(true);
+
+  write(bytes: Uint8Array): Promise<boolean> {
+    // The engine takes commands in order, so each write only waits for the one before to settle its blob.
+    const blob = this.api.blob(bytes);
+    const fed = this.api.audio.feed({ id: this.id, blob }).then(
+      () => true,
+      () => false,
+    );
+    void fed.finally(() => this.api.freeBlob(blob));
+    this.feeding = this.feeding.then((ok) => fed.then((now) => ok && now));
+    return this.feeding;
+  }
+
+  end() {
+    void this.api.audio.feed({ id: this.id, end: true }).catch(() => {});
+  }
+}
+
+const engineStreams = () => (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("audio-stream");
+
+/** Whether `playAudioStream` can play here: Linux and Windows engines with the `audio-stream` feature. */
+export function canPlayAudioStream(): boolean {
+  return process.platform !== "darwin" && engineStreams() && engine() !== null;
+}
+
+/** Plays bytes as they arrive (`format` names the container, e.g. "mp3"); null when this engine can't. */
+export function playAudioStream(options: { volume: number; deviceId: string | null; format?: string }): AudioStreamPlayback | null {
+  if (!canPlayAudioStream()) return null;
+  const api = engine()!;
+  listen();
+  const playback = new EngineStreamPlayback(api, { stream: true, format: options.format }, { volume: muted ? 0 : options.volume, deviceId: options.deviceId });
+  if (muted) playback.setVolume = () => {};
+  return playback;
+}
+
 /** Test copies (STELLA_RUNE_MUTE_AUDIO=1, set by scripts/session.ts) play every sound at volume 0. */
 const muted = process.env.STELLA_RUNE_MUTE_AUDIO === "1";
 
@@ -117,7 +166,7 @@ function startOnEngine(file: string, options: { volume: number; deviceId: string
   const api = engine();
   if (!api) return null;
   listen();
-  return new EnginePlayback(api, file, options);
+  return new EnginePlayback(api, { path: file }, options);
 }
 
 /** Audio inputs and outputs as `MediaDeviceInfo`s, with `default` entries. */

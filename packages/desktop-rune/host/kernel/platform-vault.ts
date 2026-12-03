@@ -1034,6 +1034,7 @@ export class UiHostVault {
     this.facade = {
       media: mediaProxy("media"),
       voice: mediaProxy("voice"),
+      playAudioStream: (options: { volume: number; deviceId: string | null; format?: string }) => call((h) => h.playAudioStream?.(options) ?? null, null),
       imagePreview: (file: string, maxEdge: number) => callAsync("host.imagePreview", (h) => h.imagePreview(file, maxEdge)),
       windows: {
         subscribe: (listener: () => void) => persistSub((h) => h.windows.subscribe(listener)),

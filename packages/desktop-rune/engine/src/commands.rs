@@ -120,7 +120,7 @@ pub fn route(v: Value) {
         "screen.displays" => reply(rid, Ok(displays())),
         "capture.sources" | "capture.start" | "capture.stop" => crate::capture::command(&cmd, rid, &v),
         "inputhook.start" | "inputhook.stop" => crate::inputhook::command(&cmd, rid, &v),
-        "audio.play" | "audio.control" | "audio.devices" => crate::audio::command(&cmd, rid, &v),
+        "audio.play" | "audio.feed" | "audio.control" | "audio.devices" => crate::audio::command(&cmd, rid, &v),
         "mic.start" | "mic.stop" | "mic.prepare" => crate::mic::command(&cmd, rid, &v),
         "media.probe" => crate::media::probe(rid, &v),
         "views.start" | "views.deliver" | "views.stop" | "views.pause" | "views.resume" => crate::views::command(&cmd, rid, &v),

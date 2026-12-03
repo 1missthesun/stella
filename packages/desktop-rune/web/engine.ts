@@ -203,7 +203,7 @@ export const webEngine: Engine = {
   appearance: { get: async () => appearance() },
   sinceInput: async () => (lastInput === null ? null : Math.round(performance.now() - lastInput)),
   capture: { sources: async () => [], start: () => unsupported("capture"), stop: () => unsupported("capture") },
-  audio: { play: () => unsupported("audio"), control: () => unsupported("audio"), devices: async () => [] },
+  audio: { play: () => unsupported("audio"), feed: () => unsupported("audio"), control: () => unsupported("audio"), devices: async () => [] },
   mic: { start: () => {}, stop: () => {}, prepare: () => {} },
   inputHook: { start: () => unsupported("inputhook"), stop: async () => ({ stopped: true }) },
   shell: {

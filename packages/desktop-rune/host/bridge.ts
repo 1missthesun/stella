@@ -207,8 +207,11 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
     },
     /** Audio file playback (Linux and Windows; macOS plays through AVFoundation in the host). */
     audio: {
-      play: (o: { id: string; path: string; volume: number; device: string | null }) =>
+      /** A file (`path`), or with `stream: true` bytes handed over by `feed` as they arrive (engine feature `audio-stream`). */
+      play: (o: { id: string; volume: number; device: string | null } & ({ path: string } | { stream: true; format?: string })) =>
         request<{ device: string | null; sampleRate: number; channels: number; duration: number | null }>("audio.play", o),
+      /** Appends a blob's bytes to a stream; `end` says no more come. */
+      feed: (o: { id: string; blob?: number; end?: boolean }) => request<{ ok: boolean }>("audio.feed", o),
       control: (o: { id: string; op: string; value?: unknown }) => request<{ playing: boolean }>("audio.control", o),
       devices: () => request<Array<{ deviceId: string; kind: "audioinput" | "audiooutput"; label: string; groupId: string }>>("audio.devices"),
     },

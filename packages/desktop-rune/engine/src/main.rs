@@ -246,8 +246,9 @@ fn pinned_bun(root: &str) -> Option<String> {
 /// `layer-pages`: a webview in a raised layer (a dialog) shows, over what that layer and the ones
 /// below it draw.
 /// `mic-prepare`: `mic.prepare` opens the dictation microphone ahead of its `mic.start`, and the
-/// capture reports `signal` (mic.rs). Space-separated.
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe";
+/// capture reports `signal` (mic.rs).
+/// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs). Space-separated.
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream";
 
 fn spawn_ts() -> Boot {
     let root = std::env::var("STELLA_RUNE_ROOT").unwrap_or_else(|_| {

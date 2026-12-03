@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DisplayTabPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
+import { chatAttachmentDisplayName } from "@stella/contracts/chat-attachments";
 import type { ChatContext } from "@/shared/types/electron";
 import { useChatComposer } from "@/context/use-chat-runtime";
 import { getComposerAppSelections } from "@/features/chat/composer-context";
@@ -536,7 +537,12 @@ function FloatingThumbBar({
     closeMenu();
     const saver = phoneFileSaver();
     if (saving || !saver) return;
-    const target = drivePath ? { name: fileNameOf(drivePath), drivePath, owner: driveOwner } : filePath ? { name: fileNameOf(filePath), path: filePath } : null;
+    // A chat upload goes under the name it was attached with, not its stored one ("1f0f19f4-photo.png").
+    const target = drivePath
+      ? { name: chatAttachmentDisplayName(drivePath), drivePath, owner: driveOwner }
+      : filePath
+        ? { name: chatAttachmentDisplayName(filePath), path: filePath }
+        : null;
     if (!target) return;
     setSaving(true);
     void saver(target)

@@ -108,4 +108,10 @@ const read = (remembered: string, maxBytes?: number): ReadResult | null => {
   return { bytes, mimeType: mimeOf(path), truncated: limit < size, missing: false };
 };
 
-export const phoneMediaOutputs = { saveOutput, read };
+/** Where a file this saved is now (`currentPath`), or null for any other path. */
+const resolve = (remembered: string): string | null => {
+  const path = currentPath(remembered);
+  return path && __native.fileSize(path) >= 0 ? path : null;
+};
+
+export const phoneMediaOutputs = { saveOutput, read, resolve };

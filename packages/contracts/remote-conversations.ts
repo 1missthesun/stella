@@ -45,6 +45,11 @@ export type RemoteConversations = {
   subscribe?(listener: () => void): () => void;
   /** The other computer's own store, where the Drive files its chat links to are, or null. */
   drive?(conversationId: string): Pick<BackendClient, "call"> | null;
+  /**
+   * A file of the other computer's own Drive, read over the link into `write` a piece at a time:
+   * its `drive.fileUrl` names that computer's own loopback, which this device can't reach.
+   */
+  readDrive?(conversationId: string, drivePath: string, write: (bytes: Uint8Array) => void): Promise<void>;
 };
 
 let provided: RemoteConversations | null = null;

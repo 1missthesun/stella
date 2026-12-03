@@ -186,7 +186,7 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
 
 let store: PeerStore | null = null;
 let chats: ComputerLink | null = null;
-let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe" | "drive">) | null = null;
+let conversations: (P2pConversations & Pick<RemoteConversations, "subscribe" | "drive" | "readDrive">) | null = null;
 /** Watchers of the paired computers, kept before the link starts and moved onto its store. */
 const watchers = new Set<() => void>();
 
@@ -344,6 +344,18 @@ function live() {
     owner: (conversationId) => link.ownerFor(conversationId),
     // A computer's Drive files are read only from that computer; one no longer paired has none here.
     drive: (conversationId) => link.ownerFor(conversationId)?.client ?? null,
+    async readDrive(conversationId, drivePath, write) {
+      const computerId = link.resolve(conversationId)?.computer.id;
+      if (!computerId) throw new Error("That computer isn't paired with this phone anymore.");
+      for (let offset = 0; ; ) {
+        const chunk = await link.readDrive(computerId, drivePath, offset);
+        const bytes = fromBase64(chunk.data);
+        if (bytes.length > 0) write(bytes);
+        offset += bytes.length;
+        if (chunk.done) return;
+        if (bytes.length === 0) throw new Error("The download from that computer stalled.");
+      }
+    },
     // Until the paired computers have loaded, the chat's computer hasn't been reached either.
     away: (conversationId) => link.resolve(conversationId) === null || link.away(conversationId),
     subscribe: (listener) => s.subscribe(listener),

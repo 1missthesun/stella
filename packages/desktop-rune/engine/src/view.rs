@@ -263,7 +263,10 @@ pub fn reveal(e: El, spring: rune::Spring, (from, edge): ([f32; 2], Option<rune:
     if let Some(edge) = edge {
         grow = grow.combined(rune::Transition::reveal(edge));
     }
-    e.transition(grow.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(spring.duration * 0.14)
+    let e = e.transition(grow.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(spring.duration * 0.14);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let e = e.fade_through();
+    e
 }
 
 /// Content inside a `kin` group pinch-off (e.g. scroll-to-bottom button budding out of the
@@ -272,7 +275,10 @@ pub fn reveal_kin(e: El, spring: rune::Spring) -> El {
     let bud = rune::Transition::offset(0.0, 48.0)
         .combined(rune::Transition::scale(0.42).allow_small_scale())
         .combined(rune::Transition::opacity());
-    e.transition(bud.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(0.025)
+    let e = e.transition(bud.springs(rune::SpringPair::new(spring, CONTENT_OUT))).enter_delay(0.025);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let e = e.fade_through();
+    e
 }
 
 /// Where a `morphFrom` element's source sits, in units of the element's size, for its content

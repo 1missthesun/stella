@@ -49,7 +49,10 @@ function useInboxUnread(open: boolean): { needsYouCount: number; hasUnseen: bool
     return inboxIds.some((itemId) => !seen.has(itemId));
   }, [inboxIds, seenIds]);
   useEffect(() => {
-    if (open && hasUnseen) setSeenIds(inboxIds);
+    if (!open || !hasUnseen) return;
+    // Defer marking seen until after the opening glass morph settles so frame 1 stays commit-free.
+    const timer = window.setTimeout(() => setSeenIds(inboxIds), 520);
+    return () => window.clearTimeout(timer);
   }, [open, hasUnseen, inboxIds, setSeenIds]);
   return { needsYouCount, hasUnseen };
 }
@@ -101,14 +104,13 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({
           fill={m.fill}
           border={m.border}
           shadows={m.shadows}
-          pressScale={phone ? 0.92 : undefined}
-          hoverGroup
+          hoverGroup={!phone}
           focusRing={{ color: tk.c.ring, width: 2, offset: 0, radius: r }}
           onPress={onPress}
         >
           <GlassSheen radius={r} />
           <box w={iconSize} h={iconSize} center>
-            <Icon icon={INBOX_TRAY_ICON} size={iconSize} color={menuOpen ? tk.c.textStrong : tk.c.textBase} hoverColor={tk.c.textStrong} />
+            <Icon icon={INBOX_TRAY_ICON} size={iconSize} color={phone ? tk.c.textBase : menuOpen ? tk.c.textStrong : tk.c.textBase} hoverColor={phone ? undefined : tk.c.textStrong} />
           </box>
         </box>
         {hasUnseen && !menuOpen ? (
@@ -121,7 +123,7 @@ export const ComposerInboxButton = memo(function ComposerInboxButton({
             fill={tk.c.primary}
             shadows={[{ spread: 1.5, color: tk.c.background }]}
             enter={{ opacity: 0, scale: 0.6, dur: 0.2, bounce: 0 }}
-            exit={{ opacity: 0, dur: 0.16 }}
+            exit={phone ? undefined : { opacity: 0, dur: 0.16 }}
             inert
           />
         ) : null}

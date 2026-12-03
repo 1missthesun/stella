@@ -131,7 +131,6 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
         fill={m.fill}
         border={m.border}
         layout={0.4}
-        pressScale={0.95}
         onPress={() => setOpen((o) => !o)}
       >
         <GlassSheen radius={HEIGHT / 2} />

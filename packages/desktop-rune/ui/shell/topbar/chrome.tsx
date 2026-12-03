@@ -148,7 +148,7 @@ function PanelGlass({ id, anchor, onClose, side = "bottom", align = "end", gap =
         shadows={g.shadows}
         pad={1}
       >
-        <col w="full" grow={1} minH={0} shrink clip={fx && opening ? undefined : r - 1}>
+        <col w="full" grow={1} minH={0} shrink clip={0}>
           <PanelOpeningContext.Provider value={opening}>
             <DismissLayer.Provider value={onClose}>{children}</DismissLayer.Provider>
           </PanelOpeningContext.Provider>

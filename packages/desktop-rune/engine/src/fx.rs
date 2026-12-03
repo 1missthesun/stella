@@ -832,7 +832,14 @@ pub fn ride_clip(w: El, node: u32, radius: f32, clipped: bool, opacity_node: Opt
     match opacity_node {
         Some(child) => {
             let l = content_live(child, true);
-            w.live_opacity(&l.opacity)
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                w.live_opacity(&l.opacity).fade_through()
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            {
+                w.live_opacity(&l.opacity)
+            }
         }
         None => w,
     }
@@ -1416,6 +1423,31 @@ impl Compositor<Win> for Comp {
                     }
                 }
             }
+            // On phones, quench any lingering press-swell spring on a button the moment a popover
+            // morphs out of it (or closes back into it) so the hidden trigger beneath the popover
+            // doesn't re-blur itself and invalidate every glass layer above it on every frame.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                for m in morphs.values() {
+                    if let Some(t_id) = m.trigger_node {
+                        presses.remove(&t_id);
+                    }
+                }
+                for i in &f.rt.instances {
+                    if i.params[1] != KIND_EFFECT || i.uv[1] != LAYER {
+                        continue;
+                    }
+                    let node = effect_mark(i);
+                    let Some(p) = eng.tree.get(node).map(|n| &*n.props) else { continue };
+                    let Some(s) = p.fx.as_ref().and_then(|l| l.0.get(i.uv[0] as usize)) else { continue };
+                    if let Effect::Glass { morph: Some(ms), .. } = &s.effect {
+                        let source = ms.from.as_deref().or_else(|| p.anchor.as_ref().map(|a| a.to.as_str()));
+                        if let Some(t_id) = source.and_then(|k| eng.tree.find_key(k)).filter(|&t_id| t_id != node) {
+                            presses.remove(&t_id);
+                        }
+                    }
+                }
+            }
             // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
             // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
             // then is no reading of its backdrop for the `backdrop` event.
@@ -1441,6 +1473,10 @@ impl Compositor<Win> for Comp {
                         let mut shape = Shape::rounded(x, y, w, h, r);
                         let mut alpha = 1.0;
                         let mut reach = None;
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        let mut blur_bounds: Option<[f32; 4]> = None;
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        let mut morph_union: Option<rune_fx::Rect> = None;
                         let mut is_glass = false;
                         let mut cohort = 0u32;
                         let fx = match &s.effect {
@@ -1515,6 +1551,20 @@ impl Compositor<Win> for Comp {
                                             let at = if settled { m.target } else { m.at(now).0 };
                                             let at_c = at.clamp(0.0, 1.0);
                                             let kin = group.is_some() && source_group(eng, &m.key) == *group;
+                                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                                            let (target_frost, target_frost_sigma) = (lens.frost, lens.frost_sigma);
+                                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                                            {
+                                                let bleed = if lens.shadow > 0.0 { GLASS_BLEED } else { GLASS_BLEED_SHADOWLESS };
+                                                let a = m.from.rect;
+                                                let b = m.to.rect;
+                                                let ux0 = a.x.min(b.x);
+                                                let uy0 = a.y.min(b.y);
+                                                let ux1 = (a.x + a.w).max(b.x + b.w);
+                                                let uy1 = (a.y + a.h).max(b.y + b.h);
+                                                morph_union = Some(rune_fx::Rect::new(ux0, uy0, (ux1 - ux0).max(0.0), (uy1 - uy0).max(0.0)));
+                                                blur_bounds = Some([ux0 - bleed, uy0 - bleed, ux1 + bleed, uy1 + bleed]);
+                                            }
                                             // Unified single-view morph (`glassEffectID`-style): one
                                             // continuous glass surface from at = 0 through rest and
                                             // close; absorb the trigger's own glass and crossfade its
@@ -1542,6 +1592,11 @@ impl Compositor<Win> for Comp {
                                                 let pose = (!settled).then(|| m.pose(from, shape, axis, now));
                                                 // The menu's material from the start, as UIKit's.
                                                 lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, smoothstep(0.0, 0.2, at_c));
+                                                #[cfg(any(target_os = "ios", target_os = "android"))]
+                                                {
+                                                    lens.frost = target_frost;
+                                                    lens.frost_sigma = target_frost_sigma;
+                                                }
                                                 if let Some(pose) = &pose {
                                                     shape = pose.shape;
                                                     if !closing && !reduced && content_bulge(pose.tau) > 1e-3 {
@@ -1581,6 +1636,13 @@ impl Compositor<Win> for Comp {
                                                 }
                                             }
                                             lens = mix_lens(&m.from_lens.unwrap_or(lens), &lens, at_c);
+                                            // Keep the blur width constant across the morph on phones so the blur pyramid lane
+                                            // stays fixed and `holds` remains true over a static backdrop (1 blur instead of 40).
+                                            #[cfg(any(target_os = "ios", target_os = "android"))]
+                                            {
+                                                lens.frost = target_frost;
+                                                lens.frost_sigma = target_frost_sigma;
+                                            }
                                             // Living "liquid energy" mid-morph: slightly clearer veil, brighter
                                             // specular rim, richer edge curvature and organic oval rounding while flowing.
                                             if !settled {
@@ -1639,6 +1701,13 @@ impl Compositor<Win> for Comp {
                                 if is_interactive_glass(*interactive, p) && !closing
                                     && let Some(ps) = presses.get_mut(&node)
                                 {
+                                    #[cfg(any(target_os = "ios", target_os = "android"))]
+                                    if blur_bounds.is_none() {
+                                        let bleed = if lens.shadow > 0.0 { GLASS_BLEED } else { GLASS_BLEED_SHADOWLESS };
+                                        let pad = 6.0 + bleed;
+                                        let r = shape.rect;
+                                        blur_bounds = Some([r.x - pad, r.y - pad, r.x + r.w + pad, r.y + r.h + pad]);
+                                    }
                                     ps.seen = true;
                                     let held = is_down && *active_press == Some(node);
                                     if held {
@@ -1696,6 +1765,10 @@ impl Compositor<Win> for Comp {
                                     if let Some(second) = lens.second {
                                         r.cover(second.rect, 0.0);
                                     }
+                                    #[cfg(any(target_os = "ios", target_os = "android"))]
+                                    if let Some(u) = morph_union {
+                                        r.cover(u, 0.0);
+                                    }
                                     reach = Some(r);
                                 }
                                 Fx::lens(lens)
@@ -1715,7 +1788,13 @@ impl Compositor<Win> for Comp {
                         shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort });
                         reaches.push(reach);
                         layers.push(l);
-                        slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch));
+                        #[allow(unused_mut)]
+                        let mut slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch);
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        if let Some(bb) = blur_bounds {
+                            slot = slot.blur_bounds(bb);
+                        }
+                        slots.push(slot);
                     }
                     CONTENT_LENS => {
                         let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
@@ -2038,7 +2117,11 @@ impl Compositor<Win> for Comp {
             for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
                 rim.clear();
                 if gpu.fx.sharp_reads(o.layer, &mut rim) {
-                    sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                    if rim.is_empty() {
+                        sharp.push((o.instance, [0.0; 4]));
+                    } else {
+                        sharp.extend(rim.iter().map(|r| (o.instance, *r)));
+                    }
                 }
             }
             f.ui.set_backdrop_sharp(sharp);

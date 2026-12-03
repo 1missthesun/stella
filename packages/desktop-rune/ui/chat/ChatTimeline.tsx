@@ -278,34 +278,19 @@ const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
 };
 
 /**
+ * One timeline entry. The list rebuilds its items whenever any row changes (every streamed chunk),
+ * so each entry compares its own row and renders only when that row changed.
+ *
  * A message the person just sent rides the list at its full height at once, but its row's height
  * glides open from nothing on the growth spring while the pinned viewport follows, so the bubble,
- * whole and popping in from the first frame, rises out of the composer as the chat scrolls up to
- * make room for it, as iMessage's does. Painted in its place it would pass under the composer's
- * activity row (that row's text drawn over the bubble's) and under the glass, which refracts it,
- * showing it a second time. So for its rise it paints above them (`raise`): it slides up over the
- * composer and into its place, and drops back into the list's own layer once there.
+ * whole and popping in from the first frame, rises out from behind the composer as the chat scrolls
+ * up to make room for it, as iMessage's does. It paints in the list's own layer like every other row,
+ * so the composer stack (its notice row and glass, `raise={2}` in `ChatColumn`) always draws over it,
+ * wherever the list is scrolled: never lift it above them, or a send from a little above the latest,
+ * whose row lands under the composer while the list glides down to it, draws over the glass.
  */
-const SENT_ROW_RISE_MS = 1_200;
-
-/** True from a sent row's arrival until its row has glided open (`SENT_ROW_RISE_MS`). */
-function useSentRowRising(arrivedAt: number | undefined): boolean {
-  const [, recheck] = useState(0);
-  const until = arrivedAt === undefined ? 0 : arrivedAt + SENT_ROW_RISE_MS;
-  const rising = performance.now() < until;
-  useEffect(() => {
-    if (!rising) return;
-    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, until - performance.now()) + 16);
-    return () => clearTimeout(timer);
-  }, [rising, until]);
-  return rising;
-}
-
-/** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
- *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
   function TimelineRow({ item, conversationId, latestMedia, liveViews, indicator, onVacated, followStop, onPlaced }: TimelineRowProps) {
-    const rising = useSentRowRising(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
     const leaving = item.type === "message" && item.row.kind === "user" && item.row.voice === "leaving";
     return (
       <col
@@ -314,7 +299,6 @@ const TimelineRow = memo(
         arrivesWhole={item.type === "message"}
         followStop={followStop}
         onLayout={onPlaced}
-        raise={rising || undefined}
         // A sent dictation with nothing to send closes its row on the growth spring as its bubble
         // fades (`voiceSends`), so the chat settles back before the row goes.
         h={leaving ? 0 : undefined}

@@ -295,8 +295,8 @@ export const UserMessageRow = memo(
     const t = useT();
     const tokens = useTokens();
     const surface = useChatSurfaceLook();
-    // Opaque from its first frame: a sent bubble rises over the composer's notice and glass
-    // (`useSentRowRising`), and fading in would show them through it. It only grows in.
+    // Opaque from its first frame, so it rises out from behind the composer's glass as a solid
+    // bubble rather than a ghost of one (see `TimelineRow`). It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
     // A dictation sent before its transcript (`voiceSends`): its bubble is laid out at the size
     // its message is expected to have, holding that many words blurred past reading; when the

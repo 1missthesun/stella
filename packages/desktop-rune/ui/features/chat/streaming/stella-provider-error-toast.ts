@@ -568,6 +568,8 @@ export const presentStellaProviderError = (
   reason: string | null | undefined,
   options: StellaProviderErrorToastOptions & {
     conversationId?: string | null
+    /** A stable id, so the caller can take the notice down again. */
+    noticeId?: string
   } = {},
 ): void => {
   const toast = resolveStellaProviderErrorToast(reason, options)
@@ -579,6 +581,7 @@ export const presentStellaProviderError = (
   }
   presentComposerNotice(
     {
+      ...(options.noticeId ? { id: options.noticeId } : {}),
       conversationId: options.conversationId ?? null,
       kind,
       title: toast.title ?? '',

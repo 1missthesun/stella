@@ -157,8 +157,17 @@ const presentCutOff = (conversationId: string) => {
   });
 };
 
-const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) => {
+const providerErrorNoticeId = (conversationId: string) => `provider-error:${conversationId}`;
+
+// `retrying`: the runtime already said it will ask again, so the failed attempt that ends next
+// isn't where the turn stops; only the last attempt's failure is shown.
+const presentEvents = (conversationId: string, events: readonly PiChatEvent[], retrying: boolean) => {
   for (const event of events) {
+    if (event.type === "auto_retry_start") {
+      retrying = true;
+      dismissComposerNotice(providerErrorNoticeId(conversationId));
+      continue;
+    }
     if (event.type === "model_picked") {
       // The runtime saved the pick; the pickers and the account's model re-read it.
       window.dispatchEvent(new CustomEvent("stella:local-model-preferences-changed"));
@@ -193,6 +202,8 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) =
       continue;
     }
     if (event.type !== "message_end" || event.entry.kind !== "pi.assistant") continue;
+    const askingAgain = retrying;
+    retrying = false;
     const message = event.entry.model?.[0];
     if (message?.role !== "assistant") continue;
     if (isSafeguardBlock(message)) continue;
@@ -202,8 +213,11 @@ const presentEvents = (conversationId: string, events: readonly PiChatEvent[]) =
         kind: classifyStellaProviderError(message.errorMessage ?? null).kind,
         cause: turnErrorCause(message.errorMessage ?? null),
       });
-      if (!presentAllowanceConnectPlan(message.errorMessage ?? null, conversationId)) {
-        presentStellaProviderError(message.errorMessage ?? null, { conversationId });
+      if (!askingAgain && !presentAllowanceConnectPlan(message.errorMessage ?? null, conversationId)) {
+        presentStellaProviderError(message.errorMessage ?? null, {
+          conversationId,
+          noticeId: providerErrorNoticeId(conversationId),
+        });
       }
     } else if (message.stopReason !== "aborted") {
       if (message.stopReason === "stop") noteStellaReply();
@@ -226,7 +240,7 @@ const listen = () => {
     }
     const entry = watched.get(conversationId);
     if (!entry || entry.watchers === 0) return;
-    presentEvents(conversationId, events);
+    presentEvents(conversationId, events, entry.state.retry !== undefined);
     if (entry.held) {
       entry.held.push(events);
       noteChatEvents(conversationId, events, entry.state.entries);

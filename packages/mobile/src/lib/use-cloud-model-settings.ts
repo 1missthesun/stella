@@ -17,6 +17,7 @@ import type { BackendClient } from "@stella/contracts/backend/client";
 import {
   normalizeReasoningEffortLevel,
   REASONING_EFFORT_LEVELS,
+  reasoningEffortAfterModelPick,
   reasoningEffortRunsAt,
   type ReasoningEffortLevel,
 } from "@stella/contracts/reasoning-effort";
@@ -436,7 +437,11 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
       const reasoningEffort =
         execution.engine === "provider" && execution.provider === provider
           ? execution.reasoningEffort
-          : effort;
+          : reasoningEffortAfterModelPick(
+              effort,
+              execution.engine === "stella" ? execution.model : undefined,
+              undefined,
+            );
       void apply({ engine: "provider", provider, model, reasoningEffort });
     },
     [apply, effort, execution],
@@ -444,7 +449,11 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
 
   const engineExecution = useCallback(
     (targetEngine: ModelEngine, model: string): CloudExecutionSelection | null => {
-      const reasoningEffort = effort;
+      const reasoningEffort = reasoningEffortAfterModelPick(
+        effort,
+        execution?.engine === "stella" ? execution.model : undefined,
+        targetEngine === "stella" ? model : undefined,
+      );
       if (targetEngine === "stella") {
         const allowed =
           model === STELLA_DEFAULT_MODEL ||
@@ -456,7 +465,7 @@ export function useCloudModelSettings(active: boolean, computer: ModelComputer |
         ? { engine: "anthropic", provider: "anthropic", model, reasoningEffort }
         : { engine: "chatgpt", provider: "chatgpt", model, reasoningEffort };
     },
-    [catalog.models, effort, engineModels],
+    [catalog.models, effort, engineModels, execution],
   );
 
   const selectEngineModel = useCallback(

@@ -1,6 +1,10 @@
 import type { CatalogModel } from "./model-catalog";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
-import type { ReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
+import {
+  DEFAULT_REASONING_EFFORT,
+  reasoningEffortAfterModelPick,
+  type ReasoningEffortLevel,
+} from "@stella/contracts/reasoning-effort";
 
 export type ModelPickerEngine = "default" | "codex_cli" | "claude_code_local";
 
@@ -277,12 +281,29 @@ export function buildModelSelectionPatch(
             delete nextStellaConversationModelOverrides[key];
         }
     }
+    const nextReasoning = { ...basePreferences.reasoningEfforts };
+    const nextStellaReasoning = {
+        ...basePreferences.stellaConversationReasoningEfforts,
+    };
+    const pickedKeys: readonly string[] = target.assistant
+        ? CONVERSATION_AGENT_KEYS
+        : [target.agentKey];
+    for (const key of pickedKeys) {
+        const effort = reasoningEffortAfterModelPick(nextReasoning[key], previousOverrides[key], nextOverrides[key]);
+        if (effort === (nextReasoning[key] ?? DEFAULT_REASONING_EFFORT))
+            continue;
+        nextReasoning[key] = effort;
+        if (CONVERSATION_AGENT_KEYS.some((agentKey) => agentKey === key))
+            nextStellaReasoning[key] = effort;
+    }
     return {
         ...(engineRevertPatch ?? {}),
         agentRuntimeEngine: "default" as const,
         modelOverrides: nextOverrides,
         assistantPropagatedAgents: nextPropagated,
         stellaConversationModelOverrides: nextStellaConversationModelOverrides,
+        reasoningEfforts: nextReasoning,
+        stellaConversationReasoningEfforts: nextStellaReasoning,
     };
 }
 

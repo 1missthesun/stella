@@ -1,3 +1,5 @@
+import { STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL } from "./stella-api";
+
 export const REASONING_EFFORT_LEVELS = [
   "low",
   "medium",
@@ -9,6 +11,29 @@ export const REASONING_EFFORT_LEVELS = [
 export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
 
 export const DEFAULT_REASONING_EFFORT: ReasoningEffortLevel = "medium";
+
+/** The effort a model picked by name starts at. DeepSeek runs medium as high, so it starts at low. */
+export const pickedModelDefaultReasoningEffort = (
+  modelId: string | undefined,
+): ReasoningEffortLevel =>
+  modelId === `stella/${STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL}`
+    ? "low"
+    : DEFAULT_REASONING_EFFORT;
+
+/**
+ * The effort after picking another model: one still at the left model's
+ * starting effort moves to the picked model's, one the user changed stays.
+ */
+export const reasoningEffortAfterModelPick = (
+  current: ReasoningEffortLevel | undefined,
+  fromModelId: string | undefined,
+  toModelId: string | undefined,
+): ReasoningEffortLevel => {
+  const effort = current ?? DEFAULT_REASONING_EFFORT;
+  return effort === pickedModelDefaultReasoningEffort(fromModelId)
+    ? pickedModelDefaultReasoningEffort(toModelId)
+    : effort;
+};
 
 export const isReasoningEffortLevel = (
   value: unknown,

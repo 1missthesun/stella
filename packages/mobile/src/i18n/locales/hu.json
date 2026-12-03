@@ -100,9 +100,9 @@
         "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "byok": "Saját modellek és kulcsok",
-        "plusReach": "~300 min live voice a month",
-        "proReach": "Over 2.5x Plus's usage, ~800 min live voice a month",
-        "maxReach": "Over 5x Plus's usage, ~1,700 min live voice a month",
+        "plusReach": "~400 min live voice a month",
+        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
+        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
         "manyTasks": "Run many tasks at once"
       },
       "mobile": {

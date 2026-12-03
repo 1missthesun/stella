@@ -171,8 +171,9 @@ const DRIVE_BYTES = {
 const driveLine = (plan: keyof typeof DRIVE_BYTES): string =>
   `${formatStorageSize(DRIVE_BYTES[plan])} of Drive storage`;
 
+/** Every paid plan: a quarter of its monthly allowance per 5 hours, half per week. */
 const paidBudget = (monthlyUsd: number): PlanBudget => ({
-  rollingUsd: Math.round(monthlyUsd * 0.2 * 100) / 100,
+  rollingUsd: Math.round(monthlyUsd * 0.25 * 100) / 100,
   rollingWindowHours: 5,
   weeklyUsd: Math.round(monthlyUsd * 0.5 * 100) / 100,
   monthlyUsd,
@@ -221,7 +222,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 2_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(15),
+    budget: paidBudget(20),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
@@ -238,7 +239,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella",
     includes: [
-      "~300 min live voice a month",
+      "~400 min live voice a month",
       "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("plus"),
@@ -250,7 +251,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 5_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(40),
+    budget: paidBudget(50),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
@@ -266,7 +267,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella, more use",
     includes: [
-      "Over 2.5x Plus's usage, ~800 min live voice a month",
+      "2.5x Plus's usage, ~1,000 min live voice a month",
       "Smarter model in chat",
       "Run many tasks at once",
       "Image, video, music and 3D generation",
@@ -279,7 +280,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     monthlyPriceCents: 10_000,
     currency: "usd",
     interval: "month",
-    budget: paidBudget(85),
+    budget: paidBudget(100),
     cloudContainers: true,
     mediaGeneration: true,
     limits: {
@@ -295,7 +296,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
     },
     tagline: "Smarter Stella, highest use",
     includes: [
-      "Over 5x Plus's usage, ~1,700 min live voice a month",
+      "5x Plus's usage, ~2,000 min live voice a month",
       "Smarter model in chat",
       "Image, video, music and 3D generation",
       driveLine("max"),

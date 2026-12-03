@@ -45,7 +45,7 @@ const INCLUDED_ICONS: Record<(typeof INCLUDED_IN_EVERY_PLAN)[number], LucideIcon
 const QUESTIONS = [
   {
     q: "What's the difference between Plus, Pro and Max?",
-    a: "All three run GPT-6.1 Terra in chat and DeepSeek V4.1 Flash in tasks. Pro gives over 2.5 times Plus's usage and runs many tasks at once; Max gives over 5 times. Live voice: about 300, 800 and 1,700 minutes a month.",
+    a: "All three run GPT-6.1 Terra in chat and DeepSeek V4.1 Flash in tasks. Pro gives 2.5 times Plus's usage and runs many tasks at once; Max gives 5 times. Live voice: about 400, 1,000 and 2,000 minutes a month.",
   },
   {
     q: "What does the budget cover?",

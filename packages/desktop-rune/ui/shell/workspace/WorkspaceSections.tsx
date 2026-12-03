@@ -113,7 +113,6 @@ const TaskRow = memo(function TaskRow({
   expanded,
   onToggle,
   onSelect,
-  onDismiss,
   files,
   onOpenFile,
   metaText,
@@ -128,8 +127,6 @@ const TaskRow = memo(function TaskRow({
   expanded: boolean;
   onToggle: (taskId: string, nextExpanded: boolean) => void;
   onSelect: (task: TaskItem) => void;
-  /** Clears a finished task's row off the board. */
-  onDismiss?: (task: TaskItem) => void;
   files: ReadonlyArray<ConversationFileEntry>;
   onOpenFile: (entry: ConversationFileEntry) => void;
   metaText?: string;
@@ -202,7 +199,6 @@ const TaskRow = memo(function TaskRow({
     expandable: hasDetail,
     expanded,
     onToggle: toggle,
-    onDismiss: onDismiss && task.status !== "running" ? () => onDismiss(task) : undefined,
     onFocus: keyboardFocus,
     top: Math.max(0, Math.round(s.rowPy - 1 + titleLineH / 2 - s.chevron / 2)),
   });
@@ -327,7 +323,6 @@ const TasksList = memo(function TasksList({
   isCompactTaskExpanded,
   onToggleTask,
   onSelectTask,
-  onDismissTask,
   agentFiles,
   onOpenFile,
   nested = false,
@@ -339,7 +334,6 @@ const TasksList = memo(function TasksList({
   isCompactTaskExpanded: (task: TaskItem) => boolean;
   onToggleTask: (taskId: string, nextExpanded: boolean) => void;
   onSelectTask: (task: TaskItem) => void;
-  onDismissTask?: (task: TaskItem) => void;
   agentFiles: ReadonlyMap<string, ConversationFileEntry[]>;
   onOpenFile: (entry: ConversationFileEntry) => void;
   nested?: boolean;
@@ -358,7 +352,6 @@ const TasksList = memo(function TasksList({
             expanded={isTaskExpanded(row.task)}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
-            {...(onDismissTask && !nested ? { onDismiss: onDismissTask } : {})}
             files={agentFiles.get(row.task.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
@@ -379,7 +372,6 @@ const TasksList = memo(function TasksList({
             expanded={isCompactTaskExpanded(row.hierarchy.owner)}
             onToggle={onToggleTask}
             onSelect={onSelectTask}
-            {...(onDismissTask && !nested ? { onDismiss: onDismissTask } : {})}
             files={agentFiles.get(row.hierarchy.owner.id) ?? EMPTY_FILES}
             onOpenFile={onOpenFile}
             isTopLevel={!nested}
@@ -765,12 +757,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     [conversationId, onNavigate],
   );
 
-  const dismissTask = useCallback(
-    (task: TaskItem) => {
-      if (conversationId) dismissFromBoard(conversationId, { taskIds: [task.id] });
-    },
-    [conversationId],
-  );
   // Board items act on the conversation the shown board belongs to, never one still loading in its place.
   const boardConversationId = board.conversationId;
   const dismissBoardItem = useCallback(
@@ -779,6 +765,9 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     },
     [boardConversationId],
   );
+  // Only a question or a parked topic is the user's to clear: working topics are still underway, and
+  // done ones go together with Clear done. Task rows are only ever working or done, so they have none.
+  const boardItemClearable = (item: (typeof boardWorking)[number]) => item.shownState === "needs_you" || item.shownState === "parked";
   const rowTaskId = (row: ActivityRow) => (row.kind === "task" ? row.task.id : row.hierarchy.owner.id);
   // Clears everything finished: done topics (shown and earlier) leave the board, done task rows hide.
   const clearDone = () => {
@@ -847,7 +836,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
       isCompactTaskExpanded={isExpanded}
       onToggleTask={toggleTask}
       onSelectTask={handleSelectTask}
-      onDismissTask={dismissTask}
       agentFiles={agentFiles}
       onOpenFile={handleOpenFile}
       steps={board.steps}
@@ -865,7 +853,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         tasks={allTasks}
         expanded={boardItemOverrides.get(item.id) ?? openByDefault}
         onToggle={toggleBoardItem}
-        {...(boardConversationId === conversationId ? { onDismiss: dismissBoardItem } : {})}
+        {...(boardConversationId === conversationId && boardItemClearable(item) ? { onDismiss: dismissBoardItem } : {})}
         dot={dot}
         taskLine={item.shownState !== "working" || board.taskLineItems.has(item.id)}
         animateEnter={animateRowEnter}

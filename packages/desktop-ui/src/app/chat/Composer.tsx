@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { ChatContext } from "@/shared/types/electron";
 import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
+import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import { ComposerContextRow } from "./ComposerContextRow";
 import { ComposerLeadRow } from "./ComposerLeadRow";
 import { type AssistantReplyPeekProps } from "./AssistantReplyPeek";
@@ -67,7 +68,7 @@ type ComposerProps = {
   conversationId: string | null;
   onSend: () => void;
   /** Rune's composer (desktop-rune/ui/chat/Composer.tsx, which replaces this one): Send pressed on a dictation sends it as a voice bubble at once (`voiceSends`). */
-  onSendVoice?: () => VoiceSendTarget | null;
+  onSendVoice?: (spoken: SpokenEstimate) => VoiceSendTarget | null;
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;

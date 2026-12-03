@@ -22,6 +22,7 @@ import {
   openMicrophoneSettings,
 } from "@/features/dictation/services/native-microphone";
 import { prewarmDictationSocket } from "@/features/dictation/services/dictation-stream";
+import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import {
   joinTranscriptOntoBase,
   type VoiceSendTarget,
@@ -104,7 +105,7 @@ interface UseDictationOptions {
    * where the transcript goes, so the composer is free at once. Null keeps the dictation here and
    * sends once the transcript is in.
    */
-  onSendVoice?: () => VoiceSendTarget | null;
+  onSendVoice?: (spoken: SpokenEstimate) => VoiceSendTarget | null;
   commitOnShortcutStop?: boolean;
   surfaceRef?: RefObject<HTMLElement | null>;
   /** The composer's window (`DEFAULT_DICTATION_SCOPE` unless it draws into another window). */
@@ -452,7 +453,7 @@ export const useDictation = ({
     const current = stateRef.current;
     if (!session || pendingStartRef.current) return false;
     if (current !== "starting" && current !== "listening" && current !== "transcribing") return false;
-    const target = onSendVoiceRef.current?.();
+    const target = onSendVoiceRef.current?.(session.spoken());
     if (!target) return false;
     handedOffRef.current.add(session);
     let settled = false;

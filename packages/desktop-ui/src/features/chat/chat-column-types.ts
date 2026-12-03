@@ -1,5 +1,6 @@
 import type { HistoryBound } from "@/features/cloud/history-bound";
 import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
+import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import type { ChatListBinding } from "@/shell/use-chat-scroll-management";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type {
@@ -82,7 +83,7 @@ export type ChatColumnComposer = {
   requestFocus?: () => void;
   onSend: () => void;
   /** Send pressed on a dictation: takes the draft as a sent voice bubble (null: send once transcribed). */
-  onSendVoice?: () => VoiceSendTarget | null;
+  onSendVoice?: (spoken: SpokenEstimate) => VoiceSendTarget | null;
   onStop: () => void;
 };
 

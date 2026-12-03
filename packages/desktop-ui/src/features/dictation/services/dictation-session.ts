@@ -4,6 +4,7 @@ import {
   createDictationLevelMeter,
   dictationLevelFromRms,
 } from "@stella/contracts/dictation-waveform";
+import { createSpeechTracker, estimateSpoken, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import { uiState } from "@/platform/ui-state";
 import {
   acquireSharedMicrophone,
@@ -405,6 +406,8 @@ export class DictationSession {
   private needsKey = false;
   private callbacks: DictationCallbacks = {};
   private recording = new PcmRecording();
+  /** Where in the recording someone was speaking, for how long the transcript will be (`spoken`). */
+  private speech = createSpeechTracker();
   private transcription: AbortController | null = null;
   private streaming = false;
   private onDevice: OnDeviceDictationStream | null = null;
@@ -452,6 +455,7 @@ export class DictationSession {
     this.lastVoiceAt = 0;
     this.streaming = false;
     this.recording = new PcmRecording();
+    this.speech = createSpeechTracker();
     this.unrouted = [];
     this.meter.reset();
     this.resetStream();
@@ -606,6 +610,14 @@ export class DictationSession {
    */
   handOff(callbacks: DictationCallbacks): void {
     this.callbacks = callbacks;
+  }
+
+  /**
+   * How long the transcript of what was said so far should be: the relay's words heard so far plus
+   * the speech after them at the speaker's pace, or speech time alone without a relay.
+   */
+  spoken(): SpokenEstimate {
+    return estimateSpoken(this.speech, this.stream?.progress ?? null);
   }
 
   /** Transcribes the recording whose transcription failed again; null when none was kept. */
@@ -826,6 +838,7 @@ export class DictationSession {
 
   private record(pcm: Int16Array): void {
     this.recording.append(pcm);
+    this.speech.push(pcm);
     if (this.unrouted) this.unrouted.push(pcm);
     else this.forward(pcm);
   }

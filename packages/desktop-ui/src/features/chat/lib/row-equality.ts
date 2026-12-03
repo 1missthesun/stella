@@ -346,6 +346,7 @@ const userRowEqual = (a: UserRowViewModel, b: UserRowViewModel): boolean =>
   Boolean(a.hidden) === Boolean(b.hidden) &&
   (a.sendFailed ?? null) === (b.sendFailed ?? null) &&
   (a.voice ?? null) === (b.voice ?? null) &&
+  (a.voiceShape ?? null) === (b.voiceShape ?? null) &&
   (a.spawnedThreadIds ?? []).join(" ") === (b.spawnedThreadIds ?? []).join(" ") &&
   (a.spawnedDescriptions ?? []).join("\u001f") === (b.spawnedDescriptions ?? []).join("\u001f") &&
   attachmentsEqual(a.attachments, b.attachments) &&

@@ -53,6 +53,8 @@
 // presenting for shot/record/input); --show puts a real window on screen under a shared window slot
 // (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
+// Linux headless runs refresh at 60 Hz; STELLA_VERIFY_HZ (e.g. 240) sets another rate for frame-rate work
+// (with STELLA_RUNE_WLR_RENDERER/STELLA_RUNE_WLR_DRM to composite on the GPU).
 // Linux runs (--show included) get their own session bus and runtime folder with stand-ins for the
 // shortcut portal, notifications, tray and keyring (scripts/harness-desktop.ts): nothing reaches the user's
 // desktop services. --real-desktop uses the user's session bus instead (only to prove real portal behaviour).
@@ -662,7 +664,7 @@ async function start() {
       const conf = path.join(RUN_DIR, "sway.conf");
       writeFileSync(conf, [
         "xwayland disable",
-        `output HEADLESS-1 mode --custom ${Math.round(sw * scale)}x${Math.round(sh * scale)}@60Hz scale ${scale} position 0 0`,
+        `output HEADLESS-1 mode --custom ${Math.round(sw * scale)}x${Math.round(sh * scale)}@${Number(process.env.STELLA_VERIFY_HZ ?? 60) || 60}Hz scale ${scale} position 0 0`,
         "default_border none",
         "default_floating_border none",
         "focus_on_window_activation none",

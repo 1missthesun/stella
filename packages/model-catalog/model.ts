@@ -77,18 +77,27 @@ export const DEEPSEEK_V4_1_FLASH_MODEL = "deepseek/deepseek-v4.1-flash";
 export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 393_216;
 
 /**
- * FP8 OpenRouter endpoints only (FP4 hosts drift from the reference), tried in
- * order and never beyond, so one host's 429s or outage moves the request to the
- * next instead of failing it. Per million input/output/cached (2026-12-02):
- * DeepInfra $0.14/$0.42/$0.0042, CoreWeave $0.13/$0.59/$0.002 (fast, weak cache
- * hits), inference.net $0.103/$0.60/$0.008, Crusoe $0.21/$0.876/$0.0051. The
- * $0.30/$1.20 hosts (Together, Fireworks, Parasail) are left out on price.
+ * DeepSeek V4.1 Flash's 2026-10-17 release, which OpenRouter lists apart from the
+ * original V4.1 Flash. Stella keeps one id for DeepSeek (`deepseek/deepseek-v4.1-flash`,
+ * the one saved in settings and conversations) and sends this one upstream.
+ */
+export const DEEPSEEK_V4_1_FLASH_1017_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+
+/**
+ * FP8 1017 endpoints only (FP4 hosts drift from the reference), tried in order
+ * and never beyond, so one host's 429s or outage moves the request to the next
+ * instead of failing it. Prompt caching is per endpoint, so a conversation leaves
+ * the first only when it refuses. Per million input/output/cached (2026-12-03):
+ * DeepInfra $0.098/$0.294/$0.00294 first (on dev's cached Stella turns as quick as
+ * inference.net and under half its cost), inference.net $0.08/$0.635/$0.008,
+ * Morph $0.059/$0.52/$0.005, then DeepSeek's own full-precision API
+ * ($0.15/$0.60/$0.003) as the last resort.
  */
 export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
   "deepinfra/fp8",
-  "coreweave/fp8",
   "inference-net/fp8",
-  "crusoe/fp8",
+  "morph/fp8",
+  "deepseek",
 ] as const;
 
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
@@ -205,6 +214,11 @@ export type ManagedModelFallback = {
 /** The model's id on Meta's own Model API, which names versions where OpenRouter doesn't. */
 export const META_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
   [MUSE_EMBER_MODEL]: "muse-ember-1.0",
+};
+
+/** The model OpenRouter is asked for, where it differs from Stella's id for it. */
+export const OPENROUTER_NATIVE_MODEL_IDS: Readonly<Record<string, string>> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: DEEPSEEK_V4_1_FLASH_1017_MODEL,
 };
 
 export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedModelFallback[]>> = {
@@ -354,6 +368,7 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
   "stella/light",
   `stella/${DEEPSEEK_V4_FLASH_FIREWORKS_MODEL}`,
   `stella/${DEEPSEEK_V4_FLASH_DIRECT_MODEL}`,
+  `stella/${DEEPSEEK_V4_1_FLASH_1017_MODEL}`,
   `stella/${DEEPSEEK_V4_1_FLASH_MODEL}`,
   `stella/${GPT_6_LUNA_MODEL}`,
   `stella/${MUSE_EMBER_MODEL}`,
@@ -362,7 +377,8 @@ const PRO_ALLOWED_STELLA_MODEL_IDS: ReadonlySet<string> = new Set<string>([
 
 export const resolveManagedModelRouteAlias = (model: string): string =>
   model === DEEPSEEK_V4_FLASH_FIREWORKS_MODEL ||
-  model === DEEPSEEK_V4_FLASH_DIRECT_MODEL
+  model === DEEPSEEK_V4_FLASH_DIRECT_MODEL ||
+  model === DEEPSEEK_V4_1_FLASH_1017_MODEL
     ? DEEPSEEK_V4_FLASH_MODEL_CONFIG.model
     : model;
 

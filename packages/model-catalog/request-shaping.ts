@@ -7,6 +7,7 @@ import {
 import {
   MANAGED_MODEL_OPENROUTER_ROUTING,
   META_NATIVE_MODEL_IDS,
+  OPENROUTER_NATIVE_MODEL_IDS,
   type OpenRouterProviderRouting,
 } from "./model";
 import {
@@ -50,6 +51,9 @@ export function toProviderNativeModel(
   provider: ManagedGatewayProvider,
 ): string {
   if (provider === "meta" && META_NATIVE_MODEL_IDS[model]) return META_NATIVE_MODEL_IDS[model];
+  if (provider === "openrouter" && OPENROUTER_NATIVE_MODEL_IDS[model]) {
+    return OPENROUTER_NATIVE_MODEL_IDS[model];
+  }
   const prefix = providerModelPrefix[provider];
   const stripped =
     prefix && model.startsWith(prefix) ? model.slice(prefix.length) : model;

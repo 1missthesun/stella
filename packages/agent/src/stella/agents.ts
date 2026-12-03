@@ -115,6 +115,7 @@ import {
 } from "./placement.ts";
 import { boundedReplay } from "./doc-checkpoint.ts";
 import { runFailureText } from "./conversation-events.ts";
+import { firstEntryAt, keptPerTranscript } from "./transcript-digests.ts";
 
 export const STELLA_AGENTS_EXTENSION = "stella-agents";
 export const STELLA_AGENT_WAITING_EXTENSION = "stella-agent-waiting";
@@ -1000,6 +1001,46 @@ const localView = async (
       stopped,
       waitingFor: record.waiting?.waitingFor,
       outcome: latest?.stopReason === "error" ? "failed" : "completed",
+    }),
+  };
+};
+
+/** What an agent list shows of a transcript: kept until something is written to it (`keptPerTranscript`). */
+type TranscriptSummary = { latest: AssistantMessage | undefined; prose: string[]; stoppedShort: boolean };
+
+const transcriptSummary = (harness: Harness, conversationId: ConversationId, context: Context): Promise<TranscriptSummary> =>
+  keptPerTranscript(harness, conversationId, "agent-list", async () => {
+    const recent = await harness.commit(async (tx) => (await tx.scanEntries({ conversationId, order: "descending" }, 40)).items, context);
+    const answers = recent
+      .filter((entry) => entry.kind === "pi.assistant")
+      .map((entry) => entry.model?.[0] as AssistantMessage | undefined)
+      .filter((message): message is AssistantMessage => message !== undefined);
+    return {
+      latest: answers[0],
+      prose: answers.map(textOf).filter((text) => text.trim()).reverse().slice(-5),
+      stoppedShort: stoppedShort(recent),
+    };
+  });
+
+/** `localView` for listing every agent of a chat: the transcript part comes from `transcriptSummary`. */
+const listedView = async (
+  harness: Harness,
+  record: AgentRecord,
+  context: Context,
+): Promise<{ live: LiveState | undefined; transcript: TranscriptSummary; standing: AgentStanding }> => {
+  const conversationId = record.conversationId as ConversationId;
+  const [live, transcript] = await Promise.all([harness.snapshot(LiveDoc, conversationId, context), transcriptSummary(harness, conversationId, context)]);
+  const idle = live?.run === undefined;
+  const stopped = idle && (wasStopped(record) || transcript.stoppedShort);
+  const running = !idle || (!stopped && (await agentsBusy(busyReader(harness, context), conversationId).catch(() => false)));
+  return {
+    live,
+    transcript,
+    standing: standingOf({
+      running,
+      stopped,
+      waitingFor: record.waiting?.waitingFor,
+      outcome: transcript.latest?.stopReason === "error" ? "failed" : "completed",
     }),
   };
 };
@@ -3802,10 +3843,12 @@ export function stellaAgents(host: StellaAgentsHost) {
     const reports =
       remoteAgents.length === 0
         ? []
-        : (await harness.commit(async (tx) => (await tx.scanEntries({ conversationId: root.id, order: "descending" }, 300)).items, context))
-            .filter((entry) => entry.kind === "pi.user")
-            .map((entry) => ({ entry, text: messageText(entry.model?.[0]) }))
-            .filter(({ text }) => /^\[(Agent completed|Task failed|Task canceled)\]/.test(text.trimStart()));
+        : await keptPerTranscript(harness, root.id, "remote-reports", async () =>
+            (await harness.commit(async (tx) => (await tx.scanEntries({ conversationId: root.id, order: "descending" }, 300)).items, context))
+              .filter((entry) => entry.kind === "pi.user")
+              .map((entry) => ({ entry, text: messageText(entry.model?.[0]) }))
+              .filter(({ text }) => /^\[(Agent completed|Task failed|Task canceled)\]/.test(text.trimStart())),
+          );
     for (const [threadId, agent] of remoteAgents) {
       const run = remoteRunOf(agent, callsFor(state!, threadId));
       const back = reports.filter(({ text }) => text.includes(`\nthread_id: ${threadId}\n`));
@@ -3834,17 +3877,12 @@ export function stellaAgents(host: StellaAgentsHost) {
     for (const [threadId, agent] of Object.entries(state?.agents ?? {})) {
       if (agent.remote) continue;
       const conversationId = agent.conversationId as ConversationId;
-      const [{ live, recent, standing }, first] = await Promise.all([
-        localView(harness, agent, context),
-        harness.commit(async (tx) => (await tx.scanEntries({ conversationId, order: "ascending" }, 1)).items[0], context),
+      const [{ live, transcript, standing }, firstAt] = await Promise.all([
+        listedView(harness, agent, context),
+        firstEntryAt(harness, conversationId, context),
       ]);
-      const answers = recent
-        .filter((entry) => entry.kind === "pi.assistant")
-        .map((entry) => entry.model?.[0] as AssistantMessage | undefined)
-        .filter((message): message is AssistantMessage => message !== undefined);
-      const latest = answers[0];
-      const prose = answers.map(textOf).filter((text) => text.trim()).reverse().slice(-5);
-      const oldest = first?.model?.[0] as { timestamp?: number } | undefined;
+      const { latest, prose } = transcript;
+      const oldest = firstAt === undefined ? undefined : { timestamp: firstAt };
       const shown = deviceAgentStatus(standing);
       const longCall = standing.state === "running" ? await longCallOf(harness, live, context) : undefined;
       records.push({

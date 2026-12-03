@@ -8,6 +8,8 @@ export type AssembleOutcome =
       detail?: unknown;
       /** The provider finished and reported this failure, so its usage is final. */
       final?: boolean;
+      /** The provider itself reported an error mid-reply (an SSE `error` chunk): nothing usable came back. */
+      providerError?: boolean;
     };
 
 export type Assembler = {

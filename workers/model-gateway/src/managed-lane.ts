@@ -151,7 +151,7 @@ const FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN = 0.015;
 /** A candidate still without reply data after this long is dropped as dead. */
 const FIRST_DATA_GIVE_UP_BASE_MS = 60_000;
 const FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN = 0.3;
-/** At most this many candidates in flight for one request at once. */
+/** At most this many candidates in flight for one request at once; past it the longest-waiting one is dropped. */
 const MAX_LIVE_UPSTREAM_ATTEMPTS = 3;
 /** The `fail=<host>:hang` test fault: a candidate that accepts the call and never answers. */
 const INJECTED_HANG = -1;
@@ -1787,6 +1787,10 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     const giveUpAfterMs = Math.round(
       FIRST_DATA_GIVE_UP_BASE_MS + estimate.inputTokens * FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN,
     );
+    const entryIsOwnModel = (candidate: ManagedUpstream): boolean =>
+      candidate.route.resolvedModel === route.resolvedModel;
+    const failureProvider = (candidate: ManagedUpstream): string =>
+      candidate.host ? `${candidate.provider}/${candidate.host}` : candidate.provider;
     /** The next candidate not yet tried. */
     let nextCandidate = 0;
     /** Candidates started beside a slower one, for the charge log. */
@@ -1806,6 +1810,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         candidate: ManagedUpstream;
         abort: AbortController;
         giveUp: ReturnType<typeof setTimeout>;
+        startedAt: number;
         done: Promise<{ live: Live; opening: Opening }>;
       };
       const live = new Set<Live>();
@@ -1826,6 +1831,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           candidate,
           abort,
           giveUp: setTimeout(() => abort.abort("first_data_timeout"), giveUpAfterMs),
+          startedAt: deps.now(),
           done: undefined as unknown as Live["done"],
         };
         entry.done = openCandidate(candidate, abort.signal, nextCandidate === upstreams.length).then(
@@ -1843,7 +1849,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       let last: { opening: Opening; candidate: ManagedUpstream } | null = null;
       let lastRefusal: { opening: Opening & { kind: "refused" }; candidate: ManagedUpstream } | null = null;
       while (true) {
-        const mayHedge = nextCandidate < upstreams.length && live.size < MAX_LIVE_UPSTREAM_ATTEMPTS;
+        const mayHedge = nextCandidate < upstreams.length;
         let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
         const hedge = mayHedge
           ? new Promise<"hedge">((resolve) => {
@@ -1863,6 +1869,14 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${hedgeAfterMs} hedge=${upstreamLabel(upstreams[nextCandidate]!)}`,
           );
           hedged += 1;
+          // At the cap, the one waiting longest (several waits without a byte) makes room.
+          if (live.size >= MAX_LIVE_UPSTREAM_ATTEMPTS) {
+            const oldest = [...live].reduce((a, b) => (b.startedAt < a.startedAt ? b : a));
+            end(oldest, "outwaited");
+            if (entryIsOwnModel(oldest.candidate)) {
+              ownModelFailure = { provider: failureProvider(oldest.candidate), upstreamStatus: null, injected: injectedFault(oldest.candidate) !== undefined };
+            }
+          }
           start();
           continue;
         }
@@ -1883,9 +1897,9 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
               : `upstream failed cause=${entry.abort.signal.aborted ? String(entry.abort.signal.reason) : opening.error instanceof Error ? opening.error.message : "unknown"}`
           } next=${live.size > 0 ? "in_flight" : following}`,
         );
-        if (entry.candidate.route.resolvedModel === route.resolvedModel) {
+        if (entryIsOwnModel(entry.candidate)) {
           ownModelFailure = {
-            provider: entry.candidate.host ? `${entry.candidate.provider}/${entry.candidate.host}` : entry.candidate.provider,
+            provider: failureProvider(entry.candidate),
             upstreamStatus: status,
             injected: injectedFault(entry.candidate) !== undefined,
           };
@@ -1899,12 +1913,18 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           for (const other of [...live]) end(other, "aborted");
           throw controller.signal.reason;
         }
-        if (live.size === 0) {
-          if (nextCandidate < upstreams.length) start();
-          else {
-            const final = lastRefusal ?? last;
-            return { kind: "exhausted", last: final.opening, candidate: final.candidate };
-          }
+        if (live.size === 0 && nextCandidate >= upstreams.length) {
+          const final = lastRefusal ?? last;
+          return { kind: "exhausted", last: final.opening, candidate: final.candidate };
+        }
+        // The next starts at once unless one still in flight is within its own wait.
+        const now = deps.now();
+        if (
+          nextCandidate < upstreams.length &&
+          live.size < MAX_LIVE_UPSTREAM_ATTEMPTS &&
+          [...live].every((other) => now - other.startedAt >= hedgeAfterMs)
+        ) {
+          start();
         }
       }
     };

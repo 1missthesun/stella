@@ -28,6 +28,9 @@ export const AGENT_CONTAINER_USED_KEY = "agentContainerUsedAt";
 export const AGENT_SPARE_RECENT_USE_MS = 14 * 24 * 60 * 60_000;
 /** When a real turn last asked for the owner's spare, which lets composer prewarms keep it awake a while longer. */
 export const AGENT_SPARE_TURN_AT_KEY = "agentSpareTurnAt";
+/** Remembers recent Claude Code child spawns so Worker-hosted orchestrators also get pre-booted Claude keepers in spares. */
+export const AGENT_SPARE_CLAUDE_CHILD_KEY = "agentSpareClaudeChild";
+export const AGENT_SPARE_CLAUDE_CHILD_TTL_MS = 24 * 60 * 60_000;
 /**
  * Composer prewarms alone keep a Stella-paid spare awake at most this long after the owner's last real turn (a cloud
  * container or a turn that asked for the spare), so a client that keeps prewarming cannot hold one open for ever.

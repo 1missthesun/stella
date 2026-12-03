@@ -71,6 +71,8 @@ export type OwnerGateAdmissionWithLease =
       admission: Extract<OwnerGateAdmission, { ok: true }>;
       homeContext?: OwnerHomeContext;
       destinations?: DevicesResponse;
+      /** Ready spare's pre-assigned thread id so OrchestratorSession can re-wake its BuildSession DO in parallel. */
+      spareThreadId?: string;
       lease: OwnerGateFenceLeaseOutcome;
     }
   | {

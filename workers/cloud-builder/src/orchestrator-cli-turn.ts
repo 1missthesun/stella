@@ -444,6 +444,7 @@ export const prewarmOrchestratorCli = async (args: {
   env: BuildSessionEnv;
   ownerId: string;
   conversationId: string;
+  forTurn?: boolean;
 }): Promise<{
   ok: boolean;
   status?: number;
@@ -460,7 +461,12 @@ export const prewarmOrchestratorCli = async (args: {
           "content-type": "application/json",
           "x-stella-build-session-name": threadId,
         },
-        body: JSON.stringify({ ownerId: args.ownerId, threadId, conversationId: args.conversationId }),
+        body: JSON.stringify({
+          ownerId: args.ownerId,
+          threadId,
+          conversationId: args.conversationId,
+          ...(args.forTurn ? { turn: true } : {}),
+        }),
         signal: AbortSignal.timeout(60_000),
       },
     );

@@ -270,6 +270,7 @@ const reserveAgentSpare = async (
       candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`),
       threadId: newAgentThreadId(),
       turn: TURN_AGENT_SPARE_SOURCES.includes(source),
+      ...(source === "orchestrator_claim" ? { orchestratorActive: true } : {}),
     })
     .catch(() => null);
   return reserved ?? null;
@@ -565,16 +566,31 @@ export const claimOrchestratorSpare = async (
     initialInstanceSize({}),
   );
   if (size !== initialInstanceSize({})) return null;
+  const sessionKey = host.ctx.id.toString();
+  const cachedRunning = orchestratorConfirmedRunning.get(sessionKey);
+  const recentlyRunning =
+    options.mayBeRunning !== false &&
+    cachedRunning !== undefined &&
+    cachedRunning.sandboxId === current &&
+    Date.now() - cachedRunning.at < ORCHESTRATOR_RUNNING_CACHE_MS;
   const checked = performance.now();
   const running =
     options.mayBeRunning === false
       ? false
-      : await agentContainerRunning(
-          sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
-          log,
-        );
+      : recentlyRunning
+        ? true
+        : await agentContainerRunning(
+            sandboxClient(host.env.Sandbox, current, { size, workload: "world" }),
+            log,
+          );
   const checkMs = Math.round(performance.now() - checked);
-  if (running) return null;
+  if (running) {
+    if (!recentlyRunning) {
+      orchestratorConfirmedRunning.set(sessionKey, { sandboxId: current, at: Date.now() });
+    }
+    return null;
+  }
+  orchestratorConfirmedRunning.delete(sessionKey);
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
@@ -598,6 +614,8 @@ export const claimOrchestratorSpare = async (
 
 const orchestratorContainerClaims = new Map<string, Promise<string>>();
 const orchestratorPrewarming = new Map<string, string>();
+const orchestratorConfirmedRunning = new Map<string, { sandboxId: string; at: number }>();
+const ORCHESTRATOR_RUNNING_CACHE_MS = 30_000;
 
 /**
  * The container an orchestrator's next turn runs in: its pinned (or default) one when that is running, else the
@@ -815,15 +833,21 @@ export const prewarmOrchestratorContainer = async (
   const { ownerId, threadId, conversationId } = owner;
   const turnWorld = await conversationWorldName(host.env, ownerId, conversationId, worldName).catch(() => null);
   if (!turnWorld) return json({ prewarmed: false, reason: "world_unavailable" }, 503);
+  const forTurn = owner.raw?.turn === true;
   if (turnWorld === (await worldName(ownerId))) {
     host.ctx.waitUntil(
-      prepareAgentSpare(host.env, ownerId, "orchestrator_prewarm").catch(() => undefined),
+      prepareAgentSpare(
+        host.env,
+        ownerId,
+        forTurn ? "orchestrator_claim" : "orchestrator_prewarm",
+      ).catch(() => undefined),
     );
   }
   const sandboxId = await orchestratorContainer(host, {
     ownerId,
     threadId,
     ...(conversationId ? { conversationId } : {}),
+    ...(forTurn ? { turnId: "prewarm-turn" } : {}),
   });
   // Record the sandbox we are about to boot so a racing or later claim knows this container may be running.
   if (!(await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY))) {
@@ -849,6 +873,7 @@ export const prewarmOrchestratorContainer = async (
       ownerId,
     );
     if (await host.sandboxContainerRunning(handle)) {
+      orchestratorConfirmedRunning.set(sessionKey, { sandboxId, at: Date.now() });
       return json({ prewarmed: true, alreadyRunning: true });
     }
     const started = performance.now();
@@ -1091,6 +1116,17 @@ export const releaseAgentSessionResources = async (
   },
 ): Promise<void> => {
   const turn = await host.ctx.storage.get<TurnRequest>("turn");
+  if (turn?.agentRole === "orchestrator") {
+    const sessionKey = host.ctx.id.toString();
+    if (target.warm === false) {
+      orchestratorConfirmedRunning.delete(sessionKey);
+    } else {
+      orchestratorConfirmedRunning.set(sessionKey, {
+        sandboxId: target.sandboxId,
+        at: Date.now(),
+      });
+    }
+  }
   await releaseAgentContainer({
     env: host.env,
     ...(turn?.ownerId ? { ownerId: turn.ownerId } : {}),

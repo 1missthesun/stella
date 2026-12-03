@@ -496,6 +496,7 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
       let combinedGeneration: string | undefined;
       let admittedHomeContext = handoff?.preparation.homeContext;
       let admittedDestinations = handoff?.preparation.destinations;
+      let admittedSpareThreadId: string | undefined;
       if (
         !imported &&
         !receipt &&
@@ -545,6 +546,8 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
                 admittedHomeContext = result.homeContext;
               if (result.admission.ok && "destinations" in result)
                 admittedDestinations = result.destinations;
+              if (result.admission.ok && "spareThreadId" in result)
+                admittedSpareThreadId = result.spareThreadId;
               return result.lease.status === "registered"
                 ? { generation: result.lease.generation }
                 : null;
@@ -763,9 +766,17 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         const harnessExecution =
           turn.execution.engine === "anthropic" ? undefined : turn.execution;
         if (!harnessExecution) {
-          this.prewarmCliContainer(turn.ownerId, turn.conversationId);
+          this.prewarmCliContainer(turn.ownerId, turn.conversationId, true);
         } else if (snapshotAllowsCloudSandbox(snapshot)) {
           this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
+        }
+        if (admittedSpareThreadId) {
+          this.ctx.waitUntil(
+            this.env.BUILD_SESSIONS.getByName(admittedSpareThreadId)
+              .fetch("https://build-session/warm", { method: "POST" })
+              .then((response) => response.body?.cancel())
+              .catch(() => undefined),
+          );
         }
         const work = Promise.all([
           harnessExecution

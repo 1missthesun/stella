@@ -234,6 +234,8 @@ import {
   AGENT_SPARE_RECENT_USE_MS,
   AGENT_SPARE_PREWARM_WINDOW_MS,
   AGENT_SPARE_TURN_AT_KEY,
+  AGENT_SPARE_CLAUDE_CHILD_KEY,
+  AGENT_SPARE_CLAUDE_CHILD_TTL_MS,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -304,6 +306,11 @@ type AgentSpare = {
   reservedAt: number;
   threadId?: string;
   readyAt?: number;
+};
+type AgentSpareClaudeChild = {
+  model: string;
+  reasoningEffort: AgentSpareClaudePrewarm["reasoningEffort"];
+  at: number;
 };
 type AgentSpareClaimRecord = {
   sandboxId: string;
@@ -1459,11 +1466,17 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ),
         this.devices().catch(() => undefined),
       ]);
+      const readySpare = this.ctx.storage.kv.get<AgentSpare>(AGENT_SPARE_KEY);
+      const spareThreadId =
+        readySpare?.readyAt !== undefined && readySpare.threadId
+          ? readySpare.threadId
+          : undefined;
       return {
         admission,
         lease,
         ...(homeContext ? { homeContext } : {}),
         ...(destinations ? { destinations } : {}),
+        ...(spareThreadId ? { spareThreadId } : {}),
       };
     }
     return { admission, lease };
@@ -1677,6 +1690,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     candidate: string;
     threadId?: string;
     turn?: boolean;
+    orchestratorActive?: boolean;
     now?: number;
   }): Promise<{
     sandboxId: string;
@@ -1691,13 +1705,19 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const candidate = input.candidate?.trim() ?? "";
     if (!candidate) throw new TypeError("reserveAgentSpare needs a sandbox id.");
     const kv = this.ctx.storage.kv;
-    const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
-    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
+    let usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
+    if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) {
+      if (input.orchestratorActive !== true) return null;
+    }
     await this.ensureTestClaude();
     const storeCtx = this.ownerStore().context(null, now);
     if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers) return null;
+    if (input.orchestratorActive === true && (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS)) {
+      kv.put(AGENT_CONTAINER_USED_KEY, now);
+      usedAt = now;
+    }
     if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
-    else if (now - Math.max(usedAt, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
+    else if (now - Math.max(usedAt ?? 0, kv.get<number>(AGENT_SPARE_TURN_AT_KEY) ?? 0) > AGENT_SPARE_PREWARM_WINDOW_MS) {
       return null;
     }
     const ownerGeneration = readOwnerState(storeCtx.db).generation;
@@ -1720,7 +1740,24 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         cloudSandbox: true,
         ownerMode: ownerModeEnabled(this.env),
       });
-      if (engines.execution.engine === "anthropic" && !engines.cloudClaudeLoginEnded) {
+      const recentClaudeChild = kv.get<AgentSpareClaudeChild>(AGENT_SPARE_CLAUDE_CHILD_KEY);
+      const claudeChildChoice =
+        recentClaudeChild && now - recentClaudeChild.at <= AGENT_SPARE_CLAUDE_CHILD_TTL_MS
+          ? recentClaudeChild
+          : undefined;
+      const prewarmTarget =
+        engines.execution.engine === "anthropic"
+          ? {
+              model: engines.execution.model,
+              reasoningEffort: engines.execution.reasoningEffort,
+            }
+          : claudeChildChoice
+            ? {
+                model: claudeChildChoice.model,
+                reasoningEffort: claudeChildChoice.reasoningEffort,
+              }
+            : undefined;
+      if (prewarmTarget && !engines.cloudClaudeLoginEnded) {
         const acct = await claudeCloudAccount(storeCtx);
         if ("key" in acct) {
           let memoryEnabled = true;
@@ -1729,8 +1766,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
           } catch {}
           claudePrewarm = {
             accountKey: acct.key,
-            model: engines.execution.model,
-            reasoningEffort: engines.execution.reasoningEffort,
+            model: prewarmTarget.model,
+            reasoningEffort: prewarmTarget.reasoningEffort,
             memoryEnabled,
             worldMemoryEmpty: this.isWorldMemoryEmpty(),
           };
@@ -1798,6 +1835,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     if (input.requireReady && current.readyAt === undefined) return null;
     let slotAcquired = false;
     if (input.acquireHolder) {
+      kv.delete(AGENT_SPARE_CLAUDE_CHILD_KEY);
       const slot = await this.acquireAgentContainer({
         sandboxId: current.sandboxId,
         holder: input.acquireHolder,
@@ -1941,6 +1979,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       };
     }
     this.pruneAgentStartAllocations(now);
+    if (input.execution.engine === "anthropic") {
+      this.ctx.storage.kv.put(AGENT_SPARE_CLAUDE_CHILD_KEY, {
+        model: input.execution.model,
+        reasoningEffort: input.execution.reasoningEffort,
+        at: now,
+      } satisfies AgentSpareClaudeChild);
+    }
     const allocKey = AGENT_START_PREFIX + turnId;
     let threadId: string;
     let slotHolder: string;

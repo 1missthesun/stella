@@ -510,7 +510,7 @@ export class Notification extends EventEmitter {
   }
   show() {
     notifications.set(this.id, this);
-    void viaEngine("notify", (e) => e.notify({ id: this.id, title: this.title, body: this.body, icon: this.icon, silent: this.silent }), () => {
+    void viaEngine("notify", (e) => e.notify({ id: this.id, title: this.title, body: this.body, icon: this.icon, silent: this.silent, urgency: this.urgency }), () => {
       console.error(`[notification] ${this.title}: ${this.body}`);
     }).then(() => this.emit("show", {}));
   }

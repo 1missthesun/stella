@@ -468,6 +468,15 @@ export const payloadToTabSpec = (payload: DisplayTabPayload): DisplayTabSpec => 
   if (!payload.cloudDrivePath) return spec;
   const path = payload.cloudDrivePath;
   const owner = payload.cloudDriveOwner;
+  // A Drive folder lists what is in it, read from the Drive; there are no bytes to fetch first.
+  if (payload.kind === "folder") {
+    return {
+      ...spec,
+      id: owner ? `drive-folder:${owner}:${path}` : `drive-folder:${path}`,
+      tooltip: path,
+      render: () => createElement(FolderTabContent, { folderPath: path, drive: { owner: owner ?? null } }),
+    };
+  }
   const nativeDriveCanvas =
     !owner &&
     payload.kind === "canvas-html" &&

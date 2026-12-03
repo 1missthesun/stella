@@ -5,7 +5,7 @@ import { EVIDENCE_TILE_WIDTH, isEvidenceMediaKind, type EvidenceCard } from "@st
 import { useEvidenceCards } from "@/features/chat/hooks/use-evidence-cards";
 import { useT } from "@/shared/i18n";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../../theme";
-import { MEDIA_TILE_HEIGHT, MediaTile } from "./MediaTile";
+import { MEDIA_TILE_HEIGHT, MediaTile, PendingMediaTile, pendingTileWidth } from "./MediaTile";
 import { AttachmentPill } from "./AttachmentPill";
 import { onPhone } from "../../shell/phone";
 
@@ -93,12 +93,14 @@ function ToggleTile({ label, text, expanded, onPress }: { label: string; text: s
 
 const NO_DRIVE_CARDS: readonly EvidenceCard[] = [];
 const NO_LEAD: readonly LeadTile[] = [];
+const NO_PENDING: readonly string[] = [];
 
 export const MessageAttachments = ({
   filePaths,
   part,
   driveCards = NO_DRIVE_CARDS,
   lead = NO_LEAD,
+  pending = NO_PENDING,
   expansionKey,
   expandedByDefault = false,
   conversationId = null,
@@ -108,6 +110,8 @@ export const MessageAttachments = ({
   driveCards?: readonly EvidenceCard[];
   /** Tiles that open the media row, ahead of its files: the reply's Views. */
   lead?: readonly LeadTile[];
+  /** Drive files whose cards are still being read: each holds its card's place until it comes. */
+  pending?: readonly string[];
   expansionKey?: string;
   expandedByDefault?: boolean;
   /** The chat showing these files, which may read them from another computer. */
@@ -137,6 +141,7 @@ export const MessageAttachments = ({
   const tiles: RowTile[] = [
     ...lead,
     ...media.map((card) => ({ key: card.id, width: EVIDENCE_TILE_WIDTH[card.kind], node: <MediaTile card={card} driveOwner={driveOwner} /> })),
+    ...pending.map((drivePath) => ({ key: `pending:${drivePath}`, width: pendingTileWidth(drivePath), node: <PendingMediaTile drivePath={drivePath} /> })),
   ];
   const rowCount = fittingCount(tiles, rowWidth);
   const collapsible = rowCount < tiles.length;

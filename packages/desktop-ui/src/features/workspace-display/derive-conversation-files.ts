@@ -4,6 +4,7 @@ import {
   cloudWorldDriveName,
   driveLinkPath,
   isCloudWorldAppPath,
+  isDriveFolderPath,
 } from "@stella/contracts/cloud-world-paths";
 import {
   isDisplayTabPayload,
@@ -85,7 +86,10 @@ export const cloudDriveEntry = (
   owner?: string | null,
 ): ConversationFileEntry => {
   const iconPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
-  const typed = displayPayloadForStellaFile(iconPath, timestamp);
+  // A folder opens as one, listing what is in it (FolderTabContent's Drive listing).
+  const typed = isDriveFolderPath(file.path)
+    ? ({ kind: "folder", filePath: iconPath, title: file.name, createdAt: timestamp } as const)
+    : displayPayloadForStellaFile(iconPath, timestamp);
   const payload: DisplayTabPayload =
     typed && isDisplayTabPayload(typed) && typed.kind !== "source-diff"
       ? typed

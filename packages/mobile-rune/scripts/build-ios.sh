@@ -65,9 +65,17 @@ if [[ $sdk == iphonesimulator ]]; then
   /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $app_id_prefix.$bundle_id" "$sim_entitlements"
   link_entitlements=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$sim_entitlements")
 fi
+# The few Objective-C helpers Swift can't do itself (Bridging.h), compiled beside it.
+objc_objs=()
+for m in "$here"/ios/StellaRune/*.m; do
+  o="$out/$(basename "${m%.m}").o"
+  xcrun --sdk "$sdk" clang -O2 -fobjc-arc -target "$swift_target" -isysroot "$sdk_path" -c "$m" -o "$o"
+  objc_objs+=("$o")
+done
 xcrun --sdk "$sdk" swiftc -O ${swift_defines[@]+"${swift_defines[@]}"} -target "$swift_target" -sdk "$sdk_path" \
-  -import-objc-header "$here/engine/include/stella_mobile_engine.h" \
+  -import-objc-header "$here/ios/StellaRune/Bridging.h" \
   "$here"/ios/StellaRune/*.swift \
+  "${objc_objs[@]}" \
   "$lib" \
   -Xlinker -dead_strip ${link_entitlements[@]+"${link_entitlements[@]}"} \
   -framework UIKit -framework Metal -framework QuartzCore -framework JavaScriptCore -framework CoreText \

@@ -25,7 +25,9 @@ import UIKit
 /// transcription finishes before iOS suspends it.
 final class Mic {
   static let shared = Mic()
-  /// Created lazily on `queue` inside `prepare()`, never on the main thread during launch.
+  /// Created lazily on `queue` inside `prepare()`, never on the main thread during launch, and
+  /// made again for every setup (`tapInput()`): an engine kept across a change of audio route or
+  /// sample rate goes on reporting its input's old format, and AVFAudio raises on a tap in it.
   private var engineStorage: AVAudioEngine?
   private var engine: AVAudioEngine {
     if let e = engineStorage { return e }
@@ -73,6 +75,9 @@ final class Mic {
   /// Dev builds can stand a recording in for the room (`STELLA_MIC_FILE`): the engine still
   /// captures, and its frames are swapped for the file's at the same pace.
   private var stand: (samples: [Int16], at: Int)?
+  /// Dev builds: how many of the next taps use a sample rate the hardware no longer has, as one
+  /// read before a change of route would (the driver's `mic?stale=`), so AVFAudio raises on them.
+  private var staleTaps = 0
   #endif
 
   private init() {
@@ -89,6 +94,13 @@ final class Mic {
     nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }
       self.queue.async { self.prepared = false }
+    }
+    // The audio hardware changed under the prepared engine while nothing records (another app's
+    // sound, headphones): its tap's format is stale, so the next tap sets up a new one.
+    nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] n in
+      guard let self, !self.running else { return }
+      let changed = n.object as AnyObject?
+      self.queue.async { if changed != nil, changed === self.engineStorage { self.prepared = false } }
     }
   }
 
@@ -136,6 +148,15 @@ final class Mic {
   }
 
   #if STELLA_DEV
+  /// The next `n` taps in a stale format (the driver's `mic?stale=n`); the prepared engine is set up
+  /// again at the next tap.
+  func staleNextTaps(_ n: Int) {
+    queue.async {
+      self.staleTaps = n
+      self.prepared = false
+    }
+  }
+
   /// The prepared session and engine let go while nothing records (the driver's `mic?warm=0`).
   func letGo() {
     guard !running else { return }
@@ -169,7 +190,15 @@ final class Mic {
           self.stand?.at = 0
           #endif
           self.setTapGen(gen)
-          try self.engine.start()
+          do {
+            try self.startEngine()
+          } catch where wasPrepared {
+            // The hardware changed since the prewarm in a way nothing announced: set up anew once.
+            Mic.log("the prewarmed engine wouldn't start (\(error.localizedDescription)); preparing again")
+            self.prepared = false
+            try self.prepare()
+            try self.startEngine()
+          }
           Mic.log("started in \(Mic.ms(since: t0)) ms (\(wasPrepared ? "prewarmed" : "cold"))")
           DispatchQueue.main.async {
             // A newer start owns the running engine now.
@@ -204,47 +233,93 @@ final class Mic {
     let session = AVAudioSession.sharedInstance()
     if prepared, session.category == .playAndRecord { return }
     let t0 = CACurrentMediaTime()
-    defer { Mic.log("prepared in \(Mic.ms(since: t0)) ms") }
     if prepared { release() }
     try session.setCategory(.playAndRecord, mode: .default, options: options)
     try session.setActive(true)
-    let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else {
-      throw NSError(domain: "StellaMic", code: 1, userInfo: [NSLocalizedDescriptionKey: "There's no microphone."])
-    }
-    converter = AVAudioConverter(from: format, to: target)
-    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
-      self?.frame(buffer, when: when)
-    }
+    try tapInput()
     #if STELLA_DEV
     stand = nil
     if let path = ProcessInfo.processInfo.environment["STELLA_MIC_FILE"], let samples = Mic.readFile(path) {
       stand = (samples, 0)
     }
     #endif
-    engine.prepare()
     prepared = true
+    Mic.log("prepared in \(Mic.ms(since: t0)) ms")
+  }
+
+  /// `queue`: a new engine, its input tapped in the format the hardware has now, and prepared. The
+  /// hardware can still change between reading the format and tapping it (AVFAudio then raises an
+  /// Objective-C exception, which would abort the app): that is tried once more on another new
+  /// engine, then reported as an error, so the recording fails instead of the app.
+  private func tapInput() throws {
+    var failure: Error?
+    for attempt in 1...2 {
+      dropEngine()
+      let e = engine
+      let input = e.inputNode
+      var format = input.outputFormat(forBus: 0)
+      #if STELLA_DEV
+      if staleTaps > 0, let stale = AVAudioFormat(commonFormat: format.commonFormat, sampleRate: format.sampleRate == 44_100 ? 48_000 : 44_100, channels: format.channelCount, interleaved: format.isInterleaved) {
+        staleTaps -= 1
+        format = stale
+      }
+      #endif
+      guard format.sampleRate > 0, format.channelCount > 0 else {
+        dropEngine()
+        throw NSError(domain: "StellaMic", code: 1, userInfo: [NSLocalizedDescriptionKey: "There's no microphone input."])
+      }
+      converter = AVAudioConverter(from: format, to: target)
+      let raised = StellaCatchException {
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
+          self?.frame(buffer, when: when)
+        }
+        e.prepare()
+      }
+      guard let raised else { return }
+      Mic.log("couldn't tap the input at \(Int(format.sampleRate)) Hz (attempt \(attempt)): \(raised.localizedDescription)")
+      failure = raised
+    }
+    dropEngine()
+    throw failure ?? NSError(domain: "StellaMic", code: 3, userInfo: [NSLocalizedDescriptionKey: "The microphone couldn't be set up."])
+  }
+
+  /// `queue`: the engine started, an Objective-C exception from AVFAudio thrown as an error.
+  private func startEngine() throws {
+    var failure: Error?
+    if let raised = StellaCatchException({
+      do { try self.engine.start() } catch { failure = error }
+    }) { throw raised }
+    if let failure { throw failure }
+  }
+
+  /// `queue`: the engine, its tap and its hold on the hardware let go of entirely.
+  private func dropEngine() {
+    guard let e = engineStorage else { return }
+    engineStorage = nil
+    converter = nil
+    _ = StellaCatchException {
+      e.inputNode.removeTap(onBus: 0)
+      e.stop()
+      e.reset()
+    }
   }
 
   /// `queue`: the engine stopped, still prepared for the next tap.
   private func idle() {
     setTapGen(0)
-    guard prepared else { return }
-    engine.stop()
-    engine.prepare()
+    guard prepared, let e = engineStorage else { return }
+    let raised = StellaCatchException {
+      e.stop()
+      e.prepare()
+    }
+    if raised != nil { prepared = false }
   }
 
   /// `queue`: everything undone and the session handed back to other apps.
   private func release() {
     setTapGen(0)
-    if prepared {
-      engine.inputNode.removeTap(onBus: 0)
-      engine.stop()
-      engine.reset()
-    }
+    dropEngine()
     prepared = false
-    converter = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
@@ -338,25 +413,16 @@ final class Mic {
     }
   }
 
-  /// `queue`: the engine stopped, its tap installed again for the input's format now, and started.
+  /// `queue`: a new engine tapped in the input's format now (`tapInput()`), and started.
   private func retap() throws {
     let session = AVAudioSession.sharedInstance()
-    engine.stop()
-    let input = engine.inputNode
-    input.removeTap(onBus: 0)
+    dropEngine()
+    prepared = false
     if session.category != .playAndRecord { try session.setCategory(.playAndRecord, mode: .default, options: options) }
     try session.setActive(true)
-    let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else {
-      throw NSError(domain: "StellaMic", code: 2, userInfo: [NSLocalizedDescriptionKey: "There's no microphone input."])
-    }
-    converter = AVAudioConverter(from: format, to: target)
-    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
-      self?.frame(buffer, when: when)
-    }
+    try tapInput()
     prepared = true
-    engine.prepare()
-    try engine.start()
+    try startEngine()
   }
 
   #if STELLA_DEV

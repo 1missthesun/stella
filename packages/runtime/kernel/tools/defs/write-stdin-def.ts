@@ -1,3 +1,5 @@
+import { COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
+
 export const WRITE_STDIN_TOOL_NAME = "write_stdin";
 
 export const WRITE_STDIN_TOOL_DESCRIPTION =
@@ -48,8 +50,7 @@ export const WRITE_STDIN_TOOL_PARAMETERS: Record<string, unknown> = {
     max_output_tokens: {
       type: "integer",
       minimum: 0,
-      description:
-        "Output token budget. Defaults to 10000 tokens; larger requests may be capped by the active model policy.",
+      description: COMMAND_OUTPUT_BUDGET_DESCRIPTION,
     },
   },
   required: ["session_id"],

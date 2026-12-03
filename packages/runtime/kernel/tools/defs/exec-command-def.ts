@@ -1,3 +1,5 @@
+import { COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
+
 export const EXEC_COMMAND_TOOL_NAME = "Bash";
 export const LEGACY_EXEC_COMMAND_TOOL_NAME = "exec_command";
 
@@ -27,7 +29,7 @@ export const EXEC_COMMAND_TOOL_PARAMETERS: Record<string, unknown> = {
     timeout_ms: {
       type: "number",
       description:
-        "How long to wait for the command to exit, in ms. Defaults to 120000; maximum 600000. Raise it for long builds instead of polling.",
+        "How long to wait for the command to exit, in ms. Defaults to 120000; maximum 600000. A command still running then keeps running in the background with no time limit, and you are told when it ends (or if it sits idle with no output), so long builds and training need no nohup.",
     },
     run_in_background: {
       type: "boolean",
@@ -37,8 +39,7 @@ export const EXEC_COMMAND_TOOL_PARAMETERS: Record<string, unknown> = {
     max_output_tokens: {
       type: "integer",
       minimum: 0,
-      description:
-        "Output token budget. Defaults to 10000 tokens; larger requests may be capped by the active model policy.",
+      description: COMMAND_OUTPUT_BUDGET_DESCRIPTION,
     },
     login: {
       type: "boolean",

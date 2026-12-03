@@ -36,6 +36,7 @@ import {
 } from "../shared/image-caps.js";
 import { decodeAndValidateImage } from "../tools/image-decode-validation.js";
 import { spillSanitizedToolOutput } from "./tool-output-spill.js";
+import { COMMAND_OUTPUT_BYTES_PER_TOKEN, COMMAND_OUTPUT_MAX_BYTES } from "../tools/command-output-budget.js";
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -48,8 +49,8 @@ import {
 
 const COMMAND_OUTPUT_TOOL_NAMES = new Set(["Bash", "exec_command", "write_stdin"]);
 const MULTI_TOOL_USE_PARALLEL_TOOL_NAME = "multi_tool_use_parallel";
-export const MODEL_VISIBLE_COMMAND_RESULT_MAX_BYTES = 10_000;
-const APPROX_COMMAND_OUTPUT_BYTES_PER_TOKEN = 4;
+export const MODEL_VISIBLE_COMMAND_RESULT_MAX_BYTES = COMMAND_OUTPUT_MAX_BYTES;
+const APPROX_COMMAND_OUTPUT_BYTES_PER_TOKEN = COMMAND_OUTPUT_BYTES_PER_TOKEN;
 const COMMAND_RESULT_LIMITS = Object.freeze({
   maxBytes: MODEL_VISIBLE_COMMAND_RESULT_MAX_BYTES,
   maxLines: Number.MAX_SAFE_INTEGER,

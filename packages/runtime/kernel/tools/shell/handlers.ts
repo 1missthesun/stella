@@ -12,6 +12,7 @@ import { isDangerousCommand } from "../command-safety.js";
 import { keychainSettingsChangeMessage } from "../keychain-guard.js";
 import { sanitizeToolVisibleText } from "../safety.js";
 import { resolveManagedShellCommand } from "./launch.js";
+import { DEFAULT_COMMAND_OUTPUT_TOKENS } from "../command-output-budget.js";
 import { getStellaAppDir } from "../../shared/runtime-paths.js";
 import {
   APP_HYDRATION_ENV,
@@ -51,7 +52,7 @@ const MAX_EXEC_YIELD_MS = 600_000;
 export const BACKGROUND_EXEC_SETTLE_MS = 250;
 export const DEFAULT_EMPTY_POLL_YIELD_MS = 30_000;
 const MAX_EMPTY_POLL_YIELD_MS = 10 * 60_000;
-export const DEFAULT_EXEC_OUTPUT_TOKENS = 10_000;
+export const DEFAULT_EXEC_OUTPUT_TOKENS = DEFAULT_COMMAND_OUTPUT_TOKENS;
 export const EXEC_UPDATE_MAX_BYTES = 8 * 1024;
 const MAX_EXEC_UPDATE_CHUNKS = 10_000;
 

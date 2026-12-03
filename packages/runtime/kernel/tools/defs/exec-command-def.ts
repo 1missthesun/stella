@@ -1,4 +1,4 @@
-import { COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
+import { CLOUD_COMMAND_OUTPUT_BUDGET_DESCRIPTION, COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
 
 export const EXEC_COMMAND_TOOL_NAME = "Bash";
 export const LEGACY_EXEC_COMMAND_TOOL_NAME = "exec_command";
@@ -29,7 +29,7 @@ export const EXEC_COMMAND_TOOL_PARAMETERS: Record<string, unknown> = {
     timeout_ms: {
       type: "number",
       description:
-        "How long to wait for the command to exit, in ms. Defaults to 120000; maximum 600000. A command still running then keeps running in the background with no time limit, and you are told when it ends (or if it sits idle with no output), so long builds and training need no nohup.",
+        "How long to wait for the command to exit, in ms. Defaults to 120000; maximum 600000. A command still running then keeps running in the background with no time limit, and you are told when it ends (or if it sits stuck), so long builds and training need no nohup.",
     },
     run_in_background: {
       type: "boolean",
@@ -51,3 +51,29 @@ export const EXEC_COMMAND_TOOL_PARAMETERS: Record<string, unknown> = {
 };
 
 export const EXEC_COMMAND_TOOL_REPLAY = "unsafe" as const;
+
+/**
+ * Bash as Stella's cloud runs it: its shells belong to the turn and end with it, and nothing wakes the task when a
+ * command ends, so the task waits on a long command itself.
+ */
+export const CLOUD_EXEC_COMMAND_TOOL_PARAMETERS: Record<string, unknown> = {
+  ...EXEC_COMMAND_TOOL_PARAMETERS,
+  properties: {
+    ...(EXEC_COMMAND_TOOL_PARAMETERS.properties as Record<string, unknown>),
+    timeout_ms: {
+      type: "number",
+      description:
+        "How long to wait for the command to exit, in ms. Defaults to 120000; maximum 600000. A command still running then keeps running only until your turn ends, and nothing tells you when it ends: wait on it with write_stdin until it is done.",
+    },
+    run_in_background: {
+      type: "boolean",
+      description:
+        "True returns at once with a session_id. It still ends with your turn; wait on it with write_stdin before you finish.",
+    },
+    max_output_tokens: {
+      type: "integer",
+      minimum: 0,
+      description: CLOUD_COMMAND_OUTPUT_BUDGET_DESCRIPTION,
+    },
+  },
+};

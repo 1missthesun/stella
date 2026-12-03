@@ -1,4 +1,4 @@
-import { COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
+import { CLOUD_COMMAND_OUTPUT_BUDGET_DESCRIPTION, COMMAND_OUTPUT_BUDGET_DESCRIPTION } from "../command-output-budget.js";
 
 export const WRITE_STDIN_TOOL_NAME = "write_stdin";
 
@@ -57,3 +57,16 @@ export const WRITE_STDIN_TOOL_PARAMETERS: Record<string, unknown> = {
 };
 
 export const WRITE_STDIN_TOOL_REPLAY = "unsafe" as const;
+
+/** write_stdin as Stella's cloud runs it (see `CLOUD_EXEC_COMMAND_TOOL_PARAMETERS`). */
+export const CLOUD_WRITE_STDIN_TOOL_PARAMETERS: Record<string, unknown> = {
+  ...WRITE_STDIN_TOOL_PARAMETERS,
+  properties: {
+    ...(WRITE_STDIN_TOOL_PARAMETERS.properties as Record<string, unknown>),
+    max_output_tokens: {
+      type: "integer",
+      minimum: 0,
+      description: CLOUD_COMMAND_OUTPUT_BUDGET_DESCRIPTION,
+    },
+  },
+};

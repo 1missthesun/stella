@@ -170,9 +170,11 @@ type ManagedUpstream = {
  * Dev-only switches (the dev gateway sets STELLA_TEST_ACCOUNTS): `x-stella-test-upstreams:
  * order=meta,openrouter;fail=openrouter:429;or=meta` puts those providers first, answers a
  * provider's calls with that status instead of sending them, and pins OpenRouter to those
- * of its endpoints, to prove fallbacks and replays for real.
+ * of its endpoints, to prove fallbacks and replays for real. A request without the header
+ * takes the owner's stored switches (`OwnerRelayGate.setTestUpstreams`, set for a test
+ * account through cloud-builder's admin API), so cloud turns can be steered too.
  */
-const TEST_UPSTREAMS_HEADER = "x-stella-test-upstreams";
+export const TEST_UPSTREAMS_HEADER = "x-stella-test-upstreams";
 
 type UpstreamTestControls = {
   order: readonly string[];
@@ -180,12 +182,17 @@ type UpstreamTestControls = {
   openRouterEndpoints: readonly string[];
 };
 
-const upstreamTestControls = (
+const upstreamTestControls = async (
   request: Request,
   env: Env,
-): UpstreamTestControls | null => {
+  ownerId: string,
+): Promise<UpstreamTestControls | null> => {
   if (env.STELLA_TEST_ACCOUNTS !== "1") return null;
-  const raw = request.headers.get(TEST_UPSTREAMS_HEADER)?.trim();
+  const raw =
+    request.headers.get(TEST_UPSTREAMS_HEADER)?.trim() ||
+    (await env.OWNER_RELAY_GATE.get(env.OWNER_RELAY_GATE.idFromName(ownerId))
+      .testUpstreams()
+      .catch(() => null));
   if (!raw) return null;
   let order: string[] = [];
   let openRouterEndpoints: string[] = [];
@@ -1022,7 +1029,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       );
     }
 
-    const testControls = upstreamTestControls(request, env);
+    const testControls = await upstreamTestControls(request, env, claims.sub);
     const upstreams = managedUpstreams({ route, protocol, env, testControls });
     const upstreamSecrets = upstreams.map((upstream) => upstream.apiKey);
     if (upstreams.length === 0) {

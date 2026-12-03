@@ -2049,7 +2049,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       destination: opt(
         str({
           description:
-            'Omit to run it where you run. Otherwise "cloud" or a device_id: the agent runs entirely there, with that machine\'s files, apps, browser, sign-ins and Claude Code. Its reports still come to you. An offline computer is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on.',
+            'Omit to run it where you run. Otherwise "cloud" or a device_id: the agent runs entirely there, with that machine\'s files, apps, browser, sign-ins and Claude Code. Its reports still come to you. A computer listed as reconnecting is waited for; an offline one is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on.',
         }),
       ),
       directory: opt(
@@ -2610,7 +2610,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const sendMessage = defineTool({
     name: "send_message",
     description:
-      'Message an agent or session by thread_id, or "stella". It reads the message before its next step, busy or not. To an agent you started it is an instruction: it steers it, or resumes it if finished or stopped, and its next report comes back to you. To anyone else it is a note from you that they can answer. Delivery is not completion. A message to an agent whose computer is offline is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on. With destination, an agent you started whose computer is offline or unavailable continues there instead, with its history. With model, an agent you started runs on that model or engine from now on, keeping its conversation; a run on its way is interrupted and continues with this message.',
+      'Message an agent or session by thread_id, or "stella". It reads the message before its next step, busy or not. To an agent you started it is an instruction: it steers it, or resumes it if finished or stopped, and its next report comes back to you. To anyone else it is a note from you that they can answer. Delivery is not completion. A message to an agent whose computer is reconnecting waits for it; one whose computer is offline is refused after a few seconds and nothing is queued: run the work somewhere else, or tell the user it has to wait until that computer is back on. With destination, an agent you started whose computer is offline or unavailable continues there instead, with its history. With model, an agent you started runs on that model or engine from now on, keeping its conversation; a run on its way is interrupted and continues with this message.',
     parameters: obj({
       thread_id: str({ description: 'A thread_id from agent_status, or "stella".' }),
       message: str({ description: "The message. To your own agent, only what is new." }),

@@ -14,6 +14,7 @@ import {
 import {
   DEVICE_PRESENCE_CLOSE,
   DEVICE_PRESENCE_PROTOCOL_VERSION,
+  DEVICE_PRESENCE_RECONNECT_GRACE_MS,
   DEVICE_PRESENCE_STALE_AFTER_MS,
   type AgentStopDeviceReceipt,
   type DevicePresenceDeviceFrame,
@@ -47,6 +48,9 @@ import { OwnerGateBase } from "./gate-base.js";
 
 const WEBSOCKET_OPEN = 1;
 
+
+/** How far back a sweep looks for a reconnect grace that ended, when this object has just woken. */
+const GRACE_SWEEP_LOOKBACK_MS = 5 * 60_000;
 export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
   /** `getWebSockets()` keeps a socket this side closed until its peer answers the close, which a vanished peer never does. */
   protected sockets(deviceId?: string): WebSocket[] {
@@ -253,6 +257,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         presenceSessionId: attachment.presenceSessionId,
         serverTimeMs: now,
         dispatchUpdates: true,
+        reauth: true,
       });
       if (attachment.availability?.ready) {
         await this.offerAgainTo(attachment, now);
@@ -489,7 +494,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     now: number,
   ): Promise<void> {
     if (attachment.phase === "connected") {
-      this.markDisconnected(attachment, now);
+      this.markDisconnected(socket, attachment, now);
     }
     this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
     this.closeSocket(socket, code, reason);
@@ -562,20 +567,45 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     this.ownerStore().wrote(["device_presence"]);
   }
 
+  /**
+   * Marks the connection gone (the reconnect grace counts from `updated_at`) and keeps when it was last heard: pings
+   * are answered without waking this object, so the stored time is otherwise only the last frame's.
+   */
   protected markDisconnected(
+    socket: WebSocket,
     attachment: PresenceAttachment,
     now: number,
   ): void {
     this.ctx.storage.sql.exec(
       `UPDATE device_presence
-         SET connected = 0, ready = 0, updated_at = ?
+         SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?)
        WHERE device_id = ? AND connection_id = ?`,
       now,
+      Math.min(now, this.lastSeenAt(socket, attachment)),
       attachment.deviceId,
       attachment.connectionId,
     );
     this.ownerStore().wrote(["device_presence"]);
     this.noteDeviceLost(attachment.deviceId);
+  }
+
+  private graceSweptAt = 0;
+
+  /** A computer whose reconnect grace just ended turns offline with no write of its own: refresh the device list. */
+  private noteEndedReconnectGraces(now: number): void {
+    const since = Math.max(this.graceSweptAt, now - GRACE_SWEEP_LOOKBACK_MS);
+    this.graceSweptAt = now;
+    const ended = this.ctx.storage.sql
+      .exec<{ found: number }>(
+        `SELECT 1 AS found FROM device_presence
+          WHERE connected = 0 AND updated_at + ? > ? AND updated_at + ? <= ? LIMIT 1`,
+        DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+        since,
+        DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+        now,
+      )
+      .toArray().length > 0;
+    if (ended) this.ownerStore().wrote(["device_presence"]);
   }
 
   protected noteDeviceLost(deviceId: string): void {
@@ -597,7 +627,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     const row = this.ctx.storage.sql
       .exec<PresenceRow>(
         `SELECT device_id, presence_session_id, connection_id, connected, ready,
-                chat_slots, agent_slots, capabilities, antigravity_models, protocol_version, last_seen_at
+                chat_slots, agent_slots, capabilities, antigravity_models, protocol_version, last_seen_at,
+                updated_at
            FROM device_presence WHERE device_id = ?`,
         deviceId,
       )
@@ -703,6 +734,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
   }
 
   protected async expirePresence(now: number): Promise<void> {
+    this.noteEndedReconnectGraces(now);
     for (const socket of this.sockets()) {
       const attachment = this.attachment(socket);
       if (!attachment) continue;

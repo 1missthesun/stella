@@ -6,6 +6,7 @@ import {
 } from "./capabilities.js";
 import {
   currentDeviceDestinations,
+  DEVICE_PRESENCE_RECONNECT_GRACE_MS,
   type DeviceDestination,
 } from "./turn-plane/placement.js";
 import { readEmoteAccess, renderEmoteAccess, type EmoteAccess } from "./emotes.js";
@@ -18,7 +19,7 @@ export type DeviceEngine = "claude-code" | "chatgpt" | "antigravity";
 
 export type ExecutionContextDevice = Pick<
   DeviceDestination,
-  "deviceId" | "label" | "online" | "remoteExecutionEnabled" | "remoteExecution"
+  "deviceId" | "label" | "online" | "reconnecting" | "remoteExecutionEnabled" | "remoteExecution"
 > & { signedIn?: DeviceEngine[] };
 
 const DEVICE_ENGINES: readonly DeviceEngine[] = ["claude-code", "chatgpt", "antigravity"];
@@ -235,6 +236,7 @@ export const readExecutionContextSnapshot = (
       deviceId: device.deviceId,
       ...(typeof device.label === "string" ? { label: device.label } : {}),
       online: device.online,
+      ...(device.online && device.reconnecting === true ? { reconnecting: true as const } : {}),
       remoteExecutionEnabled: device.remoteExecutionEnabled,
       remoteExecution: remoteExecutionText(device.remoteExecution)
         ?? (device.remoteExecutionEnabled ? "enabled" : "unconfigured"),
@@ -292,7 +294,7 @@ export const renderExecutionDevices = (
     "- Cloud",
     ...snapshot.devices.map(
       (device) =>
-        `- ${device.label || device.deviceId} [device_id: ${device.deviceId}]: ${device.online ? "online" : "offline"}${signInNote(device)}${remoteExecutionNote(device, reader)}`,
+        `- ${device.label || device.deviceId} [device_id: ${device.deviceId}]: ${device.online ? (device.reconnecting ? `reconnecting (its connection dropped seconds ago; work sent there waits up to ${DEVICE_PRESENCE_RECONNECT_GRACE_MS / 1000} s for it)` : "online") : "offline"}${signInNote(device)}${remoteExecutionNote(device, reader)}`,
     ),
     ...(!snapshot.devicesKnown
       ? ["The connected device list is currently unavailable."]

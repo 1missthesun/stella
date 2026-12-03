@@ -16,6 +16,7 @@ import {
   DISPATCH_CLAIM_LEASE_MS,
   DISPATCH_OFFER_WINDOW_MS,
   DISPATCH_RECONNECT_GRACE_MS,
+  DEVICE_PRESENCE_RECONNECT_GRACE_MS,
   type DispatchError,
   type DispatchState,
   type ExecutionCapability,
@@ -51,7 +52,7 @@ import {
   ALARM_MAX_BACKOFF_MS,
   ALARM_MIN_DELAY_MS,
 } from "./constants.js";
-import type { PresenceAttachment } from "./presence.js";
+import { presenceStanding, type PresenceAttachment } from "./presence.js";
 import {
   OwnerGateSnapshotError,
   log,
@@ -389,14 +390,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
     ownWork?: boolean;
   }): DevicePresenceState | null {
     const presence = this.presenceRow(args.deviceId);
-    if (!presence || presence.connected) return null;
-    const droppedAt = this.ctx.storage.sql
-      .exec<{ updated_at: number }>(
-        `SELECT updated_at FROM device_presence WHERE device_id = ?`,
-        args.deviceId,
-      )
-      .toArray()[0]?.updated_at;
-    if (!droppedAt || droppedAt + DISPATCH_RECONNECT_GRACE_MS <= args.now) {
+    if (!presence || presenceStanding(presence, args.now) !== "reconnecting") {
       return null;
     }
     const device = (args.snapshot.devices ?? []).find(
@@ -1198,6 +1192,18 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
           "presence_stale",
           this.lastSeenAt(socket, attachment) + DEVICE_PRESENCE_STALE_AFTER_MS,
         );
+      }
+    }
+    if (watched) {
+      // The device list shows a dropped computer as reconnecting until its grace ends; wake then to show it offline.
+      const dropped = this.ctx.storage.sql
+        .exec<{ at: number | null }>(
+          `SELECT MIN(updated_at) AS at FROM device_presence WHERE connected = 0 AND updated_at > ?`,
+          now - DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+        )
+        .toArray()[0]?.at;
+      if (typeof dropped === "number") {
+        addSocket("presence_grace", dropped + DEVICE_PRESENCE_RECONNECT_GRACE_MS);
       }
     }
     // Scalar subqueries rather than a compound SELECT, whose term limit Durable Object SQLite enforces.

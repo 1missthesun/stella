@@ -520,7 +520,7 @@ export const snapshotDevices = (
     })),
 });
 
-const devicesList = (db: OwnerDbReader): DevicesResponse => {
+const devicesList = (db: OwnerDbReader, now: number): DevicesResponse => {
   const presence = new Map(
     db
       .all<PresenceRow>(
@@ -531,10 +531,8 @@ const devicesList = (db: OwnerDbReader): DevicesResponse => {
   return {
     protocol: PLACEMENT_PROTOCOL,
     devices: (snapshotDevices(db).devices ?? []).map((device) => {
-      const state = presence.get(device.deviceId);
-      const online = Boolean(state?.connected);
-      const destination = deviceDestination(device, state, online);
-      if (!online) return destination;
+      const destination = deviceDestination(device, presence.get(device.deviceId), now);
+      if (!destination.online || destination.reconnecting) return destination;
       const { lastSeenAt: _lastSeenAt, ...rest } = destination;
       return rest;
     }),
@@ -1144,7 +1142,7 @@ export const devicesDomain = {
   views: {
     "devices.list": {
       parse: empty(),
-      read: (ctx) => devicesList(ctx.db),
+      read: (ctx) => devicesList(ctx.db, ctx.now),
     },
   },
   jobs: {

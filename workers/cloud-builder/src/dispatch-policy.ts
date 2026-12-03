@@ -148,6 +148,8 @@ export type DevicePresenceState = {
   antigravityModels?: string[];
   protocolVersion: number;
   lastSeenAt: number;
+  /** When its connection was marked gone (only while not connected). */
+  droppedAt?: number;
 };
 
 export type DeviceRegistration = {

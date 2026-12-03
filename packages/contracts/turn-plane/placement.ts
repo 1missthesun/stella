@@ -44,7 +44,10 @@ export type DeviceDestination = {
   remoteExecution: DeviceRemoteExecution;
   remoteExecutionAskedAt?: number;
   brainHome?: true;
+  /** Connected, or within DEVICE_PRESENCE_RECONNECT_GRACE_MS of its connection dropping (then `reconnecting`). */
   online: boolean;
+  /** Its presence connection dropped a moment ago and it has until the grace ends to come back; work for it waits. */
+  reconnecting?: true;
   presenceConnectionId?: string;
   availability?: DeviceAvailability;
   lastSeenAt?: number;
@@ -187,7 +190,13 @@ export const TERMINAL_DISPATCH_STATES: readonly DispatchState[] = [
 ];
 
 export const DISPATCH_OFFER_WINDOW_MS = 4_000;
-export const DISPATCH_RECONNECT_GRACE_MS = 20_000;
+/**
+ * How long a computer whose presence connection dropped still counts as online ("reconnecting") before it is
+ * offline. A computer redials within seconds after a network blip or an app restart; work aimed at it in that
+ * window waits for it instead of being refused. Kept under the 30 s call budget, since a call can wait it out.
+ */
+export const DEVICE_PRESENCE_RECONNECT_GRACE_MS = 20_000;
+export const DISPATCH_RECONNECT_GRACE_MS = DEVICE_PRESENCE_RECONNECT_GRACE_MS;
 /**
  * A selected computer that is online (connected, ready, pinging) but slow to claim keeps its offer this
  * long after the send, re-offered every offer window: a busy desktop can take tens of seconds to answer,
@@ -356,7 +365,10 @@ export type DevicePresenceServerFrame =
       serverTimeMs: number;
       /** Every change to a dispatch this device placed arrives as a `dispatch` frame. */
       dispatchUpdates?: true;
+      /** The device refreshes its sign-in with an `auth` frame on this connection instead of reconnecting. */
+      reauth?: true;
     }
+  | { type: "auth.ok"; authExpiresAtMs: number }
   | {
       type: "offer";
       dispatch: DispatchSummary;
@@ -418,6 +430,8 @@ export type DevicePresenceDeviceFrame =
       type: "proof";
       signature: string;
     }
+  /** A fresh sign-in token for this connection, sent before the current one expires (only when `connected.reauth`). */
+  | { type: "auth"; token: string }
   | { type: "availability"; availability: DeviceAvailability }
   | { type: "claim"; dispatchId: string; claimRequestId: string }
   | { type: "release"; dispatchId: string; reason?: string }

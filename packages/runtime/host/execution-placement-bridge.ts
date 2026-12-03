@@ -70,6 +70,8 @@ const CLAIM_RESPONSE_TIMEOUT_MS = DISPATCH_OFFER_WINDOW_MS + 1_000;
 const COMPLETE_ACK_TIMEOUT_MS = 10_000;
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const MIN_TOKEN_REFRESH_DELAY_MS = 30_000;
+/** How long a sign-in refresh sent on the open presence connection may go unconfirmed before redialing instead. */
+const REAUTH_ACK_TIMEOUT_MS = 15_000;
 const HTTP_TIMEOUT_MS = 15_000;
 const CANCELLATION_RPC_TIMEOUT_MS = 60_000;
 const AGENT_RUN_RETRY_WINDOW_MS = 10 * 60_000;
@@ -387,6 +389,10 @@ export class ExecutionPlacementBridge {
   private socketProbeTimer: HostTimerHandle | null = null;
   private socketHeardAt = 0;
   private socketTokenTimer: HostTimerHandle | null = null;
+  /** The gate takes a fresh sign-in on the open connection (`connected.reauth`), so a refresh never hangs up. */
+  private socketReauth = false;
+  private pendingReauth: { socket: ExecutionPlacementSocket; token: string } | null = null;
+  private reauthAckTimer: HostTimerHandle | null = null;
   private advertisedAvailability = "";
   private stopTask: Promise<void> | null = null;
   private readonly offerTasks = new Set<Promise<void>>();
@@ -724,6 +730,8 @@ export class ExecutionPlacementBridge {
     this.socketProbeTimer = null;
     this.socketTokenTimer?.cancel();
     this.socketTokenTimer = null;
+    this.clearPendingReauth();
+    this.socketReauth = false;
     const socket = this.socket;
     this.socket = null;
     this.socketProven = false;
@@ -899,15 +907,41 @@ export class ExecutionPlacementBridge {
         this.armTokenRefresh(socket, token, MIN_TOKEN_REFRESH_DELAY_MS);
         return;
       }
-      this.leases.resetReconnectBackoff();
-      socket.close(1000, "token_refresh");
+      if (this.socketReauth && this.socketProven && this.send({ type: "auth", token: current })) {
+        this.pendingReauth = { socket, token: current };
+        this.reauthAckTimer?.cancel();
+        this.reauthAckTimer = forkDelayed(REAUTH_ACK_TIMEOUT_MS, () => {
+          this.reauthAckTimer = null;
+          if (this.pendingReauth?.socket !== socket) return;
+          this.log("warn", "The device presence sign-in refresh went unconfirmed; reconnecting.");
+          this.redialForToken(socket);
+        });
+        return;
+      }
+      this.redialForToken(socket);
     });
+  }
+
+  /** The older way to refresh the connection's sign-in: hang up and reconnect with a fresh ticket. */
+  private redialForToken(socket: ExecutionPlacementSocket) {
+    this.clearPendingReauth();
+    if (this.socket !== socket) return;
+    this.leases.resetReconnectBackoff();
+    socket.close(1000, "token_refresh");
+  }
+
+  private clearPendingReauth() {
+    this.pendingReauth = null;
+    this.reauthAckTimer?.cancel();
+    this.reauthAckTimer = null;
   }
 
   private dropSocket(socket: ExecutionPlacementSocket, code?: number, reason?: string) {
     if (this.socket !== socket) return;
     this.socket = null;
     this.socketProven = false;
+    this.socketReauth = false;
+    this.clearPendingReauth();
     this.advertisedAvailability = "";
     this.socketPingTimer?.cancel();
     this.socketPingTimer = null;
@@ -962,6 +996,7 @@ export class ExecutionPlacementBridge {
   private readonly serverFrameHandlers: ServerFrameHandlers = {
     connected: async (frame) => {
       this.socketProven = true;
+      this.socketReauth = frame.reauth === true;
       this.dispatchUpdatesAt = frame.dispatchUpdates === true ? this.steady() : null;
       this.leases.resetReconnectBackoff();
       this.sendKeepalive();
@@ -1015,7 +1050,24 @@ export class ExecutionPlacementBridge {
     "request.cancel": (frame) => {
       this.deviceRequests.cancel(frame.requestId);
     },
-    error: (frame) => {
+    "auth.ok": (frame, socket) => {
+      const pending = this.pendingReauth;
+      if (!pending || pending.socket !== socket || this.socket !== socket) return;
+      this.clearPendingReauth();
+      this.armTokenRefresh(
+        socket,
+        pending.token,
+        Math.max(
+          MIN_TOKEN_REFRESH_DELAY_MS,
+          frame.authExpiresAtMs - TOKEN_REFRESH_MARGIN_MS - (this.options.now ?? serverNow)(),
+        ),
+      );
+    },
+    error: (frame, socket) => {
+      if (frame.code === "reauth_unavailable" && this.pendingReauth?.socket === socket) {
+        this.redialForToken(socket);
+        return;
+      }
       this.log(
         "warn",
         `The owner gate refused a presence frame (${frame.code}): ${frame.message}`,

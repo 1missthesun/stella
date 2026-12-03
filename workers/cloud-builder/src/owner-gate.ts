@@ -2428,6 +2428,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     this.ensureSchema();
     const now = Date.now();
+    if (parsed.type === "auth") {
+      await this.reauthenticatePresence(socket, attachment, parsed.token);
+      return;
+    }
     if (attachment.authExpiresAtMs <= now) {
       await this.dropSocket(
         socket,
@@ -2457,6 +2461,61 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
   }
 
+  /**
+   * A computer refreshes its sign-in on its open presence connection, so the 15-minute token never makes it hang up
+   * and redial (which showed it offline for a moment every quarter hour). A rejected token closes the connection,
+   * and the computer reconnects with a fresh ticket as before.
+   */
+  private async reauthenticatePresence(
+    socket: WebSocket,
+    attachment: PresenceAttachment,
+    token: unknown,
+  ): Promise<void> {
+    if (attachment.phase !== "connected" || typeof token !== "string" || !token) {
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "unauthorized");
+      return;
+    }
+    const verified = await verifyUserToken(
+      token,
+      this.env as unknown as Cloudflare.Env,
+      () => this.sessionRevocations(),
+    );
+    const current = this.attachment(socket);
+    if (!current || current.connectionId !== attachment.connectionId || current.closedAtMs !== undefined) return;
+    if (!verified.ok) {
+      log("info", "device_presence_reauth_rejected", {
+        ownerId: this.ownerId(),
+        deviceId: current.deviceId,
+        reason: verified.reason,
+      });
+      if (verified.retryable) {
+        this.send(socket, {
+          type: "error",
+          code: "reauth_unavailable",
+          message: "Stella couldn't refresh this connection's sign-in.",
+          retryable: true,
+        });
+        return;
+      }
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "token_rejected");
+      return;
+    }
+    if (verified.token.ownerId !== this.ownerId()) {
+      this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.unauthorized, "token_rejected");
+      return;
+    }
+    const now = Date.now();
+    if (verified.token.expiresAtMs > current.authExpiresAtMs) {
+      current.authExpiresAtMs = verified.token.expiresAtMs;
+      if (verified.token.sessionId) current.sessionId = verified.token.sessionId;
+      current.issuedAtMs = verified.token.issuedAtMs;
+    }
+    current.lastSeenAtMs = now;
+    socket.serializeAttachment(current);
+    this.send(socket, { type: "auth.ok", authExpiresAtMs: current.authExpiresAtMs });
+    await this.scheduleAlarm(now);
+  }
+
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
     if (this.ownerStore().isLiveSocket(socket)) {
       this.ownerStore().onLiveClose(socket);
@@ -2465,7 +2524,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const attachment = this.attachment(socket);
     const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(attachment, now);
+      this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
@@ -2482,7 +2541,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const attachment = this.attachment(socket);
     const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(attachment, now);
+      this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
@@ -2493,12 +2552,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   private devicesFromSnapshot(snapshot: OwnerSnapshot, now: number): DevicesResponse {
     const devices: DeviceDestination[] = [];
     for (const device of snapshot.devices ?? []) {
-      const presence = this.presenceRow(device.deviceId);
-      const online = Boolean(
-        presence?.connected &&
-          presence.lastSeenAt + DEVICE_PRESENCE_STALE_AFTER_MS > now,
+      devices.push(
+        deviceDestination(device, this.presenceRow(device.deviceId), now),
       );
-      devices.push(deviceDestination(device, presence, online));
     }
     return {
       protocol: PLACEMENT_PROTOCOL,

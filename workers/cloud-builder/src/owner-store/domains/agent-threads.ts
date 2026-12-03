@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import {
   CLAUDE_USAGE_LIMIT_RESUME_PROMPT,
   claudeUsageLimitOf,
@@ -52,6 +53,7 @@ import {
 import { DEVICE_OFFLINE_REASON, deviceOfflineText } from "@stella/contracts/device-offline";
 import { deviceEngineSignIns, deviceModelRefusal } from "@stella/contracts/execution-context";
 import {
+  DEVICE_PRESENCE_RECONNECT_GRACE_MS,
   findDeviceDestination,
   SELECTED_DEVICE_NEEDS_CONSENT,
   type AgentStopDeviceReceipt,
@@ -659,8 +661,24 @@ const offlineRefusal = (device: DeviceDestination, outcome: string): RpcError =>
     { reason: DEVICE_OFFLINE_REASON },
   );
 
+const RECONNECT_SETTLE_POLL_MS = 500;
+
+/**
+ * The connected devices, once the one asked for is no longer reconnecting: a computer whose connection just dropped
+ * is waited for until it is back or its grace ends (then offline), so work for it is neither refused over a blip
+ * nor sent to a dead connection. The grace stays under the client's call budget.
+ */
+const settledDestinations = async (ctx: OwnerContext, deviceId: string): Promise<DeviceDestination[]> => {
+  const deadline = Date.now() + DEVICE_PRESENCE_RECONNECT_GRACE_MS + 1_000;
+  for (;;) {
+    const devices = await ctx.host.deviceDestinations();
+    if (!findDeviceDestination(devices, deviceId)?.reconnecting || Date.now() >= deadline) return devices;
+    await Effect.runPromise(Effect.sleep(RECONNECT_SETTLE_POLL_MS));
+  }
+};
+
 const assertDeviceOnline = async (ctx: OwnerContext, deviceId: string, outcome: string): Promise<void> => {
-  const devices = await ctx.host.deviceDestinations().catch(() => undefined);
+  const devices = await settledDestinations(ctx, deviceId).catch(() => undefined);
   const device = devices?.find((candidate) => candidate.deviceId === deviceId);
   if (device && !device.online) throw offlineRefusal(device, outcome);
 };
@@ -671,7 +689,10 @@ const assertDeviceDestination = async (
   requestingDeviceId?: string,
   options?: { refuseOffline?: true },
 ): Promise<{ deviceId: string; waiting: boolean }> => {
-  const device = findDeviceDestination(await ctx.host.deviceDestinations(), targetDeviceId);
+  const device = findDeviceDestination(
+    options?.refuseOffline ? await settledDestinations(ctx, targetDeviceId) : await ctx.host.deviceDestinations(),
+    targetDeviceId,
+  );
   if (!device) {
     throw new RpcError(
       "NOT_FOUND",
@@ -1588,7 +1609,7 @@ const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffRe
     if (args.from.kind === "device" && args.targetDeviceId === args.from.deviceId) {
       throw new RpcError("BAD_REQUEST", "The agent already runs on that computer.", { reason: "device_is_holder" });
     }
-    const device = findDeviceDestination(await ctx.host.deviceDestinations(), args.targetDeviceId);
+    const device = findDeviceDestination(await settledDestinations(ctx, args.targetDeviceId), args.targetDeviceId);
     if (!device) {
       throw new RpcError("NOT_FOUND", `No connected device has the id or name ${args.targetDeviceId}.`, {
         reason: "device_not_found",
@@ -2359,7 +2380,7 @@ const switchAgentModel = async (
     );
   }
   const deviceId = resolveCurrentDeviceId(ctx.db, executor.deviceId);
-  const device = (await ctx.host.deviceDestinations()).find((candidate) => candidate.deviceId === deviceId);
+  const device = (await settledDestinations(ctx, deviceId)).find((candidate) => candidate.deviceId === deviceId);
   const name = device?.label?.trim() || "its computer";
   if (!device) throw new RpcError("NOT_FOUND", `${thread.thread_id}'s computer is no longer connected. Nothing was sent.`);
   if (!device.online) throw offlineRefusal(device, "Nothing was sent or queued.");

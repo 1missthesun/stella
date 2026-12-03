@@ -87,13 +87,17 @@ export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 393_216;
 export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
   "deepinfra/fp8",
   "coreweave/fp8",
-  "inference-net",
+  "inference-net/fp8",
   "crusoe/fp8",
 ] as const;
 
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
   openai: { reasoningEffort: "xhigh" },
-  gateway: { order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS], allow_fallbacks: false },
+  gateway: {
+    order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
+    only: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS],
+    allow_fallbacks: false,
+  },
 };
 
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
@@ -171,11 +175,20 @@ export type OpenRouterProviderRouting = {
   allow_fallbacks: boolean;
 };
 
+/**
+ * Exactly these endpoints, in this order. `order` with fallbacks off still lets
+ * OpenRouter reach the account's unlisted private endpoints once the list is
+ * spent; `only` closes that.
+ */
+const pinnedOpenRouterEndpoints = (
+  endpoints: readonly string[],
+): OpenRouterProviderRouting => ({ order: endpoints, only: endpoints, allow_fallbacks: false });
+
 /** OpenRouter's `provider` routing object, sent with every managed request for these models. */
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
-  [DEEPSEEK_V4_1_FLASH_MODEL]: { order: DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS, allow_fallbacks: false },
-  [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
-  [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
+  [DEEPSEEK_V4_1_FLASH_MODEL]: pinnedOpenRouterEndpoints(DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS),
+  [MUSE_EMBER_MODEL]: pinnedOpenRouterEndpoints(MUSE_EMBER_OPENROUTER_PROVIDERS),
+  [GPT_6_1_TERRA_MODEL]: pinnedOpenRouterEndpoints(GPT_6_1_TERRA_OPENROUTER_PROVIDERS),
 };
 
 /**

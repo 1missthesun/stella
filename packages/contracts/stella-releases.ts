@@ -151,6 +151,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-03T23:43:41Z",
     release: 76,
     title: "Clearer schedule errors and steadier cloud tasks",
     summary: "A scheduled run that fails tells you why in one line, cloud tasks start more reliably, and the @ menu matches the rest of Stella.",

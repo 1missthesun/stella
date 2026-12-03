@@ -53,7 +53,7 @@ import {
   scheduledThreadMessage,
   type ScheduledThreadFire,
 } from "@stella/contracts/schedule-thread";
-import { runWatchCheck } from "../watch-runner.js";
+import { runWatchCheck, watchScriptRevision, type WatchBundleSource } from "../watch-runner.js";
 import {
   EVENT_IDLE_AT_MS,
   isEventIdle,
@@ -398,6 +398,14 @@ export const SCHEDULES_ABOUT_MIGRATION = {
   id: "schedules.17-about",
   statements: [`ALTER TABLE schedules ADD COLUMN about TEXT`],
 };
+/**
+ * A watch script's revision (`watchScriptRevision`: its hash and length), so a check can name the account's
+ * shared watch worker without reading every script. Scripts saved before it get theirs on the next check.
+ */
+export const SCHEDULES_SCRIPT_REV_MIGRATION = {
+  id: "schedules.18-script-rev",
+  statements: [`ALTER TABLE schedules ADD COLUMN script_rev TEXT`],
+};
 
 type Row = {
   schedule_id: string;
@@ -406,6 +414,7 @@ type Row = {
   target_thread_id: string | null;
   once: number;
   script: string | null;
+  script_rev: string | null;
   state_json: string | null;
   pending_finding: string | null;
   last_check_at: number | null;
@@ -624,6 +633,52 @@ const zoneField = (scheduleJson: string, ownerZone?: string): { zone?: string } 
 
 const readRow = (db: OwnerDbReader, scheduleId: string): Row | null =>
   db.one<Row>("SELECT * FROM schedules WHERE schedule_id = ?", scheduleId);
+
+/** The account's saved watch scripts, which share one watch worker. */
+const watchBundle = (ctx: OwnerContext): WatchBundleSource => ({
+  members: async () => {
+    const rows = ctx.db.all<{ schedule_id: string; script_rev: string | null }>(
+      `SELECT schedule_id, script_rev FROM schedules
+        WHERE kind = 'watch' AND script IS NOT NULL AND status IN ('active', 'paused')`,
+    );
+    const members: Array<{ scheduleId: string; rev: string }> = [];
+    for (const row of rows) {
+      let rev = row.script_rev;
+      if (!rev) {
+        const script = ctx.db.one<{ script: string | null }>(
+          "SELECT script FROM schedules WHERE schedule_id = ?",
+          row.schedule_id,
+        )?.script;
+        if (!script) continue;
+        rev = await watchScriptRevision(script);
+        ctx.db.run(
+          "UPDATE schedules SET script_rev = ? WHERE schedule_id = ? AND script = ?",
+          rev,
+          row.schedule_id,
+          script,
+        );
+      }
+      members.push({ scheduleId: row.schedule_id, rev });
+    }
+    return members;
+  },
+  scripts: (scheduleIds) => {
+    const scripts = new Map<string, string>();
+    for (let at = 0; at < scheduleIds.length; at += 50) {
+      const ids = scheduleIds.slice(at, at + 50);
+      for (const row of ctx.db.all<{ schedule_id: string; script: string | null }>(
+        `SELECT schedule_id, script FROM schedules WHERE schedule_id IN (${ids.map(() => "?").join(", ")})`,
+        ...ids,
+      )) {
+        if (row.script) scripts.set(row.schedule_id, row.script);
+      }
+    }
+    return scripts;
+  },
+  stale: (scheduleId) => {
+    ctx.db.run("UPDATE schedules SET script_rev = NULL WHERE schedule_id = ?", scheduleId);
+  },
+});
 
 const noticeCardOf = (row: Row, action: ScheduleNoticeAction, zone?: string): ScheduleNoticeCard => {
   const kind = toScheduleKind(row.kind);
@@ -913,6 +968,8 @@ const firstCheck = async (
     script,
     stateJson: null,
     ...(sample ? { event: sample } : events ? { loadOnly: true } : {}),
+    bundle: watchBundle(ctx),
+    saving: true,
   });
   if (!run.ok) {
     bad(
@@ -1174,6 +1231,7 @@ const createSchedule = async (
     }
   }
   let first: { check: WatchCheckResult; stateJson: string | null; sample: boolean } | null = null;
+  const scriptRev = script ? await watchScriptRevision(script) : null;
   const sample = replay ? undefined : sampleFor(on, input.testEvent, ctx.now, Boolean(script));
   if (script && !replay) {
     if (!on) assertAllowed(schedule, ctx.now, kind);
@@ -1213,6 +1271,7 @@ const createSchedule = async (
         target_thread_id: targetThreadId,
         once: once ? 1 : 0,
         script,
+        script_rev: scriptRev,
         state_json: first?.stateJson ?? null,
         pending_finding: null,
         last_check_at: first && !on ? ctx.now : null,
@@ -1308,6 +1367,7 @@ const updateSchedule = async (
   // An event watch may drop its script (an empty one) and hand every event on.
   const dropScript = onEvents && input.script !== undefined && !input.script.trim();
   const script = input.script === undefined || dropScript ? undefined : cleanScript(input.script);
+  const scriptRev = script ? await watchScriptRevision(script) : undefined;
   if ((script !== undefined || dropScript) && existing && toScheduleKind(existing.kind) !== "watch") {
     bad("Only a watch has a check script.");
   }
@@ -1424,6 +1484,7 @@ const updateSchedule = async (
         ...(first
           ? {
               script: script ?? row.script,
+              script_rev: script ? scriptRev : row.script_rev,
               state_json: first.stateJson,
               pending_finding: null,
               last_check_at: ctx.now,
@@ -1436,7 +1497,7 @@ const updateSchedule = async (
           : {}),
         ...(event && first ? { last_check_at: row.last_check_at } : {}),
         ...(event && status !== "active" ? { pending_finding: null } : {}),
-        ...(dropScript ? { script: null, state_json: null, failing_since: null, repair_sent_at: null } : {}),
+        ...(dropScript ? { script: null, script_rev: null, state_json: null, failing_since: null, repair_sent_at: null } : {}),
         updated_at: ctx.now,
       };
       const retimed =
@@ -1450,7 +1511,8 @@ const updateSchedule = async (
       ctx.db.run(
         `UPDATE schedules SET prompt = ?, schedule_json = ?, trigger_json = ?, next_run_at = ?, status = ?, revision = ?,
                 retry_of = ?, retry_attempt = ?,
-                description = ?, about = ?, route = ?, target_thread_id = ?, once = ?, script = ?, state_json = ?, pending_finding = ?,
+                description = ?, about = ?, route = ?, target_thread_id = ?, once = ?, script = ?, script_rev = ?,
+                state_json = ?, pending_finding = ?,
                 last_check_at = ?, last_finding = ?, failing_since = ?, repair_sent_at = ?, last_error = ?,
                 last_error_at = ?, waiting_since = ?, updated_at = ? WHERE schedule_id = ?`,
         next.prompt,
@@ -1467,6 +1529,7 @@ const updateSchedule = async (
         next.target_thread_id,
         next.once,
         next.script,
+        next.script_rev ?? null,
         next.state_json,
         next.pending_finding,
         next.last_check_at,
@@ -3248,7 +3311,14 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
     }
     let part = "";
     if (row.script) {
-      const run = await runWatchCheck(ctx.env, { ownerId: ctx.ownerId, scheduleId, script: row.script, stateJson, event });
+      const run = await runWatchCheck(ctx.env, {
+        ownerId: ctx.ownerId,
+        scheduleId,
+        script: row.script,
+        stateJson,
+        event,
+        bundle: watchBundle(ctx),
+      });
       const current = readRow(ctx.db, scheduleId);
       if (!current) return { stop: true };
       if (current.script !== row.script) {
@@ -3340,6 +3410,7 @@ const fireWatch = async (
       scheduleId,
       script: row.script,
       stateJson: row.state_json,
+      bundle: watchBundle(ctx),
     });
     const current = readRow(ctx.db, scheduleId);
     if (!current) return;
@@ -3540,6 +3611,7 @@ export const schedulesDomain = {
     SCHEDULES_REMINDER_ACTIONS_MIGRATION,
     SCHEDULES_EVENTS_MIGRATION,
     SCHEDULES_ABOUT_MIGRATION,
+    SCHEDULES_SCRIPT_REV_MIGRATION,
   ],
   views: {
     "schedules.list": {

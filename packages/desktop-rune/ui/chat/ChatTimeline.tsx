@@ -513,6 +513,8 @@ export const ChatTimeline = memo(function ChatTimeline({
   // its end, it lets go, so a composer or dictation bar growing under the last lines keeps them in view.
   const replying = Boolean(indicator && !indicator.exitImmediately);
   const unseenRef = useRef<UnseenState | null>(null);
+  /** Set while `unseenId` runs (render): a replaced window, whose kept place the effect below lets go of. */
+  const replacedRef = useRef(false);
   const [seenAt, setSeenAt] = useState(0);
   const scrollFlags = list?.flags;
   const jumpingToLatest = list?.jumpingToLatest;
@@ -636,7 +638,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     };
   }, [listRef, replying, scrollFlags, unseenId]);
   // A window replaced under a list that kept its place (`unseenId`) has nothing left to keep it at.
-  const replacedRef = useRef(false);
   const letGoOfPlace = list?.letGoOfPlace;
   useEffect(() => {
     if (!replacedRef.current) return;

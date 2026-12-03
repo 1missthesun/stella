@@ -49,11 +49,6 @@ const SPEED_PAUSE_MS = 150;
 /** How long a batch of earlier messages is given to show in the list before more are asked for. */
 const HISTORY_LANDING_MS = 400;
 const AT_END_PX = 1;
-/**
- * Back in the app, how long a list that kept its place (`keepRef`) and still rests at its end waits
- * before it follows the latest again: the reconnect's catch-up lands in that time, below it.
- */
-const RETURN_KEEP_MS = 3_000;
 /** How long the list rests before the row at the top of what it shows is noted (`placeRef`). */
 const PLACE_SETTLE_MS = 250;
 /**
@@ -252,16 +247,17 @@ export function useChatScrollManagement({
   }, [flags]);
 
   /**
-   * The phone app went to the background with the list following the latest: it stops following,
-   * so coming back finds the chat exactly where it was left, and what came in meanwhile waits below
-   * it (the jump button shows). The reader's scroll, a jump, a send, or the list still resting at
-   * its end `RETURN_KEEP_MS` after coming back has it follow again.
+   * The phone app went to the background: the list stops following the latest and stays where it
+   * is, wherever that was, so coming back finds the chat exactly as it was left, and what comes in
+   * meanwhile or with the reconnect's catch-up (seconds after coming back, on a phone that paused
+   * the app) waits below it behind the jump button. Only the reader moves it on: their own scroll,
+   * a jump, or a send.
    */
-  const keepRef = useRef<{ keeping: boolean; returnedAt: number | null }>({ keeping: false, returnedAt: null });
+  const keepRef = useRef(false);
   const setFollow = useCallback((following: boolean) => {
     if (following) {
       followRearmBlockedRef.current = false;
-      keepRef.current = { keeping: false, returnedAt: null };
+      keepRef.current = false;
     }
     if (followRef.current === following) return;
     followRef.current = following;
@@ -332,53 +328,33 @@ export function useChatScrollManagement({
   useEffect(() => () => { if (placeTimerRef.current) clearTimeout(placeTimerRef.current); }, []);
 
   const letGoOfPlace = useCallback(() => {
-    if (keepRef.current.keeping) setFollow(true);
+    if (keepRef.current) setFollow(true);
   }, [setFollow]);
   useEffect(() => {
     if (!onPhone()) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const settle = () => {
-      timer = null;
-      const keep = keepRef.current;
-      if (!keep.keeping || keep.returnedAt === null || document.visibilityState !== "visible") return;
-      const left = RETURN_KEEP_MS - (performance.now() - keep.returnedAt);
-      if (left > 1) {
-        timer = setTimeout(settle, left);
-        return;
-      }
-      const m = metricsRef.current;
-      if (m && m.maxY - m.y <= AT_END_PX && !isUserScrollingRef.current && !hasNewerEventsRef.current) setFollow(true);
-    };
     const onVisibility = () => {
-      const keep = keepRef.current;
       if (document.visibilityState !== "visible") {
         awayRef.current += 1;
-        keep.returnedAt = null;
-        // Reading back up, the list already stays where it is.
-        if (keep.keeping || !followRef.current) return;
-        keepRef.current = { keeping: true, returnedAt: null };
+        keepRef.current = true;
         followRearmBlockedRef.current = true;
-        followRef.current = false;
-        flags.set({ isFollowingLatest: false });
+        if (followRef.current) {
+          followRef.current = false;
+          flags.set({ isFollowingLatest: false });
+        }
         return;
       }
       // Back where it was: the row noted at the top of the screen lands where it was, before the
-      // first frame draws the list laid out afresh. A list following its end has nothing to keep.
+      // first frame draws the list laid out afresh. With no place noted since the list last moved,
+      // the offset stays as it is.
       const place = placeRef.current;
-      if (place && !followRef.current) {
+      if (place && keepRef.current) {
         markProgrammatic();
         void engine().scroll.toKey(scrollId, place.key, place.at);
       }
-      if (!keep.keeping) return;
-      keep.returnedAt = performance.now();
-      if (!timer) timer = setTimeout(settle, RETURN_KEEP_MS);
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (timer) clearTimeout(timer);
-    };
-  }, [flags, scrollId, setFollow]);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [flags, scrollId]);
 
   const thumbShownAtRef = useRef(0);
   const hideThumb = useCallback(() => {
@@ -482,7 +458,7 @@ export function useChatScrollManagement({
       if (followRef.current && before <= 0.5) return;
       // A phone holding what just came in at its top stopped there on purpose (`followStop`), as one
       // keeping its place since the app went away does.
-      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || keepRef.current.keeping) return;
+      if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || keepRef.current) return;
       setFollow(true);
       programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
       void engine().scroll.to(scrollId, "end", { animate: true });
@@ -528,7 +504,13 @@ export function useChatScrollManagement({
     (pos?: ScrollPos) => {
       if (!pos) return;
       lastReportAtRef.current = performance.now();
-      if (document.visibilityState === "visible") notePlaceSoon();
+      if (document.visibilityState === "visible") {
+        // A place noted before the list moved is no longer where the reader is: until the next is
+        // noted, coming back keeps the offset instead.
+        const was = metricsRef.current;
+        if (was && Math.abs(pos.y - was.y) > 0.5) placeRef.current = null;
+        notePlaceSoon();
+      }
       if (pos.maxY - pos.y <= AT_END_PX) restingShortRef.current = false;
       else if (replyHeldRef.current) restingShortRef.current = true;
       const next: Metrics = { y: pos.y, maxY: pos.maxY, viewport: pos.viewport[1] };
@@ -595,7 +577,7 @@ export function useChatScrollManagement({
         const byUser = !byContent && !resized && Math.abs(moved) > 0.5 && now > programmaticUntilRef.current;
         if (raw !== 0 || shifted !== 0) updateThumb(next);
         if (byUser) {
-          keepRef.current = { keeping: false, returnedAt: null };
+          keepRef.current = false;
           noteManualScroll();
           jumpToLatestPendingRef.current = false;
           const direction: HistoryScrollDirection = moved < 0 ? "up" : "down";

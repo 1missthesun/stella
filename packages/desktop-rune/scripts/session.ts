@@ -47,10 +47,11 @@
 // only with --speakers or muted, since PIPEWIRE_NODE would point the microphone at the run's sink).
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
-// software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real ~/.stella is the
-// run's data (bwrap; STELLA_VERIFY_HOME_JAIL=0 turns it off). macOS runs windows unseen (RUNE_UNSEEN:
-// invisible, click-through, never activated, still presenting for shot/record/input); --show puts a real
-// window on screen under a shared window slot (~/projects/rune-window-slot.sh), without focus.
+// software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real home is read-only
+// (bar the checkout and the run's evidence) and the real ~/.stella is the run's data (bwrap; STELLA_VERIFY_HOME_JAIL=0
+// turns it off). macOS runs windows unseen (RUNE_UNSEEN: invisible, click-through, never activated, still
+// presenting for shot/record/input); --show puts a real window on screen under a shared window slot
+// (~/projects/rune-window-slot.sh), without focus.
 // Linux --show runs on the real display (Hyprland: floating, no initial focus, W×H at POS="x y").
 // Linux runs (--show included) get their own session bus and runtime folder with stand-ins for the
 // shortcut portal, notifications, tray and keyring (scripts/harness-desktop.ts): nothing reaches the user's
@@ -285,23 +286,38 @@ const evidenceRoot = () => {
 };
 
 /**
- * Linux: the engine and host run in a mount namespace where the real ~/.stella is the run's data, so an
- * agent in the test copy that writes an absolute real-home path (models expand `~` themselves) lands in the
- * run. Paths this run needs from inside the real ~/.stella (a worktree there) stay bound through.
+ * Linux: the engine and host run in a mount namespace where the real home is read-only and the real ~/.stella
+ * is the run's data, so an agent in the test copy that writes an absolute real-home path (models expand `~`
+ * themselves: a build once installed 703 MB into the real ~/.local) gets a read-only error or lands in the run.
+ * `writable` paths under the real home (the checkout, the run's evidence) stay writable, `readable` ones inside the
+ * real ~/.stella stay visible, and `overlays` (the shared bun and mise caches the copy points at) read the real
+ * folder and write into the run's own layer.
  */
-const homeJail = (dataDir: string, keep: string[]): { prefix: string[]; status: string } => {
+const homeJail = (dataDir: string, runDir: string, { writable, readable, overlays }: { writable: string[]; readable: string[]; overlays: string[] }): { prefix: string[]; status: string } => {
   if (WIN || MAC) return { prefix: [], status: "unavailable on this platform" };
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
-  const realStella = path.join(os.homedir(), ".stella");
-  if (!existsSync(realStella)) return { prefix: [], status: "not needed (no real ~/.stella)" };
   const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].find(existsSync);
   if (!bwrap) return { prefix: [], status: "missing bwrap (install bubblewrap)" };
-  const inside = (entry: string) => { const rel = path.relative(realStella, entry); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
-  const jailArgs = ["--dev-bind", "/", "/", "--bind", dataDir, realStella];
-  for (const entry of [...new Set(keep.map((k) => path.resolve(k)))].filter((k) => inside(k) && existsSync(k))) jailArgs.push("--bind", entry, entry);
-  const probe = spawnSync(bwrap, [...jailArgs, "true"], { encoding: "utf8", timeout: 10_000 });
-  if (probe.status !== 0) return { prefix: [], status: `bwrap failed: ${(probe.stderr || probe.error?.message || "").trim()}` };
-  return { prefix: [bwrap, ...jailArgs], status: "on" };
+  const realHome = os.homedir();
+  const realStella = path.join(realHome, ".stella");
+  const under = (root: string) => (entry: string) => { const rel = path.relative(root, entry); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+  const unique = (list: string[]) => [...new Set(list.map((entry) => path.resolve(entry)))].filter((entry) => under(realHome)(entry) && existsSync(entry));
+  const base = ["--dev-bind", "/", "/", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
+  // Read-only ones matter only inside the real ~/.stella, which the run's data covers (an engine built in a worktree there).
+  const binds = [...unique(readable).filter(under(realStella)).flatMap((entry) => ["--ro-bind", entry, entry]), ...unique(writable).flatMap((entry) => ["--bind", entry, entry])];
+  const layers = unique(overlays).filter((entry) => !under(realStella)(entry)).flatMap((entry, index) => {
+    const layer = path.join(runDir, "home-jail", String(index));
+    for (const dir of ["upper", "work"]) mkdirSync(path.join(layer, dir), { recursive: true });
+    return ["--overlay-src", entry, "--overlay", path.join(layer, "upper"), path.join(layer, "work"), entry];
+  });
+  const probe = (args: string[]) => spawnSync(bwrap, [...args, "true"], { encoding: "utf8", timeout: 10_000 });
+  const full = [...base, ...layers, ...binds];
+  if (probe(full).status === 0) return { prefix: [bwrap, ...full], status: "on" };
+  // Older kernels or bwrap without overlay support: the caches stay readable but not writable.
+  const plain = [...base, ...binds];
+  const result = probe(plain);
+  if (result.status !== 0) return { prefix: [], status: `bwrap failed: ${(result.stderr || result.error?.message || "").trim()}` };
+  return { prefix: [bwrap, ...plain], status: layers.length ? "on (shared caches read-only: overlay unavailable)" : "on" };
 };
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -544,7 +560,11 @@ async function start() {
     ...(process.env.STELLA_WEB_URL?.trim() ? { VITE_STELLA_WEB_URL: process.env.STELLA_WEB_URL.trim() } : {}),
     ...(minted ? { STELLA_DEV_HARNESS_SESSION_TOKEN: minted.sessionToken } : {}),
   });
-  const jail = homeJail(dataDir, [REPO, RUN_DIR, evidenceDir, ...(engineChoice ? [path.dirname(engineChoice.path)] : [])]);
+  const jail = homeJail(dataDir, RUN_DIR, {
+    writable: [REPO, RUN_DIR, evidenceDir],
+    readable: engineChoice ? [path.dirname(engineChoice.path)] : [],
+    overlays: [env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir),
+  });
 
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
@@ -662,7 +682,7 @@ async function start() {
   const ready = await fetch(`http://127.0.0.1:${ctlPort}/health`).then((r) => r.ok).catch(() => false);
   const warnings = [
     ...(engineChoice?.note ? [engineChoice.note] : []),
-    ...(!WIN && !MAC && jail.status !== "on" ? [`Agents in the test copy can still write the real ~/.stella by absolute path: home jail ${jail.status}`] : []),
+    ...(!WIN && !MAC && !jail.status.startsWith("on") ? [`Agents in the test copy can still write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
   ];
   console.log(JSON.stringify({ ...run, ready, log: path.join(RUN_DIR, "host.log"), ...(sweptRuns.length ? { sweptRuns } : {}), ...(warnings.length ? { warnings } : {}) }, null, 1));
   if (!ready) {

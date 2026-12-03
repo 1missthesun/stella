@@ -76,9 +76,24 @@ export const DEEPSEEK_V4_FLASH_DIRECT_MODEL = "deepseek/deepseek-v4-flash";
 export const DEEPSEEK_V4_1_FLASH_MODEL = "deepseek/deepseek-v4.1-flash";
 export const DEEPSEEK_V4_1_FLASH_MAX_OUTPUT_TOKENS = 393_216;
 
+/**
+ * FP8 OpenRouter endpoints only (FP4 hosts drift from the reference), tried in
+ * order and never beyond, so one host's 429s or outage moves the request to the
+ * next instead of failing it. Per million input/output/cached (2026-12-02):
+ * DeepInfra $0.14/$0.42/$0.0042, CoreWeave $0.13/$0.59/$0.002 (fast, weak cache
+ * hits), inference.net $0.103/$0.60/$0.008, Crusoe $0.21/$0.876/$0.0051. The
+ * $0.30/$1.20 hosts (Together, Fireworks, Parasail) are left out on price.
+ */
+export const DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS = [
+  "deepinfra/fp8",
+  "coreweave/fp8",
+  "inference-net",
+  "crusoe/fp8",
+] as const;
+
 export const DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS = {
   openai: { reasoningEffort: "xhigh" },
-  gateway: { only: ["inference-net"], allow_fallbacks: false },
+  gateway: { order: [...DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS], allow_fallbacks: false },
 };
 
 const DEEPSEEK_V4_FLASH_MODEL_CONFIG: ModeConfig = {
@@ -158,7 +173,7 @@ export type OpenRouterProviderRouting = {
 
 /** OpenRouter's `provider` routing object, sent with every managed request for these models. */
 export const MANAGED_MODEL_OPENROUTER_ROUTING: Readonly<Record<string, OpenRouterProviderRouting>> = {
-  [DEEPSEEK_V4_1_FLASH_MODEL]: { only: ["inference-net"], allow_fallbacks: false },
+  [DEEPSEEK_V4_1_FLASH_MODEL]: { order: DEEPSEEK_V4_1_FLASH_OPENROUTER_PROVIDERS, allow_fallbacks: false },
   [MUSE_EMBER_MODEL]: { order: MUSE_EMBER_OPENROUTER_PROVIDERS, allow_fallbacks: false },
   [GPT_6_1_TERRA_MODEL]: { order: GPT_6_1_TERRA_OPENROUTER_PROVIDERS, allow_fallbacks: false },
 };
@@ -229,8 +244,8 @@ const GEMINI_3_8_FLASH_OFFLINE_RESPONDER_CONFIG: ModelConfig = {
 };
 
 /**
- * DeepSeek is pinned to OpenRouter's inference-net endpoint, which serves
- * 1,040,000 of the model's 1,048,576. GPT-6 Luna serves 1,050,000, but OpenAI
+ * DeepSeek's endpoints serve at least 1,040,000 of the model's 1,048,576
+ * (inference.net's limit). GPT-6 Luna serves 1,050,000, but OpenAI
  * bills prompts above 272K at a higher tier; Muse Ember serves 1,048,576 and
  * bills above 200K at 3x. pi compacts before any request whose estimated input
  * passes the window less its 16,384-token reserve, so orchestrators and tasks

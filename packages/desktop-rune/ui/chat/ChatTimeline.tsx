@@ -511,6 +511,8 @@ export const ChatTimeline = memo(function ChatTimeline({
   // A chat opened with messages newer than what this device last showed (the app was closed while
   // they came) opens on the first of them, once the list has laid out.
   const openOnRef = useRef<string | null>(null);
+  const scrollFlags = list?.flags;
+  const jumpingToLatest = list?.jumpingToLatest;
   const unseenId = useMemo(() => {
     if (!onPhone()) return null;
     const messages = listItems.filter((item): item is TimelineMessageItem => item.type === "message");
@@ -538,6 +540,15 @@ export const ChatTimeline = memo(function ChatTimeline({
       openOnRef.current = first;
       return first;
     }
+    // A page that replaces the window (a jump to the latest from deep in the history) is where the
+    // reader asked to go, not an arrival: it lands at its end, everything in it seen.
+    if ((jumpingToLatest?.current ?? false) || !messages.some((item) => last.known.has(item.id))) {
+      last.unseen.clear();
+      last.known = new Map(messages.map((item) => [item.id, item.row.timestampMs]));
+      last.readThrough = newestShown(messages.map((item) => ({ id: item.id, at: item.row.timestampMs })), last.unseen, last.readThrough);
+      storeReadThrough(last.conversationId, last.readThrough);
+      return null;
+    }
     // A row re-identified (a pending one replaced by its stored copy) leaves as its new id comes:
     // what an update that drops a row brings is that row again, unseen only if it was. Rows trimmed
     // off the top of the window (older than all it keeps) aren't that.
@@ -551,7 +562,10 @@ export const ChatTimeline = memo(function ChatTimeline({
       dropped = true;
       if (last.unseen.has(id)) droppedUnseen = true;
     }
-    if (!dropped || droppedUnseen) {
+    // Only while the list follows its end (or already holds at what came in): one reading higher up
+    // finds what came in behind the jump button, and a send from there stays where they read.
+    const following = scrollFlags?.get().isFollowingLatest ?? true;
+    if ((following || last.unseen.size > 0) && (!dropped || droppedUnseen)) {
       // A reply newer than what was last shown is unseen, as is a message sent from another device
       // that landed while the app was away or in a sync; never an earlier page loading above.
       const away = typeof document !== "undefined" && document.visibilityState !== "visible";
@@ -567,8 +581,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     return firstOfUnseenRun(messages, last.unseen);
     // `seenAt` is read through `unseenRef`: the list read to its end marks everything seen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, listItems, seenAt]);
-  const scrollFlags = list?.flags;
+  }, [conversationId, jumpingToLatest, listItems, scrollFlags, seenAt]);
   const listRef = list?.ref;
   useEffect(() => {
     if (!unseenId || replying || !scrollFlags) return;
@@ -644,6 +657,20 @@ export const ChatTimeline = memo(function ChatTimeline({
   useEffect(() => {
     if (replyHeld) replyHeld.current = heldReplyId !== null;
   }, [heldReplyId, replyHeld]);
+  // The reader took the list back (scrolled by hand, jumped): what came in is theirs to read, seen.
+  const released = list?.released;
+  useEffect(
+    () =>
+      released?.subscribe(() => {
+        const state = unseenRef.current;
+        if (!state) return;
+        state.unseen.clear();
+        state.readThrough = newestShown([...state.known].map(([id, at]) => ({ id, at })), state.unseen, state.readThrough);
+        storeReadThrough(state.conversationId, state.readThrough);
+        setSeenAt(performance.now());
+      }),
+    [released],
+  );
   const latestMediaRowId = useMemo(() => {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];

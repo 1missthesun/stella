@@ -87,8 +87,16 @@ export type ChatListBinding = {
   scrollId: string;
   flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
-  /** Set by the timeline while a phone holds a reply's start in view (`followStop`): following then rests short of the end on purpose. */
+  /**
+   * Set by the timeline while a phone holds a reply's start in view (`followStop`): following then
+   * rests short of the end on purpose. The reader's own navigation (a finger scroll, a jump to a
+   * message or to the latest) takes the list back: `released` tells the timeline, which counts what
+   * came in as seen.
+   */
   replyHeld: { current: boolean };
+  released: { subscribe: (listener: () => void) => () => void };
+  /** A jump to the latest is loading its page: the rows that replace the window are where the reader asked to go, not arrivals. */
+  jumpingToLatest: { current: boolean };
 };
 
 type ChatScrollManagementOptions = {
@@ -164,6 +172,18 @@ export function useChatScrollManagement({
   // Flags flip while the user scrolls: a store, so whoever holds this hook doesn't render with them.
   const [flags] = useState(createChatScrollFlags);
   const hasNewerEventsRef = useRef(hasNewerEvents);
+  const [releaseListeners] = useState(() => new Set<() => void>());
+  const released = useMemo(
+    () => ({
+      subscribe: (listener: () => void) => {
+        releaseListeners.add(listener);
+        return () => {
+          releaseListeners.delete(listener);
+        };
+      },
+    }),
+    [releaseListeners],
+  );
   const showScrollButtonRef = useRef(false);
   const isUserScrollingRef = useRef(false);
   const manualScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -228,6 +248,16 @@ export function useChatScrollManagement({
     followRef.current = following;
     flags.set({ isFollowingLatest: following });
   }, [flags]);
+  // The reader navigated: a hold at what came in unseen (or the rest short of the end it left) is
+  // theirs to leave. `following` is where they left it: at the end, the list follows it again;
+  // anywhere else, it stays where they are, and a send from there doesn't take them down.
+  const releaseHold = useCallback((following?: boolean) => {
+    if (!replyHeldRef.current && !restingShortRef.current) return;
+    replyHeldRef.current = false;
+    restingShortRef.current = false;
+    if (following !== undefined) setFollow(following);
+    for (const listener of releaseListeners) listener();
+  }, [releaseListeners, setFollow]);
 
   useEffect(() => {
     paginationGateRef.current = newOlderGate();
@@ -409,6 +439,9 @@ export function useChatScrollManagement({
         if (pos.byHand === true && Math.abs(next.y - prev.y) > 0.5) {
           programmaticUntilRef.current = 0;
           risingUntilRef.current = 0;
+          // Only the engine's word that a finger moved it (`byHand`) takes a hold back: the list's
+          // own eased follow reads as the hand's to the heuristic below.
+          releaseHold(next.maxY - next.y <= AT_END_PX && !hasNewerEventsRef.current);
         } else if (next.maxY - prev.maxY > 0.5 && followRef.current) {
           programmaticUntilRef.current = now + PROGRAMMATIC_MS;
           risingUntilRef.current = now + PHONE_RISE_MS;
@@ -471,7 +504,7 @@ export function useChatScrollManagement({
       if (prev) settleOverscrolledEnd(prev, next);
       if (followRef.current && next.maxY - next.y > AT_END_PX && endCheckRef.current === null) endCheckRef.current = setTimeout(checkEnd, END_SETTLE_MS);
     },
-    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, pullToEndIfNear, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
+    [attemptHistoryLoad, checkEnd, flags, noteEndState, noteManualScroll, pullToEndIfNear, releaseHold, scrollId, setFollow, settleOverscrolledEnd, settleRise, updateThumb],
   );
 
   const markProgrammatic = () => {
@@ -490,10 +523,13 @@ export function useChatScrollManagement({
         await engine().scroll.to(scrollId, "end", { animate: animated, ...(onPhone() ? { spring: PHONE_JUMP_SPRING } : {}) });
       },
       scrollToOffset: async ({ offset, animated = false }: { offset: number; animated?: boolean }) => {
+        releaseHold(false);
         markProgrammatic();
         await engine().scroll.to(scrollId, offset, { animate: animated });
       },
+      // Jumping to a message is reading there: a hold at what came in is let go.
       scrollToKey: (key: string, viewPosition = 0.2) => {
+        releaseHold(false);
         markProgrammatic();
         void engine().scroll.toKey(scrollId, key, (metricsRef.current?.viewport ?? 0) * viewPosition);
       },
@@ -504,7 +540,7 @@ export function useChatScrollManagement({
       getScrollableNode: () => null,
     } as unknown as ChatListRef;
     return { current: ref as ChatListRef | null };
-  }, [scrollId]);
+  }, [releaseHold, scrollId]);
 
   const dataKey = paginationKey ?? undefined;
   const dataKeyRef = useRef(dataKey);
@@ -519,12 +555,13 @@ export function useChatScrollManagement({
   }, [flags, hasNewerEvents]);
 
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef }),
-    [dataKey, flags, handleListReady, handleScroll, listRef, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, replyHeld: replyHeldRef, released, jumpingToLatest: jumpToLatestPendingRef }),
+    [dataKey, flags, handleListReady, handleScroll, listRef, released, scrollId],
   );
 
   const scrollToBottom = useCallback(
     (behavior: "instant" | "smooth" = "smooth") => {
+      releaseHold();
       setFollow(true);
       const history = historyOptionsRef.current;
       if (history.hasNewerEvents) {
@@ -537,7 +574,7 @@ export function useChatScrollManagement({
       }
       void listRef.current?.scrollToEnd({ animated: behavior !== "instant" });
     },
-    [listRef, setFollow],
+    [listRef, releaseHold, setFollow],
   );
 
   const getIsFollowing = useCallback(() => followRef.current, []);

@@ -149,7 +149,7 @@ const jsonLd = {
       isAccessibleForFree: true,
       publisher: { "@id": `${siteUrl.origin}/#organization` },
       featureList: [
-        "Uses your computer: sees the screen, clicks and types in your apps (macOS, Windows)",
+        "Uses your computer: sees the screen, clicks and types in your apps (macOS, Windows, and Linux on Hyprland desktops such as Omarchy)",
         "Browses the web and fills in forms",
         "Creates and edits documents, spreadsheets, presentations and PDFs",
         "One ongoing chat with tasks running in the background",

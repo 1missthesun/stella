@@ -176,12 +176,12 @@ export function SendToComputer({ className, guide }: { className?: string; guide
 }
 
 /**
- * A /how guide read on a phone: the task runs on a computer, so it says so plainly and sends this
- * guide to the visitor's computer through the phone's share sheet (mail or message it to yourself),
- * or copies the link where there is no share sheet. No phone-app offer here: the phone app can't do
- * a PC task.
+ * A /how guide (or a desktop-only /ai page) read on a phone: the task runs on a computer, so it says
+ * so plainly and sends this page to the visitor's computer through the phone's share sheet (mail or
+ * message it to yourself), or copies the link where there is no share sheet. No phone-app offer
+ * here: the phone app can't do a PC task.
  */
-function GuideToComputer({ guide }: { guide: string }) {
+function GuideToComputer({ guide }: { guide?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
   async function send() {
@@ -363,13 +363,20 @@ export function PhoneStoreLink({ platform }: { platform: PhonePlatform }) {
   );
 }
 
-/** `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]). */
-export function DownloadButton({ guide: explicitGuide }: { guide?: string } = {}) {
+/**
+ * `guide`: the /how guide this button sits on, carried into the download (see /download/[platform]).
+ * `desktopOnly`: the page's task needs a computer, so phones get the send-to-computer handoff
+ * instead of the phone app.
+ */
+export function DownloadButton({
+  guide: explicitGuide,
+  desktopOnly = false,
+}: { guide?: string; desktopOnly?: boolean } = {}) {
   const platform = usePlatform();
   const guide = usePageGuide(explicitGuide);
 
   if (isPhonePlatform(platform)) {
-    if (explicitGuide) return <GuideToComputer guide={explicitGuide} />;
+    if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} />;
     return (
       <>
         <PhoneStoreLink platform={platform} />

@@ -4,12 +4,19 @@ import { LinkedText } from "@/components/landing/linked-text";
 import h from "@/components/problems/how.module.css";
 import { BackLink, GuideGrid, HeroCta, HowTitle } from "@/components/problems/how-ui";
 import { TaskClips } from "@/components/task-clip";
-import { CLIP_SETS, appClip } from "@/lib/task-clips";
+import { CLIP_SETS, RUN_CLIPS, appClip } from "@/lib/task-clips";
+import { RunResult } from "@/components/run-result";
 import { ModelStrip, PlanCallout } from "@/components/problems/model-strip";
 import { StellaDemo } from "@/components/stella-demo/stella-demo";
 import { ANSWER_PAGES, answerTitle, type AnswerPage } from "@/lib/answers";
 import { demoFrom } from "@/lib/demo";
 import { getNiche, getProblemById, nichePath, type ProblemPage } from "@/lib/problems";
+
+const heroClips = (page: AnswerPage) => {
+  if (page.run && page.run in RUN_CLIPS) return [RUN_CLIPS[page.run as keyof typeof RUN_CLIPS]];
+  if (page.proof) return [appClip(page.proof.clip, page.proof.caption)];
+  return CLIP_SETS.model;
+};
 
 export function ModelAnswerPage({ page }: { page: AnswerPage }) {
   const demo = page.demo;
@@ -22,8 +29,8 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
         <BackLink href="/ai">Stella answers</BackLink>
         <HowTitle text={page.headline} />
         {page.lede ? <p className={h.sub}>{page.lede}</p> : null}
-        <HeroCta />
-        <TaskClips clips={page.proof ? [appClip(page.proof.clip, page.proof.caption)] : CLIP_SETS.model} className={h.heroClip} />
+        <HeroCta desktopOnly={page.kind === "model"} />
+        <TaskClips clips={heroClips(page)} className={h.heroClip} />
         {page.planCallout ? (
           <PlanCallout recommended={page.recommended} body={niche?.planBody} className={h.plan} />
         ) : (
@@ -31,7 +38,7 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
         )}
       </header>
 
-      {page.proof ? null : demo ? (
+      {page.proof || page.run ? null : demo ? (
         <div className={h.stage}>
           <StellaDemo steps={demoFrom(demo)} label={`An example chat with Stella: ${page.headline}`} />
         </div>
@@ -49,6 +56,8 @@ export function ModelAnswerPage({ page }: { page: AnswerPage }) {
           </p>
         </div>
       </section>
+
+      {page.run ? <RunResult id={page.run} title={page.runTitle ?? "What it left you."} /> : null}
 
       {page.why?.length ? (
         <section className={h.section} aria-labelledby="why-title" id="why">

@@ -13,6 +13,8 @@ import {
   COPYRIGHT_POLICY,
 } from "@/lib/legal-text";
 import { BUDGET_COVERS, INCLUDED_IN_EVERY_PLAN, PLAN_CATALOG, PLAN_ORDER, planPriceLabel } from "@/lib/plans";
+import { planMatrixMarkdown } from "@/lib/plan-matrix";
+import { runResultMarkdown } from "@/lib/run-results";
 import { howLlmsFull, howLlmsSections } from "@/lib/problems/markdown";
 import { PRODUCT_DOCS, renderProductDoc } from "@/lib/product-docs";
 import { getSiteUrl } from "@/lib/site-url";
@@ -313,6 +315,9 @@ function answerBody(page: AnswerPage, level: "##" | "#"): string {
       "",
     );
   }
+  if (page.planMatrix) {
+    lines.push(planMatrixMarkdown().replace(/^## /, `${sub} `), "");
+  }
   if (page.steps?.length) {
     lines.push(`${sub} ${(page.stepsTitle ?? "How to do it.").replace(/\.$/, "")}`, "");
     page.steps.forEach((step, i) => lines.push(`${i + 1}. **${step.title}** ${step.body}`));
@@ -323,6 +328,19 @@ function answerBody(page: AnswerPage, level: "##" | "#"): string {
   }
   if (page.demo) {
     lines.push(`${sub} An example chat`, "", `You: ${page.demo.prompt}`, "", `Stella: ${page.demo.ack}`, "", ...page.demo.rows.map((row) => `- ${row}`), "", `Stella: ${page.demo.reply}`, "");
+  }
+  if (page.visual === "change-card") {
+    lines.push(
+      `${sub} One real change`,
+      "",
+      "Asked in Stella: “Make the send button and my message bubbles teal instead of blue.” About 80 seconds later the send button and message bubbles were teal, with Undo on the card under Stella’s report. Stella changed its own code (two interface files) while the app kept running; Undo restores it. A theme only picks from colours an app already has, a made file or app sits beside Stella, and a skill teaches it a task: here the app itself was rewritten. Recorded on Stella build d310fcbaa with Claude Opus through Claude Code.",
+      "",
+      `Before: ${abs("/proof/self-change/before.jpg")} · After: ${abs("/proof/self-change/after.jpg")}`,
+      "",
+    );
+  }
+  if (page.run) {
+    lines.push(runResultMarkdown(page.run, sub), "");
   }
   if (page.why?.length) {
     lines.push(`${sub} Better than a browser chat`, "", ...page.why.map((item) => `**${item.title}** ${item.body}\n`), "");

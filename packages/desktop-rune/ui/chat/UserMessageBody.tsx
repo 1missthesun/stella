@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
 import { isUserMessageOverflowing, shouldShowUserMessageToggle } from "@/app/chat/user-message-clamp";
 import { derive, fontSize, mix, radius, useTokens } from "../theme";
@@ -7,22 +7,35 @@ import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
 
 const CLAMP_LINES = 4;
 
-/** desktop-ui's `UserMessageBody`: the user's text clamped to four lines, with Show more / Show less when it overflows. */
-export function UserMessageBody({ text }: { text: string }) {
-  const t = useT();
-  const tokens = useTokens();
-  const c = derive(tokens, "user-body", (k) => ({
+const bodyLook = (tokens: ReturnType<typeof useTokens>) =>
+  derive(tokens, "user-body", (k) => ({
     mention: { color: k.c.chatUserBubbleText, bg: mix(k.c.chatUserBubbleText, 18, "transparent") },
     toggle: mix(k.c.chatUserBubbleText, 68, "transparent"),
     toggleHover: mix(k.c.chatUserBubbleText, 10, "transparent"),
   }));
+
+/** The Show more row's height under a clamped message: its `mt`, `py` and line. */
+export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
+
+/**
+ * desktop-ui's `UserMessageBody`: the user's text clamped to four lines, with Show more / Show less when it overflows.
+ * `ghost` lays it out without drawing it (its clamp and Show more included): a sent dictation's
+ * bubble takes the size its message will have before the transcript is in. `overflows`, when
+ * already known (`UserMessageMeasure`), shows Show more from the first frame rather than once the
+ * text has been measured.
+ */
+export function UserMessageBody({ text, ghost = false, overflows }: { text: string; ghost?: boolean; overflows?: boolean }) {
+  const t = useT();
+  const tokens = useTokens();
+  const c = bodyLook(tokens);
   const [expanded, setExpanded] = useState(false);
   const [clampedH, setClampedH] = useState(0);
   const [fullH, setFullH] = useState(0);
   useLayoutEffect(() => {
     setExpanded(false);
   }, [text]);
-  const overflowing = !expanded && isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clampedH });
+  const measured = fullH > 0 && clampedH > 0;
+  const overflowing = !expanded && (measured || overflows === undefined ? isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clampedH }) : overflows);
   const [wasOverflowing, setWasOverflowing] = useState(false);
   if (!expanded && overflowing !== wasOverflowing && fullH > 0 && clampedH > 0) setWasOverflowing(overflowing);
   const showToggle = shouldShowUserMessageToggle({ overflowing: expanded ? wasOverflowing : overflowing, expanded });
@@ -31,16 +44,49 @@ export function UserMessageBody({ text }: { text: string }) {
   return (
     <col w="full" minW={0}>
       <col w="full" minW={0} align="stretch">
-        <text {...look} spans={runs} selectable maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={(r) => setClampedH(r.h)} />
+        <text {...look} spans={runs} selectable={!ghost} hidden={ghost || undefined} inert={ghost || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={(r) => setClampedH(r.h)} />
         {expanded ? null : <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} hidden inert onSize={(r) => setFullH(r.h)} />}
       </col>
-      {showToggle ? (
+      {showToggle && ghost ? (
+        <box selfAlign="end" mt={6} py={2} hidden inert>
+          <text size={fontSize.sm} weight={500} lineHeight={fontSize.sm}>
+            {t("app.chat.userMessage.showMore")}
+          </text>
+        </box>
+      ) : showToggle ? (
         <box selfAlign="end" mt={6} py={2} radius={radius.sm} hoverFill={c.toggleHover} hoverGroup role="button" focusable label={expanded ? t("app.chat.userMessage.showLess") : t("app.chat.userMessage.showMore")} expanded={expanded} onPress={() => setExpanded((v) => !v)}>
           <text size={fontSize.sm} weight={500} lineHeight={fontSize.sm} color={c.toggle} hoverColor={tokens.c.chatUserBubbleText} selectable>
             {expanded ? t("app.chat.userMessage.showLess") : t("app.chat.userMessage.showMore")}
           </text>
         </box>
       ) : null}
+    </col>
+  );
+}
+
+export type UserMessageSize = { w: number; h: number; overflows: boolean };
+
+/**
+ * `text` laid out as a user bubble shows it, reported (`onMeasure`) without being drawn: the
+ * clamped text's width and height and whether it runs past the clamp, all from one layout pass, as
+ * the Show more row under it would take another.
+ */
+export function UserMessageMeasure({ text, onMeasure }: { text: string; onMeasure: (size: UserMessageSize) => void }) {
+  const tokens = useTokens();
+  const c = bodyLook(tokens);
+  const [clamped, setClamped] = useState<{ w: number; h: number } | null>(null);
+  const [fullH, setFullH] = useState(0);
+  const report = useRef(onMeasure);
+  report.current = onMeasure;
+  useLayoutEffect(() => {
+    if (clamped && fullH > 0) report.current({ w: clamped.w, h: clamped.h, overflows: isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clamped.h }) });
+  }, [clamped, fullH]);
+  const runs = modelMentionRuns(text, c.mention, USER_MENTION_BOX);
+  const look = { ...useChatSurfaceLook().text, features: BUBBLE_FEATURES };
+  return (
+    <col w="fit" minW={0} hidden inert>
+      <text {...look} spans={runs} maxLines={CLAMP_LINES} truncate="end" onSize={(r) => setClamped({ w: r.w, h: r.h })} />
+      <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} onSize={(r) => setFullH(r.h)} />
     </col>
   );
 }

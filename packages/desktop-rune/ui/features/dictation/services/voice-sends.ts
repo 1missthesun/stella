@@ -4,6 +4,7 @@ import type { EventRecord } from "@stella/contracts/local-chat";
 import type { ChatContext } from "@/shared/types/desktop";
 import { resolveComposerContextState } from "@/features/chat/composer-context";
 import { recordMessageArrival } from "@/features/chat/lib/message-entry-animation-state";
+import { spokenLayoutText, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 
 /**
  * Dictations sent before their transcript is in. Pressing Send on a dictation shows the sent
@@ -34,6 +35,12 @@ export type VoiceSend = {
   draft: VoiceSendDraft;
   /** The message to send, once the transcript is in. */
   text: string;
+  /**
+   * Text as long as the message is expected to be (what was typed, the words heard so far, stand-ins
+   * for the rest): the bubble is laid out with it before the transcript is in, so it already has
+   * the message's size (`estimateSpoken`).
+   */
+  shape: string;
   timestamp: number;
   error?: string;
 };
@@ -99,10 +106,11 @@ const settle = (id: string, transcript: string) => {
 
 export const voiceSends = {
   /** A dictation was sent: its bubble shows from this frame, as a sent message's does. */
-  begin(conversationId: string | null, draft: VoiceSendDraft): { id: string; target: VoiceSendTarget } {
+  begin(conversationId: string | null, draft: VoiceSendDraft, spoken: SpokenEstimate | null): { id: string; target: VoiceSendTarget } {
     const id = crypto.randomUUID();
     recordMessageArrival(id);
-    entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", timestamp: serverNow() });
+    const shape = joinTranscriptOntoBase(draft.text, spoken ? spokenLayoutText(spoken) : "");
+    entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", shape, timestamp: serverNow() });
     publish();
     return {
       id,
@@ -180,5 +188,5 @@ export const voiceSendEvent = (entry: VoiceSend): EventRecord => ({
   _id: entry.id,
   type: "user_message",
   timestamp: entry.timestamp,
-  payload: { text: "", voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing" },
+  payload: { text: "", voice: entry.status === "failed" ? "failed" : entry.status === "leaving" ? "leaving" : "transcribing", voiceShape: entry.shape },
 });

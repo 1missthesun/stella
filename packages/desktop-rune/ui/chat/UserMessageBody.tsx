@@ -25,11 +25,12 @@ export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
 /**
  * desktop-ui's `UserMessageBody`: the user's text clamped to four lines, with Show more / Show less when it overflows.
  * `ghost` lays it out without drawing it (its clamp and Show more included): a sent dictation's
- * bubble takes the size its message will have before the transcript is in. `overflows`, when
+ * bubble takes the size its message will have before the transcript is in. `standIn` draws it but
+ * as a picture: nothing in it selects or presses (a sent dictation's blurred stand-in words). `overflows`, when
  * already known (`UserMessageMeasure`), shows Show more from the first frame rather than once the
  * text has been measured.
  */
-export function UserMessageBody({ text, ghost = false, overflows }: { text: string; ghost?: boolean; overflows?: boolean }) {
+export function UserMessageBody({ text, ghost = false, standIn = false, overflows }: { text: string; ghost?: boolean; standIn?: boolean; overflows?: boolean }) {
   const t = useT();
   const tokens = useTokens();
   const c = bodyLook(tokens);
@@ -82,12 +83,12 @@ export function UserMessageBody({ text, ghost = false, overflows }: { text: stri
   return (
     <col w="full" minW={0}>
       <col w="full" minW={0} align="stretch">
-        <text {...look} spans={runs} selectable={!ghost} hidden={ghost || undefined} inert={ghost || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={skipMeasure ? undefined : onClampedSize} />
+        <text {...look} spans={runs} selectable={!ghost && !standIn} hidden={ghost || undefined} inert={ghost || standIn || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={skipMeasure ? undefined : onClampedSize} />
         {expanded || skipMeasure ? null : <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} hidden inert onSize={onFullSize} />}
       </col>
-      {showToggle && ghost ? (
-        <box selfAlign="end" mt={6} py={2} hidden inert>
-          <text size={fontSize.sm} weight={500} lineHeight={fontSize.sm}>
+      {showToggle && (ghost || standIn) ? (
+        <box selfAlign="end" mt={6} py={2} hidden={ghost || undefined} inert>
+          <text size={fontSize.sm} weight={500} lineHeight={fontSize.sm} color={c.toggle}>
             {t("app.chat.userMessage.showMore")}
           </text>
         </box>

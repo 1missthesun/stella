@@ -586,7 +586,7 @@ export class DictationSession {
    * the speech after them at the speaker's pace, or speech time alone without a relay.
    */
   spoken(): SpokenEstimate {
-    return estimateSpoken(this.speech, this.stream?.progress ?? null);
+    return estimateSpoken(this.speech, this.stream?.progress ?? null, this.ingress?.sentMs);
   }
 
   /** Transcribes the recording whose transcription failed again; null when none was kept. */

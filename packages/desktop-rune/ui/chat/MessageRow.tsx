@@ -18,6 +18,7 @@ import { useDrivePathKinds } from "@/features/cloud/drive-folder";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
 import { sanitizeAttachmentImageUrl } from "@/shared/lib/url-safety";
+import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { useMessageReply } from "@/app/chat/message-reply-context";
 import { useReplyHandoffController } from "@/app/chat/reply-handoff";
 import { truncateChipLabel } from "@/features/chat/composer-context";
@@ -278,6 +279,8 @@ const USER_POP_ORIGIN: [number, number] = [1, 1];
 const TEXT_IN = { opacity: 0, dur: 0.2, bounce: 0 } as const;
 /** A sent dictation's bubble settling from its expected size to its text's (`useVoiceMorph`). */
 const VOICE_RESIZE_MS = 320;
+/** How long a dictated bubble rests at its text's size before it stops being one (its measure may still land late). */
+const SETTLE_GRACE_MS = 200;
 /** How far from its size a growing bubble still is when its text starts to fade in (px). */
 const TEXT_WAITS_PX = 24;
 const TEXT_IN_MOTION = { dur: 0.2, bounce: 0 } as const;
@@ -310,9 +313,24 @@ export const UserMessageRow = memo(
     // text from when the transcript lands: the bubble starts settling while the field fades out, and
     // its size is known before the text shows.
     const [measure, setMeasure] = useState<UserMessageSize | null>(null);
-    const natural = measure ? { w: measure.w + surface.user.px * 2, h: measure.h + (measure.overflows ? USER_MESSAGE_TOGGLE_H : 0) + surface.user.py * 2 } : null;
-    const eased = useEasedSize(wasVoice && natural ? natural : undefined, VOICE_RESIZE_MS);
+    // A failed one is never smaller than its Retry.
+    const [retrySize, setRetrySize] = useState<{ w: number; h: number } | null>(null);
+    // Once the text's bubble has settled at its size, the row is an ordinary message: no copy
+    // measured beside it, its size its own (a later resize or Show more isn't eased or clamped).
+    const [settled, setSettled] = useState(false);
+    const morphing = wasVoice && !settled;
+    const reducedMotion = useReducedMotion();
+    const failed = voice === "failed";
+    const fit = measure ? { w: measure.w + surface.user.px * 2, h: measure.h + (measure.overflows ? USER_MESSAGE_TOGGLE_H : 0) + surface.user.py * 2 } : null;
+    const natural = fit && failed && retrySize ? { w: Math.max(fit.w, retrySize.w + surface.user.px * 2), h: Math.max(fit.h, retrySize.h + surface.user.py * 2) } : fit;
+    const eased = useEasedSize(morphing && natural ? natural : undefined, reducedMotion ? 0 : VOICE_RESIZE_MS);
     const sized = eased !== undefined && (showsVoice || eased.moving);
+    const atRest = morphing && !showsVoice && eased !== undefined && !eased.moving;
+    useEffect(() => {
+      if (!atRest) return undefined;
+      const timer = setTimeout(() => setSettled(true), SETTLE_GRACE_MS);
+      return () => clearTimeout(timer);
+    }, [atRest]);
     // Growing to its text, the bubble would cut the text off at its edge: the text waits until the
     // bubble is nearly its size, then fades in as it gets there.
     const growing = !showsVoice && sized && natural !== null && (natural.w - eased.w > TEXT_WAITS_PX || natural.h - eased.h > TEXT_WAITS_PX / 4);
@@ -379,7 +397,7 @@ export const UserMessageRow = memo(
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
         {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
-            {wasVoice ? (
+            {morphing ? (
               <col absolute={{ top: 0, right: 0 }} maxW={surface.user.maxW} w="fit" minW={0} px={surface.user.px} hidden inert>
                 <UserMessageMeasure text={voice ? voiceShape || "message" : text} onMeasure={setMeasure} />
               </col>
@@ -395,7 +413,7 @@ export const UserMessageRow = memo(
                 radius={surface.user.radius}
                 fill={tokens.c.chatUserBubbleFill}
                 loop={pop.loop}
-                opacity={voice === "leaving" ? 0 : 1}
+                opacity={voice === "leaving" || (voice && !sized) ? 0 : 1}
                 scale={voice === "leaving" ? 0.84 : 1}
                 origin={USER_POP_ORIGIN}
                 motion={voice === "leaving" ? CHAT_GLIDE : sized ? FRAME_AS_SET : undefined}
@@ -435,12 +453,21 @@ export const UserMessageRow = memo(
                 ) : null}
                 {showsVoice ? (
                   <box key="voice" w="full" minW={0} shrink={false}>
-                    <VoicePlaceholder id={row.id} shape={voiceShape} h={sized ? eased.h - surface.user.py * 2 : undefined} overflows={measure?.overflows} fading={waveFading} failed={voice === "failed"} />
+                    <VoicePlaceholder
+                      id={row.id}
+                      shape={voiceShape}
+                      h={sized ? eased.h - surface.user.py * 2 : undefined}
+                      size={sized ? { w: eased.w - surface.user.px * 2, h: eased.h - surface.user.py * 2 } : undefined}
+                      overflows={measure?.overflows}
+                      fading={waveFading}
+                      failed={failed}
+                      onRetrySize={setRetrySize}
+                    />
                   </box>
                 ) : (
                   <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice ? TEXT_IN : undefined} opacity={growing ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
                     <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                      <UserMessageBody text={text} overflows={wasVoice ? measure?.overflows : undefined} />
+                      <UserMessageBody text={text} overflows={morphing ? measure?.overflows : undefined} />
                     </ChatTextColor.Provider>
                   </box>
                 )}
@@ -480,6 +507,10 @@ function useEasedSize(target: { w: number; h: number } | undefined, durMs: numbe
       return undefined;
     }
     if (start.w === tw && start.h === th) return undefined;
+    if (durMs <= 0) {
+      setShown({ w: tw, h: th });
+      return undefined;
+    }
     const t0 = performance.now();
     let frame = 0;
     const step = () => {
@@ -492,7 +523,7 @@ function useEasedSize(target: { w: number; h: number } | undefined, durMs: numbe
     return () => cancelAnimationFrame(frame);
   }, [tw, th, durMs]);
   if (!target) return undefined;
-  const now = shown ?? target;
+  const now = durMs <= 0 ? target : (shown ?? target);
   return { w: now.w, h: now.h, moving: now.w !== target.w || now.h !== target.h };
 }
 

@@ -36,11 +36,12 @@ export function text(content: string, style: Style = {}) {
   return el;
 }
 
-export function icon(name: IconName, size: number, color: string = "currentColor"): HTMLSpanElement {
+export function icon(name: IconName, size: number, color: string = "currentColor", stroke?: number): HTMLSpanElement {
   const data = ICONS[name];
+  const body = stroke === undefined ? data.body : data.body.replace('stroke-width="2"', `stroke-width="${stroke}"`);
   const span = document.createElement("span");
   css(span, { display: "inline-flex", width: size, height: size, flex: "none", color: ICON_TINT[name] ?? color });
-  span.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${data.view} ${data.view}" width="${size}" height="${size}" aria-hidden="true">${data.body}</svg>`;
+  span.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${data.view} ${data.view}" width="${size}" height="${size}" aria-hidden="true">${body}</svg>`;
   return span;
 }
 

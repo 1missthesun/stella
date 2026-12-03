@@ -105,6 +105,10 @@ export const stellaReleases: readonly StellaRelease[] = [
     title: "Quicker cloud tasks, menus that open on press",
     summary: "Tasks in the cloud start working seconds sooner, menus open the moment you press, and Free chats run on DeepSeek V4.1 Flash.",
     tags: ["Speed", "Fixes"],
+    demos: [
+      { id: "voice-send", label: "A voice message sent from the message box shows in the chat at its full size while it's transcribed, then its words take its place." },
+      { id: "look-menu", label: "In a new chat, Change how Stella looks opens a menu the moment it's pressed; picking Warm paper sends that request." },
+    ],
     highlights: [
       "Tasks in the cloud start working several seconds sooner.",
       "Menus and popovers open as you press, not a click later.",

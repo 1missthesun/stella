@@ -144,3 +144,25 @@ export function valueSpring(prop: string, from: number, to: number, spring: { du
 
 export const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 export const EASE_IN_OUT = "cubic-bezier(0.65, 0, 0.35, 1)";
+
+/**
+ * Per-frame drawing on the scene's clock (a waveform, a dither field): `draw` gets the milliseconds
+ * since it started, follows the clock (still off screen, the loop's restart ends it) and is drawn
+ * once at `heldAt` under reduced motion.
+ */
+export function ticker(clock: Clock, duration: number, draw: (ms: number) => void, heldAt = 0) {
+  if (clock.reduced) {
+    draw(heldAt);
+    return;
+  }
+  draw(0);
+  const a = clock.animate(document.createElement("i"), [{ opacity: 1 }, { opacity: 1 }], { duration, easing: "linear" });
+  let last = -1;
+  const loop = () => {
+    if (a.playState === "idle") return;
+    const ms = Number(a.currentTime ?? 0);
+    if (ms !== last) draw((last = ms));
+    if (a.playState !== "finished") requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}

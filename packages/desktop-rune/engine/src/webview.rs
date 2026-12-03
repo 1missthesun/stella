@@ -772,14 +772,16 @@ fn ensure_gtk(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) ->
         // SAFETY: on the UI thread before GTK and any page's process start; they read it later.
         unsafe { std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1") };
     }
-    // NVIDIA's EGL on Wayland gives the surface WebKitGTK draws a page into explicit sync
-    // (wp_linux_drm_syncobj_surface_v1), and GTK 3 then commits that surface without an acquire
+    // On NVIDIA, WebKitGTK's DMA-BUF renderer hands GTK page buffers that NVIDIA's EGL gives explicit
+    // sync (wp_linux_drm_syncobj_surface_v1), and GTK 3 then commits that surface without an acquire
     // point: protocol error 4, which ends the whole Wayland connection. GTK shares the engine's
     // connection, so the first page shown took Stella down (driver 615, egl-wayland 1.1.24, any
-    // page, also in a plain WebKitGTK window). Implicit sync draws the same pages.
-    if nvidia && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
-        // SAFETY: on the UI thread before GTK opens its EGL display; NVIDIA's EGL reads it there.
-        unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
+    // page, also in a plain WebKitGTK window). Turning explicit sync off stops the crash but shows
+    // an old frame for a refresh every few seconds while a page animates; without the DMA-BUF
+    // renderer pages reach GTK through shared memory, with neither.
+    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: on the UI thread before GTK and WebKit start; WebKit reads it when it picks a renderer.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
     crate::webview_wayland::share_data_device(display);
     crate::webview_wayland::adopt(display, surface);

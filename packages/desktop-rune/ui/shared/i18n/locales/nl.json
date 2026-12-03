@@ -1776,31 +1776,6 @@
       "useBackgroundColorLabel": "Achtergrondkleur {name} gebruiken",
       "useBackgroundLabel": "Achtergrond {name} gebruiken",
       "useThemeLabel": "Thema {name} gebruiken",
-      "userAsk": {
-        "ceiling": "Hoe ver het mag gaan",
-        "ceilingSub": "Het hoogste niveau dat een vraag mag halen.",
-        "level": {
-          "alert": "Alarm",
-          "breakthrough": "Doorbreken",
-          "chat": "Chat",
-          "notify": "Melden"
-        },
-        "quietCeiling": "Limiet in stille uren",
-        "quietEnd": "Eindigt",
-        "quietHours": "Stille uren",
-        "quietHoursSub": "{start} tot {end}",
-        "quietStart": "Begint",
-        "rateLimit": "Onderbrekingen",
-        "rateLimitSub": "Maximaal dit aantal vragen per uur.",
-        "rateLimitValue": "{count}/uur",
-        "saveFailed": "Opslaan mislukt. Probeer opnieuw.",
-        "section": "Als Stella je nodig heeft",
-        "sound": "Geluid",
-        "soundSub": "Een geluid spelen als er een vraag komt.",
-        "stepDown": "{label} verlagen",
-        "stepUp": "{label} verhogen",
-        "unavailable": "Deze instellingen zijn nog niet beschikbaar."
-      },
       "voiceSection": "Stem"
     },
     "sidebar": {
@@ -2396,45 +2371,6 @@
       "savePermission": "Machtiging {kind} bijwerken mislukt.",
       "savePower": "Energie-instelling bijwerken mislukt.",
       "saveMessageSound": "Instelling voor berichtgeluid kon niet worden bijgewerkt."
-    },
-    "escalation": {
-      "ceiling": {
-        "label": "Reach me at most by",
-        "sublabel": "Stella never escalates past this, however urgent the ask."
-      },
-      "description": "Hoe hard Stella probeert je te bereiken als ze een antwoord nodig heeft.",
-      "errors": {
-        "load": "Couldn't load these settings.",
-        "save": "Couldn't save that. Try again.",
-        "unavailable": "These settings aren't available on this computer yet."
-      },
-      "levels": {
-        "alert": "Sound and phone push",
-        "breakthrough": "Push that pierces focus mode",
-        "chat": "Chat only",
-        "notify": "Desktop notification"
-      },
-      "quietHours": {
-        "activeNow": "Quiet hours are on right now.",
-        "ceilingLabel": "During quiet hours, reach me at most by",
-        "ceilingSublabel": "Anything louder waits until quiet hours end.",
-        "end": "Until",
-        "label": "Quiet hours",
-        "start": "From",
-        "sublabel": "Hold back during a window you set, on every device.",
-        "window": "Quiet from",
-        "windowSublabel": "Interpreted in {zone}."
-      },
-      "rateLimit": {
-        "label": "Asks per hour",
-        "sublabel": "Stella holds anything past this limit.",
-        "value": "{count} an hour"
-      },
-      "sound": {
-        "label": "Play a sound",
-        "sublabel": "Audible alert when Stella escalates an ask."
-      },
-      "title": "When Stella needs you"
     },
     "executionDevices": {
       "empty": "No computer is signed in to this account yet.",

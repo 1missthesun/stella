@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Achtergrondkleur {name} gebruiken",
       "useBackgroundLabel": "Achtergrond {name} gebruiken",
       "useThemeLabel": "Thema {name} gebruiken",
-      "userAsk": {
-        "ceiling": "Hoe ver het mag gaan",
-        "ceilingSub": "Het hoogste niveau dat een vraag mag halen.",
-        "level": {
-          "alert": "Alarm",
-          "breakthrough": "Doorbreken",
-          "chat": "Chat",
-          "notify": "Melden"
-        },
-        "quietCeiling": "Limiet in stille uren",
-        "quietEnd": "Eindigt",
-        "quietHours": "Stille uren",
-        "quietHoursSub": "{start} tot {end}",
-        "quietStart": "Begint",
-        "rateLimit": "Onderbrekingen",
-        "rateLimitSub": "Maximaal dit aantal vragen per uur.",
-        "rateLimitValue": "{count}/uur",
-        "saveFailed": "Opslaan mislukt. Probeer opnieuw.",
-        "section": "Als Stella je nodig heeft",
-        "sound": "Geluid",
-        "soundSub": "Een geluid spelen als er een vraag komt.",
-        "stepDown": "{label} verlagen",
-        "stepUp": "{label} verhogen",
-        "unavailable": "Deze instellingen zijn nog niet beschikbaar."
-      },
       "voiceSection": "Stem"
     },
     "sidebar": {

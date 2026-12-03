@@ -20,7 +20,6 @@ import Animated, {
 import { Text } from "./Text";
 import { useRouter } from "expo-router";
 import { resolveThemeColors } from "@stella/theme";
-import { USER_ASK_URGENCY_NAMES } from "@stella/contracts/user-ask";
 import { GlassToggle } from "./glass";
 import { Icon } from "./Icon";
 import {
@@ -35,7 +34,6 @@ import { SettingsScroll } from "./settings/SettingsScroll";
 import { PanelPageHeader } from "./sidebar/PanelPageHeader";
 import { SIDEBAR_BRAND_ROW } from "./sidebar/SidebarPanel";
 import { drawerProgress } from "../lib/drawer";
-import { UserAskEscalationSection } from "./settings/UserAskEscalationSection";
 import { SavedLoginsSection } from "./settings/SavedLoginsSection";
 import { ServerSection } from "./settings/ServerSection";
 import { makeSettingsStyles } from "./settings/settings-styles";
@@ -72,7 +70,6 @@ import {
 import { useServerFeatures } from "../lib/server-features";
 import { useLiveVoicePlan } from "../lib/live-voice-plan";
 import { isSelfHostedLaunch, launchServer } from "../lib/server-registry";
-import { useUserAskEscalationPolicy } from "../lib/user-ask-policy";
 import { userFacingError } from "../lib/user-facing-error";
 import {
   getVoiceEnabled,
@@ -175,7 +172,6 @@ export function SettingsContent({
   const isSignedIn = Boolean(user);
   const showFeedback = isSignedIn && !isSelfHostedLaunch;
   const showLoadingHeader = session.isPending && !user;
-  const escalation = useUserAskEscalationPolicy(isSignedIn, active, user?.id ?? null);
 
   useEffect(() => {
     if (!active) {
@@ -353,13 +349,6 @@ export function SettingsContent({
     : null;
 
   const appearanceValue = t(`mobile.settings.appearance.${preference}`);
-  const notificationsValue =
-    isSignedIn && escalation.available
-      ? t(
-          `mobile.settings.userAsk.level.${USER_ASK_URGENCY_NAMES[escalation.policy.ceiling - 1]}`,
-        )
-      : undefined;
-
   const showSavedLogins = isSignedIn && savedLoginsTrust.standing !== "off";
   const savedLoginsAttention = savedValuesNeedsAnswer(savedLoginsTrust);
   const savedLoginsValue =
@@ -443,13 +432,6 @@ export function SettingsContent({
                   />
                 </View>
               ) : null}
-              <UserAskEscalationSection
-                enabled={isSignedIn}
-                active={active}
-                styles={settingsStyles}
-                embedded
-                view={escalation}
-              />
             </>
           ) : null}
 
@@ -615,12 +597,7 @@ export function SettingsContent({
               <AiryNavRow
                 testID="account-notifications-row"
                 label={t("mobile.settings.notificationsSection")}
-                trailing={notificationsValue}
-                accessibilityLabel={
-                  notificationsValue
-                    ? `${t("mobile.settings.notificationsSection")}, ${notificationsValue}`
-                    : t("mobile.settings.notificationsSection")
-                }
+                accessibilityLabel={t("mobile.settings.notificationsSection")}
                 styles={styles}
                 colors={colors}
                 onPress={() => openSubpage("notifications")}

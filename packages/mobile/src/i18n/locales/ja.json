@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "{name} の背景色を使う",
       "useBackgroundLabel": "{name} の背景を使う",
       "useThemeLabel": "{name} のテーマを使う",
-      "userAsk": {
-        "ceiling": "どこまで強められるか",
-        "ceilingSub": "質問が到達できる上限です。",
-        "level": {
-          "alert": "警告",
-          "breakthrough": "割り込み",
-          "chat": "チャット",
-          "notify": "通知"
-        },
-        "quietCeiling": "静かな時間の上限",
-        "quietEnd": "終了",
-        "quietHours": "静かな時間",
-        "quietHoursSub": "{start}〜{end}",
-        "quietStart": "開始",
-        "rateLimit": "割り込みの回数",
-        "rateLimitSub": "1 時間あたりの質問の上限です。",
-        "rateLimitValue": "{count}/時",
-        "saveFailed": "保存できませんでした。もう一度お試しください。",
-        "section": "Stella があなたを必要とするとき",
-        "sound": "サウンド",
-        "soundSub": "質問が届いたら音を鳴らします。",
-        "stepDown": "{label} を減らす",
-        "stepUp": "{label} を増やす",
-        "unavailable": "この設定はまだ利用できません。"
-      },
       "voiceSection": "音声"
     },
     "sidebar": {

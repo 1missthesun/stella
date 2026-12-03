@@ -1,12 +1,10 @@
 import {
-  DEFAULT_USER_ASK_ESCALATION_POLICY,
   USER_ASK_BLOCKING_TTL_MS,
-  USER_ASK_ESCALATION_STEP_MS,
   USER_ASK_FIELD_TYPES,
   USER_ASK_KINDS,
   USER_ASK_MAX_FIELDS,
+  USER_ASK_LEGACY_LEVEL,
   USER_ASK_MAX_OPTIONS,
-  USER_ASK_MAX_PER_HOUR_LIMIT,
   USER_ASK_MAX_QUESTIONS,
   USER_ASK_MAX_RESPONSE_TEXT,
   USER_ASK_RESPONSE_KINDS,
@@ -15,15 +13,11 @@ import {
   USER_ASK_PUSH_KIND,
   USER_ASK_SCHEMA_VERSION,
   USER_ASK_SEAL_ALGORITHM,
-  clampUrgency,
   clampUserAskTimeoutMs,
-  effectiveEscalationCeiling,
   normalizeUserAskDeclineReason,
   normalizeUserAskNote,
   USER_ASK_MAX_NOTE,
   userAskTtlMs,
-  nextEscalationLevel,
-  normalizeUserAskEscalationPolicy,
   normalizeUserAskQuestions,
   toUserAskSummary,
   userAskAcceptsAnswer,
@@ -31,13 +25,14 @@ import {
   userAskIsOpen,
   userAskQuestionsOf,
   userAskReadableAnswers,
+  userAskTierFor,
+  userAskTierOf,
   userAskTitleOf,
   validateUserAskResponses,
   type UserAsk,
   type UserAskAnswer,
   type UserAskAnswerFieldValue,
   type UserAskDetail,
-  type UserAskEscalationPolicy,
   type UserAskField,
   type UserAskKind,
   type UserAskPushPayload,
@@ -46,7 +41,7 @@ import {
   type UserAskSealedValue,
   type UserAskState,
   type UserAskSummary,
-  type UserAskUrgencyLevel,
+  type UserAskTier,
   USER_ASK_CLOUD_ORIGIN_DEVICE_ID,
 } from "@stella/contracts/user-ask";
 import { expoPushEnabled } from "../../push-expo.js";
@@ -98,13 +93,16 @@ const PUSH_WINDOW_MS = 60 * 60_000;
 const PUSH_RETENTION_MS = 25 * 60 * 60_000;
 const SWEEP_INTERVAL_MS = 6 * 60 * 60_000;
 const MINUTES_PER_DAY = 24 * 60;
-const PUSH_LEVEL_FLOOR = 2;
-const BREAKTHROUGH_LEVEL = 4;
-const SOUND_LEVEL = 3;
 const ANDROID_CHANNEL = "user-ask";
-const ANDROID_BREAKTHROUGH_CHANNEL = "user-ask-breakthrough";
-const ANNOUNCE_MAX_LEVEL = 3;
+/** The phone's high-importance channel that may pass Do Not Disturb (named for the old top level). */
+const ANDROID_URGENT_CHANNEL = "user-ask-breakthrough";
 const COALESCE_WINDOW_MS = 60_000;
+/** Pushes to the phone per hour across every ask, so many open asks can't flood it. */
+const PUSH_BUDGET_PER_HOUR = 20;
+/** The asking computer's window had focus: the card is in front of the user, so the phone waits this long (or until the window loses focus). */
+const PRESENT_GRACE_MS = 2 * 60_000;
+/** An urgent ask is pushed again after each of these, until it is answered or closed. */
+const URGENT_REPEAT_DELAYS_MS = [2, 3, 5, 10, 20, 30].map((minutes) => minutes * 60_000);
 const REPLY_SECRET_BYTES = 32;
 
 export { USER_ASK_CLOUD_ORIGIN_DEVICE_ID };
@@ -114,10 +112,13 @@ const isCloudOrigin = (originDeviceId: string): boolean =>
 
 export const USER_ASKS_DEFAULT_JOB = "userAsks.default";
 export const USER_ASKS_EXPIRE_JOB = "userAsks.expire";
+/** Pushes an urgent ask again. */
 export const USER_ASKS_REPEAT_JOB = "userAsks.repeat";
 export const USER_ASKS_SWEEP_JOB = "userAsks.sweep";
+/** Retired with the four-level ladder; kept so a job queued before the change runs as a no-op. */
 export const USER_ASKS_CLOUD_ESCALATE_JOB = "userAsks.cloudEscalate";
 export const USER_ASKS_DELIVER_LATE_JOB = "userAsks.deliverLate";
+/** Pushes an ask to the phone the first time. */
 export const USER_ASKS_ANNOUNCE_JOB = "userAsks.announce";
 
 const CLOUD_ORCHESTRATOR_ASK_THREAD_ID = AGENT_IDS.ORCHESTRATOR;
@@ -165,6 +166,7 @@ export const USER_ASKS_MIGRATION = {
        late INTEGER NOT NULL,
        answered_at INTEGER NOT NULL
      )`,
+    // Held the four-level escalation settings; unused since asks became normal or urgent, kept so no data is dropped.
     `CREATE TABLE user_ask_policy (
        id INTEGER PRIMARY KEY CHECK (id = 1),
        policy TEXT NOT NULL,
@@ -290,64 +292,6 @@ const requireAccountCaller = (caller: OwnerCaller | null): OwnerCaller => {
   return caller;
 };
 
-const utcMinuteOfDay = (now: number): number =>
-  Math.floor(now / 60_000) % MINUTES_PER_DAY;
-
-const localMinuteOf = (now: number, offsetMinutes: number | null): number => {
-  const base = utcMinuteOfDay(now) + (offsetMinutes ?? 0);
-  return ((base % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
-};
-
-const minuteOfDayInZone = (now: number, timeZone: string | null): number | null => {
-  if (!timeZone) return null;
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(new Date(now));
-    const hour = Number(parts.find((part) => part.type === "hour")?.value);
-    const minute = Number(parts.find((part) => part.type === "minute")?.value);
-    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
-    return ((hour % 24) * 60 + minute) % MINUTES_PER_DAY;
-  } catch {
-    return null;
-  }
-};
-
-const isUsableTimeZone = (timeZone: string): boolean => {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date());
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const quietHoursMinute = (
-  ctx: Pick<OwnerContext, "db" | "now">,
-  fallbackOffsetMinutes: number | null,
-): number => {
-  const timeZone = readPolicyTimeZone(ctx.db);
-  if (timeZone) {
-    const minute = minuteOfDayInZone(ctx.now, timeZone);
-    if (minute !== null) return minute;
-    log("info", "user_ask_policy_time_zone_unusable", { timeZone });
-    return localMinuteOf(ctx.now, null);
-  }
-  return localMinuteOf(ctx.now, fallbackOffsetMinutes);
-};
-
-const offsetFromLocalMinute = (
-  now: number,
-  localMinuteOfDay: number | undefined,
-): number | null => {
-  if (localMinuteOfDay === undefined) return null;
-  const difference = localMinuteOfDay - utcMinuteOfDay(now);
-  return ((difference % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
-};
-
 const parseDetail = (row: AskRow): UserAskDetail => {
   const stored = JSON.parse(row.detail) as UserAskDetail;
   return stored.kind === "question"
@@ -380,16 +324,12 @@ const rowToAsk = (row: AskRow): UserAsk => ({
   originDeviceId: row.origin_device_id,
   revision: row.revision,
   state: row.state as UserAskState,
-  urgency: clampUrgency(row.urgency),
-  escalationLevel: clampUrgency(row.escalation_level),
+  tier: userAskTierOf(row.urgency),
   blocking: row.blocking === 1,
   ...(row.deadline_at === null ? {} : { deadlineAt: row.deadline_at }),
   expiresAt: row.expires_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
-  ...(row.next_escalation_at === null
-    ? {}
-    : { nextEscalationAt: row.next_escalation_at }),
   detail: parseDetail(row),
   ...(row.recipient_key
     ? { recipientKey: JSON.parse(row.recipient_key) as UserAskRecipientKey }
@@ -397,6 +337,12 @@ const rowToAsk = (row: AskRow): UserAsk => ({
 });
 
 const summaryOf = (row: AskRow): UserAskSummary => toUserAskSummary(rowToAsk(row));
+
+/** What clients get: the ask, plus the four-step level older apps still read in place of the tier. */
+const wireAsk = (row: AskRow) => {
+  const level = USER_ASK_LEGACY_LEVEL[userAskTierOf(row.urgency)];
+  return { ...rowToAsk(row), urgency: level, escalationLevel: level };
+};
 
 const readRow = (db: OwnerDbReader, askId: string): AskRow | null =>
   db.one<AskRow>("SELECT * FROM user_asks WHERE ask_id = ?", askId);
@@ -446,7 +392,7 @@ export const listOpenUserAsks = (db: OwnerDbReader): UserAsk[] =>
        ORDER BY urgency DESC, created_at ASC LIMIT ?`,
       MAX_OPEN_ASKS,
     )
-    .map(rowToAsk);
+    .map(wireAsk);
 
 const openAsks = (db: OwnerDbReader): AskRow[] =>
   db.all<AskRow>(
@@ -462,44 +408,6 @@ const resolvedAsks = (db: OwnerDbReader, now: number): AskRow[] =>
     now - RESOLVED_WINDOW_MS,
     MAX_RESOLVED,
   );
-
-const readPolicy = (db: OwnerDbReader): UserAskEscalationPolicy => {
-  const row = db.one<{ policy: string; time_zone: string | null }>(
-    "SELECT policy, time_zone FROM user_ask_policy WHERE id = 1",
-  );
-  if (!row) return DEFAULT_USER_ASK_ESCALATION_POLICY;
-  let stored: unknown = {};
-  try {
-    stored = JSON.parse(row.policy);
-  } catch {
-    stored = {};
-  }
-  return normalizeUserAskEscalationPolicy({
-    ...(stored && typeof stored === "object" ? stored : {}),
-    timeZone: row.time_zone ?? undefined,
-  });
-};
-
-export const readPolicyTimeZone = (db: OwnerDbReader): string | null =>
-  db.one<{ time_zone: string | null }>(
-    "SELECT time_zone FROM user_ask_policy WHERE id = 1",
-  )?.time_zone ?? null;
-
-const writePolicy = (
-  ctx: OwnerContext,
-  policy: UserAskEscalationPolicy,
-  timeZone: string | null,
-): UserAskEscalationPolicy => {
-  ctx.db.run(
-    `INSERT INTO user_ask_policy (id, policy, time_zone, updated_at) VALUES (1, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET policy = excluded.policy, time_zone = excluded.time_zone,
-       updated_at = excluded.updated_at`,
-    JSON.stringify(policy),
-    timeZone,
-    ctx.now,
-  );
-  return policy;
-};
 
 const optionParser = object({
   id: string({ min: 1, max: 64 }),
@@ -587,10 +495,14 @@ const registerParser = object({
   toolCallId: string({ min: 1, max: 160 }),
   agentLabel: optional(string({ max: 96 })),
   originDeviceId: string({ min: 1, max: 256 }),
+  /** Sent by older apps; the tier comes from the ask itself now. */
   urgency: optional(number({ int: true, min: 1, max: 4 })),
   blocking: optional(boolean()),
   timeoutMs: optional(number({ int: true, min: 0, max: USER_ASK_BLOCKING_TTL_MS })),
+  /** Sent by older apps for quiet hours, which the phone's own Focus replaced. */
   localMinuteOfDay: optional(number({ int: true, min: 0, max: MINUTES_PER_DAY - 1 })),
+  /** The asking computer's window had focus when it asked. */
+  present: optional(boolean()),
   detail: json({ maxBytes: 32 * 1024 }),
   recipientKey: optional(recipientKeyParser),
 });
@@ -655,30 +567,12 @@ const answerParser: Parser<UserAskAnswer> = (value, path = "") => {
   })(value, path);
 };
 
+/** "The user is away from the card": an older app sent its next level here; a current one sends `{ away: true }`. */
 const escalateParser = object({
-  level: number({ int: true, min: 1, max: 4 }),
+  level: optional(number({ int: true, min: 1, max: 4 })),
+  away: optional(boolean()),
   deviceId: optional(string({ max: 256 })),
   localMinuteOfDay: optional(number({ int: true, min: 0, max: MINUTES_PER_DAY - 1 })),
-});
-
-const policyParser = object({
-  schemaVersion: optional(number({ int: true, min: 1, max: 1_000 })),
-  ceiling: optional(number({ int: true, min: 1, max: 4 })),
-  soundEnabled: optional(boolean()),
-  quietHours: optional(
-    object({
-      enabled: optional(boolean()),
-      startMinute: optional(number({ int: true, min: 0, max: MINUTES_PER_DAY - 1 })),
-      endMinute: optional(number({ int: true, min: 0, max: MINUTES_PER_DAY - 1 })),
-    }),
-  ),
-  quietHoursCeiling: optional(number({ int: true, min: 1, max: 4 })),
-  maxPerHour: optional(
-    number({ int: true, min: 1, max: USER_ASK_MAX_PER_HOUR_LIMIT }),
-  ),
-  timeZone: optional(
-    string({ max: 64, pattern: /^$|^[A-Za-z][A-Za-z0-9+_-]*(?:\/[A-Za-z0-9+_-]+)*$/ }),
-  ),
 });
 
 const uniqueIds = (ids: readonly string[], what: string): void => {
@@ -852,11 +746,11 @@ const replyAccess = async (
 const notificationPlatform = (token: LivePushToken): UserAskNotificationPlatform =>
   token.platform === "android" ? "android" : "ios";
 
-const maxPushedLevel = (db: OwnerDbReader, askId: string): number =>
-  db.one<{ level: number | null }>(
-    "SELECT MAX(level) AS level FROM user_ask_pushes WHERE ask_id = ?",
+const pushedBefore = (db: OwnerDbReader, askId: string): boolean =>
+  db.one<{ n: number }>(
+    "SELECT 1 AS n FROM user_ask_pushes WHERE ask_id = ? LIMIT 1",
     askId,
-  )?.level ?? 0;
+  ) !== null;
 
 const otherAskPushedRecently = (ctx: OwnerContext, askId: string): boolean =>
   (ctx.db.one<{ n: number }>(
@@ -871,51 +765,53 @@ const pushesInWindow = (ctx: OwnerContext): number =>
     ctx.now - PUSH_WINDOW_MS,
   )?.n ?? 0;
 
-const recordPush = (ctx: OwnerContext, row: AskRow, level: number): void => {
+const recordPush = (ctx: OwnerContext, row: AskRow, tier: UserAskTier): void => {
   ctx.db.run(
     "INSERT INTO user_ask_pushes (push_id, ask_id, level, sent_at) VALUES (?, ?, ?, ?)",
     crypto.randomUUID(),
     row.ask_id,
-    level,
+    USER_ASK_LEGACY_LEVEL[tier],
     ctx.now,
   );
 };
 
-type PushOutcome = "sent" | "no_push_target" | "send_failed";
+type PushOutcome = "sent" | "no_push_target" | "send_failed" | "held_cap";
 
+/** Why the phone is being reached: the ask just opened, the user left the card, or an urgent ask is still waiting. */
+type PushReason = "open" | "away" | "repeat";
+
+/**
+ * Normal: a quiet push (no sound, iOS "active", or "passive" when another ask was just pushed).
+ * Urgent: sound, iOS Time Sensitive (passes Focus when the user allows it), Android's channel
+ * that may pass Do Not Disturb.
+ */
 export const userAskPushMessages = (args: {
   row: AskRow;
-  level: UserAskUrgencyLevel;
-  policy: UserAskEscalationPolicy;
+  tier: UserAskTier;
   tokens: readonly LivePushToken[];
   reply: { replyUrl: string; replyToken: string } | null;
   coalesce: boolean;
 }): Record<string, unknown>[] => {
-  const { row, level, policy, tokens, reply } = args;
+  const { row, tier, tokens, reply } = args;
   const detail = parseDetail(row);
   const copy = pushCopy(row);
   const base: UserAskPushPayload = {
     kind: USER_ASK_PUSH_KIND,
     askId: row.ask_id,
     conversationId: row.conversation_id,
-    level,
+    tier,
+    level: USER_ASK_LEGACY_LEVEL[tier],
   };
-  const breakthrough = level >= BREAKTHROUGH_LEVEL;
-  const quiet = args.coalesce && !breakthrough;
-  const sound = policy.soundEnabled && level >= SOUND_LEVEL && !quiet;
+  const urgent = tier === "urgent";
+  const quiet = !urgent;
   const collapse = `${USER_ASK_PUSH_CATEGORY}:${row.ask_id}`;
-  const channelId = breakthrough ? ANDROID_BREAKTHROUGH_CHANNEL : ANDROID_CHANNEL;
-  const interruptionLevel = breakthrough
-    ? "critical"
-    : quiet
+  const channelId = urgent ? ANDROID_URGENT_CHANNEL : ANDROID_CHANNEL;
+  const interruptionLevel = urgent
+    ? "time-sensitive"
+    : args.coalesce
       ? "passive"
-      : level >= SOUND_LEVEL
-        ? "time-sensitive"
-        : "active";
-  const common = {
-    priority: "high",
-    ttl: breakthrough ? 0 : 60 * 60,
-  };
+      : "active";
+  const common = { priority: "high", ttl: 60 * 60 };
   return tokens.map((token) => {
     const platform = notificationPlatform(token);
     const plan = userAskNotificationPlan(detail, platform);
@@ -952,7 +848,7 @@ export const userAskPushMessages = (args: {
         channelId,
         tag: collapse,
         collapseId: collapse,
-        ...(sound ? { sound: "default" } : {}),
+        ...(urgent ? { sound: "default" } : {}),
       };
     }
     return {
@@ -966,8 +862,7 @@ export const userAskPushMessages = (args: {
       threadId: USER_ASK_NOTIFICATION_THREAD,
       collapseId: collapse,
       interruptionLevel,
-      ...(sound ? { sound: "default" } : {}),
-      ...(breakthrough ? { badge: 1 } : {}),
+      ...(urgent ? { sound: "default" } : {}),
     };
   });
 };
@@ -975,15 +870,13 @@ export const userAskPushMessages = (args: {
 const sendAskPush = async (
   ctx: OwnerContext,
   row: AskRow,
-  level: UserAskUrgencyLevel,
-  policy: UserAskEscalationPolicy,
+  tier: UserAskTier,
 ): Promise<PushOutcome> => {
   const tokens = livePushTokens(ctx);
   if (tokens.length === 0 || !expoPushEnabled(ctx.env)) return "no_push_target";
   const messages = userAskPushMessages({
     row,
-    level,
-    policy,
+    tier,
     tokens,
     reply: await replyAccess(ctx, row),
     coalesce: otherAskPushedRecently(ctx, row.ask_id),
@@ -992,12 +885,42 @@ const sendAskPush = async (
   // device's own terminal rejection forgets its token; a provider credential
   // incident (InvalidCredentials) says nothing about the device and keeps it.
   const { delivered } = await sendPushTickets(ctx, tokens, messages);
-  if (!delivered) {
-    log("error", "user_ask_push_failed", { askId: row.ask_id, level });
-    return "send_failed";
-  }
-  recordPush(ctx, row, level);
+  if (!delivered) return "send_failed";
+  recordPush(ctx, row, tier);
   return "sent";
+};
+
+/**
+ * Every push goes through here and is logged once with its tier, so prod counts read straight
+ * off `user_ask_push`. An urgent push is followed by the next repeat until the ask closes.
+ */
+const pushAsk = async (
+  ctx: OwnerContext,
+  row: AskRow,
+  reason: PushReason,
+  repeat = 0,
+): Promise<PushOutcome> => {
+  const tier = userAskTierOf(row.urgency);
+  const outcome =
+    pushesInWindow(ctx) >= PUSH_BUDGET_PER_HOUR
+      ? "held_cap"
+      : await sendAskPush(ctx, row, tier);
+  log(outcome === "send_failed" ? "error" : "info", "user_ask_push", {
+    askId: row.ask_id,
+    tier,
+    reason,
+    outcome,
+    ...(reason === "repeat" ? { repeat } : {}),
+  });
+  if (tier === "urgent" && outcome !== "no_push_target" && repeat < URGENT_REPEAT_DELAYS_MS.length) {
+    ctx.jobs.schedule(
+      USER_ASKS_REPEAT_JOB,
+      ctx.now + URGENT_REPEAT_DELAYS_MS[repeat]!,
+      { askId: row.ask_id, repeat: repeat + 1 },
+      { id: repeatJobId(row.ask_id) },
+    );
+  }
+  return outcome;
 };
 
 const closeAsk = (
@@ -1031,7 +954,7 @@ const scheduleSweep = (ctx: OwnerContext): void => {
 type RegisterArgs = ReturnType<typeof registerParser>;
 
 const askView = (row: AskRow) => ({
-  ...rowToAsk(row),
+  ...wireAsk(row),
   title: summaryOf(row).title,
 });
 
@@ -1087,7 +1010,7 @@ const registerAsk = (
   const detail = validateDetail(args.kind, args.detail, args.recipientKey);
   const blocking = args.blocking ?? false;
   const timeout = clampUserAskTimeoutMs(args.timeoutMs);
-  const urgency = clampUrgency(args.urgency ?? 1);
+  const tier = userAskTierFor(args.kind, blocking);
   const hasDefault = !blocking && userAskHasDefaults(detail);
   const deadlineAt = ctx.now + timeout;
   const expiresAt = ctx.now + userAskTtlMs(args.kind);
@@ -1097,7 +1020,7 @@ const registerAsk = (
         state, urgency, escalation_level, blocking, deadline_at, expires_at, revision,
         next_escalation_at, local_offset_minutes, detail, recipient_key, reply_secret,
         turn_attempt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 1, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
     args.askId,
     args.kind,
     args.conversationId,
@@ -1105,11 +1028,11 @@ const registerAsk = (
     args.toolCallId,
     args.agentLabel ?? null,
     args.originDeviceId,
-    urgency,
+    USER_ASK_LEGACY_LEVEL[tier],
+    USER_ASK_LEGACY_LEVEL[tier],
     blocking ? 1 : 0,
     deadlineAt,
     expiresAt,
-    offsetFromLocalMinute(ctx.now, args.localMinuteOfDay),
     JSON.stringify(detail),
     args.recipientKey ? JSON.stringify(args.recipientKey) : null,
     newReplySecret(),
@@ -1117,9 +1040,15 @@ const registerAsk = (
     ctx.now,
     ctx.now,
   );
-  ctx.jobs.schedule(USER_ASKS_ANNOUNCE_JOB, ctx.now, { askId: args.askId }, {
-    id: announceJobId(args.askId),
-  });
+  // The card is in front of the user when the asking window has focus: the phone waits until
+  // that window loses focus (it calls escalate) or the grace runs out.
+  const present = args.present === true && !isCloudOrigin(args.originDeviceId);
+  ctx.jobs.schedule(
+    USER_ASKS_ANNOUNCE_JOB,
+    present ? ctx.now + PRESENT_GRACE_MS : ctx.now,
+    { askId: args.askId },
+    { id: announceJobId(args.askId) },
+  );
   if (hasDefault) {
     ctx.jobs.schedule(USER_ASKS_DEFAULT_JOB, deadlineAt, { askId: args.askId }, {
       id: defaultJobId(args.askId),
@@ -1128,14 +1057,6 @@ const registerAsk = (
   ctx.jobs.schedule(USER_ASKS_EXPIRE_JOB, expiresAt, { askId: args.askId }, {
     id: expireJobId(args.askId),
   });
-  if (isCloudOrigin(args.originDeviceId)) {
-    ctx.jobs.schedule(
-      USER_ASKS_CLOUD_ESCALATE_JOB,
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      { askId: args.askId },
-      { id: cloudEscalateJobId(args.askId) },
-    );
-  }
   scheduleSweep(ctx);
   return { ask: askView(readRow(ctx.db, args.askId)!), created: true };
 };
@@ -1315,6 +1236,7 @@ const turnRegisterParser = object({
   threadId: string({ min: 1, max: 128 }),
   toolCallId: string({ min: 1, max: 160 }),
   agentLabel: optional(string({ max: 96 })),
+  /** Sent by older cloud runners; the tier comes from the ask itself now. */
   urgency: optional(number({ int: true, min: 1, max: 4 })),
   blocking: optional(boolean()),
   timeoutMs: optional(number({ int: true, min: 0, max: USER_ASK_BLOCKING_TTL_MS })),
@@ -1424,18 +1346,13 @@ type EscalateArgs = ReturnType<typeof escalateParser>;
 
 type EscalateResult = {
   ask: UserAskSummary;
-  level: UserAskUrgencyLevel;
-  requested: UserAskUrgencyLevel;
+  /** For older apps, which read the level they asked for back. */
+  level: number;
   pushed: boolean;
-  reason?:
-    | "closed"
-    | "ceiling"
-    | "max_per_hour"
-    | "no_push_target"
-    | "send_failed"
-    | "already_notified";
+  reason?: "closed" | "already_notified" | Exclude<PushOutcome, "sent">;
 };
 
+/** The asking computer says the user isn't at the card (its window lost focus): reach the phone now. */
 const escalateAsk = async (
   ctx: OwnerContext,
   askId: string,
@@ -1457,250 +1374,43 @@ const escalateAsk = async (
   ) {
     throw new RpcError("FORBIDDEN", "Only the asking computer can escalate this.");
   }
-  const requested = clampUrgency(args.level);
+  const level = USER_ASK_LEGACY_LEVEL[userAskTierOf(row.urgency)];
   if (!userAskIsOpen(row.state as UserAskState)) {
-    return { ask: summaryOf(row), level: clampUrgency(row.escalation_level), requested, pushed: false, reason: "closed" };
+    return { ask: summaryOf(row), level, pushed: false, reason: "closed" };
   }
-  if (args.localMinuteOfDay !== undefined) {
-    ctx.db.run(
-      "UPDATE user_asks SET local_offset_minutes = ? WHERE ask_id = ?",
-      offsetFromLocalMinute(ctx.now, args.localMinuteOfDay),
-      askId,
-    );
+  if (pushedBefore(ctx.db, askId)) {
+    return { ask: summaryOf(row), level, pushed: false, reason: "already_notified" };
   }
-  const offset =
-    args.localMinuteOfDay === undefined
-      ? row.local_offset_minutes
-      : offsetFromLocalMinute(ctx.now, args.localMinuteOfDay);
-  const policy = readPolicy(ctx.db);
-  const allowed = effectiveEscalationCeiling(
-    policy,
-    requested,
-    quietHoursMinute(ctx, offset),
-  );
-  const level = Math.max(allowed, clampUrgency(row.escalation_level)) as UserAskUrgencyLevel;
-  const nextEscalationAt =
-    allowed >= BREAKTHROUGH_LEVEL ? ctx.now + USER_ASK_ESCALATION_STEP_MS : null;
-  ctx.db.run(
-    `UPDATE user_asks SET escalation_level = ?, revision = revision + 1,
-       next_escalation_at = ?, updated_at = ? WHERE ask_id = ?`,
-    level,
-    nextEscalationAt,
-    ctx.now,
-    askId,
-  );
-  const updated = readRow(ctx.db, askId)!;
-  if (allowed < requested && allowed < PUSH_LEVEL_FLOOR) {
-    ctx.jobs.cancel(repeatJobId(askId));
-    return { ask: summaryOf(updated), level, requested, pushed: false, reason: "ceiling" };
-  }
-  if (allowed < PUSH_LEVEL_FLOOR) {
-    ctx.jobs.cancel(repeatJobId(askId));
-    return { ask: summaryOf(updated), level, requested, pushed: false };
-  }
-  if (allowed < BREAKTHROUGH_LEVEL && maxPushedLevel(ctx.db, askId) >= allowed) {
-    ctx.jobs.cancel(repeatJobId(askId));
-    return {
-      ask: summaryOf(updated),
-      level,
-      requested,
-      pushed: false,
-      reason: "already_notified",
-    };
-  }
-  if (pushesInWindow(ctx) >= policy.maxPerHour) {
-    ctx.jobs.cancel(repeatJobId(askId));
-    return {
-      ask: summaryOf(updated),
-      level,
-      requested,
-      pushed: false,
-      reason: "max_per_hour",
-    };
-  }
-  const outcome = await sendAskPush(ctx, updated, allowed, policy);
-  if (allowed >= BREAKTHROUGH_LEVEL && outcome === "sent") {
-    ctx.jobs.schedule(
-      USER_ASKS_REPEAT_JOB,
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      { askId },
-      { id: repeatJobId(askId) },
-    );
-  } else {
-    ctx.jobs.cancel(repeatJobId(askId));
-  }
-  const result: EscalateResult = {
-    ask: summaryOf(readRow(ctx.db, askId)!),
-    level,
-    requested,
-    pushed: outcome === "sent",
-  };
-  if (outcome !== "sent") return { ...result, reason: outcome };
-  if (allowed < requested) return { ...result, reason: "ceiling" };
-  return result;
+  ctx.jobs.cancel(announceJobId(askId));
+  const outcome = await pushAsk(ctx, row, "away");
+  const result = { ask: summaryOf(readRow(ctx.db, askId)!), level, pushed: outcome === "sent" };
+  return outcome === "sent" ? result : { ...result, reason: outcome };
 };
 
-const repeatBreakthrough = async (
-  ctx: OwnerContext,
-  payload: unknown,
-): Promise<void> => {
+const askIdOf = (payload: unknown): string | null => {
   const askId = (payload as { askId?: unknown } | null)?.askId;
-  if (typeof askId !== "string") return;
-  const row = readRow(ctx.db, askId);
-  if (!row || row.state !== "pending") return;
-  if (clampUrgency(row.escalation_level) < BREAKTHROUGH_LEVEL) return;
-  const policy = readPolicy(ctx.db);
-  const allowed = effectiveEscalationCeiling(
-    policy,
-    BREAKTHROUGH_LEVEL,
-    quietHoursMinute(ctx, row.local_offset_minutes),
-  );
-  if (allowed < BREAKTHROUGH_LEVEL) {
-    ctx.db.run(
-      "UPDATE user_asks SET next_escalation_at = NULL, updated_at = ? WHERE ask_id = ?",
-      ctx.now,
-      askId,
-    );
-    return;
-  }
-  if (pushesInWindow(ctx) >= policy.maxPerHour) {
-    ctx.db.run(
-      "UPDATE user_asks SET next_escalation_at = NULL, updated_at = ? WHERE ask_id = ?",
-      ctx.now,
-      askId,
-    );
-    return;
-  }
-  const outcome = await sendAskPush(ctx, row, BREAKTHROUGH_LEVEL, policy);
-  if (outcome === "no_push_target") {
-    ctx.db.run(
-      "UPDATE user_asks SET next_escalation_at = NULL, updated_at = ? WHERE ask_id = ?",
-      ctx.now,
-      askId,
-    );
-    return;
-  }
-  ctx.db.run(
-    "UPDATE user_asks SET next_escalation_at = ?, updated_at = ? WHERE ask_id = ?",
-    ctx.now + USER_ASK_ESCALATION_STEP_MS,
-    ctx.now,
-    askId,
-  );
-  ctx.jobs.schedule(
-    USER_ASKS_REPEAT_JOB,
-    ctx.now + USER_ASK_ESCALATION_STEP_MS,
-    { askId },
-    { id: repeatJobId(askId) },
-  );
+  return typeof askId === "string" ? askId : null;
 };
 
-const escalateCloudAsk = async (
-  ctx: OwnerContext,
-  payload: unknown,
-): Promise<void> => {
-  const askId = (payload as { askId?: unknown } | null)?.askId;
-  if (typeof askId !== "string") return;
+const repeatUrgentAsk = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
+  const askId = askIdOf(payload);
+  if (!askId) return;
   const row = readRow(ctx.db, askId);
-  if (!row || row.state !== "pending") return;
-  if (!isCloudOrigin(row.origin_device_id)) return;
-  const rearm = (): void => {
-    ctx.jobs.schedule(
-      USER_ASKS_CLOUD_ESCALATE_JOB,
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      { askId },
-      { id: cloudEscalateJobId(askId) },
-    );
-  };
-  const policy = readPolicy(ctx.db);
-  const ceiling = effectiveEscalationCeiling(
-    policy,
-    clampUrgency(row.urgency),
-    quietHoursMinute(ctx, row.local_offset_minutes),
-  );
-  const current = clampUrgency(row.escalation_level);
-  const stepped = nextEscalationLevel(current, ceiling);
-  const level = stepped ?? current;
-  const repeatOnly = stepped === null;
-  if (repeatOnly && (level < BREAKTHROUGH_LEVEL || ceiling < BREAKTHROUGH_LEVEL)) {
-    rearm();
-    return;
-  }
-  if (level < PUSH_LEVEL_FLOOR) {
-    rearm();
-    return;
-  }
-  if (!repeatOnly && level < BREAKTHROUGH_LEVEL && maxPushedLevel(ctx.db, askId) >= level) {
-    ctx.db.run(
-      `UPDATE user_asks SET escalation_level = ?, revision = revision + 1,
-         next_escalation_at = ?, updated_at = ? WHERE ask_id = ?`,
-      level,
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      ctx.now,
-      askId,
-    );
-    rearm();
-    return;
-  }
-  if (pushesInWindow(ctx) >= policy.maxPerHour) {
-    rearm();
-    return;
-  }
-  const outcome = await sendAskPush(ctx, row, level, policy);
-  if (outcome === "no_push_target") {
-    log("info", "user_ask_cloud_escalation_unreachable", { askId, level });
-    ctx.db.run(
-      "UPDATE user_asks SET next_escalation_at = NULL, updated_at = ? WHERE ask_id = ?",
-      ctx.now,
-      askId,
-    );
-    return;
-  }
-  if (!repeatOnly) {
-    ctx.db.run(
-      `UPDATE user_asks SET escalation_level = ?, revision = revision + 1,
-         next_escalation_at = ?, updated_at = ? WHERE ask_id = ?`,
-      level,
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      ctx.now,
-      askId,
-    );
-  } else {
-    ctx.db.run(
-      "UPDATE user_asks SET next_escalation_at = ?, updated_at = ? WHERE ask_id = ?",
-      ctx.now + USER_ASK_ESCALATION_STEP_MS,
-      ctx.now,
-      askId,
-    );
-  }
-  rearm();
+  if (!row || row.state !== "pending" || userAskTierOf(row.urgency) !== "urgent") return;
+  const step = (payload as { repeat?: unknown }).repeat;
+  await pushAsk(ctx, row, "repeat", typeof step === "number" && step > 0 ? step : 1);
 };
+
+/** Retired with the four-level ladder; a job queued before the change does nothing. */
+const retiredCloudEscalation = async (): Promise<void> => {};
 
 const announceAsk = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
-  const askId = (payload as { askId?: unknown } | null)?.askId;
-  if (typeof askId !== "string") return;
+  const askId = askIdOf(payload);
+  if (!askId) return;
   const row = readRow(ctx.db, askId);
   if (!row || row.state !== "pending") return;
-  if (maxPushedLevel(ctx.db, askId) > 0) return;
-  const policy = readPolicy(ctx.db);
-  const wanted = Math.min(
-    ANNOUNCE_MAX_LEVEL,
-    Math.max(PUSH_LEVEL_FLOOR, clampUrgency(row.urgency)),
-  ) as UserAskUrgencyLevel;
-  const allowed = effectiveEscalationCeiling(
-    policy,
-    wanted,
-    quietHoursMinute(ctx, row.local_offset_minutes),
-  );
-  if (allowed < PUSH_LEVEL_FLOOR) {
-    log("info", "user_ask_announce_held", { askId, reason: "ceiling" });
-    return;
-  }
-  if (pushesInWindow(ctx) >= policy.maxPerHour) {
-    log("info", "user_ask_announce_held", { askId, reason: "max_per_hour" });
-    return;
-  }
-  const outcome = await sendAskPush(ctx, row, allowed, policy);
-  if (outcome !== "sent") log("info", "user_ask_announce_failed", { askId, outcome });
+  if (pushedBefore(ctx.db, askId)) return;
+  await pushAsk(ctx, row, "open");
 };
 
 type ReplyResult = {
@@ -1911,7 +1621,6 @@ const route = async (
     case "POST ask":
       return { status: 200, body: registerAsk(ctx, registerParser(input.body)) };
     case "GET asks": {
-      const policy = readPolicy(ctx.db);
       return {
         status: 200,
         body: {
@@ -1921,10 +1630,6 @@ const route = async (
           resolved: resolvedAsks(ctx.db, ctx.now).map((row) =>
             resolvedView(ctx.db, row),
           ),
-          policy,
-          ...(readPolicyTimeZone(ctx.db) === null
-            ? {}
-            : { timeZone: readPolicyTimeZone(ctx.db) }),
         },
       };
     }
@@ -1955,47 +1660,6 @@ const route = async (
         status: 200,
         body: await escalateAsk(ctx, input.askId, escalateParser(input.body)),
       };
-    case "GET policy": {
-      const timeZone = readPolicyTimeZone(ctx.db);
-      return {
-        status: 200,
-        body: {
-          policy: readPolicy(ctx.db),
-          ...(timeZone === null ? {} : { timeZone }),
-        },
-      };
-    }
-    case "PUT policy": {
-      enforceOwnerRateLimit(
-        ctx.db,
-        ctx.now,
-        "userAsks.policy",
-        { count: 60, windowMs: 60_000 },
-        "Too many settings changes. Please wait a moment.",
-      );
-      const args = policyParser(input.body);
-      const stored = readPolicy(ctx.db);
-      const { timeZone: requestedZone, ...fields } = args;
-      const requested = requestedZone?.trim();
-      if (requested && !isUsableTimeZone(requested)) {
-        throw new RpcError("BAD_REQUEST", "That time zone is not a known IANA zone.");
-      }
-      const timeZone =
-        requested === undefined ? readPolicyTimeZone(ctx.db) : requested || null;
-      const policy = normalizeUserAskEscalationPolicy({
-        ...stored,
-        ...fields,
-        quietHours: { ...stored.quietHours, ...(fields.quietHours ?? {}) },
-        timeZone: timeZone ?? undefined,
-      });
-      return {
-        status: 200,
-        body: {
-          policy: writePolicy(ctx, policy, timeZone),
-          ...(timeZone === null ? {} : { timeZone }),
-        },
-      };
-    }
     default:
       return { status: 404, body: { error: "Not found" } };
   }
@@ -2037,13 +1701,6 @@ export const userAsksDomain = {
     USER_ASKS_ANSWER_REMEMBER_MIGRATION,
     USER_ASKS_TURN_ATTEMPT_MIGRATION,
   ],
-  calls: {
-    "userAsks.policy": {
-      scope: "owner",
-      parse: empty(),
-      handler: (ctx: OwnerContext) => readPolicy(ctx.db),
-    },
-  },
   views: {
     "userAsks.open": {
       parse: empty(),
@@ -2060,8 +1717,8 @@ export const userAsksDomain = {
   jobs: {
     [USER_ASKS_DEFAULT_JOB]: { run: defaultAsk, maxAttempts: 5 },
     [USER_ASKS_EXPIRE_JOB]: { run: expireAsk, maxAttempts: 5 },
-    [USER_ASKS_REPEAT_JOB]: { run: repeatBreakthrough, maxAttempts: 3 },
-    [USER_ASKS_CLOUD_ESCALATE_JOB]: { run: escalateCloudAsk, maxAttempts: 3 },
+    [USER_ASKS_REPEAT_JOB]: { run: repeatUrgentAsk, maxAttempts: 3 },
+    [USER_ASKS_CLOUD_ESCALATE_JOB]: { run: retiredCloudEscalation, maxAttempts: 1 },
     [USER_ASKS_DELIVER_LATE_JOB]: { run: deliverLateAnswer, maxAttempts: 5 },
     [USER_ASKS_ANNOUNCE_JOB]: { run: announceAsk, maxAttempts: 2 },
     [USER_ASKS_SWEEP_JOB]: { run: (ctx) => sweep(ctx), maxAttempts: 10 },

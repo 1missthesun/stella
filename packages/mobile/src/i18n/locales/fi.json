@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Käytä taustaväriä {name}",
       "useBackgroundLabel": "Käytä taustaa {name}",
       "useThemeLabel": "Käytä teemaa {name}",
-      "userAsk": {
-        "ceiling": "Kuinka pitkälle se voi mennä",
-        "ceilingSub": "Korkein taso, jolle kysymys saa nousta.",
-        "level": {
-          "alert": "Hälytys",
-          "breakthrough": "Läpi",
-          "chat": "Keskustelu",
-          "notify": "Ilmoitus"
-        },
-        "quietCeiling": "Raja hiljaisina tunteina",
-        "quietEnd": "Päättyy",
-        "quietHours": "Hiljaiset tunnit",
-        "quietHoursSub": "{start}–{end}",
-        "quietStart": "Alkaa",
-        "rateLimit": "Keskeytykset",
-        "rateLimitSub": "Enintään näin monta kysymystä tunnissa.",
-        "rateLimitValue": "{count}/t",
-        "saveFailed": "Tallennus ei onnistunut. Yritä uudelleen.",
-        "section": "Kun Stella tarvitsee sinua",
-        "sound": "Ääni",
-        "soundSub": "Soita ääni, kun kysymys saapuu.",
-        "stepDown": "Vähennä {label}",
-        "stepUp": "Lisää {label}",
-        "unavailable": "Nämä asetukset eivät ole vielä käytettävissä."
-      },
       "voiceSection": "Ääni"
     },
     "sidebar": {

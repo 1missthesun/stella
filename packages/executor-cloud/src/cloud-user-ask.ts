@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import {
-  clampUrgency,
   clampUserAskTimeoutMs,
   normalizeUserAskDeclineReason,
   normalizeUserAskNote,
@@ -338,7 +337,6 @@ export const createCloudUserAskHost = (args: {
     const askId = await register({
       kind: "question",
       toolCallId: askRequest.toolCallId ?? randomUUID(),
-      urgency: clampUrgency(askRequest.urgency),
       blocking,
       ...(timeoutMs === null ? {} : { timeoutMs }),
       detail,
@@ -491,7 +489,6 @@ export const createCloudUserAskHost = (args: {
     const askId = await register({
       kind: "secure_input",
       toolCallId: secureRequest.toolCallId ?? randomUUID(),
-      urgency: clampUrgency(secureRequest.urgency),
       blocking: true,
       detail: {
         kind: "secure_input",

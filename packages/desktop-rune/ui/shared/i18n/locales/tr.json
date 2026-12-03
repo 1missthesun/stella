@@ -1776,31 +1776,6 @@
       "useBackgroundColorLabel": "Şu arka plan rengini kullan: {name}",
       "useBackgroundLabel": "Şu arka planı kullan: {name}",
       "useThemeLabel": "Şu temayı kullan: {name}",
-      "userAsk": {
-        "ceiling": "Ne kadar ileri gidebilir",
-        "ceilingSub": "Bir sorunun çıkabileceği en yüksek seviye.",
-        "level": {
-          "alert": "Uyarı",
-          "breakthrough": "Araya gir",
-          "chat": "Sohbet",
-          "notify": "Bildir"
-        },
-        "quietCeiling": "Sessiz saatlerde sınır",
-        "quietEnd": "Bitiş",
-        "quietHours": "Sessiz saatler",
-        "quietHoursSub": "{start} - {end}",
-        "quietStart": "Başlangıç",
-        "rateLimit": "Kesintiler",
-        "rateLimitSub": "Saatte en fazla bu kadar soru.",
-        "rateLimitValue": "{count}/sa",
-        "saveFailed": "Kaydedilemedi. Tekrar dene.",
-        "section": "Stella sana ihtiyaç duyduğunda",
-        "sound": "Ses",
-        "soundSub": "Bir soru geldiğinde ses çal.",
-        "stepDown": "{label} azalt",
-        "stepUp": "{label} artır",
-        "unavailable": "Bu ayarlar henüz kullanılamıyor."
-      },
       "voiceSection": "Ses"
     },
     "sidebar": {
@@ -2396,45 +2371,6 @@
       "savePermission": "{kind} izni güncellenemedi.",
       "savePower": "Güç ayarı güncellenemedi.",
       "saveMessageSound": "Mesaj sesi ayarı güncellenemedi."
-    },
-    "escalation": {
-      "ceiling": {
-        "label": "Reach me at most by",
-        "sublabel": "Stella never escalates past this, however urgent the ask."
-      },
-      "description": "Stella bir yanıta ihtiyaç duyduğunda sana ulaşmak için ne kadar ısrar etsin.",
-      "errors": {
-        "load": "Couldn't load these settings.",
-        "save": "Couldn't save that. Try again.",
-        "unavailable": "These settings aren't available on this computer yet."
-      },
-      "levels": {
-        "alert": "Sound and phone push",
-        "breakthrough": "Push that pierces focus mode",
-        "chat": "Chat only",
-        "notify": "Desktop notification"
-      },
-      "quietHours": {
-        "activeNow": "Quiet hours are on right now.",
-        "ceilingLabel": "During quiet hours, reach me at most by",
-        "ceilingSublabel": "Anything louder waits until quiet hours end.",
-        "end": "Until",
-        "label": "Quiet hours",
-        "start": "From",
-        "sublabel": "Hold back during a window you set, on every device.",
-        "window": "Quiet from",
-        "windowSublabel": "Interpreted in {zone}."
-      },
-      "rateLimit": {
-        "label": "Asks per hour",
-        "sublabel": "Stella holds anything past this limit.",
-        "value": "{count} an hour"
-      },
-      "sound": {
-        "label": "Play a sound",
-        "sublabel": "Audible alert when Stella escalates an ask."
-      },
-      "title": "When Stella needs you"
     },
     "executionDevices": {
       "empty": "No computer is signed in to this account yet.",

@@ -1766,31 +1766,6 @@
       "useBackgroundColorLabel": "使用{name}背景色",
       "useBackgroundLabel": "使用{name}背景",
       "useThemeLabel": "使用{name}主題",
-      "userAsk": {
-        "ceiling": "最多可以多強",
-        "ceilingSub": "一個問題能達到的最高層級。",
-        "level": {
-          "alert": "警示",
-          "breakthrough": "強行插入",
-          "chat": "聊天",
-          "notify": "通知"
-        },
-        "quietCeiling": "安靜時段上限",
-        "quietEnd": "結束",
-        "quietHours": "安靜時段",
-        "quietHoursSub": "{start} 至 {end}",
-        "quietStart": "開始",
-        "rateLimit": "插入次數",
-        "rateLimitSub": "每小時最多這麼多問題。",
-        "rateLimitValue": "{count}/小時",
-        "saveFailed": "儲存失敗，請再試一次。",
-        "section": "當 Stella 需要你時",
-        "sound": "聲音",
-        "soundSub": "有問題抵達時播放聲音。",
-        "stepDown": "減少{label}",
-        "stepUp": "增加{label}",
-        "unavailable": "這些設定暫時無法使用。"
-      },
       "voiceSection": "語音"
     },
     "sidebar": {
@@ -2386,45 +2361,6 @@
       "savePermission": "更新「{kind}」權限失敗。",
       "savePower": "更新電源設定失敗。",
       "saveMessageSound": "無法更新訊息提示音設定。"
-    },
-    "escalation": {
-      "ceiling": {
-        "label": "Reach me at most by",
-        "sublabel": "Stella never escalates past this, however urgent the ask."
-      },
-      "description": "Stella 需要回覆時聯絡你的積極程度。",
-      "errors": {
-        "load": "Couldn't load these settings.",
-        "save": "Couldn't save that. Try again.",
-        "unavailable": "These settings aren't available on this computer yet."
-      },
-      "levels": {
-        "alert": "Sound and phone push",
-        "breakthrough": "Push that pierces focus mode",
-        "chat": "Chat only",
-        "notify": "Desktop notification"
-      },
-      "quietHours": {
-        "activeNow": "Quiet hours are on right now.",
-        "ceilingLabel": "During quiet hours, reach me at most by",
-        "ceilingSublabel": "Anything louder waits until quiet hours end.",
-        "end": "Until",
-        "label": "Quiet hours",
-        "start": "From",
-        "sublabel": "Hold back during a window you set, on every device.",
-        "window": "Quiet from",
-        "windowSublabel": "Interpreted in {zone}."
-      },
-      "rateLimit": {
-        "label": "Asks per hour",
-        "sublabel": "Stella holds anything past this limit.",
-        "value": "{count} an hour"
-      },
-      "sound": {
-        "label": "Play a sound",
-        "sublabel": "Audible alert when Stella escalates an ask."
-      },
-      "title": "When Stella needs you"
     },
     "executionDevices": {
       "empty": "No computer is signed in to this account yet.",

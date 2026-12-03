@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Använd bakgrundsfärgen {name}",
       "useBackgroundLabel": "Använd bakgrunden {name}",
       "useThemeLabel": "Använd temat {name}",
-      "userAsk": {
-        "ceiling": "Hur långt den får gå",
-        "ceilingSub": "Den högsta nivå en fråga får nå.",
-        "level": {
-          "alert": "Larm",
-          "breakthrough": "Bryt in",
-          "chat": "Chatt",
-          "notify": "Meddela"
-        },
-        "quietCeiling": "Gräns under tysta timmar",
-        "quietEnd": "Slutar",
-        "quietHours": "Tysta timmar",
-        "quietHoursSub": "{start} till {end}",
-        "quietStart": "Börjar",
-        "rateLimit": "Avbrott",
-        "rateLimitSub": "Högst så många frågor i timmen.",
-        "rateLimitValue": "{count}/tim",
-        "saveFailed": "Kunde inte spara. Försök igen.",
-        "section": "När Stella behöver dig",
-        "sound": "Ljud",
-        "soundSub": "Spela ett ljud när en fråga kommer.",
-        "stepDown": "Minska {label}",
-        "stepUp": "Öka {label}",
-        "unavailable": "De här inställningarna är inte tillgängliga än."
-      },
       "voiceSection": "Röst"
     },
     "sidebar": {

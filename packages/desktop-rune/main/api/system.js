@@ -79,7 +79,6 @@ import {
 /** @typedef {import("@stella/contracts/auth-session").SignOutOptions} SignOutOptions */
 /** @typedef {import("@stella/contracts/user-ask").UserAsk} UserAsk */
 /** @typedef {import("@stella/contracts/user-ask").UserAskAnswer} UserAskAnswer */
-/** @typedef {import("@stella/contracts/user-ask").UserAskEscalationPolicy} UserAskEscalationPolicy */
 /** @typedef {import("@stella/contracts/user-ask").UserAskStoredSecureValue} UserAskStoredSecureValue */
 let _screenCapturePermissions;
 const getScreenCapturePermissions = () => {
@@ -1562,14 +1561,6 @@ export const createSystemApi = (options) => {
             /** @type {(payload: { askId: string; revision?: number; reason?: string }) => OkErrorResult | Promise<OkErrorResult>} */
             cancel: (payload) => {
                 return options.cancelUserAsk(payload);
-            },
-            /** @type {() => UserAskEscalationPolicy | Promise<UserAskEscalationPolicy>} */
-            policyGet: async () => {
-                return await options.getUserAskPolicy();
-            },
-            /** @type {(payload: UserAskEscalationPolicy) => UserAskEscalationPolicy | Promise<UserAskEscalationPolicy>} */
-            policySet: async (payload) => {
-                return await options.setUserAskPolicy(payload);
             },
             /** @type {() => readonly UserAskStoredSecureValue[] | Promise<readonly UserAskStoredSecureValue[]>} */
             secureValuesList: () => {

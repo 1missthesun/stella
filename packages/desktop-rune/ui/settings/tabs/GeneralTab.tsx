@@ -20,12 +20,6 @@ const NativeDesktopGeneralSettings = lazy(() =>
   })),
 );
 
-const NativeAskEscalationSettings = lazy(() =>
-  import("./NativeAskEscalationSettings").then((module) => ({
-    default: module.NativeAskEscalationSettings,
-  })),
-);
-
 export function GeneralTab() {
   const s = useSettings();
   const t = useT();
@@ -65,11 +59,6 @@ export function GeneralTab() {
       </SettingsCard>
       <EmotesSettingsCard />
       {platformCapabilities.nativeSettings ? <CompanionSettingsCard /> : null}
-      {platformCapabilities.nativeSettings ? (
-        <Suspense fallback={null}>
-          <NativeAskEscalationSettings />
-        </Suspense>
-      ) : null}
       {platformCapabilities.nativeSettings ? (
         <Suspense fallback={null}>
           <NativeDesktopGeneralSettings />

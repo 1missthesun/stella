@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Brug baggrundsfarven {name}",
       "useBackgroundLabel": "Brug baggrunden {name}",
       "useThemeLabel": "Brug temaet {name}",
-      "userAsk": {
-        "ceiling": "Hvor langt den må gå",
-        "ceilingSub": "Det højeste et spørgsmål må nå.",
-        "level": {
-          "alert": "Alarm",
-          "breakthrough": "Bryd ind",
-          "chat": "Chat",
-          "notify": "Notifikation"
-        },
-        "quietCeiling": "Grænse i stilletimer",
-        "quietEnd": "Slutter",
-        "quietHours": "Stilletimer",
-        "quietHoursSub": "{start} til {end}",
-        "quietStart": "Starter",
-        "rateLimit": "Afbrydelser",
-        "rateLimitSub": "Højst så mange spørgsmål i timen.",
-        "rateLimitValue": "{count}/t",
-        "saveFailed": "Kunne ikke gemme. Prøv igen.",
-        "section": "Når Stella har brug for dig",
-        "sound": "Lyd",
-        "soundSub": "Spil en lyd, når et spørgsmål kommer.",
-        "stepDown": "Sænk {label}",
-        "stepUp": "Hæv {label}",
-        "unavailable": "Disse indstillinger er ikke tilgængelige endnu."
-      },
       "voiceSection": "Stemme"
     },
     "sidebar": {

@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "使用{name}背景色",
       "useBackgroundLabel": "使用{name}背景",
       "useThemeLabel": "使用{name}主題",
-      "userAsk": {
-        "ceiling": "最多可以多強",
-        "ceilingSub": "一個問題能達到的最高層級。",
-        "level": {
-          "alert": "警示",
-          "breakthrough": "強行插入",
-          "chat": "聊天",
-          "notify": "通知"
-        },
-        "quietCeiling": "安靜時段上限",
-        "quietEnd": "結束",
-        "quietHours": "安靜時段",
-        "quietHoursSub": "{start} 至 {end}",
-        "quietStart": "開始",
-        "rateLimit": "插入次數",
-        "rateLimitSub": "每小時最多這麼多問題。",
-        "rateLimitValue": "{count}/小時",
-        "saveFailed": "儲存失敗，請再試一次。",
-        "section": "當 Stella 需要你時",
-        "sound": "聲音",
-        "soundSub": "有問題抵達時播放聲音。",
-        "stepDown": "減少{label}",
-        "stepUp": "增加{label}",
-        "unavailable": "這些設定暫時無法使用。"
-      },
       "voiceSection": "語音"
     },
     "sidebar": {

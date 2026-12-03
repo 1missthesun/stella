@@ -1,4 +1,3 @@
-import { serverNow } from "@stella/contracts/server-clock";
 import { execFile } from "node:child_process";
 import {
   app,
@@ -15,17 +14,11 @@ import {
   getMessageSoundPreferences,
   updateLocalPreferences,
 } from "@stella/node-shared/preferences/local-preferences";
-import {
-  isWithinQuietHours,
-  type UserAskEscalationPolicy,
-} from "@stella/contracts/user-ask";
-import { minuteOfDayAt } from "../services/user-ask-escalation.js";
 import { notify } from "./define.js";
 
 export type ChatAlertApiOptions = {
   getStellaDataDir: () => string | null;
   getFullWindow: () => BrowserWindow | null;
-  getUserAskPolicy: () => Promise<UserAskEscalationPolicy>;
 };
 
 const MAX_BADGE_COUNT = 999;
@@ -49,15 +42,6 @@ const linuxIsQuiet = async (): Promise<boolean> => {
 
 const isSystemQuiet = async (): Promise<boolean> =>
   process.platform === "linux" ? await linuxIsQuiet() : false;
-
-const isInStellaQuietHours = async (
-  getPolicy: () => Promise<UserAskEscalationPolicy>,
-): Promise<boolean> => {
-  const policy = await getPolicy().catch(() => null);
-  return policy
-    ? isWithinQuietHours(policy.quietHours, minuteOfDayAt(serverNow(), policy.timeZone))
-    : false;
-};
 
 const badgeLabel = (count: number) =>
   count > 99 ? "99+" : String(count);
@@ -109,13 +93,7 @@ export const createChatAlertApi = (options: ChatAlertApiOptions) => {
         }
         return next;
       },
-      isQuiet: async () => {
-        const [stellaQuiet, systemQuiet] = await Promise.all([
-          isInStellaQuietHours(options.getUserAskPolicy),
-          isSystemQuiet(),
-        ]);
-        return stellaQuiet || systemQuiet;
-      },
+      isQuiet: () => isSystemQuiet(),
       setUnreadBadge: notify((badge: UnreadBadge) => {
         applyUnreadBadge(badge, options.getFullWindow());
       }),

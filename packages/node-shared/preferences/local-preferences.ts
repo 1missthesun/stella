@@ -28,11 +28,6 @@ import {
   type ReasoningEffortLevel,
 } from "@stella/contracts/reasoning-effort";
 import {
-  DEFAULT_USER_ASK_ESCALATION_POLICY,
-  normalizeUserAskEscalationPolicy,
-  type UserAskEscalationPolicy,
-} from "@stella/contracts/user-ask";
-import {
   DEFAULT_MESSAGE_SOUND,
   normalizeMessageSound,
   type MessageSound,
@@ -103,7 +98,6 @@ export type LocalPreferences = {
   onboardingCompleted: boolean;
   wakeWordThreshold: number;
   promptPresetSelections: Record<string, string>;
-  userAskEscalationPolicy: UserAskEscalationPolicy;
 };
 
 export type LocalModelPreferencesSnapshot = Pick<
@@ -176,7 +170,6 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   chronicleEnabled: false,
   chroniclePendingEnable: false,
   promptPresetSelections: {},
-  userAskEscalationPolicy: DEFAULT_USER_ASK_ESCALATION_POLICY,
 };
 
 const normalizePromptPresetSelections = (
@@ -318,9 +311,6 @@ const normalizeCurrentPreferences = (
     parsed.chronicleEnabled !== true && parsed.chroniclePendingEnable === true,
   promptPresetSelections: normalizePromptPresetSelections(
     parsed.promptPresetSelections,
-  ),
-  userAskEscalationPolicy: normalizeUserAskEscalationPolicy(
-    parsed.userAskEscalationPolicy,
   ),
 });
 
@@ -911,22 +901,6 @@ export const setCompanionAnchor = (
   updateLocalPreferences(stellaDataDir, {
     companionAnchor: normalizeCompanionAnchor(anchor),
   });
-};
-
-export const getUserAskEscalationPolicy = (
-  stellaDataDir: string,
-): UserAskEscalationPolicy =>
-  normalizeUserAskEscalationPolicy(
-    loadLocalPreferences(stellaDataDir).userAskEscalationPolicy,
-  );
-
-export const setUserAskEscalationPolicy = (
-  stellaDataDir: string,
-  input: unknown,
-): UserAskEscalationPolicy => {
-  const userAskEscalationPolicy = normalizeUserAskEscalationPolicy(input);
-  updateLocalPreferences(stellaDataDir, { userAskEscalationPolicy });
-  return userAskEscalationPolicy;
 };
 
 export const getReadAloudEnabled = (stellaDataDir: string): boolean => {

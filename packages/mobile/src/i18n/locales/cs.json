@@ -808,31 +808,6 @@
       "useBackgroundColorLabel": "Použít barvu pozadí {name}",
       "useBackgroundLabel": "Použít pozadí {name}",
       "useThemeLabel": "Použít motiv {name}",
-      "userAsk": {
-        "ceiling": "Jak daleko může zajít",
-        "ceilingSub": "Nejvýš, kam se otázka smí dostat.",
-        "level": {
-          "alert": "Výstraha",
-          "breakthrough": "Prorazit",
-          "chat": "Chat",
-          "notify": "Oznámení"
-        },
-        "quietCeiling": "Limit během ticha",
-        "quietEnd": "Konec",
-        "quietHours": "Tiché hodiny",
-        "quietHoursSub": "{start} až {end}",
-        "quietStart": "Začátek",
-        "rateLimit": "Přerušení",
-        "rateLimitSub": "Nejvýš tolik otázek za hodinu.",
-        "rateLimitValue": "{count}/h",
-        "saveFailed": "Uložení se nepodařilo. Zkus to znovu.",
-        "section": "Když tě Stella potřebuje",
-        "sound": "Zvuk",
-        "soundSub": "Přehrát zvuk, když přijde otázka.",
-        "stepDown": "Snížit {label}",
-        "stepUp": "Zvýšit {label}",
-        "unavailable": "Tato nastavení ještě nejsou dostupná."
-      },
       "voiceSection": "Hlas"
     },
     "sidebar": {

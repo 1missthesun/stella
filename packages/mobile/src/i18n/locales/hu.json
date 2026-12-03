@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Háttérszín használata: {name}",
       "useBackgroundLabel": "Háttér használata: {name}",
       "useThemeLabel": "Téma használata: {name}",
-      "userAsk": {
-        "ceiling": "Meddig mehet el",
-        "ceilingSub": "A legmagasabb szint, ameddig egy kérdés eljuthat.",
-        "level": {
-          "alert": "Figyelmeztetés",
-          "breakthrough": "Áttörés",
-          "chat": "Csevegés",
-          "notify": "Értesítés"
-        },
-        "quietCeiling": "Korlát csendes órákban",
-        "quietEnd": "Vége",
-        "quietHours": "Csendes órák",
-        "quietHoursSub": "{start}–{end}",
-        "quietStart": "Kezdés",
-        "rateLimit": "Megszakítások",
-        "rateLimitSub": "Legfeljebb ennyi kérdés óránként.",
-        "rateLimitValue": "{count}/óra",
-        "saveFailed": "Nem sikerült mentani. Próbáld újra.",
-        "section": "Amikor Stellának kellesz",
-        "sound": "Hang",
-        "soundSub": "Hang lejátszása, amikor kérdés érkezik.",
-        "stepDown": "{label} csökkentése",
-        "stepUp": "{label} növelése",
-        "unavailable": "Ezek a beállítások még nem elérhetők."
-      },
       "voiceSection": "Hang"
     },
     "sidebar": {

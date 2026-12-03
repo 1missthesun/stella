@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "Gunakan warna latar {name}",
       "useBackgroundLabel": "Gunakan latar {name}",
       "useThemeLabel": "Gunakan tema {name}",
-      "userAsk": {
-        "ceiling": "Seberapa jauh boleh naik",
-        "ceilingSub": "Tingkat tertinggi yang boleh dicapai sebuah pertanyaan.",
-        "level": {
-          "alert": "Peringatan",
-          "breakthrough": "Terobos",
-          "chat": "Obrolan",
-          "notify": "Beri tahu"
-        },
-        "quietCeiling": "Batas saat jam tenang",
-        "quietEnd": "Berakhir",
-        "quietHours": "Jam tenang",
-        "quietHoursSub": "{start} sampai {end}",
-        "quietStart": "Mulai",
-        "rateLimit": "Gangguan",
-        "rateLimitSub": "Paling banyak sekian pertanyaan per jam.",
-        "rateLimitValue": "{count}/jam",
-        "saveFailed": "Gagal menyimpan. Coba lagi.",
-        "section": "Saat Stella membutuhkanmu",
-        "sound": "Suara",
-        "soundSub": "Mainkan suara saat pertanyaan masuk.",
-        "stepDown": "Kurangi {label}",
-        "stepUp": "Tambah {label}",
-        "unavailable": "Pengaturan ini belum tersedia."
-      },
       "voiceSection": "Suara"
     },
     "sidebar": {

@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Χρήση χρώματος φόντου {name}",
       "useBackgroundLabel": "Χρήση φόντου {name}",
       "useThemeLabel": "Χρήση θέματος {name}",
-      "userAsk": {
-        "ceiling": "Πόσο μακριά μπορεί να φτάσει",
-        "ceilingSub": "Το ανώτατο επίπεδο που επιτρέπεται σε μια ερώτηση.",
-        "level": {
-          "alert": "Συναγερμός",
-          "breakthrough": "Διακοπή",
-          "chat": "Συνομιλία",
-          "notify": "Ειδοποίηση"
-        },
-        "quietCeiling": "Όριο στην ησυχία",
-        "quietEnd": "Λήξη",
-        "quietHours": "Ώρες ησυχίας",
-        "quietHoursSub": "{start} έως {end}",
-        "quietStart": "Έναρξη",
-        "rateLimit": "Διακοπές",
-        "rateLimitSub": "Το πολύ τόσες ερωτήσεις την ώρα.",
-        "rateLimitValue": "{count}/ώρα",
-        "saveFailed": "Δεν αποθηκεύτηκε. Δοκίμασε ξανά.",
-        "section": "Όταν σε χρειάζεται η Stella",
-        "sound": "Ήχος",
-        "soundSub": "Αναπαραγωγή ήχου όταν φτάνει ερώτηση.",
-        "stepDown": "Μείωση {label}",
-        "stepUp": "Αύξηση {label}",
-        "unavailable": "Αυτές οι ρυθμίσεις δεν είναι διαθέσιμες ακόμη."
-      },
       "voiceSection": "Φωνή"
     },
     "sidebar": {

@@ -808,31 +808,6 @@
       "useBackgroundColorLabel": "Использовать цвет фона {name}",
       "useBackgroundLabel": "Использовать фон {name}",
       "useThemeLabel": "Использовать тему {name}",
-      "userAsk": {
-        "ceiling": "Насколько громко можно",
-        "ceilingSub": "Самый высокий уровень, до которого может дойти вопрос.",
-        "level": {
-          "alert": "Оповещение",
-          "breakthrough": "Прорваться",
-          "chat": "Чат",
-          "notify": "Уведомить"
-        },
-        "quietCeiling": "Предел в тихие часы",
-        "quietEnd": "Окончание",
-        "quietHours": "Тихие часы",
-        "quietHoursSub": "С {start} до {end}",
-        "quietStart": "Начало",
-        "rateLimit": "Прерывания",
-        "rateLimitSub": "Не больше такого числа вопросов в час.",
-        "rateLimitValue": "{count}/ч",
-        "saveFailed": "Не удалось сохранить. Попробуйте снова.",
-        "section": "Когда Stella ждёт вас",
-        "sound": "Звук",
-        "soundSub": "Воспроизводить звук при появлении вопроса.",
-        "stepDown": "Уменьшить {label}",
-        "stepUp": "Увеличить {label}",
-        "unavailable": "Эти настройки пока недоступны."
-      },
       "voiceSection": "Голос"
     },
     "sidebar": {

@@ -807,31 +807,6 @@
       "useBackgroundColorLabel": "Usa il colore di sfondo {name}",
       "useBackgroundLabel": "Usa lo sfondo {name}",
       "useThemeLabel": "Usa il tema {name}",
-      "userAsk": {
-        "ceiling": "Fino a dove può arrivare",
-        "ceilingSub": "Il livello massimo che una domanda può raggiungere.",
-        "level": {
-          "alert": "Allerta",
-          "breakthrough": "Interrompi",
-          "chat": "Chat",
-          "notify": "Notifica"
-        },
-        "quietCeiling": "Limite nelle ore di silenzio",
-        "quietEnd": "Fine",
-        "quietHours": "Ore di silenzio",
-        "quietHoursSub": "Dalle {start} alle {end}",
-        "quietStart": "Inizio",
-        "rateLimit": "Interruzioni",
-        "rateLimitSub": "Al massimo queste domande all'ora.",
-        "rateLimitValue": "{count}/ora",
-        "saveFailed": "Impossibile salvare. Riprova.",
-        "section": "Quando Stella ha bisogno di te",
-        "sound": "Suono",
-        "soundSub": "Riproduci un suono all'arrivo di una domanda.",
-        "stepDown": "Riduci {label}",
-        "stepUp": "Aumenta {label}",
-        "unavailable": "Queste impostazioni non sono ancora disponibili."
-      },
       "voiceSection": "Voce"
     },
     "sidebar": {

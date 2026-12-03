@@ -293,8 +293,6 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         listUserAsks: () => services.userAskService.listOpenAsks(),
         answerUserAsk: (payload) => services.userAskService.answer(payload),
         cancelUserAsk: (payload) => services.userAskService.cancel(payload),
-        getUserAskPolicy: () => services.userAskService.getPolicy(),
-        setUserAskPolicy: (payload) => services.userAskService.setPolicy(payload),
         listStoredSecureValues: () => services.userAskService.listStoredSecureValues(),
         deleteStoredSecureValues: (payload) => services.userAskService.deleteStoredSecureValues(payload),
         renameStoredSecureValue: (payload) => services.userAskService.renameStoredSecureValue(payload),
@@ -319,7 +317,6 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     const chatAlertApi = createChatAlertApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
         getFullWindow: () => state.windowManager?.getFullWindow() ?? null,
-        getUserAskPolicy: () => services.userAskService.getPolicy(),
     });
     const anonymousCountsApi = createAnonymousCountsApi({
         counts: services.anonymousCounts,

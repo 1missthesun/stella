@@ -806,7 +806,6 @@ export const serveTurnUserAskRequest = async (
           ...(turn.description
             ? { agentLabel: turn.description.slice(0, 96) }
             : {}),
-          urgency: body.urgency,
           blocking: body.blocking,
           ...(body.timeoutMs === undefined || body.timeoutMs === null
             ? {}

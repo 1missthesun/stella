@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "Dùng màu nền {name}",
       "useBackgroundLabel": "Dùng nền {name}",
       "useThemeLabel": "Dùng chủ đề {name}",
-      "userAsk": {
-        "ceiling": "Có thể đi xa đến đâu",
-        "ceilingSub": "Mức cao nhất mà một câu hỏi được phép đạt tới.",
-        "level": {
-          "alert": "Cảnh báo",
-          "breakthrough": "Chen ngang",
-          "chat": "Trò chuyện",
-          "notify": "Thông báo"
-        },
-        "quietCeiling": "Giới hạn trong giờ yên tĩnh",
-        "quietEnd": "Kết thúc",
-        "quietHours": "Giờ yên tĩnh",
-        "quietHoursSub": "{start} đến {end}",
-        "quietStart": "Bắt đầu",
-        "rateLimit": "Số lần ngắt",
-        "rateLimitSub": "Nhiều nhất bấy nhiêu câu hỏi mỗi giờ.",
-        "rateLimitValue": "{count}/giờ",
-        "saveFailed": "Không lưu được. Hãy thử lại.",
-        "section": "Khi Stella cần bạn",
-        "sound": "Âm thanh",
-        "soundSub": "Phát âm thanh khi có câu hỏi.",
-        "stepDown": "Giảm {label}",
-        "stepUp": "Tăng {label}",
-        "unavailable": "Các thiết lập này chưa khả dụng."
-      },
       "voiceSection": "Giọng nói"
     },
     "sidebar": {

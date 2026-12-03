@@ -807,31 +807,6 @@
       "useBackgroundColorLabel": "Folosește culoarea de fundal {name}",
       "useBackgroundLabel": "Folosește fundalul {name}",
       "useThemeLabel": "Folosește tema {name}",
-      "userAsk": {
-        "ceiling": "Cât de departe poate merge",
-        "ceilingSub": "Cel mai înalt nivel la care poate ajunge o întrebare.",
-        "level": {
-          "alert": "Alertă",
-          "breakthrough": "Întrerupe",
-          "chat": "Chat",
-          "notify": "Notifică"
-        },
-        "quietCeiling": "Limită în orele liniștite",
-        "quietEnd": "Se termină",
-        "quietHours": "Ore liniștite",
-        "quietHoursSub": "{start} până la {end}",
-        "quietStart": "Începe",
-        "rateLimit": "Întreruperi",
-        "rateLimitSub": "Cel mult atâtea întrebări pe oră.",
-        "rateLimitValue": "{count}/h",
-        "saveFailed": "Nu s-a putut salva. Încearcă din nou.",
-        "section": "Când Stella are nevoie de tine",
-        "sound": "Sunet",
-        "soundSub": "Redă un sunet când sosește o întrebare.",
-        "stepDown": "Scade {label}",
-        "stepUp": "Crește {label}",
-        "unavailable": "Aceste setări nu sunt încă disponibile."
-      },
       "voiceSection": "Voce"
     },
     "sidebar": {

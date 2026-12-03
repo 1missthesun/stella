@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "{name} 배경색 사용",
       "useBackgroundLabel": "{name} 배경 사용",
       "useThemeLabel": "{name} 테마 사용",
-      "userAsk": {
-        "ceiling": "어디까지 올릴 수 있나",
-        "ceilingSub": "질문이 도달할 수 있는 최대 단계예요.",
-        "level": {
-          "alert": "경고",
-          "breakthrough": "끼어들기",
-          "chat": "채팅",
-          "notify": "알림"
-        },
-        "quietCeiling": "조용한 시간의 한도",
-        "quietEnd": "종료",
-        "quietHours": "조용한 시간",
-        "quietHoursSub": "{start}부터 {end}까지",
-        "quietStart": "시작",
-        "rateLimit": "방해 횟수",
-        "rateLimitSub": "시간당 최대 이만큼의 질문이에요.",
-        "rateLimitValue": "{count}/시간",
-        "saveFailed": "저장하지 못했어요. 다시 시도해 주세요.",
-        "section": "Stella가 당신을 필요로 할 때",
-        "sound": "소리",
-        "soundSub": "질문이 오면 소리를 재생해요.",
-        "stepDown": "{label} 줄이기",
-        "stepUp": "{label} 늘리기",
-        "unavailable": "이 설정은 아직 사용할 수 없어요."
-      },
       "voiceSection": "음성"
     },
     "sidebar": {

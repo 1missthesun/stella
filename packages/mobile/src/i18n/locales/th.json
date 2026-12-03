@@ -805,31 +805,6 @@
       "useBackgroundColorLabel": "ใช้สีพื้นหลัง{name}",
       "useBackgroundLabel": "ใช้พื้นหลัง{name}",
       "useThemeLabel": "ใช้ธีม{name}",
-      "userAsk": {
-        "ceiling": "ไปได้ไกลแค่ไหน",
-        "ceilingSub": "ระดับสูงสุดที่คำถามไปถึงได้",
-        "level": {
-          "alert": "เตือน",
-          "breakthrough": "แทรกเข้ามา",
-          "chat": "แชท",
-          "notify": "แจ้งเตือน"
-        },
-        "quietCeiling": "ขีดจำกัดช่วงเงียบ",
-        "quietEnd": "สิ้นสุด",
-        "quietHours": "ช่วงเวลาเงียบ",
-        "quietHoursSub": "{start} ถึง {end}",
-        "quietStart": "เริ่ม",
-        "rateLimit": "การรบกวน",
-        "rateLimitSub": "มากที่สุดเท่านี้คำถามต่อชั่วโมง",
-        "rateLimitValue": "{count}/ชม.",
-        "saveFailed": "บันทึกไม่สำเร็จ ลองอีกครั้ง",
-        "section": "เมื่อ Stella ต้องการคุณ",
-        "sound": "เสียง",
-        "soundSub": "เล่นเสียงเมื่อมีคำถามเข้ามา",
-        "stepDown": "ลด {label}",
-        "stepUp": "เพิ่ม {label}",
-        "unavailable": "การตั้งค่านี้ยังใช้ไม่ได้"
-      },
       "voiceSection": "เสียง"
     },
     "sidebar": {

@@ -807,31 +807,6 @@
       "useBackgroundColorLabel": "Usar el color de fondo {name}",
       "useBackgroundLabel": "Usar el fondo {name}",
       "useThemeLabel": "Usar el tema {name}",
-      "userAsk": {
-        "ceiling": "Hasta dónde puede llegar",
-        "ceilingSub": "Lo más alto que puede llegar una pregunta.",
-        "level": {
-          "alert": "Alerta",
-          "breakthrough": "Interrumpir",
-          "chat": "Chat",
-          "notify": "Avisar"
-        },
-        "quietCeiling": "Límite en silencio",
-        "quietEnd": "Termina",
-        "quietHours": "Horas de silencio",
-        "quietHoursSub": "De {start} a {end}",
-        "quietStart": "Empieza",
-        "rateLimit": "Interrupciones",
-        "rateLimitSub": "Como máximo estas preguntas por hora.",
-        "rateLimitValue": "{count}/h",
-        "saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
-        "section": "Cuando Stella te necesita",
-        "sound": "Sonido",
-        "soundSub": "Reproducir un sonido cuando llega una pregunta.",
-        "stepDown": "Reducir {label}",
-        "stepUp": "Aumentar {label}",
-        "unavailable": "Estos ajustes aún no están disponibles."
-      },
       "voiceSection": "Voz"
     },
     "sidebar": {

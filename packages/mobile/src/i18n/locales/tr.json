@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Şu arka plan rengini kullan: {name}",
       "useBackgroundLabel": "Şu arka planı kullan: {name}",
       "useThemeLabel": "Şu temayı kullan: {name}",
-      "userAsk": {
-        "ceiling": "Ne kadar ileri gidebilir",
-        "ceilingSub": "Bir sorunun çıkabileceği en yüksek seviye.",
-        "level": {
-          "alert": "Uyarı",
-          "breakthrough": "Araya gir",
-          "chat": "Sohbet",
-          "notify": "Bildir"
-        },
-        "quietCeiling": "Sessiz saatlerde sınır",
-        "quietEnd": "Bitiş",
-        "quietHours": "Sessiz saatler",
-        "quietHoursSub": "{start} - {end}",
-        "quietStart": "Başlangıç",
-        "rateLimit": "Kesintiler",
-        "rateLimitSub": "Saatte en fazla bu kadar soru.",
-        "rateLimitValue": "{count}/sa",
-        "saveFailed": "Kaydedilemedi. Tekrar dene.",
-        "section": "Stella sana ihtiyaç duyduğunda",
-        "sound": "Ses",
-        "soundSub": "Bir soru geldiğinde ses çal.",
-        "stepDown": "{label} azalt",
-        "stepUp": "{label} artır",
-        "unavailable": "Bu ayarlar henüz kullanılamıyor."
-      },
       "voiceSection": "Ses"
     },
     "sidebar": {

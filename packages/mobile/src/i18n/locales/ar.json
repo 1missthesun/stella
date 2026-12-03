@@ -810,31 +810,6 @@
       "useBackgroundColorLabel": "استخدام لون خلفية {name}",
       "useBackgroundLabel": "استخدام خلفية {name}",
       "useThemeLabel": "استخدام سِمة {name}",
-      "userAsk": {
-        "ceiling": "إلى أي حد يمكن أن تصل",
-        "ceilingSub": "أعلى مستوى مسموح به للسؤال.",
-        "level": {
-          "alert": "تنبيه",
-          "breakthrough": "مقاطعة",
-          "chat": "محادثة",
-          "notify": "إشعار"
-        },
-        "quietCeiling": "الحد أثناء الهدوء",
-        "quietEnd": "تنتهي",
-        "quietHours": "ساعات الهدوء",
-        "quietHoursSub": "من {start} إلى {end}",
-        "quietStart": "تبدأ",
-        "rateLimit": "المقاطعات",
-        "rateLimitSub": "هذا العدد من الأسئلة كحد أقصى في الساعة.",
-        "rateLimitValue": "{count}/ساعة",
-        "saveFailed": "تعذّر الحفظ. حاول مرة أخرى.",
-        "section": "عندما تحتاجك ستella",
-        "sound": "الصوت",
-        "soundSub": "تشغيل صوت عند وصول سؤال.",
-        "stepDown": "إنقاص {label}",
-        "stepUp": "زيادة {label}",
-        "unavailable": "هذه الإعدادات غير متاحة بعد."
-      },
       "voiceSection": "الصوت"
     },
     "sidebar": {

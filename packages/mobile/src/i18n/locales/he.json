@@ -807,31 +807,6 @@
       "useBackgroundColorLabel": "שימוש בצבע הרקע {name}",
       "useBackgroundLabel": "שימוש ברקע {name}",
       "useThemeLabel": "שימוש בערכת הנושא {name}",
-      "userAsk": {
-        "ceiling": "עד כמה זה יכול להגיע",
-        "ceilingSub": "הרמה הגבוהה ביותר שמותרת לשאלה.",
-        "level": {
-          "alert": "אזעקה",
-          "breakthrough": "פריצה",
-          "chat": "צ'אט",
-          "notify": "התראה"
-        },
-        "quietCeiling": "מגבלה בשעות שקטות",
-        "quietEnd": "מסתיים",
-        "quietHours": "שעות שקטות",
-        "quietHoursSub": "מ־{start} עד {end}",
-        "quietStart": "מתחיל",
-        "rateLimit": "הפרעות",
-        "rateLimitSub": "לכל היותר כך הרבה שאלות בשעה.",
-        "rateLimitValue": "{count}/שעה",
-        "saveFailed": "השמירה נכשלה. נסה שוב.",
-        "section": "כשסטלה צריכה אותך",
-        "sound": "צליל",
-        "soundSub": "השמעת צליל כששאלה מגיעה.",
-        "stepDown": "הפחתת {label}",
-        "stepUp": "הגדלת {label}",
-        "unavailable": "ההגדרות האלה עוד לא זמינות."
-      },
       "voiceSection": "קול"
     },
     "sidebar": {

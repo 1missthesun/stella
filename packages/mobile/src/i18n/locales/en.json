@@ -806,31 +806,6 @@
       "useBackgroundColorLabel": "Use {name} background color",
       "useBackgroundLabel": "Use {name} background",
       "useThemeLabel": "Use {name} theme",
-      "userAsk": {
-        "ceiling": "How far it can go",
-        "ceilingSub": "The loudest a question is allowed to get.",
-        "level": {
-          "alert": "Alert",
-          "breakthrough": "Break in",
-          "chat": "Chat",
-          "notify": "Notify"
-        },
-        "quietCeiling": "Limit while quiet",
-        "quietEnd": "Ends",
-        "quietHours": "Quiet hours",
-        "quietHoursSub": "{start} to {end}",
-        "quietStart": "Starts",
-        "rateLimit": "Interruptions",
-        "rateLimitSub": "At most this many questions an hour.",
-        "rateLimitValue": "{count}/hr",
-        "saveFailed": "Couldn't save that. Try again.",
-        "section": "When Stella needs you",
-        "sound": "Sound",
-        "soundSub": "Play a sound when a question arrives.",
-        "stepDown": "Decrease {label}",
-        "stepUp": "Increase {label}",
-        "unavailable": "These settings aren't available yet."
-      },
       "voiceSection": "Voice"
     },
     "sidebar": {

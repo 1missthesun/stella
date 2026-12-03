@@ -1,4 +1,4 @@
-import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { savedAgeMs, serverNow } from "@stella/contracts/server-clock";
 import { randomInt, randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
@@ -16,17 +16,12 @@ import {
 import { PI_LATE_ANSWER_PREFIX } from "@stella/contracts/pi-chat";
 import { secureFieldScript, secureFillHash, secureFillReceipt } from "@stella/contracts/secure-fill";
 import {
-  DEFAULT_USER_ASK_ESCALATION_POLICY,
   USER_ASK_EXPIRED_NOTE,
-  USER_ASK_ESCALATION_STEP_MS,
   USER_ASK_KINDS,
+  USER_ASK_LEGACY_LEVEL,
   USER_ASK_SCHEMA_VERSION,
-  clampUrgency,
   clampUserAskTimeoutMs,
-  effectiveEscalationCeiling,
   isUserAskSecretHandle,
-  isWithinQuietHours,
-  normalizeUserAskEscalationPolicy,
   normalizeUserAskDeclineReason,
   normalizeUserAskNote,
   normalizeUserAskQuestions,
@@ -42,21 +37,18 @@ import {
   userAskIsOpen,
   userAskQuestionsOf,
   userAskReadableAnswers,
+  userAskTierFor,
+  userAskTierOf,
   userAskTitleOf,
   userAskTtlMs,
   validateUserAskResponses,
 } from "@stella/contracts/user-ask";
 import { protectValue } from "@stella/node-shared/shared/protected-storage";
 import { readPrivateJsonValueSync, writePrivateFileSync } from "@stella/node-shared/shared/private-fs";
-import {
-  getUserAskEscalationPolicy,
-  setUserAskEscalationPolicy,
-} from "@stella/node-shared/preferences/local-preferences";
 import { showStellaNotification } from "./notification-service.js";
 import { PendingRequestStore } from "./pending-request-store.js";
 import { SavedSecureValues, matchSavedFields } from "./saved-secure-values.js";
 import { SavedValuesSync } from "./saved-values-sync.js";
-import { UserAskEscalationEngine, localTimeZone, minuteOfDayAt } from "./user-ask-escalation.js";
 import {
   canSealUserAskValue,
   createUserAskRecipientKey,
@@ -88,12 +80,13 @@ const COMMAND_TIMEOUT_MS = 2 * 60_000;
 const COMMAND_OUTPUT_LIMIT = 4000;
 const RECEIPT_DETAIL_LIMIT = 2000;
 const CLOUD_ASKS_PATH = "/api/user-asks";
-const CLOUD_POLICY_PATH = "/api/user-asks/policy";
 const CLOUD_OPEN_ASKS_VIEW = "userAsks.open";
-const CLOUD_POLICY_CALL = "userAsks.policy";
 const CLOUD_REQUEST_TIMEOUT_MS = 10_000;
 const REMOTE_ANSWER_POLL_MS = 15_000;
-const POLICY_CACHE_MAX_AGE_MS = 30_000;
+/** An ask from another computer may be in front of the user there: this one shows a banner only after this long. */
+const OTHER_COMPUTER_BANNER_DELAY_MS = 2 * 60_000;
+/** Window events after which the user is no longer looking at Stella. */
+const AWAY_EVENTS = ["blur", "hide", "minimize", "closed"];
 const ACCOUNT_FIELD_PATTERN = /^(user(name)?|e-?mail|login|account|handle|user ?id)$/i;
 const mergeFingerprints = mergeSecretFingerprints;
 const normalizeSaveRequest = (input) => {
@@ -143,7 +136,7 @@ const mirroredAskOf = (row) => {
     if (!row || typeof row !== "object") {
         return null;
     }
-    const { title: _title, ...ask } = row;
+    const { title: _title, urgency, escalationLevel: _level, nextEscalationAt: _next, ...ask } = row;
     if (typeof ask.askId !== "string" ||
         !ask.askId ||
         !USER_ASK_KINDS.includes(ask.kind) ||
@@ -156,7 +149,7 @@ const mirroredAskOf = (row) => {
         ask.detail.kind !== ask.kind) {
         return null;
     }
-    return { ...ask, relayed: true };
+    return { ...ask, tier: userAskTierOf(ask.tier ?? urgency), relayed: true };
 };
 const storeKeychainFallback = (stellaAppDir, target, value) => {
     const filePath = path.join(stellaAppDir, KEYCHAIN_FALLBACK_FILE);
@@ -314,9 +307,9 @@ export class UserAskService {
     cloudOutboxTimer = null;
     cloudOutboxFlushing = null;
     pending = new PendingRequestStore();
-    escalation;
     backend = null;
-    policyCache = null;
+    /** The window watched for the user leaving while an ask opened in front of them waits; `null` when none does. */
+    presenceWatch = null;
     remoteWatchStop = null;
     remotePollTimer = null;
     remoteLive = false;
@@ -346,29 +339,6 @@ export class UserAskService {
             onStatus: (status) => userAskSecureValuesSyncChanged.broadcast(this.options.getAllWindows(), status),
             getReleaseLog: () => this.releaseLog(),
         });
-        this.escalation = new UserAskEscalationEngine({
-            getAsk: (askId) => this.asks.get(askId)?.ask ?? null,
-            getPolicy: async () => await this.resolvePolicy(0),
-            getStellaAppDir: () => this.options.getStellaAppDir() ?? null,
-            applyLevel: async (ask, level, context) => await this.applyEscalationLevel(ask, level, context),
-        });
-    }
-    async getPolicy() {
-        return await this.resolvePolicy();
-    }
-    async setPolicy(input) {
-        const requested = normalizeUserAskEscalationPolicy(input);
-        const policy = normalizeUserAskEscalationPolicy({
-            ...requested,
-            timeZone: requested.timeZone || localTimeZone(),
-        });
-        this.policyCache = { policy, at: steadyNow() };
-        this.cachePolicyLocally(policy);
-        await this.cloudRequest(CLOUD_POLICY_PATH, {
-            method: "PUT",
-            body: JSON.stringify({ policy }),
-        });
-        return policy;
     }
     listOpenAsks() {
         return [...this.asks.values()]
@@ -461,38 +431,81 @@ export class UserAskService {
         userAskClosed.broadcast(this.options.getAllWindows(), { askId, state });
     }
     notifyMirrored(ask) {
-        if (ask.urgency < 2 || this.mirroredNotified.has(ask.askId)) {
+        if (this.mirroredNotified.has(ask.askId)) {
             return;
         }
+        const delay = ask.originDeviceId === USER_ASK_CLOUD_ORIGIN_DEVICE_ID ? 0 : OTHER_COMPUTER_BANNER_DELAY_MS;
         const timer = setTimeout(() => {
-            void this.showMirroredNotification(ask.askId);
-        }, USER_ASK_ESCALATION_STEP_MS);
+            const current = this.mirrored.get(ask.askId);
+            if (current && !this.userAtWindow()) {
+                this.showAskBanner(current, "mirrored");
+            }
+        }, delay);
         timer.unref?.();
         this.mirroredNotified.set(ask.askId, timer);
     }
-    async showMirroredNotification(askId) {
-        if (!this.mirrored.has(askId)) {
-            return;
-        }
-        const policy = await this.resolvePolicy();
-        const ask = this.mirrored.get(askId);
-        if (!ask) {
-            return;
-        }
-        const minuteOfDay = minuteOfDayAt(serverNow(), policy.timeZone);
-        const level = effectiveEscalationCeiling(policy, ask.urgency, minuteOfDay);
-        if (level < 2) {
-            return;
-        }
+    /** Whether Stella's window is in front of the user, so an ask's card is where they are looking. */
+    userAtWindow() {
+        const windowManager = this.options.notificationContext?.state?.windowManager;
+        return Boolean(windowManager?.isWindowVisible() && windowManager.isWindowFocused());
+    }
+    /** A desktop banner: quiet for a normal ask; sound and the system's urgent treatment for an urgent one. */
+    showAskBanner(ask, reason) {
         const detail = ask.detail;
         const who = typeof ask.agentLabel === "string" && ask.agentLabel.trim() ? ask.agentLabel.trim() : "Stella";
-        const sound = level >= 3 && policy.soundEnabled && !isWithinQuietHours(policy.quietHours, minuteOfDay);
-        showStellaNotification(this.options.notificationContext, {
+        const urgent = ask.tier === "urgent";
+        const shown = showStellaNotification(this.options.notificationContext, {
             title: detail.kind === "question" ? `${who} needs an answer` : `${who} needs a value`,
             body: userAskTitleOf(detail),
-            silent: !sound,
-            urgency: level >= 4 ? "critical" : "normal",
+            silent: !urgent,
+            urgency: urgent ? "critical" : "normal",
         });
+        this.options.log?.("user_ask_banner", { askId: ask.askId, tier: ask.tier, reason, shown });
+    }
+    /** Watches the window while an ask opened in front of the user waits, to reach them once they leave it. */
+    watchPresence() {
+        const window = this.options.notificationContext?.state?.windowManager?.getFullWindow?.() ?? null;
+        if (!window || window.isDestroyed()) {
+            this.userLeft();
+            return;
+        }
+        if (this.presenceWatch?.window === window) {
+            return;
+        }
+        this.stopPresenceWatch();
+        const onAway = () => this.userLeft();
+        for (const event of AWAY_EVENTS) {
+            window.on(event, onAway);
+        }
+        this.presenceWatch = { window, onAway };
+    }
+    stopPresenceWatch() {
+        const watch = this.presenceWatch;
+        if (!watch) {
+            return;
+        }
+        this.presenceWatch = null;
+        for (const event of AWAY_EVENTS) {
+            watch.window.off(event, watch.onAway);
+        }
+    }
+    /** The user left the window: every ask still waiting in front of them gets its banner, and the phone is told now. */
+    userLeft() {
+        this.stopPresenceWatch();
+        for (const record of this.asks.values()) {
+            if (!record.watchingPresence || record.ask.state !== "pending") {
+                continue;
+            }
+            record.watchingPresence = false;
+            this.showAskBanner(record.ask, "away");
+            void this.tellCloudUserAway(record.ask.askId);
+        }
+    }
+    stopWatchingPresence(record) {
+        record.watchingPresence = false;
+        if (![...this.asks.values()].some((entry) => entry.watchingPresence)) {
+            this.stopPresenceWatch();
+        }
     }
     buildMirroredAnswer(ask, payload) {
         if (payload?.kind === "questions") {
@@ -994,27 +1007,33 @@ export class UserAskService {
             originDeviceId: this.options.getDeviceId() ?? "",
             revision: 1,
             state: "pending",
-            urgency: clampUrgency(request.urgency),
-            escalationLevel: 1,
+            tier: userAskTierFor(kind, blocking),
             blocking,
             ...(timeoutMs === null ? {} : { deadlineAt: createdAt + timeoutMs }),
             expiresAt: createdAt + userAskTtlMs(kind),
             createdAt,
             updatedAt: createdAt,
-            nextEscalationAt: createdAt + USER_ASK_ESCALATION_STEP_MS,
             detail,
             ...(seal ? { recipientKey: seal.recipientKey } : {}),
         });
+        const present = this.userAtWindow();
         const record = {
             ask,
             seal,
             saveContext,
             timeoutTimer: null,
             ttlTimer: null,
+            present,
+            watchingPresence: present,
         };
         this.asks.set(askId, record);
         userAskOpened.broadcast(this.options.getAllWindows(), ask);
-        this.escalation.start(askId);
+        if (present) {
+            this.watchPresence();
+        }
+        else {
+            this.showAskBanner(ask, "open");
+        }
         void this.publishAsk(ask);
         this.startRemoteAnswerSync();
         const resolution = new Promise((resolve, reject) => {
@@ -1039,7 +1058,7 @@ export class UserAskService {
         if (!record || record.ask.state !== "pending") {
             return;
         }
-        this.escalation.stop(askId);
+        this.stopWatchingPresence(record);
         this.updateAsk(askId, { state: "defaulted" });
         this.pending.resolve(askId, userAskDefaultedResolution(askId, record.ask.detail, serverNow()));
     }
@@ -1635,73 +1654,10 @@ export class UserAskService {
             };
         }
     }
-    async applyEscalationLevel(ask, level, { policy, quietHours, nextEscalationAt }) {
-        const detail = ask.detail;
-        const who = typeof ask.agentLabel === "string" && ask.agentLabel.trim() ? ask.agentLabel.trim() : "Stella";
-        const title = detail.kind === "question" ? `${who} needs an answer` : `${who} needs a value`;
-        const body = userAskTitleOf(detail);
-        if (level >= 2) {
-            const withSound = level >= 3 && policy.soundEnabled && !quietHours;
-            showStellaNotification(this.options.notificationContext, {
-                title,
-                body,
-                silent: !withSound,
-                urgency: level >= 4 ? "critical" : "normal",
-            });
-        }
-        this.updateAsk(ask.askId, { escalationLevel: level, nextEscalationAt });
-        if (level >= 3) {
-            await this.pushEscalationToPhone(ask.askId, level);
-        }
-    }
-    async resolvePolicy(maxAgeMs = POLICY_CACHE_MAX_AGE_MS) {
-        const cached = this.policyCache;
-        if (cached && steadyNow() - cached.at <= maxAgeMs) {
-            return cached.policy;
-        }
-        const client = this.ensureBackendClient();
-        if (client) {
-            try {
-                const remote = await client.call(CLOUD_POLICY_CALL, {});
-                const policy = normalizeUserAskEscalationPolicy(remote);
-                this.policyCache = { policy, at: steadyNow() };
-                this.cachePolicyLocally(policy);
-                return policy;
-            }
-            catch {
-                this.policyCache = null;
-            }
-        }
-        return this.readLocalPolicy();
-    }
-    readLocalPolicy() {
-        const stellaAppDir = this.options.getStellaAppDir();
-        if (!stellaAppDir) {
-            return DEFAULT_USER_ASK_ESCALATION_POLICY;
-        }
-        try {
-            return getUserAskEscalationPolicy(stellaAppDir);
-        }
-        catch {
-            return DEFAULT_USER_ASK_ESCALATION_POLICY;
-        }
-    }
-    cachePolicyLocally(policy) {
-        const stellaAppDir = this.options.getStellaAppDir();
-        if (!stellaAppDir) {
-            return;
-        }
-        try {
-            setUserAskEscalationPolicy(stellaAppDir, policy);
-        }
-        catch {
-            return;
-        }
-    }
-    async pushEscalationToPhone(askId, level) {
+    async tellCloudUserAway(askId) {
         await this.cloudRequest(`${CLOUD_ASKS_PATH}/${encodeURIComponent(askId)}/escalate`, {
             method: "POST",
-            body: JSON.stringify({ level }),
+            body: JSON.stringify({ away: true }),
         });
     }
     async cloudRequest(pathname, init) {
@@ -1852,7 +1808,7 @@ export class UserAskService {
         return cloudPublishSettled(response);
     }
     async sendAskOpen(ask) {
-        const now = new Date();
+        const present = this.asks.get(ask.askId)?.present === true;
         const response = await this.cloudRequest(CLOUD_ASKS_PATH, {
             method: "POST",
             body: JSON.stringify({
@@ -1863,12 +1819,12 @@ export class UserAskService {
                 toolCallId: ask.toolCallId || ask.askId,
                 ...(ask.agentLabel ? { agentLabel: ask.agentLabel } : {}),
                 originDeviceId: ask.originDeviceId,
-                urgency: ask.urgency,
+                urgency: USER_ASK_LEGACY_LEVEL[ask.tier],
                 blocking: ask.blocking,
                 ...(ask.deadlineAt === undefined
                     ? {}
                     : { timeoutMs: Math.max(0, ask.deadlineAt - ask.createdAt) }),
-                localMinuteOfDay: now.getHours() * 60 + now.getMinutes(),
+                ...(present ? { present: true } : {}),
                 detail: ask.detail,
                 ...(ask.recipientKey ? { recipientKey: ask.recipientKey } : {}),
             }),
@@ -1901,8 +1857,6 @@ export class UserAskService {
         if (client && !this.remoteWatchStop) {
             this.remoteWatchStop = client.watch(CLOUD_OPEN_ASKS_VIEW, {}, (rows) => {
                 this.remoteLive = true;
-                this.policyCache = null;
-                void this.resolvePolicy(0);
                 this.applyMirror(rows);
                 this.claimRemoteAnswers();
             }, () => {
@@ -2002,7 +1956,7 @@ export class UserAskService {
         if (!record) {
             return;
         }
-        this.escalation.stop(askId);
+        this.stopWatchingPresence(record);
         if (record.timeoutTimer) {
             clearTimeout(record.timeoutTimer);
         }

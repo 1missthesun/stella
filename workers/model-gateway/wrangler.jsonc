@@ -49,6 +49,10 @@
         "name": "TIER_BUDGET",
         "class_name": "TierBudget",
       },
+      {
+        "name": "MANAGED_ROUTE_HEALTH",
+        "class_name": "ManagedRouteHealth",
+      },
     ],
   },
   "migrations": [
@@ -62,6 +66,7 @@
     },
     { "tag": "v3", "new_sqlite_classes": ["OwnerCapabilityLedger"] },
     { "tag": "v4", "deleted_classes": ["OwnerCapabilityLedger"] },
+    { "tag": "v5", "new_sqlite_classes": ["ManagedRouteHealth"] },
   ],
   "services": [
     {
@@ -145,6 +150,10 @@
             "name": "TIER_BUDGET",
             "class_name": "TierBudget",
           },
+          {
+            "name": "MANAGED_ROUTE_HEALTH",
+            "class_name": "ManagedRouteHealth",
+          },
         ],
       },
       "migrations": [
@@ -158,6 +167,7 @@
         },
         { "tag": "v3", "new_sqlite_classes": ["OwnerCapabilityLedger"] },
         { "tag": "v4", "deleted_classes": ["OwnerCapabilityLedger"] },
+        { "tag": "v5", "new_sqlite_classes": ["ManagedRouteHealth"] },
       ],
       "services": [
         {

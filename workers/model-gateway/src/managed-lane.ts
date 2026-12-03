@@ -38,7 +38,13 @@ import {
   MANAGED_MODEL_FALLBACKS,
   type ManagedModelFallback,
 } from "@stella/model-catalog/model";
-import { STELLA_DEFAULT_MODEL } from "@stella/model-catalog/aliases";
+import { managedModelDisplayName, STELLA_DEFAULT_MODEL } from "@stella/model-catalog/aliases";
+import {
+  MODEL_UNAVAILABLE_CODE,
+  MODEL_UNAVAILABLE_STATUS,
+  modelUnavailableMessage,
+} from "@stella/contracts/gateway/model-unavailable";
+import { reportRouteUnavailable } from "./gates/route-health.js";
 import {
   getManagedGatewayConfig,
   resolveManagedGatewayApiKeyFromEnv,
@@ -1400,6 +1406,40 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       }
     };
 
+    /**
+     * The model's every provider refused (429 or a passing 5xx) or couldn't be reached after the
+     * retries and fallbacks: Stella's own plain refusal instead of the last provider's raw error,
+     * logged and counted toward the model's operator alert. Nothing is charged for it.
+     */
+    const modelUnavailable = (upstreamStatus: number | null): GatewayError => {
+      const displayName = managedModelDisplayName(route.resolvedModel);
+      const injected = upstreamStatus !== null && testControls?.fail.get(served.provider) === upstreamStatus;
+      console.error(
+        JSON.stringify({
+          event: "managed_route_unavailable",
+          traceId,
+          model: route.resolvedModel,
+          provider: served.provider,
+          providers: upstreams.map((upstream) => upstream.provider),
+          upstreamStatus,
+          injected,
+          ...(claims.turn ? { turnId: claims.turn.turnId, conversationId: claims.turn.conversationId } : {}),
+        }),
+      );
+      reportRouteUnavailable(env, deps.waitUntil, {
+        model: route.resolvedModel,
+        displayName,
+        provider: served.provider,
+        upstreamStatus,
+        injected,
+        at: deps.now(),
+      });
+      return new GatewayError(MODEL_UNAVAILABLE_STATUS, MODEL_UNAVAILABLE_CODE, modelUnavailableMessage(displayName), {
+        retryable: true,
+        ...(upstreamStatus !== null ? { upstreamStatus } : {}),
+      });
+    };
+
     const readUpstreamText = async (response: Response): Promise<string> => {
       if (!response.body) return "";
       const reader = response.body.getReader();
@@ -1521,7 +1561,10 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       upstream = answered!;
     } catch (error) {
       controller.dispose();
-      const failure = abortedError();
+      // No provider could be reached (every one's connection failed): the model is unavailable,
+      // unlike a client cancel, idle timeout, duration cap or budget stop.
+      const unreachable = providerDispatched && controller.cause() === null && !isGatewayError(error);
+      const failure = unreachable ? modelUnavailable(null) : abortedError();
       console.warn(
         `[model-gateway] trace=${traceId} provider=${served.provider} upstream fetch failed cause=${controller.cause() ?? (error instanceof Error ? error.message : "unknown")}`,
       );
@@ -1568,6 +1611,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           },
         );
       }
+      // Every provider for this model still refused after the retries and fallbacks above.
+      if (upstreamRetryable(upstream.status)) throw modelUnavailable(upstream.status);
       return jsonResponse(upstream.status, body, traceId);
     }
 

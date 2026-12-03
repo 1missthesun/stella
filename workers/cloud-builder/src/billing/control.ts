@@ -14,6 +14,7 @@ import type {
   GatewayUsageBatch,
   GatewayUsageBatchResult,
   GatewayUsageEvent,
+  GatewayOperatorAlert,
 } from "@stella/contracts/gateway/usage";
 import type { GatewaySessionCapabilityResponse } from "@stella/contracts/gateway/api";
 import type { RpcResponse } from "@stella/contracts/backend/protocol";
@@ -67,6 +68,28 @@ export class BillingControl extends WorkerEntrypoint<Env> implements BillingCont
       ],
       updatedAt: updatedAt || Date.now(),
     };
+  }
+
+  /** The gateway's operator alerts (a managed model that stays unavailable), mailed to the alerts inbox. */
+  async operatorAlert(alert: GatewayOperatorAlert): Promise<{ sent: boolean }> {
+    const kind = typeof alert?.kind === "string" ? alert.kind.slice(0, 80) : "";
+    const subject = typeof alert?.subject === "string" ? alert.subject.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+    const text = typeof alert?.text === "string" ? alert.text.trim().slice(0, 8_000) : "";
+    if (!kind || !subject || !text) throw new Error("The operator alert is invalid.");
+    const env = this.env as unknown as Cloudflare.Env;
+    const { alertInbox } = await import("./anon-trial.js");
+    const to = alertInbox(env);
+    console.error(JSON.stringify({ event: "gateway_operator_alert", kind, subject, mailed: Boolean(to) }));
+    if (!to) return { sent: false };
+    const production = (env as unknown as Record<string, unknown>).TELEMETRY_ENVIRONMENT === "production";
+    const fullSubject = `${production ? "" : "[dev] "}${subject}`;
+    const html = text
+      .split("\n\n")
+      .map((part) => `<p>${part.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\n", "<br>")}</p>`)
+      .join("");
+    const { sendEmail } = await import("../auth/config.js");
+    await sendEmail(env, { to, subject: fullSubject, text, html });
+    return { sent: true };
   }
 
   async ownerEnforcement(ownerId: string): Promise<OwnerEnforcementState> {

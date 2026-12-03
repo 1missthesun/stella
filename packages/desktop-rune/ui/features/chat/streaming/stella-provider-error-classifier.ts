@@ -298,7 +298,13 @@ const includesAny = (
   matchers: readonly string[],
 ): boolean => matchers.some((matcher) => normalized.includes(matcher))
 
-const statusCodeFromError = (normalized: string): number | null => {
+// An engine's own mark in front of its error text, e.g. "[claude-code/process-ended] ".
+const ENGINE_MARK = /^\s*\[([a-z-]+)\/([a-z-]+)\]\s*/
+
+const withoutEngineMark = (text: string): string => text.replace(ENGINE_MARK, '')
+
+const statusCodeFromError = (marked: string): number | null => {
+  const normalized = withoutEngineMark(marked)
   // OpenAI-style SDKs report "<status> <message>", with no word before it;
   // pi's providers report "<provider> API error (<status>): <body>".
   const match =
@@ -355,7 +361,8 @@ const redactErrorSecrets = (message: string): string =>
       '$1[redacted]',
     )
 
-const friendlyUnknownErrorDetail = (message: string): string => {
+const friendlyUnknownErrorDetail = (marked: string): string => {
+  const message = withoutEngineMark(marked)
   const extracted = stripStellaUsageLimitMark(
     extractJsonErrorMessage(stripChatGptPlanMark(message)) ??
       stripChatGptPlanMark(message),
@@ -639,6 +646,8 @@ const TURN_ERROR_CAUSE_CODES = [
   'enotfound',
   'etimedout',
   'eai_again',
+  'enametoolong',
+  'e2big',
   'enoent',
   'eacces',
   'socket hang up',
@@ -700,6 +709,10 @@ export const turnErrorCause = (reason: string | null | undefined): string => {
               ? 'other'
               : 'empty'
   const status = statusCodeFromError(normalized)
-  const code = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
+  const code =
+    TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate)) ??
+    // The engine's own reason when the text names no known code
+    // ("[claude-code/process-ended] …" → process_ended).
+    ENGINE_MARK.exec(normalized)?.[2]
   return `${source}:${status ?? 'none'}:${code ? causeToken(code) : 'none'}`
 }

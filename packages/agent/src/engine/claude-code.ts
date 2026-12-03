@@ -367,7 +367,30 @@ const asRecord = (value: unknown): Record<string, any> | undefined =>
 const errorText = (error: unknown): string =>
   error instanceof Error && error.message.trim() ? error.message.trim() : String(error ?? "Claude Code failed.");
 
-const markedError = (error: unknown): string => {
+/**
+ * Why the CLI failed, for failures with no mark of their own (the runtime's
+ * error codes, claude-code-session-runtime.ts), so a failed turn's count
+ * always names a cause.
+ */
+const CLI_FAILURE_MARKS: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_SPAWN_FAILED: "spawn-failed",
+  CLAUDE_CODE_PROCESS_ENDED: "process-ended",
+  CLAUDE_CODE_RESULT_ERROR: "result-error",
+  CLAUDE_CODE_EMPTY_RESULT: "empty-result",
+  CLAUDE_CODE_COMPACTION_LOOP: "compaction-loop",
+  CLAUDE_CODE_IDLE_TIMEOUT: "idle-timeout",
+  CLAUDE_CODE_SESSION_LOST: "session-lost",
+};
+
+const markedError = (error: unknown, flavor: CliEngineFlavor = CLAUDE_CODE_FLAVOR): string => {
+  const marked = knownMarkedError(error);
+  if (/^\s*\[[a-z-]+\/[a-z-]+\]/.test(marked)) return marked;
+  const code = (error as { code?: unknown })?.code;
+  const reason = (typeof code === "string" && CLI_FAILURE_MARKS[code]) || "failed";
+  return `[${flavor === ANTIGRAVITY_CLI_FLAVOR ? "antigravity" : "claude-code"}/${reason}] ${marked}`;
+};
+
+const knownMarkedError = (error: unknown): string => {
   const code = (error as { code?: unknown })?.code;
   const message = errorText(error);
   if (code === "CLAUDE_CODE_AUTH_REAUTH_REQUIRED") return `[claude-code/login-required] ${message}`;
@@ -1535,14 +1558,14 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             try {
               turn = await startTurn(turn.session, lostRequest, true);
             } catch (error) {
-              fail("error", markedError(error));
+              fail("error", markedError(error, flavor));
               return;
             }
             continue;
           }
           if (!outcome || !outcome.ok) {
             if (signal?.aborted || turn.abort.signal.aborted) fail("aborted", "Stopped.");
-            else fail("error", markedError(outcome?.error));
+            else fail("error", markedError(outcome?.error, flavor));
             return;
           }
           const request = turn.session.request;
@@ -1552,7 +1575,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
             try {
               turn = await startTurn(turn.session, { ...request, prompt: steer, steered: owed });
             } catch (error) {
-              fail("error", markedError(error));
+              fail("error", markedError(error, flavor));
               return;
             }
             continue;
@@ -1749,7 +1772,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         out.push({ type: "done", reason: "stop", message: output });
         out.end(output);
       } catch (error) {
-        fail(markedError(error));
+        fail(markedError(error, flavor));
       }
       return;
     }
@@ -1862,7 +1885,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       try {
         turn = await startTurn(session, request);
       } catch (error) {
-        fail(markedError(error));
+        fail(markedError(error, flavor));
         return;
       }
     }

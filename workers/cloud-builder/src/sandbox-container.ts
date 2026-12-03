@@ -176,10 +176,20 @@ const MAX_IDLE_TIMEOUT_MS = 6 * 60 * 60_000;
 const READY_DEADLINE_MS = 120_000;
 const SNAPSHOT_RESTORE_DEADLINE_MS = 5_000;
 
+// How long a boot that gave up waits for its abandoned configuration to finish before it boots again.
+const ABANDONED_CONFIGURE_WAIT_MS = 30_000;
+
 class SnapshotRestoreTimeoutError extends Error {
   constructor(elapsedMs: number) {
     super(`Snapshot restore exceeded ${elapsedMs}ms.`);
     this.name = "SnapshotRestoreTimeoutError";
+  }
+}
+
+class ConfigureAbandonedError extends Error {
+  constructor() {
+    super("The sandbox's container was replaced while it was being configured.");
+    this.name = "ConfigureAbandonedError";
   }
 }
 const SESSION_PREFIX = "session:";
@@ -443,6 +453,9 @@ export class Sandbox extends DurableObject<Env> {
   #materializedWorld: string | null = null;
   #materializedSkillsDigest: string | null = null;
   #keeperThreadId: string | null = null;
+  // Bumped by every configuration and by every boot that gives up on its container; a configuration whose number is
+  // no longer current registers nothing more.
+  #configureAttempt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -548,6 +561,7 @@ export class Sandbox extends DurableObject<Env> {
 
   async #configure(boot: SandboxBoot): Promise<void> {
     const container = this.#container;
+    const attempt = ++this.#configureAttempt;
     const policy = boot.workload === "app-build" ? "sealed" : "general";
     // The archive's and the code bundle's hosts must be registered before the
     // catch-all, which takes every hostname registered after it.
@@ -566,6 +580,9 @@ export class Sandbox extends DurableObject<Env> {
       );
     }
     if (specificIntercepts.length > 0) await Promise.all(specificIntercepts);
+    // A boot that gave up while this ran has started another container. The catch-all must not reach that one ahead of
+    // its own code and archive hosts: it would take them, and their requests would leave for the internet (HTTP 530).
+    if (attempt !== this.#configureAttempt) throw new ConfigureAbandonedError();
     const egress =
       boot.workload === "world"
         ? (this.ctx.storage.kv.get<SandboxEgressPolicy>(BOOTED_EGRESS_KEY) ?? null)
@@ -839,9 +856,10 @@ export class Sandbox extends DurableObject<Env> {
       isSnapshot
         ? new SnapshotRestoreTimeoutError(Date.now() - startedAt)
         : new Error("The sandbox container did not become ready.");
+    let configuring: Promise<void> | null = null;
     try {
       const configureStartedAt = Date.now();
-      const configuring = this.#configure(boot);
+      configuring = this.#configure(boot);
       configuring.catch(() => undefined);
       await Promise.race([
         configuring,
@@ -883,9 +901,37 @@ export class Sandbox extends DurableObject<Env> {
         readyAttempts,
       };
     } catch (error) {
+      this.#configureAttempt += 1;
       await container.destroy().catch(() => undefined);
+      if (configuring) await this.#settleAbandonedConfigure(configuring, from);
       throw error;
     }
+  }
+
+  // The deadline can pass while a configuration's registrations are still on their way to the container being
+  // destroyed. They must settle before the caller starts another container, or one of them can land on it instead.
+  async #settleAbandonedConfigure(
+    configuring: Promise<void>,
+    from: { image: string } | { containerSnapshot: { id: string } },
+  ): Promise<void> {
+    const startedAt = Date.now();
+    const outcome = await Promise.race([
+      configuring.then(
+        () => "configured" as const,
+        (error: unknown) => (error instanceof ConfigureAbandonedError ? ("stopped" as const) : ("failed" as const)),
+      ),
+      scheduler.wait(ABANDONED_CONFIGURE_WAIT_MS).then(() => "pending" as const),
+    ]);
+    console.log(
+      JSON.stringify({
+        level: outcome === "pending" ? "error" : "info",
+        event: "sandbox_configure_abandoned",
+        sandbox: this.ctx.id.toString().slice(0, 12),
+        from: "containerSnapshot" in from ? "snapshot" : "image",
+        outcome,
+        settleMs: Date.now() - startedAt,
+      }),
+    );
   }
 
   async #ensure(boot: SandboxBoot): Promise<void> {

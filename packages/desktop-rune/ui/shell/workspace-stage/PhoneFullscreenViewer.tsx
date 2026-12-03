@@ -23,7 +23,7 @@ import { MENU_GLASS_RADIUS, menuGlass } from "../../kit/menu-glass";
 import { alpha, AppModeScope, derive, layer, look, mix, mixOklch, useTokens, type Tokens } from "../../theme";
 import { chromeGlass, COMPOSER_GLASS_ID, GlassSheen } from "../glass";
 import { CHAT_GLIDE } from "../../chat/glide";
-import { notePhoneMoment, notePhoneViewerRowTop, PHONE_COMPOSER_ABOVE_ID, phoneBottomBarBase, setPhoneViewerCovers, usePhoneComposerHasAbove, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
+import { notePhoneMoment, notePhoneViewerRowTop, PHONE_COMPOSER_ABOVE_ID, phoneBottomBarBase, phoneFileSaver, setPhoneViewerCovers, usePhoneComposerHasAbove, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop, ViewerInsetsContext } from "../phone";
 import { DeferredDisplayContent } from "../sidebar-sections/DeferredDisplayContent";
 import { SharedLinksPanel, useViewId, ViewLinkPanel } from "../display/canvas-tab/CanvasShareBar";
 import { useCanvasShare } from "@/features/canvas-share/canvas-share-context";
@@ -98,19 +98,6 @@ const stripLook = (t: Tokens) =>
     item: mixOklch(k.c.foreground, 8, "transparent"),
     empty: mixOklch(k.c.foreground, 10, "transparent"),
   }));
-
-const useDelayedHidden = (visible: boolean, ms: number) => {
-  const [hidden, setHidden] = useState(!visible);
-  useEffect(() => {
-    if (visible) {
-      setHidden(false);
-      return;
-    }
-    const timer = setTimeout(() => setHidden(true), ms);
-    return () => clearTimeout(timer);
-  }, [visible, ms]);
-  return hidden;
-};
 
 const fileNameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
@@ -516,11 +503,13 @@ function FloatingThumbBar({
   const filePath = drivePath ? null : localFilePath(item.payload);
   const attachment = useViewerChatAttachment(item);
   const [sharing, setSharing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [opening, setOpening] = useState(false);
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
     setSharing(false);
+    setSaving(false);
     setOpening(false);
     setArmed(false);
   }, [item.id]);
@@ -529,10 +518,11 @@ function FloatingThumbBar({
     if (!menuOpen) setArmed(false);
   }, [menuOpen]);
 
-  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
   const shareService = useCanvasShare();
   // A Stella View shares as a view (a live link with its own visibility), not as its source file.
   const viewFile = item.payload?.kind === "canvas-html" && !item.payload.driveBacked && isViewFile(item.payload.filePath) ? item.payload.filePath : null;
+  // Every file saves the same way, wherever it lives: the phone hands it to the system's save or share screen.
+  const canSave = Boolean(phoneFileSaver()) && !viewFile && Boolean(drivePath || filePath);
   const canShare = !viewFile && Boolean(drivePath || filePath);
   // Share and Shared links live here, in the pill's menu, rather than floating over the page.
   const viewShare = Boolean(shareService && viewFile);
@@ -542,13 +532,20 @@ function FloatingThumbBar({
 
   const closeMenu = useCallback(() => onSetMenuOpen(false), [onSetMenuOpen]);
 
-  const download = useCallback(async () => {
+  const save = useCallback(() => {
     closeMenu();
-    if (!filePath) return;
-    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
-    if (!result || result.canceled) return;
-    onStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
-  }, [closeMenu, filePath, onStatus]);
+    const saver = phoneFileSaver();
+    if (saving || !saver) return;
+    const target = drivePath ? { name: fileNameOf(drivePath), drivePath, owner: driveOwner } : filePath ? { name: fileNameOf(filePath), path: filePath } : null;
+    if (!target) return;
+    setSaving(true);
+    void saver(target)
+      .then((result) => {
+        if (result === "saved") onStatus("Saved");
+      })
+      .catch((err) => onStatus(errorText(err, "Couldn't save")))
+      .finally(() => setSaving(false));
+  }, [closeMenu, driveOwner, drivePath, filePath, onStatus, saving]);
 
   const share = useCallback(() => {
     closeMenu();
@@ -640,7 +637,6 @@ function FloatingThumbBar({
 
   const menuW = Math.min(286, Math.max(220, viewportWidth - 40));
   const pageW = Math.min(340, Math.max(menuW, viewportWidth - 24));
-  const menuGone = useDelayedHidden(menuOpen, 150);
 
   return (
     <>
@@ -649,7 +645,7 @@ function FloatingThumbBar({
 
         <FilenameMenuTrigger
           item={item}
-          status={status}
+          status={saving && drivePath ? "Downloading…" : status}
           meta={meta}
           attached={Boolean(attachment?.added)}
           menuOpen={menuOpen}
@@ -670,10 +666,9 @@ function FloatingThumbBar({
         />
       </row>
 
-      {!menuGone ? (
+      {menuOpen ? (
         <AppModeScope>
           <FilenameOptionsMenu
-            open={menuOpen}
             width={menuW}
             pageWidth={pageW}
             onDismiss={closeMenu}
@@ -688,7 +683,8 @@ function FloatingThumbBar({
             copyLabel={actions?.copy ? (actions.copyLabel ?? "Copy") : null}
             onCopy={() => void copyBody()}
             canSave={canSave}
-            onSave={() => void download()}
+            saving={saving}
+            onSave={save}
             canOpenBrowser={canOpenBrowser}
             opening={opening}
             onOpenBrowser={openInBrowser}
@@ -776,7 +772,6 @@ function FilenameMenuTrigger({
 type MenuPage = "menu" | "share" | "links" | "history";
 
 function FilenameOptionsMenu({
-  open,
   width,
   pageWidth,
   onDismiss,
@@ -791,6 +786,7 @@ function FilenameOptionsMenu({
   copyLabel,
   onCopy,
   canSave,
+  saving,
   onSave,
   canOpenBrowser,
   opening,
@@ -801,7 +797,6 @@ function FilenameOptionsMenu({
   armed,
   onDelete,
 }: {
-  open: boolean;
   width: number;
   pageWidth: number;
   onDismiss: () => void;
@@ -816,6 +811,7 @@ function FilenameOptionsMenu({
   copyLabel: string | null;
   onCopy: () => void;
   canSave: boolean;
+  saving: boolean;
   onSave: () => void;
   canOpenBrowser: boolean;
   opening: boolean;
@@ -830,9 +826,11 @@ function FilenameOptionsMenu({
   const tr = useT();
   const g = menuGlass(t);
   const [page, setPage] = useState<MenuPage>("menu");
-  useEffect(() => {
-    if (!open) setPage("menu");
-  }, [open]);
+  // Mounted while open: its opening and its closing are sheet moments on the phone's lag recorder, as the top pill's panel's are.
+  useLayoutEffect(() => {
+    notePhoneMoment("sheet", 0.6);
+    return () => notePhoneMoment("sheet", 0.6);
+  }, []);
   const history = useViewHistory(viewFile ?? "");
   const undo = viewFile && !history.preview ? undoTarget(history.versions) : null;
   const hasHistory = Boolean(viewFile) && history.versions.length > 1;
@@ -841,25 +839,21 @@ function FilenameOptionsMenu({
     <col
       id="phone-viewer-options-menu"
       role="menu"
-      anchor={{ to: "phone-viewer-title-pill", side: "top", align: "center", gap: 10 }}
+      // Grows out of the file name's pill, over its own spot, and goes back into it on close: the
+      // glass morph the top pill's menu opens with (`Panel`, `menuGlass().morph`).
+      anchor={{ to: "phone-viewer-title-pill", side: "top", align: "center", gap: -BAR_CONTROL_H }}
       raise={layer.menu}
-      modal={open ? { clickOutside: true } : undefined}
-      onDismiss={open ? onDismiss : undefined}
+      modal={{ clickOutside: true }}
+      onDismiss={onDismiss}
       w={sub ? pageWidth : width}
       pad={7}
       radius={MENU_GLASS_RADIUS}
       border={g.border}
-      fx={g.fx}
+      fx={g.morph ?? g.fx}
       // Transparent fill marks the menu as painting over WKWebView so webCuts cuts its rounded Liquid Glass box cleanly.
       fill={g.fill ?? "transparent"}
       shadows={g.shadows}
-      origin={[0.5, 1]}
-      scale={open ? 1 : 0.94}
-      y={open ? 0 : 8}
-      opacity={open ? 1 : 0}
-      motion={{ dur: open ? 0.18 : 0.14, bounce: 0 }}
-      enter={{ scale: 0.94, y: 8, opacity: 0, dur: 0.18, bounce: 0 }}
-      inert={!open}
+      enter={g.morph ? undefined : g.enter}
     >
       {page === "share" && viewFile ? (
         <MenuSubPage title={tr("shell.display.canvasShare.share")} onBack={() => setPage("menu")}>
@@ -910,8 +904,17 @@ function FilenameOptionsMenu({
         />
       ) : null}
       {copyLabel ? <OptionsMenuRow id="phone-viewer-menu-copy" icon={Icons.stella.Copy} label={copyLabel} onPress={onCopy} /> : null}
-      {canSave ? <OptionsMenuRow id="phone-viewer-menu-save" icon={Icons.stella.Download} label="Download" onPress={onSave} /> : null}
-      {!canSave && canOpenBrowser ? (
+      {canSave ? (
+        <OptionsMenuRow
+          id="phone-viewer-menu-save"
+          icon={saving ? Icons.stella.LoaderCircle : Icons.stella.Download}
+          label="Save"
+          disabled={saving}
+          spin={saving}
+          onPress={onSave}
+        />
+      ) : null}
+      {canOpenBrowser ? (
         <OptionsMenuRow
           id="phone-viewer-menu-open"
           icon={opening ? Icons.stella.LoaderCircle : Icons.stella.ExternalLink}

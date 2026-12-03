@@ -24,14 +24,14 @@ import {
   type PickedFileReply,
   type ViewDriveClient,
 } from "@stella/views/picked-files";
-import { command, engine } from "../../../../../desktop-rune/host/bridge";
+import { engine } from "../../../../../desktop-rune/host/bridge";
 import { phoneRequest } from "../../../../ui/native/app";
+import { handFileToSystem, savedFileName, savedFolder } from "../../../../ui/native/save-file";
 
 type Held = { path: string; name: string; type: string; size: number };
 type Preview = { base64: string; type: string; width: number; height: number; fullWidth: number; fullHeight: number };
 
 const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
-const platform = () => __native.env.platform;
 const nameOf = (path: string) => path.split("/").pop() || "file";
 
 /** An image at most `longEdge` on its long side, upright, as the phone draws it; null when it can't be read. */
@@ -116,28 +116,12 @@ export function browserFileCapabilities(drive: () => ViewDriveClient | null): Vi
       return bytesToBase64(bytes);
     },
     saveFile: async ([name, content, options], context) => {
-      const fileName = string(name).split(/[\\/]/u).pop() || "file.txt";
+      const fileName = savedFileName(string(name)) || "file.txt";
       const given = bytesOf(content, fileName, (options as { type?: unknown } | undefined)?.type, context.viewId);
-      // Under its own name in a folder of its own, away from the app's files (Documents holds its
-      // logs and state).
-      const folder = Array.from(__native.random(8), (b) => b.toString(16).padStart(2, "0")).join("");
-      const dir = `${__native.env.tmp.replace(/\/$/u, "")}/saved/${folder}`;
-      const path = `${dir}/${fileName}`;
+      const path = `${savedFolder()}/${fileName}`;
       if (!__native.writeFile(path, given.body)) throw new Error(`Couldn't save ${fileName}`);
-      if (platform() === "android") {
-        // The person picks where it goes (Files, Drive, Downloads); it is there, written and
-        // closed, before the view hears its name. Cancelling is null, as a desktop dialog's.
-        try {
-          const saved = await phoneRequest<{ name: string; uri: string } | null>("file.saveAs", { path, name: fileName, type: given.type || fileTypeOf(fileName) || "application/octet-stream" });
-          return saved ? saved.name : null;
-        } finally {
-          __native.removeFile(path);
-          __native.removeFile(dir);
-        }
-      }
-      // The share sheet is how an iPhone puts a file somewhere: Files, Drive, a message.
-      command({ cmd: "share", path, removeAfter: true });
-      return fileName;
+      // Cancelling the Android save screen is null, as a desktop dialog's.
+      return await handFileToSystem(path, fileName, given.type || fileTypeOf(fileName) || "application/octet-stream", true);
     },
     keepFile: async ([content, options], context) => {
       const o = (options ?? {}) as { name?: unknown; imageSize?: unknown; type?: unknown };

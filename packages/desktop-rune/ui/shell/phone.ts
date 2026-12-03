@@ -122,6 +122,19 @@ export const setPhoneDriveThumbnails = (make: PhoneDriveThumbnails) => {
 };
 export const phoneDriveThumbnail = (kind: "image" | "video" | "pdf", drivePath: string): Promise<string | null> | null => driveThumbnails?.(kind, drivePath) ?? null;
 
+// Saving a file the viewer shows: the phone hands it to the system (packages/mobile-rune
+// ui/phone/save-file.ts), iOS's share sheet (Save to Files, Save Image, AirDrop) and Android's
+// Create Document screen, whether it is on the phone, in the Drive or in a paired computer's Drive.
+export type PhoneSaveTarget = { name: string } & ({ path: string } | { drivePath: string; owner?: string | null });
+/** `saved`: written where the person chose (Android); `handed`: the share sheet has it (iOS); `canceled`. */
+export type PhoneSaveResult = "saved" | "handed" | "canceled";
+type PhoneFileSaver = (target: PhoneSaveTarget) => Promise<PhoneSaveResult>;
+let fileSaver: PhoneFileSaver | null = null;
+export const setPhoneFileSaver = (save: PhoneFileSaver) => {
+  fileSaver = save;
+};
+export const phoneFileSaver = (): PhoneFileSaver | null => fileSaver;
+
 // The phone has one composer, the chat's: over a file or view it paints above the viewer, and the
 // viewer's own row sits on top of it. The chat reports its composer stack (cards above it
 // included) and the composer its pill, so that row rides the composer as it grows.

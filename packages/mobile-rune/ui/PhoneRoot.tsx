@@ -15,6 +15,7 @@ import { ReportResponseLayer } from "./phone/ReportResponseSheet";
 import { LegacyUnsentLayer } from "./phone/LegacyUnsentNotice";
 import { AiConsentLayer } from "./phone/ai-consent/AiConsentLayer";
 import "./phone/attachment-files";
+import "./phone/save-file";
 import { ViewLocationLayer } from "./phone/view-location/ViewLocationLayer";
 import { usePhoneOnboardingShown } from "./phone/onboarding/state";
 import { usePhoneFocusOpen } from "./phone/ConversationFocus";

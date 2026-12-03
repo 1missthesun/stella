@@ -1,3 +1,4 @@
+import { modelUnavailableNotice } from "./gateway/model-unavailable.js";
 import type { InstallGuide } from "./install-source.js";
 import type { AgentStatus } from "./agent-status.js";
 import type { LocalAgentPause } from "./agent-pause.js";
@@ -522,6 +523,7 @@ export const piTerminalNotice = (message: {
               ? `Stella couldn't answer: your Google account reached its Gemini usage limit (${message.errorMessage.replace(ENGINE_ERROR_MARK, "").trim().replace(/\.$/, "")}).`
               : null) ??
             stellaUsageLimitText(message.errorMessage) ??
+            modelUnavailableNotice(message.errorMessage) ??
             (message.errorMessage?.trimStart().startsWith("[claude-code/not-installed]")
               ? "Stella couldn't answer: Claude Code isn't installed on this computer."
               : null) ??

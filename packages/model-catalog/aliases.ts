@@ -58,7 +58,8 @@ const titleCase = (value: string): string =>
     .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
     .join(" ");
 
-const deriveDisplayName = (upstreamModel: string): string => {
+/** A managed model's name as users see it ("DeepSeek V4.1 Flash"), from its upstream id. */
+export const managedModelDisplayName = (upstreamModel: string): string => {
   const mapped = DISPLAY_NAMES[upstreamModel];
   if (mapped) return mapped;
 
@@ -85,7 +86,7 @@ const listUpstreamManagedModels = (): string[] => {
     .filter((model) =>
       isStellaModelAllowedForAudience(toStellaModelId(model), "pro"),
     )
-    .sort((a, b) => deriveDisplayName(a).localeCompare(deriveDisplayName(b)));
+    .sort((a, b) => managedModelDisplayName(a).localeCompare(managedModelDisplayName(b)));
 };
 
 const catalogApiForModel = (upstreamModel: string): ManagedProtocol => {
@@ -192,7 +193,7 @@ export const listStellaCatalogModels = (
 ): StellaCatalogModel[] => [
   ...listUpstreamManagedModels().map<StellaCatalogModel>((upstreamModel) => ({
     id: toStellaModelId(upstreamModel),
-    name: deriveDisplayName(upstreamModel),
+    name: managedModelDisplayName(upstreamModel),
     provider: STELLA_PROVIDER,
     upstreamModel,
     api: catalogApiForModel(upstreamModel),

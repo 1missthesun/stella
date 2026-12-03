@@ -1,3 +1,4 @@
+import { modelUnavailableNotice } from "@stella/contracts/gateway/model-unavailable";
 import { boardContextBlock, type ActivitySnapshot } from "@stella/contracts/backend/activity";
 import {
   BILLING_UNAVAILABLE_CODE,
@@ -74,6 +75,7 @@ import {
   OwnerPurgeFenceError,
   mintOrchestratorTurnCapability,
   CliTurnFailedError,
+  ModelUnavailableTurnError,
   SafeguardBlockedError,
   cloudExecutionContext,
   piModelSpec,
@@ -857,6 +859,8 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
           ? planNotice.message
           : error instanceof CliTurnFailedError && error.userMessage
             ? error.userMessage
+            : error instanceof ModelUnavailableTurnError
+              ? error.notice
             : (subscriptionLimitNotice ??
               providerRejection ??
               TERMINAL_NOTICE.failed);
@@ -1262,6 +1266,11 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
             ? runtime.safeguardInfo(args.execution)
             : undefined);
         if (safeguard) throw new SafeguardBlockedError(safeguard);
+        const unavailable =
+          settled.reason === "model_error" && typeof settled.detail === "string"
+            ? modelUnavailableNotice(settled.detail)
+            : null;
+        if (unavailable) throw new ModelUnavailableTurnError(unavailable);
         throw claudeCodeFailure
           ? new CliTurnFailedError(
               `Claude Code turn failed: ${claudeCodeFailure}`,

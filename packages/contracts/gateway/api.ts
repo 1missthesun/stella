@@ -178,6 +178,7 @@ export type GatewayErrorCode =
   | "bad_request"
   | "upstream_error"
   | "upstream_timeout"
+  | "model_unavailable"
   | "canceled"
   | "internal";
 

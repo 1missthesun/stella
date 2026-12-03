@@ -68,7 +68,7 @@ export const anonTrialEnabled = (env: Cloudflare.Env): boolean => {
   return value !== "off" && value !== "0" && value !== "false" && !ownerModeEnabled(env) && Boolean(env.DB);
 };
 
-const alertInbox = (env: Cloudflare.Env): string | null => {
+export const alertInbox = (env: Cloudflare.Env): string | null => {
   const value = envValue(env, "STELLA_ALERTS_TO") ?? envValue(env, "STELLA_FEEDBACK_TO");
   return value && EMAIL_SHAPE.test(value) ? value : null;
 };

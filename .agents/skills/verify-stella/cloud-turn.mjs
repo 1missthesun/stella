@@ -134,10 +134,15 @@ const startedBody = await started.json().catch(() => null);
 console.log(JSON.stringify({ ownerId, email, conversationId, status: started.status, response: startedBody }));
 if (!started.ok) process.exit(1);
 
+// The pi socket is always open: a run that ends without an answer (a failed model call) writes
+// nothing to /history, so its run_end is what ends the wait. `--watch-pi` also prints its frames.
 let pi;
-if (watchPi) {
-  const { emptyPiChat, reducePiChat, piMessageText, piUserHidden } = await import("../../../packages/contracts/pi-chat.ts");
-  pi = { state: emptyPiChat(), frames: 0, piMessageText, piUserHidden };
+{
+  const { emptyPiChat, reducePiChat, piMessageText, piUserHidden, piTerminalNotice } = await import("../../../packages/contracts/pi-chat.ts");
+  pi = { state: emptyPiChat(), frames: 0, piMessageText, piUserHidden, piTerminalNotice, started: false, ended: false };
+  const log = (line) => {
+    if (watchPi) console.log(line);
+  };
   const socket = new WebSocket(
     `${builderUrl.replace(/^http/, "ws")}/conversations/${conversationId}/socket?protocol=1&pi=1`,
     ["stella.v1", `stella.token.${jwt}`],
@@ -154,21 +159,25 @@ if (watchPi) {
     if (frame.type === "pi.snapshot") {
       pi.frames += 1;
       pi.state = reducePiChat({ ...pi.state, hasOlder: frame.hasOlder }, [frame.snapshot]);
-      console.log(JSON.stringify({ pi: "snapshot", entries: frame.snapshot.entries.length, running: Boolean(frame.snapshot.run), hasOlder: frame.hasOlder }));
-      for (const entry of frame.snapshot.entries) console.log(JSON.stringify({ pi: "snapshot-entry", entry: brief(entry) }));
+      log(JSON.stringify({ pi: "snapshot", entries: frame.snapshot.entries.length, running: Boolean(frame.snapshot.run), hasOlder: frame.hasOlder }));
+      for (const entry of frame.snapshot.entries) log(JSON.stringify({ pi: "snapshot-entry", entry: brief(entry) }));
     } else if (frame.type === "pi.events") {
       pi.frames += 1;
       pi.state = reducePiChat(pi.state, frame.events);
       for (const event of frame.events) {
+        if (event.type === "run_start") pi.started = true;
+        if (event.type === "run_end" && pi.started) pi.ended = true;
+      }
+      for (const event of frame.events) {
         if (event.type === "message_update") continue;
         const entry = event.entry ? brief(event.entry) : undefined;
-        console.log(JSON.stringify({ pi: event.type, ...(entry ? { entry } : {}), ...(event.record ? { submission: event.record.status } : {}) }));
+        log(JSON.stringify({ pi: event.type, ...(entry ? { entry } : {}), ...(event.record ? { submission: event.record.status } : {}) }));
       }
     } else if (frame.type === "error") {
-      console.log(JSON.stringify({ pi: "socket-error", frame }));
+      log(JSON.stringify({ pi: "socket-error", frame }));
     }
   };
-  socket.onclose = (event) => console.log(JSON.stringify({ pi: "socket-closed", code: event.code }));
+  socket.onclose = (event) => log(JSON.stringify({ pi: "socket-closed", code: event.code }));
 }
 
 const deadline = Date.now() + waitSeconds * 1000;
@@ -195,10 +204,23 @@ while (Date.now() < deadline) {
   if (promptAt >= 0 && messages.length - 1 > promptAt && last?.role === "assistant" && last.stopReason !== "toolUse" && reported) {
     break;
   }
+  if (pi.ended && !pi.state.running && !waitReport) {
+    // Ended with no answer in /history: say how it ended instead of waiting out --wait.
+    const failed = pi.state.entries.filter((entry) => entry.kind === "pi.assistant").at(-1)?.model?.at(-1);
+    const terminal = failed ? pi.piTerminalNotice(failed) : undefined;
+    console.log(
+      JSON.stringify({
+        turn: "ended_without_answer",
+        ...(terminal ? { phase: terminal.phase, notice: terminal.notice } : {}),
+        ...(failed?.errorMessage ? { errorMessage: failed.errorMessage.slice(0, 400) } : {}),
+      }),
+    );
+    break;
+  }
   await new Promise((resolve) => setTimeout(resolve, 5000));
 }
 
-if (pi) {
+if (watchPi) {
   await new Promise((resolve) => setTimeout(resolve, 3000));
   const answers = pi.state.entries.filter((entry) => entry.kind === "pi.assistant");
   console.log(
@@ -210,5 +232,5 @@ if (pi) {
       lastAnswer: pi.piMessageText(answers.at(-1)?.model?.[0]).slice(0, 200),
     }),
   );
-  pi.socket.close();
 }
+pi.socket.close();

@@ -4,6 +4,7 @@ import {
   stellaUsageLimitOf,
   stripStellaUsageLimitMark,
 } from '@stella/contracts/stella-usage-limit'
+import { modelUnavailableText } from '@stella/contracts/gateway/model-unavailable'
 import {
   LOCAL_MODEL_MISSING_MARK,
   LOCAL_MODEL_UNREACHABLE_MARK,
@@ -29,6 +30,7 @@ export type StellaProviderErrorKind =
   | 'local-model-unreachable'
   | 'malformed-request'
   | 'model-restriction'
+  | 'model-unavailable'
   | 'network'
   | 'provider-access'
   | 'provider-usage-limit'
@@ -219,6 +221,7 @@ const serviceUnavailableMatchers = [
   'service_unavailable_error',
   // A session capability briefly short of one request's reservation; the
   // runtime already retried with newer ones.
+  'model_unavailable',
   'budget_exhausted',
   'spending budget is exhausted',
   'spending budget is exhausted',
@@ -382,6 +385,10 @@ const friendlyUnknownErrorDetail = (message: string): string => {
   return `${cleaned.slice(0, 277).trimEnd()}…`
 }
 
+// The tail of the plain sentence a failed reply's notice already carries.
+const UNAVAILABLE_SENTENCE =
+  'is unavailable right now. try again in a few minutes, or pick another model.'
+
 export const classifyStellaProviderError = (
   reason: string | null | undefined,
 ): StellaProviderErrorClassification => {
@@ -394,6 +401,13 @@ export const classifyStellaProviderError = (
   }
   if (usageLimit === 'plan_limit') {
     return { kind: 'billing', message }
+  }
+  // Stella's gateway found no provider that would serve its model right now.
+  const unavailable =
+    modelUnavailableText(message) ??
+    (normalized.includes(UNAVAILABLE_SENTENCE) ? message.replace(/^stella couldn't answer:\s*/iu, '') : null)
+  if (unavailable) {
+    return { kind: 'model-unavailable', message, detail: unavailable }
   }
   const statusCode = statusCodeFromError(normalized)
 
@@ -576,6 +590,7 @@ const TURN_ERROR_CAUSE_CODES = [
   // Ahead of 'invalid_request_error', the type OpenAI sends with it.
   'model_not_found',
   'does not exist or you do not have access',
+  'model_unavailable',
   'budget_exhausted',
   'spending budget is exhausted',
   'usage_limit',

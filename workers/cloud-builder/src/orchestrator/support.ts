@@ -85,6 +85,14 @@ export class CliTurnFailedError extends Error {
   }
 }
 
+/** The pi run failed because no provider would serve its Stella model; `notice` is what the chat shows. */
+export class ModelUnavailableTurnError extends Error {
+  constructor(readonly notice: string) {
+    super("Stella could not answer this turn (model_unavailable).");
+    this.name = "ModelUnavailableTurnError";
+  }
+}
+
 export class SafeguardBlockedError extends Error {
   constructor(readonly info: SafeguardBlockInfo) {
     super("The model's safety system stopped the reply.");

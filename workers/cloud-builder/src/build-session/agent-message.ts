@@ -46,16 +46,6 @@ export const serveAgentMessageRequest = async (
     if (!response.ok) return reply({ ok: false, error: response.error.message });
     return reply({ ok: true, text: "", starter: false });
   }
-  if (body.notice && typeof body.notice === "object") {
-    // An automatic notice about this run to whoever started the task; the owner knows who that is.
-    const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
-      name: "agentThreads.taskNotice",
-      args: { ownerGeneration: turn.ownerGeneration, threadId: turn.threadId, turnId: turn.turnId, notice: body.notice },
-      ownerGeneration: turn.ownerGeneration,
-    })) as RpcResponse<{ sent: boolean }>;
-    if (!response.ok) return reply({ ok: false, error: response.error.message });
-    return reply({ ok: true, text: "", starter: true });
-  }
   const to = typeof body.to === "string" ? body.to.trim() : "";
   const callId = typeof body.callId === "string" ? body.callId : "";
   const done = body.done === true;

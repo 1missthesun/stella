@@ -1,3 +1,4 @@
+import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
@@ -715,6 +716,8 @@ const agentFailureText = (message: AssistantMessage | undefined): string =>
 export const unansweredText = (settled: { reason: string; detail?: unknown }): string => {
   const detail = typeof settled.detail === "string" ? settled.detail.trim() : "";
   if (detail && isSafeguardBlockText(detail)) return safeguardTaskFailure(undefined);
+  const unavailable = settled.reason === "model_error" ? modelUnavailableText(detail) : null;
+  if (unavailable) return unavailable;
   if (settled.reason !== "model_error") {
     const said = runFailureText({ reason: settled.reason as RunFailureReason, ...(detail ? { detail } : {}) });
     if (said) return said;

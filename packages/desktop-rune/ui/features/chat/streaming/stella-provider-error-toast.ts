@@ -456,6 +456,16 @@ export const resolveStellaProviderErrorToast = (
         variant: 'error',
         duration: 8000,
       }
+    case 'model-unavailable':
+      return {
+        title: 'This model is unavailable right now',
+        description:
+          classification.detail ??
+          'Try again in a few minutes, or pick another model.',
+        variant: 'error',
+        duration: 10000,
+        action: chooseModelAction,
+      }
     case 'service-unavailable':
       return {
         title: 'Stella is having trouble connecting',
@@ -507,6 +517,7 @@ const COMPOSER_NOTICE_KIND_BY_ERROR: Partial<
   'capability-required': 'upgrade',
   'model-restriction': 'provider',
   'rate-limit': 'limit',
+  'model-unavailable': 'limit',
   'provider-usage-limit': 'limit',
   'chatgpt-usage-limit': 'limit',
   'gemini-usage-limit': 'limit',

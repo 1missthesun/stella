@@ -143,6 +143,8 @@ export const TURN_ERROR_KINDS = [
   "local-model-unreachable",
   "malformed-request",
   "model-restriction",
+  /** Stella's gateway found no provider that would serve the Stella model right now. */
+  "model-unavailable",
   "network",
   "provider-access",
   /** Another provider's own plan, quota or credits ran out (an own key, a Claude or ChatGPT plan whose mark was lost). */

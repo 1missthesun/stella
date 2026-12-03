@@ -89,12 +89,13 @@ const retryable = (error: unknown): boolean =>
 const transcribeRecording = async (
   wav: ArrayBuffer,
   signal: AbortSignal,
+  stream?: string,
 ): Promise<string> => {
   try {
-    return await transcribeDictation(wav, signal);
+    return await transcribeDictation(wav, signal, stream);
   } catch (error) {
     if (signal.aborted || !retryable(error)) throw error;
-    return await transcribeDictation(wav, signal);
+    return await transcribeDictation(wav, signal, stream);
   }
 };
 
@@ -841,7 +842,7 @@ export class DictationSession {
     signal.addEventListener("abort", abortBatch, { once: true });
     let transcribing: Promise<string> | null = null;
     const transcribe = () =>
-      (transcribing ??= transcribeRecording(wav, batch.signal));
+      (transcribing ??= transcribeRecording(wav, batch.signal, stream?.sessionId ?? undefined));
     let hedged: (text: string) => void = () => undefined;
     const hedge = new Promise<string>((resolve) => {
       hedged = resolve;

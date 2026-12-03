@@ -41,7 +41,9 @@
   // Object alive (up to 15 minutes each). A resident agent turn waits on the
   // model and browser gateways through bindings; without this it could be
   // evicted mid-call. Default from compatibility date 2026-10-01.
-  "compatibility_flags": ["nodejs_compat", "durable_object_io_tasks_prevent_eviction"],
+  // enable_request_signal fires request.signal when the caller disconnects (default from 2026-11-17): the
+  // dictation backup is cancelled when the app stops waiting for it, and model requests stop with their caller.
+  "compatibility_flags": ["nodejs_compat", "durable_object_io_tasks_prevent_eviction", "enable_request_signal"],
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "observability": {
     "enabled": true,

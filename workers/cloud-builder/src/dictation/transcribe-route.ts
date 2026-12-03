@@ -90,6 +90,12 @@ const toBase64 = (bytes: Uint8Array): string => {
 };
 
 class BilledSegmentError extends Error {}
+/** The app stopped waiting (its live transcript won, or the person cancelled): the segment gave them nothing. */
+class AbandonedSegmentError extends BilledSegmentError {}
+
+/** The live stream whose audio this recording repeats: the session id the app was given when that stream opened. */
+const STREAM_HEADER = "x-stella-dictation-stream";
+const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 const transcribeSegment = async (
   key: string,
@@ -114,6 +120,7 @@ const transcribeSegment = async (
     response = await sent;
     text = await response.text();
   } catch (error) {
+    if (signal.aborted) throw new AbandonedSegmentError("The app stopped waiting for this transcription.");
     throw new BilledSegmentError(`Transcription did not finish: ${(error as Error).message}`);
   }
   if (!response.ok) throw new Error(`Transcription failed (${response.status}): ${text.slice(0, 300)}`);
@@ -131,8 +138,17 @@ const transcribeSegment = async (
 export const handleDictationTranscribeRoute = async (
   request: Request,
   env: DictationEnv,
+  ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response | null> => {
   if (new URL(request.url).pathname !== DICTATION_TRANSCRIBE_PATH) return null;
+  // The app may stop waiting (it aborts when its live transcript wins): the provider request is cancelled through
+  // request.signal, and the settle that records it must outlive the departed client.
+  const work = transcribeRoute(request, env);
+  ctx?.waitUntil(work.catch(() => undefined));
+  return await work;
+};
+
+const transcribeRoute = async (request: Request, env: DictationEnv): Promise<Response> => {
   if (request.method === "GET") {
     return json({ available: Boolean(apiKey(env)), streaming: Boolean(env.META_MODEL_API_KEY?.trim()) });
   }
@@ -152,6 +168,8 @@ export const handleDictationTranscribeRoute = async (
 
   const ownerId = verified.caller.ownerId;
   const sessionId = `muse_${crypto.randomUUID()}`;
+  const stream = request.headers.get(STREAM_HEADER)?.trim();
+  const recording = stream && RECORDING_ID.test(stream) ? { recordingId: stream } : {};
   let call: <T>(name: string, args: unknown) => Promise<T>;
   try {
     const generation = await ownerGeneration(env, ownerId);
@@ -175,20 +193,27 @@ export const handleDictationTranscribeRoute = async (
   const unsettled: Array<Record<string, unknown>> = [];
   const settle = async (charge: Record<string, unknown>) => {
     try {
-      await call("dictation.settleSegment", { sessionId, ...charge });
+      await call("dictation.settleSegment", { sessionId, ...recording, ...charge });
     } catch {
       unsettled.push(charge);
     }
   };
   try {
     for (let offset = 0, segment = 0; offset < pcm.byteLength; offset += SEGMENT_BYTES, segment += 1) {
+      // Nobody is waiting for the rest: stop before sending it to the provider.
+      if (request.signal.aborted) throw new AbandonedSegmentError("The app stopped waiting for this transcription.");
       const slice = pcm.subarray(offset, offset + SEGMENT_BYTES);
       let result: { text: string; costUsd: number | undefined };
       try {
         result = await transcribeSegment(key, model, slice, request.signal, !ownerModeEnabled(env));
       } catch (error) {
         if (error instanceof BilledSegmentError) {
-          await settle({ segment, audioBytes: slice.byteLength, model, outcome: "failed" });
+          await settle({
+            segment,
+            audioBytes: slice.byteLength,
+            model,
+            outcome: error instanceof AbandonedSegmentError ? "aborted" : "failed",
+          });
         }
         throw error;
       }
@@ -201,10 +226,14 @@ export const handleDictationTranscribeRoute = async (
       if (result.text) parts.push(result.text);
     }
   } catch (error) {
+    if (error instanceof AbandonedSegmentError) {
+      console.log(JSON.stringify({ event: "dictation_transcribe_abandoned", sessionId }));
+      return fail(499, "Transcription cancelled.");
+    }
     console.error(JSON.stringify({ event: "dictation_transcribe_failed", message: (error as Error).message.slice(0, 300) }));
     return fail(502, "Stella couldn't transcribe that recording. Try again.");
   } finally {
-    await call("dictation.releaseClip", { sessionId, unsettled }).catch((error: unknown) =>
+    await call("dictation.releaseClip", { sessionId, ...recording, unsettled }).catch((error: unknown) =>
       console.error(JSON.stringify({ event: "dictation_finish_failed", message: String(error).slice(0, 300) })),
     );
   }

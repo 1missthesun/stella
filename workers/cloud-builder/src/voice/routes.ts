@@ -107,9 +107,10 @@ export const ownerDictationControl = (
       );
       return maxAudioBytes;
     },
-    async settle({ sessionId, audioBytes, ending }) {
+    async settle({ sessionId, audioBytes, ending, recordingId }) {
       await voiceInternal(env, ownerId, await current(), "dictation.settle", {
         sessionId,
+        ...(recordingId ? { recordingId } : {}),
         audioBytes,
         success: ending.outcome === "succeeded",
         outcome: ending.outcome,

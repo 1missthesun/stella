@@ -151,13 +151,14 @@ const LIVE_FINAL_HEDGE_MS = 700;
 const transcribeRecording = async (
   wav: Uint8Array,
   signal: AbortSignal,
+  stream?: string,
 ): Promise<string> => {
   try {
-    return await transcribeDictationWav(wav, signal);
+    return await transcribeDictationWav(wav, signal, stream);
   } catch (error) {
     // A refusal (sign-in, allowance, size) won't change; a dropped request may.
     if (signal.aborted || (error instanceof DictationTranscribeError && error.code)) throw error;
-    return await transcribeDictationWav(wav, signal);
+    return await transcribeDictationWav(wav, signal, stream);
   }
 };
 
@@ -168,7 +169,8 @@ const transcribeCaptured = async (
   const wav = wavFromPcm16(capture.chunks, capture.bytes);
   const batch = new AbortController();
   let transcribing: Promise<string> | null = null;
-  const transcribe = () => (transcribing ??= transcribeRecording(wav, batch.signal));
+  const transcribe = () =>
+    (transcribing ??= transcribeRecording(wav, batch.signal, live?.stream.sessionId ?? undefined));
   try {
     if (live && live.pacer.queuedMs <= LIVE_BACKLOG_LIMIT_MS) {
       let hedged: (text: string) => void = () => undefined;

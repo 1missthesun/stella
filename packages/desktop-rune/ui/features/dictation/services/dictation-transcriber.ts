@@ -100,7 +100,11 @@ export const invalidateDictationRoute = (): void => {
   invalidateOnDeviceDictation();
 };
 
-const transcribeManaged = async (wav: ArrayBuffer, signal?: AbortSignal): Promise<string> => {
+/**
+ * `stream`: the session id of the live stream that already carried this recording's audio, so the backup
+ * transcription of the same recording is paid for once.
+ */
+const transcribeManaged = async (wav: ArrayBuffer, signal?: AbortSignal, stream?: string): Promise<string> => {
   const token = await getAuthToken();
   if (!token) throw new DictationRequestError("Sign in to Stella to use dictation.", 401);
   const response = await fetchWithDeadline(
@@ -108,7 +112,11 @@ const transcribeManaged = async (wav: ArrayBuffer, signal?: AbortSignal): Promis
     `${backendUrl}${TRANSCRIBE_PATH}`,
     {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "audio/wav" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "audio/wav",
+        ...(stream ? { "X-Stella-Dictation-Stream": stream } : {}),
+      },
       body: wav,
     },
     { label: "dictation", timeoutMs: transferBudgetMs(wav.byteLength), signal },
@@ -164,9 +172,10 @@ const spokenWords = (text: string): string =>
 export const transcribeDictation = async (
   wav: ArrayBuffer,
   signal?: AbortSignal,
+  stream?: string,
 ): Promise<string> => {
   try {
-    return spokenWords(await transcribeWithRoute(wav, signal));
+    return spokenWords(await transcribeWithRoute(wav, signal, stream));
   } catch (error) {
     if (lastRoute === "on-device") throw error;
     return await transcribeWithFallback(wav, error, signal);
@@ -176,12 +185,13 @@ export const transcribeDictation = async (
 const transcribeWithRoute = async (
   wav: ArrayBuffer,
   signal?: AbortSignal,
+  stream?: string,
 ): Promise<string> => {
   const route = lastRoute ?? (await resolveDictationRoute());
   if (route === "on-device") return (await transcribeOnDevice(wav)).text;
   if (route === "managed" || route === "streaming") {
     try {
-      return await transcribeManaged(wav, signal);
+      return await transcribeManaged(wav, signal, stream);
     } catch (error) {
       const unavailable =
         error instanceof DictationRequestError && error.code === "dictation_unavailable";

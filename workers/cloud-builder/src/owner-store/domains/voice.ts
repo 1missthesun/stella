@@ -163,6 +163,26 @@ export const VOICE_LEASE_PLATFORM_MIGRATION = {
   statements: ["ALTER TABLE voice_leases ADD COLUMN platform TEXT"],
 };
 
+/**
+ * One dictated recording can reach Stella twice: as the live stream and as the app's backup transcription of the
+ * same audio (sent when the stream is slow to finish or ends without a final). Each transport that produced a
+ * transcript adds what it would charge under the recording (the stream's session id, which the backup names);
+ * the person pays for the recording once, at the larger transport's total. Rows are kept a day.
+ */
+export const DICTATION_RECORDINGS_MIGRATION = {
+  id: "voice.7-dictation-recordings",
+  statements: [
+    `CREATE TABLE dictation_recordings (
+       recording_id TEXT NOT NULL,
+       transport TEXT NOT NULL,
+       cost INTEGER NOT NULL,
+       at INTEGER NOT NULL,
+       PRIMARY KEY (recording_id, transport)
+     )`,
+    "CREATE INDEX dictation_recordings_at ON dictation_recordings(at)",
+  ],
+};
+
 type LeaseRow = {
   lease_id: string;
   model: string;
@@ -956,6 +976,38 @@ const museBytesFor = (microCents: number): number =>
   );
 const dictationSpendId = (sessionId: string) => `dictation:${sessionId}`;
 
+const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const RECORDING_RECEIPT_MS = 24 * 60 * 60_000;
+const largestTransport = (ctx: OwnerContext, recordingId: string): number =>
+  ctx.db.one<{ cost: number | null }>(
+    "SELECT MAX(cost) AS cost FROM dictation_recordings WHERE recording_id = ?",
+    recordingId,
+  )?.cost ?? 0;
+
+/**
+ * What a transport that transcribed a recording still owes for it: its charge less what the recording's other
+ * transports already paid. Over the stream and the backup together the person pays the larger of the two once.
+ */
+const chargeForRecording = (
+  ctx: OwnerContext,
+  recordingId: string | undefined,
+  transport: string,
+  charge: number,
+): number => {
+  if (!recordingId || charge <= 0) return charge;
+  ctx.db.run("DELETE FROM dictation_recordings WHERE at < ?", ctx.now - RECORDING_RECEIPT_MS);
+  const paid = largestTransport(ctx, recordingId);
+  ctx.db.run(
+    `INSERT INTO dictation_recordings (recording_id, transport, cost, at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (recording_id, transport) DO UPDATE SET cost = cost + excluded.cost, at = excluded.at`,
+    recordingId,
+    transport,
+    charge,
+    ctx.now,
+  );
+  return Math.max(0, largestTransport(ctx, recordingId) - paid);
+};
+
 const museExpiry = (sessionId: string) => ({
   id: dictationSpendId(sessionId),
   category: "dictation" as const,
@@ -1024,8 +1076,9 @@ const extendDictation = (ctx: OwnerContext, raw: unknown) => {
 };
 
 const settleDictation = (ctx: OwnerContext, raw: unknown) => {
-  const { sessionId, audioBytes, success, outcome, ...ending } = object({
+  const { sessionId, recordingId, audioBytes, success, outcome, ...ending } = object({
     sessionId: string({ pattern: DICTATION_SESSION_ID }),
+    recordingId: optional(string({ pattern: RECORDING_ID })),
     audioBytes: number({ int: true, min: 0, max: MUSE_MAX_SESSION_SECONDS * PCM_BYTES_PER_SECOND }),
     success: optional(literal(true, false)),
     outcome: optional(literal("succeeded", "failed", "aborted", "cancelled")),
@@ -1035,7 +1088,9 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
   const finalOutcome = outcome ?? (success === false ? "failed" : "succeeded");
   // A transcript the person cancelled is theirs to pay for; one that failed on the provider's or Stella's side, or
   // that the app dropped because its own batch transcription won, costs them nothing.
-  const charged = finalOutcome === "succeeded" || ending.endedBy === "user" || !ending.endedBy ? costMicroCents : 0;
+  const owed = finalOutcome === "succeeded" || ending.endedBy === "user" || !ending.endedBy ? costMicroCents : 0;
+  // A transcript the app also got from its backup transcription is paid for once.
+  const charged = finalOutcome === "succeeded" ? chargeForRecording(ctx, recordingId, sessionId, owed) : owed;
   const id = dictationSpendId(sessionId);
   settleSpend(ctx, {
     receiptId: id,
@@ -1055,7 +1110,7 @@ const settleDictation = (ctx: OwnerContext, raw: unknown) => {
             providerCostMicroCents: costMicroCents,
             basis: "estimated",
             outcome: finalOutcome,
-            ...costEnding(ending),
+            ...costEnding(charged < owed ? { ...ending, reason: "recording_already_charged" } : ending),
             requestId: sessionId,
             tariffVersion: TARIFF_VERSION,
           } satisfies CostEntry,
@@ -1111,14 +1166,27 @@ const segmentArg = object({
 
 type ClipSegment = ReturnType<typeof segmentArg>;
 
-const chargeClipSegment = (ctx: OwnerContext, sessionId: string, input: ClipSegment): number => {
+const chargeClipSegment = (
+  ctx: OwnerContext,
+  sessionId: string,
+  input: ClipSegment,
+  recordingId?: string,
+): number => {
   const costMicroCents =
     input.costUsd !== undefined ? usdToMicroCents(input.costUsd) : clipFallbackCost(input.audioBytes);
   const id = `${dictationSpendId(sessionId)}:${input.segment}`;
   // A segment that failed, or that the app abandoned because the live transcript won, gave the person nothing:
-  // its provider cost is recorded, but they pay only for a transcript they got.
+  // its provider cost is recorded, but they pay only for a transcript they got, and once for a recording the live
+  // stream also transcribed.
   const outcome = input.outcome ?? "succeeded";
-  const charged = outcome === "succeeded" ? costMicroCents : 0;
+  const owed = outcome === "succeeded" ? costMicroCents : 0;
+  const charged = chargeForRecording(ctx, recordingId, sessionId, owed);
+  const ending: CostEnding =
+    outcome === "succeeded"
+      ? { endedBy: "provider", reason: charged < owed ? "recording_already_charged" : "completed" }
+      : outcome === "aborted"
+        ? { endedBy: "client", reason: "client_cancelled" }
+        : { endedBy: "provider", reason: "provider_error" };
   settleSpend(ctx, {
     receiptId: id,
     chargeMicroCents: charged,
@@ -1132,6 +1200,7 @@ const chargeClipSegment = (ctx: OwnerContext, sessionId: string, input: ClipSegm
       providerCostMicroCents: costMicroCents,
       basis: input.costUsd !== undefined ? "actual" : "estimated",
       outcome,
+      ...costEnding(ending),
       attempt: 1,
       requestId: sessionId,
       tariffVersion: TARIFF_VERSION,
@@ -1141,23 +1210,25 @@ const chargeClipSegment = (ctx: OwnerContext, sessionId: string, input: ClipSegm
 };
 
 const settleDictationSegment = (ctx: OwnerContext, raw: unknown) => {
-  const { sessionId, ...segment } = object({
+  const { sessionId, recordingId, ...segment } = object({
     sessionId: string({ pattern: DICTATION_SESSION_ID }),
+    recordingId: optional(string({ pattern: RECORDING_ID })),
     segment: number({ int: true, min: 0, max: 100 }),
     audioBytes: number({ int: true, min: 0, max: DICTATION_CLIP_MAX_BYTES }),
     costUsd: optional(number({ min: 0, max: 100 })),
     model: optional(string({ max: 200 })),
     outcome: optional(literal("succeeded", "failed", "aborted")),
   })(raw);
-  return { costMicroCents: chargeClipSegment(ctx, sessionId, segment) };
+  return { costMicroCents: chargeClipSegment(ctx, sessionId, segment, recordingId) };
 };
 
 const finishDictationClip = (ctx: OwnerContext, raw: unknown) => {
-  const { sessionId, unsettled } = object({
+  const { sessionId, recordingId, unsettled } = object({
     sessionId: string({ pattern: DICTATION_SESSION_ID }),
+    recordingId: optional(string({ pattern: RECORDING_ID })),
     unsettled: optional(array(segmentArg, { max: 100 })),
   })(raw);
-  for (const segment of unsettled ?? []) chargeClipSegment(ctx, sessionId, segment);
+  for (const segment of unsettled ?? []) chargeClipSegment(ctx, sessionId, segment, recordingId);
   releaseSpend(ctx, dictationSpendId(sessionId));
   cancelSpendExpiry(ctx, dictationSpendId(sessionId));
   return { ok: true };
@@ -1264,6 +1335,7 @@ export const voiceDomain = {
     VOICE_LEASE_LIMIT_MIGRATION,
     VOICE_CALL_CONFIRM_MIGRATION,
     VOICE_LEASE_PLATFORM_MIGRATION,
+    DICTATION_RECORDINGS_MIGRATION,
   ],
   calls: {
     "voice.session": {

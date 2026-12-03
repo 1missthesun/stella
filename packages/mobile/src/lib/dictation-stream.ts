@@ -165,6 +165,8 @@ export class DictationStream {
   private cancelled = false;
   private rejectOpening: ((error: Error) => void) | null = null;
   private rejectFinishing: ((error: Error) => void) | null = null;
+  /** The relay's id for this stream; a backup transcription of the same recording names it. */
+  sessionId: string | null = null;
 
   constructor(
     private readonly onFailure?: (error: Error) => void,
@@ -268,6 +270,7 @@ export class DictationStream {
           frame.sessionId.trim() &&
           this.rejectOpening
         ) {
+          this.sessionId ??= frame.sessionId.trim();
           clearTimeout(timer);
           this.rejectOpening = null;
           resolve();

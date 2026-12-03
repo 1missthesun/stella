@@ -42,8 +42,13 @@ export type MuseControl = {
     audioBytes: number;
     durationMs: number;
     ending: DictationEnding;
+    /** The session id the app was told when the stream opened; its backup transcription of the same audio names it. */
+    recordingId?: string;
   }): Promise<void>;
 };
+
+/** The provider's session id as forwarded to the app, which the app's backup transcription names. */
+const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export const createMuseHandshake = (apiKey: string) => ({
   authorization: { accessToken: `Bearer ${apiKey}` },
@@ -131,6 +136,7 @@ type ProviderStart =
         audioBytes: number,
         durationMs: number,
         ending: DictationEnding,
+        recordingId?: string,
       ) => Promise<void>;
       handshakeSentAt: number;
       early: EarlyUpstreamFrame[];
@@ -233,6 +239,7 @@ const startProvider = async (
     audioBytes: number,
     durationMs: number,
     ending: DictationEnding,
+    recordingId?: string,
   ) => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -241,6 +248,7 @@ const startProvider = async (
           audioBytes,
           durationMs,
           ending,
+          ...(recordingId ? { recordingId } : {}),
         });
         return;
       } catch {
@@ -289,6 +297,7 @@ const bridge = (
   let cancelDeadline: (() => void) | undefined;
   let sawFinalTranscript = false;
   let sawUpstreamError = false;
+  let recordingId: string | undefined;
   const startedAt = Date.now();
   // The first side to end the session says why; the provider's close only settles it.
   let ending: DictationEnding | null = null;
@@ -299,7 +308,7 @@ const bridge = (
     if (settled) return;
     settled = true;
     cancelDeadline?.();
-    args.waitUntil(reportUsage(audioBytes, Date.now() - startedAt, ending ?? fallback));
+    args.waitUntil(reportUsage(audioBytes, Date.now() - startedAt, ending ?? fallback, recordingId));
   };
 
   const closeBoth = (code: number, reason: string, why: DictationEnding) => {
@@ -434,20 +443,26 @@ const bridge = (
     }
     if (settled || closing) return;
     let isFinal = false;
+    let sessionAck: string | undefined;
     if (typeof data === "string") {
       try {
         const frame = JSON.parse(data) as {
           type?: unknown;
           final?: unknown;
+          sessionId?: unknown;
         };
         if (frame.type === "error") sawUpstreamError = true;
         isFinal = frame.type === "transcript" && frame.final === true;
+        if (frame.type === undefined && typeof frame.sessionId === "string" && RECORDING_ID.test(frame.sessionId)) {
+          sessionAck = frame.sessionId;
+        }
       } catch {
       }
     }
     // A final counts only once the app has it: a final we failed to forward is not a delivered transcript.
     if (trySend(gateway, data)) {
       if (isFinal) sawFinalTranscript = true;
+      recordingId ??= sessionAck;
     } else {
       closeBoth(1001, "Client went away", {
         outcome: sawFinalTranscript ? "succeeded" : "aborted",

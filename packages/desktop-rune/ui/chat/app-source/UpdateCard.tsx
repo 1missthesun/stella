@@ -37,7 +37,8 @@ function Swap({ value, variant, appear = false, children }: { value: string; var
   );
 }
 
-function UpdateButton({ action, busy, disabled }: { action: UpdateCardAction; busy: boolean; disabled: boolean }) {
+/** `accent`: the primary label in the accent colour, only where the card sits on a plain surface; on the bubble's fill it reads too faint, so bold carries it there. */
+function UpdateButton({ action, busy, disabled, accent }: { action: UpdateCardAction; busy: boolean; disabled: boolean; accent: boolean }) {
   const tokens = useTokens();
   const [ringShown, setRingShown] = useState(busy);
   const [filling, setFilling] = useState(false);
@@ -84,7 +85,7 @@ function UpdateButton({ action, busy, disabled }: { action: UpdateCardAction; bu
         <Icon icon={filling ? RING_FULL : RING_BUSY} size={18} color={tokens.c.primary} spin={filling ? undefined : 0.85} />
       ) : (
         <Swap value={action.label} variant="label" appear={afterRing}>
-          <text size={13} weight={action.primary ? 700 : 600} color={action.primary ? tokens.c.primary : tokens.c.textStrong} nowrap>
+          <text size={13} weight={action.primary ? 700 : 600} color={action.primary && accent ? tokens.c.primary : tokens.c.textStrong} nowrap>
             {action.label}
           </text>
         </Swap>
@@ -101,6 +102,7 @@ export const UpdateCard = ({
   busy = false,
   disabled = false,
   placement = "message",
+  mt = 0,
 }: {
   tone: UpdateCardTone;
   title: string;
@@ -109,6 +111,8 @@ export const UpdateCard = ({
   busy?: boolean;
   disabled?: boolean;
   placement?: "message" | "composer";
+  /** Space above it in a message, past the message's own gap between its parts. */
+  mt?: number;
 }) => {
   const t = useT();
   const tokens = useTokens();
@@ -127,7 +131,7 @@ export const UpdateCard = ({
       gap={12}
       w="full"
       maxW={composer ? 800 : 420}
-      mt={composer ? 0 : 12}
+      mt={composer ? 0 : mt}
       mb={composer ? 10 : 0}
       selfAlign={composer ? "center" : "start"}
       pt={11 + 1}
@@ -159,7 +163,7 @@ export const UpdateCard = ({
           </box>
         )}
       </col>
-      {action ? <UpdateButton action={action} busy={busy} disabled={disabled} /> : null}
+      {action ? <UpdateButton action={action} busy={busy} disabled={disabled} accent={composer} /> : null}
     </row>
   );
 };

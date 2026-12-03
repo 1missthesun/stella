@@ -709,7 +709,7 @@ export const AssistantMessageRow = memo(
           ) : null}
           {!hasBody && pillFiles.length > 0 ? <FilePills files={pillFiles} /> : null}
           {hasText ? extractStellaAppLinkSlugs(text).map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
-          {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} />)}
+          {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} mt={hasBody ? ASSISTANT_RUN_GAP - PART_GAP : 0} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}
           {row.connectPlan ? <ConnectPlanChoices conversationId={conversationId ?? null} {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})} continueAfter /> : null}
           {row.officePreviewRef ? <OfficePreviewCard previewRef={row.officePreviewRef} /> : null}

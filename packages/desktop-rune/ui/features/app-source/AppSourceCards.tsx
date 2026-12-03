@@ -102,12 +102,14 @@ const DraftUpdateCard = ({
   busy,
   disabled,
   placement,
+  mt,
   onUpdate,
 }: {
   draft: AppSourceDraftOffer;
   busy: boolean;
   disabled: boolean;
   placement?: "message" | "composer";
+  mt?: number;
   onUpdate: () => void;
 }) => {
   const t = useT();
@@ -126,6 +128,7 @@ const DraftUpdateCard = ({
       busy={busy}
       disabled={disabled}
       placement={placement}
+      mt={mt}
       action={{
         label: t("shell.appSource.update"),
         primary: true,
@@ -137,8 +140,10 @@ const DraftUpdateCard = ({
 
 export const AgentUpdateCard = memo(function AgentUpdateCard({
   agentId,
+  mt,
 }: {
   agentId: string;
+  mt?: number;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -157,6 +162,7 @@ export const AgentUpdateCard = memo(function AgentUpdateCard({
     return (
       <UpdateCard
         tone="update"
+        mt={mt}
         title={t("shell.appSource.updates.newVersion")}
         detail={t("shell.appSource.updating")}
         busy={pending || offer.adding}
@@ -177,6 +183,7 @@ export const AgentUpdateCard = memo(function AgentUpdateCard({
         draft={offer}
         busy={pending || offer.adding}
         disabled={blocked && !offer.adding}
+        mt={mt}
         onUpdate={() => void run(agentId, () => api.apply(offer.name))}
       />
     );
@@ -194,6 +201,7 @@ export const AgentUpdateCard = memo(function AgentUpdateCard({
   return (
     <UpdateCard
       tone={commit.undone ? "update" : "done"}
+      mt={mt}
       title={subject}
       detail={
         commit.undone

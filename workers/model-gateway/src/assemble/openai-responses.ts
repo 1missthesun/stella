@@ -81,6 +81,7 @@ export const createOpenAIResponsesAssembler = (): Assembler => {
         ok: false,
         message:
           "The model provider stream ended without a terminal response event.",
+        endedEarly: true,
       };
     }
     const failure = responsesResultFailure(terminal);

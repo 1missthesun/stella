@@ -10,6 +10,11 @@ export type AssembleOutcome =
       final?: boolean;
       /** The provider itself reported an error mid-reply (an SSE `error` chunk): nothing usable came back. */
       providerError?: boolean;
+      /**
+       * The stream closed cleanly before the provider finished the reply (no terminal event):
+       * the host dropped it, so nothing usable came back.
+       */
+      endedEarly?: boolean;
     };
 
 export type Assembler = {

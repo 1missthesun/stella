@@ -165,6 +165,7 @@ export const createOpenAICompletionsAssembler = (): Assembler => {
       return {
         ok: false,
         message: "The model provider stream carried no completion chunks.",
+        endedEarly: true,
       };
     }
     const ordered = Array.from(choices.values()).sort(
@@ -186,6 +187,7 @@ export const createOpenAICompletionsAssembler = (): Assembler => {
         ok: false,
         message:
           "The model provider stream ended before the completion finished.",
+        endedEarly: true,
       };
     }
     const body: Record<string, unknown> = {

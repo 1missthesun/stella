@@ -44,10 +44,15 @@ export const modelUnavailableText = (text: string | null | undefined): string | 
   return STELLA_COULDNT_ANSWER_MESSAGE;
 };
 
-/** The refusal names a model the user chose, so offering another model makes sense. */
+const NAMED_PATTERN = /\S is unavailable right now\. Try again in a few minutes, or (?:choose|pick) another model\./u;
+
+/**
+ * The refusal names a model the user chose, so offering another model makes sense. Takes the
+ * gateway's error as an SDK reports it or the plain sentence a client already took out of it.
+ */
 export const modelUnavailableNamesModel = (text: string | null | undefined): boolean => {
-  const plain = modelUnavailableText(text);
-  return plain !== null && plain !== STELLA_COULDNT_ANSWER_MESSAGE;
+  const plain = modelUnavailableText(text) ?? text?.trim() ?? "";
+  return plain !== STELLA_COULDNT_ANSWER_MESSAGE && NAMED_PATTERN.test(plain);
 };
 
 /**

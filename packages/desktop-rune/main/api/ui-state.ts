@@ -60,7 +60,7 @@ const keptAfterCrash = (key: string, value: string): boolean => {
 
 /**
  * `<data dir>/ui-state.open` holds the host's pid while Stella runs and goes when it quits (any
- * quit, an update's relaunch included). Found at start with another pid, the last run ended without
+ * quit, an update's relaunch included: `closeSession`, from the will-quit cleanup). Found at start with another pid, the last run ended without
  * quitting, so what it had open isn't restored.
  */
 const markSessionOpen = (store: UiStateStore, stellaDataDirPath: string) => {
@@ -88,16 +88,16 @@ const markSessionOpen = (store: UiStateStore, stellaDataDirPath: string) => {
   } catch (error) {
     console.warn(`[ui-state] couldn't write ${marker}:`, error);
   }
-  app.on("quit", () => {
+  return () => {
     try {
-      rmSync(marker, { force: true });
+      if (readFileSync(marker, "utf8").trim() === String(process.pid)) rmSync(marker, { force: true });
     } catch {}
-  });
+  };
 };
 
 export const createUiStateKvApi = (options: UiStateKvApiOptions) => {
   const store = new UiStateStore(options.stellaDataDirPath);
-  markSessionOpen(store, options.stellaDataDirPath);
+  const markSessionClosed = markSessionOpen(store, options.stellaDataDirPath);
 
   bindUiStateLocale(store);
 
@@ -130,9 +130,19 @@ export const createUiStateKvApi = (options: UiStateKvApiOptions) => {
     store.dispose();
   };
 
+  /**
+   * A clean quit's last step (the lifecycle's will-quit cleanup, which runs before `app.exit`; that
+   * path never emits `quit`): what is open is saved and the next start restores it.
+   */
+  const closeSession = () => {
+    store.flushSync();
+    markSessionClosed();
+  };
+
   return {
     store,
     dispose,
+    closeSession,
     api: {
       uiState: {
         snapshot: syncCall((): Record<string, string> => store.snapshot()),

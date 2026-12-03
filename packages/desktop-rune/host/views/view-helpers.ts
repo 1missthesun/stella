@@ -203,8 +203,11 @@ export function createViewHelpers(dataDir: () => string) {
   const helpers = new Map<string, Helper>();
   const pidDir = () => join(dataDir(), "views", "helper-pids");
   let reaper: ChildProcess | null = null;
+  /** Stopped for good (this host quit or was swapped for a new one): nothing starts again, the reaper finishes the rest. */
+  let disposed = false;
 
   const tellReaper = (line: string) => {
+    if (disposed) return;
     if (!reaper) {
       reaper = spawn(process.execPath, ["-e", REAPER], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, BUN_BE_BUN: "1" }, windowsHide: true });
       reaper.unref();
@@ -229,8 +232,10 @@ export function createViewHelpers(dataDir: () => string) {
       const file = join(pidDir(), name);
       try {
         const record = JSON.parse(readFileSync(file, "utf8")) as { pid?: number; started?: string | null; host?: number };
+        // This process's own, from the views host it replaced (a live host swap): that one's reaper stops them and deletes their records.
+        if (record.host === process.pid) continue;
         const pid = Number(record.pid);
-        const alive = Number.isInteger(pid) && pid > 0 && record.host !== process.pid && groupAlive(pid);
+        const alive = Number.isInteger(pid) && pid > 0 && groupAlive(pid);
         if (alive && record.started && startTimeOf(pid) === record.started) {
           console.error(`[views] stopping a helper an earlier Stella left running (pid ${pid})`);
           signalGroup(pid, "SIGTERM");
@@ -304,13 +309,13 @@ export function createViewHelpers(dataDir: () => string) {
 
   /** Starts the helper; `fresh` (all but a crash restart) drops an earlier run's output, so a failure shows only this one's. */
   const start = async (helper: Helper, fresh = true) => {
-    if (helper.child) return;
+    if (helper.child || disposed) return;
     if (fresh) helper.log = [];
     const generation = ++helper.generation;
     helper.state = "starting";
     helper.error = null;
     helper.port = await freePort(helper.port);
-    if (generation !== helper.generation || helper.holds === 0) return;
+    if (generation !== helper.generation || helper.holds === 0 || disposed) return;
     const data = join(dataDir(), "views", "helper-data", viewKey(helper.viewFile));
     mkdirSync(data, { recursive: true });
     // Checked at every start (opening, a crash restart, a reload of its file): only the version Stella saved runs.
@@ -444,9 +449,14 @@ export function createViewHelpers(dataDir: () => string) {
     const stem = basename(helper.viewFile).replace(VIEW_FILE_RE, "");
     const names = new Set(HELPER_EXTENSIONS.map((ext) => `${stem}.helper.${ext}`));
     let pending: ReturnType<typeof setTimeout> | null = null;
-    // Null: the App's folder was deleted and made again: a helper file there now is a new one unless it is the one running.
+    // Null: the App's folder went, or was made again: a running helper whose file is gone stops, and one held
+    // whose file is (back) there starts, unless it is already running that same file.
     helper.unwatch = watchDir(dirname(helper.viewFile), (_event, name) => {
-      if (name === null ? helper.stamp === null || stampOf(helperFileFor(helper.viewFile)) === helper.stamp : !names.has(name)) return;
+      if (name !== null && !names.has(name)) return;
+      if (name === null) {
+        const file = helperFileFor(helper.viewFile);
+        if (!file ? !helper.child : stampOf(file) === helper.stamp && (helper.child !== null || helper.holds === 0)) return;
+      }
       if (pending) clearTimeout(pending);
       pending = setTimeout(() => {
         pending = null;
@@ -482,10 +492,19 @@ export function createViewHelpers(dataDir: () => string) {
     return helper;
   };
 
+  /** Stops every helper for good: at quit, and when a live host swap replaces this views host. */
   const stopAll = () => {
+    if (disposed) return;
+    disposed = true;
     for (const helper of helpers.values()) {
       helper.unwatch?.();
       helper.unwatch = null;
+      // Starts and restarts on their way stop where they are.
+      helper.generation += 1;
+      if (helper.stopTimer) clearTimeout(helper.stopTimer);
+      helper.stopTimer = null;
+      if (helper.state === "starting") helper.ready.reject(new Error(`${basename(helper.file)} stopped: Stella's views host stopped`));
+      helper.state = "idle";
       const pid = helper.child?.pid;
       helper.child = null;
       if (pid) signalGroup(pid, "SIGTERM");

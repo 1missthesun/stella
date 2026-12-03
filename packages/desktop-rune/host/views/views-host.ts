@@ -4,7 +4,7 @@
 // so an agent's edit swaps the running view in place, and keeps the view's storage on disk. A view
 // whose file isn't on this computer (made in the cloud, by another computer, or by a task) runs from
 // the newest source the conversation carries, as on the web and the phone.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
@@ -636,12 +636,22 @@ function statusWriter(entry: { filePath: string; sourceHash: string; refs: numbe
     const text = JSON.stringify(status);
     if (text === last) return;
     last = text;
-    try {
+    const put = () => {
       if (!ready) mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       ready = true;
       const tmp = `${file}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify({ ...status, at: Date.now() } satisfies ViewStatusFile));
       renameSync(tmp, file);
+    };
+    try {
+      try {
+        put();
+      } catch (error) {
+        // Its folder in the temp folder was emptied away (a cleaner): made again once.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !ready) throw error;
+        ready = false;
+        put();
+      }
       failed = false;
     } catch (error) {
       // The view runs without it, but the `view` tool can't tell what happened: say so once.
@@ -1063,15 +1073,54 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.closeTimer.unref?.();
     }
   };
+  /**
+   * The views in the views folder saved in the last half minute (a `view` call waits seconds for its
+   * view to run), relative to it: what landed while the folder was gone and its watch not yet back.
+   */
+  const recentlySaved = (dir: string): string[] => {
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir, { recursive: true }) as string[];
+    } catch {
+      return [];
+    }
+    const since = Date.now() - 30_000;
+    return names.filter((rel) => {
+      if (!isViewPath(rel)) return false;
+      try {
+        return statSync(join(dir, rel)).mtimeMs >= since;
+      } catch {
+        return false;
+      }
+    });
+  };
+  /** The marker that tells the `view` tool a views host runs here (and draws pictures): written at start, and again if a temp cleaner removed it. */
+  const writeMarker = () => {
+    const marker = viewHostMarkerPath(dataDir());
+    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+    writeFileSync(marker, JSON.stringify({ pid: process.pid, dataDir: dataDir(), at: Date.now() } satisfies ViewHostMarker));
+  };
   let outputsWatcher: (() => void) | null = null;
   try {
     mkdirSync(outputs, { recursive: true });
     outputsWatcher = watchDir(
       outputs,
       (_event, name) => {
-        // The views folder made again: the open views in it read their files again.
+        // The views folder made again: the open views in it read their files again (one that ran from the
+        // conversation's copy runs its file now), and views saved while it was unwatched open as new ones do.
         if (name === null) {
-          for (const entry of entries.values()) if (!entry.remote && entry.filePath.startsWith(outputs + sep)) touch(entry);
+          for (const entry of [...entries.values()]) {
+            if (!entry.filePath.startsWith(outputs + sep) || entry.preview !== undefined) continue;
+            if (entry.remote) readSource(entry);
+            else touch(entry);
+          }
+          for (const rel of recentlySaved(outputs)) {
+            try {
+              preOpen(rel);
+            } catch (error) {
+              console.error(`[views] couldn't open ${rel}:`, error);
+            }
+          }
           return;
         }
         try {
@@ -1082,16 +1131,20 @@ export function createViewsHost(engine: Engine, on: On) {
       },
       { recursive: true },
     );
-    const marker = viewHostMarkerPath(dataDir());
-    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-    writeFileSync(marker, JSON.stringify({ pid: process.pid, dataDir: dataDir(), at: Date.now() } satisfies ViewHostMarker));
-    process.once("exit", () => rmSync(marker, { force: true }));
+    writeMarker();
+    process.once("exit", () => rmSync(viewHostMarkerPath(dataDir()), { force: true }));
   } catch (error) {
     console.error(`[views] can't watch ${outputs}:`, error);
   }
 
   // Pictures of views for the `view` tool: the app's window draws each one (ui/views/ViewShots.tsx).
-  const shots = createViewShots(dataDir());
+  const shots = createViewShots(dataDir(), () => {
+    try {
+      writeMarker();
+    } catch (error) {
+      console.error("[views] couldn't write the views host marker again:", error);
+    }
+  });
 
   const withEntry = (filePath: string, fn: (entry: Entry) => void) => {
     const entry = entries.get(filePath);
@@ -1306,6 +1359,8 @@ export function createViewsHost(engine: Engine, on: On) {
     dispose() {
       try { outputsWatcher?.(); } catch {}
       shots.dispose();
+      // Its helpers go with it (a live host swap): the next views host starts its own for the Apps still open.
+      helpers.stopAll();
       outputsWatcher = null;
       requestFrame.dispose();
       for (const filePath of [...entries.keys()]) {

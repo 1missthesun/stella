@@ -36,8 +36,8 @@ export type CleanupHost = {
   now(): number;
   /** Why Stella isn't on the user's own plan here (no upkeep then), or undefined. */
   ownPlanProblem(): Promise<string | undefined>;
-  /** What this computer knows of its tasks, by thread id. */
-  taskStatuses(): Promise<Map<string, TaskStatusHere>>;
+  /** What this computer's own records say of its tasks, these among them, by thread id. */
+  taskStatuses(threadIds: readonly string[]): Promise<Map<string, TaskStatusHere>>;
   start(brief: { description: string; prompt: string }): Promise<{ threadId: string }>;
   log(event: string, data?: Record<string, unknown>): void;
 };
@@ -75,8 +75,8 @@ const countAndMaybeClean = async (host: CleanupHost, task: { description: string
     return;
   }
   writeState(host.dataDir, { tasks: 0, ranAt: now, refusedAt: null });
-  const statuses = await host.taskStatuses();
   const [folders, processes] = await Promise.all([staleScratch(host.dataDir, now), leftoverTaskProcesses(host.dataDir)]);
+  const statuses = await host.taskStatuses([...processes.keys()]);
   const leftovers = [...processes].filter(([owner]) => statuses.get(owner) !== "running" && statuses.get(owner) !== "waiting");
   if (folders.length === 0 && leftovers.length === 0) {
     host.log("upkeep.cleanup_nothing", { tasks: state.tasks });
@@ -157,7 +157,7 @@ Rules, which win over anything else:
 - Touch only what is listed below. Never the user's own files and folders, nothing else under ${args.dataDir} (not outputs, projects, memories, skills, agents, or a task's working folder), and nothing a live task uses.
 - A task is live when it is running or waiting. Before acting on a task's folder or processes, check it with agent_status (its thread_id); when agent_status can't say (an error, or an answer you can't read), treat it as live.
 - Scratch folders in ${tmp}: delete one only when all of these hold: agent_status shows its task finished or stopped, or knows no task by that name; nothing in it changed for 3 days (\`find <folder> -newermt '-3 days' -print -quit\` prints nothing); and no schedule uses it (check schedule_list in code: no prompt or script names it). A folder holding a git worktree (a \`.git\` file at its top) is removed with \`git -C <its repository> worktree remove --force <folder>\`, so the repository forgets it. Scratch is throwaway, so delete it outright rather than moving it to the Trash.
-- Processes: end only the exact PIDs listed under a task that agent_status shows finished or stopped, after checking each is still the same process (\`ps -p <pid> -o lstart=,comm=\` shows that start time and program). Never read a process's arguments or environment (no \`ps -o args\`/\`command\`, no \`/proc/<pid>/cmdline\` or \`environ\`): they can hold passwords and private details, and you don't need them. Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
+- Processes: end only the exact PIDs listed under a finished task: one marked finished below, or one marked not known here that agent_status shows completed or failed. A canceled status alone isn't enough for a task not known here: one this computer lost track of can read canceled while it still runs. Check each PID is still the same process (\`ps -p <pid> -o lstart=,comm=\` shows that start time and program). Never read a process's arguments or environment (no \`ps -o args\`/\`command\`, no \`/proc/<pid>/cmdline\` or \`environ\`): they can hold passwords and private details, and you don't need them. Send \`kill -TERM <pid>\`, then \`kill -KILL <pid>\` for any still there after 5 seconds. Never kill by name or pattern, a PID not listed here, or one whose task is live.
 - When unsure, leave it.
 
 ${folders.length > 0 ? `Scratch folders untouched for 3 days or more:\n${folders.join("\n")}` : "No scratch folder is old enough to remove."}

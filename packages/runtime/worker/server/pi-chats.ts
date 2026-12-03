@@ -508,11 +508,18 @@ const computerCleanupAfter = (
       dataDir: session.config.get().stellaDataDirPath,
       now: () => Date.now(),
       ownPlanProblem: async () => await (await piChatsFor(session, hostBus)).ownPlanProblem(),
-      taskStatuses: async () => {
-        const { agents } = await (await piChatsFor(session, hostBus)).agents(agent.conversationId);
-        return new Map(
+      taskStatuses: async (threadIds) => {
+        const chats = await piChatsFor(session, hostBus);
+        const { agents } = await chats.agents(agent.conversationId);
+        const statuses = new Map<string, TaskStatusHere>(
           agents.map((task) => [task.threadId, task.waitingFor ? "waiting" : UPKEEP_STATUS[task.status]] as const),
         );
+        for (const threadId of threadIds) {
+          if (statuses.has(threadId)) continue;
+          const here = await chats.agentStatus(threadId).catch(() => undefined);
+          if (here) statuses.set(threadId, here.status === "running" || here.status === "waiting" ? here.status : "finished");
+        }
+        return statuses;
       },
       start: async (brief) =>
         await (await piChatsFor(session, hostBus)).startAgent(agent.conversationId, {
@@ -1131,25 +1138,24 @@ const piAgentStanding = async (
   session: OpenSession,
   hostBus: HostBus.Interface,
   threadId: string,
-): Promise<import("../../kernel/runner/computer-agent-reconcile.js").ComputerAgentStanding | undefined> => {
+): Promise<import("../../kernel/runner/computer-agent-reconcile.js").ComputerAgentStanding | "missing" | undefined> => {
   const file = path.join(session.config.get().stellaDataDirPath, "agent", "threads.json");
-  if (!existsSync(file)) return undefined;
+  if (!existsSync(file)) return "missing";
   try {
     const index = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    if (typeof index[threadId] !== "string") return undefined;
+    if (typeof index[threadId] !== "string") return "missing";
   } catch {
     return undefined;
   }
   const status = await (await piChatsFor(session, hostBus)).agentStatus(threadId);
-  return (
-    status && {
-      status: status.status,
-      attempt: status.attempt,
-      ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : status.status === "error" && status.error ? { error: status.error } : {}),
-      ...(status.lastText ? { lastText: status.lastText } : {}),
-      ...(status.waitingFor ? { waitingFor: status.waitingFor } : {}),
-    }
-  );
+  if (!status) return "missing";
+  return {
+    status: status.status,
+    attempt: status.attempt,
+    ...(status.status === "canceled" ? { error: AGENT_STOPPED_REASON } : status.status === "error" && status.error ? { error: status.error } : {}),
+    ...(status.lastText ? { lastText: status.lastText } : {}),
+    ...(status.waitingFor ? { waitingFor: status.waitingFor } : {}),
+  };
 };
 
 const reconciling = new WeakMap<OpenSession, Promise<void>>();

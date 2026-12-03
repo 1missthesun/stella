@@ -350,7 +350,7 @@ export type RunnerPublicApi = {
     reconcile: (
       elsewhere: (
         threadId: string,
-      ) => Promise<import("./computer-agent-reconcile.js").ComputerAgentStanding | undefined>,
+      ) => Promise<import("./computer-agent-reconcile.js").ComputerAgentStanding | "missing" | undefined>,
     ) => Promise<{ settled: string[] }>;
   };
   agentThreads: {

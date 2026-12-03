@@ -1960,7 +1960,15 @@ export function stellaAgents(host: StellaAgentsHost) {
     const { parentConversationId, depth, description, runsOn, placement } = args;
     const state = await tx.doc(StellaAgentsDoc, parentConversationId);
     const prior = state.calls[args.callKey];
-    if (prior) return { threadId: prior.threadId, existing: true };
+    if (prior) {
+      const placedBack = args.adoptAs ? state.agents[prior.threadId] : undefined;
+      // Placed back here after a move away: it runs here again, so lookups walk into it.
+      if (placedBack && placedBack.conversationId >= 0 && runsElsewhere(placedBack)) {
+        placedBack.placedAs = args.adoptAs!;
+        runsHereAgain(placedBack);
+      }
+      return { threadId: prior.threadId, existing: true };
+    }
     const known = args.adoptAs && args.threadId ? state.agents[args.threadId] : undefined;
     if (known && known.conversationId >= 0 && args.adoptAs) {
       known.placedAs = args.adoptAs;
@@ -2938,9 +2946,21 @@ export function stellaAgents(host: StellaAgentsHost) {
     return { self, root, top, ...(parentThreadId ? { parentThreadId } : {}) };
   };
 
-  const agentTree = async (reader: Pick<ToolExecutionApi, "snapshot">, root: ConversationId, context: Context): Promise<TreeAgent[]> => {
+  /**
+   * Every agent recorded under `root`. With `here`, it also goes into the conversation a task that runs elsewhere still
+   * has on this computer: a task placed back here runs its turns, and starts its helpers, in that conversation.
+   */
+  const agentTree = async (
+    reader: Pick<ToolExecutionApi, "snapshot">,
+    root: ConversationId,
+    context: Context,
+    options: { here?: boolean } = {},
+  ): Promise<TreeAgent[]> => {
     const found: TreeAgent[] = [];
+    const seen = new Set<number>();
     const visit = async (conversationId: ConversationId, parentThreadId: string | undefined, depth: number) => {
+      if (seen.has(conversationId)) return;
+      seen.add(conversationId);
       const state = await reader.snapshot(StellaAgentsDoc, conversationId, context);
       const calls = Object.values(state?.calls ?? {});
       for (const [threadId, record] of Object.entries(state?.agents ?? {})) {
@@ -2953,7 +2973,9 @@ export function stellaAgents(host: StellaAgentsHost) {
           given: given.length,
           reports: given.some((call) => call.reporter >= 0),
         });
-        if (!record.remote && depth < MAX_AGENT_DEPTH) await visit(record.conversationId as ConversationId, threadId, depth + 1);
+        if ((!record.remote || options.here) && record.conversationId >= 0 && depth < MAX_AGENT_DEPTH) {
+          await visit(record.conversationId as ConversationId, threadId, depth + 1);
+        }
       }
     };
     await visit(root, undefined, 1);
@@ -3789,7 +3811,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   };
 
   const treeAgent = async (harness: Harness, threadId: string, context: Context): Promise<TreeAgent | undefined> =>
-    (await agentTree(harness, (await harness.root(context)).id, context)).find((agent) => agent.threadId === threadId);
+    (await agentTree(harness, (await harness.root(context)).id, context, { here: true })).find((agent) => agent.threadId === threadId);
 
   const stopAgentByThread = async (
     harness: Harness,

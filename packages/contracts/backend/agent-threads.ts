@@ -443,6 +443,9 @@ export type AgentThreadCalls = {
   };
 };
 
+/** Why a computer settles a task it can't find running there: a guess, which that computer's own later outcome replaces. */
+export const INTERRUPTED_AGENT_REASON = "Interrupted: this computer is no longer running this agent.";
+
 export type ComputerThreadRecord = {
   threadId: string;
   status: "running" | "completed" | "error" | "canceled";

@@ -1,4 +1,5 @@
 import type { Tokens } from "../../theme/tokens";
+import { lookState } from "../store";
 import type { ElementStyler } from "../types";
 
 /**
@@ -60,6 +61,14 @@ export const stylerOf = (_: Tokens): ElementStyler => stylerFor(presence, presen
 let fadeDone: ReturnType<typeof setTimeout> | undefined;
 
 /**
+ * The app has one element styler, and it belongs to whichever look is worn: Horizon restyles only
+ * while it is that look, so a fade begun as it is taken off never lands on the look that follows.
+ */
+function restyle(styler: ElementStyler) {
+  if (lookState().worn === "horizon") host()?.setElementStyler?.(styler);
+}
+
+/**
  * Steps the interface back to `level` (1 brings it forward again). The engine keeps drawing frames
  * for as long as an element carries a `loop`, finished or not, so the fade is taken off once it has run.
  */
@@ -67,8 +76,8 @@ export function setPresence(level: number) {
   if (level === presence) return;
   const from = presence;
   presence = level;
-  host()?.setElementStyler?.(stylerFor(level, from));
   clearTimeout(fadeDone);
-  fadeDone = setTimeout(() => host()?.setElementStyler?.(stylerFor(level, level)), (level < from ? SLOW : QUICK).period * 1000 + 150);
+  restyle(stylerFor(level, from));
+  fadeDone = setTimeout(() => restyle(stylerFor(level, level)), (level < from ? SLOW : QUICK).period * 1000 + 150);
   for (const listener of listeners) listener();
 }

@@ -2,7 +2,7 @@ import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailabl
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, lit, obj, opt, str } from "@earendil-works/pi-schema";
-import { AgentDoc, AssistantEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
+import { AgentDoc, AssistantEntry, CompactionEntry, configure, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, ResetEntry, ToolResultEntry, ToolTask, type ConversationHandle, type ConversationId, type EntryId, type Harness, type Tx, type LiveState, type ModelRef, type TaskRuntime, type ToolExecutionApi, type RunFailureReason, type SettledSubmissionRecord, type SubmissionId } from "@earendil-works/pi-durable";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   agentDirectoryEntry,
@@ -78,6 +78,13 @@ import {
   type CurrentToolCall,
 } from "@stella/contracts/long-tool-call";
 import {
+  LONG_RUN_STALL_CHECK_MS,
+  longRunCheckInAt,
+  longRunCheckInText,
+  longRunProgressOf,
+  STALLED_RESETS_TOLD,
+} from "@stella/contracts/long-run";
+import {
   isSafeguardBlock,
   isSafeguardBlockText,
   safeguardModelLabel,
@@ -114,6 +121,7 @@ import {
   type StellaPlacement,
 } from "./placement.ts";
 import { boundedReplay } from "./doc-checkpoint.ts";
+import { contextGaugeOf } from "./context-gauge.ts";
 import { runFailureText } from "./conversation-events.ts";
 import { firstEntryAt, keptPerTranscript } from "./transcript-digests.ts";
 
@@ -1320,9 +1328,11 @@ export function stellaAgents(host: StellaAgentsHost) {
         let ownSubmission: unknown;
         let switchesAtSubmit = 0;
         let placementChanged = false;
+        let longRun: (() => void) | undefined;
         try {
           try {
             await host.beginAgentRun?.(run, context);
+            longRun = await watchLongRun(agentConversationId, runStartedAt, context);
             const agent = await runtime.conversation(agentConversationId, context);
             if (!agent) throw new Error(`Agent ${threadId} no longer exists.`);
             const model = host.ensureModel ? (await runtime.snapshot(AgentDoc, agentConversationId, context))?.model : undefined;
@@ -1617,6 +1627,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             return idle();
           }, context);
         } finally {
+          longRun?.();
           host.agentLog?.kick(agentConversationId);
           // Not admitted because it no longer runs here: this delivery goes round again, so no run of it ended.
           if (!placementChanged) await host.endAgentRun?.(run, context, end);
@@ -2414,6 +2425,18 @@ export function stellaAgents(host: StellaAgentsHost) {
     },
   });
 
+  /** A task's tool results end with a one-line context gauge (see `contextGaugeOf`); Stella's own never do. */
+  const contextGaugeHook = hook(ToolTask, {
+    afterTool: async (call, result, api, context) => {
+      if (call.parent || result.control) return undefined;
+      const role = await api.snapshot(StellaAgentDoc, api.conversationId, context).catch(() => undefined);
+      if (!role?.threadId || role.agentType === "orchestrator") return undefined;
+      const gauge = await contextGaugeOf(api, context).catch(() => undefined);
+      if (!gauge) return undefined;
+      return { ...result, diagnostics: [...(result.diagnostics ?? []), { severity: "info" as const, code: "context_gauge", message: gauge }] };
+    },
+  });
+
   /**
    * A task's tool call that runs past `LONG_TOOL_CALL_MS` (other than one waiting on the user) wakes whoever started the
    * task, once per call, with what `agent_status` shows for it: the starter decides whether to stop and resume it. The
@@ -2492,7 +2515,22 @@ export function stellaAgents(host: StellaAgentsHost) {
       call,
       ...(slot.output ? { output: slot.output } : {}),
     });
-    const key = `long-call:${threadId}:${callId}`;
+    await tellStarter(harness, conversationId, self, `long-call:${threadId}:${callId}`, callId, text, context);
+  };
+
+  /**
+   * Sends an automatic notice about one of the starter's tasks to that starter: Stella, through her own route, or the
+   * lead that started it, as a helper's note would go.
+   */
+  const tellStarter = async (
+    harness: Harness,
+    conversationId: ConversationId,
+    self: StellaAgentRole,
+    key: string,
+    callId: string,
+    text: string,
+    context: Context,
+  ): Promise<void> => {
     const reader = { conversationId, snapshot: harness.snapshot.bind(harness) };
     const { root, parentThreadId } = await chainOf(reader, context);
     const stellaThread = await host.directory?.conversationId(context).catch(() => undefined);
@@ -2536,6 +2574,99 @@ export function stellaAgents(host: StellaAgentsHost) {
       return;
     }
     await host.directory?.message({ key, to: lead, text, from }, context);
+  };
+
+  const LONG_RUN_SCAN_PAGE = 500;
+  const LONG_RUN_SCAN_LIMIT = 20_000;
+
+  /** What a task did since `after`: its tool results and its context handoffs and compactions, in order. */
+  const runMarks = async (harness: Harness, conversationId: ConversationId, after: EntryId | undefined, context: Context) =>
+    await harness.commit(async (tx) => {
+      const marks: Array<"tool" | "reset"> = [];
+      let cursor: Parameters<typeof tx.scanEntries>[2];
+      let seen = 0;
+      do {
+        const page = await tx.scanEntries(
+          { conversationId, order: "ascending", ...(after !== undefined ? { minEntryId: after } : {}) },
+          LONG_RUN_SCAN_PAGE,
+          cursor,
+        );
+        for (const entry of page.items) {
+          if (after !== undefined && entry.id <= after) continue;
+          if (entry.kind === ToolResultEntry.kind) marks.push("tool");
+          else if (entry.kind === CompactionEntry.kind || (entry.kind === ResetEntry.kind && entry.model?.length)) marks.push("reset");
+        }
+        seen += page.items.length;
+        cursor = page.next;
+      } while (cursor !== undefined && seen < LONG_RUN_SCAN_LIMIT);
+      return marks;
+    }, context);
+
+  /**
+   * Watches one run of a task for as long as it lasts: its starter hears when it has worked without a break for an hour
+   * (then at 2, 4 and 8 hours, and every 8 hours after), and once if its context keeps resetting with almost no tool
+   * calls in between. Nothing is stopped; the starter decides. Returns the stop for when the run ends.
+   */
+  const watchLongRun = async (
+    agentConversationId: ConversationId,
+    startedAt: number,
+    context: Context,
+  ): Promise<(() => void) | undefined> => {
+    const harness = boundHarness;
+    if (!harness) return undefined;
+    const self = await roleOf(harness, agentConversationId, context).catch(() => undefined);
+    const threadId = self?.threadId;
+    if (!self || !threadId || self.agentType === "orchestrator") return undefined;
+    const after = await harness
+      .commit(async (tx) => (await tx.scanEntries({ conversationId: agentConversationId, order: "descending" }, 1)).items[0]?.id, context)
+      .catch(() => undefined);
+    let ended = false;
+    let checkIns = 0;
+    let stallTold = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async (): Promise<void> => {
+      const ranMs = Date.now() - startedAt;
+      const index = checkIns;
+      const due = ranMs >= longRunCheckInAt(index);
+      // Counted as soon as it is due, so a check-in that can't be sent is skipped rather than retried at once.
+      if (due) checkIns += 1;
+      if (!due && stallTold) return;
+      const progress = longRunProgressOf(await runMarks(harness, agentConversationId, after, BACKGROUND_CONTEXT));
+      const stalled = !stallTold && progress.stalledResets >= STALLED_RESETS_TOLD;
+      if (!due && !stalled) return;
+      if (ended) return;
+      const role = await roleOf(harness, agentConversationId, BACKGROUND_CONTEXT);
+      const home = role.parentConversationId as ConversationId | undefined;
+      const record = home === undefined ? undefined : (await harness.snapshot(StellaAgentsDoc, home, BACKGROUND_CONTEXT))?.agents[threadId];
+      if (record && wasStopped(record)) return;
+      if (stalled) stallTold = true;
+      const text = longRunCheckInText({
+        threadId,
+        description: role.description ?? record?.description ?? threadId,
+        ranMs,
+        progress,
+        ...(stalled ? { stalled: true } : {}),
+      });
+      const key = `long-run:${threadId}:${startedAt}:${stalled ? "stalled" : index}`;
+      await tellStarter(harness, agentConversationId, role, key, key, text, BACKGROUND_CONTEXT);
+    };
+    const arm = () => {
+      if (ended) return;
+      const untilDue = Math.max(0, startedAt + longRunCheckInAt(checkIns) - Date.now());
+      timer = setTimeout(() => {
+        void tick()
+          .catch((error: unknown) => {
+            console.warn("[stella-agents] checking in on a long run failed", { threadId, error });
+          })
+          .finally(arm);
+      }, stallTold ? untilDue : Math.min(untilDue, LONG_RUN_STALL_CHECK_MS));
+      (timer as { unref?: () => void }).unref?.();
+    };
+    arm();
+    return () => {
+      ended = true;
+      clearTimeout(timer);
+    };
   };
 
   const settleNotes = async (tx: Tx, agentConversationId: ConversationId): Promise<StellaPendingNote[]> => {
@@ -4786,7 +4917,7 @@ export function stellaAgents(host: StellaAgentsHost) {
   const extension = defineExtension({
     name: STELLA_AGENTS_EXTENSION,
     tasks: [Anchor, Reporter],
-    hooks: [endedCommandsHook, longCallHook],
+    hooks: [endedCommandsHook, longCallHook, contextGaugeHook],
     wraps: stellaFirstWraps({ tellStella }),
     tools: [
       spawnAgent,

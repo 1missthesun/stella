@@ -18,7 +18,6 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   CONTEXT_HANDOFF_NOTES_MAX_CHARS,
-  CONTEXT_SIZE_DIAGNOSTIC,
   contextHandoffNotesRequest,
   contextHandoffText,
   contextHandoffThreshold,
@@ -28,6 +27,7 @@ import {
 import { StellaAgentDoc } from "./agent-doc.ts";
 import { runningHelpers } from "./agents.ts";
 import { isPiCompactionBoundary } from "./handover.ts";
+import { CLI_WINDOW_FLOOR, contextSizeOf } from "./context-gauge.ts";
 
 /**
  * Self-written context handoffs, in the background.
@@ -41,7 +41,6 @@ import { isPiCompactionBoundary } from "./handover.ts";
  */
 export const STELLA_HANDOFF_EXTENSION = "stella-handoff";
 
-const CLI_WINDOW_FLOOR = 10_000_000;
 const ENTRY_SCAN_PAGE = 200;
 const TURN_SCAN_LIMIT = 2_000;
 /** The part a handoff would replace must be at least this share of the threshold, so a fresh context isn't handed on. */
@@ -56,15 +55,7 @@ export type StellaHandoffHost = {
   report?(error: unknown): void;
 };
 
-export const contextSizeOf = (message: AssistantMessage): { tokens: number; window?: number } | undefined => {
-  const details = message.diagnostics?.findLast((diagnostic) => diagnostic.type === CONTEXT_SIZE_DIAGNOSTIC)?.details;
-  const tokens = details?.tokens;
-  if (typeof tokens !== "number" || !(tokens > 0)) return undefined;
-  // Measured on a CLI session still holding context a newer boundary replaced: it says nothing about this one.
-  if (details?.stale === true) return undefined;
-  const window = details?.window;
-  return { tokens, ...(typeof window === "number" && window > 0 ? { window } : {}) };
-};
+export { contextSizeOf };
 
 const textOf = (message: Message | undefined): string => {
   if (!message || message.role === "assistant") return "";

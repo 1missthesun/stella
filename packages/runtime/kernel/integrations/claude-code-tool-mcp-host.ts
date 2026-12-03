@@ -181,6 +181,8 @@ export type ClaudeCodeToolMcpHost = {
 
 export type CreateClaudeCodeToolMcpHostOptions = {
   tools: readonly ToolMetadata[];
+  /** A line added to each of Claude Code's own tool results (its PostToolUse hook), such as the context gauge. */
+  postToolUseNote?: () => string | undefined;
   identityScope?: string;
   allowLegacyImagePathReopen?: boolean;
   progressHeartbeatMs?: number;
@@ -934,8 +936,10 @@ export const createClaudeCodeToolMcpHost = async (
     const answer =
       (body as { hook_event_name?: unknown } | null)?.hook_event_name === "PreToolUse"
         ? claudeCodePreToolUseHookResponse(body)
-        : await claudeCodePostToolUseHookResponse(body, (name) =>
-            resolveStellaName(name) !== undefined || name.startsWith("mcp__"),
+        : await claudeCodePostToolUseHookResponse(
+            body,
+            (name) => resolveStellaName(name) !== undefined || name.startsWith("mcp__"),
+            options.postToolUseNote?.(),
           );
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(answer));

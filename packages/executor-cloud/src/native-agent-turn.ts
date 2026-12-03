@@ -56,6 +56,7 @@ import {
   backgroundTaskListOf,
   buildClaudeCodeInterruptRequest,
   CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW,
+  CLAUDE_CODE_LONG_RUN_ENV,
   claudeCodeNativeToolMatcher,
   ClaudeCodeCompactionLoopError,
   claudeCodeSubscriptionLimitOf,
@@ -63,7 +64,7 @@ import {
   isClaudeCodeApiErrorMessage,
   isClaudeCodeVisibleOutputNudge,
   isRejectedThinkingSignatureError,
-  MAX_COMPACTIONS_PER_TURN,
+  MAX_STALLED_COMPACTIONS,
 } from "@stella/runtime/kernel/integrations/claude-code-session-runtime.js";
 import { resolveExternalCliPath } from "@stella/node-shared/integrations/external-cli-resolution.js";
 import { prepareCloudClaudeCli } from "./claude-cli.js";
@@ -92,6 +93,7 @@ import { pruneAgentHistory } from "./prune-history.js";
 import { createNativeTranscript } from "./native-transcript.js";
 import { claudeCodeTranscript } from "@stella/runtime/kernel/integrations/claude-code-transcript.js";
 import { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT_MS } from "@stella/runtime/kernel/integrations/claude-code-mcp-timeouts.js";
+import { CLAUDE_CODE_GUARDED_SHELL_TOOLS } from "@stella/runtime/kernel/integrations/claude-code-output-redaction.js";
 import {
   assertFreshNativeState,
   assertNativeState,
@@ -651,6 +653,7 @@ export const buildClaudeChildEnv = (options: {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     [CLAUDE_CODE_PLAIN_TOOL_NAMES_ENV]: "1",
+    ...CLAUDE_CODE_LONG_RUN_ENV,
   };
   delete childEnv.ANTHROPIC_BASE_URL;
   delete childEnv.ANTHROPIC_API_KEY;
@@ -729,6 +732,22 @@ export const buildCloudClaudeTakeoverArgs = (options: {
     ...(options.postToolUseHookCommand && (options.nativeTools ?? []).length > 0
       ? {
           hooks: {
+            ...((options.nativeTools ?? []).includes(CLAUDE_CODE_GUARDED_SHELL_TOOLS)
+              ? {
+                  PreToolUse: [
+                    {
+                      matcher: CLAUDE_CODE_GUARDED_SHELL_TOOLS,
+                      hooks: [
+                        {
+                          type: "command",
+                          command: options.postToolUseHookCommand,
+                          timeout: 15,
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : {}),
             PostToolUse: [
               {
                 matcher: claudeCodeNativeToolMatcher(options.stellaToolNames),
@@ -1228,7 +1247,7 @@ export const runCloudClaude = async (options: {
     let llmCalls = 0;
     let initialized = resume;
     let compacting = false;
-    let compactions = 0;
+    let stalledCompactions = 0;
     let quieted: Error | undefined;
     let lastEntryUuid: string | undefined;
     let quietResumeAt: string | undefined;
@@ -1475,9 +1494,9 @@ export const runCloudClaude = async (options: {
         if (status) {
           if (status.state === "compacting" && !compacting) {
             compacting = true;
-            compactions += 1;
+            stalledCompactions += 1;
             if (
-              compactions > MAX_COMPACTIONS_PER_TURN &&
+              stalledCompactions > MAX_STALLED_COMPACTIONS &&
               !cancellation.aborted
             ) {
               const loop = new ClaudeCodeCompactionLoopError();
@@ -1495,6 +1514,7 @@ export const runCloudClaude = async (options: {
           return;
         }
         if (type === "assistant") {
+          if (event.parent_tool_use_id == null) stalledCompactions = 0;
           markTurnStep("claudeFirstAssistant");
           const content = (event.message as { content?: unknown } | undefined)?.content;
           if (

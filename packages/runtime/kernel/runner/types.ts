@@ -196,6 +196,11 @@ export type RunnerContext = {
       sessionId: string,
     ) => import("../tools/shell.js").ShellExitSnapshot | null;
     releaseShellExit: (sessionId: string) => void;
+    watchShellIdle: (
+      sessionId: string,
+      onIdle: (notice: import("../shared/command-idle-watch.js").CommandIdleNotice) => void,
+    ) => () => void;
+    readRunningShell: (sessionId: string) => import("../tools/shell.js").RunningShellSnapshot | null;
     listRunningTaskShells: () => import("../tools/shell.js").RunningTaskShell[];
     onTaskShellsChanged: (listener: (() => void) | undefined) => void;
     killAllShells: () => Promise<void>;

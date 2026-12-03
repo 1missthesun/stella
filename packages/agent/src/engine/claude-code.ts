@@ -452,7 +452,17 @@ const messageKey = (message: Message): string | undefined => {
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[...truncated]` : text);
 
 const backgroundWakeText = (wake: ClaudeCodeBackgroundWake): string =>
-  wake.tasks.every((task) => task.status === "stopped")
+  wake.tasks.every((task) => task.status === "stuck")
+    ? [
+        wake.tasks.length === 1
+          ? "[wake: a command you left running in the background looks stuck.]"
+          : `[wake: ${wake.tasks.length} commands you left running in the background look stuck.]`,
+        "",
+        ...wake.tasks.map((task) => `- ${task.summary}${task.outputFile ? `\n  Output: ${task.outputFile}` : ""}`),
+        "",
+        "You were resumed for this. Look at it, stop it or leave it running, and carry on with the work.",
+      ].join("\n")
+    : wake.tasks.every((task) => task.status === "stopped")
     ? [
         "[wake: background work you left running was stopped before it finished, so it will not report.]",
         "",

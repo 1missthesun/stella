@@ -266,7 +266,7 @@ const desktopTransport = (session: OpenSession): ClaudeCodeTransport => {
         ...(spec.fork ? { forkSession: true } : {}),
         ...(spec.textOnly ? { denyTools: true } : {}),
         ...(ref.role === "worker" ? { autoCompactWindowTokens: CLAUDE_CODE_AGENT_AUTO_COMPACT_WINDOW } : {}),
-        ...(ref.role === "worker" ? { idleCloseMs: TASK_PROCESS_IDLE_CLOSE_MS } : {}),
+        ...(ref.role === "worker" ? { idleCloseMs: TASK_PROCESS_IDLE_CLOSE_MS, contextGauge: true } : {}),
         abortSignal: spec.signal,
         holdOnUsageLimit: true,
         holdOnLoginRequired: true,

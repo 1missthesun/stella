@@ -13,7 +13,7 @@ import {
   HeadTailOutputBuffer,
   RAW_SHELL_OUTPUT_MAX_BYTES,
 } from "../head-tail-output-buffer.js";
-import { forkAbortTimer, runToolEffect } from "../effect-runtime.js";
+import { runToolEffect } from "../effect-runtime.js";
 import { acquireAbortLatch } from "../../agent-core/abort-bridge.js";
 import { watchChildStdio } from "../../shared/child-stdio.js";
 import { sanitizeToolVisibleText } from "../safety.js";
@@ -121,8 +121,8 @@ type PrunedShellSession = {
 };
 
 export const MAX_RETAINED_COMPLETED_SHELLS = 64;
-export const SHELL_MAX_LIFETIME_MS = 2 * 60 * 60_000;
-const SHELL_LIFETIME_REACHED = `\n[Stopped: it ran for ${SHELL_MAX_LIFETIME_MS / 3_600_000} hours, the longest a command may run. To keep something running longer, start it detached (\`nohup … &\`) and stop it yourself when you're done.]\n`;
+/** How long a finished command whose task hasn't heard about it yet is kept for that task. */
+export const UNTOLD_EXIT_KEPT_MS = 2 * 60 * 60_000;
 const MAX_PRUNED_SESSION_RECEIPTS = 16;
 export const COMPLETED_SHELL_TTL_MS = 30 * 60_000;
 export const PRUNED_SHELL_RECEIPT_TTL_MS = 10 * 60_000;
@@ -176,7 +176,7 @@ export const pruneCompletedShellSessions = (
     const expired = now - completedAt >= COMPLETED_SHELL_TTL_MS;
     if (!expired && retainedCompleted <= MAX_RETAINED_COMPLETED_SHELLS) break;
     if (record.pendingInteractions > 0) continue;
-    if (record.untold && now - completedAt < SHELL_MAX_LIFETIME_MS) continue;
+    if (record.untold && now - completedAt < UNTOLD_EXIT_KEPT_MS) continue;
 
     retainPrunedSessionReceipt(state, record, now);
     state.shells.delete(record.id);
@@ -376,6 +376,40 @@ export const releaseShellExit = (
 ): void => {
   const record = state.shells.get(sessionId);
   if (record) record.untold = true;
+};
+
+export type RunningShellSnapshot = {
+  sessionId: string;
+  command: string;
+  cwd: string;
+  startedAt: number;
+  pid?: number;
+  /** Bytes the command has printed so far. */
+  printed: number;
+  tail: string;
+};
+
+const SHELL_TAIL_LINES = 15;
+const SHELL_TAIL_CHARS = 1_500;
+
+export const readRunningShell = (
+  state: ShellState,
+  sessionId: string,
+): RunningShellSnapshot | null => {
+  const record = state.shells.get(sessionId);
+  if (!record?.running) return null;
+  const pid = record.child?.pid ?? record.pty?.process.pid;
+  const lines = sanitizeToolVisibleText(record.outputBuffer.snapshot().text).trimEnd().split("\n");
+  const tail = lines.slice(-SHELL_TAIL_LINES).join("\n");
+  return {
+    sessionId: record.id,
+    command: record.command,
+    cwd: record.cwd,
+    startedAt: record.startedAt,
+    ...(pid ? { pid } : {}),
+    printed: record.outputCursorBytes,
+    tail: tail.length > SHELL_TAIL_CHARS ? tail.slice(-SHELL_TAIL_CHARS) : tail,
+  };
 };
 
 export type RunningTaskShell = {
@@ -685,11 +719,8 @@ export const startShell = (
     onActivity?.(record, delta);
   };
 
-  let cancelLifetime = () => {};
-
   const finish = (exitCode: number | null) => {
     if (!record.running) return;
-    cancelLifetime();
     record.running = false;
     record.exitCode = exitCode;
     record.completedAt = Date.now();
@@ -840,13 +871,6 @@ export const startShell = (
     child.on("close", (code) => finish(code ?? null));
   }
 
-  if (record.running) {
-    cancelLifetime = forkAbortTimer(SHELL_MAX_LIFETIME_MS, () => {
-      if (!record.running) return;
-      append(SHELL_LIFETIME_REACHED, true);
-      void record.kill();
-    });
-  }
   state.shells.set(id, record);
   return record;
 };

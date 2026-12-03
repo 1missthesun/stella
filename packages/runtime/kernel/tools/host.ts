@@ -30,12 +30,14 @@ import {
   claimShellExit,
   listRunningTaskShells,
   listUntoldTaskShells,
+  readRunningShell,
   releaseShellExit,
   shutdownManagedShells,
   waitForShellExit,
   watchShellExit,
   type ShellState,
 } from "./shell.js";
+import { createCommandIdleWatch, type CommandIdleNotice } from "../shared/command-idle-watch.js";
 import { registerExtensionToolHandlers } from "./registry.js";
 import { buildBuiltinTools } from "./defs/index.js";
 import { AGENT_CONTROL_TOOL_NAMES } from "./defs/agent-orchestration-def.js";
@@ -717,6 +719,21 @@ export const createToolHost = ({
 
   const killAllShells = () => shutdownManagedShells(shellState);
 
+  const commandIdle = createCommandIdleWatch({
+    report: (error) => console.warn("[shell] checking a background command's processes failed", error),
+  });
+  const watchShellIdle = (sessionId: string, onIdle: (notice: CommandIdleNotice) => void): (() => void) => {
+    if (!shellState.shells.get(sessionId)?.running) return () => {};
+    return commandIdle.watch(
+      {
+        key: sessionId,
+        pid: () => readRunningShell(shellState, sessionId)?.pid,
+        outputMark: () => shellState.shells.get(sessionId)?.outputCursorBytes ?? 0,
+      },
+      onIdle,
+    );
+  };
+
   const stopTaskShell = async (sessionId: string) => {
     const shell = shellState.shells.get(sessionId);
     if (!shell) return;
@@ -731,6 +748,7 @@ export const createToolHost = ({
   const shutdown = () => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
+      commandIdle.dispose();
       await shutdownManagedShells(shellState);
       if (nodeReplRegistryPromise) {
         const registry = await nodeReplRegistryPromise.catch(() => null);
@@ -805,6 +823,8 @@ export const createToolHost = ({
       watchShellExit(shellState, sessionId, listener),
     listUntoldTaskShells: (agentId: string) => listUntoldTaskShells(shellState, agentId),
     claimShellExit: (sessionId: string) => claimShellExit(shellState, sessionId),
+    watchShellIdle,
+    readRunningShell: (sessionId: string) => readRunningShell(shellState, sessionId),
     releaseShellExit: (sessionId: string) => releaseShellExit(shellState, sessionId),
     releaseAgentComputerSessions: (agentId: string) =>
       nodeReplRegistryPromise

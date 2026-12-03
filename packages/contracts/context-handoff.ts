@@ -28,14 +28,12 @@ export const CONTEXT_HANDOFF_NOTES_DESCRIPTION = "Your handoff notes, plain text
 export const CONTEXT_HANDOFF_PREFIX =
   "[Context handoff] Your earlier context was replaced by the notes below, which you wrote just before the switch. Older messages are no longer in your context; search this conversation's history when you need one.";
 
-const HANDOFF_FRACTION = 0.6;
+const HANDOFF_FRACTION = 0.8;
 const HANDOFF_MAX_TOKENS = 500_000;
 const HANDOFF_MIN_WINDOW = 32_000;
-const OFFERED_FRACTION = 0.5;
 const NUDGE_STEP_FRACTION = 0.05;
 
 export const CONTEXT_HANDOFF_NOTES_MAX_CHARS = 60_000;
-export const CONTEXT_HANDOFFS_PER_TURN = 2;
 
 const ATTACHED_TASK_MAX_CHARS = 4_000;
 const ATTACHED_TASK_LABEL = "Your original brief, as first given. Your notes above say what is done or superseded.";
@@ -52,8 +50,6 @@ export const contextHandoffThreshold = (window: number, override?: number): numb
   return Math.min(Math.floor(window * HANDOFF_FRACTION), HANDOFF_MAX_TOKENS);
 };
 
-export const contextHandoffOffered = (tokens: number, threshold: number): boolean => tokens >= threshold * OFFERED_FRACTION;
-
 export const parseHandoffTokens = (value: unknown): number | undefined => {
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : Number.NaN;
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
@@ -62,6 +58,27 @@ export const parseHandoffTokens = (value: unknown): number | undefined => {
 export const isContextHandoffText = (text: string): boolean => text.startsWith(CONTEXT_HANDOFF_PREFIX);
 
 const kilo = (tokens: number): string => `${Math.round(tokens / 1000)}k`;
+
+const elapsedText = (ms: number): string => {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+};
+
+/**
+ * The one-line live gauge appended to a task's tool results: how full its context is and how long its run has gone.
+ * It rides on the newest tool result, so the cached prefix (system prompt and earlier messages) never changes.
+ */
+export const contextGaugeLine = (args: { tokens: number; window?: number; elapsedMs?: number }): string | undefined => {
+  if (!(args.tokens > 0)) return undefined;
+  const parts =
+    args.window !== undefined && args.window > 0
+      ? [`${Math.min(100, Math.round((args.tokens / args.window) * 100))}%`, `${kilo(args.tokens)}/${kilo(args.window)} tokens`]
+      : [`${kilo(args.tokens)} tokens`];
+  if (args.elapsedMs !== undefined && args.elapsedMs >= 0) parts.push(elapsedText(args.elapsedMs));
+  return `[context: ${parts.join(" · ")}]`;
+};
 
 const NUDGE_MARK = "Stella hands work to a fresh context at";
 

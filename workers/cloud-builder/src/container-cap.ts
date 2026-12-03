@@ -97,9 +97,17 @@ const concurrencyRefusal = (maxConcurrent: number): CloudAgentCapError =>
  * null when no caps apply. The capacity check and the booking are one conditional write, so two sandboxes starting at
  * once can't both take the last slot; a sandbox that already holds a row keeps it.
  */
-export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Date.now()): Promise<number | null> => {
-  const caps = await readContainerCaps(env, sandbox, now);
+export const admitContainerStart = async (
+  env: CapEnv,
+  sandbox: string,
+  now = Date.now(),
+  options?: { spare?: boolean },
+): Promise<number | null> => {
+  const spare = options?.spare === true;
+  const caps = await readContainerCaps(env, sandbox, now, { spare });
   if (!caps) return null;
+  const effectiveMaxConcurrent =
+    spare && caps.maxConcurrent > 0 ? Math.max(0, caps.maxConcurrent - 1) : caps.maxConcurrent;
   const booked = await env.DB!
     .prepare(
       `INSERT INTO cloud_container_runs (sandbox, started_at, last_seen)
@@ -110,7 +118,7 @@ export const admitContainerStart = async (env: CapEnv, sandbox: string, now = Da
        ON CONFLICT(sandbox) DO UPDATE SET last_seen = excluded.last_seen
        RETURNING started_at`,
     )
-    .bind(sandbox, now, now, caps.maxConcurrent, sandbox, sandbox, caps.maxConcurrent)
+    .bind(sandbox, now, now, caps.maxConcurrent, sandbox, sandbox, effectiveMaxConcurrent)
     .first<{ started_at: number }>();
   if (!booked) throw concurrencyRefusal(caps.maxConcurrent);
   return booked.started_at;
@@ -123,6 +131,7 @@ const readContainerCaps = async (
   env: CapEnv,
   sandbox: string,
   now: number,
+  options?: { spare?: boolean },
 ): Promise<ReturnType<typeof cloudAgentCaps> | null> => {
   const caps = capsOf(env);
   if (!caps || !env.DB) return null;
@@ -132,7 +141,11 @@ const readContainerCaps = async (
     .prepare("SELECT sandbox, started_at FROM cloud_container_runs WHERE sandbox != ?")
     .bind(sandbox)
     .all<{ sandbox: string; started_at: number }>();
-  if (caps.maxConcurrent > 0 && running.length >= caps.maxConcurrent) {
+  const effectiveMaxConcurrent =
+    options?.spare === true && caps.maxConcurrent > 0
+      ? Math.max(0, caps.maxConcurrent - 1)
+      : caps.maxConcurrent;
+  if (caps.maxConcurrent > 0 && running.length >= effectiveMaxConcurrent) {
     throw concurrencyRefusal(caps.maxConcurrent);
   }
   if (caps.monthlyHours > 0) {

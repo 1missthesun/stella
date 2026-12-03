@@ -253,8 +253,6 @@ const parsePublishedExecutorResult = (text: string): AgentExecutorResult => {
 
 export const buildCloudGeneralAgentSystemPrompt = (options: {
   rulesSection?: string;
-  threadId?: string;
-  parentThreadId?: string;
 }): string =>
   [
     renderCloudAgentPrompt("agents/general.md", {
@@ -266,16 +264,6 @@ export const buildCloudGeneralAgentSystemPrompt = (options: {
       history: true,
     }),
     ...(options.rulesSection ? [options.rulesSection] : []),
-    ...(options.threadId
-      ? [
-          agentIdentityText({
-            threadId: options.threadId,
-            ...(options.parentThreadId && options.parentThreadId !== options.threadId
-              ? { startedBy: { threadId: options.parentThreadId } }
-              : {}),
-          }),
-        ]
-      : []),
   ].join("\n\n");
 
 export const waitForCloudAgentTurnResultText = async (
@@ -2188,14 +2176,23 @@ export const runAgentAttempt = async (
     turnExecution.assertActive();
     setupStep("skillsWait");
 
+    const identitySection = turn.threadId
+      ? `<agent-identity>\n${agentIdentityText({
+          threadId: turn.threadId,
+          ...(turn.parentThreadId && turn.parentThreadId !== turn.threadId
+            ? { startedBy: { threadId: turn.parentThreadId } }
+            : {}),
+        })}\n</agent-identity>`
+      : undefined;
+    const turnContext = [identitySection, devicesSection]
+      .filter((section): section is string => Boolean(section && section.trim()))
+      .join("\n\n");
     let roleInput: CloudCliTurnRoleInput = {
       role: "agent",
       systemPrompt: buildCloudGeneralAgentSystemPrompt({
         rulesSection,
-        threadId: turn.threadId,
-        parentThreadId: turn.parentThreadId,
       }),
-      ...(devicesSection ? { turnContext: devicesSection } : {}),
+      ...(turnContext ? { turnContext } : {}),
     };
     if (orchestrator) {
       const spec =

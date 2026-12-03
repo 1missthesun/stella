@@ -424,6 +424,9 @@ export abstract class OwnerGateCloudDispatch extends OwnerGateDispatch {
         ...("destinations" in result
           ? { destinations: result.destinations }
           : {}),
+        ...("spareThreadId" in result
+          ? { spareThreadId: result.spareThreadId }
+          : {}),
       };
       log("info", "owner_chat_admission_timing", {
         dispatchId: row.dispatch_id,

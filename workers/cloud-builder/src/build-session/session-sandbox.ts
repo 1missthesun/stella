@@ -71,6 +71,8 @@ import type {
   AgentSpareClaudePrewarm,
   AgentSpareReturnDisposition,
 } from "../owner-gate/types.js";
+import { containerCapsEnabled } from "../container-cap.js";
+import { cloudAgentCaps } from "../selfhost/owner-mode.js";
 import { conversationWorldName } from "../slack/scope.js";
 
 export type SessionSandboxHost = Pick<
@@ -265,12 +267,16 @@ const reserveAgentSpare = async (
   source: AgentSpareSource,
 ): Promise<ReservedAgentSpare | null> => {
   if (env.AGENT_SPARES !== "1") return null;
+  const capped = containerCapsEnabled(env);
+  if (capped && cloudAgentCaps(env).maxConcurrent === 1) return null;
   const reserved = await ownerGateStub(env.OWNER_GATES, ownerId)
     .reserveAgentSpare({
       candidate: await agentSandboxId(ownerId, `spare:${crypto.randomUUID()}`),
       threadId: newAgentThreadId(),
       turn: TURN_AGENT_SPARE_SOURCES.includes(source),
-      ...(source === "orchestrator_claim" ? { orchestratorActive: true } : {}),
+      // On capped/self-hosted servers, do not speculatively boot an idle spare on a first-ever
+      // Claude turn before the owner has actually used an agent container.
+      ...(source === "orchestrator_claim" && !capped ? { orchestratorActive: true } : {}),
     })
     .catch(() => null);
   return reserved ?? null;
@@ -383,6 +389,23 @@ const bootAgentSpare = async (
     return;
   }
 
+  // Renew the unready reservation after container boot (which can approach the 30 s unready TTL)
+  // and immediately destroy if already superseded (unready spares can never be claimed).
+  const stillMineAfterBoot = await ownerGateStub(env.OWNER_GATES, ownerId)
+    .renewAgentSpare({ sandboxId })
+    .catch(() => "unknown" as const);
+  if (stillMineAfterBoot === false) {
+    await spare.deleteSession(warmSessionId).catch(() => undefined);
+    await spare.destroy().catch(() => undefined);
+    log("info", "agent_spare_superseded", {
+      sandbox: sandboxId.slice(0, 16),
+      source,
+      phase: "post_boot",
+      startMs: Math.round(performance.now() - started),
+    });
+    return;
+  }
+
   let worldMaterialized = false;
   let skillsMaterialized = false;
   let materializedSkills:
@@ -451,10 +474,25 @@ const bootAgentSpare = async (
     rulesSectionPromise,
   ]);
   let keeperWarmed = false;
+  let accountEmptyVerified = false;
   let worldIndexReady = false;
   let keeperReason: string | undefined;
   let warmSpareMs = 0;
   if (worldMaterialized || (threadId && reserved.claudePrewarm)) {
+    const stillMineBeforeWarm = await ownerGateStub(env.OWNER_GATES, ownerId)
+      .renewAgentSpare({ sandboxId })
+      .catch(() => "unknown" as const);
+    if (stillMineBeforeWarm === false) {
+      await spare.deleteSession(warmSessionId).catch(() => undefined);
+      await spare.destroy().catch(() => undefined);
+      log("info", "agent_spare_superseded", {
+        sandbox: sandboxId.slice(0, 16),
+        source,
+        phase: "pre_warm",
+        startMs: Math.round(performance.now() - started),
+      });
+      return;
+    }
     const warmSpareStarted = performance.now();
     try {
       const warmInputPath = "/home/stella-host-state/claude-keepers/prewarm-input.json";
@@ -469,7 +507,6 @@ const bootAgentSpare = async (
                 reasoningEffort: reserved.claudePrewarm.reasoningEffort,
                 systemPrompt: buildCloudGeneralAgentSystemPrompt({
                   rulesSection,
-                  threadId,
                 }),
                 ...(materializedSkills ? { skills: materializedSkills } : {}),
               },
@@ -498,10 +535,12 @@ const bootAgentSpare = async (
         const parsed = JSON.parse(lastLine) as {
           worldIndexReady?: boolean;
           keeperWarmed?: boolean;
+          accountEmptyVerified?: boolean;
           reason?: string;
         };
         worldIndexReady = parsed.worldIndexReady === true;
         keeperWarmed = parsed.keeperWarmed === true;
+        accountEmptyVerified = parsed.accountEmptyVerified === true;
         keeperReason = parsed.reason;
         if (keeperWarmed && threadId) {
           await session.markClaudeKeeperWarmed?.(threadId).catch(() => undefined);
@@ -515,9 +554,21 @@ const bootAgentSpare = async (
     warmSpareMs = Math.round(performance.now() - warmSpareStarted);
   }
   await spare.deleteSession(warmSessionId).catch(() => undefined);
-  await ownerGateStub(env.OWNER_GATES, ownerId)
+  const marked = await ownerGateStub(env.OWNER_GATES, ownerId)
     .markAgentSpareReady({ sandboxId })
-    .catch(() => undefined);
+    .catch(() => "unknown" as const);
+  if (marked === false) {
+    // An unready spare can never be claimed, so an explicit false means this reservation was
+    // superseded or cleared; destroy immediately instead of leaving a paid unclaimable container.
+    await spare.destroy().catch(() => undefined);
+    log("info", "agent_spare_superseded", {
+      sandbox: sandboxId.slice(0, 16),
+      source,
+      phase: "mark_ready",
+      startMs: Math.round(performance.now() - started),
+    });
+    return;
+  }
   log("info", "agent_spare_prepared", {
     sandbox: sandboxId.slice(0, 16),
     source,
@@ -526,6 +577,7 @@ const bootAgentSpare = async (
     worldIndexReady,
     skillsMaterialized,
     keeperWarmed,
+    ...(accountEmptyVerified ? { accountEmptyVerified: true } : {}),
     ...(keeperReason ? { keeperReason } : {}),
     warmSpareMs,
     threadWarmed: Boolean(threadId),
@@ -595,14 +647,17 @@ export const claimOrchestratorSpare = async (
     .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
   // Only a real turn (one with a turn id) counts as owner activity; a composer prewarm that woke an asleep
-  // orchestrator must not keep the next spare going on its own.
-  host.ctx.waitUntil(
-    prepareAgentSpare(
-      host.env,
-      turn.ownerId,
-      turn.turnId ? "orchestrator_claim" : "orchestrator_prewarm",
-    ).catch(() => undefined),
-  );
+  // orchestrator must not keep the next spare going on its own. On capped servers, defer booting a speculative
+  // spare when the foreground orchestrator still has to cold-start its own container.
+  if (!containerCapsEnabled(host.env) || claimed !== null) {
+    host.ctx.waitUntil(
+      prepareAgentSpare(
+        host.env,
+        turn.ownerId,
+        turn.turnId ? "orchestrator_claim" : "orchestrator_prewarm",
+      ).catch(() => undefined),
+    );
+  }
   log("info", claimed ? "orchestrator_spare_claimed" : "orchestrator_spare_missing", {
     ...(turn.turnId ? { turnId: turn.turnId } : {}),
     threadId: turn.threadId,
@@ -834,13 +889,12 @@ export const prewarmOrchestratorContainer = async (
   const turnWorld = await conversationWorldName(host.env, ownerId, conversationId, worldName).catch(() => null);
   if (!turnWorld) return json({ prewarmed: false, reason: "world_unavailable" }, 503);
   const forTurn = owner.raw?.turn === true;
-  if (turnWorld === (await worldName(ownerId))) {
+  const spareWorldMatches = turnWorld === (await worldName(ownerId));
+  const spareSource: AgentSpareSource = forTurn ? "orchestrator_claim" : "orchestrator_prewarm";
+  const capped = containerCapsEnabled(host.env);
+  if (spareWorldMatches && !capped) {
     host.ctx.waitUntil(
-      prepareAgentSpare(
-        host.env,
-        ownerId,
-        forTurn ? "orchestrator_claim" : "orchestrator_prewarm",
-      ).catch(() => undefined),
+      prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
     );
   }
   const sandboxId = await orchestratorContainer(host, {
@@ -874,6 +928,11 @@ export const prewarmOrchestratorContainer = async (
     );
     if (await host.sandboxContainerRunning(handle)) {
       orchestratorConfirmedRunning.set(sessionKey, { sandboxId, at: Date.now() });
+      if (spareWorldMatches && capped) {
+        host.ctx.waitUntil(
+          prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
+        );
+      }
       return json({ prewarmed: true, alreadyRunning: true });
     }
     const started = performance.now();
@@ -888,6 +947,11 @@ export const prewarmOrchestratorContainer = async (
         ...sandboxLifecycleFailureFields(error),
       });
       return json({ prewarmed: false, reason: "start_failed" }, 502);
+    }
+    if (spareWorldMatches && capped) {
+      host.ctx.waitUntil(
+        prepareAgentSpare(host.env, ownerId, spareSource).catch(() => undefined),
+      );
     }
     const startMs = Math.round(performance.now() - started);
     await handle

@@ -78,6 +78,10 @@ export const prepareClaudeSandbox = async (args: {
 }): Promise<ClaudeSandbox> => {
   await mkdir(CLAUDE_TMP_ROOT, { recursive: true, mode: 0o700 });
   await chmod(CLAUDE_TMP_ROOT, 0o700);
+  for (const hidden of [CLOUD_TURN_ATTEMPT_ANCHOR, PROCESS_LOGS_ANCHOR]) {
+    await mkdir(hidden, { recursive: true, mode: 0o700 });
+    await chmod(hidden, 0o700);
+  }
   const tmpDir = path.join(
     CLAUDE_TMP_ROOT,
     createHash("sha256").update(args.threadKey).digest("hex").slice(0, 32),
@@ -119,7 +123,9 @@ mount --bind "$fingerprints" /mnt/fingerprints
 mount -t tmpfs -o mode=0711,size=1m stella-native-state ${CLOUD_NATIVE_STATE_ANCHOR}
 mount -t tmpfs -o mode=0711,size=1m stella-host-state ${CLOUD_HOST_STATE}
 for hidden in ${CLOUD_TURN_ATTEMPT_ANCHOR} ${PROCESS_LOGS_ANCHOR}; do
-  if [ -d "$hidden" ]; then mount -t tmpfs -o mode=0700,size=64k stella-hidden "$hidden"; fi
+  mkdir -p -m 0700 "$hidden"
+  chmod 0700 "$hidden"
+  mount -t tmpfs -o mode=0700,size=64k stella-hidden "$hidden"
 done
 mkdir -p "$state" "$account" ${SANDBOX_FINGERPRINTS_VIEW}
 mount --bind /mnt/state "$state"
@@ -176,10 +182,16 @@ status_fails=$(awk -v u="${CLOUD_TOOL_PROCESS_IDENTITY.uid}" -v g="${CLOUD_TOOL_
   FNR == 1 {
     self = (FILENAME == "/proc/self/status")
     hl = (FILENAME == "/proc/sys/fs/protected_hardlinks")
+    mounts = (FILENAME == "/proc/self/mounts")
   }
   hl {
     if ($1 == "1") seen_hl = 1
     nextfile
+  }
+  mounts {
+    if ($2 == "${CLOUD_TURN_ATTEMPT_ANCHOR}" && $3 == "tmpfs") seen_attempts_mask = 1
+    if ($2 == "${PROCESS_LOGS_ANCHOR}" && $3 == "tmpfs") seen_logs_mask = 1
+    next
   }
   self && /^Uid:/ {
     if ($2 != u || $3 != u || $4 != u || $5 != u || NF != 5) print "uid"
@@ -201,7 +213,7 @@ status_fails=$(awk -v u="${CLOUD_TOOL_PROCESS_IDENTITY.uid}" -v g="${CLOUD_TOOL_
     if ($2 != "1") print "no_new_privs"
     seen_nnp = 1
   }
-  !self && !hl && /^Uid:/ {
+  !self && !hl && !mounts && /^Uid:/ {
     if ($2 != "" && $2 != u) print "process_visible:" FILENAME
     nextfile
   }
@@ -211,18 +223,21 @@ status_fails=$(awk -v u="${CLOUD_TOOL_PROCESS_IDENTITY.uid}" -v g="${CLOUD_TOOL_
     if (seen_cap < 5) print "CapEff"
     if (!seen_nnp) print "no_new_privs"
     if (!seen_hl) print "protected_hardlinks"
+    if (!seen_attempts_mask) print "attempts_unmasked"
+    if (!seen_logs_mask) print "process_logs_unmasked"
   }
-' /proc/self/status /proc/sys/fs/protected_hardlinks /proc/[0-9]*/status 2>/dev/null)
+' /proc/self/status /proc/sys/fs/protected_hardlinks /proc/self/mounts /proc/[0-9]*/status 2>/dev/null)
 for reason in $status_fails; do fail "$reason"; done
 ls ${CLOUD_NATIVE_STATE_ANCHOR}/ >/dev/null 2>&1 && fail native_state_listable
 ls ${CLOUD_HOST_STATE}/ >/dev/null 2>&1 && fail host_state_listable
 ls ${CLOUD_TURN_ATTEMPT_ANCHOR}/ >/dev/null 2>&1 && fail attempts_listable
+ls ${PROCESS_LOGS_ANCHOR}/ >/dev/null 2>&1 && fail process_logs_listable
 (: > ${CLOUD_NATIVE_STATE_ANCHOR}/.probe) 2>/dev/null && fail native_state_writable
 for hidden in "$@"; do
   if [ -e "$hidden" ] || [ -L "$hidden" ]; then fail "visible:$hidden"; fi
   (exec <"$hidden") 2>/dev/null && fail "readable:$hidden"
 done
-for unmounted in $(unshare -Urm sh -c 'for d in "$@"; do umount -l "$d" 2>/dev/null && ls "$d" >/dev/null 2>&1 && echo "$d"; done' probe ${CLOUD_HOST_STATE} ${CLOUD_NATIVE_STATE_ANCHOR} ${CLOUD_TURN_ATTEMPT_ANCHOR} 2>/dev/null); do
+for unmounted in $(unshare -Urm sh -c 'for d in "$@"; do umount -l "$d" 2>/dev/null && ls "$d" >/dev/null 2>&1 && echo "$d"; done' probe ${CLOUD_HOST_STATE} ${CLOUD_NATIVE_STATE_ANCHOR} ${CLOUD_TURN_ATTEMPT_ANCHOR} ${PROCESS_LOGS_ANCHOR} 2>/dev/null); do
   fail "unmounted:$unmounted"
 done
 probe="$STELLA_SANDBOX_STATE/.sandbox-probe"
@@ -231,6 +246,8 @@ if [ "\${STELLA_SANDBOX_REQUIRE_CREDENTIALS:-1}" = "1" ]; then
   [ -r "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || fail account_not_readable
 else
   [ -d "$STELLA_SANDBOX_ACCOUNT" ] && [ -r "$STELLA_SANDBOX_ACCOUNT" ] && [ -x "$STELLA_SANDBOX_ACCOUNT" ] || fail account_not_readable
+  [ -z "$(ls -A "$STELLA_SANDBOX_ACCOUNT" 2>/dev/null)" ] || fail account_not_empty
+  if [ -e "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || [ -L "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ]; then fail credentials_present; fi
 fi
 [ -w /tmp ] || fail tmp_not_writable
 [ -r "$STELLA_SANDBOX_HOOK" ] || fail hook_not_readable

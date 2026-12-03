@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
@@ -79,6 +79,7 @@ export type WarmSpareResult = {
   worldIndexReady: boolean;
   toolFsReady: boolean;
   keeperWarmed: boolean;
+  accountEmptyVerified?: boolean;
   reason?: string;
   elapsedMs: number;
 };
@@ -174,15 +175,21 @@ const warmClaudeKeeper = async (
       postToolUseHookCommand,
     });
 
-    // Create empty account directory (NO credentials) and fresh empty session state root.
+    // Always start from a brand-new, empty, private account directory/inode (NO credentials)
+    // and a fresh empty session state root so a snapshot-restored spare can never expose
+    // prior credentials before turn-authorized login sync.
     const accountDirectory = cloudClaudeAccountDirectory({
       key: config.accountKey,
       email: "",
     });
     await mkdir(CLOUD_CLAUDE_ACCOUNTS_ROOT, { recursive: true, mode: 0o700 });
     await chmod(CLOUD_CLAUDE_ACCOUNTS_ROOT, 0o700);
-    await mkdir(accountDirectory, { recursive: true, mode: 0o700 });
+    await rm(accountDirectory, { recursive: true, force: true });
+    await mkdir(accountDirectory, { mode: 0o700 });
     await chmod(accountDirectory, 0o700);
+    if ((await readdir(accountDirectory)).length > 0) {
+      return { warmed: false, reason: "account_dir_not_empty" };
+    }
 
     await rm(stateRoot, { recursive: true, force: true });
     await mkdir(stateRoot, { recursive: true, mode: 0o700 });
@@ -316,6 +323,11 @@ const warmClaudeKeeper = async (
       return { warmed: false, reason: `handshake_${readyOutcome}` };
     }
 
+    if ((await readdir(accountDirectory)).length > 0) {
+      await keeper.kill().catch(() => undefined);
+      await rm(stateRoot, { recursive: true, force: true }).catch(() => undefined);
+      return { warmed: false, reason: "account_dir_populated_during_prewarm" };
+    }
     await keeper.park(stateRoot);
     await restoreNativeStateOwner(stateRoot);
     const [files, folders] = await Promise.all([
@@ -398,10 +410,12 @@ export const runWarmSpareCli = async (argv: readonly string[]): Promise<void> =>
   ]);
 
   let keeperWarmed = false;
+  let accountEmptyVerified = false;
   let reason: string | undefined;
   if (input.claude) {
     const outcome = await warmClaudeKeeper(input.claude);
     keeperWarmed = outcome.warmed;
+    accountEmptyVerified = outcome.warmed;
     reason = outcome.reason;
   }
 
@@ -410,6 +424,7 @@ export const runWarmSpareCli = async (argv: readonly string[]): Promise<void> =>
     worldIndexReady,
     toolFsReady,
     keeperWarmed,
+    ...(accountEmptyVerified ? { accountEmptyVerified: true } : {}),
     ...(reason ? { reason } : {}),
     elapsedMs: Math.round(performance.now() - started),
   };

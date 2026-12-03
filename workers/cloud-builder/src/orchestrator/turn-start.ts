@@ -496,7 +496,7 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
       let combinedGeneration: string | undefined;
       let admittedHomeContext = handoff?.preparation.homeContext;
       let admittedDestinations = handoff?.preparation.destinations;
-      let admittedSpareThreadId: string | undefined;
+      let admittedSpareThreadId = handoff?.preparation.spareThreadId;
       if (
         !imported &&
         !receipt &&

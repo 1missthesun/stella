@@ -1,3 +1,4 @@
+import { CLOUD_CLAUDE_ACCOUNTS_ROOT } from "@stella/contracts/cloud-native-state";
 import {
   CAP_RENEW_EVERY_MS,
   admitContainerStart,
@@ -258,8 +259,11 @@ const resolvedIdleTimeoutMs = (boot: SandboxBoot): number =>
   );
 
 const RUN_SCRIPT = `dir=$1; shift
-setsid -w bash -c 'echo "$$" >"$0/pid"; exec "$@"' "$dir" "$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
-echo "$?" >"$dir/exit-code.tmp" && mv "$dir/exit-code.tmp" "$dir/exit-code"`;
+chmod 700 "$(dirname "$dir")" "$dir"
+(umask 077; : >"$dir/stdout.log"; : >"$dir/stderr.log")
+setsid -w bash -c '(umask 077; echo "$$" >"$0/pid"); exec "$@"' "$dir" "$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
+rc=$?
+(umask 077; echo "$rc" >"$dir/exit-code.tmp" && mv "$dir/exit-code.tmp" "$dir/exit-code")`;
 
 const STATUS_SCRIPT = `dir=$1
 [ -d "$dir" ] || { echo missing; exit 0; }
@@ -654,7 +658,28 @@ export class Sandbox extends DurableObject<Env> {
     );
     const depsStartedAt = Date.now();
     if (restored) {
-      await this.#run(["rm", "-rf", "--", PROCESS_ROOT]);
+      const cleanup = await this.#run([
+        "bash",
+        "-c",
+        boot.spare
+          ? 'had_accounts=0; had_creds=0; [ -e "$2" ] && had_accounts=1; [ -d "$2" ] && find "$2" -name .credentials.json 2>/dev/null | grep -q . && had_creds=1; rm -rf -- "$1" "$2" && mkdir -p -m 0700 -- "$1" && echo "$had_accounts $had_creds"'
+          : 'rm -rf -- "$1" && mkdir -p -m 0700 -- "$1"',
+        "restore-clean",
+        PROCESS_ROOT,
+        ...(boot.spare ? [CLOUD_CLAUDE_ACCOUNTS_ROOT] : []),
+      ]);
+      if (boot.spare) {
+        const [hadAccounts, hadCreds] = cleanup.stdout.trim().split(" ");
+        console.log(
+          JSON.stringify({
+            level: "info",
+            event: "sandbox_spare_restore_cleaned",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            hadRestoredAccounts: hadAccounts === "1",
+            hadRestoredCredentials: hadCreds === "1",
+          }),
+        );
+      }
       const latest = await world
         ?.dependencyBackup(diskClass(boot.size))
         .catch(() => null);
@@ -906,7 +931,7 @@ export class Sandbox extends DurableObject<Env> {
       const openMeterMs = Date.now() - openMeterStartedAt;
       try {
         const capLeaseStartedAt = Date.now();
-        await this.#admitCapLease(sandbox);
+        await this.#admitCapLease(sandbox, world.spare === true);
         const capLeaseMs = Date.now() - capLeaseStartedAt;
         await this.#start(world, { openMeterMs, capLeaseMs });
       } catch (error) {
@@ -1357,8 +1382,8 @@ export class Sandbox extends DurableObject<Env> {
     await this.#armAlarm();
   }
 
-  async #admitCapLease(sandbox: string): Promise<void> {
-    const lease = await admitContainerStart(this.env, sandbox);
+  async #admitCapLease(sandbox: string, spare = false): Promise<void> {
+    const lease = await admitContainerStart(this.env, sandbox, Date.now(), { spare });
     if (lease === null) return;
     const kv = this.ctx.storage.kv;
     kv.put(CAP_LEASE_KEY, lease);

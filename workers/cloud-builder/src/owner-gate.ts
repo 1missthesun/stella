@@ -1774,10 +1774,26 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         }
       }
     } catch {}
+    // Re-check AGENT_SPARE_KEY synchronously after awaits so a concurrent reserve/ready
+    // cannot be overwritten by a slower caller.
+    const writeNow = input.now ?? Date.now();
+    const latest = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (
+      latest &&
+      (latest.readyAt !== undefined || writeNow - latest.reservedAt <= AGENT_SPARE_UNREADY_TTL_MS)
+    ) {
+      return {
+        sandboxId: latest.sandboxId,
+        ...(latest.threadId ? { threadId: latest.threadId } : {}),
+        ownerGeneration,
+        existing: true,
+        ready: latest.readyAt !== undefined,
+      };
+    }
     const threadId = input.threadId?.trim() || undefined;
     kv.put(AGENT_SPARE_KEY, {
       sandboxId: candidate,
-      reservedAt: now,
+      reservedAt: writeNow,
       ...(threadId ? { threadId } : {}),
     } satisfies AgentSpare);
     return {
@@ -1788,6 +1804,20 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       ready: false,
       ...(claudePrewarm ? { claudePrewarm } : {}),
     };
+  }
+
+  async renewAgentSpare(input: { sandboxId: string; now?: number }): Promise<boolean> {
+    this.ensureSchema();
+    const sandboxId = input.sandboxId?.trim() ?? "";
+    if (!sandboxId) return false;
+    const kv = this.ctx.storage.kv;
+    const current = kv.get<AgentSpare>(AGENT_SPARE_KEY);
+    if (!current || current.sandboxId !== sandboxId || current.readyAt !== undefined) return false;
+    kv.put(AGENT_SPARE_KEY, {
+      ...current,
+      reservedAt: input.now ?? Date.now(),
+    } satisfies AgentSpare);
+    return true;
   }
 
   async markAgentSpareReady(input: { sandboxId: string; now?: number }): Promise<boolean> {

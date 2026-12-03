@@ -118,7 +118,7 @@ export function MiniModelPicker() {
   const isStellaDefaultModel = (id: string) => id === "" || id === "stella/default";
   const stellaDefaultLabel = billingPlan && isPaidBillingPlan(billingPlan)
     ? `Terra · ${t("app.chat.miniModelPicker.planSuffix")}`
-    : "Ember";
+    : "DeepSeek";
   const isStellaPlanModel = committedEngine === "default" && isStellaDefaultModel(currentId);
   const labelForModel = (id: string) =>
     isStellaDefaultModel(id) ? stellaDefaultLabel : getModelPickerDisplayLabel(id, modelNamesById);

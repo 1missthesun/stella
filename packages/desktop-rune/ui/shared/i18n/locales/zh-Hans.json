@@ -3319,7 +3319,7 @@
     "toAgent": "启动一个任务",
     "toStella": "交给 Stella",
     "once": "找到后停止",
-    "lastFailed": "上次运行失败：{error}",
+    "lastFailed": "上次运行失败",
     "pause": "暂停",
     "resume": "恢复",
     "delete": "删除",

@@ -3339,7 +3339,7 @@
     "toAgent": "Startet eine Aufgabe",
     "toStella": "Geht an Stella",
     "once": "Stoppt, sobald gefunden",
-    "lastFailed": "Letzte Ausführung fehlgeschlagen: {error}",
+    "lastFailed": "Letzte Ausführung fehlgeschlagen",
     "pause": "Pausieren",
     "resume": "Fortsetzen",
     "delete": "Löschen",

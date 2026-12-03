@@ -15,7 +15,7 @@ import {
 import { Text } from "./Text";
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { describeScheduleTiming } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming, summarizeRunError } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import {
   describeEventSource,
@@ -263,7 +263,7 @@ export function SchedulePage() {
         webhook?.verify ? describeWebhookVerify(webhook.verify) : null,
         schedule.enabled && schedule.lastError
           ? t("mobile.activityHub.schedule.lastRunFailed", {
-              error: schedule.lastError,
+              error: summarizeRunError(schedule.lastError),
             })
           : null,
       ]

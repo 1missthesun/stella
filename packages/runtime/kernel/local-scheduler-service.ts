@@ -352,6 +352,19 @@ const scheduleNoteId = (jobId: string, what: 'run' | 'failed', atMs: number): st
 const truncatePreview = (value: string, maxChars = MAX_PREVIEW_CHARS) =>
   value.length > maxChars ? `${value.slice(0, maxChars)}...` : value
 
+/**
+ * A failed script run as one bounded text: its exit status, then its stderr. A script's error usually
+ * ends its stderr (Bun, Node and Python print the code frame or traceback first), so a long stderr
+ * keeps its end.
+ */
+const scriptFailureText = (run: { timedOut: boolean; durationMs: number; exitCode: number; stderr: string }) => {
+  const status = run.timedOut ? `script timed out after ${run.durationMs}ms` : `exit ${run.exitCode}`
+  const stderr = run.stderr.trim()
+  if (!stderr) return status
+  const room = MAX_PREVIEW_CHARS - status.length - 1
+  return `${status}\n${stderr.length > room ? `...${stderr.slice(stderr.length - room + 3)}` : stderr}`
+}
+
 const asTrimmedString = (value: unknown) =>
   typeof value === 'string' ? value.trim() : ''
 
@@ -2368,15 +2381,8 @@ export class LocalSchedulerService {
 
     const failed = runResult.exitCode !== 0
     if (failed) {
-      const errParts = [
-        runResult.timedOut
-          ? `script timed out after ${runResult.durationMs}ms`
-          : `exit ${runResult.exitCode}`,
-      ]
-      const stderrTrim = runResult.stderr.trim()
-      if (stderrTrim) errParts.push(stderrTrim)
       active.lastStatus = runResult.timedOut ? 'timeout' : 'error'
-      active.lastError = truncatePreview(errParts.join('\n'))
+      active.lastError = scriptFailureText(runResult)
       active.lastOutputPreview = undefined
       this.advanceCronAfterRun(active, finishedAt, true)
       this.persistState()
@@ -2678,16 +2684,9 @@ export class LocalSchedulerService {
       } else {
         // The check didn't finish, so its copy is dropped and the next check starts from the baseline the last
         // finished one left.
-        const errParts = [
-          runResult.timedOut
-            ? `script timed out after ${runResult.durationMs}ms`
-            : `exit ${runResult.exitCode}`,
-        ]
-        const stderrTrim = runResult.stderr.trim()
-        if (stderrTrim) errParts.push(stderrTrim)
         escalation = {
           reason: 'sensor-error',
-          summary: truncatePreview(errParts.join('\n')),
+          summary: scriptFailureText(runResult),
           atMs: checkedAt,
         }
       }
@@ -2893,10 +2892,7 @@ export class LocalSchedulerService {
         if (run.exitCode !== 0) {
           // What was found before it is handed over first; this event is asked about again on the next run.
           if (parts.length > 0) break
-          const stderr = run.stderr.trim()
-          failure = truncatePreview(
-            [run.timedOut ? `script timed out after ${run.durationMs}ms` : `exit ${run.exitCode}`, ...(stderr ? [stderr] : [])].join('\n'),
-          )
+          failure = scriptFailureText(run)
         }
         part = run.exitCode === 0 ? run.stdout.trim() : ''
       } else {

@@ -150,7 +150,8 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
-    date: "2026-12-03",
+    date: "2026-12-02",
+    at: "2026-12-03T05:26:33Z",
     release: 71,
     title: "One Download for every file, Drive folders in full",
     summary: "Every file in the viewer has one Download and one Share, Drive folders linked in chat list everything in them, and on Linux read-aloud starts with the first words.",
@@ -173,6 +174,9 @@ export const stellaReleases: readonly StellaRelease[] = [
       "A voice message you send appears at once as soft stand-in words that sharpen into what you said. Retry is never cut off, and with Reduce Motion it appears without moving.",
       "On the web, the microphone button is hidden until dictation works there.",
       "What's New shows each release's time in your own time zone, including the one you just updated to.",
+      "If Stella's servers hiccup while an update installs, the chat now reconnects by itself instead of spinning until you reload.",
+      "Code you paste reaches Stella exactly as you typed it, and she can find anything you pasted earlier.",
+      "A question Stella asked stays where she asked it after you answer.",
     ],
   },
   {

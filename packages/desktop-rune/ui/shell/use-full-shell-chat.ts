@@ -864,6 +864,7 @@ export function useFullShellChat({
         selectedText: entry.draft.selectedText,
         chatContext: entry.draft.chatContext,
         clientMessageId: id,
+        sentAt: entry.timestamp,
         onClear: () => undefined,
         onRestore: putBack,
       }).then(

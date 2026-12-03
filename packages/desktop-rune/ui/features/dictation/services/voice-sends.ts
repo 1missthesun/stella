@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
+import { chatHead } from "@stella/contracts/chat-head";
 import { serverNow } from "@stella/contracts/server-clock";
 import type { EventRecord } from "@stella/contracts/local-chat";
 import type { ChatContext } from "@/shared/types/desktop";
 import { resolveComposerContextState } from "@/features/chat/composer-context";
 import { recordMessageArrival } from "@/features/chat/lib/message-entry-animation-state";
+import { sentPlaces } from "@/features/chat/lib/sent-places";
+import { piChatSnapshot } from "@/features/chat/pi/pi-chat-store";
 import { spokenLayoutText, type SpokenEstimate } from "@stella/contracts/dictation-estimate";
 
 /**
@@ -109,6 +112,14 @@ export const voiceSends = {
   begin(conversationId: string | null, draft: VoiceSendDraft, spoken: SpokenEstimate | null): { id: string; target: VoiceSendTarget } {
     const id = crypto.randomUUID();
     recordMessageArrival(id);
+    // Its place in the chat is where it was sent, not where it is once the transcript lets it go.
+    if (conversationId) {
+      const runtimeEntries = piChatSnapshot(conversationId).entries;
+      sentPlaces.keep(conversationId, id, {
+        sequence: chatHead(conversationId),
+        entry: runtimeEntries.length > 0 ? Math.max(...runtimeEntries.map((item) => item.id)) : undefined,
+      });
+    }
     const shape = joinTranscriptOntoBase(draft.text, spoken ? spokenLayoutText(spoken) : "");
     entries.set(id, { id, conversationId, status: "transcribing", draft, text: "", shape, timestamp: serverNow() });
     publish();

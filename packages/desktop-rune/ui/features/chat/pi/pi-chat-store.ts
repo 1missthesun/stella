@@ -301,6 +301,8 @@ export const submitPiChat = async (
   requestId: string,
   text: string,
   send?: PiChatSend,
+  /** When Send was pressed, if that was before now (a sent dictation, once its transcript is in). */
+  sentAt?: number,
 ): Promise<PiChatPlacedResult["placed"] | undefined> => {
   const chat = api();
   if (!chat) throw new Error("Stella's runtime is not available.");
@@ -312,7 +314,7 @@ export const submitPiChat = async (
     text,
     ...(send ? { send } : {}),
     ...(sentAfterSequence !== undefined ? { sentAfterSequence } : {}),
-    createdAtMs: serverNow(),
+    createdAtMs: sentAt ?? serverNow(),
   });
   if (desktopSendOutbox.behind(conversationId, requestId)) {
     void desktopSendOutbox.flush(conversationId);

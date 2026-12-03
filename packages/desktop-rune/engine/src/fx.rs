@@ -570,6 +570,8 @@ struct OnScreen {
     layer: usize,
     #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
     cohort: u32,
+    #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+    no_backdrop: bool,
 }
 
 struct Lighting {
@@ -1448,6 +1450,14 @@ impl Compositor<Win> for Comp {
                     }
                 }
             }
+            // On phones during a drawer stage swipe/open (`stage_live().0 > 0`), the sliding page
+            // carries a full-page `BackdropBlur` + veil (`phone-stage-blur`) while FloatingChevron
+            // floats over the solid top bar / veiled strip. Drawing glass lenses as backdrop-free
+            // translucent tinted glass (preserving exact tint, translucency, specular rim and
+            // shadows) eliminates all full-screen TBDR glass splits and `fx blur` compute pyramids
+            // from frame 0 of the swipe.
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let stage_active = crate::windows::stage_live().0 > 1e-4;
             // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
             // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
             // then is no reading of its backdrop for the `backdrop` event.
@@ -1479,6 +1489,8 @@ impl Compositor<Win> for Comp {
                         let mut morph_union: Option<rune_fx::Rect> = None;
                         let mut is_glass = false;
                         let mut cohort = 0u32;
+                        #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(unused_mut))]
+                        let mut no_backdrop = false;
                         let fx = match &s.effect {
                             Effect::Glass { lens, merge, group, morph, interactive } => {
                                 is_glass = true;
@@ -1757,8 +1769,40 @@ impl Compositor<Win> for Comp {
                                 if let Some(g) = group {
                                     grouped.push((g.clone(), layers.len(), shape));
                                 }
+                                #[cfg(any(target_os = "ios", target_os = "android"))]
+                                if stage_active && morph.is_none() {
+                                    // Hardware SrcOver with `veil = 1.0` and `opacity *= orig_veil`
+                                    // reproduces `mix(dst, tint, orig_veil)` plus exact rim & shadow
+                                    // with zero backdrop split and zero fx blur compute work.
+                                    // Over a pure-white light surface, apply the same cool-pearl
+                                    // body ceiling (`distort.wgsl` ~0.955 sRGB) so circular glass
+                                    // buttons (FloatingChevron) keep their airy dimensional silhouette.
+                                    let orig_veil = lens.veil.clamp(0.14, 1.0);
+                                    let [tr, tg, tb] = lens.tint.0;
+                                    let tint_lum = 0.2126 * tr + 0.7152 * tg + 0.0722 * tb;
+                                    if tint_lum > 0.85 && lens.adapt > 0.0 {
+                                        let k = 0.65 * (lens.adapt * 2.5).min(1.0);
+                                        let target = 0.905; // linear ~0.955 sRGB
+                                        lens.tint.0 = [
+                                            tr + (target - tr) * k,
+                                            tg + (target - tg) * k,
+                                            tb + (target - tb) * k,
+                                        ];
+                                    }
+                                    alpha *= orig_veil;
+                                    lens.rim /= orig_veil.max(0.25);
+                                    lens.veil = 1.0;
+                                    lens.frost = 0.0;
+                                    lens.adapt = 0.0;
+                                    lens.depth = 0.0;
+                                    lens.magnification = 1.0;
+                                    lens.dispersion = 0.0;
+                                    lens.saturation = 1.0;
+                                    no_backdrop = true;
+                                    cohort = 0;
+                                }
                                 // A minifying lens reads past its edges, so it keeps its element's copy.
-                                if lens.magnification >= 1.0 {
+                                if !no_backdrop && lens.magnification >= 1.0 {
                                     let base_reach = if lens.shadow > 0.0 { GLASS_REACH } else { GLASS_REACH_SHADOWLESS };
                                     let mut r = Reach { bounds: [f32::MAX, f32::MAX, f32::MIN, f32::MIN], pt: base_reach + 4.0 * lens.frost_blur_pt(), scale: k };
                                     r.cover(shape.rect, 0.0);
@@ -1782,14 +1826,14 @@ impl Compositor<Win> for Comp {
                         if is_glass {
                             glass_layer_nodes.push((layers.len(), node));
                         }
-                        if watch {
+                        if watch && !no_backdrop {
                             watched.push((layers.len(), node));
                         }
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort, no_backdrop });
                         reaches.push(reach);
                         layers.push(l);
                         #[allow(unused_mut)]
-                        let mut slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch);
+                        let mut slot = FxSlot::default().scale(k).clip(i.clip, i.fade).blend(s.blend).measure(watch && !no_backdrop);
                         #[cfg(any(target_os = "ios", target_os = "android"))]
                         if let Some(bb) = blur_bounds {
                             slot = slot.blur_bounds(bb);
@@ -1800,7 +1844,7 @@ impl Compositor<Win> for Comp {
                         let Some(&(shape, bulge)) = lensing.get(&node) else { continue };
                         let mut l = Fx::lens(content_lens(bulge)).on(shape).at(t).reduced(reduced);
                         l.place = rune_fx::Place::Over;
-                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort: 0 });
+                        shown.push(OnScreen { instance: n as u32, layer: layers.len(), cohort: 0, no_backdrop: false });
                         reaches.push(None);
                         layers.push(l);
                         slots.push(FxSlot::default().scale(k).clip(i.clip, i.fade));
@@ -2096,7 +2140,7 @@ impl Compositor<Win> for Comp {
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
         // reads only around what it draws: the union of its group and the path of its morph.
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        let reads = shown.iter().zip(&damage_reaches).filter_map(|(o, &r)| match (layers[o.layer].opacity > 0.0, r) {
+        let reads = shown.iter().zip(&damage_reaches).filter_map(|(o, &r)| match (layers[o.layer].opacity > 0.0 && !o.no_backdrop, r) {
             (false, _) => Some((o.instance, None)),
             (true, Some(px)) => Some((o.instance, Some(px))),
             (true, None) => None,
@@ -2114,7 +2158,7 @@ impl Compositor<Win> for Comp {
         {
             let mut rim: Vec<[f32; 4]> = Vec::new();
             let mut sharp: Vec<(u32, [f32; 4])> = Vec::new();
-            for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0) {
+            for o in shown.iter().filter(|o| layers[o.layer].opacity > 0.0 && !o.no_backdrop) {
                 rim.clear();
                 if gpu.fx.sharp_reads(o.layer, &mut rim) {
                     if rim.is_empty() {

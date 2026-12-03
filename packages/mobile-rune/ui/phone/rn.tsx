@@ -274,7 +274,7 @@ export function SwitcherFace({ glyph: mark, title, detail, detailTone = "muted" 
 export function ChoiceRow({ id, label, detail, selected = false, disabled = false, leading, trailing, onPress }: { id?: string; label: string; detail?: string; selected?: boolean; disabled?: boolean; leading?: ReactNode; trailing?: ReactNode; onPress: () => void }) {
   const c = useRn();
   return (
-    <row id={id} role="radio" label={label} selected={selected} focusable={!disabled} minH={46} py={4} align="center" gap={12} opacity={disabled ? 0.4 : 1} pressScale={0.98} onPress={disabled ? undefined : onPress}>
+    <row id={id} role="radio" label={label} selected={selected} focusable={!disabled} minH={46} py={4} align="center" gap={12} opacity={disabled ? 0.4 : 1} fadeThrough pressScale={0.98} onPress={disabled ? undefined : onPress}>
       {leading ? (
         <box w={24} center>
           {leading}

@@ -136,10 +136,13 @@ const trackFill = (c: RnColors) => alpha(c.text, c.dark ? 0.14 : 0.09);
 
 function UsageTrack({ metrics, height, danger }: { metrics: Metrics; height: number; danger: boolean }) {
   const c = useRn();
+  const r = height / 2;
+  // Avoid `clip` on a rounded track (even `clip={0}` inherits `radius` in Rune and spawns an
+  // offscreen isolated layer when sliced by the drawer reveal clip): round the bounded fill bars directly.
   return (
-    <row role="progressbar" label={`${Math.round(metrics.percent)}%`} h={height} radius={height / 2} clip={height / 2} fill={trackFill(c)}>
-      <box w={`${metrics.percent}%`} h="full" fill={danger ? c.danger : c.text} />
-      {metrics.heldPercent > 0 ? <box w={`${metrics.heldPercent}%`} h="full" fill={c.textMuted} opacity={0.45} /> : null}
+    <row role="progressbar" label={`${Math.round(metrics.percent)}%`} h={height} radius={r} fill={trackFill(c)}>
+      {metrics.percent > 0 ? <box w={`${metrics.percent}%`} h="full" radius={r} fill={danger ? c.danger : c.text} /> : null}
+      {metrics.heldPercent > 0 ? <box w={`${metrics.heldPercent}%`} h="full" radius={r} fill={c.textMuted} opacity={0.45} /> : null}
     </row>
   );
 }

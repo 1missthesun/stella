@@ -1,3 +1,4 @@
+import type { BoxProps } from "../../../host/rune-jsx/props";
 import type { IconData } from "./catalog.gen";
 
 export * as Icons from "./catalog.gen";
@@ -27,10 +28,13 @@ export type IconProps = {
   opacity?: number;
   /** Its colour while its nearest hover group is hovered. */
   hoverColor?: string;
+  absolute?: BoxProps["absolute"];
+  stage?: BoxProps["stage"];
+  motion?: BoxProps["motion"];
 };
 
 /** A catalog icon drawn by the engine, tinted with `color` (currentColor) unless it names its own colours. */
-export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor }: IconProps) {
+export function Icon({ icon, size = 16, color, strokeWidth, spin, id, title, opacity, hoverColor, absolute, stage, motion }: IconProps) {
   const data = strokeWidth === undefined ? icon : withStroke(icon, strokeWidth);
-  return <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} spin={spin} title={title} opacity={opacity} />;
+  return <icon id={id} svg={data.body} name={data.name} view={data.view} size={size} color={color ?? icon.color} hoverColor={hoverColor} spin={spin} title={title} opacity={opacity} absolute={absolute} stage={stage} motion={motion} />;
 }

@@ -295,7 +295,9 @@ impl StageP {
         }
         if let Some(k) = at(&self.scale) {
             out.scale = Some(k);
-            out.scale_in_flight = v.fract().abs() > 1e-4;
+            // Keep `scale_in_flight` on any non-1.0 resting stage scale (e.g. the 0.9x blurred/veiled
+            // chat strip beside an open drawer) so landing doesn't rasterize a duplicate 0.9x glyph set.
+            out.scale_in_flight = v.fract().abs() > 1e-4 || (v > 1e-4 && (k - 1.0).abs() > 1e-4);
         }
         if let Some(o) = at(&self.opacity) {
             out.opacity = Some(o.clamp(0.0, 1.0));
@@ -322,7 +324,7 @@ impl StageP {
 }
 
 /// A piecewise-linear track at `v`, carried on past its ends along the end segments.
-fn track_at(t: &[[f32; 2]], v: f32) -> f32 {
+pub(crate) fn track_at(t: &[[f32; 2]], v: f32) -> f32 {
     if t.len() == 1 {
         return t[0][1];
     }

@@ -17,7 +17,7 @@ use crate::props::{Kind, Props};
 use crate::protocol::{Msg, Op};
 use crate::view::build;
 
-pub use crate::stage::{note_stage_rider, stage_close_drag, stage_live, stage_open_drag};
+pub use crate::stage::{attach_stage, note_stage_rider, stage_close_drag, stage_live, stage_open_drag, strip_stage_props};
 
 #[derive(Default)]
 pub struct Win {
@@ -388,6 +388,7 @@ fn drain() {
         crate::media::forget(*n);
         crate::surface::forget(*n);
         crate::native::forget(*n);
+        crate::stage::forget(*n);
         #[cfg(any(target_os = "ios", target_os = "android"))]
         crate::webview::forget(*n);
         forget_selection(*n);

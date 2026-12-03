@@ -349,25 +349,45 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
 
 fn build_node_scaled(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     let held;
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let stage_base: Option<Props>;
     let closing = eng.tree.closing.contains_key(&id);
     let absorbed = !closing && eng.tree.morph_absorbed.contains(&id);
     let p = if closing {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            stage_base = None;
+        }
         held = closing_props(id, &n.props);
         &held
     } else if absorbed || n.props.keyboard.is_some() || n.props.stage.is_some() {
         let mut p = if absorbed { std::borrow::Cow::Owned(absorbed_props(&n.props)) } else { std::borrow::Cow::Borrowed(&*n.props) };
+        if let Some(k) = n.props.keyboard {
+            crate::windows::note_keyboard_rider(id);
+            p = std::borrow::Cow::Owned(k.apply(&p, crate::windows::keyboard_live()));
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if let Some(st) = &n.props.stage {
+            let base = p.into_owned();
+            let stripped = crate::windows::strip_stage_props(&base, st);
+            stage_base = Some(base);
+            p = std::borrow::Cow::Owned(stripped);
+        } else {
+            stage_base = None;
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         if let Some(st) = &n.props.stage {
             crate::windows::note_stage_rider(id);
             let (v, sign) = crate::windows::stage_live();
             p = std::borrow::Cow::Owned(st.apply(&p, v, sign));
         }
-        if let Some(k) = n.props.keyboard {
-            crate::windows::note_keyboard_rider(id);
-            p = std::borrow::Cow::Owned(k.apply(&p, crate::windows::keyboard_live()));
-        }
         held = p.into_owned();
         &held
     } else {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            stage_base = None;
+        }
         &*n.props
     };
     if n.kind == Kind::Input {
@@ -395,10 +415,18 @@ fn build_node_scaled(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         style::apply(e, &outer_layout(p))
     } else if !closing && crate::fx::morphs(p) {
         style::apply(e, &crate::fx::without_chrome(p))
+    } else if n.kind == Kind::Icon && p.rotate.is_some() && p.origin.is_none() {
+        let mut p_no_rot = p.clone();
+        p_no_rot.rotate = None;
+        style::apply(e, &p_no_rot)
     } else {
         style::apply(e, p)
     };
     let mut e = handlers(e, id, p, false);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if let (Some(base), Some(st)) = (stage_base.as_ref(), n.props.stage.as_ref()) {
+        e = crate::windows::attach_stage(e, id, n.kind, base, st);
+    }
     if let Some(indicator) = &p.scroll_indicator {
         e = crate::scroll_indicator::attach(e, id, indicator);
     }
@@ -586,8 +614,14 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                     let stage = p.stage_drag.clone();
                     e = e.on_edge_drag(edge, width, move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
                         match stage.as_deref() {
-                            Some("open") => return crate::windows::stage_open_drag(d.phase, d.dx, if side == "left" { 1.0 } else { -1.0 }, d.cancelled()),
-                            Some("close") => return crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled()),
+                            Some("open") => {
+                                tx.live_only();
+                                return crate::windows::stage_open_drag(d.phase, d.dx, if side == "left" { 1.0 } else { -1.0 }, d.cancelled());
+                            }
+                            Some("close") => {
+                                tx.live_only();
+                                return crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled());
+                            }
                             _ => {}
                         }
                         let phase = match d.phase {
@@ -610,7 +644,10 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                 true
             }),
             "drag" if p.stage_drag.as_deref() == Some("close") => {
-                e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, _tx: &mut Tx| crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled()))
+                e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
+                    tx.live_only();
+                    crate::windows::stage_close_drag(d.phase, d.dx, d.dy, d.cancelled())
+                })
             }
             "drag" => e.on_drag(move |_s: &mut Win, d: &mut rune::Drag, tx: &mut Tx| {
                 let phase = match d.phase {

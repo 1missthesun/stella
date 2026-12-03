@@ -69,7 +69,10 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   const live = shown !== null;
   const o = useTopBarOverride(tab);
   const h = insets.top + PHONE_TOPBAR_H;
-  const base = stageFollow(st, 0, h);
+  const topStage = useMemo(() => {
+    const base = stageFollow(st, 0, h);
+    return { stage: { ...base.stage, opacity: TOPBAR_FADE }, origin: base.origin };
+  }, [st.travel, st.size.h, h]);
   // The drawer's own button is handed off to its floating chevron (RN's `handedOff`).
   const handed = (side: Exclude<PhoneDrawer, null>) => ({ opacity: shown === side ? 0 : 1, motion: INSTANT, fadeThrough: true });
   // Under the full-bleed viewer nothing of the bar shows, so its glass isn't drawn either.
@@ -83,7 +86,7 @@ function TopBar({ width, insets, tab, shown, st }: { width: number; insets: Phon
   // glass fades with its glyph (a layer has no scene behind it for the glass to read, and the
   // glass came back only once the fade had landed).
   return (
-    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={{ ...base.stage, opacity: TOPBAR_FADE }} origin={base.origin} motion={INSTANT} fadeThrough hidden={covered || focused} inert={live}>
+    <box id="phone-topbar" fixed absolute={{ left: 0, right: 0, top: 0 }} h={h} raise={SHEET_RAISE + 1} stage={topStage.stage} origin={topStage.origin} motion={INSTANT} fadeThrough hidden={covered || focused} inert={live}>
       {/* Over the chat the bar is a tap shield, from the screen's top edge to just under its
           buttons: a tap beside or above them (the status bar, the gaps around Stella's status)
           is a finger that missed them, so it lands on nothing instead of on a message under the
@@ -127,7 +130,8 @@ function TopTaper({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
   const h = insets.top + PHONE_TOPBAR_H + TAPER_TAIL;
   const solid = insets.top / h;
   const covered = usePhoneViewerCovers();
-  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...stageFollow(st, 0, h)} raise={SHEET_RAISE - 1} motion={INSTANT} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
+  const follow = useMemo(() => stageFollow(st, 0, h), [st.travel, st.size.h, h]);
+  return <box id="phone-top-taper" fixed absolute={{ left: 0, top: 0, right: 0 }} h={h} {...follow} raise={SHEET_RAISE - 1} motion={INSTANT} hidden={tab !== "chat" || covered} inert gradient={{ angle: 180, stops: [[0, bg], [solid, bg], [1, alpha(bg, 0)]] }} />;
 }
 
 function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st: Stage }) {
@@ -137,12 +141,13 @@ function BottomBar({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st
   const bg = t.c.background;
   const pill = alpha(t.c.textStrong, t.dark ? 0.12 : 0.07);
   const labels: Record<PhoneTab, string> = { chat: tr("mobile.nav.chat"), schedule: tr("mobile.activityHub.tabs.schedule"), apps: tr("mobile.nav.apps"), files: tr("mobile.activityHub.tabs.files") };
+  const follow = useMemo(() => stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad), [st.travel, st.size.h, pad]);
   // The React Native app's bar: flush with the bottom edge over the app's own background,
   // which fades in over its top 10 points; no glass. The dock rides the drawer's stage on every
   // frame like the top bar, so it takes no spring of its own (a `motion` here springs the stage's
   // transform too, and the bar trailed the page as a drawer shut).
   return (
-    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...stageFollow(st, st.size.h - (BAR_ROW + pad), BAR_ROW + pad)} raise={BOTTOM_BAR_RAISE} motion={INSTANT} fadeThrough keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0}>
+    <col id="phone-bottom-bar-dock" fixed absolute={{ left: 0, right: 0, bottom: 0 }} h={BAR_ROW + pad} {...follow} raise={BOTTOM_BAR_RAISE} motion={INSTANT} fadeThrough keyboard={{ fade: BAR_ROW + pad }} inert={insets.keyboard > 0}>
       <col id="phone-bottom-bar-fill" w="full" h="full" pb={pad} gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [BAR_FADE / (BAR_ROW + pad), bg], [1, bg]] }}>
       <row id="phone-bottom-bar" role="tablist" w="full" maxW={BAR_MAX_W} selfAlign="center" h={BAR_ROW} px={34} align="center" justify="center" instant>
         {PHONE_TABS.map((id) => {
@@ -205,8 +210,10 @@ function TabPages({ insets, tab, st }: { insets: PhoneInsets; tab: PhoneTab; st:
   const top = insets.top + PHONE_TOPBAR_H + 4;
   const bottom = tabBottomInset(insets);
   const covered = usePhoneViewerCovers();
-  const base = stageFollow(st, 0, st.size.h);
-  const follow = { ...base, stage: { ...base.stage, radius: held([[0, 0], [0.12, DRAWER_RADIUS]]) } };
+  const follow = useMemo(() => {
+    const base = stageFollow(st, 0, st.size.h);
+    return { ...base, stage: { ...base.stage, radius: PAGE_RADIUS } };
+  }, [st.travel, st.size.h]);
   const page = (id: Exclude<PhoneTab, "chat">, body: ReactNode) =>
     visited.has(id) ? (
       <RetainedSurface id={`phone-page-${id}`} active={tab === id} layered>
@@ -300,9 +307,14 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
   // shrink about the window's centre, and rises to the drawer's title row: both linear in v.
   const settle = openCenterY - cy - (cy - size.h / 2) * (DRAWER_SCALE - 1);
   const k = DRAWER_SCALE - 1;
-  const ride: StageTracks = { x: [[0, 0], [1, (cx - size.w / 2) * k + sign * travel]], y: [[0, 0], [1, (cy - size.h / 2) * k + settle]] };
+  const ride = useMemo<StageTracks>(() => ({ x: [[0, 0], [1, (cx - size.w / 2) * k + sign * travel]], y: [[0, 0], [1, (cy - size.h / 2) * k + settle]] }), [cx, cy, size.w, size.h, k, sign, travel, settle]);
   const rest = side === "account" ? glyph("person-circle") : glyph("gear");
   const turn = (sign * Math.PI) / 2;
+  // Rotate the icon glyphs directly (icon_rotation) instead of wrapping in rotated boxes: avoids
+  // two 192×192 Rgba16Float isolated layer passes every frame of the drawer swipe.
+  const iconInset = (BUTTON - 20) / 2;
+  const chevStage = useMemo<StageTracks>(() => ({ rotate: held([[0, turn], [1, 0]]), opacity: held([[0.05, 0], [0.4, 1]]) }), [turn]);
+  const restStage = useMemo<StageTracks>(() => ({ rotate: held([[0, 0], [1, -turn]]), opacity: held([[0, 1], [0.3, 0]]) }), [turn]);
   return (
     <box
       id={`phone-drawer-${sideOf(side)}-chevron`}
@@ -316,12 +328,8 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
       inert={!open}
     >
       <GlassCircle id={`phone-drawer-${sideOf(side)}-chevron-button`} label={open ? tr("mobile.common.back") : side === "account" ? tr("mobile.nav.account") : tr("mobile.nav.chatSettingsLabel")} onPress={() => phoneNav.closeDrawer()}>
-        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center fadeThrough stage={{ rotate: held([[0, turn], [1, 0]]), opacity: held([[0.05, 0], [0.4, 1]]) }}>
-          <Icon icon={glyph(sideOf(side) === "start" ? "chevron-left" : "chevron-right")} size={20} color={t.c.textStrong} />
-        </box>
-        <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center fadeThrough stage={{ rotate: held([[0, 0], [1, -turn]]), opacity: held([[0, 1], [0.3, 0]]) }}>
-          <Icon icon={rest} size={20} color={t.c.textStrong} />
-        </box>
+        <Icon icon={glyph(sideOf(side) === "start" ? "chevron-left" : "chevron-right")} size={20} color={t.c.textStrong} absolute={{ left: iconInset, top: iconInset }} stage={chevStage} motion={INSTANT} />
+        <Icon icon={rest} size={20} color={t.c.textStrong} absolute={{ left: iconInset, top: iconInset }} stage={restStage} motion={INSTANT} />
       </GlassCircle>
     </box>
   );

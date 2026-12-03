@@ -8,12 +8,14 @@
 //! `{cmd:"stage", to, sign, travel}` to open or shut it itself (`reset` shuts it at once, for a reloaded run).
 
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
+use rune::{Color, El, Live};
 use serde_json::{Value, json};
 
 use crate::engine;
+use crate::props::{Kind, Props, StageP, track_at};
 
 /// packages/mobile's OPEN spring (Reanimated `withSpring`, physical): stiffness, damping, mass 1.
 const OPEN: Spring = Spring { stiffness: 340.0, damping: 31.0, clamp: false };
@@ -44,6 +46,85 @@ struct Drag {
     samples: VecDeque<(f64, f32)>,
 }
 
+/// Live bindings owned by one element riding the drawer stage, updated directly on each finger
+/// move and spring tick without rebuilding the view, committing or running layout.
+struct Rider {
+    stage: StageP,
+    base_x: f32,
+    base_y: f32,
+    base_opacity: f32,
+    base_fill: Option<Color>,
+    base_blur: f32,
+    is_icon: bool,
+    has_origin: bool,
+    offset: Option<Live<[f32; 2]>>,
+    scale: Option<Live<f32>>,
+    opacity: Option<Live<f32>>,
+    rotate: Option<Live<f32>>,
+    icon_rotate: Option<Live<f32>>,
+    radius: Option<Live<f32>>,
+    blur: Option<Live<f32>>,
+    fill: Option<Live<Color>>,
+}
+
+impl Rider {
+    fn sync(&self, v: f32, sign: f32) {
+        let s = if self.stage.signed { sign } else { 1.0 };
+        let at = |t: &Option<Vec<[f32; 2]>>| t.as_deref().filter(|t| !t.is_empty()).map(|t| track_at(t, v));
+        let hidden_above = self.stage.hide_above.is_some_and(|h| v >= h);
+        if let Some(live) = &self.offset {
+            let x = at(&self.stage.x).map_or(self.base_x, |x| x * s);
+            let y = at(&self.stage.y).unwrap_or(self.base_y);
+            live.set([x, y]);
+        }
+        if let Some(live) = &self.scale {
+            if let Some(mut k) = at(&self.stage.scale) {
+                if (v <= 1e-5 || (v - 1.0).abs() <= 1e-5) && (k - 1.0).abs() < 1e-4 {
+                    k = 1.0;
+                }
+                live.set(k);
+            }
+        }
+        if let Some(live) = &self.opacity {
+            let o = if hidden_above {
+                0.0
+            } else {
+                at(&self.stage.opacity).unwrap_or(self.base_opacity).clamp(0.0, 1.0)
+            };
+            live.set(o);
+        }
+        if let Some(r) = at(&self.stage.rotate) {
+            let angle = r * s;
+            if let Some(live) = &self.icon_rotate {
+                live.set(angle);
+            } else if let Some(live) = &self.rotate {
+                live.set(angle);
+            }
+        }
+        if let Some(live) = &self.radius {
+            if let Some(r) = at(&self.stage.radius) {
+                live.set(r.max(0.0));
+            }
+        }
+        if let Some(live) = &self.blur {
+            let b = if hidden_above {
+                0.0
+            } else {
+                at(&self.stage.blur).unwrap_or(self.base_blur).max(0.0)
+            };
+            live.set(b);
+        }
+        if let Some(live) = &self.fill {
+            if let Some(mut c) = self.base_fill {
+                if let Some(k) = at(&self.stage.tint) {
+                    c.a *= k.clamp(0.0, 1.0);
+                }
+                live.set(c);
+            }
+        }
+    }
+}
+
 struct Stage {
     v: f32,
     vel: f32,
@@ -54,7 +135,7 @@ struct Stage {
     stepped: Option<Instant>,
     /// The end it last reached (true open), for the tap as it arrives there.
     at_open: bool,
-    riders: HashSet<u32>,
+    riders: HashMap<u32, Rider>,
 }
 
 thread_local! {
@@ -69,7 +150,7 @@ thread_local! {
         drag: None,
         stepped: None,
         at_open: false,
-        riders: HashSet::new(),
+        riders: HashMap::new(),
     });
 }
 
@@ -102,9 +183,120 @@ pub fn stage_live() -> (f32, f32) {
     })
 }
 
-pub fn note_stage_rider(id: u32) {
+pub fn note_stage_rider(_id: u32) {}
+
+/// Strips static props that [`attach_stage`] drives through `Live<T>` bindings so static values
+/// and live bindings never fight or double-multiply.
+pub fn strip_stage_props(p: &Props, st: &StageP) -> Props {
+    let mut out = p.clone();
+    out.stage = None;
+    if st.x.is_some() || st.y.is_some() {
+        out.x = None;
+        out.y = None;
+    }
+    if st.scale.is_some() {
+        out.scale = None;
+    }
+    if st.opacity.is_some() || st.hide_above.is_some() {
+        out.opacity = None;
+    }
+    if st.rotate.is_some() {
+        out.rotate = None;
+    }
+    if st.radius.is_some() {
+        out.radius = None;
+    }
+    if st.blur.is_some() || (st.hide_above.is_some() && p.backdrop_blur.is_some()) {
+        out.backdrop_blur = None;
+    }
+    out
+}
+
+/// Attaches `Live<T>` bindings for `st` onto `e` and seeds them at the current stage `(v, sign)`.
+/// Subsequent finger moves and spring ticks update the `Live` handles directly without triggering
+/// `view()`, `commit()`, or Taffy `layout()`.
+pub fn attach_stage(mut e: El, id: u32, kind: Kind, base: &Props, st: &StageP) -> El {
+    let is_icon = kind == Kind::Icon;
+    let has_origin = base.origin.is_some();
+    let base_x = base.x.unwrap_or(0.0);
+    let base_y = base.y.unwrap_or(0.0);
+    let base_opacity = base.opacity.unwrap_or(1.0);
+    let base_fill = base.fill.map(|c| c.0);
+    let base_blur = base.backdrop_blur.unwrap_or(0.0);
+    let want_offset = st.x.is_some() || st.y.is_some();
+    let want_scale = st.scale.is_some();
+    let want_opacity = st.opacity.is_some() || st.hide_above.is_some();
+    let want_icon_rot = st.rotate.is_some() && is_icon && !has_origin;
+    let want_rot = st.rotate.is_some() && !want_icon_rot;
+    let want_radius = st.radius.is_some();
+    let want_blur = st.blur.is_some() || (st.hide_above.is_some() && base.backdrop_blur.is_some());
+    let want_fill = st.tint.is_some() && base_fill.is_some();
+
+    let (offset, scale, opacity, rotate, icon_rotate, radius, blur, fill) = STAGE.with(|s| {
+        let mut s = s.borrow_mut();
+        let (v, sign) = (s.v, s.sign);
+        let r = s.riders.entry(id).or_insert_with(|| Rider {
+            stage: st.clone(),
+            base_x,
+            base_y,
+            base_opacity,
+            base_fill,
+            base_blur,
+            is_icon,
+            has_origin,
+            offset: None,
+            scale: None,
+            opacity: None,
+            rotate: None,
+            icon_rotate: None,
+            radius: None,
+            blur: None,
+            fill: None,
+        });
+        r.stage = st.clone();
+        r.base_x = base_x;
+        r.base_y = base_y;
+        r.base_opacity = base_opacity;
+        r.base_fill = base_fill;
+        r.base_blur = base_blur;
+        r.is_icon = is_icon;
+        r.has_origin = has_origin;
+        if want_offset && r.offset.is_none() { r.offset = Some(Live::new([base_x, base_y])); } else if !want_offset { r.offset = None; }
+        if want_scale && r.scale.is_none() { r.scale = Some(Live::new(1.0)); } else if !want_scale { r.scale = None; }
+        if want_opacity && r.opacity.is_none() { r.opacity = Some(Live::new(base_opacity)); } else if !want_opacity { r.opacity = None; }
+        if want_rot && r.rotate.is_none() { r.rotate = Some(Live::new(0.0)); } else if !want_rot { r.rotate = None; }
+        if want_icon_rot && r.icon_rotate.is_none() { r.icon_rotate = Some(Live::new(0.0)); } else if !want_icon_rot { r.icon_rotate = None; }
+        if want_radius && r.radius.is_none() { r.radius = Some(Live::new(0.0)); } else if !want_radius { r.radius = None; }
+        if want_blur && r.blur.is_none() { r.blur = Some(Live::new(base_blur)); } else if !want_blur { r.blur = None; }
+        if want_fill && r.fill.is_none() { r.fill = Some(Live::new(base_fill.unwrap_or(Color::TRANSPARENT))); } else if !want_fill { r.fill = None; }
+        r.sync(v, sign);
+        (
+            r.offset.clone(),
+            r.scale.clone(),
+            r.opacity.clone(),
+            r.rotate.clone(),
+            r.icon_rotate.clone(),
+            r.radius.clone(),
+            r.blur.clone(),
+            r.fill.clone(),
+        )
+    });
+
+    if let Some(l) = offset { e = e.live_offset(&l); }
+    if let Some(l) = scale { e = e.live_scale(&l).scale_in_flight(true); }
+    if let Some(l) = opacity { e = e.live_opacity(&l); }
+    if let Some(l) = rotate { e = e.live_rotation(&l); }
+    if let Some(l) = icon_rotate { e = e.live_icon_rotation(&l); }
+    if let Some(l) = radius { e = e.live_radius(&l); }
+    if let Some(l) = blur { e = e.live_backdrop_blur(&l); }
+    if let Some(l) = fill { e = e.live_fill(&l); }
+    e
+}
+
+/// Drops a removed node's stage live bindings.
+pub fn forget(id: u32) {
     STAGE.with(|s| {
-        s.borrow_mut().riders.insert(id);
+        s.borrow_mut().riders.remove(&id);
     });
 }
 
@@ -113,36 +305,16 @@ pub fn moving() -> bool {
     STAGE.with(|s| s.borrow().spring.is_some())
 }
 
-/// Rebuilds what rides the stage, on the frame about to be drawn.
-fn touch_riders() {
-    let riders: Vec<u32> = STAGE.with(|s| s.borrow().riders.iter().copied().collect());
-    if riders.is_empty() {
-        return;
-    }
-    let gone: Vec<u32> = engine::with(|e| {
-        let mut gone = Vec::new();
-        for id in riders {
-            if e.tree.get(id).is_some_and(|n| n.props.stage.is_some()) {
-                e.tree.touch(id);
-            } else {
-                gone.push(id);
-            }
-        }
-        gone
-    });
-    STAGE.with(|s| {
-        let mut s = s.borrow_mut();
-        for id in gone {
-            s.riders.remove(&id);
-        }
-    });
-    crate::windows::mark_dirty();
+/// Whether the stage is actively being dragged or springing (keeps ProMotion at 120 Hz).
+pub fn active() -> bool {
+    STAGE.with(|s| s.borrow().spring.is_some() || s.borrow().drag.is_some())
 }
 
 /// Moves the stage to `v` (and side `sign`), with the tap RN gives as it reaches either end.
 fn set_v(v: f32, sign: f32) {
-    let changed = STAGE.with(|s| {
+    let (changed, began) = STAGE.with(|s| {
         let mut s = s.borrow_mut();
+        let prev_v = s.v;
         let changed = (s.v - v).abs() > 1e-5 || s.sign != sign;
         s.v = v;
         s.sign = sign;
@@ -158,11 +330,17 @@ fn set_v(v: f32, sign: f32) {
         if tap {
             crate::native::send(json!({ "t": "haptic", "kind": "light" }));
         }
-        changed
+        if changed {
+            for r in s.riders.values() {
+                r.sync(v, sign);
+            }
+        }
+        (changed, prev_v <= 1e-4 && v > 1e-4)
     });
-    if changed {
-        touch_riders();
+    if began {
+        crate::native::on_stage_began();
     }
+    let _ = changed;
 }
 
 fn spring_to(open: bool, vel: f32) {

@@ -310,10 +310,33 @@ pub fn place(window: u32, n: u32, key: &str, r: [f32; 4]) {
         old.is_none_or(|o| o.iter().zip(r.iter()).any(|(a, b)| (a - b).abs() > 0.01))
     });
     // A covered field stays put, hidden, except while it waits to hide (still showing, over its
-    // stand-in): it moves with the stand-in, so the two stay one.
-    let shows = !COVERED.with(|c| c.borrow().contains(&n)) || hiding(n);
+    // stand-in): it moves with the stand-in, so the two stay one. While the drawer stage is active,
+    // skip resizing a field that is already handing off to its stand-in (avoids a ~2 ms TextKit2
+    // relayout on the cold first frames of a drawer swipe).
+    let is_hiding = hiding(n);
+    let shows = !COVERED.with(|c| c.borrow().contains(&n)) || (is_hiding && crate::stage::stage_live().0 <= 1e-4);
     if moved && shows && !UNSEEN.with(|u| u.borrow().contains(&n)) {
         send(json!({ "t": verb(n, "place"), "n": n, "window": window, "rect": r }));
+    }
+}
+
+/// Called as soon as the drawer stage leaves rest (`v: 0 → >0`), before the first swipe frame
+/// paints: hands page text fields over to their Rune stand-ins immediately so UIKit never runs
+/// synchronous TextKit2 relayouts while the page shrinks underneath the veil.
+pub fn on_stage_began() {
+    let fields: Vec<u32> = KEYS.with(|k| k.borrow().keys().copied().collect());
+    for n in fields {
+        if WEBS.with(|w| w.borrow().contains(&n)) || COVERED.with(|c| c.borrow().contains(&n)) {
+            continue;
+        }
+        let in_drawer = PATHS.with(|m| m.borrow().get(&n).is_some_and(|l| l.starts_with("phone-drawer")));
+        if in_drawer {
+            continue;
+        }
+        CLEARING.with(|c| c.borrow_mut().remove(&n));
+        COVERED.with(|c| c.borrow_mut().insert(n));
+        standin(n).set(1.0);
+        HIDING.with(|h| h.borrow_mut().insert(n, SYNCS.with(|c| c.get())));
     }
 }
 
@@ -395,7 +418,8 @@ pub fn check_covers<S: 'static>(rt: &rune::Runtime<S>, drew: bool, animating: bo
                 PATHS.with(|m| m.borrow_mut().insert(n, layer(p)));
             }
             let own_layer = PATHS.with(|m| m.borrow().get(&n).cloned());
-            let covered = picks.iter().any(|p| !picked_is(p, &key) && own_layer.as_deref() != Some(layer(p).as_str()));
+            let stage_covers = crate::stage::stage_live().0 > 1e-4 && !own_layer.as_deref().is_some_and(|l| l.starts_with("phone-drawer"));
+            let covered = stage_covers || picks.iter().any(|p| !picked_is(p, &key) && own_layer.as_deref() != Some(layer(p).as_str()));
             if covered && std::env::var_os("STELLA_DEBUG_COVERS").is_some() && !was {
                 let by = picks.iter().find(|p| !picked_is(p, &key)).map(|p| p.path().to_owned());
                 eprintln!("stella-engine: field {n} ({key}) covered by {by:?}");

@@ -328,7 +328,7 @@ pub extern "C" fn sme_frame_at(h: *mut Host, ahead: f64) -> SmeFrame {
         crate::native::send(json!({ "t": "haptic", "kind": format!("{hp:?}") }));
     }
     let stage_moving = crate::stage::moving();
-    let scrolling = h.host.runtime().scroll_active() || stage_moving;
+    let scrolling = h.host.runtime().scroll_active() || crate::stage::active();
     let wake_after = match (f.wake_after_secs, covers_wake) {
         (Some(a), Some(b)) => a.min(b),
         (a, b) => a.or(b).unwrap_or(-1.0),

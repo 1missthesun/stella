@@ -635,6 +635,11 @@ pub fn icon(p: &Props) -> El {
     if let Some(period) = p.spin {
         e = e.looping(LoopSpec::rotation(period.max(0.05) as f64));
     }
+    if let Some(r) = p.rotate
+        && p.origin.is_none()
+    {
+        e = e.icon_rotation(r);
+    }
     e
 }
 

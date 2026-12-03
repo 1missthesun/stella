@@ -177,6 +177,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "If Stella's servers hiccup while an update installs, the chat now reconnects by itself instead of spinning until you reload.",
       "Code you paste reaches Stella exactly as you typed it, and she can find anything you pasted earlier.",
       "A question Stella asked stays where she asked it after you answer.",
+      "Ctrl+R, Ctrl+W and Ctrl+Q now work on Linux and Windows, and Reload starts a stuck window fresh.",
     ],
   },
   {

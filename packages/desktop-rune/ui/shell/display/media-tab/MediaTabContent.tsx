@@ -6,7 +6,7 @@ import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-siblings";
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import type { MediaTabItem } from "@/shell/display/media-tab/media-item";
-import { useDisplayFileBlobs, type DisplayFileBlob } from "@/shared/hooks/use-display-file-data";
+import { useDisplayFileBlobs } from "@/shared/hooks/use-display-file-data";
 import { useMediaStream } from "@/shared/hooks/use-media-stream-url";
 import { copyImageBlob } from "@/shell/media-clipboard";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
@@ -32,15 +32,15 @@ const mediaKindOf = (item: MediaTabItem): DisplayTabKind => {
 
 const LONG_PROMPT_CHARS = 100;
 
-function HeroPrompt({ text, viewer }: { text: string; viewer: boolean }) {
+function HeroPrompt({ text }: { text: string }) {
   const t = useTokens();
   const [expanded, setExpanded] = useState(false);
   const long = text.length > LONG_PROMPT_CHARS;
   return (
     <text
-      {...look(viewer ? 11 : 13, 400)}
-      color={viewer ? t.c.textWeak : t.c.textStrong}
-      textAlign={viewer ? "center" : "start"}
+      {...look(11, 400)}
+      color={t.c.textWeak}
+      textAlign="center"
       maxLines={expanded ? undefined : 2}
       truncate={expanded ? undefined : true}
       title={long && !expanded ? text : undefined}
@@ -51,7 +51,7 @@ function HeroPrompt({ text, viewer }: { text: string; viewer: boolean }) {
   );
 }
 
-function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: string; copyText?: string; copyImage?: DisplayFileBlob | null; extra?: { label: string; run: () => void }[] }) {
+function MediaActions({ filePath, copyText, extra }: { filePath?: string; copyText?: string; extra?: { label: string; run: () => void }[] }) {
   const t = useTokens();
   const [message, setMessage] = useState<string | null>(null);
   const save = useCallback(async () => {
@@ -62,18 +62,13 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
   }, [filePath]);
   const copy = useCallback(async () => {
     try {
-      if (copyImage) {
-        await copyImageBlob(copyImage.blob);
-        setMessage("Copied");
-        return;
-      }
       if (copyText != null) setMessage((await copyTextToClipboard(copyText)) ? "Copied" : "Could not copy");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not copy");
     }
-  }, [copyImage, copyText]);
+  }, [copyText]);
   const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
-  const canCopy = Boolean(copyText != null || copyImage);
+  const canCopy = copyText != null;
   if (!canSave && !canCopy && !extra?.length) return null;
   return (
     <row gap={6} align="center" wrap>
@@ -93,34 +88,32 @@ function MediaActions({ filePath, copyText, copyImage, extra }: { filePath?: str
   );
 }
 
-function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]; viewer: boolean; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
+function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const tk = useTokens();
   const insets = useViewerInsets();
-  const phoneViewer = viewer && onPhone();
+  const phoneViewer = onPhone();
   const { files, error, missing, missingMessages } = useDisplayFileBlobs(filePaths, "Media preview requires the Electron host runtime.");
-  const [activeIndex, setActiveIndex] = useState(0);
-  const zoom = useImageZoom(activeIndex);
+  // The viewer shows one image per item; a set's images are separate items it steps through.
+  const zoom = useImageZoom(0);
   const zoomed = zoom.view.scale > 1;
   const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
-  const safeIndex = Math.max(0, Math.min(activeIndex, files.length - 1));
-  const active = files[safeIndex];
-  const path = filePaths[safeIndex] ?? "";
+  const active = files[0];
+  const path = filePaths[0] ?? "";
   const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
   const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
-    <col grow={1} minH={0} w="full" gap={viewer ? 0 : 10} align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
-      {!viewer ? <MediaActions filePath={path} copyImage={active} extra={[{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }]} /> : null}
+    <col grow={1} minH={0} w="full" align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {active ? (
         <box
           id={`media-image-${path}`}
           role="img"
           label={prompt ?? filenameOf(path)}
-          title={viewer ? t("shell.display.media.zoom") : undefined}
+          title={t("shell.display.media.zoom")}
           grow={1}
           minH={0}
           w="full"
-          clip={viewer && onPhone() ? 0 : 6}
+          clip={phoneViewer ? 0 : 6}
           center
           cursor={zoomed ? "grab" : "default"}
           onSize={zoom.onFrame}
@@ -134,12 +127,12 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           <image
             src={active.url}
             fit="contain"
-            w={viewer && onPhone() ? "full" : undefined}
-            h={viewer && onPhone() ? "full" : undefined}
+            w={phoneViewer ? "full" : undefined}
+            h={phoneViewer ? "full" : undefined}
             maxW="full"
             maxH="full"
             selfAlign="center"
-            radius={viewer && onPhone() ? 0 : 6}
+            radius={phoneViewer ? 0 : 6}
             onSize={zoom.onImage}
             scale={zoom.view.scale}
             x={zoom.view.x}
@@ -148,8 +141,8 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
             instant={zoom.live}
           />
         </box>
-      ) : missing[safeIndex] ? (
-        <EmptyState motif="unavailable" title={t("shell.display.media.imageUnavailable")} body={missingMessages[safeIndex] ?? `${filenameOf(path)} was moved or deleted.`} />
+      ) : missing[0] ? (
+        <EmptyState motif="unavailable" title={t("shell.display.media.imageUnavailable")} body={missingMessages[0] ?? `${filenameOf(path)} was moved or deleted.`} />
       ) : error ? (
         <EmptyState motif="preview" title={t("shell.display.preview.failedTitle")} body={error} />
       ) : (
@@ -157,26 +150,6 @@ function ImageView({ filePaths, viewer, prompt, onSwipe }: { filePaths: string[]
           Loading…
         </text>
       )}
-      {!viewer && files.length > 1 ? (
-        <row gap={6} role="tablist">
-          {files.map((file, i) => (
-            <box
-              key={filePaths[i]}
-              role="tab"
-              selected={i === safeIndex}
-              title={filenameOf(filePaths[i] ?? "")}
-              w={44}
-              h={44}
-              radius={6}
-              clip={6}
-              border={i === safeIndex ? tk.c.textStrong : tk.c.borderWeak}
-              onPress={() => setActiveIndex(i)}
-            >
-              {file ? <image src={file.url} fit="cover" w="full" h="full" /> : null}
-            </box>
-          ))}
-        </row>
-      ) : null}
     </col>
   );
 }
@@ -196,11 +169,10 @@ function usePlaybackFailure(url: string | null) {
   return [failed?.url === url ? failed.message : null, onError] as const;
 }
 
-function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) {
+function VideoView({ filePath }: { filePath: string }) {
   const t = useT();
-  const tk = useTokens();
   const insets = useViewerInsets();
-  const phoneViewer = viewer && onPhone();
+  const phoneViewer = onPhone();
   const { url, failure: loadFailure } = useMediaStream(filePath, "video");
   const [playFailure, onError] = usePlaybackFailure(url);
   const failure = loadFailure ?? playFailure;
@@ -224,21 +196,12 @@ function VideoView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
           onError={onError}
         />
       )}
-      {!viewer ? (
-        <>
-          <MediaActions filePath={filePath} copyText={filePath} extra={[{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }]} />
-          <text {...look(11, 400)} color={tk.c.textWeak}>
-            {filenameOf(filePath)}
-          </text>
-        </>
-      ) : null}
     </col>
   );
 }
 
-function AudioView({ filePath, viewer }: { filePath: string; viewer: boolean }) {
+function AudioView({ filePath }: { filePath: string }) {
   const t = useT();
-  const tk = useTokens();
   const { url, failure: loadFailure } = useMediaStream(filePath, "audio file");
   const [playFailure, onError] = usePlaybackFailure(url);
   const failure = loadFailure ?? playFailure;
@@ -246,23 +209,17 @@ function AudioView({ filePath, viewer }: { filePath: string; viewer: boolean }) 
   usePauseWhenHidden(id);
   const remote = url && !url.startsWith("stella-media:") ? url : null;
   return (
-    <col w="full" gap={viewer ? 0 : 12}>
-      <col w="full" gap={8} py={4} px={2}>
-        {failure ? (
-          <EmptyState motif="unavailable" size="compact" title={t("shell.display.media.audioUnavailable")} body={failure} />
-        ) : url ? (
-          <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} />
-        ) : null}
-        <text {...look(12, 400)} color={tk.c.textWeak} textAlign="center" truncate>
-          {filenameOf(filePath)}
-        </text>
-      </col>
-      {!viewer ? <MediaActions filePath={filePath} copyText={filePath} extra={[{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }]} /> : null}
+    <col w="full" py={4} px={2}>
+      {failure ? (
+        <EmptyState motif="unavailable" size="compact" title={t("shell.display.media.audioUnavailable")} body={failure} />
+      ) : url ? (
+        <AudioPlayer key={url} id={id} src={remote ?? filePath} onError={onError} />
+      ) : null}
     </col>
   );
 }
 
-function DownloadView({ filePath, label, variant, viewer }: { filePath: string; label: string; variant: "model3d" | "download"; viewer: boolean }) {
+function DownloadView({ filePath, label, variant }: { filePath: string; label: string; variant: "model3d" | "download" }) {
   const t = useT();
   const tk = useTokens();
   return (
@@ -282,50 +239,44 @@ function DownloadView({ filePath, label, variant, viewer }: { filePath: string; 
         <MediaActions
           filePath={filePath}
           copyText={filePath}
-          extra={[
-            ...(!viewer ? [{ label: t("shell.display.media.expand"), run: () => fileViewer.expand() }] : []),
-            { label: t("shell.display.media.revealInFinder"), run: () => window.electronAPI?.system?.showItemInFolder?.(filePath) },
-          ]}
+          extra={[{ label: t("shell.display.media.revealInFinder"), run: () => window.electronAPI?.system?.showItemInFolder?.(filePath) }]}
         />
       </col>
     </row>
   );
 }
 
-function TextView({ text, viewer }: { text: string; viewer: boolean }) {
+function TextView({ text }: { text: string }) {
   const tk = useTokens();
   const insets = useViewerInsets();
-  const phoneViewer = viewer && onPhone();
+  const phoneViewer = onPhone();
   return (
-    <col grow={1} minH={0} w="full" gap={10}>
-      {!viewer ? <MediaActions copyText={text} /> : null}
-      <col grow={1} minH={0} scrollY pt={phoneViewer ? insets.top + 12 : 14} pb={phoneViewer ? insets.bottom + 20 : 14} px={phoneViewer ? 16 : 4}>
-        <text {...look(13, 400, { lh: 1.55 })} color={tk.c.textBase} selectable>
-          {text}
-        </text>
-      </col>
+    <col grow={1} minH={0} w="full" scrollY pt={phoneViewer ? insets.top + 12 : 14} pb={phoneViewer ? insets.bottom + 20 : 14} px={phoneViewer ? 16 : 4}>
+      <text {...look(13, 400, { lh: 1.55 })} color={tk.c.textBase} selectable>
+        {text}
+      </text>
     </col>
   );
 }
 
-function MediaPreview({ asset, viewer, prompt, onSwipe }: { asset: MediaAsset; viewer: boolean; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
+function MediaPreview({ asset, prompt, onSwipe }: { asset: MediaAsset; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
   switch (asset.kind) {
     case "image":
-      return <ImageView filePaths={asset.filePaths} viewer={viewer} prompt={prompt} onSwipe={onSwipe} />;
+      return <ImageView filePaths={asset.filePaths} prompt={prompt} onSwipe={onSwipe} />;
     case "video":
-      return <VideoView filePath={asset.filePath} viewer={viewer} />;
+      return <VideoView filePath={asset.filePath} />;
     case "audio":
-      return <AudioView filePath={asset.filePath} viewer={viewer} />;
+      return <AudioView filePath={asset.filePath} />;
     case "model3d":
-      return <DownloadView filePath={asset.filePath} label={asset.label ?? "3D model"} variant="model3d" viewer={viewer} />;
+      return <DownloadView filePath={asset.filePath} label={asset.label ?? "3D model"} variant="model3d" />;
     case "download":
-      return <DownloadView filePath={asset.filePath} label={asset.label} variant="download" viewer={viewer} />;
+      return <DownloadView filePath={asset.filePath} label={asset.label} variant="download" />;
     case "text":
-      return <TextView text={asset.text} viewer={viewer} />;
+      return <TextView text={asset.text} />;
   }
 }
 
-const useViewerMediaActions = (item: MediaTabItem, onDelete: () => void) => {
+const useViewerMediaActions = (item: MediaTabItem, onDelete: (() => void) | null) => {
   const imagePath = item.asset.kind === "image" ? (item.asset.filePaths[0] ?? null) : null;
   const { files } = useDisplayFileBlobs(imagePath ? [imagePath] : []);
   const blob = files[0]?.blob ?? null;
@@ -341,14 +292,15 @@ const useViewerMediaActions = (item: MediaTabItem, onDelete: () => void) => {
             },
           }
         : {}),
-    remove: onDelete,
+    ...(onDelete ? { remove: onDelete } : {}),
   });
 };
 
-/** desktop-ui's `MediaTabContent`: one generated or opened image, video, sound, model or text, in the viewer or a tab. */
+/**
+ * One generated or opened image, video, sound, model or text, drawn in the file viewer. The viewer's header names
+ * the file and holds its actions (share, download, copy, delete in More, expand), so the body is only the media.
+ */
 export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
-  const t = useT();
-  const tk = useTokens();
   const { items, index } = useViewerSiblings(item.id, mediaKindOf(item));
   const neighbours = useMemo(() => (index === -1 ? { previous: null, next: null } : { previous: items[index - 1] ?? null, next: items[index + 1] ?? null }), [index, items]);
   const step = useCallback(
@@ -363,49 +315,22 @@ export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
     displayTabs.closeTab(item.id);
     fileViewer.closeItem(item.id);
   }, [item.id]);
-  // A Drive file's tab is its local item's id behind `drive:` (payload-to-tab-spec's cloud spec).
-  const viewerItem = useContext(ViewerItemContext);
-  const inViewer = viewerItem === item.id || viewerItem === `drive:${item.id}`;
-  useViewerMediaActions(item, remove);
+  // A Drive file opens as `drive:<id>` (or `drive:<owner>:<id>`) and isn't one of this computer's generated items:
+  // Delete would do nothing there.
+  const local = useContext(ViewerItemContext) === item.id;
+  useViewerMediaActions(item, local ? remove : null);
 
-  if (inViewer) {
-    const phone = onPhone();
-    const edgeToEdge = phone && item.asset.kind === "image";
-    return (
-      <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full">
-        <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
-          <MediaPreview asset={item.asset} viewer prompt={item.prompt} onSwipe={step} />
-        </col>
-        {item.prompt && !edgeToEdge ? (
-          <col maxW={72 * 7} selfAlign="center" px={16} pb={8}>
-            <HeroPrompt text={item.prompt} viewer />
-          </col>
-        ) : null}
-      </col>
-    );
-  }
-
+  const edgeToEdge = onPhone() && item.asset.kind === "image";
   return (
-    <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full" pad={12} gap={12}>
-      <col gap={8}>
-        <row align="center" gap={8}>
-          {item.madeBy ? (
-            <text {...look(11, 500)} color={tk.c.textWeak}>
-              {item.madeBy}
-            </text>
-          ) : null}
-          <box grow={1} />
-          <row role="group" label={t("shell.display.media.itemActions")} gap={6}>
-            <Button size="small" variant="ghost" onPress={remove}>
-              Delete
-            </Button>
-          </row>
-        </row>
-        {item.prompt ? <HeroPrompt text={item.prompt} viewer={false} /> : null}
+    <col id={`media-tab-${item.id}`} grow={1} minH={0} w="full">
+      <col grow={1} minH={0} pt={edgeToEdge ? 0 : 4} pr={edgeToEdge ? 0 : 10} pb={edgeToEdge ? 0 : 8} pl={edgeToEdge ? 0 : 10} align="center" justify="center">
+        <MediaPreview asset={item.asset} prompt={item.prompt} onSwipe={step} />
       </col>
-      <col grow={1} minH={0} align="center" justify="center" pad={12}>
-        <MediaPreview asset={item.asset} viewer={false} prompt={item.prompt} onSwipe={step} />
-      </col>
+      {item.prompt && !edgeToEdge ? (
+        <col maxW={72 * 7} selfAlign="center" px={16} pb={8}>
+          <HeroPrompt text={item.prompt} />
+        </col>
+      ) : null}
     </col>
   );
 };

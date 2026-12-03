@@ -170,7 +170,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Stella uses much less CPU while tasks run.",
       "The chat keeps its place when messages load above it.",
       "A web page open inside Stella that crashes or freezes now shows \"This page stopped\" with Reload, and the rest of Stella keeps working.",
-      "A voice message you send shows from its very first frame and turns straight into its words; the shimmer appears only when they're slow. Retry is never cut off, and with Reduce Motion it appears without moving.",
+      "A voice message you send appears at once as soft stand-in words that sharpen into what you said. Retry is never cut off, and with Reduce Motion it appears without moving.",
       "On the web, the microphone button is hidden until dictation works there.",
       "What's New shows each release's time in your own time zone, including the one you just updated to.",
     ],

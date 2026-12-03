@@ -66,6 +66,7 @@ import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, 
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
+import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "../..");
@@ -117,26 +118,6 @@ function testMic(): string {
   const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { encoding: "utf8" });
   if (r.status !== 0) fail(`--mic ${choice}: ffmpeg could not convert it (${(r.stderr || r.error?.message || "").trim()}).`);
   return wav;
-}
-
-/** Linux: the run's own null sink, so nothing a test copy plays can reach a real output. */
-const RUN_SINK = `stella_verify_${runName.replace(/[^A-Za-z0-9_]/g, "_")}`;
-const sinkModules = (): number[] => {
-  const r = spawnSync("pactl", ["list", "short", "modules"], { encoding: "utf8" });
-  return (r.stdout ?? "").split("\n").map((line) => line.split("\t")).filter(([, name, argv]) => name === "module-null-sink" && (argv ?? "").split(/\s+/).includes(`sink_name=${RUN_SINK}`)).map(([id]) => Number(id)).filter(Number.isFinite);
-};
-/** Unloads the run's sink, only once nothing of the run plays into it: PipeWire moves a live stream to the default output. */
-function closeRunSink(module?: number) {
-  for (const id of new Set([...(module !== undefined ? [module] : []), ...sinkModules()])) if (sinkModules().includes(id)) spawnSync("pactl", ["unload-module", String(id)]);
-}
-function openRunSink(): { name: string; module: number } {
-  closeRunSink(); // a sink left by a run that didn't stop
-  const r = spawnSync("pactl", ["load-module", "module-null-sink", `sink_name=${RUN_SINK}`, `sink_properties=device.description=Stella-verify-${RUN_SINK}`], { encoding: "utf8" });
-  const module = Number(r.stdout?.trim());
-  if (r.status !== 0 || !Number.isFinite(module)) {
-    fail(`no private audio sink (pactl load-module module-null-sink: ${(r.stderr || r.error?.message || "").trim()}). A test copy never plays to this computer's speakers; start with --speakers only when a person is testing by hand.`);
-  }
-  return { name: RUN_SINK, module };
 }
 
 const releaseSlot = (slot?: string) => { if (slot) spawnSync(SLOTS, ["release", slot]); };
@@ -440,6 +421,11 @@ async function start() {
     const old = readRun();
     if (Object.values(old.pids).some(alive)) fail(`Run ${runName} is still running; stop it first (or use another --name).`);
   }
+  // A run that died without a stop, or a start that failed, may have left its own sink: it goes now that nothing of
+  // that run plays, and only it (by its recorded module); its record would go with the folder otherwise.
+  if (!releaseRunSink(RUN_DIR, existsSync(POINTER) ? readRun().sink : undefined)) {
+    fail(`the private audio sink a previous ${runName} run left (${path.join(RUN_DIR, "sink.json")}) can't be unloaded yet: a process of it still runs, or pactl can't confirm.`);
+  }
   const lastRun = path.join(RUN_DIR, "last-run.json");
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
@@ -473,12 +459,12 @@ async function start() {
   }
   const headless = has("--headless");
   const engineChoice = headless ? undefined : await resolveEngine();
-  if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
-  const minted = accountMode === "signed-out" ? null : await mint(accountMode);
-  const ctlPort = await freePort();
   const muted = !has("--audible");
   const speakers = has("--speakers");
   if (!MAC && !WIN && !speakers && flag("--mic") === "real" && !muted) fail("--mic real with --audible needs --speakers on Linux: the run's sink would take the microphone's place.");
+  if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
+  const minted = accountMode === "signed-out" ? null : await mint(accountMode);
+  const ctlPort = await freePort();
 
   const env: Record<string, string> = {};
   for (const key of ["PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "TMPDIR", "XMODIFIERS", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[key]) env[key] = process.env[key]!;
@@ -494,12 +480,25 @@ async function start() {
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
   if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
-  const sink = !MAC && !WIN && !speakers ? openRunSink() : undefined;
+  env.RUNE_TEST_MIC = testMic();
+  const pids: Record<string, number> = {};
+  const opened = !MAC && !WIN && !speakers ? openRunSink(RUN_DIR, runName) : undefined;
+  if (typeof opened === "string") fail(`no private audio sink (${opened}). A test copy never plays to this computer's speakers; start with --speakers only when a person is testing by hand.`);
+  const sink = opened as Exclude<typeof opened, string>;
+  // Until the run record holds it, a start that fails unloads the sink itself, unless something it launched still
+  // runs: then the sink and its record stay (a leftover sink is harmless, a stream moved to the speakers isn't)
+  // for the next start or the sweep of dead runs.
+  let sinkRecorded = false;
+  if (sink) process.on("exit", () => {
+    if (sinkRecorded) return;
+    const survivors = Object.values(pids).filter((pid) => pid && alive(pid));
+    if (survivors.length) noteSinkSurvivors(RUN_DIR, survivors);
+    else releaseRunSink(RUN_DIR);
+  });
   if (sink) {
     env.PULSE_SINK = sink.name;
     if (flag("--mic") !== "real") env.PIPEWIRE_NODE = sink.name;
   }
-  env.RUNE_TEST_MIC = testMic();
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter((p) => path.basename(p) !== "shell-shims").join(path.delimiter);
   const realHome = os.homedir();
   for (const [key, rel] of [["BUN_INSTALL_CACHE_DIR", ".bun/install/cache"], ["MISE_DATA_DIR", ".local/share/mise"]] as const) {
@@ -541,7 +540,6 @@ async function start() {
   });
   const jail = homeJail(dataDir, [REPO, RUN_DIR, evidenceDir, ...(engineChoice ? [path.dirname(engineChoice.path)] : [])]);
 
-  const pids: Record<string, number> = {};
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
   let slot: string | undefined;
@@ -648,6 +646,7 @@ async function start() {
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
   const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
+  sinkRecorded = true;
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline && !spawnError) {
     if (!Object.values(pids).every((pid) => pid && alive(pid))) break;
@@ -921,8 +920,9 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   for (let i = 0; i < 20 && anyAlive(); i++) await Bun.sleep(100);
   const left = remaining();
   releaseSlot(run.slot);
-  if (!left.length && run.sink) closeRunSink(run.sink.module);
   if (left.length) throw new Error(`Run ${runName} did not stop: ${left.map((p) => p.pid).join(", ")}`);
+  // Its record stays when the unload can't be confirmed, so `stop` can be run again for it.
+  if (!releaseRunSink(RUN_DIR, run.sink)) throw new Error(`Run ${runName} stopped, but its private audio sink ${run.sink?.name} (module ${run.sink?.module}) could not be unloaded; run stop again.`);
   const stopped = { ...run };
   rmSync(POINTER, { force: true });
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));

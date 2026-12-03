@@ -14,6 +14,7 @@
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { releaseRunSink, type RunSink } from "./run-sink";
 
 const LINUX = process.platform === "linux";
 const WIN = process.platform === "win32";
@@ -90,7 +91,7 @@ function markedRun(dir: string): boolean {
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 
-const readRecord = (file: string): { pids?: Record<string, number>; keptData?: boolean } | null => {
+const readRecord = (file: string): { pids?: Record<string, number>; keptData?: boolean; sink?: RunSink } | null => {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
 };
 
@@ -121,6 +122,8 @@ export function sweepDeadRuns(keep: string): string[] {
     if (Object.values({ ...last?.pids, ...pointer?.pids }).some((pid) => typeof pid === "number" && pid > 0 && alive(pid))) continue;
     const touched = Math.max(info.mtimeMs, ...[MARKER, "run.json", "last-run.json", "host.log", "metrics.jsonl", "desktop.log"].map((f) => mtime(path.join(dir, f))));
     if (now - touched < (last?.keptData ? KEPT_RUN_MS : DEAD_RUN_MS)) continue;
+    // Its private audio sink (run-sink.ts) goes first, by its own record; a folder whose sink can't go yet stays.
+    if (!releaseRunSink(dir, pointer?.sink ?? last?.sink)) continue;
     try { rmSync(dir, { recursive: true, force: true }); swept.push(dir); } catch {}
   }
   return swept;

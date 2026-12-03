@@ -23,6 +23,13 @@ fn rid_of(v: &Value) -> Option<u64> {
     v.get("rid").and_then(|r| r.as_u64())
 }
 
+/// The blob a `webview.*` command names (`blob`), taken out of the engine before the command runs.
+#[cfg(feature = "webview")]
+fn webview_blob(v: &Value) -> Option<std::sync::Arc<[u8]>> {
+    let id = v.get("blob").and_then(Value::as_u64)? as u32;
+    engine::read(|e| e.blobs.get(&id).cloned())
+}
+
 /// The node a command names: `target` (an element `id` prop, in the `window` it names) or `n` (a
 /// node number).
 pub fn target(v: &Value) -> Option<u32> {
@@ -66,7 +73,7 @@ pub fn route(v: Value) {
     match cmd.as_str() {
         "fonts" => reply(rid, fonts(&v)),
         #[cfg(feature = "webview")]
-        "webview.respond" => reply(rid, engine::read(|e| crate::webview::command(&cmd, 0, &v, &e.blobs))),
+        "webview.respond" => reply(rid, crate::webview::command(&cmd, 0, &v, webview_blob(&v))),
         #[cfg(feature = "webview")]
         "webview.menuPicked" => reply(rid, crate::webview::menu_picked(&v)),
         #[cfg(feature = "webview")]
@@ -618,7 +625,7 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 #[cfg(feature = "webview")]
                 {
                     let n = target(&v).ok_or("no target")?;
-                    return engine::read(|e| crate::webview::command(c, n, &v, &e.blobs));
+                    return crate::webview::command(c, n, &v, webview_blob(&v));
                 }
                 #[cfg(not(feature = "webview"))]
                 return Err("built without webviews".into());

@@ -57,7 +57,9 @@ mod webview_input;
 #[cfg(all(target_os = "linux", feature = "webview"))]
 mod webview_popups;
 #[cfg(all(target_os = "linux", feature = "webview"))]
-mod webview_wayland;
+mod nest;
+#[cfg(all(target_os = "linux", feature = "webview"))]
+mod webhost;
 mod windows;
 
 use std::process::{Child, Command, Stdio};
@@ -312,6 +314,12 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
 }
 
 fn main() {
+    // The web host: the same binary, run as a child that owns every web frame on Linux, so a page,
+    // WebKit or display fault ends that process and never the app (see webhost/mod.rs).
+    #[cfg(all(target_os = "linux", feature = "webview"))]
+    if std::env::args().nth(1).as_deref() == Some("--web-host") {
+        std::process::exit(webhost::host::run());
+    }
     #[cfg(target_os = "macos")]
     if let Some(code) = keychain::run_from_args() {
         std::process::exit(code);

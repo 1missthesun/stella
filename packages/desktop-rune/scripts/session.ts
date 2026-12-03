@@ -102,6 +102,21 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 
+/** Deletes the run folder. On Windows, WebView2's processes keep files in it open for a moment
+ * after the engine quits (EPERM, EBUSY), so it tries again for a few seconds before giving up. */
+const removeRunDir = () => {
+  for (let tries = 0; ; tries++) {
+    try {
+      forceRemove(RUN_DIR);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (tries >= 25 || !(code === "EPERM" || code === "EBUSY" || code === "ENOTEMPTY")) throw error;
+      Bun.sleepSync(200);
+    }
+  }
+};
+
 const acquireSlot = () => {
   if (!existsSync(SLOTS)) return undefined;
   const r = spawnSync(SLOTS, ["acquire", `rune-session-${runName}`], { encoding: "utf8", timeout: 600_000 });
@@ -474,7 +489,7 @@ async function start() {
   const lastRun = path.join(RUN_DIR, "last-run.json");
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
-  if (!keepData) forceRemove(RUN_DIR);
+  if (!keepData) removeRunDir();
   try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
   const dataDir = path.join(RUN_DIR, "data");
@@ -659,6 +674,10 @@ async function start() {
         env: {
           HOME: homeDir, PATH: process.env.PATH ?? "/usr/bin:/bin", USER: process.env.USER ?? "", XDG_RUNTIME_DIR: runtime,
           WLR_BACKENDS: "headless", WLR_RENDERER: "pixman", WLR_HEADLESS_OUTPUTS: "1", WLR_LIBINPUT_NO_DEVICES: "1",
+          // STELLA_RUNE_WLR_RENDERER=gles2 (with STELLA_RUNE_WLR_DRM=/dev/dri/renderD128) composites on the GPU, e.g.
+          // to see what NVIDIA's driver does to web frames without the user's screen.
+          ...(process.env.STELLA_RUNE_WLR_RENDERER ? { WLR_RENDERER: process.env.STELLA_RUNE_WLR_RENDERER } : {}),
+          ...(process.env.STELLA_RUNE_WLR_DRM ? { WLR_RENDER_DRM_DEVICE: process.env.STELLA_RUNE_WLR_DRM } : {}),
           ...(sway.libDir ? { LD_LIBRARY_PATH: sway.libDir } : {}),
         },
       });
@@ -685,7 +704,7 @@ async function start() {
       ...(has("--default-size") ? {} : { STELLA_RUNE_W: String(w), STELLA_RUNE_H: String(h) }),
       STELLA_RUNE_THEME: process.env.THEME ?? "dark",
       STELLA_RUNE_SERVICES: has("--no-services") ? "0" : "1",
-      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY", "STELLA_VIEW_FILE", "STELLA_VIEW_THEME"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
+      ...Object.fromEntries(["STELLA_RUNE_APP", "STELLA_RUNE_WINDOW", "STELLA_RUNE_GALLERY", "STELLA_VIEW_FILE", "STELLA_VIEW_THEME", "STELLA_WEBHOST_TRACE", "RUST_BACKTRACE"].filter((key) => process.env[key]).map((key) => [key, process.env[key]!])),
     });
     // Rune's own diagnostics (RUNE_FRAME_LOG, RUNE_LOOP_CHECK) reach the engine as set.
     for (const [key, value] of Object.entries(process.env)) if (key.startsWith("RUNE_") && key !== "RUNE_RUN" && value) env[key] ??= value;
@@ -984,7 +1003,7 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   } else {
     // The run folder holds a whole Stella data dir; left behind, stopped runs pile up (see run-dirs.ts).
     logs = saveRunLogs(run.evidenceDir);
-    forceRemove(RUN_DIR);
+    removeRunDir();
   }
   console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
   return stopped;

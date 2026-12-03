@@ -304,6 +304,14 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       focus: (target: string) => request("webview.focus", { target }),
       blur: (target: string) => request("webview.blur", { target }),
       zoom: (target: string, factor: number) => request("webview.zoom", { target, factor }),
+      /**
+       * Tests only: makes a page's host fail as the isolation is proven against. `killPage` ends
+       * the page's web process (every OS); on Linux `abort`, `hang` and `protocolError` fail the
+       * web host itself. `pid` returns the host's process id (Linux), the page's WebContent process
+       * (macOS), or WebView2's browser process with every renderer it runs in `pages` (Windows:
+       * all of the environment's renderers, not only this page's).
+       */
+      debugHost: (target: string, what: "killPage" | "abort" | "hang" | "protocolError" | "pid") => request<{ pid?: number | null; pages?: number[] } | null>("webview.debugHost", { target, what }),
       /** Every page prefers this color scheme (the app's), as Chromium gives an iframe its owner's. */
       colorScheme: (dark: boolean) => request("webview.colorScheme", { dark }),
       /**

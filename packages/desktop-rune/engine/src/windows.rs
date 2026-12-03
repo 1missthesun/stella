@@ -1129,7 +1129,7 @@ pub fn poll(s: &mut Win, _now: f64, tx: &mut Tx) -> bool {
     if crate::webview::active() {
         crate::webview::retry_waiting();
         crate::webview::refresh_all();
-        crate::webview::pump();
+        crate::webview::pump(s, tx);
         if let Some(every) = crate::webview::tick_every() {
             tx.wake_after(every);
         }

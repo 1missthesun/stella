@@ -77,7 +77,7 @@ pub fn native_context_menu(view: &WebView, show: impl Fn(Vec<Item>, (f64, f64), 
             return true;
         }
         if let Some(top) = gtk_menu.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()) {
-            crate::webview_wayland::never_shown(&top);
+            crate::webhost::host::never_shown(&top);
         }
         // Closing WebKit's (unseen) menu once the pick has run ends its context menu.
         show(items, event.coords().unwrap_or((0.0, 0.0)), Box::new(move || gtk_menu.popdown()));

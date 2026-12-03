@@ -514,10 +514,22 @@ Only rows near the viewport are built. The list must sit inside a `scrollY` box.
   response) and Windows (NavigationStarting). On macOS `mainFrame` is absent and frame
   navigations can arrive too.
 - `onTitle(title)`, `onLoad({phase, url})`, `onReady()`, `onError(error)`.
+- `onCrashed({reason})`: the page stopped (its web process ended: `crashed`, `memory`, `killed`,
+  `ended`; on Linux the web host holding every page ended or stopped answering: `host`). Nothing
+  else stops: the element shows "This page stopped" with a Reload button in place of the page,
+  and `engine.webview.reload(id)` (or the button) loads a new page from the element's props.
+- `onResponsive({responsive})`: the page's web process stopped or started answering (Linux).
 
 **Commands.** `engine.webview.post(id, data)` delivers a `MessageEvent` to the page (as
 `window.postMessage` would). The rest: `eval load loadHtml reload back forward focus blur zoom
 url`.
+
+**Isolation.** Nothing a page or its embedding does can end the app. Every OS runs page content in
+its own web process. On Linux the WebKitGTK views themselves run in one web host process (the
+engine binary run as `stella-engine --web-host`, one for all pages, like Electron's browser
+process) on a Wayland display the engine serves it (`engine/src/nest`): a validating proxy that
+passes the host's surfaces, buffers, input, clipboard and drags through to the real compositor
+and answers any protocol violation by ending the host's connection, never the engine's.
 
 The view is created on first layout, follows the element's rect and visibility, and is destroyed
 on unmount. A `<window>` remounted in the same batch (a hot swap) keeps its webviews: each moves to

@@ -324,6 +324,7 @@ export const webEngine: Engine = {
   webview: {
     post: async (id, data, origin) => { frameOf(id)?.contentWindow?.postMessage(data, origin ?? "*"); },
     eval: () => unsupported("webview.eval"),
+    debugHost: () => unsupported("webview.debugHost"),
     load: async (id, url) => {
       const f = frameOf(id);
       if (f) f.src = url;

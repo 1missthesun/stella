@@ -451,6 +451,14 @@ export type WebviewProps = BoxProps & {
   onRequest?: (r: WebviewRequest) => void;
   onReady?: () => void;
   onError?: (error: string) => void;
+  /**
+   * The page stopped: its web process ended (`crashed`, `memory`, `killed`, `ended`), or on Linux
+   * the web host holding it ended or stopped answering (`host`). The app goes on; the element
+   * shows that the page stopped, with a Reload button (`engine.webview.reload` does the same).
+   */
+  onCrashed?: (e: { reason: string }) => void;
+  /** The page's web process stopped or started answering again (Linux). */
+  onResponsive?: (e: { responsive: boolean }) => void;
 };
 
 export type WindowProps = {

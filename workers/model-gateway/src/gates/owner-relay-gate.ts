@@ -201,6 +201,9 @@ const scaledLimit = (limit: number, throttled: boolean): number =>
     ? Math.max(1, Math.floor(limit * GATEWAY_THROTTLED_LIMIT_SHARE))
     : limit;
 
+const TEST_UPSTREAMS_KEY = "test_upstreams";
+const TEST_UPSTREAMS_MAX_TTL_MS = HOUR_MS;
+
 export class OwnerRelayGate extends DurableObject<Env> {
   private readonly ledger: LedgerStore;
   private readonly followups: RelayFollowups;
@@ -250,6 +253,35 @@ export class OwnerRelayGate extends DurableObject<Env> {
         },
       },
     );
+  }
+
+  /**
+   * Dev only (STELLA_TEST_ACCOUNTS): this owner's `x-stella-test-upstreams` switches, applied to
+   * its managed requests that carry none of their own until they lapse. An empty value clears them.
+   */
+  async setTestUpstreams(args: { value: string; ttlMs: number }): Promise<{ expiresAt: number | null }> {
+    if (this.env.STELLA_TEST_ACCOUNTS !== "1") throw new Error("Test upstream switches are off on this gateway.");
+    const value = typeof args?.value === "string" ? args.value.trim() : "";
+    if (!value) {
+      this.ctx.storage.kv.delete(TEST_UPSTREAMS_KEY);
+      return { expiresAt: null };
+    }
+    if (value.length > 512) throw new Error("The test upstream switches are too long.");
+    const ttlMs = Number.isFinite(args.ttlMs) ? Math.min(Math.max(args.ttlMs, 1_000), TEST_UPSTREAMS_MAX_TTL_MS) : 10 * 60_000;
+    const expiresAt = Date.now() + ttlMs;
+    this.ctx.storage.kv.put(TEST_UPSTREAMS_KEY, { value, expiresAt });
+    return { expiresAt };
+  }
+
+  async testUpstreams(): Promise<string | null> {
+    if (this.env.STELLA_TEST_ACCOUNTS !== "1") return null;
+    const stored = this.ctx.storage.kv.get<{ value: string; expiresAt: number }>(TEST_UPSTREAMS_KEY);
+    if (!stored) return null;
+    if (stored.expiresAt <= Date.now()) {
+      this.ctx.storage.kv.delete(TEST_UPSTREAMS_KEY);
+      return null;
+    }
+    return stored.value;
   }
 
   private get configStorage(): GatewayConfigStorage {

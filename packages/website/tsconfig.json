@@ -22,6 +22,7 @@
       "@/*": ["./src/*"],
       "@stella/contracts/*": ["../contracts/*"],
       "@stella/character/*": ["../desktop-rune/ui/ui/stella-character/*"],
+      "@stella/looks/*": ["../desktop-rune/ui/looks/*"],
       "@stella/theme": ["../theme/index.ts"],
       "@stella/theme/*": ["../theme/*"]
     }

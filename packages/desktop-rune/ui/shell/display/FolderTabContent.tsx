@@ -7,6 +7,7 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { PreviewProblem } from "./preview-states";
+import { onPhone, useViewerInsets } from "../phone";
 import { remoteConversations } from "@stella/contracts/remote-conversations";
 import { backendClient } from "@/platform/backend/backend-client";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
@@ -94,6 +95,8 @@ function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: Fold
 export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; drive?: { owner: string | null } }) => {
   const t = useT();
   const tk = useTokens();
+  const phone = onPhone();
+  const insets = useViewerInsets();
   const [trail, setTrail] = useState<string[]>([folderPath]);
   const current = trail[trail.length - 1] ?? folderPath;
   const [state, setState] = useState<LoadState>({ status: "loading" });
@@ -183,8 +186,9 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
       </>
     );
 
+  // On a phone the listing is the full-bleed viewer's: it starts below the status bar and ends above the viewer's row.
   return (
-    <col id="folder-tab" h="full" gap={14} pt={22} px={18} pb={28} scrollY>
+    <col id="folder-tab" h="full" gap={14} pt={phone ? insets.top + 10 : 22} px={phone ? 16 : 18} pb={phone ? insets.bottom + 24 : 28} scrollY>
       {header}
       {body}
     </col>

@@ -429,6 +429,30 @@ const claudeCloudLoginsRoute = async (request: Request, env: AdminEnv): Promise<
   return response instanceof Response ? response : json(response);
 };
 
+/**
+ * Dev test accounts only: make the model gateway fail or reorder this owner's managed upstreams
+ * (`value` in the gateway's `x-stella-test-upstreams` form, e.g. `fail=openrouter:429` or
+ * `or=bogus/fp8,deepinfra/fp8`) for `ttlMs`, desktop and cloud turns alike. Empty `value` clears it.
+ */
+const upstreamFaultsRoute = async (request: Request, env: AdminEnv): Promise<Response> => {
+  const { testAccountsEnabled } = await import("../auth/auth.js");
+  if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
+  const body = await readBody(request);
+  const ownerId = ownerIdOf(body?.ownerId);
+  const value = typeof body?.value === "string" ? body.value.trim() : "";
+  const ttlMs = typeof body?.ttlMs === "number" ? body.ttlMs : 10 * 60_000;
+  if (!ownerId) return fail(400, "Need ownerId, value (x-stella-test-upstreams form; empty clears) and optional ttlMs.");
+  const row = await (env as unknown as Cloudflare.Env).DB?.prepare('SELECT "email" FROM "user" WHERE "id" = ?')
+    .bind(ownerId)
+    .first<{ email: string | null }>();
+  if (!row?.email?.toLowerCase().endsWith("@test.stella.local")) return fail(403, "Test accounts only.");
+  const control = (env as unknown as Cloudflare.Env).MODEL_GATEWAY_CONTROL as unknown as
+    | { setTestUpstreams(args: { ownerId: string; value: string; ttlMs: number }): Promise<{ expiresAt: number | null }> }
+    | undefined;
+  if (!control) return fail(503, "MODEL_GATEWAY_CONTROL is not bound.");
+  return json(await control.setTestUpstreams({ ownerId, value, ttlMs }));
+};
+
 const conversationRestart = async (request: Request, env: AdminEnv): Promise<Response> => {
   const { testAccountsEnabled } = await import("../auth/auth.js");
   if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
@@ -552,6 +576,10 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
       ).all();
       return json({ ran, rows: rows?.results ?? [] });
     },
+  },
+  "/api/admin/test-accounts/upstream-faults": {
+    method: "POST",
+    run: (request, _url, env) => upstreamFaultsRoute(request, env),
   },
   "/api/admin/test-accounts/conversation-restart": {
     method: "POST",

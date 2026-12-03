@@ -504,7 +504,7 @@ function ViewImage({ id, p, t }: { id: string; p: Record<string, unknown>; t: To
         {...(size(p.maxWidth) !== undefined ? { maxW: size(p.maxWidth) } : { maxW: "full" })}
         {...(size(p.maxHeight) !== undefined ? { maxH: size(p.maxHeight) } : {})}
         {...(typeof p.aspect === "number" ? { aspect: p.aspect } : {})}
-        {...(r !== undefined ? { radius: r, clip: r } : {})}
+        {...(r !== undefined ? { radius: r } : {})}
         {...(p.border ? { border: t.c.border } : {})}
         {...(zoomable ? { onPress: () => setOpen(true), cursor: "zoomIn" } : {})}
         {...(typeof p.alt === "string" ? { label: p.alt } : {})}
@@ -1007,7 +1007,7 @@ class ViewDrawBoundary extends Component<{ tree: ViewChild; children: ReactNode 
 const ROOT_FADE = { top: { size: 20, linear: true }, bottom: { size: 40, linear: true } };
 
 /** The whole view: the tree, scrolled when taller than its room, with the dispatch context. */
-export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas, bodyText }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas; /** The text the view sits among (a reply bubble's); its text variants scale to it. */ bodyText?: ViewBodyText }) {
+export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = true, subscribeCanvas, bodyText, scrollFade = true }: { tree: ViewChild | null; dispatch: Dispatch; scope: string; onSize?: (w: number, h: number) => void; maxHeight?: number; /** Whether this surface moves the view's List windows (view-front.ts). */ front?: boolean; subscribeCanvas?: SubscribeCanvas; /** The text the view sits among (a reply bubble's); its text variants scale to it. */ bodyText?: ViewBodyText; /** Whether to apply soft scroll-edge fading on the scroller itself (set false when an opaque surface renders gradient edge feathers instead, avoiding per-element offscreen fade isolation). */ scrollFade?: boolean }) {
   useEffect(loadIconCatalog, []);
   // The catalog arriving re-renders every node through the context, past their memo.
   const icons = useSyncExternalStore(subscribeCatalog, catalogReady);
@@ -1023,7 +1023,7 @@ export function ViewRoot({ tree, dispatch, scope, onSize, maxHeight, front = tru
       <TextScale.Provider value={textScale}>
         <ListFront.Provider value={front}>
           {/* The room the view has (its `useViewport`), not its content's height. */}
-          <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={ROOT_FADE} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
+          <col id={`${scope}-root`} {...sizing} w="full" scrollY scrollFade={scrollFade ? ROOT_FADE : undefined} {...(onSize ? { onSize: (r: { w: number; h: number }) => onSize(r.w, r.h) } : {})}>
             {shown === null ? null : (
               <ViewDrawBoundary tree={shown}>
                 <ViewNodeView node={shown} path="" />

@@ -2,11 +2,12 @@
 // paths sized to the space it has, with axis labels as text and a legend for several series.
 // Pointing at the plot (or dragging across it) shows the exact values at that point. Also the
 // axis-free `<Sparkline>`.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { chartAxis, chartKind, nearestIndex, sparkShapes, sparkValues } from "@stella/views/chart";
 import { estimateTextWidth, formatAxis, formatValue } from "@stella/views/format";
 import { fontSize, look, mix, radius as radii, useTokens, type Tokens } from "../theme";
 import type { SurfacePointer } from "../rune";
+import { onPhone } from "../shell/phone";
 import type { Paint } from "./ViewRenderer";
 import { useStill } from "./still";
 
@@ -25,10 +26,60 @@ function palette(p: Record<string, unknown>, paint: Paint, t: Tokens): string[] 
   return [...base, ...base.map((c) => mix(c, 55, t.c.background))];
 }
 
-/** The scrub point: which row the pointer is over, or null. */
+/**
+ * The scrub point: which row the pointer is over, or null. On touch screens (`onPhone`), vertical
+ * scroll gestures over a chart must not activate scrubbing or leave a tooltip stuck open: ignore
+ * synthetic hover moves, require horizontal drag or a clean tap to scrub, and cancel on vertical pan.
+ */
 function useScrub() {
   const [at, setAt] = useState<number | null>(null);
-  return { at, setAt };
+  const phone = onPhone();
+  const gesture = useRef<{ x: number; y: number; mode: "pending" | "scrub" | "scroll" } | null>(null);
+  const handle = (e: SurfacePointer, indexFor: (e: SurfacePointer) => number) => {
+    if (!phone) {
+      if (e.kind === "leave") return setAt(null);
+      return setAt(indexFor(e));
+    }
+    if (e.kind === "leave") {
+      gesture.current = null;
+      return;
+    }
+    if (e.kind === "down") {
+      gesture.current = { x: e.x, y: e.y, mode: "pending" };
+      return;
+    }
+    if (e.kind === "move") {
+      if (e.buttons === 0 || !gesture.current) return;
+      const g = gesture.current;
+      if (g.mode === "scroll") return;
+      const dx = Math.abs(e.x - g.x);
+      const dy = Math.abs(e.y - g.y);
+      if (g.mode === "pending") {
+        if (dy > 6 && dy >= dx) {
+          g.mode = "scroll";
+          setAt((cur) => (cur === null ? cur : null));
+          return;
+        }
+        if (dx > 6 && dx > dy) {
+          g.mode = "scrub";
+        } else {
+          return;
+        }
+      }
+      setAt(indexFor(e));
+      return;
+    }
+    if (e.kind === "up") {
+      const g = gesture.current;
+      gesture.current = null;
+      if (!g || g.mode === "scroll" || e.cancelled) return;
+      if (g.mode === "pending") {
+        const next = indexFor(e);
+        setAt((cur) => (cur === next ? null : next));
+      }
+    }
+  };
+  return { at, handle };
 }
 
 /**
@@ -197,7 +248,7 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
       });
     });
     const at = scrub.at;
-    const onPointer = (e: SurfacePointer) => (e.kind === "leave" ? scrub.setAt(null) : scrub.setAt(Math.max(0, Math.min(data.length - 1, Math.floor(e.y / bandH)))));
+    const onPointer = (e: SurfacePointer) => scrub.handle(e, (ev) => Math.max(0, Math.min(data.length - 1, Math.floor(ev.y / bandH))));
     return frame(
       160,
       <col w="full" h={height}>
@@ -290,10 +341,8 @@ export function ViewChart({ p, paint }: { p: Record<string, unknown>; paint: Pai
     });
   }
   const drawX = data.map((_, i) => xOf(i));
-  const onPointer = (e: SurfacePointer) => {
-    if (e.kind === "leave") return scrub.setAt(null);
-    scrub.setAt(type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((e.x - left) / band))) : nearestIndex(drawX, e.x));
-  };
+  const onPointer = (e: SurfacePointer) =>
+    scrub.handle(e, (ev) => (type === "bar" ? Math.max(0, Math.min(data.length - 1, Math.floor((ev.x - left) / band))) : nearestIndex(drawX, ev.x)));
 
   const labelEvery = Math.max(1, Math.ceil((data.length * 44) / plotW));
   return frame(

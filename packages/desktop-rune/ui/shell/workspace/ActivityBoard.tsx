@@ -154,8 +154,8 @@ export function BoardSectionHead({ label, first, action }: { label: string; firs
         {label}
       </text>
       {action ? (
-        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
-          <text {...text.label} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} shrink={false} onPress={action.onPress}>
+          <text {...text.label} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
             {action.label}
           </text>
         </box>
@@ -328,9 +328,10 @@ export const BoardItemRow = memo(function BoardItemRow({
   const toggle = () => onToggle(item.id, !expanded);
   // A row with a checklist unfolds in place; one without opens where it came from.
   const primary = expandable ? toggle : openFocus;
-  // Lit by the pointer, or by focus only when it's visible (the keyboard's): the menu focuses its first
-  // row when it opens, which must not look picked.
-  const lit = hovered || focused;
+  // Lit by the pointer (desktop only), or by focus only when it's visible (the keyboard's): the menu
+  // focuses its first row when it opens, which must not look picked. On touch screens (`!s.hoverControls`),
+  // skipping `onHover` avoids firing React state commits on every row crossed while scrolling.
+  const lit = (s.hoverControls && hovered) || focused;
   const keyboardFocus = (on: boolean, visible: boolean) => setFocused(on && visible);
   const active = working || dot;
   const icon: ReactNode = working ? (
@@ -356,7 +357,7 @@ export const BoardItemRow = memo(function BoardItemRow({
   });
   return (
     <col minW={0} enter={animateEnter ? ROW_ENTER : undefined} exit={ROW_EXIT}>
-      <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={setHovered}>
+      <row align="start" minW={0} radius={s.radius} mx={-s.rowPx} fill={lit ? l.hover : undefined} motion={{ dur: 0.12 }} onHover={s.hoverControls ? setHovered : undefined}>
         <row
           role={primary ? "button" : undefined}
           focusable={Boolean(primary)}
@@ -417,9 +418,9 @@ export function OpenAction({ label, onPress }: { label: string; onPress: () => v
   const s = useActivityScale();
   const text = useActivityText();
   return (
-    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onPress}>
-      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={t.c.textStrong} />
-      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
+    <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={s.hoverControls ? l.hover : undefined} motion={{ dur: 0.12 }} hoverGroup={s.hoverControls} onPress={onPress}>
+      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} />
+      <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={s.hoverControls ? t.c.textStrong : undefined} nowrap>
         {label}
       </text>
     </row>
@@ -469,7 +470,7 @@ function RowControl({
   const hidden = opacity <= 0;
   const tint = hidden ? t.c.textWeak : opacity < 1 ? alpha(t.c.textWeak, opacity) : t.c.textWeak;
   const hoverTint = hidden ? t.c.textStrong : opacity < 1 ? alpha(t.c.textStrong, opacity) : t.c.textStrong;
-  const glyph = <Icon icon={shownIcon} size={iconSize} strokeWidth={1.5} color={tint} hoverColor={hoverTint} />;
+  const glyph = <Icon icon={shownIcon} size={iconSize} strokeWidth={1.5} color={tint} hoverColor={s.hoverControls ? hoverTint : undefined} />;
   return (
     <box
       role="button"
@@ -482,9 +483,9 @@ function RowControl({
       radius={s.radius - 1}
       center
       opacity={hidden ? 0 : undefined}
-      hoverFill={l.hover}
-      hoverGroup
-      motion={{ dur: 0.12 }}
+      hoverFill={s.hoverControls ? l.hover : undefined}
+      hoverGroup={s.hoverControls}
+      motion={s.hoverControls ? { dur: 0.12 } : undefined}
       onFocus={onFocus}
       onPress={onPress}
     >

@@ -9,7 +9,7 @@ import { viewPreviewKey } from "@stella/views/history";
 import type { ViewRelease, ViewSnapshot } from "@stella/views/session";
 import { useT } from "@/shared/i18n";
 import { IconButton, Icons, showToast, useRetainedSurfaceActive, useSurfaceCovered } from "../kit";
-import { font, fontSize, look, mix, useTokens } from "../theme";
+import { alpha, font, fontSize, look, mix, useTokens } from "../theme";
 import { PreviewProblem } from "../shell/display/preview-states";
 import { ViewHistoryButton, ViewPreviewBar, useViewHistory } from "./ViewHistory";
 import { useRegisterViewerShare } from "../shell/workspace-stage/viewer-share";
@@ -111,6 +111,14 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   const shareTarget = useMemo(() => (!shareable ? null : { kind: "view" as const, filePath }), [shareable, filePath]);
   const inViewer = useRegisterViewerShare(shareTarget);
   const scope = useMemo(() => `view-${filePath.replace(/[^\w-]/gu, "_").slice(-60)}`, [filePath]);
+  const topFeather = useMemo(
+    () => ({ angle: 180, stops: [[0, tk.c.background], [1, alpha(tk.c.background, 0)]] as [number, string][] }),
+    [tk.c.background],
+  );
+  const bottomFeather = useMemo(
+    () => ({ angle: 0, stops: [[0, tk.c.background], [1, alpha(tk.c.background, 0)]] as [number, string][] }),
+    [tk.c.background],
+  );
 
   if (!views) return <PreviewProblem error={t("shell.display.preview.unavailable")} />;
   const snapshot = preview ? (previewed?.id === preview.id ? previewed.snapshot : null) : live;
@@ -120,7 +128,7 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   // controls where History was chosen, so the top stays clear like every other screen.
   const bar = preview ? <ViewPreviewBar filePath={filePath} title={title} version={preview} snapshot={snapshot} scope={scope} edge={phone ? "bottom" : "top"} /> : null;
   const frame = (body: ReactNode) => (
-    <col grow={1} minH={0} w="full" fill={tk.c.background} onHover={onHover} pt={insets.top} pb={insets.bottom}>
+    <col grow={1} minH={0} w="full" fill={tk.c.background} onHover={phone ? undefined : onHover} pt={insets.top} pb={insets.bottom}>
       {phone ? null : (bar ?? (shareable && !inViewer && (versions.length > 1 || canShare) ? <ViewPanelActions filePath={filePath} scope={scope} /> : null))}
       {body}
       {phone ? bar : null}
@@ -140,7 +148,10 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
   return frame(
     <col id={`${scope}-tab`} grow={1} minH={0} fill={tk.c.background} w="full" {...keys}>
       <col grow={1} minH={0} w="full" pad={20}>
-        <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} subscribeCanvas={subscribeCanvas} />
+        {/* Solid background lets edge gradients replace scroller `scrollFade` with zero offscreen `Rgba16Float` layer passes while scrolling. */}
+        <ViewRoot tree={snapshot.tree} dispatch={dispatch} scope={scope} onSize={onSize} front={front} subscribeCanvas={subscribeCanvas} scrollFade={false} />
+        <box absolute={{ left: 20, top: 20, right: 20 }} h={20} gradient={topFeather} inert />
+        <box absolute={{ left: 20, bottom: 20, right: 20 }} h={40} gradient={bottomFeather} inert />
       </col>
       {problem ? (
         <row role="alert" shrink={false} px={12} py={8} gap={8} align="start" fill={mix(tk.c.destructive, 8, tk.c.background)} borderSides={[1, 0, 0, 0]} border={mix(tk.c.destructive, 30, tk.c.background)} enter="rise">

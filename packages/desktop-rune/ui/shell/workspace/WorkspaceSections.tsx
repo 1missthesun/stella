@@ -47,7 +47,6 @@ import { useChatMessages } from "@/context/use-chat-messages";
 import { BoardFold, BoardItemRow, BoardSectionHead, OpenAction, Reveal, StepChecklist, useActivityBoard, useRowControls } from "./ActivityBoard";
 import { dismissFromBoard, hiddenTaskIds, useBoardDismissals } from "./board-dismissals";
 import { InboxEmailRows, InboxNeedsYouHead, useInboxEmailItems } from "./InboxEmailRows";
-import { usePanelOpening } from "../topbar/chrome";
 
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
@@ -784,7 +783,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const clearDoneAction = { label: "Clear done", onPress: clearDone };
 
   const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
-  const panelOpening = usePanelOpening();
   // Two-line board/email rows are ~56 pt tall; mounting just enough to cover the visible window keeps
   // the panel's opening commit small and mounts any offscreen tail once the morph settles.
   const estRowH = 2 * s.rowPy + text.row.lineHeight + text.meta.lineHeight + 4;
@@ -898,8 +896,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     const overviewPadBottom = variant === "overview" ? 10 : 0;
     return (
       <>
-        {/* Each edge fades in as rows run past it, so a long board reads as scrolling rather than cut off. */}
-        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE} cache={panelOpening}>
+        {/* Each edge fades in as rows run past it, so a long board reads as scrolling rather than cut off.
+            Avoid `cache={panelOpening}` here: while the panel morphs open its size changes every frame
+            and its scrolled content exceeds MAX_CACHE_DIM (2048 px), forcing a 1344x2880 Rgba16Float
+            offscreen `isolated group` pass on every frame on top of `ride_clip`. */}
+        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE}>
           <col shrink={false} pt={s.pad.top} px={s.pad.x + overviewPadX} pb={s.pad.bottom + overviewPadBottom} layout={0.18} gap={2}>
             {needsCount > 0 ? (
               <col role="list" label="Needs you" gap={2}>

@@ -45,8 +45,11 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   const headFill = t.c.background;
   const justify = (a?: string) => (a === "end" ? "end" : a === "center" ? "center" : "start");
 
+  const totalW = widths.reduce((sum, w) => sum + w, 0);
+  const scrollsX = room > 0 && totalW > room;
+  const scrollsY = p.maxHeight !== undefined;
   const header = (
-    <row {...(p.maxHeight !== undefined ? { sticky: "top" as const, fill: headFill } : {})} borderSides={[0, 0, 1, 0]} border={t.c.border} w="full" minW="fit">
+    <row {...(scrollsY ? { sticky: "top" as const, fill: headFill, corners: [8, 8, 0, 0] as [number, number, number, number] } : {})} borderSides={[0, 0, 1, 0]} border={t.c.border} w="full" minW="fit">
       {columns.map((column, c) => {
         const active = sort?.key === column.key;
         const press = column.sortable
@@ -69,18 +72,24 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
   );
 
   return (
-    <col id={id} w="full" onSize={(size) => setRoom(Math.floor(size.w))} scrollX {...(p.maxHeight !== undefined ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={8} border={t.c.border} borderWidth={1} clip={8}>
+    // Avoid `clip={8}` on the table frame: a rounded clip allocates an offscreen `Rgba16Float`
+    // isolated group every frame the table crosses the scroll viewport edge. Rectangular scissor
+    // clipping (`clip={0}`) when the table actually scrolls + rounded row corners keeps crisp edges
+    // at zero extra render passes.
+    <col id={id} w="full" onSize={(size) => setRoom(Math.floor(size.w))} scrollX={scrollsX || undefined} {...(scrollsY ? { maxH: p.maxHeight as number, scrollY: true } : {})} radius={8} border={t.c.border} borderWidth={1} clip={scrollsX || scrollsY ? 0 : undefined}>
       <col minW="full" w="fit">
       {header}
       {order.map((r, position) => {
         const row = rows[r] ?? {};
+        const last = position === order.length - 1;
         return (
           <row
             key={String(row.id ?? r)}
             w="full"
             minW="fit"
+            {...(last ? { corners: [0, 0, 8, 8] as [number, number, number, number] } : {})}
             {...(p.striped && position % 2 === 1 ? { fill: stripe } : {})}
-            {...(position < order.length - 1 ? { borderSides: [0, 0, 1, 0], border: mix(t.c.border, 60, "transparent") } : {})}
+            {...(!last ? { borderSides: [0, 0, 1, 0], border: mix(t.c.border, 60, "transparent") } : {})}
             {...(onRowPress ? { onPress: () => onRowPress(r), cursor: "pointer", hoverFill: mix(t.c.foreground, 4, "transparent"), pressFill: mix(t.c.foreground, 7, "transparent") } : {})}
           >
             {columns.map((column, c) => {

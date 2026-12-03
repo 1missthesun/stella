@@ -363,14 +363,14 @@ export type VectorProps = BoxProps & {
   svg?: string;
 };
 
-export type SurfacePointer = { kind: "move" | "down" | "up" | "leave"; x: number; y: number; button: "left" | "right" | "middle" | "back" | "forward" | "other" | null; buttons: number; clicks: number; mods: Mods };
+export type SurfacePointer = { kind: "move" | "down" | "up" | "leave"; x: number; y: number; button: "left" | "right" | "middle" | "back" | "forward" | "other" | null; buttons: number; clicks: number; mods: Mods; cancelled?: boolean };
 export type SurfaceWheel = { x: number; y: number; dx: number; dy: number; mode: "pixel" | "line"; mods: Mods };
 export type SurfaceKey = { type: "down" | "up"; key: string; text: string | null; mods: Mods };
 
 /** Streamed frames (`src="blob:N"`, JPEG/PNG/WebP), decoded off the UI thread and swapped in place, with raw input in its own points. */
 export type SurfaceProps = BoxProps & {
   src?: string; fit?: "stretch" | "contain";
-  /** On a touch screen (web), which pans stay the page's: "none" (the default with `onPointer`) gives the surface every touch, "pan-y" leaves vertical scrolling to the page. */
+  /** On a touch screen, which pans stay the page's: "none" (the default with `onPointer`) gives the surface every touch, "pan-y" leaves vertical scrolling to the page. */
   touch?: "none" | "pan-y";
   onPointer?: (e: SurfacePointer) => void;
   /** Wheels over the surface never scroll what's around it. */

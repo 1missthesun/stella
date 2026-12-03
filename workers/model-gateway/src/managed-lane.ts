@@ -134,6 +134,61 @@ const UPSTREAM_RETRY_AFTER_CAP_MS = 4_000;
 const upstreamRetryable = (status: number): boolean =>
   status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 
+/**
+ * OpenRouter's 404 when none of the hosts a request pins (`provider.only`) will serve it right
+ * now ("No allowed providers are available for the selected model", routing step "Filter by
+ * Allowed Providers"). Retrying the same pins is futile; the next provider may serve it.
+ */
+const OPENROUTER_NO_SERVING_HOST = /no allowed providers are available|filter by allowed providers/iu;
+const OPENROUTER_NO_SERVING_HOST_BODY = JSON.stringify({
+  error: {
+    message: "No allowed providers are available for the selected model.",
+    code: 404,
+    metadata: { failed_routing_step: "Filter by Allowed Providers" },
+  },
+});
+
+/** A non-streamed chat completion that carries the provider's error (OpenRouter sends one with HTTP 200). */
+const completionsResultFailure = (
+  body: Record<string, unknown>,
+): { message: string; detail: unknown; providerError: true } | null => {
+  const error = body.error && typeof body.error === "object" ? (body.error as Record<string, unknown>) : null;
+  const choices = Array.isArray(body.choices) ? body.choices : [];
+  const erred = choices.some(
+    (choice) => choice && typeof choice === "object" && (choice as Record<string, unknown>).finish_reason === "error",
+  );
+  if (!error && !erred) return null;
+  return {
+    message: typeof error?.message === "string" ? error.message : "The model provider reported an error.",
+    detail: body,
+    providerError: true,
+  };
+};
+
+/** The HTTP status a provider's error chunk names (`error.code` 502, "429"), if any. */
+const providerErrorStatus = (detail: unknown): number | null => {
+  const error = detail && typeof detail === "object" ? (detail as Record<string, unknown>).error : null;
+  const code = error && typeof error === "object" ? Number((error as Record<string, unknown>).code) : NaN;
+  return Number.isInteger(code) && code >= 400 && code <= 599 ? code : null;
+};
+
+/** Reads an OpenRouter 404 to tell "no pinned host serves it now" from other 404s, keeping the body. */
+const withNoServingHostMark = async (
+  response: Response,
+  provider: string,
+  marked: WeakSet<Response>,
+): Promise<Response> => {
+  if (provider !== "openrouter" || response.status !== 404) return response;
+  const text = await response.text().catch(() => "");
+  const copy = new Response(text, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+  if (OPENROUTER_NO_SERVING_HOST.test(text)) marked.add(copy);
+  return copy;
+};
+
 /** How long to wait before the next try: the provider's Retry-After when it is short, else the default. */
 export const upstreamRetryDelayMs = (response: Response, fallbackMs: number): number => {
   const header = response.headers.get("retry-after")?.trim();
@@ -1473,6 +1528,11 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       }
     };
     let upstream: Response;
+    /** Responses that mean "no host will serve this right now" though their status isn't 429/5xx. */
+    const noServingHost = new WeakSet<Response>();
+    /** This provider refused for now (after its own retries): the next provider may serve it. */
+    const refusedForNow = (response: Response): boolean =>
+      upstreamRetryable(response.status) || noServingHost.has(response);
     try {
       timing.mark("providerDispatch");
       // A Durable Object's output gate holds outbound fetch until storage writes land.
@@ -1488,13 +1548,17 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       const sendUpstream = (): Promise<Response> => {
         const injected = testControls?.fail.get(served.provider);
         if (injected !== undefined) {
-          return Promise.resolve(
+          return withNoServingHostMark(
             new Response(
-              JSON.stringify({
-                error: { message: `Injected by ${TEST_UPSTREAMS_HEADER}.`, code: injected },
-              }),
+              served.provider === "openrouter" && injected === 404
+                ? OPENROUTER_NO_SERVING_HOST_BODY
+                : JSON.stringify({
+                    error: { message: `Injected by ${TEST_UPSTREAMS_HEADER}.`, code: injected },
+                  }),
               { status: injected, headers: { "content-type": "application/json" } },
             ),
+            served.provider,
+            noServingHost,
           );
         }
         let body = shaped.body;
@@ -1507,12 +1571,15 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           };
           body = JSON.stringify(pinned);
         }
-        return deps.fetch(shaped.url, {
-          method: "POST",
-          headers: shaped.headers,
-          body,
-          signal: controller.signal,
-        });
+        const provider = served.provider;
+        return deps
+          .fetch(shaped.url, {
+            method: "POST",
+            headers: shaped.headers,
+            body,
+            signal: controller.signal,
+          })
+          .then((response) => withNoServingHostMark(response, provider, noServingHost));
       };
       const sendWithRetries = async (): Promise<Response> => {
         let response = await sendUpstream();
@@ -1553,7 +1620,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           );
           continue;
         }
-        if (last || response.ok || !upstreamRetryable(response.status)) {
+        if (last || response.ok || !refusedForNow(response)) {
           answered = response;
           break;
         }
@@ -1598,11 +1665,14 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       );
       usageParser.pushText(text);
       const errorUsage = usageParser.finish();
+      // Every provider refused for now: the model is unavailable and nothing is charged, even
+      // when the last refusal reported tokens.
+      const unavailable = refusedForNow(upstream);
       await finish(
         "failed",
-        hasReportedTokens(errorUsage) ? costOf(errorUsage, true) : nothingBilled,
+        !unavailable && hasReportedTokens(errorUsage) ? costOf(errorUsage, true) : nothingBilled,
         upstream.status,
-        !hasReportedTokens(errorUsage),
+        unavailable || !hasReportedTokens(errorUsage),
       );
       if (upstream.status === 401 || upstream.status === 403) {
         throw new GatewayError(
@@ -1616,7 +1686,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         );
       }
       // Every provider for this model still refused after the retries and fallbacks above.
-      if (upstreamRetryable(upstream.status)) throw modelUnavailable(upstream.status);
+      if (unavailable) throw modelUnavailable(upstream.status);
       return jsonResponse(upstream.status, body, traceId);
     }
 
@@ -1626,7 +1696,12 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       /application\/json/iu.test(contentType) &&
       !/text\/event-stream/iu.test(contentType);
     let assembled: Record<string, unknown> | null = null;
-    let assemblyFailure: { message: string; detail?: unknown; final?: boolean } | null = null;
+    let assemblyFailure: {
+      message: string;
+      detail?: unknown;
+      final?: boolean;
+      providerError?: boolean;
+    } | null = null;
     let budgetStop: AttemptCost | null = null;
 
     try {
@@ -1639,7 +1714,9 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           const body = parsed as Record<string, unknown>;
           const failure =
-            protocol === "openai-responses" ? responsesResultFailure(body) : null;
+            protocol === "openai-responses"
+              ? responsesResultFailure(body)
+              : completionsResultFailure(body);
           if (failure) assemblyFailure = failure;
           else assembled = body;
         } else {
@@ -1736,6 +1813,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
                 message: outcome.message,
                 detail: outcome.detail,
                 final: outcome.final,
+                providerError: outcome.providerError,
               };
             }
           }
@@ -1769,6 +1847,15 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     }
 
     const usage = usageParser.finish();
+    if (assemblyFailure?.providerError) {
+      // The provider failed mid-reply. The relay hands back whole replies only, so the caller got
+      // none of it: nothing is charged, nothing is kept for replay, and it counts as unavailable.
+      console.warn(
+        `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} provider error mid-reply: ${assemblyFailure.message} detail=${JSON.stringify(assemblyFailure.detail ?? null).slice(0, 2_000)}`,
+      );
+      await finish("failed", nothingBilled, upstream.status, true);
+      throw modelUnavailable(providerErrorStatus(assemblyFailure.detail));
+    }
     if (assemblyFailure || !assembled) {
       console.warn(
         `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} assembly failed: ${assemblyFailure?.message ?? "unknown"} detail=${JSON.stringify(assemblyFailure?.detail ?? null).slice(0, 2_000)}`,

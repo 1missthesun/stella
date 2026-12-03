@@ -149,6 +149,8 @@ export type CloudConversationView = {
     files?: readonly RemoteTurnFile[],
     /** The message's id when its bubble already shows under it (a sent dictation, `voiceSends`). */
     clientMsgId?: string,
+    /** When Send was pressed, if that was before now (a sent dictation, once its transcript is in). */
+    sentAt?: number,
   ) => Promise<void>;
   retrySend: (clientMsgId: string) => Promise<void>;
   dismissSend: (clientMsgId: string) => void;
@@ -806,6 +808,7 @@ export const useConversation = (
       context?: CloudTurnContext,
       files?: readonly RemoteTurnFile[],
       requestedClientMsgId?: string,
+      sentAt?: number,
     ): Promise<void> => {
       if (cloudSelectionUnconfirmed) return;
       if (remote) {
@@ -826,7 +829,7 @@ export const useConversation = (
           ...(context ? { context } : {}),
           locale: locale !== "en" ? locale : null,
           execution: null,
-        });
+        }, sentAt);
         if (entry.durable && entry.send.kind === "queued") await dispatch(entry);
         return;
       }
@@ -868,6 +871,7 @@ export const useConversation = (
         text,
         conversationId,
         submission,
+        sentAt,
       );
       if (paused) return;
       if (entry.durable && entry.send.kind === "queued") await dispatch(entry);

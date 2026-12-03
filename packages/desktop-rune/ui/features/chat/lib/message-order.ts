@@ -60,8 +60,8 @@ const queuedRowView = (message: MessageRecord): QueuedRowView => {
   }
   if (!isShownUserRow(message)) return { kind: "other" };
   const entry = entryNumber(message.payload?.sentAfterEntry);
-  if (entry !== undefined) return { kind: "message", sentAfter: { entry } };
   const sequence = entryNumber(message.payload?.sentAfterSequence);
+  if (entry !== undefined) return { kind: "message", sentAfter: { entry, ...(sequence !== undefined ? { sequence } : {}) } };
   return { kind: "message", ...(sequence !== undefined ? { sentAfter: { sequence } } : {}) };
 };
 

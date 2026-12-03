@@ -68,10 +68,11 @@ export class ChatRowAnchors {
 
 /**
  * Where a message the user sent while Stella was busy was sent, as Stella numbers the chat: after a
- * runtime entry (a computer's runtime marks it), or after a record of the chat (the cloud marks it,
- * and a message still sending keeps the newest record it was sent after).
+ * runtime entry (a computer's runtime marks it), after a record of the chat (the cloud marks it,
+ * and a message still sending keeps the newest record it was sent after), or both (a message that
+ * went out some time after Send keeps both from Send).
  */
-export type QueuedPlace = { entry: number } | { sequence: number };
+export type QueuedPlace = { entry: number; sequence?: number } | { entry?: number; sequence: number };
 
 export type QueuedRowView =
   /** Stella's reply, by the runtime entry and the chat record it finished as (either may be unknown). */
@@ -80,10 +81,11 @@ export type QueuedRowView =
   | { kind: "message"; sentAfter?: QueuedPlace }
   | { kind: "other" };
 
-const finishedAfter = (reply: { entry?: number; sequence?: number }, place: QueuedPlace): boolean =>
-  "entry" in place
-    ? reply.entry !== undefined && reply.entry > place.entry
-    : reply.sequence !== undefined && reply.sequence > place.sequence;
+/** By the runtime's entries when both have one (a reply can show from the runtime before it is recorded). */
+const finishedAfter = (reply: { entry?: number; sequence?: number }, place: QueuedPlace): boolean => {
+  if (place.entry !== undefined && reply.entry !== undefined) return reply.entry > place.entry;
+  return place.sequence !== undefined && reply.sequence !== undefined && reply.sequence > place.sequence;
+};
 
 /**
  * A message the user sends while Stella is still answering shows at once, below what is there; the

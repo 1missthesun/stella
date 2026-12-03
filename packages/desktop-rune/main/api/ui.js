@@ -43,6 +43,11 @@ export const createUiApi = (options) => {
                     options.windowManager.reloadFullWindow();
                 }),
             ),
+            quit: notify(
+                /** @type {() => unknown} */ (() => {
+                    app.quit();
+                }),
+            ),
             relaunch: notify(
                 /** @type {() => unknown} */ (() => {
                     const devRestartRequestFile = process.env.STELLA_DEV_RESTART_REQUEST_FILE;

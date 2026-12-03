@@ -354,7 +354,12 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
     const reloadWindow = WebContents.host.onReload;
     WebContents.host.onReload = (contents) => {
       reloadWindow?.(contents);
-      if (contents.kind === "app") void applySwap("reload", now());
+      // A Reload asked for (the menu's, Ctrl+R, the UI's own) starts the UI over, as a page reload
+      // would; a swap only re-runs what changed on disk, which leaves a stuck UI stuck.
+      if (contents.kind === "app") {
+        ui.startOver();
+        void applySwap("reload", now());
+      }
     };
     hostSwapHooks.uiBridge = {
       async apply(paths, opts) {

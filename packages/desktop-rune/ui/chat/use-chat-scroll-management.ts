@@ -59,6 +59,14 @@ const PLACE_SETTLE_MS = 250;
 const END_SETTLE_MS = 700;
 /** Scroll reports closer together than this mean the list is still moving: the check waits for it. */
 const STILL_MS = 120;
+/**
+ * How long a glide to the end the list asks for on its own (not the reader's jump or send) waits
+ * for scroll reports already on their way, and how recently a finger must not have moved the list
+ * for it to go. A phone's JS runs behind the engine: a report read late can still show the list
+ * near its end after a finger has started taking it up, and a glide sent then pulls the list out
+ * from under the finger, or out of the fling it left behind.
+ */
+const HAND_GRACE_MS = 90;
 
 let nextListId = 0;
 
@@ -194,6 +202,8 @@ export function useChatScrollManagement({
   const followRef = useRef(true);
   const followRearmBlockedRef = useRef(false);
   const programmaticUntilRef = useRef(0);
+  /** When a scroll report last said a finger (or the wheel) moved the list (`byHand`). */
+  const lastHandAtRef = useRef(0);
   /** Until when a phone's list is rising to an end that grew under it, and the timer for then. */
   const risingUntilRef = useRef(0);
   const risingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -447,6 +457,37 @@ export function useChatScrollManagement({
   }, [noteEndState]);
   useEffect(() => () => { if (risingTimerRef.current !== null) clearTimeout(risingTimerRef.current); }, []);
 
+  /**
+   * A glide to the end the list asks for on its own, never the reader's jump or send. It goes only
+   * once the reports already on their way have been read (`HAND_GRACE_MS`), and not at all when one
+   * of them says a finger moved the list, or the reader is scrolling: the reader's scroll wins over
+   * any end a late report asked for. `follow`: the list follows its end again once it goes.
+   */
+  const endGlideRef = useRef<{ timer: ReturnType<typeof setTimeout>; follow: boolean } | null>(null);
+  const glideToEndOnItsOwn = useCallback(
+    (follow: boolean) => {
+      const pending = endGlideRef.current;
+      if (pending) {
+        pending.follow ||= follow;
+        return;
+      }
+      const askedAt = performance.now();
+      const entry = {
+        follow,
+        timer: setTimeout(() => {
+          endGlideRef.current = null;
+          if (isUserScrollingRef.current || lastHandAtRef.current >= askedAt - HAND_GRACE_MS) return;
+          if (entry.follow) setFollow(true);
+          programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+          void engine().scroll.to(scrollId, "end", { animate: true });
+        }, HAND_GRACE_MS),
+      };
+      endGlideRef.current = entry;
+    },
+    [scrollId, setFollow],
+  );
+  useEffect(() => () => { if (endGlideRef.current) clearTimeout(endGlideRef.current.timer); }, []);
+
   // Content grew below and the view stayed put: the engine wasn't following. A reader near the end
   // (resting a little short of it) glides down to it and follows again; one reading higher up stays.
   const pullToEndIfNear = useCallback(
@@ -456,14 +497,16 @@ export function useChatScrollManagement({
       const before = prev.maxY - prev.y;
       if (before > NEAR_END_PX) return;
       if (followRef.current && before <= 0.5) return;
+      // A list following its end on the way there (a send's eased follow, rows gliding open as the
+      // pinned end rises with them) is already going: the engine carries it, and `checkEnd` puts it
+      // back should it stop short. Another glide asked for here would only race the reader's finger.
+      if (followRef.current && performance.now() < programmaticUntilRef.current) return;
       // A phone holding what just came in at its top stopped there on purpose (`followStop`), as one
       // keeping its place since the app went away does.
       if (isUserScrollingRef.current || hasNewerEventsRef.current || replyHeldRef.current || keepRef.current) return;
-      setFollow(true);
-      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-      void engine().scroll.to(scrollId, "end", { animate: true });
+      glideToEndOnItsOwn(true);
     },
-    [scrollId, setFollow],
+    [glideToEndOnItsOwn],
   );
 
   // The viewport grew taller (the composer below it shrank: dictation's bar went away, an attachment was
@@ -473,11 +516,9 @@ export function useChatScrollManagement({
     (prev: Metrics, next: Metrics) => {
       if (next.viewport <= prev.viewport + 0.5 || next.y <= next.maxY + 0.5) return;
       if (isUserScrollingRef.current) return;
-      setFollow(true);
-      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-      void engine().scroll.to(scrollId, "end", { animate: true });
+      glideToEndOnItsOwn(true);
     },
-    [scrollId, setFollow],
+    [glideToEndOnItsOwn],
   );
 
   // The list follows its end, nobody is scrolling it, and yet once its rows have settled it stands
@@ -495,15 +536,15 @@ export function useChatScrollManagement({
       endCheckRef.current = setTimeout(checkEnd, STILL_MS - quietFor);
       return;
     }
-    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
-    void engine().scroll.to(scrollId, "end", { animate: true });
-  }, [scrollId]);
+    glideToEndOnItsOwn(false);
+  }, [glideToEndOnItsOwn]);
   useEffect(() => () => { if (endCheckRef.current !== null) clearTimeout(endCheckRef.current); }, []);
 
   const handleScroll = useCallback(
     (pos?: ScrollPos) => {
       if (!pos) return;
       lastReportAtRef.current = performance.now();
+      if (pos.byHand === true) lastHandAtRef.current = lastReportAtRef.current;
       if (document.visibilityState === "visible") {
         // A place noted before the list moved is no longer where the reader is: until the next is
         // noted, coming back keeps the offset instead.
@@ -520,7 +561,7 @@ export function useChatScrollManagement({
       // composer takes it down (UIKit's `.interactive` dismissal, RuneView in the iOS app).
       // The viewport shrank or grew under a list that follows its end (the phone's keyboard rising,
       // a window resized): it stays on the latest message, frame by frame as the edge moves.
-      if (prev && Math.abs(next.viewport - prev.viewport) >= 0.5 && followRef.current && prev.maxY - prev.y <= AT_END_PX && next.maxY - next.y > AT_END_PX) {
+      if (prev && pos.byHand !== true && Math.abs(next.viewport - prev.viewport) >= 0.5 && followRef.current && prev.maxY - prev.y <= AT_END_PX && next.maxY - next.y > AT_END_PX) {
         programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
         void engine().scroll.to(scrollId, "end", { animate: false });
       }

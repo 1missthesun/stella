@@ -58,23 +58,14 @@ export const assertAgentTypeAllowed = (
   }
 };
 
-/**
- * The plan's lighter model for a stella/default route, or null when the route
- * isn't stella/default or already runs it.
- */
-export const lighterManagedRoute = (
-  route: ManagedRoute,
-  audience: GatewayCapabilityClaims["audience"],
-): ManagedRoute | null => {
-  if (route.requestedModel !== STELLA_DEFAULT_MODEL) return null;
-  const config = getModeConfig(LIGHTER_MODEL_MODE, audience);
-  if (config.model === route.config.model) return null;
+/** A route that keeps the request's model selection but runs `config`'s model. */
+export const managedRouteFor = (requestedModel: string, config: ModelConfig): ManagedRoute => {
   const provider = resolveManagedGatewayProvider({
     model: config.model,
     configuredProvider: config.managedGatewayProvider,
   });
   return {
-    requestedModel: route.requestedModel,
+    requestedModel,
     resolvedModel: config.model,
     upstreamModel: toProviderNativeModel(config.model, provider),
     provider,
@@ -86,6 +77,20 @@ export const lighterManagedRoute = (
       fallbackProviderOptions: undefined,
     },
   };
+};
+
+/**
+ * The plan's lighter model for a stella/default route, or null when the route
+ * isn't stella/default or already runs it.
+ */
+export const lighterManagedRoute = (
+  route: ManagedRoute,
+  audience: GatewayCapabilityClaims["audience"],
+): ManagedRoute | null => {
+  if (route.requestedModel !== STELLA_DEFAULT_MODEL) return null;
+  const config = getModeConfig(LIGHTER_MODEL_MODE, audience);
+  if (config.model === route.config.model) return null;
+  return managedRouteFor(route.requestedModel, config);
 };
 
 export const resolveManagedRoute = (args: {

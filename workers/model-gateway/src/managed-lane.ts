@@ -36,9 +36,15 @@ import { validateManagedCloudBinding } from "@stella/model-catalog/cloud-binding
 import {
   getManagedReasoningEffort,
   MANAGED_MODEL_FALLBACKS,
+  MANAGED_MODEL_OPENROUTER_ROUTING,
+  STELLA_PICKED_MODEL_FALLBACKS,
   type ManagedModelFallback,
 } from "@stella/model-catalog/model";
-import { managedModelDisplayName, STELLA_DEFAULT_MODEL } from "@stella/model-catalog/aliases";
+import {
+  isStellaPickedModel,
+  managedModelDisplayName,
+  STELLA_DEFAULT_MODEL,
+} from "@stella/model-catalog/aliases";
 import {
   MODEL_UNAVAILABLE_CODE,
   MODEL_UNAVAILABLE_STATUS,
@@ -114,6 +120,7 @@ import {
 import {
   assertAgentTypeAllowed,
   lighterManagedRoute,
+  managedRouteFor,
   PROTOCOLS_BY_PROVIDER,
   resolveManagedRoute,
   type ManagedRoute,
@@ -125,11 +132,29 @@ export const GATEWAY_REPLAY_HEADER = "x-stella-gateway-replay" as const;
 
 /**
  * Waits before re-sending a provider call that was refused before any of it
- * reached the caller (a 429 or a passing 5xx). Providers' own rate limits on
- * a single-host model clear within seconds, so a short retry keeps the turn.
+ * reached the caller (a 429 or a passing 5xx). Only the last candidate retries:
+ * with another host or model left, moving on is quicker than waiting.
  */
 const UPSTREAM_RETRY_DELAYS_MS = [500, 1_500] as const;
 const UPSTREAM_RETRY_AFTER_CAP_MS = 4_000;
+
+/**
+ * A candidate with no reply data yet after this long gets the next candidate started beside it
+ * (hedged), and whichever answers first is kept, so a dead host costs about this, not the ~10 s
+ * OpenRouter waits on one. Longer prompts take longer to prefill (DeepSeek's hosts measured
+ * 2026-12-03: first data in 0.3-1 s on short prompts, 1-4 s at 67K tokens, up to 7 s at 270K),
+ * so the wait grows with the input. Hedging never cancels the slower one before the faster
+ * answers, so a wait that is too short costs a duplicate prefill, never the reply.
+ */
+const FIRST_DATA_HEDGE_BASE_MS = 1_500;
+const FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN = 0.015;
+/** A candidate still without reply data after this long is dropped as dead. */
+const FIRST_DATA_GIVE_UP_BASE_MS = 60_000;
+const FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN = 0.3;
+/** At most this many candidates in flight for one request at once. */
+const MAX_LIVE_UPSTREAM_ATTEMPTS = 3;
+/** The `fail=<host>:hang` test fault: a candidate that accepts the call and never answers. */
+const INJECTED_HANG = -1;
 
 const upstreamRetryable = (status: number): boolean =>
   status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
@@ -220,19 +245,31 @@ const waitUnlessAborted = (ms: number, signal: AbortSignal): Promise<void> =>
 
 const MAX_UPSTREAM_STREAM_BYTES = 64 * 1024 * 1024;
 
-/** One provider that can serve the request's model, with the key the gateway holds for it. */
+/**
+ * One place that can serve the request, with the key the gateway holds for it: a provider of the
+ * request's model, or, when Stella picked the model, of a fallback model (`route` says which).
+ */
 type ManagedUpstream = {
   provider: ManagedGatewayProvider;
   apiKey: string;
   longContext?: ManagedModelFallback["longContext"];
+  route: ManagedRoute;
+  /** The one OpenRouter endpoint it is pinned to, so the gateway moves past a dead one itself. */
+  host?: string;
 };
+
+/** How a candidate is named in logs: its provider, model and OpenRouter host. */
+const upstreamLabel = (upstream: ManagedUpstream): string =>
+  `${upstream.provider}${upstream.host ? `/${upstream.host}` : ""}:${upstream.route.resolvedModel}`;
 
 /**
  * Dev-only switches (the dev gateway sets STELLA_TEST_ACCOUNTS): `x-stella-test-upstreams:
  * order=meta,openrouter;fail=openrouter:429;or=meta` puts those providers first, answers a
  * provider's calls with that status instead of sending them (`:200` is a streamed reply that
- * fails mid-way, as OpenRouter reports it), and pins OpenRouter to those
- * of its endpoints, to prove fallbacks and replays for real. A request without the header
+ * fails mid-way, as OpenRouter reports it; `:hang` never answers), and replaces the request's
+ * model's OpenRouter endpoints with those, to prove fallbacks and replays for real. A `fail`
+ * entry names a provider (`openrouter`), an OpenRouter endpoint (`deepinfra/fp8`) or a model
+ * (`deepseek/deepseek-v4.1-flash`). A request without the header
  * takes the owner's stored switches (`OwnerRelayGate.setTestUpstreams`, set for a test
  * account through cloud-builder's admin API), so cloud turns can be steered too.
  */
@@ -266,15 +303,20 @@ const upstreamTestControls = async (
     if (key === "fail") {
       for (const entry of value.split(",")) {
         const [provider, status] = entry.split(":").map((piece) => piece.trim());
-        const code = Number(status);
-        if (provider && Number.isInteger(code) && ((code >= 400 && code <= 599) || code === 200)) fail.set(provider, code);
+        const code = status === "hang" ? INJECTED_HANG : Number(status);
+        if (provider && Number.isInteger(code) && ((code >= 400 && code <= 599) || code === 200 || code === INJECTED_HANG)) fail.set(provider, code);
       }
     }
   }
   return { order, fail, openRouterEndpoints };
 };
 
-/** The model's own provider, then its same-price fallbacks, each only when the gateway has its key. */
+/**
+ * Where the request can be served, in order: each provider of the request's model (its own, then
+ * its same-price fallbacks), with OpenRouter split into one candidate per pinned endpoint; then,
+ * when Stella picked the model, the same for each of its fallback models. Each only when the
+ * gateway has its key.
+ */
 const managedUpstreams = (args: {
   route: ManagedRoute;
   protocol: GatewayProtocol;
@@ -286,15 +328,43 @@ const managedUpstreams = (args: {
       getManagedGatewayConfig(provider),
       args.env as unknown as Readonly<Record<string, string | undefined>>,
     );
-  const candidates: Array<Omit<ManagedUpstream, "apiKey">> = [
-    { provider: args.route.provider },
-    ...(MANAGED_MODEL_FALLBACKS[args.route.resolvedModel] ?? []).filter(
-      (fallback) =>
-        fallback.provider !== args.route.provider &&
-        PROTOCOLS_BY_PROVIDER[fallback.provider].includes(args.protocol),
-    ),
-  ];
-  const upstreams = candidates.flatMap((candidate) => {
+  const routes = [
+    args.route,
+    ...(isStellaPickedModel(args.route.requestedModel)
+      ? (STELLA_PICKED_MODEL_FALLBACKS[args.route.resolvedModel] ?? []).map((config) =>
+          managedRouteFor(args.route.requestedModel, config),
+        )
+      : []),
+  ].filter(
+    (route, index) =>
+      index === 0 ||
+      (route.protocol === args.protocol && PROTOCOLS_BY_PROVIDER[route.provider].includes(args.protocol)),
+  );
+  const candidatesFor = (route: ManagedRoute): Array<Omit<ManagedUpstream, "apiKey">> =>
+    [
+      { provider: route.provider },
+      ...(MANAGED_MODEL_FALLBACKS[route.resolvedModel] ?? []).filter(
+        (fallback) =>
+          fallback.provider !== route.provider &&
+          PROTOCOLS_BY_PROVIDER[fallback.provider].includes(args.protocol),
+      ),
+    ].flatMap((candidate) => {
+      if (candidate.provider !== "openrouter") return [{ ...candidate, route }];
+      const routing = route.config.openRouterRouting ?? MANAGED_MODEL_OPENROUTER_ROUTING[route.resolvedModel];
+      const pinned = routing && routing.allow_fallbacks === false ? (routing.only ?? routing.order ?? []) : [];
+      const testHosts = route === args.route ? (args.testControls?.openRouterEndpoints ?? []) : [];
+      const hosts = testHosts.length > 0 ? testHosts : pinned;
+      if (hosts.length === 0) return [{ ...candidate, route }];
+      return hosts.map((host) => ({
+        ...candidate,
+        host,
+        route: {
+          ...route,
+          config: { ...route.config, openRouterRouting: { order: [host], only: [host], allow_fallbacks: false } },
+        },
+      }));
+    });
+  const upstreams = routes.flatMap(candidatesFor).flatMap((candidate) => {
     const apiKey = keyFor(candidate.provider);
     return apiKey ? [{ ...candidate, apiKey }] : [];
   });
@@ -1252,9 +1322,9 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         request,
         protocol,
         route: {
-          ...route,
+          ...upstream.route,
           provider: upstream.provider,
-          upstreamModel: toProviderNativeModel(route.resolvedModel, upstream.provider),
+          upstreamModel: toProviderNativeModel(upstream.route.resolvedModel, upstream.provider),
         },
         requestJson: await requestJsonFor(upstream.provider),
         apiKey: upstream.apiKey,
@@ -1263,7 +1333,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         ...(affordableOutputTokens !== null
           ? {
               outputCeiling: Math.min(
-                modelCeiling ?? Number.POSITIVE_INFINITY,
+                upstream.route.config.maxOutputTokens ?? Number.POSITIVE_INFINITY,
                 affordableOutputTokens,
               ),
             }
@@ -1273,11 +1343,20 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         ? { ...shapedRequest, body: await shapeForMetaDirect(shapedRequest.body, claims.sub) }
         : shapedRequest;
     };
-    // The provider that answered: the model's own, or a fallback after it refused.
+    // The candidate that answered: the model's own first host, or a later one after it refused.
     let served = upstreams[0]!;
-    // Set only when an earlier provider refused, so a test-pinned order isn't called a fallback.
-    let fellBackFrom: ManagedUpstream["provider"] | undefined;
-    let shaped = await shapeFor(served);
+    // Set only when an earlier candidate refused or was outrun, so a test-pinned order isn't called a fallback.
+    let fellBackFrom: string | undefined;
+    const shapedRequests = new Map<ManagedUpstream, Promise<ShapedUpstreamRequest>>();
+    const shapedFor = (upstream: ManagedUpstream): Promise<ShapedUpstreamRequest> => {
+      let shapedRequest = shapedRequests.get(upstream);
+      if (!shapedRequest) {
+        shapedRequest = shapeFor(upstream);
+        shapedRequests.set(upstream, shapedRequest);
+      }
+      return shapedRequest;
+    };
+    const shaped = await shapedFor(served);
     const upstreamMaxOutputTokens = shaped.maxOutputTokens;
 
     const tierCeiling = config.tierCeilings.get(limitsAudience);
@@ -1393,17 +1472,21 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     let usageParser = createRelayUsageParser(served.provider);
     let streamedOutputChars = 0;
     const costOf = (usage: RelayUsage | null, complete: boolean): AttemptCost => {
+      // A fallback model is charged at the request's own model's tariff from the tokens it
+      // served, never at its own reported cost, so an outage never costs the user more.
+      const crossModel = served.route.resolvedModel !== route.resolvedModel;
+      const tariffUsage = crossModel && usage ? { ...usage, costMicroCents: undefined } : usage;
       const cost = attemptCost({
         model: route.resolvedModel,
         price,
-        usage,
+        usage: tariffUsage,
         inputTokens: estimate.inputTokens,
         streamedOutputTokens: Math.ceil(streamedOutputChars / 4),
         complete,
       });
       // A provider that bills the whole request higher past a long-context threshold
       // reports no cost of its own, so its tier is applied here.
-      const tier = served.longContext;
+      const tier = crossModel ? undefined : served.longContext;
       return cost.basis === "estimated" &&
         tier &&
         cost.tokens.inputTokens > tier.aboveInputTokens
@@ -1462,35 +1545,64 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       }
     };
 
+    /** The fault a dev test switch injects for this candidate: by OpenRouter endpoint, model or provider. */
+    const injectedFault = (candidate: ManagedUpstream): number | undefined =>
+      testControls
+        ? ((candidate.host !== undefined ? testControls.fail.get(candidate.host) : undefined) ??
+          testControls.fail.get(candidate.route.resolvedModel) ??
+          testControls.fail.get(candidate.provider))
+        : undefined;
+    /** How the request's own model last failed, for the operator alert when a fallback model served. */
+    let ownModelFailure: { provider: string; upstreamStatus: number | null; injected: boolean } | null = null;
     /**
-     * The model's every provider refused (429 or a passing 5xx) or couldn't be reached after the
-     * retries and fallbacks: Stella's own plain refusal instead of the last provider's raw error,
-     * logged and counted toward the model's operator alert. Nothing is charged for it.
+     * Logs a failure of the request's model and counts it toward its operator alert: every one of
+     * its hosts refused (429 or a passing 5xx), failed or couldn't be reached. `servedBy` is the
+     * fallback model that answered instead, if one did.
      */
-    const modelUnavailable = (upstreamStatus: number | null): GatewayError => {
-      const displayName = managedModelDisplayName(route.resolvedModel);
-      const injected = testControls?.fail.has(served.provider) ?? false;
+    const reportOwnModelUnavailable = (
+      failure: { provider: string; upstreamStatus: number | null; injected: boolean },
+      servedBy?: string,
+    ): void => {
       console.error(
         JSON.stringify({
           event: "managed_route_unavailable",
           traceId,
           model: route.resolvedModel,
-          provider: served.provider,
-          providers: upstreams.map((upstream) => upstream.provider),
-          upstreamStatus,
-          injected,
+          requested: route.requestedModel,
+          provider: failure.provider,
+          providers: upstreams.map(upstreamLabel),
+          upstreamStatus: failure.upstreamStatus,
+          injected: failure.injected,
+          ...(servedBy ? { servedBy } : {}),
           ...(claims.turn ? { turnId: claims.turn.turnId, conversationId: claims.turn.conversationId } : {}),
         }),
       );
       reportRouteUnavailable(env, deps.waitUntil, {
         model: route.resolvedModel,
-        displayName,
-        provider: served.provider,
-        upstreamStatus,
-        injected,
+        displayName: managedModelDisplayName(route.resolvedModel),
+        provider: failure.provider,
+        upstreamStatus: failure.upstreamStatus,
+        injected: failure.injected,
         at: deps.now(),
       });
-      return new GatewayError(MODEL_UNAVAILABLE_STATUS, MODEL_UNAVAILABLE_CODE, modelUnavailableMessage(displayName), {
+    };
+
+    /**
+     * Nothing could serve the request after the retries and fallbacks: Stella's own plain refusal
+     * instead of the last provider's raw error, logged and counted toward the model's operator
+     * alert. It names the model only when the user chose it; when Stella picked it, the user just
+     * reads that Stella couldn't answer and can try again. Nothing is charged for it.
+     */
+    const modelUnavailable = (upstreamStatus: number | null): GatewayError => {
+      reportOwnModelUnavailable(
+        ownModelFailure ?? {
+          provider: served.provider,
+          upstreamStatus,
+          injected: injectedFault(served) !== undefined,
+        },
+      );
+      const named = isStellaPickedModel(route.requestedModel) ? null : managedModelDisplayName(route.resolvedModel);
+      return new GatewayError(MODEL_UNAVAILABLE_STATUS, MODEL_UNAVAILABLE_CODE, modelUnavailableMessage(named), {
         retryable: true,
         ...(upstreamStatus !== null ? { upstreamStatus } : {}),
       });
@@ -1531,367 +1643,583 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     let upstream: Response;
     /** Responses that mean "no host will serve this right now" though their status isn't 429/5xx. */
     const noServingHost = new WeakSet<Response>();
-    /** This provider refused for now (after its own retries): the next provider may serve it. */
+    /** This candidate refused for now (after any retries of its own): the next one may serve it. */
     const refusedForNow = (response: Response): boolean =>
       upstreamRetryable(response.status) || noServingHost.has(response);
-    try {
-      timing.mark("providerDispatch");
-      // A Durable Object's output gate holds outbound fetch until storage writes land.
-      if (deps.beforeProviderDispatch) {
-        await timing.measure(
-          "providerOutputGateMs",
-          deps.beforeProviderDispatch,
+    const sendUpstream = async (candidate: ManagedUpstream, signal: AbortSignal): Promise<Response> => {
+      const injected = injectedFault(candidate);
+      if (injected === INJECTED_HANG) {
+        return new Promise<Response>((_resolve, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      if (injected === 200) {
+        const chunk = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
+        const model = candidate.route.resolvedModel;
+        return new Response(
+          chunk({ id: "gen-injected", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] }) +
+            chunk({
+              id: "gen-injected",
+              object: "chat.completion.chunk",
+              model,
+              error: { code: 502, message: `Injected mid-reply failure (${TEST_UPSTREAMS_HEADER}).` },
+              choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }],
+              usage: { prompt_tokens: 1000, completion_tokens: 5, total_tokens: 1005 },
+            }) +
+            "data: [DONE]\n\n",
+          { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }
-      controller.signal.throwIfAborted();
-      timing.mark("providerDispatchReady");
-      providerDispatched = true;
-      const sendUpstream = (): Promise<Response> => {
-        const injected = testControls?.fail.get(served.provider);
-        if (injected === 200) {
-          const chunk = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
-          return Promise.resolve(
-            new Response(
-              chunk({ id: "gen-injected", object: "chat.completion.chunk", model: route.resolvedModel, choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] }) +
-                chunk({
-                  id: "gen-injected",
-                  object: "chat.completion.chunk",
-                  model: route.resolvedModel,
-                  error: { code: 502, message: `Injected mid-reply failure (${TEST_UPSTREAMS_HEADER}).` },
-                  choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }],
-                  usage: { prompt_tokens: 1000, completion_tokens: 5, total_tokens: 1005 },
-                }) +
-                "data: [DONE]\n\n",
-              { status: 200, headers: { "content-type": "text/event-stream" } },
-            ),
-          );
-        }
-        if (injected !== undefined) {
-          return withNoServingHostMark(
-            new Response(
-              served.provider === "openrouter" && injected === 404
-                ? OPENROUTER_NO_SERVING_HOST_BODY
-                : JSON.stringify({
-                    error: { message: `Injected by ${TEST_UPSTREAMS_HEADER}.`, code: injected },
-                  }),
-              { status: injected, headers: { "content-type": "application/json" } },
-            ),
-            served.provider,
-            noServingHost,
-          );
-        }
-        let body = shaped.body;
-        if (served.provider === "openrouter" && testControls?.openRouterEndpoints.length) {
-          const pinned = JSON.parse(body) as Record<string, unknown>;
-          pinned.provider = {
-            order: testControls.openRouterEndpoints,
-            only: testControls.openRouterEndpoints,
-            allow_fallbacks: false,
-          };
-          body = JSON.stringify(pinned);
-        }
-        const provider = served.provider;
-        return deps
-          .fetch(shaped.url, {
-            method: "POST",
-            headers: shaped.headers,
-            body,
-            signal: controller.signal,
-          })
-          .then((response) => withNoServingHostMark(response, provider, noServingHost));
-      };
-      const sendWithRetries = async (): Promise<Response> => {
-        let response = await sendUpstream();
-        for (const [index, fallbackMs] of UPSTREAM_RETRY_DELAYS_MS.entries()) {
-          if (response.ok || !upstreamRetryable(response.status)) break;
-          const delayMs = upstreamRetryDelayMs(response, fallbackMs);
-          console.warn(
-            `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} upstream status=${response.status} retry=${index + 1} wait_ms=${delayMs}`,
-          );
-          await response.body?.cancel().catch(() => undefined);
-          await waitUnlessAborted(delayMs, controller.signal);
-          controller.touch();
-          response = await sendUpstream();
-        }
-        return response;
-      };
-      // Only a broken connection moves to the next provider; a client cancel, idle
-      // timeout, duration cap or budget stop ends the call.
-      const connectionFailedBeforeHeaders = (): boolean =>
-        controller.cause() === null && !controller.signal.aborted;
-      let answered: Response | undefined;
-      for (const [index, candidate] of upstreams.entries()) {
-        const last = index === upstreams.length - 1;
-        if (index > 0) {
-          fellBackFrom = upstreams[0]!.provider;
-          served = candidate;
-          shaped = await shapeFor(candidate);
-          usageParser = createRelayUsageParser(candidate.provider);
-          controller.touch();
-        }
-        let response: Response;
-        try {
-          response = await sendWithRetries();
-        } catch (error) {
-          if (last || !connectionFailedBeforeHeaders()) throw error;
-          console.warn(
-            `[model-gateway] trace=${traceId} provider=${candidate.provider} model=${route.resolvedModel} upstream fetch failed cause=${error instanceof Error ? error.message : "unknown"} fallback=${upstreams[index + 1]!.provider}`,
-          );
-          continue;
-        }
-        if (last || response.ok || !refusedForNow(response)) {
-          answered = response;
-          break;
-        }
+      if (injected !== undefined) {
+        return withNoServingHostMark(
+          new Response(
+            candidate.provider === "openrouter" && injected === 404
+              ? OPENROUTER_NO_SERVING_HOST_BODY
+              : JSON.stringify({
+                  error: { message: `Injected by ${TEST_UPSTREAMS_HEADER}.`, code: injected },
+                }),
+            { status: injected, headers: { "content-type": "application/json" } },
+          ),
+          candidate.provider,
+          noServingHost,
+        );
+      }
+      const shapedRequest = await shapedFor(candidate);
+      const response = await deps.fetch(shapedRequest.url, {
+        method: "POST",
+        headers: shapedRequest.headers,
+        body: shapedRequest.body,
+        signal,
+      });
+      return withNoServingHostMark(response, candidate.provider, noServingHost);
+    };
+    /** Sends to one candidate; the last one re-sends a refusal after a short wait. */
+    const sendWithRetries = async (
+      candidate: ManagedUpstream,
+      signal: AbortSignal,
+      retries: boolean,
+    ): Promise<Response> => {
+      let response = await sendUpstream(candidate, signal);
+      if (!retries) return response;
+      for (const [index, fallbackMs] of UPSTREAM_RETRY_DELAYS_MS.entries()) {
+        if (response.ok || !upstreamRetryable(response.status)) break;
+        const delayMs = upstreamRetryDelayMs(response, fallbackMs);
         console.warn(
-          `[model-gateway] trace=${traceId} provider=${candidate.provider} model=${route.resolvedModel} upstream status=${response.status} after_retries fallback=${upstreams[index + 1]!.provider}`,
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(candidate)} upstream status=${response.status} retry=${index + 1} wait_ms=${delayMs}`,
         );
         await response.body?.cancel().catch(() => undefined);
+        await waitUnlessAborted(delayMs, signal);
+        controller.touch();
+        response = await sendUpstream(candidate, signal);
       }
-      upstream = answered!;
-    } catch (error) {
-      controller.dispose();
-      // No provider could be reached (every one's connection failed): the model is unavailable,
-      // unlike a client cancel, idle timeout, duration cap or budget stop.
-      const unreachable = providerDispatched && controller.cause() === null && !isGatewayError(error);
-      const failure = unreachable ? modelUnavailable(null) : abortedError();
-      console.warn(
-        `[model-gateway] trace=${traceId} provider=${served.provider} upstream fetch failed cause=${controller.cause() ?? (error instanceof Error ? error.message : "unknown")}`,
-      );
-      await finish(
-        failure.code === "canceled" ? "aborted" : "failed",
-        nothingBilled,
-        undefined,
-        true,
-      );
-      throw failure;
-    }
-    timing.mark("upstreamHeaders");
-    controller.touch();
+      return response;
+    };
 
-    if (!upstream.ok) {
-      let text = "";
+    /** How one candidate's call opened: with reply data, refused for now, or failed outright. */
+    type Opening =
+      | { kind: "open"; response: Response }
+      | { kind: "refused"; response: Response }
+      | { kind: "failed"; error: unknown };
+    /**
+     * Sends to `candidate` and waits for its first reply data (a stream's first `data:` frame; a
+     * whole body or a final error as it is), handing back a response that still holds every byte.
+     */
+    const openCandidate = async (
+      candidate: ManagedUpstream,
+      signal: AbortSignal,
+      retries: boolean,
+    ): Promise<Opening> => {
+      let response: Response;
       try {
-        text = await readUpstreamText(upstream);
-      } catch {
-        text = "";
+        response = await sendWithRetries(candidate, signal, retries);
+      } catch (error) {
+        return { kind: "failed", error };
       }
-      controller.dispose();
-      const body = upstreamErrorBody(upstream.status, text, upstreamSecrets);
-      // The provider's own words, so a refusal's cause is visible later (keys scrubbed).
-      console.warn(
-        `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} upstream status=${upstream.status} body=${JSON.stringify(body).slice(0, 800)}`,
-      );
-      usageParser.pushText(text);
-      const errorUsage = usageParser.finish();
-      // Every provider refused for now: the model is unavailable and nothing is charged, even
-      // when the last refusal reported tokens.
-      const unavailable = refusedForNow(upstream);
-      await finish(
-        "failed",
-        !unavailable && hasReportedTokens(errorUsage) ? costOf(errorUsage, true) : nothingBilled,
-        upstream.status,
-        unavailable || !hasReportedTokens(errorUsage),
-      );
-      if (upstream.status === 401 || upstream.status === 403) {
-        throw new GatewayError(
-          502,
-          "upstream_error",
-          "The model provider refused the gateway's credentials.",
-          {
-            retryable: false,
-            upstreamStatus: upstream.status,
-          },
+      if (!response.ok) return refusedForNow(response) ? { kind: "refused", response } : { kind: "open", response };
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!response.body || !/text\/event-stream/iu.test(contentType)) return { kind: "open", response };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const buffered: Uint8Array[] = [];
+      let seen = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            reader.releaseLock();
+            return { kind: "failed", error: new Error("The provider's stream ended before any reply data.") };
+          }
+          buffered.push(value);
+          controller.touch();
+          seen += decoder.decode(value, { stream: true });
+          if (/(?:^|\n)data:/u.test(seen) || seen.length > 65_536) break;
+        }
+      } catch (error) {
+        return { kind: "failed", error };
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          for (const chunk of buffered) stream.enqueue(chunk);
+        },
+        async pull(stream) {
+          const { done, value } = await reader.read();
+          if (done) stream.close();
+          else stream.enqueue(value);
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      return {
+        kind: "open",
+        response: new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        }),
+      };
+    };
+
+    const hedgeAfterMs = Math.round(
+      FIRST_DATA_HEDGE_BASE_MS + estimate.inputTokens * FIRST_DATA_HEDGE_MS_PER_INPUT_TOKEN,
+    );
+    const giveUpAfterMs = Math.round(
+      FIRST_DATA_GIVE_UP_BASE_MS + estimate.inputTokens * FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN,
+    );
+    /** The next candidate not yet tried. */
+    let nextCandidate = 0;
+    /** Candidates started beside a slower one, for the charge log. */
+    let hedged = 0;
+    /** Ends a call that lost the race or gave up. */
+    let attemptAbort: AbortController | null = null;
+    /**
+     * Opens the next candidates until one has reply data: each in order, the next started at once
+     * when one refuses or fails, or beside it when it has sent nothing for `hedgeAfterMs`. The
+     * first with data wins and the rest are ended. With none left, the last refusal (or failure).
+     */
+    const openNext = async (): Promise<
+      | { kind: "open"; candidate: ManagedUpstream; response: Response; abort: AbortController }
+      | { kind: "exhausted"; last: Opening; candidate: ManagedUpstream }
+    > => {
+      type Live = {
+        candidate: ManagedUpstream;
+        abort: AbortController;
+        giveUp: ReturnType<typeof setTimeout>;
+        done: Promise<{ live: Live; opening: Opening }>;
+      };
+      const live = new Set<Live>();
+      let newestStartedAt = 0;
+      const start = (): void => {
+        const candidate = upstreams[nextCandidate]!;
+        nextCandidate += 1;
+        const abort = new AbortController();
+        const onAbort = (): void => abort.abort(controller.signal.reason);
+        if (controller.signal.aborted) onAbort();
+        else controller.signal.addEventListener("abort", onAbort, { once: true });
+        abort.signal.addEventListener(
+          "abort",
+          () => controller.signal.removeEventListener("abort", onAbort),
+          { once: true },
         );
-      }
-      // Every provider for this model still refused after the retries and fallbacks above.
-      if (unavailable) throw modelUnavailable(upstream.status);
-      return jsonResponse(upstream.status, body, traceId);
-    }
-
-    const assembler = assemblerFor(protocol);
-    const contentType = upstream.headers.get("content-type") ?? "";
-    const isJson =
-      /application\/json/iu.test(contentType) &&
-      !/text\/event-stream/iu.test(contentType);
-    let assembled: Record<string, unknown> | null = null;
-    let assemblyFailure: {
-      message: string;
-      detail?: unknown;
-      final?: boolean;
-      providerError?: boolean;
-    } | null = null;
-    let budgetStop: AttemptCost | null = null;
-
-    try {
-      if (isJson) {
-        const text = await readUpstreamText(upstream);
-        firstUpstreamByte = text.length > 0;
-        streamedOutputChars = text.length;
-        usageParser.pushText(text);
-        const parsed = JSON.parse(text) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          const body = parsed as Record<string, unknown>;
-          const failure =
-            protocol === "openai-responses"
-              ? responsesResultFailure(body)
-              : completionsResultFailure(body);
-          if (failure) assemblyFailure = failure;
-          else assembled = body;
-        } else {
-          assemblyFailure = {
-            message: "The model provider returned a non-object JSON body.",
+        const entry: Live = {
+          candidate,
+          abort,
+          giveUp: setTimeout(() => abort.abort("first_data_timeout"), giveUpAfterMs),
+          done: undefined as unknown as Live["done"],
+        };
+        entry.done = openCandidate(candidate, abort.signal, nextCandidate === upstreams.length).then(
+          (opening) => ({ live: entry, opening }),
+        );
+        live.add(entry);
+        newestStartedAt = deps.now();
+      };
+      const end = (entry: Live, reason: string): void => {
+        clearTimeout(entry.giveUp);
+        live.delete(entry);
+        entry.abort.abort(reason);
+      };
+      start();
+      let last: { opening: Opening; candidate: ManagedUpstream } | null = null;
+      let lastRefusal: { opening: Opening & { kind: "refused" }; candidate: ManagedUpstream } | null = null;
+      while (true) {
+        const mayHedge = nextCandidate < upstreams.length && live.size < MAX_LIVE_UPSTREAM_ATTEMPTS;
+        let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+        const hedge = mayHedge
+          ? new Promise<"hedge">((resolve) => {
+              hedgeTimer = setTimeout(
+                () => resolve("hedge"),
+                Math.max(0, newestStartedAt + hedgeAfterMs - deps.now()),
+              );
+            })
+          : null;
+        const next = await Promise.race([
+          ...[...live].map((entry) => entry.done),
+          ...(hedge ? [hedge] : []),
+        ]);
+        if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+        if (next === "hedge") {
+          console.warn(
+            `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${hedgeAfterMs} hedge=${upstreamLabel(upstreams[nextCandidate]!)}`,
+          );
+          hedged += 1;
+          start();
+          continue;
+        }
+        const { live: entry, opening } = next;
+        clearTimeout(entry.giveUp);
+        live.delete(entry);
+        if (opening.kind === "open") {
+          for (const other of [...live]) end(other, "outrun");
+          if (lastRefusal) await lastRefusal.opening.response.body?.cancel().catch(() => undefined);
+          return { kind: "open", candidate: entry.candidate, response: opening.response, abort: entry.abort };
+        }
+        const following = nextCandidate < upstreams.length ? upstreamLabel(upstreams[nextCandidate]!) : "-";
+        const status = opening.kind === "refused" ? opening.response.status : null;
+        console.warn(
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(entry.candidate)} ${
+            opening.kind === "refused"
+              ? `upstream status=${opening.response.status}`
+              : `upstream failed cause=${entry.abort.signal.aborted ? String(entry.abort.signal.reason) : opening.error instanceof Error ? opening.error.message : "unknown"}`
+          } next=${live.size > 0 ? "in_flight" : following}`,
+        );
+        if (entry.candidate.route.resolvedModel === route.resolvedModel) {
+          ownModelFailure = {
+            provider: entry.candidate.host ? `${entry.candidate.provider}/${entry.candidate.host}` : entry.candidate.provider,
+            upstreamStatus: status,
+            injected: injectedFault(entry.candidate) !== undefined,
           };
         }
-      } else if (!upstream.body) {
-        assemblyFailure = {
-          message: "The model provider returned an empty stream.",
-        };
-      } else {
-        const reader = upstream.body.getReader();
-        const stopReading = (): void => {
-          void reader.cancel(controller.signal.reason).catch(() => undefined);
-        };
-        controller.signal.addEventListener("abort", stopReading, { once: true });
-        const decoder = new TextDecoder();
-        const sse = createSseParser();
-        const overBudget = (): AttemptCost | null => {
-          const partialUsage = usageParser.current();
-          const outputTokens = Math.max(
-            partialUsage?.outputTokens ?? 0,
-            Math.ceil(streamedOutputChars / 4),
-          );
-          const runningCost = runningCostFor(outputTokens);
-          if (
-            capabilityHardLimitMicroCents === null ||
-            runningCost <= capabilityHardLimitMicroCents
-          ) {
-            return null;
+        if (opening.kind === "refused") {
+          if (lastRefusal) await lastRefusal.opening.response.body?.cancel().catch(() => undefined);
+          lastRefusal = { opening, candidate: entry.candidate };
+        }
+        last = { opening, candidate: entry.candidate };
+        if (controller.signal.aborted) {
+          for (const other of [...live]) end(other, "aborted");
+          throw controller.signal.reason;
+        }
+        if (live.size === 0) {
+          if (nextCandidate < upstreams.length) start();
+          else {
+            const final = lastRefusal ?? last;
+            return { kind: "exhausted", last: final.opening, candidate: final.candidate };
           }
-          const partial = costOf(partialUsage, false);
-          return {
-            ...partial,
-            chargedMicroCents: Math.max(partial.chargedMicroCents, runningCost),
-          };
-        };
-        const take = (frames: readonly SseFrame[]): AttemptCost | null => {
-          for (const frame of frames) {
-            streamedOutputChars += outputTextLengthInFrame(protocol, frame);
-            assembler.push(frame);
-          }
-          return overBudget();
-        };
-        let received = 0;
+        }
+      }
+    };
+
+    timing.mark("providerDispatch");
+    // A Durable Object's output gate holds outbound fetch until storage writes land.
+    if (deps.beforeProviderDispatch) {
+      try {
+        await timing.measure("providerOutputGateMs", deps.beforeProviderDispatch);
+      } catch {
+        controller.dispose();
+        const failure = abortedError();
+        await finish(failure.code === "canceled" ? "aborted" : "failed", nothingBilled, undefined, true);
+        throw failure;
+      }
+    }
+
+    const assembler = { current: assemblerFor(protocol) };
+    let assembled: Record<string, unknown> | null = null;
+    let usage: RelayUsage | null = null;
+    // Each pass opens the next candidates and reads the winner's whole reply; a reply that fails
+    // part-way moves on to the next candidate while one is left (the caller has seen none of it).
+    for (;;) {
+      try {
+        controller.signal.throwIfAborted();
+        if (!providerDispatched) timing.mark("providerDispatchReady");
+        providerDispatched = true;
+        const opened = await openNext();
+        served = opened.candidate;
+        if (served !== upstreams[0]) fellBackFrom = upstreamLabel(upstreams[0]!);
+        if (opened.kind === "exhausted") {
+          if (opened.last.kind === "failed") throw opened.last.error;
+          upstream = opened.last.response;
+        } else {
+          upstream = opened.response;
+          attemptAbort = opened.abort;
+        }
+      } catch (error) {
+        controller.dispose();
+        // Nothing could be reached (every candidate's connection failed or it never answered):
+        // the model is unavailable, unlike a client cancel, idle timeout, duration cap or budget stop.
+        const unreachable = providerDispatched && controller.cause() === null && !isGatewayError(error);
+        const failure = unreachable ? modelUnavailable(null) : abortedError();
+        console.warn(
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} upstream fetch failed cause=${controller.cause() ?? (error instanceof Error ? error.message : String(error))}`,
+        );
+        await finish(
+          failure.code === "canceled" ? "aborted" : "failed",
+          nothingBilled,
+          undefined,
+          true,
+        );
+        throw failure;
+      }
+      timing.mark("upstreamHeaders");
+      controller.touch();
+      usageParser = createRelayUsageParser(served.provider);
+      streamedOutputChars = 0;
+      firstUpstreamByte = false;
+
+      if (!upstream.ok) {
+        let text = "";
         try {
-          while (true) {
-            controller.signal.throwIfAborted();
-            const { done, value } = await reader.read();
-            controller.signal.throwIfAborted();
-            if (done) {
-              timing.mark("upstreamBodyComplete");
-              break;
+          text = await readUpstreamText(upstream);
+        } catch {
+          text = "";
+        }
+        controller.dispose();
+        const body = upstreamErrorBody(upstream.status, text, upstreamSecrets);
+        // The provider's own words, so a refusal's cause is visible later (keys scrubbed).
+        console.warn(
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} upstream status=${upstream.status} body=${JSON.stringify(body).slice(0, 800)}`,
+        );
+        usageParser.pushText(text);
+        const errorUsage = usageParser.finish();
+        // Every candidate refused for now: the model is unavailable and nothing is charged, even
+        // when the last refusal reported tokens.
+        const unavailable = refusedForNow(upstream);
+        await finish(
+          "failed",
+          !unavailable && hasReportedTokens(errorUsage) ? costOf(errorUsage, true) : nothingBilled,
+          upstream.status,
+          unavailable || !hasReportedTokens(errorUsage),
+        );
+        if (upstream.status === 401 || upstream.status === 403) {
+          throw new GatewayError(
+            502,
+            "upstream_error",
+            "The model provider refused the gateway's credentials.",
+            {
+              retryable: false,
+              upstreamStatus: upstream.status,
+            },
+          );
+        }
+        // Every candidate still refused after the retries and fallbacks above.
+        if (unavailable) throw modelUnavailable(upstream.status);
+        return jsonResponse(upstream.status, body, traceId);
+      }
+
+      assembler.current = assemblerFor(protocol);
+      const contentType = upstream.headers.get("content-type") ?? "";
+      const isJson =
+        /application\/json/iu.test(contentType) &&
+        !/text\/event-stream/iu.test(contentType);
+      assembled = null;
+      let assemblyFailure: {
+        message: string;
+        detail?: unknown;
+        final?: boolean;
+        providerError?: boolean;
+      } | null = null;
+      let budgetStop: AttemptCost | null = null;
+      /** The connection broke part-way (not a cancel, timeout or budget stop). */
+      let brokeMidReply = false;
+
+      try {
+        if (isJson) {
+          const text = await readUpstreamText(upstream);
+          firstUpstreamByte = text.length > 0;
+          streamedOutputChars = text.length;
+          usageParser.pushText(text);
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const body = parsed as Record<string, unknown>;
+            const failure =
+              protocol === "openai-responses"
+                ? responsesResultFailure(body)
+                : completionsResultFailure(body);
+            if (failure) assemblyFailure = failure;
+            else assembled = body;
+          } else {
+            assemblyFailure = {
+              message: "The model provider returned a non-object JSON body.",
+            };
+          }
+        } else if (!upstream.body) {
+          assemblyFailure = {
+            message: "The model provider returned an empty stream.",
+          };
+        } else {
+          const reader = upstream.body.getReader();
+          const stopReading = (): void => {
+            void reader.cancel(controller.signal.reason).catch(() => undefined);
+          };
+          controller.signal.addEventListener("abort", stopReading, { once: true });
+          const decoder = new TextDecoder();
+          const sse = createSseParser();
+          const overBudget = (): AttemptCost | null => {
+            const partialUsage = usageParser.current();
+            const outputTokens = Math.max(
+              partialUsage?.outputTokens ?? 0,
+              Math.ceil(streamedOutputChars / 4),
+            );
+            const runningCost = runningCostFor(outputTokens);
+            if (
+              capabilityHardLimitMicroCents === null ||
+              runningCost <= capabilityHardLimitMicroCents
+            ) {
+              return null;
             }
-            if (value.byteLength > 0) {
-              firstUpstreamByte = true;
-              timing.mark("firstUpstreamByte");
+            const partial = costOf(partialUsage, false);
+            return {
+              ...partial,
+              chargedMicroCents: Math.max(partial.chargedMicroCents, runningCost),
+            };
+          };
+          const take = (frames: readonly SseFrame[]): AttemptCost | null => {
+            for (const frame of frames) {
+              streamedOutputChars += outputTextLengthInFrame(protocol, frame);
+              assembler.current.push(frame);
             }
-            controller.touch();
-            received += value.byteLength;
-            if (received > MAX_UPSTREAM_STREAM_BYTES) {
-              await reader.cancel("stream_too_large");
-              assemblyFailure = {
-                message: "The model provider stream exceeded the size limit.",
-              };
-              break;
+            return overBudget();
+          };
+          let received = 0;
+          try {
+            while (true) {
+              controller.signal.throwIfAborted();
+              const { done, value } = await reader.read();
+              controller.signal.throwIfAborted();
+              if (done) {
+                timing.mark("upstreamBodyComplete");
+                break;
+              }
+              if (value.byteLength > 0) {
+                firstUpstreamByte = true;
+                timing.mark("firstUpstreamByte");
+              }
+              controller.touch();
+              received += value.byteLength;
+              if (received > MAX_UPSTREAM_STREAM_BYTES) {
+                await reader.cancel("stream_too_large");
+                assemblyFailure = {
+                  message: "The model provider stream exceeded the size limit.",
+                };
+                break;
+              }
+              const text = decoder.decode(value, { stream: true });
+              usageParser.pushText(text);
+              const stop = take(sse.push(text));
+              if (stop) {
+                budgetStop = stop;
+                controller.abort("budget");
+                break;
+              }
             }
-            const text = decoder.decode(value, { stream: true });
-            usageParser.pushText(text);
-            const stop = take(sse.push(text));
+          } finally {
+            controller.signal.removeEventListener("abort", stopReading);
+            reader.releaseLock();
+          }
+          if (!budgetStop) {
+            const tail = decoder.decode();
+            if (tail) usageParser.pushText(tail);
+            const stop = take([...(tail ? sse.push(tail) : []), ...sse.finish()]);
             if (stop) {
               budgetStop = stop;
               controller.abort("budget");
-              break;
+            } else if (!assemblyFailure) {
+              const outcome = assembler.current.finish();
+              if (outcome.ok) assembled = outcome.body;
+              else {
+                assemblyFailure = {
+                  message: outcome.message,
+                  detail: outcome.detail,
+                  final: outcome.final,
+                  providerError: outcome.providerError,
+                };
+              }
             }
           }
-        } finally {
-          controller.signal.removeEventListener("abort", stopReading);
-          reader.releaseLock();
         }
-        if (!budgetStop) {
-          const tail = decoder.decode();
-          if (tail) usageParser.pushText(tail);
-          const stop = take([...(tail ? sse.push(tail) : []), ...sse.finish()]);
-          if (stop) {
-            budgetStop = stop;
-            controller.abort("budget");
-          } else if (!assemblyFailure) {
-            const outcome = assembler.finish();
-            if (outcome.ok) assembled = outcome.body;
-            else {
-              assemblyFailure = {
-                message: outcome.message,
-                detail: outcome.detail,
-                final: outcome.final,
-                providerError: outcome.providerError,
-              };
-            }
-          }
+      } catch (error) {
+        if (controller.cause() === null && !controller.signal.aborted) {
+          brokeMidReply = true;
+          assemblyFailure = {
+            message: error instanceof Error ? error.message : "The provider's connection broke mid-reply.",
+            providerError: true,
+          };
+        } else {
+          controller.dispose();
+          const failure = abortedError();
+          const partialUsage = usageParser.finish();
+          console.warn(
+            `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} stream read failed cause=${controller.cause() ?? (error instanceof Error ? error.message : "unknown")}`,
+          );
+          await finish(
+            failure.code === "canceled" ? "aborted" : "failed",
+            firstUpstreamByte ? costOf(partialUsage, false) : nothingBilled,
+            upstream.status,
+            !firstUpstreamByte,
+          );
+          throw failure;
         }
       }
-    } catch (error) {
+
+      if (budgetStop) {
+        controller.dispose();
+        await finish("failed", budgetStop, upstream.status, false);
+        throw new GatewayError(
+          402,
+          "budget_exhausted",
+          "This capability's spending budget is exhausted.",
+          quotaErrorOptions({ scope: "capability", now: deps.now() }),
+        );
+      }
+
+      usage = usageParser.finish();
+      if (assemblyFailure?.providerError) {
+        // The provider failed mid-reply. The relay hands back whole replies only, so the caller got
+        // none of it: nothing is charged and nothing is kept for replay. The next candidate gets
+        // the request while one is left; else it counts as unavailable.
+        console.warn(
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} ${brokeMidReply ? "connection broke" : "provider error"} mid-reply: ${assemblyFailure.message} detail=${JSON.stringify(assemblyFailure.detail ?? null).slice(0, 2_000)} next=${nextCandidate < upstreams.length ? upstreamLabel(upstreams[nextCandidate]!) : "-"}`,
+        );
+        attemptAbort?.abort("failed_mid_reply");
+        if (served.route.resolvedModel === route.resolvedModel) {
+          ownModelFailure = {
+            provider: served.host ? `${served.provider}/${served.host}` : served.provider,
+            upstreamStatus: providerErrorStatus(assemblyFailure.detail),
+            injected: injectedFault(served) !== undefined,
+          };
+        }
+        if (nextCandidate < upstreams.length) {
+          controller.touch();
+          continue;
+        }
+        controller.dispose();
+        await finish("failed", nothingBilled, upstream.status, true);
+        throw modelUnavailable(providerErrorStatus(assemblyFailure.detail));
+      }
       controller.dispose();
-      const failure = abortedError();
-      const usage = usageParser.finish();
-      console.warn(
-        `[model-gateway] trace=${traceId} provider=${served.provider} stream read failed cause=${controller.cause() ?? (error instanceof Error ? error.message : "unknown")}`,
-      );
-      await finish(
-        failure.code === "canceled" ? "aborted" : "failed",
-        firstUpstreamByte ? costOf(usage, false) : nothingBilled,
-        upstream.status,
-        !firstUpstreamByte,
-      );
-      throw failure;
-    }
-    controller.dispose();
-
-    if (budgetStop) {
-      await finish("failed", budgetStop, upstream.status, false);
-      throw new GatewayError(
-        402,
-        "budget_exhausted",
-        "This capability's spending budget is exhausted.",
-        quotaErrorOptions({ scope: "capability", now: deps.now() }),
-      );
+      if (assemblyFailure || !assembled) {
+        console.warn(
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} assembly failed: ${assemblyFailure?.message ?? "unknown"} detail=${JSON.stringify(assemblyFailure?.detail ?? null).slice(0, 2_000)}`,
+        );
+        await finish(
+          "failed",
+          firstUpstreamByte ? costOf(usage, assemblyFailure?.final === true) : nothingBilled,
+          upstream.status,
+          !firstUpstreamByte,
+        );
+        throw new GatewayError(
+          502,
+          "upstream_error",
+          assemblyFailure?.message ??
+            "The model provider stream could not be assembled.",
+          { retryable: true, upstreamStatus: upstream.status },
+        );
+      }
+      break;
     }
 
-    const usage = usageParser.finish();
-    if (assemblyFailure?.providerError) {
-      // The provider failed mid-reply. The relay hands back whole replies only, so the caller got
-      // none of it: nothing is charged, nothing is kept for replay, and it counts as unavailable.
-      console.warn(
-        `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} provider error mid-reply: ${assemblyFailure.message} detail=${JSON.stringify(assemblyFailure.detail ?? null).slice(0, 2_000)}`,
-      );
-      await finish("failed", nothingBilled, upstream.status, true);
-      throw modelUnavailable(providerErrorStatus(assemblyFailure.detail));
-    }
-    if (assemblyFailure || !assembled) {
-      console.warn(
-        `[model-gateway] trace=${traceId} provider=${served.provider} model=${route.resolvedModel} assembly failed: ${assemblyFailure?.message ?? "unknown"} detail=${JSON.stringify(assemblyFailure?.detail ?? null).slice(0, 2_000)}`,
-      );
-      await finish(
-        "failed",
-        firstUpstreamByte ? costOf(usage, assemblyFailure?.final === true) : nothingBilled,
-        upstream.status,
-        !firstUpstreamByte,
-      );
-      throw new GatewayError(
-        502,
-        "upstream_error",
-        assemblyFailure?.message ??
-          "The model provider stream could not be assembled.",
-        { retryable: true, upstreamStatus: upstream.status },
-      );
+    // A fallback model answered: the request's own model still failed, so operators hear of it.
+    if (served.route.resolvedModel !== route.resolvedModel && ownModelFailure) {
+      reportOwnModelUnavailable(ownModelFailure, served.route.resolvedModel);
     }
 
     const bodyText = JSON.stringify(assembled);
@@ -1908,7 +2236,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       },
     );
     console.log(
-      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${usage?.host ? ` host=${JSON.stringify(usage.host)}` : ""}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
+      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${usage?.host ? ` host=${JSON.stringify(usage.host)}` : ""}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""}${served.route.resolvedModel !== route.resolvedModel ? ` fallback_model=${served.route.resolvedModel}` : ""}${hedged > 0 ? ` hedged=${hedged}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
     );
     return new Response(bodyText, {
       status: upstream.status,

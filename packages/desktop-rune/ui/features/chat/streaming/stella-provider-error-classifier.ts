@@ -4,7 +4,10 @@ import {
   stellaUsageLimitOf,
   stripStellaUsageLimitMark,
 } from '@stella/contracts/stella-usage-limit'
-import { modelUnavailableText } from '@stella/contracts/gateway/model-unavailable'
+import {
+  modelUnavailableText,
+  STELLA_COULDNT_ANSWER_MESSAGE,
+} from '@stella/contracts/gateway/model-unavailable'
 import {
   LOCAL_MODEL_MISSING_MARK,
   LOCAL_MODEL_UNREACHABLE_MARK,
@@ -385,9 +388,13 @@ const friendlyUnknownErrorDetail = (message: string): string => {
   return `${cleaned.slice(0, 277).trimEnd()}…`
 }
 
-// The tail of the plain sentence a failed reply's notice already carries.
-const UNAVAILABLE_SENTENCE =
-  'is unavailable right now. try again in a few minutes, or pick another model.'
+// The plain sentences a failed reply's notice already carries: a model the user chose (and its
+// older wording), or Stella's own model, which never names it.
+const UNAVAILABLE_SENTENCES = [
+  'is unavailable right now. try again in a few minutes, or choose another model.',
+  'is unavailable right now. try again in a few minutes, or pick another model.',
+]
+const COULDNT_ANSWER_SENTENCE = STELLA_COULDNT_ANSWER_MESSAGE.toLowerCase()
 
 export const classifyStellaProviderError = (
   reason: string | null | undefined,
@@ -405,7 +412,11 @@ export const classifyStellaProviderError = (
   // Stella's gateway found no provider that would serve its model right now.
   const unavailable =
     modelUnavailableText(message) ??
-    (normalized.includes(UNAVAILABLE_SENTENCE) ? message.replace(/^stella couldn't answer:\s*/iu, '') : null)
+    (normalized.includes(COULDNT_ANSWER_SENTENCE)
+      ? STELLA_COULDNT_ANSWER_MESSAGE
+      : UNAVAILABLE_SENTENCES.some((sentence) => normalized.includes(sentence))
+        ? message.replace(/^stella couldn't answer:\s*/iu, '')
+        : null)
   if (unavailable) {
     return { kind: 'model-unavailable', message, detail: unavailable }
   }

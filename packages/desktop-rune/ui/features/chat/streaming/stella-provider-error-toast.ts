@@ -13,6 +13,8 @@ import {
 import { i18nFallback } from '@/shared/i18n/I18nProvider'
 import { translateNow } from '@/shared/i18n/active-translator'
 import { showToast, type ToastOptions } from '@/ui/toast'
+import { modelUnavailableNamesModel } from '@stella/contracts/gateway/model-unavailable'
+import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from '@/shared/lib/stella-send-message'
 import { planUsageDialog } from '@/global/billing/plan-usage-dialog-store'
 import {
   detectLlmRouteFailure,
@@ -93,6 +95,18 @@ const CHATGPT_PROVIDER = 'chatgpt'
 const chooseModelAction = {
   label: 'Choose model',
   onClick: openModelPicker,
+}
+
+const STELLA_COULDNT_ANSWER_TITLE = "Stella couldn't answer just now"
+
+// Asks again in the open conversation, as the cut-off notice's Continue does.
+const tryAgainAction = {
+  label: 'Try again',
+  onClick: () => {
+    window.dispatchEvent(
+      new CustomEvent<StellaSendMessageDetail>(STELLA_SEND_MESSAGE_EVENT, { detail: { text: 'Try again' } }),
+    )
+  },
 }
 
 const chooseLocalModelAction = {
@@ -457,14 +471,21 @@ export const resolveStellaProviderErrorToast = (
         duration: 8000,
       }
     case 'model-unavailable':
+      // A model the user chose is named, with another to choose; Stella's own model never is.
+      if (modelUnavailableNamesModel(classification.detail)) {
+        return {
+          title: 'This model is unavailable right now',
+          description: classification.detail,
+          variant: 'error',
+          duration: 10000,
+          action: chooseModelAction,
+        }
+      }
       return {
-        title: 'This model is unavailable right now',
-        description:
-          classification.detail ??
-          'Try again in a few minutes, or pick another model.',
+        title: STELLA_COULDNT_ANSWER_TITLE,
         variant: 'error',
         duration: 10000,
-        action: chooseModelAction,
+        action: tryAgainAction,
       }
     case 'service-unavailable':
       return {

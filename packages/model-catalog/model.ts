@@ -234,6 +234,18 @@ export const MANAGED_MODEL_FALLBACKS: Readonly<Record<string, readonly ManagedMo
   ],
 };
 
+/**
+ * When Stella picked the model (stella/default or a mode, never a model the user chose), these
+ * answer in order, silently, once every host of the picked model refused or failed. Each is
+ * charged at the picked model's tariff, so an outage never costs the user more.
+ */
+export const STELLA_PICKED_MODEL_FALLBACKS: Readonly<Record<string, readonly ModelConfig[]>> = {
+  [DEEPSEEK_V4_1_FLASH_MODEL]: [MUSE_EMBER_MODEL_CONFIG],
+  [MUSE_EMBER_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG],
+  [GPT_6_1_TERRA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
+  [GPT_6_LUNA_MODEL]: [DEEPSEEK_V4_FLASH_MODEL_CONFIG, MUSE_EMBER_MODEL_CONFIG],
+};
+
 export const MANAGED_MODEL_GATEWAY_OVERRIDES: Readonly<
   Record<string, ManagedGatewayProvider>
 > = {

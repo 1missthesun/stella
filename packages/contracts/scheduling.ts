@@ -257,11 +257,13 @@ export type ScheduleToolDetails = {
 
 /**
  * A one-time schedule that already ran: the cloud marks it done, and this computer keeps it disabled with its last
- * run. It no longer counts toward the schedule limit and is left out of schedule_list's index.
+ * run. So is a `once` watch that found its change (saved disabled, `lastStatus` done), whatever its schedule. It no
+ * longer counts toward the schedule limit and is left out of schedule_list's index.
  */
 export const isSpentOneShot = (job: LocalCronJobRecord): boolean =>
-  job.schedule.kind === 'at' &&
   !job.enabled &&
-  job.lastRunAtMs !== undefined &&
   !job.lastError &&
-  !(job.payload.kind === 'watch' && job.payload.on)
+  ((job.schedule.kind === 'at' &&
+    job.lastRunAtMs !== undefined &&
+    !(job.payload.kind === 'watch' && job.payload.on)) ||
+    (job.payload.kind === 'watch' && job.payload.once === true && job.lastStatus === 'done'))

@@ -397,9 +397,11 @@ export const createCloudScheduleTools = (
     }),
     tool(SCHEDULE_LIST_TOOL_DESCRIPTOR, async (toolCallId, params, signal) => {
       try {
-        const payload = await post("list", {}, toolCallId, signal);
+        const args = scheduleListArgsOf(isRecord(params) ? params : undefined);
+        // One by id is read on its own, so one that already ran (left out of the index) is found too.
+        const payload = await post("list", args.jobId ? { scheduleId: args.jobId } : {}, toolCallId, signal);
         const rows = rowsOf(payload).map(listRow);
-        return result(formatScheduleList(rows, [], scheduleListArgsOf(isRecord(params) ? params : undefined)), {
+        return result(formatScheduleList(rows, [], args), {
           action: "list",
           count: rows.length,
         });

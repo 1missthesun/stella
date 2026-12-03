@@ -2225,11 +2225,19 @@ export class StellaRuntimeHost {
     }
     return this.cloudSchedules;
   }
-  async listCronJobs() {
+  /** `jobId`: one cloud schedule that already ran is listed too, so it can be looked up by id. */
+  async listCronJobs(options?: { jobId?: string }) {
     const local = this.schedulerService?.listCronJobs() ?? [];
-    const cloud = await this.getCloudSchedules()
+    const cloud: LocalCronJobRecord[] = await this.getCloudSchedules()
       .list()
       .catch(() => []);
+    const jobId = typeof options?.jobId === "string" ? options.jobId : "";
+    if (jobId && isCloudScheduleId(jobId) && !cloud.some((job) => job.id === jobId)) {
+      const one = await this.getCloudSchedules()
+        .get(jobId)
+        .catch(() => null);
+      if (one) cloud.push(one);
+    }
     return [...cloud, ...local];
   }
   async listCronJobsForWake(): Promise<{ jobs: LocalCronJobRecord[]; complete: boolean }> {
@@ -2784,7 +2792,7 @@ export class StellaRuntimeHost {
     });
     peer.registerRequestHandler(
       METHOD_NAMES.INTERNAL_SCHEDULE_LIST_CRON_JOBS,
-      async () => await this.listCronJobs(),
+      async (params) => await this.listCronJobs(params && typeof params === "object" ? (params as { jobId?: string }) : undefined),
     );
     peer.registerRequestHandler(
       METHOD_NAMES.INTERNAL_SCHEDULE_LIST_WAKE_JOBS,

@@ -1065,6 +1065,8 @@ export class LocalSchedulerService {
     if (!job) {
       return null
     }
+    // One that already ran counts toward the limit again once this brings it back.
+    const spentBefore = isSpentOneShot(job) ? structuredClone(job) : null
 
     const nextPayload =
       patch.payload !== undefined
@@ -1145,6 +1147,14 @@ export class LocalSchedulerService {
       job.eventCursor = undefined
     }
     job.updatedAt = now
+    if (
+      spentBefore &&
+      !isSpentOneShot(job) &&
+      this.state.cronJobs.filter((entry) => entry !== job && !isSpentOneShot(entry)).length >= SCHEDULES_MAX
+    ) {
+      this.state.cronJobs[this.state.cronJobs.indexOf(job)] = spentBefore
+      throw new Error(`You already have ${SCHEDULES_MAX} schedules on this computer. Remove one before running this one again.`)
+    }
 
     if (
       priorScriptPath &&

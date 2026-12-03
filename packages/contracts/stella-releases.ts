@@ -150,6 +150,26 @@ export const releaseDateLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-03",
+    release: 72,
+    title: "Long tasks that keep going, and notifications that know what's urgent",
+    summary: "Long tasks hand off and keep working instead of stopping, Stella looks at the views she makes before showing them, and questions that need you now arrive as urgent notifications.",
+    tags: ["New", "Fixes"],
+    highlights: [
+      "Long tasks keep going: they hand off and carry on as long as the work needs, and Stella checks in when a command goes quiet.",
+      "Stella sees a picture of each view she makes, so what you get looks right the first time.",
+      "A question that needs you now arrives as an urgent notification; everything else stays quiet. Turn them off in Settings with \"Notify me when Stella needs me\".",
+    ],
+    more: [
+      "A finished helper's report always reaches the task that asked for it.",
+      "Your computers stay online through sign-in refreshes and short connection drops.",
+      "Stella shows up to 30 KB of a command's output.",
+      "Stella's mark animates at up to 120 frames a second.",
+      "A message you send always passes behind the composer as it rises.",
+      "The agents board updates the moment a task changes, using less power.",
+    ],
+  },
+  {
     date: "2026-12-02",
     at: "2026-12-03T05:26:33Z",
     release: 71,

@@ -1,12 +1,11 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { cloudWorldDriveName, isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
-import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
+import { isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 import { normalizedHttpUrl, openUrlInStellaBrowser } from "@/features/chat/lib/stella-web-links";
 import { openLocalPath, showOpenPathError } from "@/features/chat/lib/open-local-path";
 import { useOpenConversationFile } from "@/features/cloud/use-cloud-drive-open";
-import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { driveLinkEntry } from "@/features/workspace-display/derive-conversation-files";
 import { shouldUseBoundedMarkdownPlaintext } from "@/features/chat/streaming/markdown-chunks";
 import { translateNow } from "@/shared/i18n";
 import { derive, useTokens } from "../theme";
@@ -91,9 +90,9 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
       if (slug) return openCloudAppPanel({ appId: slug });
       const filePath = stellaFilePath(href);
       if (filePath !== null) {
-        const drivePath = driveLinkPath(filePath);
-        if (drivePath) {
-          void openFile(cloudDriveEntry({ path: drivePath, name: cloudWorldDriveName(drivePath), sizeBytes: 0, contentType: "application/octet-stream" }, Date.now(), driveOwner));
+        const driveEntry = driveLinkEntry(filePath, Date.now(), driveOwner);
+        if (driveEntry) {
+          void openFile(driveEntry);
           return;
         }
         return openLocal(filePath);

@@ -1315,22 +1315,36 @@ const pagePreview = async (
   };
 };
 
+/**
+ * A page of the Drive's files: under `prefix` in path order, after the path `after` when given (the
+ * next page of a folder, or past a subfolder's files); without a prefix, the newest first.
+ */
 const listFiles = (
   db: OwnerDbReader,
   space: string,
-  args: { prefix?: string; limit?: number },
-): DriveFile[] => {
+  args: { prefix?: string; limit?: number; after?: string },
+): DriveFile[] => listPage(db, space, args, 0).files;
+
+const listPage = (
+  db: OwnerDbReader,
+  space: string,
+  args: { prefix?: string; limit?: number; after?: string },
+  extra: 0 | 1,
+): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizeDrivePrefix(args.prefix);
-  const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const limit = pageLimit + extra;
+  const after = prefix && args.after ? args.after.slice(0, MAX_PATH_LENGTH * 4) : "";
   // Stella's own files (dot folders: shared-login sync, evidence thumbnails) are filtered here,
   // before the limit, so they never show as the user's files nor push the user's out of the page.
   const hidden = listingHidesInternalFiles(prefix) ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
-        `SELECT * FROM drive_files WHERE space = ? AND path >= ? AND path < ?${hidden} ORDER BY path LIMIT ?`,
+        `SELECT * FROM drive_files WHERE space = ? AND path >= ? AND path < ? AND path > ?${hidden} ORDER BY path LIMIT ?`,
         space,
         prefix,
         `${prefix}￿`,
+        after,
         limit,
       )
     : db.all<FileRow>(
@@ -1338,15 +1352,18 @@ const listFiles = (
         space,
         limit,
       );
-  return rows.map((row) => ({
-    path: row.path,
-    name: row.name,
-    sizeBytes: row.size_bytes,
-    contentType: row.content_type,
-    source: row.source,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }));
+  return {
+    files: rows.slice(0, pageLimit).map((row) => ({
+      path: row.path,
+      name: row.name,
+      sizeBytes: row.size_bytes,
+      contentType: row.content_type,
+      source: row.source,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+    more: rows.length > pageLimit,
+  };
 };
 
 const sourcePathOf = (raw: string): string => {
@@ -2730,11 +2747,12 @@ export const driveDomain = {
       parse: object({
         prefix: optional(string({ max: 4_000 })),
         limit: optional(number({ min: 1, max: 100_000 })),
+        after: optional(string({ max: 4_000 })),
       }),
       handler: (
         ctx: OwnerContext,
-        args: { prefix?: string; limit?: number },
-      ) => ({ files: listFiles(ctx.db, PERSONAL_DRIVE_SPACE, args) }),
+        args: { prefix?: string; limit?: number; after?: string },
+      ) => listPage(ctx.db, PERSONAL_DRIVE_SPACE, args, 1),
     },
     "drive.recordDeviceFiles": {
       scope: "owner",
@@ -2786,12 +2804,16 @@ export const driveDomain = {
     "drive.list": (ctx: OwnerContext, raw: unknown) => {
       const input = record(raw);
       const limit = finiteNumber(input.limit);
-      return {
-        files: listFiles(ctx.db, spaceOf(ctx), {
+      return listPage(
+        ctx.db,
+        spaceOf(ctx),
+        {
           ...(typeof input.prefix === "string" ? { prefix: input.prefix.slice(0, 4_000) } : {}),
           ...(limit !== undefined ? { limit } : {}),
-        }),
-      };
+          ...(typeof input.after === "string" ? { after: input.after.slice(0, 4_000) } : {}),
+        },
+        1,
+      );
     },
     "drive.fileUrl": (ctx: OwnerContext, raw: unknown) => {
       const input = record(raw);

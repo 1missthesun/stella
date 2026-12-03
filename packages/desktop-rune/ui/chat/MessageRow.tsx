@@ -3,8 +3,8 @@ import { serverNow } from "@stella/contracts/server-clock";
 import { useBubblePressGuard } from "./bubble-press-guard";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
-import { dropAttachmentOnlyLines, extractFileLinkTargets } from "@stella/contracts/local-file-links";
-import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
+import { dropAttachmentOnlyLines, extractDriveTextLinkPaths, extractFileLinkTargets } from "@stella/contracts/local-file-links";
+import { driveLinkPath, driveNameHasExtension } from "@stella/contracts/cloud-world-paths";
 import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
 import { presentAssistantText } from "@stella/contracts/assistant-internal-text";
@@ -13,7 +13,8 @@ import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
 import { localFilePathForPayload } from "@/features/workspace-display/path-to-viewer";
-import { withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { confirmedDriveEntry, withDriveOwner, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { useDrivePathKinds } from "@/features/cloud/drive-folder";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
 import { evidenceCardDrivePath, useDriveEvidenceCards } from "@/features/chat/hooks/use-drive-evidence-cards";
 import { sanitizeAttachmentImageUrl } from "@/shared/lib/url-safety";
@@ -39,7 +40,7 @@ import { AttachmentTileRow, PastedTextTile, type AttachmentTileItem } from "./At
 import { ChipPreview, useHoverPreview } from "./HoverPreview";
 import { ChatTextColor, useChatSurfaceLook } from "./chat-text";
 import { ReplyBody } from "./ReplyBody";
-import { hasInlineViews, stripInlineViews } from "./inline-views";
+import { hasInlineViews, splitInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { USER_MESSAGE_TOGGLE_H, UserMessageBody, UserMessageMeasure, type UserMessageSize } from "./UserMessageBody";
 import { useVoiceMorph, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
@@ -634,16 +635,27 @@ export const AssistantMessageRow = memo(
         })
       : text;
     // A Drive link written into a sentence stays where it was written, a link in the text; only one on
-    // a line of nothing but links leaves the text, for its pill (or card) under it.
+    // a line of nothing but links leaves the text, for its pill (or card) under it. Only a link the
+    // bubble draws as one counts: not a picture (`![…]`, hidden when its card shows it), and not one
+    // in text long enough to be drawn plain, where the pill is its only way to open.
     const inlineDrivePaths = new Set(
       hasText
-        ? extractFileLinkTargets(bodyText).flatMap((target) => {
-            const drivePath = driveLinkPath(target);
-            return drivePath ? [drivePath] : [];
-          })
+        ? splitInlineViews(bodyText).flatMap((segment) =>
+            segment.kind === "markdown" && !shouldUseBoundedMarkdownPlaintext(segment.text.length) ? extractDriveTextLinkPaths(segment.text) : [],
+          )
         : [],
     );
-    const pillFiles = replyFiles.filter((file) => !(file.cloudDriveFile && inlineDrivePaths.has(file.cloudDriveFile.path)));
+    const unsettledPills = replyFiles.filter((file) => !(file.cloudDriveFile && inlineDrivePaths.has(file.cloudDriveFile.path)));
+    // A link to a name without an extension (`proof`, `Dockerfile`) reads as a folder until the Drive
+    // says which it is.
+    const driveKinds = useDrivePathKinds(
+      unsettledPills.flatMap((file) => (file.cloudDriveFile?.kind === "link" && !driveNameHasExtension(file.cloudDriveFile.path) ? [file.cloudDriveFile.path] : [])),
+      driveOwner,
+    );
+    const pillFiles = unsettledPills.map((file) => {
+      const kind = file.cloudDriveFile ? driveKinds.get(file.cloudDriveFile.path) : undefined;
+      return kind ? confirmedDriveEntry(file, kind) : file;
+    });
     const tableWidth = useBubbleTableWidth(bodyText, surface.assistant);
     const hasBody = !row.reminder && bodyText.trim().length > 0;
     // A reply with widgets in it takes the bubble's full width, which they size to.

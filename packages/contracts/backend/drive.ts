@@ -107,8 +107,10 @@ export type DriveCalls = {
     result: { deleted: boolean };
   };
   "drive.list": {
-    args: { prefix?: string; limit?: number };
-    result: { files: DriveFile[] };
+    /** `after`: with a prefix, only paths after it (the next page, or past a subfolder's files). */
+    args: { prefix?: string; limit?: number; after?: string };
+    /** `more`: files past this page (a backend from before it was added leaves it out). */
+    result: { files: DriveFile[]; more?: boolean };
   };
   "drive.recordDeviceFiles": {
     args: { deviceId: string; deviceName?: string; files: DeviceFileRecordInput[] };

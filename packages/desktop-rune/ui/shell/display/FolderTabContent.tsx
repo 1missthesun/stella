@@ -7,40 +7,9 @@ import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { PreviewProblem } from "./preview-states";
-import { remoteConversations } from "@stella/contracts/remote-conversations";
-import { backendClient } from "@/platform/backend/backend-client";
+import { listDriveFolder } from "@/features/cloud/drive-folder";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
-
-/** How many of a Drive folder's files one listing reads (its subfolders come from their paths). */
-const DRIVE_LIST_LIMIT = 2_000;
-
-/**
- * A Drive folder's listing: its own files, and a folder for each first part of a deeper path. A
- * paired computer's chat (`owner`) reads that computer's own Drive.
- */
-const listDriveFolder = async (folder: string, owner: string | null): Promise<DisplayFolderListing> => {
-  const drive = owner ? (remoteConversations()?.drive?.(owner) ?? null) : backendClient;
-  if (!drive) throw new Error("That computer isn't connected right now.");
-  const prefix = `${folder}/`;
-  const { files } = await drive.call("drive.list", { prefix, limit: DRIVE_LIST_LIMIT });
-  const folders = new Map<string, number>();
-  const entries: DisplayFolderListing["entries"] = [];
-  for (const file of files) {
-    if (!file.path.startsWith(prefix)) continue;
-    const rest = file.path.slice(prefix.length);
-    const slash = rest.indexOf("/");
-    if (slash < 0) {
-      entries.push({ name: file.name || rest, path: file.path, kind: "file", sizeBytes: file.sizeBytes, modifiedAt: file.updatedAt });
-      continue;
-    }
-    const name = rest.slice(0, slash);
-    folders.set(name, Math.max(folders.get(name) ?? 0, file.updatedAt));
-  }
-  const directories = [...folders].map(([name, modifiedAt]) => ({ name, path: `${prefix}${name}`, kind: "directory" as const, sizeBytes: 0, modifiedAt }));
-  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-  return { path: folder, entries: [...directories.sort(byName), ...entries.sort(byName)], truncated: files.length >= DRIVE_LIST_LIMIT };
-};
 
 const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;

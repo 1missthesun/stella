@@ -1,10 +1,10 @@
-import { cloudWorldDriveName } from "@stella/contracts/cloud-world-paths";
+import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import type { CanvasLink } from "@stella/contracts/canvas-links";
 import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
 import { openWebLink } from "@/features/chat/lib/stella-web-links";
-import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
+import { driveLinkEntry } from "@/features/workspace-display/derive-conversation-files";
 
 export const openCanvasLink = (link: CanvasLink): void => {
   switch (link.kind) {
@@ -18,19 +18,12 @@ export const openCanvasLink = (link: CanvasLink): void => {
         window.open(link.url, "_blank", "noopener,noreferrer");
       }
       return;
-    case "drive":
-      void openConversationFile(
-        cloudDriveEntry(
-          {
-            path: link.path,
-            name: cloudWorldDriveName(link.path),
-            sizeBytes: 0,
-            contentType: "application/octet-stream",
-          },
-          Date.now(),
-        ),
-      );
+    case "drive": {
+      // A page's Drive link opens as the file or folder the Drive has there.
+      const entry = driveLinkEntry(driveLinkTarget(link.path), Date.now());
+      if (entry) void openConversationFile(entry);
       return;
+    }
     case "device":
       openLocalPathOrExplain(link.path, { fromDocument: true });
       return;

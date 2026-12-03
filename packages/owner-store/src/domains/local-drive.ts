@@ -227,21 +227,27 @@ const recordOf = (row: FileRow): DriveFileRecord => ({
   updatedAt: row.updated_at,
 });
 
-const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number }): DriveFile[] => {
+/** A page of the Drive's files: under `prefix` in path order, after the path `after` when given; without a prefix, the newest first. */
+const listFiles = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }): DriveFile[] => listPage(db, args, 0).files;
+
+const listPage = (db: OwnerDbReader, args: { prefix?: string; limit?: number; after?: string }, extra: 0 | 1): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizePrefix(args.prefix);
-  const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
+  const limit = pageLimit + extra;
+  const after = prefix && args.after ? args.after : "";
   // Stella's own dot-folder files are left out before the limit unless the listing asks for them (drive-hidden-paths).
   const hideInternal = listingHidesInternalFiles(prefix);
   const hidden = hideInternal ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
   const rows = prefix
     ? db.all<FileRow>(
-        `SELECT * FROM local_drive_files WHERE path >= ? AND path < ?${hidden} ORDER BY path LIMIT ?`,
+        `SELECT * FROM local_drive_files WHERE path >= ? AND path < ? AND path > ?${hidden} ORDER BY path LIMIT ?`,
         prefix,
         `${prefix}\uffff`,
+        after,
         limit,
       )
     : db.all<FileRow>(`SELECT * FROM local_drive_files${hideInternal ? ` WHERE ${NOT_HIDDEN_DRIVE_PATH_SQL}` : ""} ORDER BY updated_at DESC, path LIMIT ?`, limit);
-  return rows.map(fileOf);
+  return { files: rows.slice(0, pageLimit).map(fileOf), more: rows.length > pageLimit };
 };
 
 const fileVersions = (db: OwnerDbReader, paths: string[]): DriveFileVersions => {
@@ -479,8 +485,8 @@ export const createLocalDrive = (blobs: LocalDriveBlobs): CoreDomain => ({
     },
     "drive.list": {
       scope: "owner",
-      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })) }),
-      handler: (ctx, args) => ({ files: listFiles(ctx.db, args) }),
+      parse: object({ prefix: optional(string({ max: 4_000 })), limit: optional(number({ min: 1, max: MAX_LIST_LIMIT })), after: optional(string({ max: 4_000 })) }),
+      handler: (ctx, args) => listPage(ctx.db, args, 1),
     },
   },
   views: {

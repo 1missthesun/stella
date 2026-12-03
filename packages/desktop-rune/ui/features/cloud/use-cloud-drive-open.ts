@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import type { ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { confirmedDriveEntry, type ConversationFileEntry } from "@/features/workspace-display/derive-conversation-files";
+import { resolveDrivePathKind } from "./drive-folder";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { showToast } from "@/ui/toast";
 
@@ -37,7 +38,12 @@ export const openConversationFile = async (
     return false;
   }
   try {
-    openDisplayPayloadTab({ ...entry.payload, cloudDrivePath: entry.cloudDriveFile!.path });
+    // A link that may name a file or a folder opens as whichever the Drive has at that path.
+    const file = entry.cloudDriveFile!;
+    const opened = file.kind === "link"
+      ? confirmedDriveEntry(entry, await resolveDrivePathKind(file.path, entry.payload.cloudDriveOwner).catch(() => "missing" as const))
+      : entry;
+    openDisplayPayloadTab({ ...opened.payload, cloudDrivePath: file.path });
     onOpened?.();
     return true;
   } catch (error) {

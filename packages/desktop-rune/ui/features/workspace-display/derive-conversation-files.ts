@@ -2,9 +2,10 @@ import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import { extractFileLinkTargets } from "@stella/contracts/local-file-links";
 import {
   cloudWorldDriveName,
+  driveLinkNamesFolder,
   driveLinkPath,
+  driveNameHasExtension,
   isCloudWorldAppPath,
-  isDriveFolderPath,
 } from "@stella/contracts/cloud-world-paths";
 import {
   isDisplayTabPayload,
@@ -33,6 +34,14 @@ export type CloudDriveConversationFile = {
   sizeBytes: number;
   contentType: string;
   stored?: boolean;
+  /**
+   * A Drive object is a file unless it says otherwise: a reply's saved files, a folder listing's rows
+   * and Work Files are records of stored files. `folder`: known to be one (a link written with a
+   * trailing slash, or the Drive said so). `link`: a path a message linked to, which may name either;
+   * it reads as its name suggests (no extension, a folder) until the Drive says which
+   * (`resolveDrivePathKind`, on open and for its pill).
+   */
+  kind?: "folder" | "link";
 };
 
 const cloudDriveFilesFrom = (value: unknown): CloudDriveConversationFile[] => {
@@ -86,8 +95,8 @@ export const cloudDriveEntry = (
   owner?: string | null,
 ): ConversationFileEntry => {
   const iconPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
-  // A folder opens as one, listing what is in it (FolderTabContent's Drive listing).
-  const typed = isDriveFolderPath(file.path)
+  const folder = file.kind === "folder" || (file.kind === "link" && !driveNameHasExtension(file.path));
+  const typed = folder
     ? ({ kind: "folder", filePath: iconPath, title: file.name, createdAt: timestamp } as const)
     : displayPayloadForStellaFile(iconPath, timestamp);
   const payload: DisplayTabPayload =
@@ -103,6 +112,41 @@ export const cloudDriveEntry = (
     timestamp,
     payload: owner ? { ...payload, cloudDriveOwner: owner } : payload,
     cloudDriveFile: file,
+  };
+};
+
+/** A `stella://drive/…` link's entry: a folder when written with a trailing slash, else a `link`. */
+export const driveLinkEntry = (
+  target: string,
+  timestamp: number,
+  owner?: string | null,
+): ConversationFileEntry | null => {
+  const drivePath = driveLinkPath(target);
+  if (!drivePath) return null;
+  return cloudDriveEntry(
+    {
+      path: drivePath,
+      name: cloudWorldDriveName(drivePath),
+      sizeBytes: 0,
+      contentType: "application/octet-stream",
+      kind: driveLinkNamesFolder(target) ? "folder" : "link",
+    },
+    timestamp,
+    owner,
+  );
+};
+
+/** A linked path's entry once the Drive said what it is (one it has nothing at stays as it was). */
+export const confirmedDriveEntry = (
+  entry: ConversationFileEntry,
+  kind: "file" | "folder" | "missing",
+): ConversationFileEntry => {
+  const file = entry.cloudDriveFile;
+  if (file?.kind !== "link" || kind === "missing") return entry;
+  const { kind: _link, ...rest } = file;
+  return {
+    ...cloudDriveEntry(kind === "folder" ? { ...rest, kind } : rest, entry.timestamp, entry.payload.cloudDriveOwner),
+    ...(entry.set ? { set: entry.set } : {}),
   };
 };
 
@@ -140,22 +184,13 @@ export function deriveConversationFiles(
       responseTextForFileLinks(event),
     )) {
       if (isCloudWorldAppPath(filePath)) continue;
-      const drivePath = driveLinkPath(filePath);
-      if (drivePath) {
-        const key = `cloud:${drivePath}`;
-        if (!seen.has(key)) {
-          seen.set(key, {
-            ...cloudDriveEntry(
-              {
-                path: drivePath,
-                name: cloudWorldDriveName(drivePath),
-                sizeBytes: 0,
-                contentType: "application/octet-stream",
-              },
-              event.timestamp,
-            ),
-            set: nextSet(),
-          });
+      const linked = driveLinkEntry(filePath, event.timestamp);
+      if (linked) {
+        const key = `cloud:${linked.path}`;
+        const earlier = seen.get(key);
+        // The same path linked with and without its slash: the slash says folder.
+        if (!earlier || (earlier.cloudDriveFile?.kind === "link" && linked.cloudDriveFile?.kind === "folder")) {
+          seen.set(key, { ...linked, set: earlier?.set ?? nextSet() });
         }
         continue;
       }

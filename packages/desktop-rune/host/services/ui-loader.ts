@@ -176,7 +176,7 @@ export function createUiLoader(options: UiLoaderOptions) {
     const c = (child ??= spawnChild());
     await c.ready;
     const id = ++nextId;
-    const modules = bundleNext() ? undefined : (registry?.have() ?? { have: {}, deps: null });
+    const modules = bundleNext() ? undefined : ((startFresh ? null : registry?.have()) ?? { have: {}, deps: null });
     const reply = await new Promise<UiBuildReply>((resolve) => {
       c.pending.set(id, resolve);
       c.proc.send({ id, entry: options.entry, tsconfig: options.tsconfig, external: options.external, cache: options.bootCache, modules } satisfies UiBuildRequest);
@@ -226,6 +226,8 @@ export function createUiLoader(options: UiLoaderOptions) {
   const collected = new FinalizationRegistry<number>((id) => alive.delete(id));
   let registry: UiRegistry | null = null;
   const replacedRegistries: UiRegistry[] = [];
+  /** The next build asks for every module and mounts a new registry (`startOver`). */
+  let startFresh = false;
   let lastKind: UiLoadKind = "fresh";
   let lastSwap: SwapResult | null = null;
 
@@ -257,7 +259,9 @@ export function createUiLoader(options: UiLoaderOptions) {
   /** A module build into the live registry, or into a fresh one when the packages changed (the old one retires after the new tree mounts). */
   const applyModules = (modules: ModulesBuild): UiModule => {
     let previous: UiRegistry | null = null;
-    if (registry && !registry.accepts(modules)) {
+    const startingOver = startFresh;
+    startFresh = false;
+    if (registry && (startingOver || !registry.accepts(modules))) {
       replacedRegistries.push(registry);
       track(registry.entry());
       previous = registry;
@@ -344,6 +348,7 @@ export function createUiLoader(options: UiLoaderOptions) {
           settle();
           return value;
         }
+        startFresh = false;
         if (registry) {
           replacedRegistries.push(registry);
           track(registry.entry());
@@ -388,6 +393,14 @@ export function createUiLoader(options: UiLoaderOptions) {
     liveGenerations(): number[] {
       const live = registry ? [first + loads] : [];
       return [...live, ...alive, ...(registry?.leaked() ?? [])];
+    },
+    /**
+     * The next load mounts the UI afresh, as a page reload does: every module evaluates again, so
+     * nothing a module kept (a load that gave up, a stuck store) survives. The live registry is
+     * replaced only once that build has arrived, and retires after the new tree has replaced it.
+     */
+    startOver() {
+      startFresh = true;
     },
     /** The next build runs in a new builder process: one that failed to resolve imports keeps those misses for its life. */
     freshBuilder() {

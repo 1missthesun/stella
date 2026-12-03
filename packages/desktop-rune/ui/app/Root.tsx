@@ -4,6 +4,7 @@ import { PopupMenus } from "../host/PopupMenus";
 import type { WindowSnapshot } from "../../host/platform/browser-window";
 import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 import { useScopedWindowKeyProps, useWindowKeyProps } from "../shell/window-keys";
+import { useMenuShortcuts } from "../shell/menu-shortcuts";
 import { useWindowDarkMode } from "../theme";
 import { useNativeFontSmoothingEnabled } from "@/shared/lib/native-font-smoothing";
 import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
@@ -26,6 +27,7 @@ function useEngineReduceMotion() {
 /** Every window Electron main keeps open: the full shell, companion, overlay and web windows. Detached viewers are drawn by the workspace stage. */
 export function Root() {
   useEngineReduceMotion();
+  useMenuShortcuts();
   const windowKeys = useWindowKeyProps();
   const auxKeys = useScopedWindowKeyProps();
   const dark = useWindowDarkMode();

@@ -97,8 +97,8 @@ final class SetupReport {
     // Our own computers (a `.stella-internal` file in the home folder) and copies started with STELLA_COUNTS_INTERNAL=1 count in the development dataset, as Stella does (anonymous-counts.ts).
     private var production: Bool {
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".stella-internal").path
-        let internal = ProcessInfo.processInfo.environment["STELLA_COUNTS_INTERNAL"] == "1" || FileManager.default.fileExists(atPath: home)
-        return isPublishedLauncher && !internal
+        let isInternal = ProcessInfo.processInfo.environment["STELLA_COUNTS_INTERNAL"] == "1" || FileManager.default.fileExists(atPath: home)
+        return isPublishedLauncher && !isInternal
     }
     private let selfHosted: () -> Bool
     private let lock = NSLock()

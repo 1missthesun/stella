@@ -16,7 +16,7 @@ Notable contents: General has language, message sound, **Desktop companion**, "S
 - Signed in: the ⚙ **Account** button (named by the account's nickname, or `Account`; no plan label), then **Settings**. Its other items are Plan & usage, Theme, Stella on your phone, Connectors, Send feedback, and Sign out.
 - Signed out: the **Settings** gear next to **Sign in**, then **Settings**.
 
-## Driving it with control-stella
+## Driving it
 
 Preconditions: the verifier is healthy, no other modal dialog is open, English UI.
 

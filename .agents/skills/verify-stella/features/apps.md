@@ -15,7 +15,7 @@ Apps is Stella's library for cloud-backed user apps. The surface can be signed o
 - Choose an app card to open it.
 - On an empty library, choose an example request ("Build a habit tracker", "Suggest apps for me"); it fills the composer.
 
-## Driving it with control-stella
+## Driving it
 
 Preconditions:
 
@@ -25,7 +25,7 @@ Preconditions:
 - **Open.** Run `$S tap --role button --label Open`, then the **Apps** item.
 - **Observe.** Run `$S elements` on the Apps stage, plus `$S shot`. Read the returned surface text and inspect the visible content to assess loading, empty, populated, or error behavior. The helper does not infer readiness from absent error text.
 - **Empty handoff.** Only in an empty state, run `$S tap` on the first example. Require its request in the real composer. Do not send it unless generation is in scope.
-- **Loading and failure.** Hold or fail `*/owners/me/apps` with CDP `Fetch` on the full-window page target, then `Page.reload` (the list is remembered in memory until a reload). The list only loads while the window is visible.
+- **Loading and failure.** Start the copy with `STELLA_BACKEND_URL` pointing at a small local proxy that holds or fails `*/owners/me/apps`, then `$S restart` (the list is remembered in memory until then). The list only loads while the window is visible.
 - **Populated library.** Inspect a named card, open it, and capture the viewer.
 
 ## Gotchas

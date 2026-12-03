@@ -18,7 +18,7 @@ Stella can run its chat and tasks on the user's own Claude Code (their claude.ai
 
 ## Driving it
 
-- `session launch --claude-login host` (or `token`) for a real local turn; the run starts on Claude Code with Haiku. It spends the user's Claude quota.
+- `$S start --claude-login host` (or `token`) for a real local turn; the run starts on Claude Code with Haiku. It spends the user's Claude quota.
 - Cloud Claude on dev needs no sign-in: `cloud-turn.mjs --engine anthropic --model claude-sonnet-4-6 --prompt "Reply with exactly: ok"` (see the cloud reference).
 - Ended login: edit only the run's `provider-homes/claude/.credentials.json`. Usage limit: put a `claude` wrapper first on `PATH` that proxies the real CLI and prints `Claude AI usage limit reached|<epoch>` while a flag file exists.
 - Not installed: `STELLA_CLAUDE_CLI_PATH=/nonexistent/claude`.

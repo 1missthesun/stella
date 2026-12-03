@@ -11,7 +11,7 @@ The top bar's right side carries identity, where Stella works, and model choice:
 - `usage-billing`: **Plan & usage** shows the plan, allowance and upgrade; the usage page (`app/usage`) breaks spend down by thread and call. Checkout opens Stripe.
 - `connectors-feedback`: **Connectors** (connected services) and **Send feedback** dialogs.
 
-## Driving it with control-stella
+## Driving it
 
 Preconditions: an isolated test account (`--account pro|plus|max`, or `STELLA_VERIFY_METERED=1` / `STELLA_VERIFY_ALLOWANCE=spent` for budgets); never the developer's own credentials.
 

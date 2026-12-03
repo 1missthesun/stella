@@ -23,7 +23,7 @@ Behavior: a task's ask goes to Stella (the orchestrator) first: saved values are
 - An ask from a task: `$S type … --enter` a request whose task must ask (the orchestrator itself has no `request_secure_input`; a task does). Answer through the card's real controls; read the outcome in the task's report.
 - Answer headlessly (another device's answer): `backend-call.mjs view userAsks.open` for `askId`/`revision`, then `POST /api/user-asks/<askId>/answer` with `{askId, revision, kind: "questions", responses: [...]}`.
 - Safety stop: send `stella-test-safeguard-block` (or `stella-test-safeguard-block:haiku` to stop only models whose id contains that) in a test copy (`STELLA_DEV_HARNESS=1`) or on a backend with `STELLA_TEST_ACCOUNTS=1` (dev, Previews). Anthropic's own refusal test string does not trip Claude models through Claude Code.
-- Tall ask cards put options below the fold: `scrollIntoView` before a `click-xy`.
+- Tall ask cards put options below the fold: scroll (`$S input` `scroll`) until the option's `rect` is on screen, then `$S tap`.
 
 ## Gotchas
 

@@ -16,8 +16,8 @@ Tasks control desktop apps through `sky` in the `code` tool (skills `stella-comp
 ## Live verification
 
 - **In-app browser.** Open Browser in a test copy, load a safe page with two separated buttons, have a task click both, and record the compositor (the renderer screenshot can't see the native view). Each arrival must precede its page change.
-- **Extension tabs.** `--browser-extension`, the same journey, captured from the test Chromium.
-- **macOS.** On the Mac with `--own-app-identity`, have a task snapshot and click a safe app (Calculator, TextEdit, a throwaway Chrome profile; never the user's Chrome; System Settings is forbidden). Worktrees lack the gitignored `packages/native/out/darwin`; copy it from the main checkout. A quick native A/B: run `desktop_automation snapshot --pid <pid> --state <file> --no-inline-screenshot` directly.
+- **Extension tabs.** Not provable on a test copy yet (no private extension pairing); say so.
+- **macOS.** On the Mac (privacy prompts go to the app that started the copy, so ask first), have a task snapshot and click a safe app (Calculator, TextEdit, a throwaway Chrome profile; never the user's Chrome; System Settings is forbidden). Worktrees lack the gitignored `packages/native/out/darwin`; copy it from the main checkout. A quick native A/B: run `desktop_automation snapshot --pid <pid> --state <file> --no-inline-screenshot` directly.
 - **Windows.** On the Windows test machine (anym), Notepad or Calculator in background and foreground delivery; background must leave the physical pointer and focus alone.
 - **Linux.** Never on the user's workspace: run the target app in a nested Hyprland on a special workspace (or a special workspace of the real session with `render_unfocused`), drive it through a test task, and capture with `grim`.
 - Preserve frames for start, in flight, arrival and the changed target; a command receipt is not visual proof.

@@ -10,21 +10,18 @@ Tasks browse either in Stella's own in-app browser or, when the **Stella Browser
 - `agent-tabs`: agent tabs open in the background by design and the panel never switches to them by itself; downloads from agent tabs go to `<data>/media/downloads/<owner>/`, and their native dialogs are suppressed.
 - `takeover`: a cloud task that needs the user creates a browser interaction; the **Sign in** tab (`takeover`) and a chat card open Live View of the remote tab. On iOS a login can complete in a local WebView whose cookies are imported.
 
-## Driving it with control-stella
+## Driving it
 
-Preconditions: the harness runs an isolated bridge, so by default the Browser tab offers **Use my browser's logins** and the user's extension can't reach the run; that is expected. For an extension claim launch with `--browser-extension` (private muted Chromium on the run's display with its own extension copy; Chromium required, not Google Chrome). `--browser-bridge shared` takes the user's real extension: only for a claim about their own Chrome, after asking.
+Preconditions: test copies use an isolated browser bridge, so the Browser tab offers **Use my browser's logins** and the user's extension can't reach the run; that is expected. The harness has no private extension pairing, so an extension claim can't be proven on a test copy: say so, and pair the user's real extension only for a claim about their own Chrome, after asking.
 
 - **Open.** `$S tap --role button --label Open`, then the **Browser** item.
 - **Navigate.** **Open a new tab**, enter a safe URL, require its origin in the visible state.
-- **Extension.** With `--browser-extension`, the test Chromium listens for CDP (port in `DevToolsActivePort` in its profile): inspect its tabs, the "Stella" group and the service worker there. Relaunch copies the extension again, so edits load.
-- **Tab cleanup.** Prompts must say nothing about tabs ("don't close the tabs" makes the task keep them; "leave no tab" makes it close them itself; asking for page titles trips the report-names-the-page keep). Wait past 5 minutes after the run ends and read the group over CDP.
+- **Tab cleanup.** Prompts must say nothing about tabs ("don't close the tabs" makes the task keep them; "leave no tab" makes it close them itself; asking for page titles trips the report-names-the-page keep). Wait past 5 minutes after the run ends and read the tabs left in the Browser panel.
 - **Takeover.** Only with a real pending interaction for the account; act through the card's controls.
-- **Diagnose.** `diagnostics network-summary` and `diagnostics console` around failures.
+- **Diagnose.** The run's `host.log` around failures.
 
 ## Gotchas
 
-- Renderer screenshots omit the native in-app `WebContentsView`; on Linux agent tabs are offscreen and the panel shows a mirror. Use a compositor capture for what's on screen.
-- A renderer reload leaves the native browser view at its old bounds.
+- The Browser panel is Chromium drawn into a Rune surface; `$S shot` composites it with the window.
 - Extension state lives in `chrome.storage.session`: lost on a Chrome restart or extension update, and tab ids change. `chrome.runtime.reload()` disables a `--load-extension` copy; simulate a restart by stopping your Chromium and relaunching with `--restore-last-session`.
-- On macOS without `--browser-extension` an agent's in-app browser socket path can exceed the limit under the run's home; the harness shortens it, and `--browser-extension` sidesteps it.
 - Never log full URLs with credentials or capability tokens.

@@ -14,11 +14,11 @@ The native helpers capture video, clicks and drawing; the main window transcribe
 
 ## Driving it
 
-- Needs the Mac, `--own-app-identity` (Screen Recording and Microphone prompts belong to the test identity, never the user's Stella) and native helpers in the checkout: worktrees lack the gitignored `packages/native/out/darwin`, so copy it from the main checkout.
+- Needs the Mac and native helpers in the checkout (worktrees lack the gitignored `packages/native/out/darwin`; copy it from the main checkout). A Rune copy has no app identity of its own yet: its Screen Recording and Microphone prompts are charged to the app that started it (usually the user's Stella), so ask before triggering them.
 - Keep to one test copy on the Mac and close it when done.
 - Evidence: the composer chip after stopping, the capture folder's files, and the sent message's attachment.
 
 ## Gotchas
 
 - Record screen shows in the menu only once native helpers are published; a master push must stay the head until `build-native-helpers` finishes or installs never get the helper.
-- Renderer screenshots never show native menus or the finish panel; capture those with `screencapture -R`, only when the user isn't using the Mac (`ioreg` HIDIdleTime ≥ 20 s).
+- `$S shot` never shows native menus or the finish panel; capture those with one Stella computer-use screenshot (never a `screencapture` loop), only when the user isn't using the Mac.

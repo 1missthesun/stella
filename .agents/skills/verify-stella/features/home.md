@@ -17,9 +17,9 @@ The rule is `chatHomeSurface` in `packages/desktop-rune/ui/shell/use-chat-home-s
 - While the messages are not known yet (launch, sign-in, slow sync, offline) the timeline shows, unless this computer last knew that same conversation to be empty (`view.chat.emptyConversation` in the durable UI state), in which case Home paints at once.
 - "Known empty" for a cloud conversation means the journal is canonical and the records on hand reach its head; `ready` arrives before the records do.
 
-## Driving it with control-stella
+## Driving it
 
-Preconditions: a fresh `session launch --replace` (a new account) gives an empty conversation; there is no New chat control to make another.
+Preconditions: a fresh `$S start` (a new account) gives an empty conversation; there is no New chat control to make another.
 
 - **Open.** `$S elements` shows the Home composer when Home is showing.
 - **Inspect.** `$S elements`: the Home composer (`Do anything`), **Add**, **Start dictation**, the send button.

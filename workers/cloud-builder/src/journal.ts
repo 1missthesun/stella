@@ -43,6 +43,7 @@ import {
   TranscriptSearchIndex,
   collapseWhitespace,
   extractMessageText,
+  extractSearchText,
   isContentlessSearchTable,
   openSideText,
   sealSideText,
@@ -65,6 +66,7 @@ import {
   type HistorySearchOptions,
 } from "@stella/contracts/history-search";
 import { redactToolResultJson } from "@stella/contracts/sensitive-data";
+import { journalPastedTexts } from "@stella/contracts/pasted-text";
 
 const isAgentActivityPayload = (
   payload: unknown,
@@ -240,6 +242,7 @@ const MIGRATIONS: Array<{
   encryptJournalPayloads?: boolean;
   fullArchivedReindex?: boolean;
   contentlessSearch?: boolean;
+  pastedTextSearch?: boolean;
 }> = [
   {
     to: 2,
@@ -346,6 +349,12 @@ const MIGRATIONS: Array<{
        )`,
     ],
   },
+  {
+    to: 14,
+    statements: [],
+    reindexArchivedSearch: true,
+    pastedTextSearch: true,
+  },
 ];
 
 const SEARCH_REINDEX_KEY = "searchReindex";
@@ -353,6 +362,8 @@ type SearchReindex = {
   ceilingSeq: number;
   reindexedThrough: number;
   full?: boolean;
+  /** Re-index the user messages that kept pasted text, which search once left out. */
+  pasted?: boolean;
 };
 
 const EPOCH_WITNESS_KEY = "conversationEpoch";
@@ -726,6 +737,7 @@ export class Journal {
     if (meta.schema_version !== JOURNAL_SCHEMA_VERSION) {
       let reindexArchived = false;
       let fullArchivedReindex = false;
+      let pastedTextReindex = false;
       for (const migration of MIGRATIONS) {
         if (meta.schema_version >= migration.to) continue;
         for (const statement of migration.statements) this.sql.exec(statement);
@@ -738,6 +750,10 @@ export class Journal {
         if (migration.contentlessSearch) {
           this.migrateToContentlessSearch();
         }
+        if (migration.pastedTextSearch) {
+          this.backfillPastedTextSearch();
+          pastedTextReindex = true;
+        }
         if (migration.reindexArchivedSearch) reindexArchived = true;
         if (migration.fullArchivedReindex) fullArchivedReindex = true;
       }
@@ -746,6 +762,7 @@ export class Journal {
           ceilingSeq: meta.hot_min_seq,
           reindexedThrough: -1,
           ...(fullArchivedReindex ? { full: true } : {}),
+          ...(pastedTextReindex && !fullArchivedReindex ? { pasted: true } : {}),
         });
       }
       this.sql.exec(
@@ -929,6 +946,20 @@ export class Journal {
     for (const row of rows) this.indexStoredMessage(row);
   }
 
+  private backfillPastedTextSearch(): void {
+    const rows = this.sql
+      .exec<
+        Pick<JournalRow, "seq" | "turn_id" | "role" | "created_at" | "hidden" | "payload_json" | "spill_key">
+      >(
+        `SELECT seq, turn_id, role, created_at, hidden, payload_json, spill_key
+           FROM journal
+          WHERE kind = 'message' AND role = 'user'
+          ORDER BY seq ASC`,
+      )
+      .toArray();
+    for (const row of rows) this.indexStoredMessage(row, { onlyPasted: true });
+  }
+
   async searchReindexPending(): Promise<SegmentRow[]> {
     const state = await this.ctx.storage.get<SearchReindex>(SEARCH_REINDEX_KEY);
     if (!state) return [];
@@ -952,8 +983,8 @@ export class Journal {
       for (const row of rows) {
         if (row.kind !== "message") continue;
         const unindexed = state.full === true || (row.role === "user" && row.hidden === 1) || ((row.role === "user" || row.role === "assistant") && row.spill_key !== null);
-        if (!unindexed) continue;
-        this.indexStoredMessage(row);
+        if (unindexed) this.indexStoredMessage(row);
+        else if (state.pasted === true && row.role === "user") this.indexStoredMessage(row, { onlyPasted: true });
       }
     });
     await this.ctx.storage.put<SearchReindex>(SEARCH_REINDEX_KEY, {
@@ -973,6 +1004,7 @@ export class Journal {
       | "payload_json"
       | "spill_key"
     >,
+    options: { onlyPasted?: boolean } = {},
   ): void {
     if (this.isRemoved(row.seq)) return;
     let payload: unknown;
@@ -981,6 +1013,7 @@ export class Journal {
     } catch {
       return;
     }
+    if (options.onlyPasted && journalPastedTexts(payload).length === 0) return;
     this.transcriptSearch.index({
       seq: row.seq,
       turnId: row.turn_id,
@@ -1077,7 +1110,7 @@ export class Journal {
       if (!row) return "";
       try {
         text = collapseWhitespace(
-          extractMessageText(JSON.parse(this.decodePayload(row.payload_json))),
+          extractSearchText(JSON.parse(this.decodePayload(row.payload_json))),
         );
       } catch {
         return "";

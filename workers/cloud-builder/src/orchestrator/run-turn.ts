@@ -1,3 +1,4 @@
+import { journalPromptMetadata } from "@stella/contracts/pasted-text";
 import { modelUnavailableNotice } from "@stella/contracts/gateway/model-unavailable";
 import { boardContextBlock, type ActivitySnapshot } from "@stella/contracts/backend/activity";
 import {
@@ -194,9 +195,7 @@ export abstract class OrchestratorRunTurn extends OrchestratorCliTurn {
         ? { originUserMessageId: turn.originUserMessageId }
         : {}),
       ...(turn.source ? { source: turn.source } : {}),
-      ...(turn.context?.display
-        ? { metadata: { context: turn.context.display } }
-        : {}),
+      ...journalPromptMetadata(turn.context),
       ...(turn.sentAfterSeq !== undefined
         ? { sentAfterSeq: turn.sentAfterSeq }
         : {}),

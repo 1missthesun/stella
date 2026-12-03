@@ -134,9 +134,10 @@ export const UpdateCard = ({
       pr={11 + 1}
       pb={11 + 1}
       pl={12 + 1}
-      radius={radius["2xl"]}
-      border={tokens.c.border}
-      fill={composer ? tokens.c.surfaceInset : undefined}
+      radius={composer ? radius["2xl"] : radius["3xl"]}
+      border={composer ? tokens.c.border : undefined}
+      fill={composer ? tokens.c.surfaceInset : tokens.c.chatAssistantBubbleFillTop}
+      gradient={composer ? undefined : tokens.gradient.assistantBubble}
       enter={composer ? undefined : { opacity: 0, y: 6, dur: 0.22, bounce: 0 }}
     >
       <box shrink={false} w={32} h={32} center radius={9} fill={icon.fill} motion={{ dur: 0.32, bounce: 0 }}>

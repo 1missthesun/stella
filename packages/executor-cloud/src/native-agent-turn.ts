@@ -6,6 +6,7 @@ import { markTurnStep } from "./turn-timing.js";
 import * as Effect from "effect/Effect";
 import {
   chmod,
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -101,7 +102,11 @@ import type { AgentInbox, InboxMessage } from "./agent-inbox.js";
 import type { CloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { isContextHandoffText } from "@stella/contracts/context-handoff";
 import { wrapSystemReminder } from "@stella/contracts/system-reminders";
-import { claudeKeeperSocketPath, type ClaudeKeeperClient } from "./claude-keeper-client.js";
+import {
+  claudeKeeperPrewarmMarkerPath,
+  claudeKeeperSocketPath,
+  type ClaudeKeeperClient,
+} from "./claude-keeper-client.js";
 import type { ClaudeKeeperState } from "./claude-keeper-protocol.js";
 import type { ClaudeCodeToolMcpHost } from "@stella/runtime/kernel/integrations/claude-code-tool-mcp-host.js";
 import { NATIVE_STATE_ATTESTATION_FILE } from "./native-state-integrity.js";
@@ -278,7 +283,7 @@ export const assertNativeHistoryParity = async (args: {
   });
 };
 
-const deterministicUuid = (value: string): string => {
+export const deterministicUuid = (value: string): string => {
   const bytes = Buffer.from(
     createHash("sha256").update(value).digest().subarray(0, 16),
   );
@@ -315,7 +320,7 @@ const credentialsIdentity = async (accountDirectory: string): Promise<string> =>
     .update(await readFile(path.join(accountDirectory, ".credentials.json")))
     .digest("hex");
 
-const foldersIdentity = async (
+export const foldersIdentity = async (
   accountDirectory: string,
   stateRoot: string,
 ): Promise<string> => {
@@ -323,7 +328,7 @@ const foldersIdentity = async (
   return `${account.dev}:${account.ino}|${state.dev}:${state.ino}`;
 };
 
-const stateFilesIdentity = async (root: string): Promise<string> => {
+export const stateFilesIdentity = async (root: string): Promise<string> => {
   const parts: string[] = [];
   const walk = async (directory: string, relative: string): Promise<void> => {
     const entries = await readdir(directory, { withFileTypes: true });
@@ -343,6 +348,76 @@ const stateFilesIdentity = async (root: string): Promise<string> => {
   return createHash("sha256").update(parts.sort().join("\n")).digest("hex");
 };
 
+export type ClaudeKeeperPrewarmMarker = {
+  threadId: string;
+  files: string;
+  folders: string;
+  createdAt: number;
+};
+
+const clearDirectoryContents = async (directory: string): Promise<void> => {
+  const entries = await readdir(directory).catch(() => [] as string[]);
+  await Promise.all(
+    entries.map((entry) =>
+      rm(path.join(directory, entry), { recursive: true, force: true }),
+    ),
+  );
+};
+
+const consumePrewarmedStateRoot = async (
+  threadId: string,
+  stateRoot: string,
+  allowReuse: boolean,
+): Promise<string | undefined> => {
+  const markerPath = claudeKeeperPrewarmMarkerPath(threadId);
+  const raw = await readFile(markerPath, "utf8").catch(() => null);
+  if (!raw) return undefined;
+  await rm(markerPath, { force: true }).catch(() => undefined);
+  let marker: Partial<ClaudeKeeperPrewarmMarker>;
+  try {
+    marker = JSON.parse(raw) as Partial<ClaudeKeeperPrewarmMarker>;
+  } catch {
+    return undefined;
+  }
+  if (
+    marker.threadId !== threadId ||
+    typeof marker.files !== "string" ||
+    !marker.files
+  ) {
+    return undefined;
+  }
+  const info = await lstat(stateRoot).catch(() => null);
+  if (
+    !info ||
+    info.isSymbolicLink() ||
+    !info.isDirectory() ||
+    info.uid !== 0 ||
+    info.gid !== 0 ||
+    (info.mode & 0o777) !== 0o700
+  ) {
+    return undefined;
+  }
+  const entries = await readdir(stateRoot).catch(() => null);
+  if (
+    !entries ||
+    entries.some(
+      (name) =>
+        name === NATIVE_SESSION_MARKER ||
+        name === NATIVE_STATE_ATTESTATION_FILE ||
+        name === "projects",
+    )
+  ) {
+    return undefined;
+  }
+  const currentFiles = await stateFilesIdentity(stateRoot).catch(() => null);
+  if (currentFiles !== marker.files) return undefined;
+  if (!allowReuse) {
+    await clearDirectoryContents(stateRoot);
+    return undefined;
+  }
+  return marker.files;
+};
+
 const sealedStateMac = async (stateRoot: string): Promise<string | undefined> => {
   const raw = await readFile(
     path.join(stateRoot, NATIVE_STATE_ATTESTATION_FILE),
@@ -356,7 +431,7 @@ const sealedStateMac = async (stateRoot: string): Promise<string | undefined> =>
   }
 };
 
-const stringEnv = (env: NodeJS.ProcessEnv): Record<string, string> =>
+export const stringEnv = (env: NodeJS.ProcessEnv): Record<string, string> =>
   Object.fromEntries(
     Object.entries(env)
       .filter((entry): entry is [string, string] => typeof entry[1] === "string")
@@ -584,6 +659,16 @@ export const buildClaudeChildEnv = (options: {
   delete childEnv.CLAUDE_CODE_OAUTH_TOKEN;
   delete childEnv.STELLA_TURN_TOKEN;
   delete childEnv.STELLA_CODEX_TURN_TOKEN;
+  // Strip transient shell-added variables so keeper keys match across exec/startProcess launches.
+  delete childEnv.SHLVL;
+  delete childEnv._;
+  delete childEnv.OLDPWD;
+  delete childEnv.PWD;
+  delete childEnv.PPID;
+  delete childEnv.BASH_EXECUTION_STRING;
+  delete childEnv.RANDOM;
+  delete childEnv.LINENO;
+  delete childEnv.FUNCNAME;
   // `unset` is Claude Code's supported "send no output_config.effort" value.
   delete childEnv.CLAUDE_CODE_EFFORT_LEVEL;
   if (options.reasoningEffort === "none") {
@@ -755,6 +840,7 @@ export const runCloudClaude = async (options: {
   keeper?: CloudClaudeKeeperInput & {
     reusable: boolean;
     sealedMac?: string;
+    prewarmedFiles?: string;
     threadId: string;
   };
   beforePrompt?: () => Promise<string | undefined>;
@@ -889,7 +975,7 @@ export const runCloudClaude = async (options: {
     const keyParts = {
       threadId: options.keeper.threadId,
       command: realpathSync(claudeCommand),
-      account: options.claudeAccount,
+      account: options.claudeAccount.key,
       toolCatalogHash: options.keeper.toolCatalogHash,
       args: argsFor(false),
       env,
@@ -898,23 +984,35 @@ export const runCloudClaude = async (options: {
     keeperKey = createHash("sha256")
       .update(JSON.stringify(keyParts))
       .digest("hex");
-    const [credentials, files, folders] = options.keeper.sealedMac
-      ? await Promise.all([
-          credentialsIdentity(accountDirectory),
-          stateFilesIdentity(stateRoot),
-          foldersIdentity(accountDirectory, stateRoot),
-          markChangedKeeperKeyParts(options.keeper.threadId, keyParts),
-        ])
-      : [
-          undefined,
-          undefined,
-          undefined,
-          await markChangedKeeperKeyParts(options.keeper.threadId, keyParts),
-        ];
-    keeperState =
-      options.keeper.sealedMac && credentials && files && folders
-        ? { mac: options.keeper.sealedMac, credentials, files, folders }
+    if (options.keeper.sealedMac) {
+      const [credentials, files, folders] = await Promise.all([
+        credentialsIdentity(accountDirectory),
+        stateFilesIdentity(stateRoot),
+        foldersIdentity(accountDirectory, stateRoot),
+        markChangedKeeperKeyParts(options.keeper.threadId, keyParts),
+      ]);
+      keeperState =
+        credentials && files && folders
+          ? { mac: options.keeper.sealedMac, credentials, files, folders }
+          : null;
+    } else if (options.keeper.prewarmedFiles) {
+      const [folders] = await Promise.all([
+        foldersIdentity(accountDirectory, stateRoot),
+        markChangedKeeperKeyParts(options.keeper.threadId, keyParts),
+      ]);
+      keeperState = folders
+        ? {
+            mac: "",
+            credentials: "",
+            files: options.keeper.prewarmedFiles,
+            folders,
+            prewarmed: true,
+          }
         : null;
+    } else {
+      await markChangedKeeperKeyParts(options.keeper.threadId, keyParts);
+      keeperState = null;
+    }
     if (options.keeper.reusable && keeperState) {
       try {
         const reused = await resolvedKeeperClient.attach({
@@ -927,6 +1025,7 @@ export const runCloudClaude = async (options: {
           keeper = resolvedKeeperClient;
           keeperReused = true;
           markTurnStep("claudeReused");
+          if (reused.prewarmed) markTurnStep("claudePrewarmReused");
         } else {
           if (reused.fresh !== "none") {
             markTurnStep(
@@ -944,6 +1043,9 @@ export const runCloudClaude = async (options: {
         markTurnStep("claudeKeeperFailed");
       }
     }
+  }
+  if (!keeperReused && options.keeper?.prewarmedFiles) {
+    await clearDirectoryContents(stateRoot);
   }
   if (!keeperReused) {
     const escaped = await probeClaudeSandbox(sandbox, {
@@ -1842,7 +1944,21 @@ const runNativeAgentTurnSignedIn = async (options: {
     await rm(stateRoot, { recursive: true, force: true });
   }
   let writtenSession: string | undefined;
-  if (!adopted && options.fresh) {
+  const canReusePrewarmed = Boolean(
+    options.keeper &&
+      !adopted &&
+      !options.fresh &&
+      options.authoritativeHistoryCursor === EMPTY_NATIVE_HISTORY_CURSOR &&
+      (recoveryHistory === undefined || recoveryHistory.length === 0),
+  );
+  const prewarmedFiles = await consumePrewarmedStateRoot(
+    options.threadId,
+    stateRoot,
+    canReusePrewarmed,
+  );
+  if (prewarmedFiles) {
+    // Verified root-owned untouched prewarm state root; keep directory inode alive for keeper reuse.
+  } else if (!adopted && options.fresh) {
     await assertFreshNativeState(stateRoot);
   } else if (!adopted && recoveryHistory !== undefined) {
     if (nativeHistoryCursorFromRows(recoveryHistory) !== options.authoritativeHistoryCursor) {
@@ -1880,8 +1996,11 @@ const runNativeAgentTurnSignedIn = async (options: {
     });
   }
   markTurnStep("nativeParityChecked");
-  const reusable = !adopted && !options.fresh && recoveryHistory === undefined;
-  const sealedMac = reusable ? await sealedStateMac(stateRoot) : undefined;
+  const reusable =
+    Boolean(prewarmedFiles) ||
+    (!adopted && !options.fresh && recoveryHistory === undefined);
+  const sealedMac =
+    reusable && !prewarmedFiles ? await sealedStateMac(stateRoot) : undefined;
   let keeper = options.keeper;
   const hidden = options.handoff ? (text: string) => options.handoff!.controller.isNudge(text) : undefined;
   let sentInputPrompt = inputPrompt;
@@ -1923,6 +2042,7 @@ const runNativeAgentTurnSignedIn = async (options: {
               reusable,
               threadId: options.threadId,
               ...(sealedMac ? { sealedMac } : {}),
+              ...(prewarmedFiles ? { prewarmedFiles } : {}),
             },
           }
         : {}),
@@ -2064,7 +2184,7 @@ const runNativeAgentTurnSignedIn = async (options: {
 // (claudeKeyChanged<Part> in the turn's timings), so a fresh process that
 // could have been a reuse can be traced. Only digests are kept, in the
 // keeper's root-only folder.
-const markChangedKeeperKeyParts = async (
+export const markChangedKeeperKeyParts = async (
   threadId: string,
   parts: Record<string, unknown>,
 ): Promise<void> => {

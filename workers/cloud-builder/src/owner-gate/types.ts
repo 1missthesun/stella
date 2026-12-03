@@ -1,4 +1,4 @@
-import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import type { AgentModelReasoningEffort, CloudExecutionSelection } from "@stella/contracts/agent-engine";
 import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
 import type { OwnerHomeContext } from "../owner-home-context.js";
 import type { ResolvedTurnState } from "../turn-state-registry.js";
@@ -206,6 +206,14 @@ export type AgentSpareClaim = {
 
 export type AgentSpareReturnDisposition = "kept" | "displaced" | "consumed" | "unrecognized";
 
+export type AgentSpareClaudePrewarm = {
+  accountKey: string;
+  model: string;
+  reasoningEffort: AgentModelReasoningEffort;
+  memoryEnabled: boolean;
+  worldMemoryEmpty: boolean;
+};
+
 export type PreclaimedAgentStart = {
   lease?: {
     leaseId: string;
@@ -223,6 +231,7 @@ export type PreclaimedAgentStart = {
   generalSkills?: CloudSkillCatalogSnapshot;
   memoryEnabled?: boolean;
   worldMemoryEmpty?: boolean;
+  driveEmpty?: boolean;
   agentLogEmpty?: boolean;
   emptyHistoryTurnState?: ResolvedTurnState;
 };

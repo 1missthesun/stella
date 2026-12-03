@@ -403,6 +403,7 @@ export interface BuildSessionInternals {
     adoptedSession?: { sessionId: string; cliVersion: string; hydrated?: true };
     nativeRestored: boolean;
     deferredClearStateRoot?: string;
+    consumedPrewarmedKeeper?: true;
   }>;
   runAgentAttempt(args: {
     turn: TurnRequest;

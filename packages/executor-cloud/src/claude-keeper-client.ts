@@ -25,12 +25,20 @@ export const claudeKeeperSocketPath = (threadId: string): string =>
     `${createHash("sha256").update(threadId).digest("hex").slice(0, 32)}.sock`,
   );
 
+export const claudeKeeperPrewarmMarkerPath = (threadId: string): string =>
+  `${claudeKeeperSocketPath(threadId)}.prewarm.json`;
+
 type Exit = { code: number | null; signal: string | null; stderr: string };
 
 export type ClaudeKeeperClient = {
   attach(
     request: Extract<ClaudeKeeperRequest, { t: "attach" }>,
-  ): Promise<{ reused: boolean; fresh: ClaudeKeeperFreshReason; differs?: string[] }>;
+  ): Promise<{
+    reused: boolean;
+    fresh: ClaudeKeeperFreshReason;
+    differs?: string[];
+    prewarmed?: true;
+  }>;
   write(data: string): void;
   park(stateRoot: string): Promise<void>;
   release(state: ClaudeKeeperState): Promise<void>;
@@ -167,13 +175,19 @@ const client = (socket: net.Socket, socketPath: string): ClaudeKeeperClient => {
   return {
     attach: (request) =>
       withTimeout(
-        expect<{ reused: boolean; fresh: ClaudeKeeperFreshReason; differs?: string[] }>(request, (event) =>
+        expect<{
+          reused: boolean;
+          fresh: ClaudeKeeperFreshReason;
+          differs?: string[];
+          prewarmed?: true;
+        }>(request, (event) =>
           event.t === "attached"
             ? {
                 value: {
                   reused: event.reused,
                   fresh: event.fresh,
                   ...(event.differs ? { differs: event.differs } : {}),
+                  ...(event.prewarmed ? { prewarmed: true as const } : {}),
                 },
               }
             : event.t === "error"

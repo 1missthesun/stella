@@ -227,7 +227,11 @@ for unmounted in $(unshare -Urm sh -c 'for d in "$@"; do umount -l "$d" 2>/dev/n
 done
 probe="$STELLA_SANDBOX_STATE/.sandbox-probe"
 (: > "$probe") 2>/dev/null && rm -f "$probe" || fail state_not_writable
-[ -r "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || fail account_not_readable
+if [ "\${STELLA_SANDBOX_REQUIRE_CREDENTIALS:-1}" = "1" ]; then
+  [ -r "$STELLA_SANDBOX_ACCOUNT/.credentials.json" ] || fail account_not_readable
+else
+  [ -d "$STELLA_SANDBOX_ACCOUNT" ] && [ -r "$STELLA_SANDBOX_ACCOUNT" ] && [ -x "$STELLA_SANDBOX_ACCOUNT" ] || fail account_not_readable
+fi
 [ -w /tmp ] || fail tmp_not_writable
 [ -r "$STELLA_SANDBOX_HOOK" ] || fail hook_not_readable
 [ -r "${SANDBOX_FINGERPRINTS_FILE}" ] || fail fingerprints_not_readable
@@ -271,7 +275,7 @@ const hiddenPaths = async (sandbox: ClaudeSandbox): Promise<string[]> => {
 
 export const probeClaudeSandbox = async (
   sandbox: ClaudeSandbox,
-  hook: { hookScript: string; runtime: string },
+  hook: { hookScript: string; runtime: string; requireCredentials?: boolean },
 ): Promise<string | undefined> => {
   const launch = sandboxedClaudeLaunch(sandbox, "/bin/sh", [
     "-c",
@@ -287,6 +291,7 @@ export const probeClaudeSandbox = async (
         STELLA_SANDBOX_ACCOUNT: sandbox.accountDirectory,
         STELLA_SANDBOX_HOOK: hook.hookScript,
         STELLA_SANDBOX_RUNTIME: hook.runtime,
+        STELLA_SANDBOX_REQUIRE_CREDENTIALS: hook.requireCredentials === false ? "0" : "1",
       },
       timeout: 15_000,
       maxBuffer: 256 * 1024,

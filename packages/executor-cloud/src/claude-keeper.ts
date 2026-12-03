@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import {
   CLAUDE_KEEPER_IDLE_MS,
+  CLAUDE_KEEPER_PREWARM_IDLE_MS,
   type ClaudeKeeperEvent,
   type ClaudeKeeperFreshReason,
   type ClaudeKeeperRequest,
@@ -138,15 +139,23 @@ const startChild = async (
 const sameState = (
   left: ClaudeKeeperState | null,
   right: ClaudeKeeperState | null,
-): boolean =>
-  Boolean(
-    left &&
-      right &&
-      left.mac === right.mac &&
-      left.credentials === right.credentials &&
-      left.files === right.files &&
-      left.folders === right.folders,
+): boolean => {
+  if (!left || !right) return false;
+  if (left.prewarmed) {
+    return Boolean(
+      right.prewarmed &&
+        left.files === right.files &&
+        left.folders === right.folders,
+    );
+  }
+  if (right.prewarmed) return false;
+  return (
+    left.mac === right.mac &&
+    left.credentials === right.credentials &&
+    left.files === right.files &&
+    left.folders === right.folders
   );
+};
 
 const stateDifferences = (
   released: ClaudeKeeperState,
@@ -154,8 +163,13 @@ const stateDifferences = (
 ): string[] => {
   if (!requested) return ["noState"];
   const differs: string[] = [];
-  if (released.mac !== requested.mac) differs.push("mac");
-  if (released.credentials !== requested.credentials) differs.push("credentials");
+  if (Boolean(released.prewarmed) !== Boolean(requested.prewarmed)) {
+    differs.push("prewarmed");
+  }
+  if (!released.prewarmed && !requested.prewarmed) {
+    if (released.mac !== requested.mac) differs.push("mac");
+    if (released.credentials !== requested.credentials) differs.push("credentials");
+  }
   if (released.files !== requested.files) differs.push("files");
   if (released.folders !== requested.folders) differs.push("folders");
   return differs;
@@ -188,11 +202,20 @@ const attach = async (
     fresh = "exited";
   }
   if (current && !current.exited && fresh === "none") {
+    const wasPrewarmed = current.released?.prewarmed === true;
     current.parked = false;
     current.released = null;
     signal(current, "SIGCONT");
-    log("claude_reused", { pid: current.process.pid });
-    send(socket, { t: "attached", reused: true, fresh });
+    log("claude_reused", {
+      pid: current.process.pid,
+      ...(wasPrewarmed ? { prewarmed: true } : {}),
+    });
+    send(socket, {
+      t: "attached",
+      reused: true,
+      fresh,
+      ...(wasPrewarmed ? { prewarmed: true as const } : {}),
+    });
     return;
   }
   await killChild();
@@ -316,8 +339,12 @@ const server = net.createServer((socket) => {
     const current = child;
     if (!current || current.exited || !current.parked || !current.released) {
       shutdown("executor left mid-turn");
+      return;
     }
-    cancelIdleTimer = scheduleTimer(CLAUDE_KEEPER_IDLE_MS, () => shutdown("idle"));
+    const idleMs = current.released.prewarmed
+      ? CLAUDE_KEEPER_PREWARM_IDLE_MS
+      : CLAUDE_KEEPER_IDLE_MS;
+    cancelIdleTimer = scheduleTimer(idleMs, () => shutdown("idle"));
   });
 });
 

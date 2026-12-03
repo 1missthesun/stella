@@ -251,6 +251,33 @@ const parsePublishedExecutorResult = (text: string): AgentExecutorResult => {
   return result;
 };
 
+export const buildCloudGeneralAgentSystemPrompt = (options: {
+  rulesSection?: string;
+  threadId?: string;
+  parentThreadId?: string;
+}): string =>
+  [
+    renderCloudAgentPrompt("agents/general.md", {
+      names: [
+        ...cloudGeneralToolNames().filter((name) => name !== "write_stdin"),
+        CLOUD_AGENT_MOVE_TOOL,
+        CLOUD_AGENT_MESSAGE_TOOL,
+      ],
+      history: true,
+    }),
+    ...(options.rulesSection ? [options.rulesSection] : []),
+    ...(options.threadId
+      ? [
+          agentIdentityText({
+            threadId: options.threadId,
+            ...(options.parentThreadId && options.parentThreadId !== options.threadId
+              ? { startedBy: { threadId: options.parentThreadId } }
+              : {}),
+          }),
+        ]
+      : []),
+  ].join("\n\n");
+
 export const waitForCloudAgentTurnResultText = async (
   session: Pick<ExecutionSession, "readFile">,
   resultPath: string,
@@ -1732,6 +1759,7 @@ export const attachAgentWorld = async (
   adoptedSession?: { sessionId: string; cliVersion: string; hydrated?: true };
   nativeRestored: boolean;
   deferredClearStateRoot?: string;
+  consumedPrewarmedKeeper?: true;
 }> => {
   const { turn, execution: turnExecution, sandbox } = args;
   const worldRoot = WORLD_ROOT;
@@ -1807,6 +1835,7 @@ export const attachAgentWorld = async (
   let nativeRestoreMs = 0;
   let clearStateMs = 0;
   let deferredClearStateRoot: string | undefined;
+  let consumedPrewarmedKeeper = false;
   let nativeRestore: "current" | "restored" | undefined;
   let adoptedSession: { sessionId: string; cliVersion: string; hydrated?: true } | undefined;
   const orchestratorSpec =
@@ -1824,8 +1853,19 @@ export const attachAgentWorld = async (
     const hydrateSession = orchestratorSpec?.hydrateSession;
     const adopt = orchestratorSpec?.startFresh || hydrateSession ? undefined : orchestratorSpec?.adoptSession;
     if (!hydrateSession && !adopt) {
-      // Fold `rm -rf stateRoot` into runAgentAttempt's single prepareFiles RPC.
-      deferredClearStateRoot = stateRoot;
+      // Preserve the pre-booted Claude keeper's stateRoot inode when this fresh turn matches
+      // the spare's prewarmed thread; executor verifies its root-owned prewarm digest before reuse.
+      const prewarmedMatches =
+        turn.agentRole !== "orchestrator" &&
+        Boolean(turn.threadId) &&
+        args.history.length === 0 &&
+        session.sessionHints?.keeperThreadId === turn.threadId;
+      if (prewarmedMatches) {
+        consumedPrewarmedKeeper = true;
+      } else {
+        // Fold `rm -rf stateRoot` into runAgentAttempt's single prepareFiles RPC.
+        deferredClearStateRoot = stateRoot;
+      }
     } else {
       const clear = async () => {
         const clearStarted = performance.now();
@@ -1927,6 +1967,7 @@ export const attachAgentWorld = async (
     ...(adoptedSession ? { adoptedSession } : {}),
     nativeRestored: nativeArchive !== undefined,
     ...(deferredClearStateRoot ? { deferredClearStateRoot } : {}),
+    ...(consumedPrewarmedKeeper ? { consumedPrewarmedKeeper: true as const } : {}),
   };
 };
 
@@ -2022,6 +2063,7 @@ export const runAgentAttempt = async (
     adoptedSession,
     nativeRestored,
     deferredClearStateRoot,
+    consumedPrewarmedKeeper,
   } = world;
   const sandboxReadyEvent = (args.startedEvent ?? Promise.resolve(0)).then(
     () =>
@@ -2148,27 +2190,11 @@ export const runAgentAttempt = async (
 
     let roleInput: CloudCliTurnRoleInput = {
       role: "agent",
-      systemPrompt: [
-        renderCloudAgentPrompt("agents/general.md", {
-          names: [
-            ...cloudGeneralToolNames().filter((name) => name !== "write_stdin"),
-            CLOUD_AGENT_MOVE_TOOL,
-            CLOUD_AGENT_MESSAGE_TOOL,
-          ],
-          history: true,
-        }),
-        ...(rulesSection ? [rulesSection] : []),
-        ...(turn.threadId
-          ? [
-              agentIdentityText({
-                threadId: turn.threadId,
-                ...(turn.parentThreadId && turn.parentThreadId !== turn.threadId
-                  ? { startedBy: { threadId: turn.parentThreadId } }
-                  : {}),
-              }),
-            ]
-          : []),
-      ].join("\n\n"),
+      systemPrompt: buildCloudGeneralAgentSystemPrompt({
+        rulesSection,
+        threadId: turn.threadId,
+        parentThreadId: turn.parentThreadId,
+      }),
       ...(devicesSection ? { turnContext: devicesSection } : {}),
     };
     if (orchestrator) {
@@ -2196,6 +2222,7 @@ export const runAgentAttempt = async (
       attemptGeneration: turn.attemptGeneration,
       prompt: turn.prompt,
       workspaceRestored: Boolean(args.turnStateWorkspaceRestore),
+      ...(turn.preclaimed?.driveEmpty ? { driveEmpty: true } : {}),
       nativeStateIntegrityKey,
       ...(nativeStatePreviousIntegrityKeys.length > 0
         ? { nativeStatePreviousIntegrityKeys }
@@ -2251,7 +2278,12 @@ export const runAgentAttempt = async (
           ]
         : []),
     ];
-    await session.prepareFiles({ removePaths, dirs, files });
+    await session.prepareFiles({
+      removePaths,
+      dirs,
+      files,
+      ...(consumedPrewarmedKeeper ? { clearKeeperThread: true } : {}),
+    });
     turnExecution.assertActive();
     setupStep("prepareFiles");
     const markerKey = agentExecutionMarkerKey(

@@ -31,6 +31,12 @@ if (process.argv.includes("--warm")) {
   process.exit(0);
 }
 
+if (process.argv.includes("--warm-spare")) {
+  const { runWarmSpareCli } = await import("./prewarm-claude-keeper.js");
+  await runWarmSpareCli(process.argv);
+  process.exit(0);
+}
+
 if (process.argv.includes("--attached-tool-host")) {
   const { runAttachedToolHostCli } = await import("./cli-attached-tool-host.js");
   await runAttachedToolHostCli(process.argv);

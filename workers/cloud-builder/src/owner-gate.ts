@@ -126,6 +126,7 @@ import {
   type UserAskRouteInput,
 } from "./owner-store/domains/user-asks.js";
 import {
+  claudeCloudAccount,
   ensureTestClaudeCloudAccount,
   snapshotEngines,
 } from "./owner-store/domains/engines.js";
@@ -213,6 +214,7 @@ import type {
   OwnerGateDispatchResult,
   OwnerGateStatusResult,
   AgentSpareClaim,
+  AgentSpareClaudePrewarm,
   AgentSpareReturnDisposition,
 } from "./owner-gate/types.js";
 import {
@@ -1682,6 +1684,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     ownerGeneration: string;
     existing: boolean;
     ready: boolean;
+    claudePrewarm?: AgentSpareClaudePrewarm;
   } | null> {
     this.ensureSchema();
     const now = input.now ?? Date.now();
@@ -1690,6 +1693,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const kv = this.ctx.storage.kv;
     const usedAt = kv.get<number>(AGENT_CONTAINER_USED_KEY);
     if (usedAt === undefined || now - usedAt > AGENT_SPARE_RECENT_USE_MS) return null;
+    await this.ensureTestClaude();
     const storeCtx = this.ownerStore().context(null, now);
     if (!PLAN_CATALOG[billingPlan(storeCtx).plan].cloudContainers) return null;
     if (input.turn === true) kv.put(AGENT_SPARE_TURN_AT_KEY, now);
@@ -1710,6 +1714,29 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ready: current.readyAt !== undefined,
       };
     }
+    let claudePrewarm: AgentSpareClaudePrewarm | undefined;
+    try {
+      const engines = snapshotEngines(storeCtx.db, {
+        cloudSandbox: true,
+        ownerMode: ownerModeEnabled(this.env),
+      });
+      if (engines.execution.engine === "anthropic" && !engines.cloudClaudeLoginEnded) {
+        const acct = await claudeCloudAccount(storeCtx);
+        if ("key" in acct) {
+          let memoryEnabled = true;
+          try {
+            memoryEnabled = readMemoryPolicy(storeCtx.db, ownerGeneration).memoryEnabled;
+          } catch {}
+          claudePrewarm = {
+            accountKey: acct.key,
+            model: engines.execution.model,
+            reasoningEffort: engines.execution.reasoningEffort,
+            memoryEnabled,
+            worldMemoryEmpty: this.isWorldMemoryEmpty(),
+          };
+        }
+      }
+    } catch {}
     const threadId = input.threadId?.trim() || undefined;
     kv.put(AGENT_SPARE_KEY, {
       sandboxId: candidate,
@@ -1722,6 +1749,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       ownerGeneration,
       existing: false,
       ready: false,
+      ...(claudePrewarm ? { claudePrewarm } : {}),
     };
   }
 
@@ -2074,13 +2102,22 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         : undefined;
     const devices = this.devicesFromSnapshot(snapshot, now);
     let memoryEnabled: boolean | undefined;
+    let driveEmpty: boolean | undefined;
     try {
-      memoryEnabled = readMemoryPolicy(
-        store.context(null, now).db,
-        snapshot.ownerGeneration,
-      ).memoryEnabled;
+      const db = store.context(null, now).db;
+      try {
+        memoryEnabled = readMemoryPolicy(db, snapshot.ownerGeneration).memoryEnabled;
+      } catch {
+        memoryEnabled = undefined;
+      }
+      try {
+        driveEmpty = db.one<{ present: number }>("SELECT 1 AS present FROM drive_files LIMIT 1") === null;
+      } catch {
+        driveEmpty = undefined;
+      }
     } catch {
       memoryEnabled = undefined;
+      driveEmpty = undefined;
     }
     let agentLogEmpty: boolean | undefined;
     if (agentLogResp?.ok && agentLogResp.value) {
@@ -2109,6 +2146,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         ...(generalSkills ? { generalSkills } : {}),
         ...(memoryEnabled !== undefined ? { memoryEnabled } : {}),
         ...(worldMemoryEmpty ? { worldMemoryEmpty: true } : {}),
+        ...(driveEmpty ? { driveEmpty: true } : {}),
         ...(agentLogEmpty ? { agentLogEmpty: true } : {}),
         ...(emptyHistoryTurnState ? { emptyHistoryTurnState } : {}),
       },

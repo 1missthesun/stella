@@ -33,9 +33,12 @@ import {
 import { executorSessionEnvironment } from "../executor-session-env.js";
 import { sandboxClient } from "../sandbox-client.js";
 import {
+  SANDBOX_EXECUTOR,
   SANDBOX_PAGE_CACHE_WARM_COMMAND,
   SANDBOX_PAGE_CACHE_WARM_SYNC_COMMAND,
 } from "../sandbox-code.js";
+import { agentRulesSection } from "./agent-rules.js";
+import { buildCloudGeneralAgentSystemPrompt } from "./container-turn.js";
 import { builderServiceSecret } from "../secret-rotation.js";
 import { snapshotAllowsCloudSandbox } from "../owner-gate.js";
 import { agentSandboxId, agentTurnSessionId, WORLD_ROOT, worldName } from "../workspace.js";
@@ -63,7 +66,11 @@ import {
 } from "./shared/keys.js";
 import type { AgentExecutionMarker, TurnRequest } from "./shared/types.js";
 import { ownerGateStub } from "../rpc-release.js";
-import type { AgentSpareClaim, AgentSpareReturnDisposition } from "../owner-gate/types.js";
+import type {
+  AgentSpareClaim,
+  AgentSpareClaudePrewarm,
+  AgentSpareReturnDisposition,
+} from "../owner-gate/types.js";
 import { conversationWorldName } from "../slack/scope.js";
 
 export type SessionSandboxHost = Pick<
@@ -243,6 +250,7 @@ type ReservedAgentSpare = {
   ownerGeneration: string;
   existing: boolean;
   ready: boolean;
+  claudePrewarm?: AgentSpareClaudePrewarm;
 };
 
 const AGENT_SPARE_BOOT_DEADLINE_MS = 25_000;
@@ -376,11 +384,26 @@ const bootAgentSpare = async (
 
   let worldMaterialized = false;
   let skillsMaterialized = false;
-  const pageCacheWarm = withInfrastructureDeadline(
-    spare.exec(SANDBOX_PAGE_CACHE_WARM_SYNC_COMMAND),
-    15_000,
-    "Spare page-cache warm did not settle.",
-  ).catch(() => undefined);
+  let materializedSkills:
+    | Awaited<ReturnType<typeof materializeCloudSkillSnapshot>>
+    | undefined;
+  const pageCacheWarm = reserved.claudePrewarm
+    ? Promise.resolve()
+    : withInfrastructureDeadline(
+        spare.exec(SANDBOX_PAGE_CACHE_WARM_SYNC_COMMAND),
+        15_000,
+        "Spare page-cache warm did not settle.",
+      ).catch(() => undefined);
+  const rulesSectionPromise = reserved.claudePrewarm
+    ? agentRulesSection(
+        env,
+        { ownerId, ownerGeneration: reserved.ownerGeneration },
+        {
+          memoryEnabled: reserved.claudePrewarm.memoryEnabled,
+          worldMemoryEmpty: reserved.claudePrewarm.worldMemoryEmpty,
+        },
+      ).catch(() => undefined)
+    : Promise.resolve(undefined);
 
   const worldAndSkills = (async () => {
     const publicOrigin = (env.CLOUD_BUILDER_PUBLIC_URL ?? "").trim();
@@ -413,13 +436,83 @@ const bootAgentSpare = async (
         await session
           .markSkillsMaterialized?.(skillsCatalogDigest(catalog))
           .catch(() => undefined);
+        materializedSkills = materialized;
         skillsMaterialized = true;
       } catch {
       }
     }
   })();
 
-  await Promise.all([pageCacheWarm, worldAndSkills, warmBuildSession]);
+  const [, , , rulesSection] = await Promise.all([
+    pageCacheWarm,
+    worldAndSkills,
+    warmBuildSession,
+    rulesSectionPromise,
+  ]);
+  let keeperWarmed = false;
+  let worldIndexReady = false;
+  let keeperReason: string | undefined;
+  let warmSpareMs = 0;
+  if (worldMaterialized || (threadId && reserved.claudePrewarm)) {
+    const warmSpareStarted = performance.now();
+    try {
+      const warmInputPath = "/home/stella-host-state/claude-keepers/prewarm-input.json";
+      const warmInput = {
+        worldIndex: worldMaterialized,
+        ...(threadId && reserved.claudePrewarm
+          ? {
+              claude: {
+                threadId,
+                accountKey: reserved.claudePrewarm.accountKey,
+                model: reserved.claudePrewarm.model,
+                reasoningEffort: reserved.claudePrewarm.reasoningEffort,
+                systemPrompt: buildCloudGeneralAgentSystemPrompt({
+                  rulesSection,
+                  threadId,
+                }),
+                ...(materializedSkills ? { skills: materializedSkills } : {}),
+              },
+            }
+          : {}),
+      };
+      await session.prepareFiles({
+        dirs: [{ path: "/home/stella-host-state/claude-keepers", mode: "700" }],
+        files: [
+          {
+            path: warmInputPath,
+            content: JSON.stringify(warmInput),
+            mode: "600",
+          },
+        ],
+      });
+      const warmed = await withInfrastructureDeadline(
+        session.exec(`${SANDBOX_EXECUTOR} --warm-spare ${warmInputPath}`, {
+          timeout: 20_000,
+        }),
+        20_000,
+        "Spare executor prewarm did not settle.",
+      );
+      if (warmed.success) {
+        const lastLine = warmed.stdout.trim().split("\n").at(-1) ?? "";
+        const parsed = JSON.parse(lastLine) as {
+          worldIndexReady?: boolean;
+          keeperWarmed?: boolean;
+          reason?: string;
+        };
+        worldIndexReady = parsed.worldIndexReady === true;
+        keeperWarmed = parsed.keeperWarmed === true;
+        keeperReason = parsed.reason;
+        if (keeperWarmed && threadId) {
+          await session.markClaudeKeeperWarmed?.(threadId).catch(() => undefined);
+        }
+      } else {
+        keeperReason = `exit_${warmed.exitCode}:${warmed.stderr.trim().slice(-160)}`;
+      }
+    } catch (error) {
+      keeperReason = errorMessage(error).slice(0, 160);
+    }
+    warmSpareMs = Math.round(performance.now() - warmSpareStarted);
+  }
   await spare.deleteSession(warmSessionId).catch(() => undefined);
   await ownerGateStub(env.OWNER_GATES, ownerId)
     .markAgentSpareReady({ sandboxId })
@@ -429,7 +522,11 @@ const bootAgentSpare = async (
     source,
     alreadyRunning: false,
     worldMaterialized,
+    worldIndexReady,
     skillsMaterialized,
+    keeperWarmed,
+    ...(keeperReason ? { keeperReason } : {}),
+    warmSpareMs,
     threadWarmed: Boolean(threadId),
     startMs: Math.round(performance.now() - started),
   });

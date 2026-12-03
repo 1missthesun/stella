@@ -1,5 +1,5 @@
 import type { CloudTurnAttemptPaths } from "@stella/contracts/cloud-turn-attempt";
-import { claudeTaskStepIngester, resolveClaudeCodeToolSet } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
+import { claudeTaskStepIngester } from "@stella/runtime/kernel/integrations/claude-code-native-tools.js";
 import {
   readFile,
   mkdir,
@@ -59,18 +59,12 @@ import {
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
-import { CODE_TOOL_CLOUD_AGENT_DESCRIPTION } from "@stella/runtime/kernel/tools/defs/code-def.js";
-import {
-  REQUEST_SECURE_INPUT_CLOUD_DESCRIPTION,
-  USE_SECURE_VALUE_CLOUD_DESCRIPTION,
-  USE_SECURE_VALUE_CLOUD_PARAMETERS,
-} from "@stella/runtime/kernel/tools/defs/secure-input.js";
-import { CLOUD_AGENT_MOVE_TOOL, cloudAgentMoveTool, runCloudAgentMove } from "./cloud-agent-move.js";
-import { cloudAgentBrief, cloudAgentHandoffTool, createCloudAgentHandoff } from "./cloud-agent-handoff.js";
+import { resolveCloudAgentToolCatalog } from "./cloud-agent-tools-catalog.js";
+import { CLOUD_AGENT_MOVE_TOOL, runCloudAgentMove } from "./cloud-agent-move.js";
+import { cloudAgentBrief, createCloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
 import {
   CLOUD_AGENT_MESSAGE_TOOL,
-  cloudAgentMessageTool,
   createCloudAgentMessenger,
 } from "./cloud-agent-message.js";
 import { WAKERS_MAX, isTeammateWaker, starterMessageSender, unansweredTeammates } from "@stella/contracts/agent-waiting";
@@ -355,6 +349,7 @@ export const runAgentTurn = (
             prompt: input.prompt,
             workspaceRoot: driveWorkspace.root,
             workspaceRestored: input.workspaceRestored,
+            ...(input.driveEmpty === true ? { driveEmpty: true } : {}),
             stateDir: driveWorkspace.stateDir,
             owner: CLOUD_TOOL_PROCESS_IDENTITY,
             post: postJson,
@@ -535,18 +530,7 @@ export const runAgentTurn = (
       );
 
       markTurnStep("toolHostCreated");
-      const byName = new Map(
-        toolHost
-          .getToolCatalog("general", { agentEngine: "claude_code_local" })
-          .map((tool) => [tool.name, tool]),
-      );
-      const claudeToolSet = resolveClaudeCodeToolSet({
-        role: "worker",
-        catalog: cloudGeneralToolNames()
-          .map((name) => byName.get(name))
-          .filter((tool): tool is ToolMetadata => Boolean(tool)),
-        builtinsOff: false,
-      });
+      const { claudeToolSet, cloudToolMetadata } = resolveCloudAgentToolCatalog(toolHost);
       const context: ToolContext = cloudAgentToolContext({
         threadId: input.threadId,
         workspaceRoot,
@@ -576,24 +560,6 @@ export const runAgentTurn = (
       });
       const history = input.history ?? [];
       const brief = cloudAgentBrief(history, input.prompt, history[0]?.seq === 1);
-      const cloudToolMetadata = [
-        ...claudeToolSet.tools.map((tool) =>
-          tool.name === "code"
-            ? { ...tool, description: CODE_TOOL_CLOUD_AGENT_DESCRIPTION }
-            : tool.name === "request_secure_input"
-              ? { ...tool, description: REQUEST_SECURE_INPUT_CLOUD_DESCRIPTION }
-              : tool.name === "use_secure_value"
-                ? {
-                    ...tool,
-                    description: USE_SECURE_VALUE_CLOUD_DESCRIPTION,
-                    parameters: USE_SECURE_VALUE_CLOUD_PARAMETERS as ToolMetadata["parameters"],
-                  }
-                : tool,
-        ),
-        cloudAgentMoveTool,
-        cloudAgentMessageTool,
-        cloudAgentHandoffTool,
-      ];
       const executeCloudTool = async (
         toolCallId: string,
         name: string,

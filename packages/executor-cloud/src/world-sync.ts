@@ -744,6 +744,12 @@ const timed = async <T>(
 export const worldBaseEstablished = async (root: string): Promise<boolean> =>
   (await readIndex(statePaths(root).index))?.complete === true;
 
+export const ensureWorldBaseIndex = async (root: string): Promise<void> => {
+  await withWorldSyncLock(root, async () => {
+    await establishedBase(root);
+  });
+};
+
 export const pullWorldProjection = async (args: {
   root: string;
   access: WorldSyncAccess;

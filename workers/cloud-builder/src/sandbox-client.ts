@@ -81,6 +81,7 @@ export interface ExecutionSession {
   fetchPort?(request: SandboxPortFetchRequest): Promise<SandboxPortFetchResponse>;
   markWorldMaterialized?(world: string): Promise<void>;
   markSkillsMaterialized?(digest: string): Promise<void>;
+  markClaudeKeeperWarmed?(threadId: string): Promise<void>;
 }
 
 export interface SandboxHandle extends Omit<ExecutionSession, "id"> {
@@ -208,6 +209,9 @@ const scoped = (
     },
     markSkillsMaterialized: async (digest) => {
       await stub.markSkillsMaterialized(digest).catch(() => undefined);
+    },
+    markClaudeKeeperWarmed: async (threadId) => {
+      await stub.markClaudeKeeperWarmed(threadId).catch(() => undefined);
     },
   };
 };

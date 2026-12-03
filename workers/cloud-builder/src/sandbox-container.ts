@@ -134,6 +134,8 @@ export type SandboxPrepareFilesRequest = {
   removePaths?: string[];
   dirs?: Array<{ path: string; mode?: string; owner?: string }>;
   files?: Array<{ path: string; content: string; mode?: string; onlyIfChanged?: boolean }>;
+  /** Clears the one-shot prewarmed Claude keeper hint so a retry of a failed Turn 1 cleans stateRoot. */
+  clearKeeperThread?: boolean;
 };
 
 export type SandboxNormalizeWorkspace = {
@@ -144,6 +146,7 @@ export type SandboxNormalizeWorkspace = {
 export type SandboxSessionHints = {
   worldMaterialized: boolean;
   skillsDigest: string | null;
+  keeperThreadId: string | null;
 };
 
 export type SandboxPortFetchRequest = {
@@ -215,6 +218,7 @@ const BOOTED_EGRESS_KEY = "bootedEgress";
 const NORMALIZED_ROOTS_KEY = "normalizedRoots";
 const MATERIALIZED_WORLD_KEY = "materializedWorld";
 const MATERIALIZED_SKILLS_KEY = "materializedSkillsDigest";
+const KEEPER_THREAD_KEY = "claudeKeeperThreadId";
 const PREPARE_FILES_INLINE_MAX_CHARS = 84_000;
 
 const utf8ToBase64 = (value: string): string => {
@@ -434,6 +438,7 @@ export class Sandbox extends DurableObject<Env> {
   #normalizedRoots = new Set<string>();
   #materializedWorld: string | null = null;
   #materializedSkillsDigest: string | null = null;
+  #keeperThreadId: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -450,6 +455,8 @@ export class Sandbox extends DurableObject<Env> {
         ctx.storage.kv.get<string>(MATERIALIZED_WORLD_KEY) ?? null;
       this.#materializedSkillsDigest =
         ctx.storage.kv.get<string>(MATERIALIZED_SKILLS_KEY) ?? null;
+      this.#keeperThreadId =
+        ctx.storage.kv.get<string>(KEEPER_THREAD_KEY) ?? null;
       const boot = ctx.storage.kv.get<SandboxBoot>("boot");
       if (boot) {
         // Cleared however it settles: #stopReleased waits in a loop until #booting is null, and a
@@ -465,6 +472,7 @@ export class Sandbox extends DurableObject<Env> {
       ctx.storage.kv.delete(NORMALIZED_ROOTS_KEY);
       ctx.storage.kv.delete(MATERIALIZED_WORLD_KEY);
       ctx.storage.kv.delete(MATERIALIZED_SKILLS_KEY);
+      ctx.storage.kv.delete(KEEPER_THREAD_KEY);
     }
   }
 
@@ -472,9 +480,11 @@ export class Sandbox extends DurableObject<Env> {
     this.#normalizedRoots.clear();
     this.#materializedWorld = null;
     this.#materializedSkillsDigest = null;
+    this.#keeperThreadId = null;
     this.ctx.storage.kv.delete(NORMALIZED_ROOTS_KEY);
     this.ctx.storage.kv.delete(MATERIALIZED_WORLD_KEY);
     this.ctx.storage.kv.delete(MATERIALIZED_SKILLS_KEY);
+    this.ctx.storage.kv.delete(KEEPER_THREAD_KEY);
   }
 
   get #container(): Container {
@@ -1975,6 +1985,7 @@ export class Sandbox extends DurableObject<Env> {
     let hints: SandboxSessionHints = {
       worldMaterialized: false,
       skillsDigest: null,
+      keeperThreadId: null,
     };
     await this.#active(async () => {
       await this.#ensure(boot);
@@ -1993,6 +2004,7 @@ export class Sandbox extends DurableObject<Env> {
       hints = {
         worldMaterialized: Boolean(boot.world && this.#materializedWorld === boot.world),
         skillsDigest: this.#materializedSkillsDigest,
+        keeperThreadId: this.#keeperThreadId,
       };
     });
     await this.putSession(config);
@@ -2010,6 +2022,13 @@ export class Sandbox extends DurableObject<Env> {
     if (this.ctx.container?.running) {
       this.#materializedSkillsDigest = digest;
       this.ctx.storage.kv.put(MATERIALIZED_SKILLS_KEY, digest);
+    }
+  }
+
+  async markClaudeKeeperWarmed(threadId: string): Promise<void> {
+    if (this.ctx.container?.running) {
+      this.#keeperThreadId = threadId;
+      this.ctx.storage.kv.put(KEEPER_THREAD_KEY, threadId);
     }
   }
 
@@ -2045,6 +2064,10 @@ export class Sandbox extends DurableObject<Env> {
   ): Promise<{ success: true }> {
     return await this.#active(async () => {
       await this.#ensure(boot);
+      if (request.clearKeeperThread && this.#keeperThreadId !== null) {
+        this.#keeperThreadId = null;
+        this.ctx.storage.kv.delete(KEEPER_THREAD_KEY);
+      }
       const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
       const preCommands: string[] = [];
       const createdDirs = new Set<string>();

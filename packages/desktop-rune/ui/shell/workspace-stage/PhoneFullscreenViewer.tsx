@@ -8,7 +8,7 @@ import { DOCKED, fileViewer, VIEWER_SELECTION_SURFACE, type ViewerSurface } from
 import type { FileEntry } from "@/features/workspace-display/files-index";
 import { useViewerItem, viewerItems } from "@/features/workspace-display/viewer-items";
 import type { DisplayTab } from "@/features/workspace-display/types";
-import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
+import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useLocale, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
@@ -511,6 +511,7 @@ function FloatingThumbBar({
   const t = useT();
   const { actions } = useViewerItem(item.id);
   const drivePath = item.payload?.cloudDrivePath ?? null;
+  const driveOwner = item.payload?.cloudDriveOwner ?? null;
   const path = drivePath ?? payloadPath(item.payload);
   const filePath = drivePath ? null : localFilePath(item.payload);
   const attachment = useViewerChatAttachment(item);
@@ -552,8 +553,11 @@ function FloatingThumbBar({
   const share = useCallback(() => {
     closeMenu();
     if (sharing) return;
+    // A paired computer's Drive file is shared from its own bytes: the same path in this account's Drive is another file.
     const link = drivePath
-      ? publicDriveLink(drivePath)
+      ? driveOwner
+        ? publicPeerDriveLink(drivePath, driveOwner)
+        : publicDriveLink(drivePath)
       : filePath
         ? publicFileLink(filePath, null).catch(async () => publicFileLink(filePath, await readFileBlob(filePath)))
         : null;
@@ -570,7 +574,7 @@ function FloatingThumbBar({
         setSharing(false);
       }
     })();
-  }, [closeMenu, drivePath, filePath, onStatus, sharing]);
+  }, [closeMenu, driveOwner, drivePath, filePath, onStatus, sharing]);
 
   const openInBrowser = useCallback(() => {
     closeMenu();
@@ -581,11 +585,11 @@ function FloatingThumbBar({
     }
     if (!drivePath) return;
     setOpening(true);
-    void publicDriveLink(drivePath)
+    void (driveOwner ? publicPeerDriveLink(drivePath, driveOwner) : publicDriveLink(drivePath))
       .then((url) => openExternalUrl(url))
       .catch((err) => onStatus(errorText(err, "Couldn't open")))
       .finally(() => setOpening(false));
-  }, [closeMenu, drivePath, item.payload?.kind, onStatus, opening, path]);
+  }, [closeMenu, driveOwner, drivePath, item.payload?.kind, onStatus, opening, path]);
 
   const copyBody = useCallback(async () => {
     closeMenu();

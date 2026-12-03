@@ -1,16 +1,13 @@
 import {
   AGENT_MODELS,
-  DEEPSEEK_V4_1_FLASH_MODEL,
-  DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS,
   getModeConfig,
-  GPT_6_1_TERRA_MODEL,
-  GPT_6_1_TERRA_PROVIDER_OPTIONS,
   getModelConfig,
   isModelMode,
   isStellaModelAllowedForAudience,
   listManagedModelIds,
   LOCKED_AGENT_TYPES,
   MANAGED_MODEL_API_OVERRIDES,
+  MANAGED_MODEL_PROVIDER_OPTIONS,
   MANAGED_MODEL_GATEWAY_OVERRIDES,
   MANAGED_MODEL_MAX_OUTPUT_TOKENS,
   resolveManagedModelRouteAlias,
@@ -175,13 +172,9 @@ export const resolveStellaModelConfigForSelection = (
       config: {
         ...getModelConfig(agentType, audience),
         model,
-        ...(model === DEEPSEEK_V4_1_FLASH_MODEL
-          ? {
-              providerOptions: structuredClone(DEEPSEEK_V4_1_FLASH_PROVIDER_OPTIONS),
-            }
-          : model === GPT_6_1_TERRA_MODEL
-            ? { providerOptions: structuredClone(GPT_6_1_TERRA_PROVIDER_OPTIONS) }
-            : {}),
+        ...(MANAGED_MODEL_PROVIDER_OPTIONS[model]
+          ? { providerOptions: structuredClone(MANAGED_MODEL_PROVIDER_OPTIONS[model]) }
+          : {}),
         managedGatewayProvider:
           MANAGED_MODEL_GATEWAY_OVERRIDES[model] ??
           inferManagedGatewayProviderFromModel(model),

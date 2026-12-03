@@ -8,7 +8,7 @@ import { useT } from "@/shared/i18n";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
 import { SHARE_MAX_HTML_BYTES } from "@stella/contracts/backend/shares";
 import { DisplayFileSourceContext, type DisplayFileSource } from "@/shared/hooks/display-file-source";
-import { Icon, Icons, Popover, withStroke, type IconData } from "../../../kit";
+import { Icon, Icons, Popover, Spinning, withStroke, type IconData } from "../../../kit";
 import { derive, fontSize, look, mixOklch, radius, useTokens, type Tokens } from "../../../theme";
 import type { ViewerShareTarget } from "../../workspace-stage/viewer-share";
 
@@ -104,7 +104,11 @@ const useCopyLink = () => {
 
 function GlyphIcon({ icon, size, strokeWidth, color, hoverColor, spin }: { icon: IconData; size: number; strokeWidth: number; color: string; hoverColor: string; spin?: number }) {
   const data = withStroke(icon, strokeWidth);
-  return <icon svg={data.body} name={data.name} view={data.view} size={size} color={color} hoverColor={hoverColor} spin={spin} />;
+  return (
+    <Spinning spin={spin} size={size}>
+      <icon svg={data.body} name={data.name} view={data.view} size={size} color={color} hoverColor={hoverColor} />
+    </Spinning>
+  );
 }
 
 /** `.canvas-share__btn`: a frosted pill; `--primary` tints the border, `--icon` is a 28pt circle. */

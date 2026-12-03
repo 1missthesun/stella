@@ -10,4 +10,4 @@ export { Switch, type SwitchProps } from "./Switch";
 export { TextField, type TextFieldProps } from "./TextField";
 export { ToastItem, ToastRegion, dismissToast, showToast, type ToastOptions } from "./Toast";
 export { showContextMenu, type ContextMenuItem } from "./contextMenu";
-export { Icon, Icons, withStroke, type IconData } from "./icons";
+export { Icon, Icons, Spinning, withStroke, type IconData } from "./icons";

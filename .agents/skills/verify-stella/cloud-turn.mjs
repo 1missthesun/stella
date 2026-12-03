@@ -159,6 +159,7 @@ let pi;
     if (frame.type === "pi.snapshot") {
       pi.frames += 1;
       pi.state = reducePiChat({ ...pi.state, hasOlder: frame.hasOlder }, [frame.snapshot]);
+      if (frame.snapshot.run) pi.started = true;
       log(JSON.stringify({ pi: "snapshot", entries: frame.snapshot.entries.length, running: Boolean(frame.snapshot.run), hasOlder: frame.hasOlder }));
       for (const entry of frame.snapshot.entries) log(JSON.stringify({ pi: "snapshot-entry", entry: brief(entry) }));
     } else if (frame.type === "pi.events") {
@@ -166,7 +167,7 @@ let pi;
       pi.state = reducePiChat(pi.state, frame.events);
       for (const event of frame.events) {
         if (event.type === "run_start") pi.started = true;
-        if (event.type === "run_end" && pi.started) pi.ended = true;
+        if ((event.type === "run_end" && pi.started) || event.record?.status === "unanswered") pi.ended = true;
       }
       for (const event of frame.events) {
         if (event.type === "message_update") continue;

@@ -44,7 +44,7 @@ import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, splitInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
 import { USER_MESSAGE_TOGGLE_H, UserMessageBody, UserMessageMeasure, type UserMessageSize } from "./UserMessageBody";
-import { useVoiceMorph, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
+import { STAND_IN_INK, useVoiceMorph, VOICE_TEXT_BLUR, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
 import { CHAT_GLIDE } from "./glide";
 import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
@@ -275,8 +275,8 @@ function AttachmentImage({ attachment, index, safeUrl }: { attachment: Attachmen
 
 /** desktop-ui pops a sent bubble from its bottom right (`transform-origin: right bottom`) and a reply from its bottom left. */
 const USER_POP_ORIGIN: [number, number] = [1, 1];
-/** A sent dictation's text fading in once its field has faded out (`useVoiceMorph`). */
-const TEXT_IN = { opacity: 0, dur: 0.2, bounce: 0 } as const;
+/** A sent dictation's text taking its stand-in's place at the same blur and ink, and sharpening. */
+const TEXT_IN = { opacity: STAND_IN_INK, blur: VOICE_TEXT_BLUR, dur: 0.24, bounce: 0 } as const;
 /** A sent dictation's bubble settling from its expected size to its text's (`useVoiceMorph`). */
 const VOICE_RESIZE_MS = 320;
 /** How long a dictated bubble rests at its text's size before it stops being one (its measure may still land late). */
@@ -299,17 +299,16 @@ export const UserMessageRow = memo(
     // (`useSentRowRising`), and fading in would show them through it. It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
     // A dictation sent before its transcript (`voiceSends`): its bubble is laid out at the size
-    // its message is expected to have, plain at first; the dither field fades in only if the
-    // transcript is slow (`useVoiceMorph`), and fades out where it is once it lands; then the text fades in. It stays one bubble throughout: when the guess
+    // its message is expected to have, holding that many words blurred past reading; when the
+    // transcript lands its text takes their place at the same blur and sharpens. It stays one bubble throughout: when the guess
     // was off, it eases to the text's size frame by frame (a chat row snaps the heights inside it,
     // and a layout spring restarted every frame by the height would stall), sized from a copy of
     // its contents laid out beside it but not drawn, while the text keeps its final width.
     const voice = row.voice;
-    // What it was laid out with stays while it fades out, after the row has its text.
     const voiceShape = useLastDefined(row.voiceShape) ?? "";
-    const { wasVoice, showsVoice, waveShown, waveFading } = useVoiceMorph(voice);
+    const { wasVoice, showsVoice } = useVoiceMorph(voice);
     // Its size comes from a copy of its contents measured beside it (`UserMessageMeasure`), of the
-    // text from when the transcript lands: the bubble starts settling while the field fades out, and
+    // text from when the transcript lands: the bubble starts settling as the text sharpens, and
     // its size is known before the text shows.
     const [measure, setMeasure] = useState<UserMessageSize | null>(null);
     // A failed one is never smaller than its Retry.
@@ -456,10 +455,7 @@ export const UserMessageRow = memo(
                       id={row.id}
                       shape={voiceShape}
                       h={sized ? eased.h - surface.user.py * 2 : undefined}
-                      size={sized ? { w: eased.w - surface.user.px * 2, h: eased.h - surface.user.py * 2 } : undefined}
                       overflows={measure?.overflows}
-                      shown={waveShown}
-                      fading={waveFading}
                       failed={failed}
                       onRetrySize={setRetrySize}
                     />

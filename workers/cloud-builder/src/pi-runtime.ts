@@ -31,8 +31,9 @@ import {
   type Harness,
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
+import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import { dropPiTableSnapshot, keepPiTableSnapshots, snapshotPiTablesBeforeUpgrade } from "./pi-table-snapshot.js";
+import { dropPiTableSnapshot, keepPiTableSnapshots, snapshotPiTablesBeforeUpgrade, stepBackPiTables } from "./pi-table-snapshot.js";
 import {
   appendedEntries,
   onConversationChange,
@@ -1923,6 +1924,7 @@ export class PiConversationRuntime {
       } else if (snapshotPiTablesBeforeUpgrade(this.#options.storage) === "taken") {
         this.#options.log("pi_tables_kept_before_upgrade", {});
       }
+      if (stepBackPiTables(this.#options.storage, CURRENT_SQLITE_SCHEMA_VERSION) === "stepped-back") this.#options.log("pi_tables_stepped_back", {});
       const storage = await openDurableObjectSqliteStorage(this.#options.storage);
       const handoffAt = parseHandoffTokens(this.#options.env.STELLA_HANDOFF_AT_TOKENS);
       let rootId: ConversationId | undefined;

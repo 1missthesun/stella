@@ -16,7 +16,7 @@ import { dirname } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/pi-durable/storage/sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
-import { snapshotBeforePiUpgrade } from "./pi-snapshot.ts";
+import { snapshotBeforePiUpgrade, stepBackPiSchema } from "./pi-snapshot.ts";
 import { takeWriterLock } from "./writer-lock.ts";
 
 const WAL_AUTO_CHECKPOINT_PAGES = 1_000;
@@ -514,6 +514,7 @@ export async function openBunSqliteStorage(path: string): Promise<SqliteStorage>
   const release = path === ":memory:" ? ignore : await takeWriterLock(path);
   try {
     await snapshotBeforePiUpgrade(path);
+    if ((await stepBackPiSchema(path)) === "stepped-back") console.warn(`[pi] ${path}: stepped back from pi-durable 1.8's storage`);
     const database = await openBunSqliteDatabase(path);
     const close = database.close.bind(database);
     database.close = () => close().finally(release);

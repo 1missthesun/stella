@@ -292,6 +292,26 @@ Each conversation then drops its copy the next time it opens
 (`pi_tables_copy_dropped`) and none takes a new one. After that a 1.1.0 build
 can't open an upgraded conversation, so never deploy one again.
 
+### Pi 1.8's storage change (desktop and cloud)
+
+pi-durable 1.8 moves pi's SQLite schema from 2 to 3 the first time it opens a
+store (each desktop chat file under `~/.stella/agent/`, each cloud
+conversation's Durable Object): task kinds, request IDs and document kinds and
+keys become plain text instead of JSON literals. pi-durable 1.5–1.7 refuse a
+schema 3 store, so **a build released before the Pi 1.8 bump cannot open a
+store 1.8 has opened**: rolling back to one fails every chat on that computer
+or conversation.
+
+The way back is the inverse of that migration, not a copy
+(`packages/agent/src/storage/pi-way-back.ts`, run by `openBunSqliteStorage`
+and the cloud's `stepBackPiTables` before pi opens a store). It runs only in a
+build whose pi-durable stops at schema 2 and keeps everything written since
+the upgrade. So a rollback must be a build that has this code with the Pi pin
+put back (revert the Pi 1.8 commit, not the way-back commit); cloud logs
+`pi_tables_stepped_back`, desktop logs `[pi] … stepped back`. Ship the
+way-back commit in a release before the Pi 1.8 bump and plain rollbacks to
+that release work too.
+
 ### Sandbox image and code bundle (cloud-builder)
 
 The sandbox image (`workers/cloud-builder/Dockerfile`) holds the OS, tools,

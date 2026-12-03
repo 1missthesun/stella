@@ -532,7 +532,7 @@ pub fn over(mut e: El, id: u32, p: &Props) -> El {
         for (i, s) in list.0.iter().enumerate().filter(|(_, s)| s.over) {
             e = e.child(layer_slot(id, i, s, p));
         }
-        if LENSED.with(|l| l.borrow().contains(&id))
+        if LENSED.with(|l| l.borrow().values().any(|w| w.contains(&id)))
             && let Some((i, s)) = list.0.iter().enumerate().find(|(_, s)| matches!(s.effect, Effect::Glass { morph: Some(_), .. }))
         {
             e = e.child(slot(id, i, CONTENT_LENS, s.inset, p).effect_backdrop(true).transition(rune::Transition::none()));
@@ -761,6 +761,16 @@ pub struct Comp {
     was_down: bool,
 }
 
+impl Drop for Comp {
+    /// A closed window's ride state goes with it (`try_with`: nothing to do once the thread ends).
+    fn drop(&mut self) {
+        let w = self.window;
+        let _ = RIDDEN.try_with(|r| r.borrow_mut().remove(&w));
+        let _ = SETTLED.try_with(|r| r.borrow_mut().remove(&w));
+        let _ = LENSED.try_with(|r| r.borrow_mut().remove(&w));
+    }
+}
+
 impl Comp {
     pub fn new(window: Option<u32>) -> Comp {
         Comp {
@@ -832,7 +842,8 @@ thread_local! {
     static TRIGGER_SYNC: std::cell::RefCell<HashMap<u32, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
     /// Menus opening with their rows seen through the glass (`CONTENT_LENS`), and the ones whose
     /// slot has to come or go at the next build.
-    static LENSED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+    /// By window (`Comp::window`): each window's compositor keeps its own, as every window shares this thread.
+    static LENSED: std::cell::RefCell<HashMap<Option<u32>, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
     static LENS_SYNC: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Live transforms of unified morphs' content, by element node.
     static CONTENT: std::cell::RefCell<HashMap<u32, std::rc::Rc<ContentLive>>> = std::cell::RefCell::new(HashMap::new());
@@ -840,8 +851,19 @@ thread_local! {
     static CLIPS: std::cell::RefCell<HashMap<u32, std::rc::Rc<ClipLive>>> = std::cell::RefCell::new(HashMap::new());
     /// How much of each riding morph's border and shadows is shown, by menu node (`Ride::chrome`).
     static CHROME: std::cell::RefCell<HashMap<u32, rune::Live<f32>>> = std::cell::RefCell::new(HashMap::new());
-    /// Unified morphs settled open: their content lies as laid out, unclipped.
-    static SETTLED: std::cell::RefCell<HashSet<u32>> = std::cell::RefCell::new(HashSet::new());
+    /// Unified morphs settled open: their content lies as laid out, unclipped. By window.
+    static SETTLED: std::cell::RefCell<HashMap<Option<u32>, HashSet<u32>>> = std::cell::RefCell::new(HashMap::new());
+    /// The `CONTENT`, `CLIPS` and `CHROME` bindings each window moved in its last frame. Windows
+    /// draw in turn on this one thread, so each lets go only of bindings it moved itself: a frame
+    /// in one never resets a menu growing in another.
+    static RIDDEN: std::cell::RefCell<HashMap<Option<u32>, Ridden>> = std::cell::RefCell::new(HashMap::new());
+}
+
+#[derive(Default)]
+struct Ridden {
+    content: HashSet<u32>,
+    clips: HashSet<u32>,
+    chrome: HashSet<u32>,
 }
 
 /// The box a unified morph's content rides in (`view::children`), drawn as the blob: its rect
@@ -858,7 +880,7 @@ fn clip_live(node: u32) -> std::rc::Rc<ClipLive> {
 
 /// Whether the unified morph `node` has settled open (its content no longer rides).
 pub fn ride_settled(node: u32) -> bool {
-    SETTLED.with(|s| s.borrow().contains(&node))
+    SETTLED.with(|s| s.borrow().values().any(|w| w.contains(&node)))
 }
 
 /// Makes `w`, the box holding unified morph `node`'s content, follow its blob while `clipped`
@@ -961,7 +983,7 @@ pub fn ride(e: El, node: u32) -> El {
 /// morph's origin edge (so leading text stays pinned inside the clip), subtly scaled up to 1.0
 /// with the bubble (never inflated > 1.0 by spring overshoot), and eased cleanly in blur and
 /// opacity on both open and close with zero end-of-animation snap.
-fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[Ride]) {
+fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, window: Option<u32>, rides: &[Ride]) {
     let mut live: HashSet<u32> = HashSet::new();
     let mut clips: HashSet<u32> = HashSet::new();
     let mut chromes: HashSet<u32> = HashSet::new();
@@ -1048,10 +1070,26 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
             l.set(k, offset, blur, opacity);
         }
     }
-    CLIPS.with(|m| m.borrow_mut().retain(|n, _| clips.contains(n)));
+    // A binding goes once this window stops moving it and no other window moves it, or once
+    // its element is gone; one nobody has moved yet (built, not yet drawn) waits for its window.
+    let (was, others) = RIDDEN.with(|r| {
+        let mut r = r.borrow_mut();
+        let was = r.insert(window, Ridden { content: live.clone(), clips: clips.clone(), chrome: chromes.clone() }).unwrap_or_default();
+        let mut others = Ridden::default();
+        for (_, o) in r.iter().filter(|(w, _)| **w != window) {
+            others.content.extend(&o.content);
+            others.clips.extend(&o.clips);
+            others.chrome.extend(&o.chrome);
+        }
+        (was, others)
+    });
+    let keeps = |n: &u32, mine: &HashSet<u32>, was: &HashSet<u32>, others: &HashSet<u32>| {
+        mine.contains(n) || (eng.tree.get(*n).is_some() && (others.contains(n) || !was.contains(n)))
+    };
+    CLIPS.with(|m| m.borrow_mut().retain(|n, _| keeps(n, &clips, &was.clips, &others.clips)));
     CHROME.with(|m| {
         m.borrow_mut().retain(|n, l| {
-            let keep = chromes.contains(n);
+            let keep = keeps(n, &chromes, &was.chrome, &others.chrome);
             if !keep {
                 l.set(1.0);
             }
@@ -1060,7 +1098,7 @@ fn move_content(rt: &rune::Runtime<Win>, eng: &crate::engine::Engine, rides: &[R
     });
     CONTENT.with(|m| {
         m.borrow_mut().retain(|n, l| {
-            let keep = live.contains(n);
+            let keep = keeps(n, &live, &was.content, &others.content);
             // Left at rest for whatever still holds it; rows a closing menu let go keep the pose
             // they're leaving in.
             if !keep && eng.tree.get(*n).is_some() {
@@ -1466,6 +1504,7 @@ impl Compositor<Win> for Comp {
         let mut handed: Vec<(u32, u32)> = Vec::new();
         let mut lensing: HashMap<u32, (Shape, f32)> = HashMap::new();
         let frame_dt = f.dt.clamp(1.0 / 120.0, 1.0 / 30.0);
+        let window = self.window;
         crate::engine::read(|eng| {
             // How many isolated layers enclose the record: a glass inside one (a page or sheet mid-fade)
             // refracts that layer's own half-drawn target, not the scene behind it, so what it sees
@@ -1906,7 +1945,7 @@ impl Compositor<Win> for Comp {
             if !watched.is_empty() {
                 crate::backdrop::forget(|n| eng.tree.get(n).is_some());
             }
-            move_content(f.rt, eng, &rides);
+            move_content(f.rt, eng, window, &rides);
         });
         self.was_down = is_down;
         morphs.retain(|_, m| std::mem::take(&mut m.seen));
@@ -1941,6 +1980,7 @@ impl Compositor<Win> for Comp {
         let want_settled: HashSet<u32> = rides.iter().filter(|r| !r.closing && r.next.is_none()).map(|r| r.node).collect();
         SETTLED.with(|l| {
             let mut l = l.borrow_mut();
+            let l = l.entry(window).or_default();
             if *l != want_settled {
                 LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_settled).copied()));
                 *l = want_settled;
@@ -1950,6 +1990,7 @@ impl Compositor<Win> for Comp {
         let want_lensed: HashSet<u32> = lensing.keys().copied().collect();
         LENSED.with(|l| {
             let mut l = l.borrow_mut();
+            let l = l.entry(window).or_default();
             if *l != want_lensed {
                 LENS_SYNC.with(|s| s.borrow_mut().extend(l.symmetric_difference(&want_lensed).copied()));
                 *l = want_lensed;
@@ -1959,7 +2000,6 @@ impl Compositor<Win> for Comp {
         // The tree hides exactly the triggers this window's menus absorb as drawn now. Held
         // against the tree rather than against the last frame's set, so a trigger the tree hid on
         // its own (`Tree::settle`, for a menu as it mounts) is let go when no drawn menu absorbs it.
-        let window = self.window;
         let differs = crate::engine::read(|eng| {
             let win = window.or(eng.main_node)?;
             let hidden_here = eng.tree.morph_absorbed.iter().filter(|&&t| eng.tree.window_of(t) == Some(win)).count();

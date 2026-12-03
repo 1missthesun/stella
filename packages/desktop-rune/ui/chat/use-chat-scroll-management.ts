@@ -57,6 +57,22 @@ export type ChatListBinding = {
   scrollId: string;
   flags: ChatScrollFlagStore;
   onViewport: (pos: ScrollPos) => void;
+  /** Set by the timeline while following stops at the top of what came in unseen (its `followStop`). */
+  unseenHeld: { current: boolean };
+  /** Glides the list to `y` and stops following its end there: the reader is taken to read from that place. */
+  glideTo: (y: number) => void;
+  /**
+   * Stops following and leaves the list at rest where it is, at its end, once its box no longer sticks
+   * there (`stickBottom` off): resolves when the engine has it at rest, so rows added then are laid
+   * out around where the reader is, not windowed as pinned to the new end.
+   */
+  restAtEnd: () => Promise<void>;
+  /** Follows the end again from where the list rests at it (after a stop at what came in unseen let go). */
+  followEnd: () => void;
+  /** The engine's own report of whether the box shows its end (`onAtBottom`), content that grew under a still offset included. */
+  onAtBottom: (atBottom: boolean) => void;
+  /** The last `onAtBottom`, and a subscription to its changes. */
+  atBottom: { get: () => boolean; subscribe: (listener: () => void) => () => void };
 };
 
 type ChatScrollManagementOptions = {
@@ -131,6 +147,7 @@ export function useChatScrollManagement({
     return store;
   });
   const hasNewerEventsRef = useRef(hasNewerEvents);
+  const unseenHeldRef = useRef(false);
   const showScrollButtonRef = useRef(false);
   const isUserScrollingRef = useRef(false);
   const manualScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -276,7 +293,8 @@ export function useChatScrollManagement({
       const grew = next.maxY - prev.maxY;
       if (grew <= 0.5 || next.y - prev.y >= grew - 0.5) return;
       if (!followRef.current || prev.maxY - prev.y <= 0.5) return;
-      if (isUserScrollingRef.current || hasNewerEventsRef.current) return;
+      // Stopped at the top of what came in unseen on purpose (ChatTimeline's `followStop`).
+      if (isUserScrollingRef.current || hasNewerEventsRef.current || unseenHeldRef.current) return;
       glideToEnd();
     },
     [glideToEnd],
@@ -383,9 +401,56 @@ export function useChatScrollManagement({
     flags.set({ showScrollButton: showScrollButtonRef.current || hasNewerEvents });
   }, [flags, hasNewerEvents]);
 
+  const glideTo = useCallback(
+    (y: number) => {
+      setFollow(false);
+      programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+      programmaticToEndRef.current = false;
+      void engine().scroll.to(scrollId, Math.max(0, y), { animate: true });
+    },
+    [scrollId, setFollow],
+  );
+
+  // A jump past the end lands at the end, and lands at rest where the box doesn't stick to it: the
+  // engine keeps a viewport pinned after `stickBottom` turns off until something moves it.
+  const restAtEnd = useCallback(async () => {
+    setFollow(false);
+    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_MS;
+    programmaticToEndRef.current = false;
+    await engine().scroll.to(scrollId, Number.MAX_SAFE_INTEGER, { animate: false });
+  }, [scrollId, setFollow]);
+
+  // The engine pins a viewport landing at its end only while its box sticks there, so the request
+  // goes once the follow has reached the box (`stickBottom`), a frame later.
+  const followEnd = useCallback(() => {
+    setFollow(true);
+    requestAnimationFrame(() => {
+      if (followRef.current) glideToEnd();
+    });
+  }, [glideToEnd, setFollow]);
+
+  const [atBottom] = useState(() => {
+    let value = true;
+    const listeners = new Set<() => void>();
+    return {
+      get: () => value,
+      set: (next: boolean) => {
+        if (next === value) return;
+        value = next;
+        for (const listener of listeners) listener();
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+  });
+
   const list = useMemo<ChatListBinding>(
-    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll }),
-    [dataKey, flags, handleListReady, handleScroll, listRef, scrollId],
+    () => ({ ref: listRef, dataKey, onScroll: handleScroll, onReady: handleListReady, scrollId, flags, onViewport: handleScroll, unseenHeld: unseenHeldRef, glideTo, restAtEnd, followEnd, onAtBottom: atBottom.set, atBottom }),
+    [atBottom, dataKey, flags, followEnd, glideTo, handleListReady, handleScroll, listRef, restAtEnd, scrollId],
   );
 
   const scrollToBottom = useCallback(
@@ -410,7 +475,8 @@ export function useChatScrollManagement({
     const m = metricsRef.current;
     return m ? Math.max(0, m.maxY - m.y) : null;
   };
-  const getShouldFollowSend = useCallback(() => followRef.current, []);
+  // Resting where a stop at what came in unseen left it is still the list's own place, not the reader's.
+  const getShouldFollowSend = useCallback(() => followRef.current || unseenHeldRef.current, []);
   const getIsEffectivelyAtBottom = useCallback(() => {
     const d = distanceFromBottom();
     return d === null ? flags.get().isNearBottom : d <= AT_BOTTOM_TOLERANCE_PX;

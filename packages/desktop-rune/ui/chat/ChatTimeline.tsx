@@ -1,8 +1,8 @@
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChatVariantContext, type ChatVariant } from "./chat-text";
 import type { ChatListBinding } from "./use-chat-scroll-management";
 import { useChatScrollFlag, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
-import type { BoxProps } from "../rune";
+import type { BoxProps, Layout } from "../rune";
 import { buildChatTimelineItems, type ChatTimelineItem } from "@/features/chat/lib/chat-timeline-items";
 import { eventRowEqual } from "@/features/chat/lib/row-equality";
 import { timestampHeaders } from "@/features/chat/lib/message-time-labels";
@@ -26,6 +26,7 @@ import { ChatRowIndexContext, ChatRowVisibilityContext, createRowVisibilityStore
 import { hasPendingContextMenu } from "./context-menu";
 import { minimizedTray } from "../shell/dock/minimized-tray-store";
 import { CHAT_GLIDE } from "./glide";
+import { SHELL_TOPBAR_HEIGHT } from "../shell/metrics";
 
 type LegendSummedPadding = "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft";
 
@@ -58,9 +59,10 @@ type ChatTimelineProps = {
 
 /** The timeline's scroll box, pinned to the end while the list follows the latest message. Following
  *  flips as the user scrolls, and only this box renders with it: its content is the timeline's last element. */
-function FollowingScrollBox({ flags, ...box }: BoxProps & { id?: string; children?: ReactNode; flags: ChatScrollFlagStore | undefined }) {
+function FollowingScrollBox({ flags, hold, ...box }: BoxProps & { id?: string; children?: ReactNode; flags: ChatScrollFlagStore | undefined; hold: boolean }) {
   const follow = useChatScrollFlag(flags, "isFollowingLatest", true);
-  return <col {...box} stickBottom={follow} />;
+  // `hold` lets go of the end in the very commit a catch-up lands, before following can catch it.
+  return <col {...box} stickBottom={follow && !hold} />;
 }
 
 /**
@@ -97,6 +99,12 @@ const END_CLEARANCE_ROW_KEY = "chat-row:chat-timeline:end-clearance";
 export const CHAT_DRAW_DISTANCE_COLD_PX = 300;
 export const CHAT_DRAW_DISTANCE_WARM_PX = 1_200;
 
+/** How much of the message before shows above one that came in unseen, where following stops. */
+const UNSEEN_PEEK = 56;
+/** Rows from the end that a list pinned there surely builds (the engine keeps at least 32). */
+const PINNED_REACH_ROWS = 24;
+/** How long the list rests at its end, with nothing still arriving, before what came in counts as read. */
+const HOLD_RELEASE_MS = 900;
 const ROW_GAP = 20;
 const USER_RUN_GAP = 8;
 const CARD_RUN_GAP = 8;
@@ -138,6 +146,48 @@ const gapAfterItem = (current: ChatTimelineItem, next: ChatTimelineItem): number
 };
 
 type TimelineListItem = ChatTimelineItem & { gapAfter: number; timeHeaderMs?: number };
+type TimelineMessageItem = Extract<TimelineListItem, { type: "message" }>;
+
+/** What a chat's list knows of its messages: their ids in order, and those that came in unseen. */
+type UnseenState = { conversationId: string | null | undefined; known: string[]; unseen: Set<string> };
+
+/**
+ * The first message of what came in unseen at the end of the list, or null. What a chat opens with
+ * is where the reader is, and an earlier page loading above isn't arriving: only messages after the
+ * newest one already known count. One sent from here takes the reader down with it, so everything
+ * is seen. A row re-identified (a pending one replaced by its stored copy) leaves as its new id
+ * comes: what an update that drops a row brings is that row again, unseen only if it was.
+ */
+const nextUnseen = (state: UnseenState, messages: readonly TimelineMessageItem[]): string | null => {
+  const ids = new Set(messages.map((item) => item.id));
+  const known = new Set(state.known);
+  let newestKnown = -1;
+  messages.forEach((item, index) => {
+    if (known.has(item.id)) newestKnown = index;
+  });
+  // Rows trimmed off the top of the window (before the oldest it still holds) aren't dropped.
+  const firstKept = state.known.findIndex((id) => ids.has(id));
+  let dropped = false;
+  let droppedUnseen = false;
+  state.known.forEach((id, index) => {
+    if (ids.has(id) || firstKept < 0 || index < firstKept) return;
+    dropped = true;
+    if (state.unseen.has(id)) droppedUnseen = true;
+  });
+  const fresh = messages.slice(newestKnown + 1);
+  const sentHere = messages.some((item) => item.row.kind === "user" && item.row.arrivedAt !== undefined && (state.unseen.has(item.id) || !known.has(item.id)));
+  if (sentHere) state.unseen.clear();
+  else if (!dropped || droppedUnseen) for (const item of fresh) state.unseen.add(item.id);
+  for (const id of state.unseen) if (!ids.has(id)) state.unseen.delete(id);
+  state.known = messages.map((item) => item.id);
+  let first: string | null = null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const id = messages[index]!.id;
+    if (!state.unseen.has(id)) break;
+    first = id;
+  }
+  return first;
+};
 
 const hasMediaLinks = (text: string): boolean => text.trim().length > 0 && extractFileLinkTargets(text).some((target) => replyAttachmentPlacement(target) === "media");
 
@@ -205,6 +255,10 @@ type TimelineRowProps = {
   liveViews: string;
   indicator: InlineWorkingIndicatorMountProps | undefined;
   onVacated: (vacated: boolean) => void;
+  /** Where following the latest stops on this row (`followStop`): it is the first that came in unseen. */
+  followStop: number | undefined;
+  /** Where this row lies in the window, while the list glides to it (`onLayout`). */
+  onPlaced: ((r: Layout) => void) | undefined;
 };
 
 const sameItem = (a: TimelineListItem, b: TimelineListItem) => {
@@ -242,7 +296,7 @@ function useSentRowRising(arrivedAt: number | undefined): boolean {
 /** One timeline entry. The list rebuilds its items whenever any row changes (every streamed
  *  chunk), so each entry compares its own row and renders only when that row changed. */
 const TimelineRow = memo(
-  function TimelineRow({ item, conversationId, latestMedia, liveViews, indicator, onVacated }: TimelineRowProps) {
+  function TimelineRow({ item, conversationId, latestMedia, liveViews, indicator, onVacated, followStop, onPlaced }: TimelineRowProps) {
     const rising = useSentRowRising(item.type === "message" && item.row.kind === "user" ? item.row.arrivedAt : undefined);
     const leaving = item.type === "message" && item.row.kind === "user" && item.row.voice === "leaving";
     return (
@@ -250,6 +304,8 @@ const TimelineRow = memo(
         id={`chat-row:${item.id}`}
         w="full"
         arrivesWhole={item.type === "message"}
+        followStop={followStop}
+        onLayout={onPlaced}
         raise={rising || undefined}
         // A sent dictation with nothing to send closes its row on the growth spring as its bubble
         // fades (`voiceSends`), so the chat settles back before the row goes.
@@ -281,6 +337,8 @@ const TimelineRow = memo(
     a.liveViews === b.liveViews &&
     a.indicator === b.indicator &&
     a.onVacated === b.onVacated &&
+    a.followStop === b.followStop &&
+    a.onPlaced === b.onPlaced &&
     sameItem(a.item, b.item),
 );
 
@@ -419,6 +477,112 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (tailUserRowId) replyHandoffController.userMessageSent();
   }, [replyHandoffController, tailUserRowId]);
 
+  // Following the latest stops with the top of what came in unseen (a reply, a task's report, what a
+  // reconnect caught up on) under the top bar, a little of the message before it still showing, when
+  // it is taller than the list: a long one reads from its start, not from its end. Short ones fit and
+  // the list follows their end as before; the person's own sends are never held. Several landing
+  // together stop at the first one's top, and one growing after it appears (a reply streaming in)
+  // stays held where it stopped. The engine stops at the last row marked, and a marked row the reader
+  // already scrolled past would stop following altogether, so exactly one row is marked, the first
+  // unseen one, until the list has rested at its end with nothing still arriving: read to its end, it
+  // lets go, so a composer growing under the last lines keeps them in view.
+  const replying = Boolean(indicator && !indicator.exitImmediately);
+  const unseenRef = useRef<UnseenState | null>(null);
+  const [seenAt, setSeenAt] = useState(0);
+  const unseenId = useMemo(() => {
+    const messages = listItems.filter((item): item is TimelineMessageItem => item.type === "message");
+    const state = unseenRef.current;
+    if (!state || state.conversationId !== conversationId || state.known.length === 0) {
+      unseenRef.current = { conversationId, known: messages.map((item) => item.id), unseen: new Set() };
+      return null;
+    }
+    return nextUnseen(state, messages);
+    // `seenAt` is read through `unseenRef`: the list read to its end marks everything seen.
+  }, [conversationId, listItems, seenAt]);
+  const scrollFlags = list?.flags;
+  const listRef = list?.ref;
+  const followEnd = list?.followEnd;
+  const engineAtBottom = list?.atBottom;
+  useEffect(() => {
+    if (!unseenId || replying || !scrollFlags || !engineAtBottom) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // The engine's own word that the list shows its end (a reply growing under a stopped offset
+    // isn't), and only while the window shows: a hidden one still reads as wherever it was.
+    const atEnd = () => document.visibilityState !== "hidden" && engineAtBottom.get() && !scrollFlags.get().isUserScrolling;
+    const look = () => {
+      if (atEnd()) {
+        timer ??= setTimeout(() => {
+          timer = null;
+          if (!atEnd()) return;
+          unseenRef.current?.unseen.clear();
+          setSeenAt(performance.now());
+          // Stopped there, the list no longer follows its end: it does again, read to it.
+          followEnd?.();
+        }, HOLD_RELEASE_MS);
+      } else if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    look();
+    const unsubscribe = scrollFlags.subscribe(look);
+    const unsubscribeBottom = engineAtBottom.subscribe(look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      unsubscribe();
+      unsubscribeBottom();
+      document.removeEventListener("visibilitychange", look);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [engineAtBottom, followEnd, replying, scrollFlags, unseenId]);
+  const unseenHeld = list?.unseenHeld;
+  useEffect(() => {
+    if (unseenHeld) unseenHeld.current = unseenId !== null;
+  }, [unseenHeld, unseenId]);
+
+  // The engine builds only the rows near the end of a list pinned there, so a catch-up longer than
+  // that (a reconnect after many messages) would follow past its first row unstopped, onto its last.
+  // Then the list lets go of the end first, keeping the rows it shows until the engine has it at
+  // rest: let go in the same commit the rows land, the engine still windows them as pinned to the new
+  // end (dropping the rows in view and building the end's). Unpinned, the new rows land just below
+  // where the reader was, at their full height (growth off: a few dozen rows gliding open at once pile
+  // up over the composer), and the list glides the first of them under the top bar once laid out.
+  const [landed, setLanded] = useState<string | null>(null);
+  const landedRef = useRef<string | null>(null);
+  // Decided once, while the list still follows: letting go of the end then stops it following.
+  const landingRef = useRef<string | null>(null);
+  const landingId = (() => {
+    if (!unseenId || landed === unseenId) return null;
+    if (landingRef.current === unseenId) return unseenId;
+    if (!scrollFlags?.get().isFollowingLatest) return null;
+    const index = listItems.findIndex((item) => item.id === unseenId);
+    return index >= 0 && listItems.length - index > PINNED_REACH_ROWS ? unseenId : null;
+  })();
+  useLayoutEffect(() => {
+    landingRef.current = landingId;
+  }, [landingId]);
+  const glideTo = list?.glideTo;
+  const [admitted, setAdmitted] = useState<string | null>(null);
+  const deferRows = landingId !== null && admitted !== landingId;
+  const shownRef = useRef(listItems);
+  const shownItems = deferRows ? shownRef.current : listItems;
+  useLayoutEffect(() => {
+    shownRef.current = shownItems;
+  }, [shownItems]);
+  const restAtEnd = list?.restAtEnd;
+  useEffect(() => {
+    if (!deferRows || !landingId || !restAtEnd) return;
+    let live = true;
+    const admit = () => {
+      if (live) setAdmitted(landingId);
+    };
+    restAtEnd().then(admit, admit);
+    return () => {
+      live = false;
+    };
+  }, [deferRows, landingId, restAtEnd]);
+  const viewportTopRef = useRef(0);
+
   const laidOutRef = useRef(false);
   const reportedRef = useRef<{ dataKey: string | undefined; onReady: (() => void) | undefined } | null>(null);
   const onReady = list?.onReady;
@@ -436,6 +600,17 @@ export const ChatTimeline = memo(function ChatTimeline({
   const surfaceVariant = variant ?? contextVariant;
   const maxW = contentMaxWidth(contentContainerStyle);
   const scrollId = list?.scrollId;
+  // Under the floating top bar (as far as the list's own top padding reaches), and a little of the message before.
+  const unseenStop = Math.min(padding.pt, SHELL_TOPBAR_HEIGHT) + UNSEEN_PEEK;
+  const onLandingPlaced = useCallback(
+    (r: Layout) => {
+      if (!landingId || landedRef.current === landingId || !glideTo || !listRef?.current) return;
+      landedRef.current = landingId;
+      setLanded(landingId);
+      glideTo(listRef.current.getState().scroll + r.y - viewportTopRef.current - unseenStop);
+    },
+    [landingId, listRef, glideTo, unseenStop],
+  );
 
   const rowVisibility = useMemo(() => createRowVisibilityStore(), []);
   const onVisibleRows = useCallback(
@@ -485,6 +660,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   const viewport = (children: ReactNode) => (
     <FollowingScrollBox
       flags={list?.flags}
+      hold={landingId !== null}
       id={scrollId}
       w="full"
       h="full"
@@ -492,8 +668,10 @@ export const ChatTimeline = memo(function ChatTimeline({
       selectionGroup
       scrollFade={underGlass ? undefined : { top: { size: SESSION_TOP_FADE, linear: true }, ...(padding.pb > 0 ? { bottom: { size: padding.pb, stops: SESSION_END_FADE_STOPS } } : {}) }}
       onScroll={list?.onScroll}
+      onAtBottom={list?.onAtBottom}
       onContextMenu={onEmptyCanvasContextMenu}
-      onLayout={() => {
+      onLayout={(r) => {
+        viewportTopRef.current = r.y;
         laidOutRef.current = true;
         markReady();
       }}
@@ -546,10 +724,10 @@ export const ChatTimeline = memo(function ChatTimeline({
                 <HistoryEnd text={historyNotice} />
               </col>
             ) : null}
-            <list {...column} estimate={estimatedItemSize} growth={MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
+            <list {...column} estimate={estimatedItemSize} growth={landingId !== null ? false : MESSAGE_GROWTH} onVisibleRows={onVisibleRows}>
               {/* Keep the row index outside the memoized content. Any nested View (a card or a fenced
                   widget in reply text) can then pause offscreen without redrawing ordinary rows. */}
-              {listItems.map((item, index) => (
+              {shownItems.map((item, index) => (
                 <ChatRowIndexContext.Provider key={item.id} value={index}>
                   <TimelineRow
                     item={item}
@@ -558,6 +736,8 @@ export const ChatTimeline = memo(function ChatTimeline({
                     liveViews={item.type === "message" ? (liveViewsByRow.get(item.row.id) ?? "") : ""}
                     indicator={item.type === "working-indicator" ? indicator : undefined}
                     onVacated={setIndicatorVacated}
+                    followStop={item.id === unseenId ? unseenStop : undefined}
+                    onPlaced={item.id === landingId ? onLandingPlaced : undefined}
                   />
                 </ChatRowIndexContext.Provider>
               ))}

@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "@stella/contracts/server-clock";
 import { useBubblePressGuard } from "./bubble-press-guard";
 import { EMAIL_PAGE_CANVAS } from "@stella/contracts/email-page";
@@ -41,8 +41,8 @@ import { ChatTextColor, useChatSurfaceLook } from "./chat-text";
 import { ReplyBody } from "./ReplyBody";
 import { hasInlineViews, stripInlineViews } from "./inline-views";
 import { MessageActions } from "./MessageActions";
-import { UserMessageBody } from "./UserMessageBody";
-import { useVoiceMorph, VoiceFailedMark, VoiceRetry, VoiceWave } from "./VoiceSendBubble";
+import { USER_MESSAGE_TOGGLE_H, UserMessageBody, UserMessageMeasure, type UserMessageSize } from "./UserMessageBody";
+import { useVoiceMorph, VoiceFailedMark, VoicePlaceholder } from "./VoiceSendBubble";
 import { CHAT_GLIDE } from "./glide";
 import { isBrowserUploadId, SendFailedMark, UploadFailedMark } from "./SendFailureMarks";
 import { ReplyPreview } from "./ReplyPreview";
@@ -273,8 +273,15 @@ function AttachmentImage({ attachment, index, safeUrl }: { attachment: Attachmen
 
 /** desktop-ui pops a sent bubble from its bottom right (`transform-origin: right bottom`) and a reply from its bottom left. */
 const USER_POP_ORIGIN: [number, number] = [1, 1];
-/** A sent dictation's text fading in as its bubble lands (`useVoiceMorph`). */
-const TEXT_IN = { dur: 0.2, bounce: 0 } as const;
+/** A sent dictation's text fading in once its field has faded out (`useVoiceMorph`). */
+const TEXT_IN = { opacity: 0, dur: 0.2, bounce: 0 } as const;
+/** A sent dictation's bubble settling from its expected size to its text's (`useVoiceMorph`). */
+const VOICE_RESIZE_MS = 320;
+/** How far from its size a growing bubble still is when its text starts to fade in (px). */
+const TEXT_WAITS_PX = 24;
+const TEXT_IN_MOTION = { dur: 0.2, bounce: 0 } as const;
+/** Its frame follows the size it is given each frame rather than springing to it again. */
+const FRAME_AS_SET = { dur: 0, bounce: 0 } as const;
 const ASSISTANT_POP_ORIGIN: [number, number] = [0, 1];
 
 const reactionLook = (t: ReturnType<typeof useTokens>) => derive(t, "reaction", (k) => ({ fill: k.c.surfaceInset, border: k.c.background }));
@@ -287,13 +294,27 @@ export const UserMessageRow = memo(
     // Opaque from its first frame: a sent bubble rises over the composer's notice and glass
     // (`useSentRowRising`), and fading in would show them through it. It only grows in.
     const pop = useBubblePop(row.arrivedAt, USER_POP_ORIGIN, false);
-    // A dictation sent before its transcript (`voiceSends`): its bubble shows a waveform, which
-    // fades out where it is once the transcript lands; then the text's bubble flies from the
-    // waveform's (`matched`), so its fill springs to the text's width and height as one shape. A
-    // growth row's contents snap to their height, so a resize in place would jump.
+    // A dictation sent before its transcript (`voiceSends`): its bubble is laid out at the size
+    // its message is expected to have and shows the dither field, which fades out where it is once
+    // the transcript lands; then the text fades in. It stays one bubble throughout: when the guess
+    // was off, it eases to the text's size frame by frame (a chat row snaps the heights inside it,
+    // and a layout spring restarted every frame by the height would stall), sized from a copy of
+    // its contents laid out beside it but not drawn, while the text keeps its final width.
     const voice = row.voice;
-    const { wasVoice, waveFading, textHeld } = useVoiceMorph(voice);
+    // What it was laid out with stays while it fades out, after the row has its text.
+    const voiceShape = useLastDefined(row.voiceShape) ?? "";
+    const { wasVoice, waveFading } = useVoiceMorph(voice);
     const showsVoice = Boolean(voice) || waveFading;
+    // Its size comes from a copy of its contents measured beside it (`UserMessageMeasure`), of the
+    // text from when the transcript lands: the bubble starts settling while the field fades out, and
+    // its size is known before the text shows.
+    const [measure, setMeasure] = useState<UserMessageSize | null>(null);
+    const natural = measure ? { w: measure.w + surface.user.px * 2, h: measure.h + (measure.overflows ? USER_MESSAGE_TOGGLE_H : 0) + surface.user.py * 2 } : null;
+    const eased = useEasedSize(wasVoice && natural ? natural : undefined, VOICE_RESIZE_MS);
+    const sized = eased !== undefined && (showsVoice || eased.moving);
+    // Growing to its text, the bubble would cut the text off at its edge: the text waits until the
+    // bubble is nearly its size, then fades in as it gets there.
+    const growing = !showsVoice && sized && natural !== null && (natural.w - eased.w > TEXT_WAITS_PX || natural.h - eased.h > TEXT_WAITS_PX / 4);
     const reply = useMessageReply();
     const emoteLookup = useEmoteLookup();
     const guardPress = useBubblePressGuard();
@@ -357,15 +378,16 @@ export const UserMessageRow = memo(
         <AttachmentTileRow items={tiles} align="end" maxW="85%" />
         {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
+            {wasVoice ? (
+              <col absolute={{ top: 0, right: 0 }} maxW={surface.user.maxW} w="fit" minW={0} px={surface.user.px} hidden inert>
+                <UserMessageMeasure text={voice ? voiceShape || "message" : text} onMeasure={setMeasure} />
+              </col>
+            ) : null}
             {showsVoice ? null : <MessageActions text={text} messageKey={row.id} align="end" timestampMs={row.timestampMs} copyAttachment={copyAttachment ?? undefined} onReply={reply ?? undefined} />}
             {text.trim() || voice ? (
               <col
-                key={showsVoice ? "voice" : "text"}
-                matched={wasVoice ? `voice-bubble:${row.id}` : undefined}
-                matchedInPlace={wasVoice || undefined}
                 maxW={surface.user.maxW}
                 minW={0}
-                w="fit"
                 mt={reaction ? 14 : 0}
                 py={surface.user.py}
                 px={surface.user.px}
@@ -375,7 +397,10 @@ export const UserMessageRow = memo(
                 opacity={voice === "leaving" ? 0 : 1}
                 scale={voice === "leaving" ? 0.84 : 1}
                 origin={USER_POP_ORIGIN}
-                motion={wasVoice ? CHAT_GLIDE : undefined}
+                motion={voice === "leaving" ? CHAT_GLIDE : sized ? FRAME_AS_SET : undefined}
+                w={sized ? eased.w : "fit"}
+                h={sized ? eased.h : undefined}
+                clip={sized && !reaction ? surface.user.radius : undefined}
                 onContextMenu={voice ? undefined : userMenu}
                 onPress={voice ? undefined : guardPress}
               >
@@ -407,14 +432,14 @@ export const UserMessageRow = memo(
                     )}
                   </box>
                 ) : null}
-                {voice === "failed" ? (
-                  <VoiceRetry id={row.id} />
-                ) : showsVoice ? (
-                  <VoiceWave fading={waveFading} />
+                {showsVoice ? (
+                  <box key="voice" w="full" minW={0} shrink={false}>
+                    <VoicePlaceholder id={row.id} shape={voiceShape} h={sized ? eased.h - surface.user.py * 2 : undefined} overflows={measure?.overflows} fading={waveFading} failed={voice === "failed"} />
+                  </box>
                 ) : (
-                  <box key="text" w="full" minW={0} opacity={textHeld ? 0 : 1} motion={wasVoice ? TEXT_IN : undefined}>
+                  <box key="text" w={sized && natural ? natural.w - surface.user.px * 2 : "full"} minW={0} shrink={false} enter={wasVoice ? TEXT_IN : undefined} opacity={growing ? 0 : 1} motion={wasVoice ? TEXT_IN_MOTION : undefined}>
                     <ChatTextColor.Provider value={tokens.c.chatUserBubbleText}>
-                      <UserMessageBody text={text} />
+                      <UserMessageBody text={text} overflows={wasVoice ? measure?.overflows : undefined} />
                     </ChatTextColor.Provider>
                   </box>
                 )}
@@ -430,7 +455,48 @@ export const UserMessageRow = memo(
   (prev, next) => eventRowEqual(prev.row, next.row),
 );
 
+/** The latest value that wasn't undefined. */
+function useLastDefined<T>(value: T | undefined): T | undefined {
+  const [kept, setKept] = useState(value);
+  if (value !== undefined && value !== kept) setKept(value);
+  return value ?? kept;
+}
+
+/**
+ * `target`, eased there over `durMs` one frame at a time (an ease-out cubic), and whether it is
+ * still on its way. It jumps when it had no size before.
+ */
+function useEasedSize(target: { w: number; h: number } | undefined, durMs: number): { w: number; h: number; moving: boolean } | undefined {
+  const [shown, setShown] = useState(target);
+  const shownRef = useRef(target);
+  shownRef.current = shown;
+  const tw = target?.w;
+  const th = target?.h;
+  useEffect(() => {
+    const start = shownRef.current;
+    if (tw === undefined || th === undefined || !start) {
+      setShown(tw === undefined || th === undefined ? undefined : { w: tw, h: th });
+      return undefined;
+    }
+    if (start.w === tw && start.h === th) return undefined;
+    const t0 = performance.now();
+    let frame = 0;
+    const step = () => {
+      const p = Math.min(1, (performance.now() - t0) / durMs);
+      const k = 1 - (1 - p) ** 3;
+      setShown(p < 1 ? { w: start.w + (tw - start.w) * k, h: start.h + (th - start.h) * k } : { w: tw, h: th });
+      if (p < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [tw, th, durMs]);
+  if (!target) return undefined;
+  const now = shown ?? target;
+  return { w: now.w, h: now.h, moving: now.w !== target.w || now.h !== target.h };
+}
+
 /** desktop-ui's `useReplyHandoffArrival`: a final reply that just landed takes the working indicator's place. */
+
 function useReplyArrival(justArrived: boolean, finalAnswer: boolean) {
   const controller = useReplyHandoffController();
   const [announced, setAnnounced] = useState(false);

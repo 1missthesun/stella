@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { VOICE_DITHER_FPS, voiceDitherPath, type DitherClear } from "@stella/contracts/voice-dither";
+import type { HostElement } from "../../host/reconciler";
+import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
 import type { VoiceRowState } from "@/features/chat/conversation-row-types";
 import { voiceSends } from "@/features/dictation/services/voice-sends";
 import { useT } from "@/shared/i18n";
@@ -6,59 +9,83 @@ import { Icon, Icons } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
 import { useTokens } from "../theme";
 import { useChatSurfaceLook } from "./chat-text";
+import { UserMessageBody } from "./UserMessageBody";
 
-/**
- * A sent dictation's bubble while its transcript isn't in (`voiceSends`): a waveform in the
- * bubble's text colour, a line tall, so the bubble has a one-line message's height and grows from
- * there into the text. Each bar breathes on its own phase, high in the middle and low at the ends.
- */
-const BARS = [0.42, 0.62, 0.86, 1, 0.78, 0.94, 0.7, 0.88, 0.6, 0.4];
-const BAR_W = 3;
-const BAR_GAP = 3;
-const WAVE_PERIOD = 1.15;
+/** Points per dither block: the bubble's field is a grid of these. */
+const DITHER_CELL = 3;
+/** The field's ink, a share of the bubble's text colour, so the label over it reads first. */
+const DITHER_INK = 0.5;
+const LABEL = { size: 12, weight: 500, lineHeight: 16, tracking: APP_TRACKING };
+/** Room the label needs beyond its own width before it shows (a one-word dictation's bubble is too narrow for it). */
+const LABEL_ROOM = 20;
+/** Laid out when no speech was measured at all, so the bubble isn't a sliver. */
+const NO_SHAPE = "message";
 
-/** Keyframes a bar's breath is sampled at: enough for a smooth curve on a linear ease. */
-const WAVE_STEPS = 12;
-
-/**
- * Each bar's breath starts partway through its cycle (a phase, not a delay), so every bar is
- * already moving in the bubble's first frame instead of waiting flat for its turn.
- */
-const barLoop = (index: number, peak: number) => {
-  const phase = (index * 0.37) % 1;
-  const frames = [];
-  for (let step = 0; step <= WAVE_STEPS; step += 1) {
-    const at = step / WAVE_STEPS;
-    const swing = (1 - Math.cos(2 * Math.PI * (at + phase))) / 2;
-    frames.push({ at, scaleY: 0.3 + (peak - 0.3) * swing });
-  }
-  return {
-    kind: "sequence" as const,
-    essential: true,
-    period: WAVE_PERIOD,
-    ease: "linear" as const,
-    origin: [0.5, 0.5] as [number, number],
-    frames,
-  };
-};
-
-/** Swapped out within a frame: the waveform and the Retry label replace each other, never overlap. */
+/** Swapped out within a frame: the field and the Retry label replace each other, never overlap. */
 const GONE_AT_ONCE = { opacity: 0, dur: 0.01 } as const;
 
-/** How long the waveform takes to fade out in place before the bubble grows into the text. */
+/** How long the field takes to fade out in place before the bubble turns into the text. */
 export const WAVE_OUT_MS = 110;
 
-export function VoiceWave({ fading = false }: { fading?: boolean }) {
+/**
+ * The waveform in ordered dither (`voiceDitherPath`), filling the bubble: stepped at
+ * `VOICE_DITHER_FPS` straight on the drawing (no React render per step), one path per step.
+ */
+function VoiceDither({ w, h, clear }: { w: number; h: number; clear: DitherClear | null }) {
+  const tokens = useTokens();
+  const still = useInterfacePreferences().reduceMotion === "on";
+  const vector = useRef<HostElement | null>(null);
+  const color = tokens.c.chatUserBubbleText;
+  const clearKey = clear ? `${clear.x},${clear.y},${clear.w},${clear.h}` : "";
+  const first = useMemo(() => [{ d: voiceDitherPath(w, h, 0, DITHER_CELL, clear), fill: color, opacity: DITHER_INK }], [w, h, clearKey, color]);
+  useEffect(() => {
+    if (still) return;
+    const startedAt = performance.now();
+    const timer = setInterval(() => {
+      const t = Math.round(((performance.now() - startedAt) / 1000) * VOICE_DITHER_FPS) / VOICE_DITHER_FPS;
+      vector.current?.set({ paths: [{ d: voiceDitherPath(w, h, t, DITHER_CELL, clear), fill: color, opacity: DITHER_INK }] });
+    }, 1000 / VOICE_DITHER_FPS);
+    return () => clearInterval(timer);
+  }, [w, h, clearKey, color, still]);
+  return <vector ref={vector} w={w} h={h} viewBox={[w, h]} paths={first} />;
+}
+
+/**
+ * A sent dictation's bubble while its transcript isn't in (`voiceSends`): laid out with text as
+ * long as the message is expected to be (`shape`, drawn as nothing, its four-line clamp and Show
+ * more included), so the bubble already has the message's size, and filled with the dither
+ * waveform and a quiet "Transcribing…". A failed one shows Retry on the same footprint.
+ */
+export function VoicePlaceholder({ id, shape, h, overflows, fading = false, failed = false }: { id: string; shape: string; h?: number; overflows?: boolean; fading?: boolean; failed?: boolean }) {
   const t = useT();
   const tokens = useTokens();
-  const line = useChatSurfaceLook().text.lineHeight;
-  const barH = Math.round(line * 0.8);
+  const [field, setField] = useState<{ w: number; h: number } | null>(null);
+  const [labelW, setLabelW] = useState(0);
+  const label = t("app.chat.composer.transcribing");
+  const fits = field !== null && labelW > 0 && labelW + LABEL_ROOM <= field.w;
+  const clear = field && fits ? { x: (field.w - labelW) / 2, y: (field.h - LABEL.lineHeight) / 2, w: labelW, h: LABEL.lineHeight } : null;
   return (
-    <row key="wave" h={line} align="center" gap={BAR_GAP} px={2} role="img" label={t("features.dictation.voiceBubble.transcribing")} exit={GONE_AT_ONCE} opacity={fading ? 0 : 1} scale={fading ? 0.9 : 1} motion={{ dur: WAVE_OUT_MS / 1000, bounce: 0 }}>
-      {BARS.map((peak, index) => (
-        <box key={index} w={BAR_W} h={barH} radius={BAR_W / 2} fill={tokens.c.chatUserBubbleText} opacity={0.9} loop={barLoop(index, peak)} />
-      ))}
-    </row>
+    <col key="voice" w="full" minW={0} h={h}>
+      <UserMessageBody text={shape.trim() || NO_SHAPE} ghost overflows={overflows} />
+      <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} onSize={(r) => setField({ w: Math.round(r.w), h: Math.round(r.h) })}>
+        {failed ? (
+          <box absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center>
+            <VoiceRetry id={id} />
+          </box>
+        ) : (
+          <box key="field" absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} center inert role="img" label={t("features.dictation.voiceBubble.transcribing")} exit={GONE_AT_ONCE} opacity={fading ? 0 : 1} motion={{ dur: WAVE_OUT_MS / 1000, bounce: 0 }}>
+            {field ? (
+              <box absolute={{ left: 0, top: 0 }}>
+                <VoiceDither w={field.w} h={field.h} clear={clear} />
+              </box>
+            ) : null}
+            <text {...LABEL} nowrap color={tokens.c.chatUserBubbleText} opacity={0.88} hidden={!fits} onSize={(r) => setLabelW(Math.ceil(r.w))}>
+              {label}
+            </text>
+          </box>
+        )}
+      </box>
+    </col>
   );
 }
 
@@ -97,25 +124,17 @@ export function VoiceFailedMark({ id }: { id: string }) {
   );
 }
 
-/**
- * How long the text stays hidden as its bubble starts flying from the waveform's: the flight draws
- * it scaled down to the small frame, so it shows only once the frame is near its size.
- */
-export const TEXT_HELD_MS = 170;
-
 export type VoiceMorph = {
-  /** The row was a sent dictation: its text's bubble flies from the waveform's. */
+  /** The row was a sent dictation: its bubble resizes to its text on a spring rather than at once. */
   wasVoice: boolean;
-  /** The transcript is in and the waveform is fading out where it is, before the text's bubble flies. */
+  /** The transcript is in and the field is fading out where it is, before the text fades in. */
   waveFading: boolean;
-  /** The text's bubble is flying in and its text isn't shown yet. */
-  textHeld: boolean;
 };
 
 /**
- * A sent dictation's bubble turning into its message: the waveform fades out in place first
- * (`WAVE_OUT_MS`), then the text's bubble takes over, so the two are never drawn over each other.
- * Decided while rendering, so each step is on in the commit it starts.
+ * A sent dictation's bubble turning into its message: the field fades out in place first
+ * (`WAVE_OUT_MS`), then the text fades in, so the two are never drawn over each other. Decided
+ * while rendering, so each step is on in the commit it starts.
  */
 export function useVoiceMorph(voice: VoiceRowState | undefined): VoiceMorph {
   const [seen, setSeen] = useState<VoiceRowState | undefined>(voice);
@@ -127,14 +146,11 @@ export function useVoiceMorph(voice: VoiceRowState | undefined): VoiceMorph {
     if (voice) setWasVoice(true);
     else if (seen && seen !== "leaving") setLandedAt(performance.now());
   }
-  const since = landedAt > 0 && !voice ? performance.now() - landedAt : Infinity;
-  const waveFading = since < WAVE_OUT_MS;
-  const textHeld = since < WAVE_OUT_MS + TEXT_HELD_MS;
+  const waveFading = landedAt > 0 && !voice && performance.now() - landedAt < WAVE_OUT_MS;
   useEffect(() => {
-    if (!textHeld) return;
-    const next = (waveFading ? WAVE_OUT_MS : WAVE_OUT_MS + TEXT_HELD_MS) - (performance.now() - landedAt);
-    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, next) + 8);
+    if (!waveFading) return;
+    const timer = setTimeout(() => recheck((n) => n + 1), Math.max(0, WAVE_OUT_MS - (performance.now() - landedAt)) + 8);
     return () => clearTimeout(timer);
-  }, [landedAt, textHeld, waveFading]);
-  return { wasVoice: wasVoice || Boolean(voice), waveFading, textHeld: textHeld && !waveFading };
+  }, [landedAt, waveFading]);
+  return { wasVoice: wasVoice || Boolean(voice), waveFading };
 }

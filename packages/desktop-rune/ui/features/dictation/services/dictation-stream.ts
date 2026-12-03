@@ -3,6 +3,7 @@ import { getAuthToken } from "@/global/auth/services/auth-token";
 import { socketCredentialProtocol } from "@stella/contracts/socket-ticket";
 import { getStellaInteriorBridge } from "@/platform/interior/interior-bridge";
 import { backendClient } from "@/platform/backend/backend-client";
+import type { DictationPartial } from "@stella/contracts/dictation-estimate";
 
 type RealtimeConfig = { relayOrigin: string; modelId: string };
 type DictationTranscriptFrame = {
@@ -12,6 +13,7 @@ type DictationTranscriptFrame = {
   text?: unknown;
   final?: unknown;
   message?: unknown;
+  audioProcessedMs?: unknown;
 };
 
 const OPEN_TIMEOUT_MS = 10_000;
@@ -144,6 +146,7 @@ export class DictationStream {
   private transcript = "";
   private finalTranscript = "";
   private sawFinal = false;
+  private heard: DictationPartial | null = null;
   private streamError: Error | null = null;
   private finishResolve: ((value: string) => void) | null = null;
   private finishReject: ((reason: Error) => void) | null = null;
@@ -217,6 +220,11 @@ export class DictationStream {
 
   get partial(): string {
     return (this.finalTranscript || this.transcript).trim();
+  }
+
+  /** The transcript so far and how much of the recording it covers (`estimateSpoken`). */
+  get progress(): DictationPartial | null {
+    return this.heard;
   }
 
   async replay(chunks: readonly Int16Array[]): Promise<void> {
@@ -308,6 +316,11 @@ export class DictationStream {
           ? frame.text
           : "";
     this.transcript = text;
+    const audioMs = typeof frame.audioProcessedMs === "number" ? frame.audioProcessedMs : null;
+    if (audioMs !== null) {
+      const changed = this.heard?.text !== text;
+      this.heard = { text, audioMs, changedAtMs: changed || !this.heard ? audioMs : this.heard.changedAtMs };
+    }
     if (frame.final === true) {
       this.finalTranscript = text;
       this.sawFinal = true;

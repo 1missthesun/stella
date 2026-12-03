@@ -90,6 +90,7 @@ import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conve
 import { acceptedUserMessageIds } from "@/features/chat/lib/accepted-user-message-ids";
 import { noteChatHead } from "@stella/contracts/chat-head";
 import type { EventRecord } from "@stella/contracts/local-chat";
+import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import { isSilentAssistantChatEvent } from "@stella/contracts/chat-event-visibility";
 import { parseWelcomeMark } from "@stella/contracts/welcome-message";
 import { isRemoteConversation } from "@stella/contracts/remote-conversations";
@@ -815,15 +816,15 @@ export function useFullShellChat({
   // message. Only where a send goes straight out: a held, queued or signed-out send waits for the
   // transcript in the composer as before, and so does one with browser uploads still in its tray.
   const voiceSendsHere = sendMessage === sendWhenSignedIn && sendMessage !== keepDraft;
-  const handleSendVoice = useCallback((): VoiceSendTarget | null => {
+  const handleSendVoice = useCallback((spoken: SpokenEstimate): VoiceSendTarget | null => {
     const conversationId = activeConversationId;
     if (!voiceSendsHere || !conversationId || hasUnsentBrowserAttachments()) return null;
     const shouldFollowSend = welcomeOnlyRef.current || getShouldFollowSend();
-    const { target } = voiceSends.begin(conversationId, {
-      text: composerMessageStore.getSnapshot(),
-      selectedText,
-      chatContext,
-    });
+    const { target } = voiceSends.begin(
+      conversationId,
+      { text: composerMessageStore.getSnapshot(), selectedText, chatContext },
+      spoken,
+    );
     setMessage("");
     setSelectedText(null);
     setChatContext(null);

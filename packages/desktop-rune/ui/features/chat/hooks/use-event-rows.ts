@@ -77,6 +77,12 @@ const voiceOf = (payload: unknown): VoiceRowState | undefined => {
   return value === "transcribing" || value === "failed" || value === "leaving" ? value : undefined;
 };
 
+const voiceShapeOf = (payload: unknown): string => {
+  const value =
+    payload && typeof payload === "object" ? Reflect.get(payload, "voiceShape") : undefined;
+  return typeof value === "string" ? value : "";
+};
+
 const getMessagePayload = (
   event?: EventRecord | MessageRecord,
 ): MessagePayload | null => {
@@ -777,7 +783,7 @@ export function useEventRows(opts: UseEventRowsOptions): UseEventRowsResult {
           ...(sendFailureOf(message.payload)
             ? { sendFailed: sendFailureOf(message.payload)! }
             : {}),
-          ...(voiceOf(message.payload) ? { voice: voiceOf(message.payload)! } : {}),
+          ...(voiceOf(message.payload) ? { voice: voiceOf(message.payload)!, voiceShape: voiceShapeOf(message.payload) } : {}),
           ...(getChannelEnvelope(message)
             ? { channelEnvelope: getChannelEnvelope(message) }
             : {}),

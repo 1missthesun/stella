@@ -9,6 +9,7 @@ import { PASTE_AS_ATTACHMENT_MIN_CHARS, PASTE_AS_ATTACHMENT_MIN_LINES } from "@s
 import { findDelegatedModelMentions } from "@stella/contracts/model-mentions";
 import { useDictation } from "@/features/dictation/hooks/use-dictation";
 import type { VoiceSendTarget } from "@/features/dictation/services/voice-sends";
+import type { SpokenEstimate } from "@stella/contracts/dictation-estimate";
 import { useDictationPaste } from "@/features/dictation/hooks/use-dictation-paste";
 import { DictationCancelButton, DictationRecordingBar } from "./DictationRecordingBar";
 import { applyComposerModelMention, findComposerModelMentionTrigger, type ComposerModelMentionMenuHandle, type ComposerModelMentionOption, type ComposerModelMentionTrigger } from "@/app/chat/ComposerModelMentionMenu";
@@ -87,7 +88,7 @@ type ComposerProps = {
   conversationId: string | null;
   onSend: () => void;
   /** Send pressed on a dictation: the draft goes as a sent voice bubble at once (`voiceSends`). */
-  onSendVoice?: () => VoiceSendTarget | null;
+  onSendVoice?: (spoken: SpokenEstimate) => VoiceSendTarget | null;
   onStop: () => void;
   isDragOver?: boolean;
   replyPeek?: AssistantReplyPeekProps | null;
@@ -229,7 +230,7 @@ function ComposerImpl({
     setMessage,
     onTranscriptCommitted: focusInput,
     onCommit: () => onSendRef.current(),
-    onSendVoice: () => onSendVoiceRef.current?.() ?? null,
+    onSendVoice: (spoken) => onSendVoiceRef.current?.(spoken) ?? null,
   });
 
   const submitComposer = () => {

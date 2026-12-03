@@ -5,7 +5,7 @@
 //
 // Lifecycle
 //   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out] [--email <test account>] [--engine pinned|build|<path>]
-//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--default-size] [--real-desktop] [--name <run>]
+//       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
 //   bun scripts/session.ts info             the run record, health and open windows
 //   bun scripts/session.ts stop [--keep-data]   stop it and delete the run folder (its logs go to the evidence folder first)
@@ -36,10 +36,14 @@
 // --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
 // CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
-// --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO).
+// --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO). On Linux every run's sound,
+// audible or not, goes to the run's own null sink (`sink` in the run record; record `<sink>.monitor`), never a real
+// output: Pulse clients (the media page, Chromium, web views) through PULSE_SINK, ALSA/PipeWire ones (the engine's
+// player, message sounds) through PIPEWIRE_NODE. --speakers is for a person testing by hand on the real output.
 // --mic <audio file|silence|real>: dictation and voice record from a stand-in microphone, never a device
 // (RUNE_TEST_MIC, host/services/test-microphone.ts). Silence by default; a file (any format ffmpeg reads)
-// is converted to 16 kHz mono WAV and played once per dictation. `real` opens this computer's microphone.
+// is converted to 16 kHz mono WAV and played once per dictation. `real` opens this computer's microphone (on Linux
+// only with --speakers or muted, since PIPEWIRE_NODE would point the microphone at the run's sink).
 // With STELLA_LAUNCHER=1 and a socket on fd 3, the app gets that launcher channel, as from a launcher.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
 // software rendering; SCALE=<n> sets its output scale), inside a mount namespace where the real ~/.stella is the
@@ -86,6 +90,7 @@ type EngineChoice = { path: string; source: "pinned" | "build" | "path"; version
 type Run = {
   runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
   display?: string; slot?: string; unseen?: boolean; homeJail?: string; muted?: boolean; engine?: EngineChoice;
+  /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
   pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
 };
 
@@ -112,6 +117,26 @@ function testMic(): string {
   const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { encoding: "utf8" });
   if (r.status !== 0) fail(`--mic ${choice}: ffmpeg could not convert it (${(r.stderr || r.error?.message || "").trim()}).`);
   return wav;
+}
+
+/** Linux: the run's own null sink, so nothing a test copy plays can reach a real output. */
+const RUN_SINK = `stella_verify_${runName.replace(/[^A-Za-z0-9_]/g, "_")}`;
+const sinkModules = (): number[] => {
+  const r = spawnSync("pactl", ["list", "short", "modules"], { encoding: "utf8" });
+  return (r.stdout ?? "").split("\n").map((line) => line.split("\t")).filter(([, name, argv]) => name === "module-null-sink" && (argv ?? "").split(/\s+/).includes(`sink_name=${RUN_SINK}`)).map(([id]) => Number(id)).filter(Number.isFinite);
+};
+/** Unloads the run's sink, only once nothing of the run plays into it: PipeWire moves a live stream to the default output. */
+function closeRunSink(module?: number) {
+  for (const id of new Set([...(module !== undefined ? [module] : []), ...sinkModules()])) if (sinkModules().includes(id)) spawnSync("pactl", ["unload-module", String(id)]);
+}
+function openRunSink(): { name: string; module: number } {
+  closeRunSink(); // a sink left by a run that didn't stop
+  const r = spawnSync("pactl", ["load-module", "module-null-sink", `sink_name=${RUN_SINK}`, `sink_properties=device.description=Stella-verify-${RUN_SINK}`], { encoding: "utf8" });
+  const module = Number(r.stdout?.trim());
+  if (r.status !== 0 || !Number.isFinite(module)) {
+    fail(`no private audio sink (pactl load-module module-null-sink: ${(r.stderr || r.error?.message || "").trim()}). A test copy never plays to this computer's speakers; start with --speakers only when a person is testing by hand.`);
+  }
+  return { name: RUN_SINK, module };
 }
 
 const releaseSlot = (slot?: string) => { if (slot) spawnSync(SLOTS, ["release", slot]); };
@@ -452,6 +477,8 @@ async function start() {
   const minted = accountMode === "signed-out" ? null : await mint(accountMode);
   const ctlPort = await freePort();
   const muted = !has("--audible");
+  const speakers = has("--speakers");
+  if (!MAC && !WIN && !speakers && flag("--mic") === "real" && !muted) fail("--mic real with --audible needs --speakers on Linux: the run's sink would take the microphone's place.");
 
   const env: Record<string, string> = {};
   for (const key of ["PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "TMPDIR", "XMODIFIERS", "DBUS_SESSION_BUS_ADDRESS"]) if (process.env[key]) env[key] = process.env[key]!;
@@ -459,15 +486,19 @@ async function start() {
   // BUN_OPTIONS reaches the host and its Bun children (e.g. `--preload <probe.ts>` to profile a launch);
   // STELLA_RUNE_UI_MODE=production runs the UI as installed Stella does (perf.ts sets it).
   // STELLA_RUNTIME_AOT=0 / STELLA_RUNTIME_BYTECODE=0 / STELLA_RUNTIME_FROM_SOURCE=1 pick how the runtime worker runs.
-  // PIPEWIRE_NODE points the engine's microphone (and other PipeWire/ALSA clients) at one source, e.g. a
-  // virtual one a proof plays speech into; PULSE_SOURCE does the same for Pulse clients (the media page's
-  // browser microphone, which dictation falls back to), so neither path can reach the real microphone;
-  // PULSE_SINK sends the media page's sound (WebKit plays through Pulse) to one sink, e.g. a null sink a proof records.
-  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PIPEWIRE_NODE$|PULSE_SOURCE$|PULSE_SINK$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$)/.test(key) && value) env[key] = value;
+  // PULSE_SOURCE points Pulse clients' microphone (the media page's browser microphone, which dictation falls back
+  // to) at one source, e.g. a virtual one a proof plays speech into. PULSE_SINK and PIPEWIRE_NODE are the run's own
+  // (its null sink, below), never taken from this shell.
+  for (const [key, value] of Object.entries(process.env)) if (/^(BUN_OPTIONS$|WAYLAND_DEBUG$|GDK_DEBUG$|GDK_GL$|WEBKIT_|PULSE_SOURCE$|MIMALLOC_|STELLA_LOW_MEMORY_WINDOWS$|BUN_JSC_|GST_|RUNE_|STELLA_CHAT_FIXTURE_|STELLA_RUNE_(VOICE_HOST|CHROMIUM|UI_MODE|UI_MODULES|SWAP_FX|SWAP_FX_DEBUG|SWAP_HOLD_MS|TRACE|TRACE_WATCH|BOOT_TRACE)$|STELLA_RUNTIME_(AOT|BYTECODE|FROM_SOURCE)$)/.test(key) && value) env[key] = value;
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
   if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
+  const sink = !MAC && !WIN && !speakers ? openRunSink() : undefined;
+  if (sink) {
+    env.PULSE_SINK = sink.name;
+    if (flag("--mic") !== "real") env.PIPEWIRE_NODE = sink.name;
+  }
   env.RUNE_TEST_MIC = testMic();
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter((p) => path.basename(p) !== "shell-shims").join(path.delimiter);
   const realHome = os.homedir();
@@ -615,7 +646,7 @@ async function start() {
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline && !spawnError) {
@@ -890,6 +921,7 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   for (let i = 0; i < 20 && anyAlive(); i++) await Bun.sleep(100);
   const left = remaining();
   releaseSlot(run.slot);
+  if (!left.length && run.sink) closeRunSink(run.sink.module);
   if (left.length) throw new Error(`Run ${runName} did not stop: ${left.map((p) => p.pid).join(", ")}`);
   const stopped = { ...run };
   rmSync(POINTER, { force: true });

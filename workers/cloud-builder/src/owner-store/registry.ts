@@ -293,6 +293,8 @@ export type CallDef<K extends CallName> = OwnerCallDef<K> | GlobalCallDef<K> | P
 
 export type ViewDef<K extends ViewName> = {
   parse: Parser<ViewArgs<K>>;
+  /** For a view whose value is a list of rows: the field naming each row, so changes go out as patches. */
+  key?: string;
   read: (ctx: OwnerViewContext, args: ViewArgs<K>) => ViewResult<K>;
 };
 

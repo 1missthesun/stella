@@ -3544,6 +3544,8 @@ export const schedulesDomain = {
   views: {
     "schedules.list": {
       parse: empty(),
+      // Each watch check moves its row: open screens get that row, not all of them again.
+      key: "scheduleId",
       read: (ctx) => listRows(ctx),
     },
     "schedules.reminders": {

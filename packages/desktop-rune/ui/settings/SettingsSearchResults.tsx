@@ -14,6 +14,7 @@ import {
 import { useT } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
 import { useRealtimeVoiceOffered } from "@/shared/lib/realtime-voice-visibility";
+import { useAutoUpdateAvailable } from "@/features/app-source/app-source-store";
 
 interface SettingsSearchResultsProps {
   query: string;
@@ -32,15 +33,16 @@ export function SettingsSearchResults({
 
   // The wake word row shows only while voice conversations are offered (NativeWakeWordRow).
   const realtimeVoice = useRealtimeVoiceOffered();
+  const autoUpdate = useAutoUpdateAvailable();
   const highlightTerms = useMemo(() => expandedMatchTerms(query), [query]);
   const results = useMemo(
     () =>
       searchSettings(query, t, {
         host: platformCapabilities.website ? "website" : "native",
         platform: window.desktop?.platform,
-        available: { realtimeVoice },
+        available: { realtimeVoice, autoUpdate },
       }),
-    [query, t, realtimeVoice],
+    [query, t, realtimeVoice, autoUpdate],
   );
   const trimmedQuery = query.trim();
 

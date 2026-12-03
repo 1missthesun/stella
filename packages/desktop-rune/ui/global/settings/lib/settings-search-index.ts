@@ -6,7 +6,7 @@ export type SettingsSearchHost = "native" | "website";
 export type SettingsSearchAvailability = "all" | "native";
 export type SettingsSearchPlatform = "darwin" | "linux" | "win32";
 /** A setting that shows only while something else is on; search hides it otherwise. */
-export type SettingsSearchRequirement = "realtimeVoice";
+export type SettingsSearchRequirement = "realtimeVoice" | "autoUpdate";
 
 export interface SettingsSearchEntryDef {
   tab: SettingsTab;
@@ -197,6 +197,7 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
   {
     tab: "general",
     availability: "native",
+    requires: "autoUpdate",
     titleKey: "shell.appSource.autoUpdate.label",
     descriptionKey: "shell.appSource.autoUpdate.detail",
     keywords: [

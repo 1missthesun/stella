@@ -21,7 +21,7 @@ import { MessageSoundCard } from "./MessageSoundCard";
 import { AskNotificationsCard } from "./AskNotificationsCard";
 import { BrowserExtensionClients } from "./BrowserExtensionClients";
 import { OnboardingReplayCard } from "../../global/onboarding/chat/OnboardingReplayCard";
-import { appSourceApi, useAutoUpdate } from "@/features/app-source/app-source-store";
+import { useAutoUpdate, useAutoUpdateAvailable } from "@/features/app-source/app-source-store";
 
 const isMacAdminPromptCancelled = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -36,7 +36,7 @@ export function NativeDesktopGeneralSettings() {
   const t = useT();
   const platform = window.desktop?.platform;
   const autoUpdate = useAutoUpdate();
-  const hasAppSource = appSourceApi() !== null;
+  const canAutoUpdate = useAutoUpdateAvailable();
   const developerResourcePreviewsEnabled =
     useDeveloperResourcePreviewsEnabled();
   const nativeFontSmoothingEnabled = useNativeFontSmoothingEnabled();
@@ -156,13 +156,13 @@ export function NativeDesktopGeneralSettings() {
       ) : null}
       <MessageSoundCard />
       <AskNotificationsCard />
-      {hasAppSource ? (
+      {canAutoUpdate ? (
         <SettingsToggleCard
           titleKey="shell.appSource.autoUpdate.label"
           description={t("shell.appSource.autoUpdate.detail")}
-          error={null}
+          error={autoUpdate.error}
           checked={autoUpdate.on}
-          disabled={false}
+          disabled={autoUpdate.saving}
           onChange={(checked) => autoUpdate.set(checked)}
         />
       ) : null}

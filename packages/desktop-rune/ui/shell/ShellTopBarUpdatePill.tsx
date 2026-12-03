@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useLocale, useT } from "@/shared/i18n";
-import { appSourceApi, formatPreparing, useAppSourceState, useAutoUpdate, usePreparing, versionOffer } from "@/features/app-source/app-source-store";
+import { formatPreparing, useAppSourceState, useAutoUpdate, useAutoUpdateAvailable, usePreparing, versionOffer } from "@/features/app-source/app-source-store";
 import { addOffer, useAppSourceAction } from "@/features/app-source/AppSourceCards";
 import { contextMenu } from "../chat/context-menu";
 import { Icon, Icons, type IconData } from "../kit";
@@ -77,6 +77,7 @@ export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
   const m = chromeGlass(tk).controls;
   const state = useAppSourceState();
   const auto = useAutoUpdate();
+  const canAutoUpdate = useAutoUpdateAvailable();
   const { pending, run } = useAppSourceAction();
   const offer = state ? versionOffer(state) : null;
   const preparing = usePreparing(state);
@@ -92,7 +93,6 @@ export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
         : t("shell.appSource.updating")
     : t("shell.appSource.update");
   const blocked = updating || state.busy || pending !== null;
-  const menu = appSourceApi() !== null;
   const r = BUTTON_SIZE / 2;
 
   return (
@@ -123,7 +123,7 @@ export const ShellTopBarUpdatePill = memo(function ShellTopBarUpdatePill() {
       focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: r }}
       onPress={blocked ? undefined : () => void run(offer.key, () => addOffer(offer))}
       onContextMenu={
-        menu
+        canAutoUpdate
           ? contextMenu(() => [
               [
                 {

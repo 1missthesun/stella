@@ -670,6 +670,7 @@ export class AppSourceService {
   private intent: UpdateIntent | null = null;
   private intentLoad: Promise<UpdateIntent> | null = null;
   private intentWrites: Promise<void> = Promise.resolve();
+  private autoUpdateWrites: Promise<void> = Promise.resolve();
   private plan: { paid: boolean | null; at: number } | null = null;
   private readonly claimTried = new Map<string, number>();
   private readonly reported = new Set<string>();
@@ -3451,11 +3452,11 @@ export class AppSourceService {
    * Applies `change` to a copy of the saved intent and keeps it only once that copy is on disk: what this computer acts
    * on is always what a relaunch would read. False (nothing changed) when the write failed.
    */
-  private async saveIntent(change: (intent: UpdateIntent) => void) {
+  private async saveIntent(change: (intent: UpdateIntent) => void | boolean) {
     const commonDir = await this.commonDir(this.options.stellaAppDir);
     const write = this.intentWrites.then(async () => {
       const next = structuredClone(await this.loadIntent());
-      change(next);
+      if (change(next) === false) return true;
       try {
         await writeIntent(commonDir, next);
       } catch (error) {
@@ -4466,26 +4467,41 @@ export class AppSourceService {
    * computer keeps its own; signed in, it keeps the account's last value so it holds while offline.
    */
   async setAutoUpdate(on: boolean): Promise<AppSourceActionResult> {
-    const baseUrl = this.backendUrl();
-    if (baseUrl && this.options.hasConnectedAccount()) {
-      try {
-        await this.backendClient(baseUrl).call("appSource.setAutoUpdate", { on });
-        this.accountAutoUpdate = on;
-      } catch (error) {
-        // A backend from before the switch was the account's keeps it on this computer, as before.
-        const older =
-          error instanceof BackendRequestError &&
-          error.code === "NOT_FOUND" &&
-          error.message.startsWith("Unknown function");
-        if (!older) {
-          this.options.log("app-source.auto-update-set-failed", { message: errorMessage(error) });
-          return { ok: false, error: errorMessage(error), reason: "unexpected", detail: errorMessage(error) };
+    if (!this.options.installed) {
+      return { ok: false, error: checkoutRefusal().message, reason: "unavailable" };
+    }
+    const run = this.autoUpdateWrites.then(async (): Promise<AppSourceActionResult> => {
+      const baseUrl = this.backendUrl();
+      let savedToAccount = false;
+      if (baseUrl && this.options.hasConnectedAccount()) {
+        try {
+          await this.backendClient(baseUrl).call("appSource.setAutoUpdate", { on });
+          this.accountAutoUpdate = on;
+          savedToAccount = true;
+        } catch (error) {
+          // A backend from before the switch was the account's keeps it on this computer, as before.
+          const older =
+            error instanceof BackendRequestError &&
+            error.code === "NOT_FOUND" &&
+            error.message.startsWith("Unknown function");
+          if (!older) {
+            this.options.log("app-source.auto-update-set-failed", { message: errorMessage(error) });
+            return { ok: false, error: errorMessage(error), reason: "unexpected", detail: errorMessage(error) };
+          }
         }
       }
-    }
-    await this.followAutoUpdate(on);
-    this.options.log("app-source.auto-update-set", { on, account: Boolean(baseUrl && this.options.hasConnectedAccount()) });
-    return { ok: true };
+      const savedLocally = await this.followAutoUpdate(on);
+      if (!savedToAccount && !savedLocally) {
+        return { ok: false, error: "Could not save automatic update preference.", reason: "unexpected" };
+      }
+      this.options.log("app-source.auto-update-set", { on, account: savedToAccount });
+      return { ok: true };
+    });
+    this.autoUpdateWrites = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return await run;
   }
 
   private autoUpdateOn() {
@@ -4493,18 +4509,20 @@ export class AppSourceService {
   }
 
   /** Keeps this computer's copy of the switch and stops what automatic updates had started once it is off. */
-  private async followAutoUpdate(on: boolean) {
-    if ((await this.loadIntent()).autoUpdate !== on) {
-      await this.saveIntent((intent) => {
-        intent.autoUpdate = on;
-      });
-    }
+  private async followAutoUpdate(on: boolean): Promise<boolean> {
+    const saved = await this.saveIntent((intent) => {
+      if (intent.autoUpdate === on) return false;
+      intent.autoUpdate = on;
+    });
+    if (!saved && this.accountAutoUpdate === null) return false;
     if (!on) {
       await this.dropAutoWanted();
       if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
       this.autoUpdateTimer = null;
     }
+    this.publish({ ...this.state, autoUpdate: this.autoUpdateOn() });
     void this.refresh();
+    return saved;
   }
 
   private onAccountAutoUpdate(value: boolean | null) {

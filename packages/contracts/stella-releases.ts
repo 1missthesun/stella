@@ -151,6 +151,18 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 74,
+    title: "Paid plans include more",
+    summary: "Every paid plan now includes usage worth its full monthly price: Plus $20, Pro $50 and Max $100 a month.",
+    tags: ["Improvements"],
+    highlights: [
+      "Plus includes $20 of usage a month, Pro $50 and Max $100, the same as each plan's price.",
+      "A quarter of it is there every 5 hours and half every week, so you can do more at once.",
+      "Live voice comes to about 400, 1,000 and 2,000 minutes a month.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     release: 73,
     title: "Seven new looks for Stella, one tap to try",
     summary: "Try on a whole new look for Stella from an empty chat and keep it or undo it, Stella's own model gets tasks done faster, and scrolling, dragging and typing feel smoother.",

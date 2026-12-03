@@ -6,17 +6,18 @@
 // else HEAD) and runs it with its Bun, so a change that broke Stella can't break its repair. It
 // must stay one file with no imports beyond Node's own modules.
 //
-// Routes, each on the account Stella has chosen for that provider (never another of the user's):
+// Routes, each on the account Stella has chosen for that provider (never another of the user's,
+// like one a terminal CLI is signed in to), and skipped before anything is sent when Stella has
+// none for it:
 // - Claude Code: `claude -p` in the checkout, on the login Stella's turns use;
-// - Antigravity (Gemini): `agy -p`;
-// - Codex CLI (ChatGPT): `codex exec`;
-// - Stella's own models, and a model on the user's API key: Stella's headless runtime
-//   (packages/runtime/headless/cli.ts) from an export of the last version that started, with
-//   the desktop's own sign-in and saved keys (--desktop-user-data). A model other than the saved
-//   one goes to it with --run-model, which overlays the preferences for that run only.
+// - ChatGPT, Gemini, Stella's own models and a model on the user's API key: Stella's headless
+//   runtime (packages/runtime/headless/cli.ts) from an export of the last version that started,
+//   with the desktop's own sign-in (--desktop-user-data) and saved logins (--credentials-data-dir:
+//   the ChatGPT account chosen in Stella, API keys) and Stella's own Gemini sign-in. A model other
+//   than the saved one goes to it with --run-model, which overlays the preferences for that run.
 // The saved choice (<data dir>/preferences.json) goes first. When a route can't run (not set up,
 // offline, signed out, or the run ends at once with nothing changed, like a usage limit), the
-// next gets its turn while there's time: the subscription CLIs by when each was last used here,
+// next gets its turn while there's time, but never once the checkout has changed: the subscription CLIs by when each was last used here,
 // then Stella's own models, then the API key. The result names why each one couldn't run, from
 // what it printed (Claude Code prints its errors on stdout).
 // The prompt goes to the model in a file or on stdin, never as one command-line argument (Windows
@@ -232,10 +233,11 @@ function changedNothing() {
 }
 
 // A route that couldn't run: skipped, or it ended on its own, unsuccessfully, with nothing changed.
-// (A run that ran out of time, finished cleanly or changed files is the repair's result.)
+// (A run that ran out of time, finished cleanly or changed files is the repair's result: once the
+// checkout differs from where it started, no other route runs on top of a half-done change.)
 function failedAtOnce(result) {
-  if (result.skip) return true;
-  return !result.timedOut && result.code !== 0 && changedNothing();
+  if (result.timedOut || !changedNothing()) return false;
+  return Boolean(result.skip) || result.code !== 0;
 }
 
 const remainingMs = () => Math.max(5_000, deadline - Date.now());
@@ -704,31 +706,6 @@ const claudeRoute = async () => {
   }
 };
 
-const antigravityRoute = async (model) => {
-  const cli = findCli("agy", ["STELLA_ANTIGRAVITY_CLI_BIN", "ANTIGRAVITY_CLI_PATH"], [
-    path.join(home, ".local", "bin"),
-    ...(isWindows && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "agy", "bin")] : []),
-  ]);
-  if (!cli) return skip("Gemini isn't installed on this computer.", { absent: true });
-  if (!(await online("https://generativelanguage.googleapis.com"))) return skip("Repair needs the internet, and this computer is offline.");
-  say(`antigravity (${model}) in ${app}`);
-  // agy's text mode takes its prompt only as an argument, so it gets the brief as a file.
-  const cliArgs = ["-p", pointerPrompt, "--add-dir", work, "--dangerously-skip-permissions", "--print-timeout", `${Math.round(remainingMs() / 1000)}s`];
-  if (model) cliArgs.push("--model", model);
-  return await runBounded(cli, cliArgs);
-};
-
-const codexRoute = async () => {
-  const cli = findCli("codex", ["STELLA_CODEX_CLI_PATH"], [path.join(home, ".local", "bin")]);
-  if (!cli) return skip("The Codex CLI isn't installed on this computer.", { absent: true });
-  if (!(await online("https://chatgpt.com"))) return skip("Repair needs the internet, and this computer is offline.");
-  const cliArgs = ["exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", app];
-  if (prefs.codexModel) cliArgs.push("-m", prefs.codexModel);
-  cliArgs.push("-");
-  say(`codex (${prefs.codexModel || "default"}) in ${app}`);
-  return await runBounded(cli, cliArgs, { input: prompt });
-};
-
 // ---- Stella's headless runtime, from the last version that started ----
 
 const RUNNER_PACKAGES = ["runtime", "agent", "contracts", "node-shared", "views", "model-catalog", "theme", "home-seed", "mcp-server"];
@@ -842,10 +819,12 @@ const prepareRunner = (commit) => {
 };
 
 // Stella's headless runtime on `runModel` ("stella" for Stella's default, "stella/<model>",
-// "<provider>/<model>" on a saved API key), or on the saved preferences when `runModel` is null.
+// "chatgpt/<model>", "antigravity/<model>", "<provider>/<model>" on a saved API key), or on the
+// saved preferences when `runModel` is null.
 // A run on a model other than the saved one needs --run-model, which overlays the preferences for
 // that run only (preferences.json is never written); a runner from before it can't do that.
-const runtimeRoute = async (runModel) => {
+// `login` names the plan sign-in the run is on, which the runner has to be able to use.
+const runtimeRoute = async (runModel, { login = null } = {}) => {
   if (!userData) return skip("Repair couldn't find Stella's sign-in on this computer.", { absent: true });
   const commit = knownGood || (upstream && git(["rev-parse", upstream]).out) || headBefore;
   let runner;
@@ -860,14 +839,20 @@ const runtimeRoute = async (runModel) => {
   if (runModel && !source.includes('"--run-model"')) {
     return skip(`the last version that started (${commit.slice(0, 12)}) can't switch models`);
   }
+  // The saved logins stay where they are and the runner reads (and renews) them there; a runner
+  // from before that gets a copy of the API keys, which never change as they're used.
+  const sharedLogins = source.includes('"--credentials-data-dir"');
+  if (login === "chatgpt" && !sharedLogins) {
+    return skip(`the last version that started (${commit.slice(0, 12)}) can't use the ChatGPT account chosen in Stella`);
+  }
   // Its own data folder, never the live one: a Stella that is running (or starts while Repair runs)
   // owns that one's chat store and background commands, and a second runtime on it treats that
-  // Stella as crashed. It gets only what a run needs: the preferences, this computer's identity and
-  // the saved API keys (protected per scope, not per folder). Removed when the run ends.
+  // Stella as crashed. It gets only what a run needs: the preferences and this computer's identity.
+  // Removed when the run ends.
   const runtimeData = path.join(work, "stella-data");
   fs.rmSync(runtimeData, { recursive: true, force: true });
   fs.mkdirSync(runtimeData, { recursive: true, mode: 0o700 });
-  for (const name of ["preferences.json", "device.json", "llm_credentials.json"]) {
+  for (const name of ["preferences.json", "device.json", ...(sharedLogins ? [] : ["llm_credentials.json"])]) {
     try {
       fs.copyFileSync(path.join(dataDir, name), path.join(runtimeData, name));
       fs.chmodSync(path.join(runtimeData, name), 0o600);
@@ -885,6 +870,7 @@ const runtimeRoute = async (runModel) => {
     "--conversation", `local_launcher-repair-${Date.now().toString(36)}`,
     "--timeout", String(Math.round(remainingMs() / 1000)),
     ...(runModel ? ["--run-model", runModel] : []),
+    ...(sharedLogins ? ["--credentials-data-dir", dataDir] : []),
     // A runtime from before --prompt-file gets a short prompt that points at the brief.
     ...(source.includes('"--prompt-file"') ? ["--prompt-file", promptFile] : ["--prompt", pointerPrompt]),
   ];
@@ -892,6 +878,8 @@ const runtimeRoute = async (runModel) => {
   say(`stella runtime from ${commit.slice(0, 12)} (${runModel ?? (chosenModel || "default model")})`);
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("STELLA_DEV_") || key === "STELLA_APP_DIR" || key === "STELLA_PREFERENCES_OVERLAY") delete env[key];
+  // Gemini on Stella's own sign-in (its home in the live data folder), never the terminal's `agy` one.
+  env.STELLA_ANTIGRAVITY_CLI_HOME = geminiHome;
   let result;
   try {
     result = await runBounded(process.execPath, cliArgs, { env, cwd: runner });
@@ -905,11 +893,17 @@ const runtimeRoute = async (runModel) => {
       if (parsed.kind === "cli.result") last = parsed;
     } catch {}
   }
+  // A runner from before unfinished runs were told apart reports an agent that stopped to wait
+  // (on a background command, a reply) as a success with no reply: that is not a finished fix.
+  if (last?.ok && !String(last.finalText ?? "").trim() && !source.includes('"unfinished"')) {
+    last = { ...last, ok: false, status: "unfinished", error: "the agent stopped before it finished" };
+  }
   if (!last) {
     result.code = result.code || 1;
   } else if (!last.ok) {
     const reason = String(last.error ?? last.status ?? "");
-    if (/sign|auth|401|403/i.test(reason)) return skip("Repair needs you to be signed in to Stella.");
+    // Signed out is a reason to try the next route only when the run changed nothing (failedAtOnce).
+    if (/sign|auth|401|403/i.test(reason)) return { ...skip(login ? `Repair needs ${login === "chatgpt" ? "ChatGPT" : "Gemini"} to be signed in to Stella.` : "Repair needs you to be signed in to Stella."), out: last.finalText ?? "" };
     if (/timeout/i.test(reason)) result.timedOut = true;
     else result.code = result.code || 1;
     result.err = `${result.err}\n${reason}`;
@@ -920,10 +914,22 @@ const runtimeRoute = async (runModel) => {
 // ---- Run, then keep what changed ----
 
 // The saved choice first. When a route can't run (not set up, offline, signed out, or it ends at
-// once with nothing changed, like a usage limit), the next: the subscription CLIs (Claude Code,
-// Codex for ChatGPT, Antigravity for Gemini) by when each was last used on this computer, then
-// Stella's own models, then the user's API key. Each provider runs only on the account Stella
-// has chosen for it, never on another of the user's accounts.
+// once with nothing changed, like a usage limit), the next: the user's plans (Claude Code, ChatGPT,
+// Gemini) by when each was last used on this computer, then Stella's own models, then the user's
+// API key. Each provider runs only on the account Stella has chosen for it, never on another of
+// the user's accounts, and one Stella has no sign-in for is skipped before anything is sent.
+
+// Stella's own plan sign-ins, read without unlocking anything: the ChatGPT account chosen in
+// Stella (chatgpt_profiles.json; the runner uses the active one) and Stella's Gemini home.
+const chatGptProfiles = readJson(path.join(dataDir, "chatgpt_profiles.json"));
+const chatGptReady = Array.isArray(chatGptProfiles?.profiles) &&
+  chatGptProfiles.profiles.some((p) => p?.status === "signed_in" && p.planUsage === true && Boolean(p.secretsProtected));
+const geminiHome = process.env.STELLA_ANTIGRAVITY_CLI_HOME?.trim() || path.join(dataDir, "antigravity-cli", "default");
+const geminiReady = (() => {
+  const record = readJson(path.join(geminiHome, "stella-sign-in.json"));
+  if (typeof record?.signedIn === "boolean") return record.signedIn;
+  return fs.existsSync(path.join(geminiHome, "antigravity-acp", "antigravity-oauth-token"));
+})();
 
 // When a provider was last used here, from the files its CLI (and Stella's own use of it) writes
 // as it runs: Stella records no per-provider use itself.
@@ -943,16 +949,6 @@ const childrenOf = (dir, filter = () => true) => {
     return [];
   }
 };
-// The newest dated folder of a YYYY/MM/DD tree (Codex's sessions), with what's in it.
-const newestLeaf = (dir) => {
-  let at = dir;
-  for (let depth = 0; depth < 3; depth += 1) {
-    const next = childrenOf(at, (name) => /^\d+$/.test(name)).sort().pop();
-    if (!next) break;
-    at = next;
-  }
-  return at === dir ? [] : [at, ...childrenOf(at)];
-};
 const lastUsed = {
   "claude-code": () =>
     newestMtime([
@@ -960,15 +956,9 @@ const lastUsed = {
       ...[process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, ".claude"), ...childrenOf(path.join(dataDir, "claude-accounts"), (name) => /^[a-f0-9]{6,64}$/.test(name))]
         .flatMap((dir) => [".claude.json", "projects", "sessions"].map((name) => path.join(dir, name))),
     ]),
-  codex: () => {
-    const codexHome = process.env.CODEX_HOME?.trim() || path.join(home, ".codex");
-    return newestMtime([...newestLeaf(path.join(codexHome, "sessions")), path.join(codexHome, "history.jsonl"), path.join(codexHome, "auth.json")]);
-  },
-  antigravity: () =>
-    newestMtime([
-      ...["conversations", "history.jsonl"].map((name) => path.join(home, ".gemini", "antigravity-cli", name)),
-      ...childrenOf(path.join(dataDir, "antigravity-cli")).map((profile) => path.join(profile, "antigravity-acp", "conversations")),
-    ]),
+  // Stella renews the chosen account's login as it's used (about hourly while in use).
+  chatgpt: () => newestMtime([path.join(dataDir, "chatgpt_profiles.json")]),
+  gemini: () => newestMtime([path.join(geminiHome, "antigravity-acp", "conversations")]),
 };
 
 // The API key route: the model the user picked on a saved key, else a strong coding model of the
@@ -999,14 +989,14 @@ const keyRoute = () => {
   return runtimeRoute(keyModel);
 };
 
-const SUBSCRIPTIONS = ["claude-code", "codex", "antigravity"];
+const SUBSCRIPTIONS = ["claude-code", "chatgpt", "gemini"];
 const savedRoute =
   prefs.agentRuntimeEngine === "claude_code_local"
     ? "claude-code"
     : chosenModel.startsWith("antigravity/")
-      ? "antigravity"
-      : prefs.agentRuntimeEngine === "codex_cli"
-        ? "codex"
+      ? "gemini"
+      : prefs.agentRuntimeEngine === "codex_cli" || chosenModel.startsWith("chatgpt/")
+        ? "chatgpt"
         : !chosenModel || chosenModel === "stella" || chosenModel.startsWith("stella/")
           ? "stella"
           : keyModel && chosenModel === keyModel
@@ -1014,15 +1004,24 @@ const savedRoute =
             : "saved";
 const ROUTES = {
   "claude-code": { label: "Claude Code", run: () => claudeRoute() },
-  codex: { label: "Codex", run: () => codexRoute() },
-  antigravity: {
+  chatgpt: {
+    label: "ChatGPT",
+    run: () =>
+      chatGptReady
+        ? runtimeRoute(chosenModel.startsWith("chatgpt/") ? chosenModel : `chatgpt/${prefs.codexModel || "gpt-6.2-sol"}`, { login: "chatgpt" })
+        : Promise.resolve(skip("ChatGPT isn't signed in to Stella", { absent: true })),
+  },
+  gemini: {
     label: "Gemini",
-    run: () => antigravityRoute(chosenModel.startsWith("antigravity/") ? chosenModel.slice("antigravity/".length) : ""),
+    run: () =>
+      geminiReady
+        ? runtimeRoute(chosenModel.startsWith("antigravity/") ? chosenModel : "antigravity/gemini-4-neon", { login: "gemini" })
+        : Promise.resolve(skip("Gemini isn't signed in to Stella", { absent: true })),
   },
   // Stella's own models: the saved one when that's where Stella is, else Stella's default.
   stella: { label: "Stella", run: () => runtimeRoute(savedRoute === "stella" && prefs.agentRuntimeEngine === "default" ? null : chosenModel.startsWith("stella/") ? chosenModel : "stella") },
   "api-key": { label: `API key${keyModel ? ` (${keyModel.split("/")[0]})` : ""}`, run: keyRoute },
-  // Any other saved choice (ChatGPT in Stella, a model on the user's Stella account): as saved.
+  // Any other saved choice (a model on the user's Stella account, another sign-in): as saved.
   saved: { label: chosenModel, run: () => runtimeRoute(null) },
 };
 const byLastUsed = SUBSCRIPTIONS.map((name) => ({ name, at: lastUsed[name]() })).sort((a, b) => b.at - a.at);

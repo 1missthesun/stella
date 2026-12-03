@@ -174,7 +174,7 @@ export const runsHandlers: WorkerRpcHandlers = {
         .catch(() => undefined);
     }
     if (result.status === "moved") {
-      return { status: "ok" as const, finalText: "", threadId: result.threadId };
+      return { status: "ok" as const, finalText: "", threadId: result.threadId, moved: true as const };
     }
     return result.status === "ok"
       ? {

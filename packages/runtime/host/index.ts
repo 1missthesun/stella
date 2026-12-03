@@ -2069,6 +2069,10 @@ export class StellaRuntimeHost {
       finalText?: string;
       error?: string;
       threadId?: string;
+      /** It stopped to wait (a background command, a reply) rather than finishing. */
+      waitingFor?: string;
+      /** It went on on another computer. */
+      moved?: true;
     }>(METHOD_NAMES.INTERNAL_WORKER_RUN_BLOCKING_AGENT, payload, {
       ensureWorker: true,
       recordActivity: true,

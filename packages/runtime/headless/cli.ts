@@ -21,6 +21,7 @@ type CliOptions = {
   authToken: string | null;
   backendUrl: string | null;
   desktopUserData: string | null;
+  credentialsDataDir: string | null;
   timeoutMs: number;
   help: boolean;
 };
@@ -60,6 +61,11 @@ Options:
   --desktop-user-data <dir> A desktop's Electron user-data dir: its sign-in
                             mints the auth token (unless --auth-token) and
                             its OS-encrypted storage unlocks saved model keys.
+  --credentials-data-dir <dir>
+                            The data dir whose saved logins (API keys, OAuth
+                            keys, the ChatGPT account chosen in Stella) the
+                            turns use, when --data-dir is a separate one. A
+                            renewed login is saved back there.
   --timeout <seconds>       Max wall time for the turn (default: 600).
   -h, --help                Show this help.
 
@@ -80,6 +86,7 @@ const parseArgs = (argv: string[]): CliOptions => {
     authToken: null,
     backendUrl: null,
     desktopUserData: null,
+    credentialsDataDir: null,
     timeoutMs: 600_000,
     help: false,
   };
@@ -147,6 +154,9 @@ const parseArgs = (argv: string[]): CliOptions => {
         break;
       case "--desktop-user-data":
         options.desktopUserData = path.resolve(next(++i));
+        break;
+      case "--credentials-data-dir":
+        options.credentialsDataDir = path.resolve(next(++i));
         break;
       case "--timeout": {
         const seconds = Number.parseFloat(next(++i));
@@ -288,7 +298,10 @@ const main = async (): Promise<void> => {
       stellaDataDirPath: paths.stellaDataDirPath,
       stellaWorkspacePath: paths.stellaWorkspacePath,
     },
-    hostHandlers: createHeadlessHostHandlers(paths, { authToken }),
+    hostHandlers: createHeadlessHostHandlers(paths, {
+      authToken,
+      ...(options.credentialsDataDir ? { credentialsDataDir: options.credentialsDataDir } : {}),
+    }),
     workerMode: "child",
     disableLocalScheduler: true,
     ...(workerEntryPath ? { workerEntryPath } : {}),
@@ -385,14 +398,20 @@ const main = async (): Promise<void> => {
       ...(options.model ? { requestedModel: options.model } : {}),
     });
     clearTimeout(timeout);
-    const ok = run.status === "ok";
+    // An agent that stopped to wait (on a background command or a reply) or went on elsewhere
+    // hasn't finished, and this process ends now: that is not a result anyone can keep.
+    const unfinished = run.status === "ok" && (Boolean(run.waitingFor) || run.moved === true);
+    const ok = run.status === "ok" && !unfinished;
     emit({
       kind: "cli.result",
       ok,
       conversationId,
-      status: run.status,
+      status: unfinished ? "unfinished" : run.status,
       finalText: run.finalText ?? "",
       ...(run.error ? { error: run.error } : {}),
+      ...(unfinished
+        ? { error: run.moved ? "the agent went on on another computer" : `the agent stopped to wait for ${run.waitingFor}` }
+        : {}),
     });
     await shutdown(ok ? 0 : 1);
   }

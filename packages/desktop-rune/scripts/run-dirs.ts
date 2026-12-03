@@ -11,7 +11,7 @@
 // a shared temp root holds other people's and other tools' folders, and an `sr-*` name alone proves nothing.
 // Folders from before the marker (sr-* directly in /var/tmp or /tmp) are never swept; remove them by hand.
 
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, constants } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { releaseRunSink, type RunSink } from "./run-sink";
@@ -124,7 +124,29 @@ export function sweepDeadRuns(keep: string): string[] {
     if (now - touched < (last?.keptData ? KEPT_RUN_MS : DEAD_RUN_MS)) continue;
     // Its private audio sink (run-sink.ts) goes first, by its own record; a folder whose sink can't go yet stays.
     if (!releaseRunSink(dir, pointer?.sink ?? last?.sink)) continue;
-    try { rmSync(dir, { recursive: true, force: true }); swept.push(dir); } catch {}
+    try { forceRemove(dir); swept.push(dir); } catch {}
   }
   return swept;
+}
+
+/** Gives this user rwx on every folder under `dir` (symlinks never followed), so a recursive removal can get in. */
+const unlockFolders = (dir: string): void => {
+  let info;
+  try { info = lstatSync(dir); } catch { return; }
+  if (info.isSymbolicLink() || !info.isDirectory()) return;
+  if ((info.mode & 0o700) !== 0o700) try { chmodSync(dir, (info.mode & 0o7777) | 0o700); } catch {}
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch {}
+  for (const name of names) unlockFolders(path.join(dir, name));
+};
+
+/**
+ * Removes a run folder, or part of one, even where the Linux home jail's overlays (session.ts) left folders this
+ * user can't enter: the kernel makes each overlay's `work/work` mode 000, and folders copied up from a read-only
+ * tree keep their read-only modes. A plain recursive rm fails there and the folder then blocks the next start.
+ */
+export function forceRemove(dir: string): void {
+  try { rmSync(dir, { recursive: true, force: true }); return; } catch {}
+  unlockFolders(dir);
+  rmSync(dir, { recursive: true, force: true });
 }

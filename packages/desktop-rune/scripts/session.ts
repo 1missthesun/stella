@@ -67,7 +67,7 @@ import path from "node:path";
 import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
 import { pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
 import { descendants, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
-import { markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
+import { forceRemove, markRunDir, runDirFor, sweepDeadRuns } from "./run-dirs";
 import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -311,6 +311,8 @@ const homeJail = (dataDir: string, runDir: string, { writable, readable, overlay
   const layered = unique(overlays).filter((entry) => !under(realStella)(entry));
   const layers = layered.flatMap((entry, index) => {
     const layer = path.join(runDir, "home-jail", String(index));
+    // A kept run's upper layer stays; its work folder is the kernel's scratch, mode 000 inside, so it starts fresh.
+    forceRemove(path.join(layer, "work"));
     for (const dir of ["upper", "work"]) mkdirSync(path.join(layer, dir), { recursive: true });
     return ["--overlay-src", entry, "--overlay", path.join(layer, "upper"), path.join(layer, "work"), entry];
   });
@@ -472,7 +474,7 @@ async function start() {
   const lastRun = path.join(RUN_DIR, "last-run.json");
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
-  if (!keepData) rmSync(RUN_DIR, { recursive: true, force: true });
+  if (!keepData) forceRemove(RUN_DIR);
   try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
   const dataDir = path.join(RUN_DIR, "data");
@@ -982,7 +984,7 @@ async function stop(keepData = has("--keep-data")): Promise<Run | null> {
   } else {
     // The run folder holds a whole Stella data dir; left behind, stopped runs pile up (see run-dirs.ts).
     logs = saveRunLogs(run.evidenceDir);
-    rmSync(RUN_DIR, { recursive: true, force: true });
+    forceRemove(RUN_DIR);
   }
   console.log(JSON.stringify({ stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
   return stopped;

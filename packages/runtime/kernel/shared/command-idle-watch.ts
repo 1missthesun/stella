@@ -8,8 +8,8 @@ import { processTreeWorked, sampleProcessTree, type ProcessTreeSample } from "./
  * wake the task may decide to keep waiting (a slow remote server), so the next one for the same command comes only
  * after longer silence (`backoffMs`), until it shows life again.
  */
-export const COMMAND_IDLE_WAKE_MS = 5 * 60_000;
-export const COMMAND_IDLE_BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
+export const COMMAND_IDLE_WAKE_MS = 12 * 60_000;
+export const COMMAND_IDLE_BACKOFF_MS = [30 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
 const SAMPLE_INTERVAL_MS = 30_000;
 const REMEMBERED_COMMANDS = 256;
 

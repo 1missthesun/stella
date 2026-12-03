@@ -7,6 +7,7 @@ import { showSibling, useViewerSiblings } from "@/shell/workspace-stage/viewer-s
 import { removeGeneratedMediaItem } from "@/shell/display/payload-to-tab-spec";
 import type { MediaTabItem } from "@/shell/display/media-tab/media-item";
 import { useDisplayFileBlobs } from "@/shared/hooks/use-display-file-data";
+import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
 import { useMediaStream } from "@/shared/hooks/use-media-stream-url";
 import { copyImageBlob } from "@/shell/media-clipboard";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
@@ -48,43 +49,6 @@ function HeroPrompt({ text }: { text: string }) {
     >
       {text}
     </text>
-  );
-}
-
-function MediaActions({ filePath, copyText, extra }: { filePath?: string; copyText?: string; extra?: { label: string; run: () => void }[] }) {
-  const t = useTokens();
-  const [message, setMessage] = useState<string | null>(null);
-  const save = useCallback(async () => {
-    if (!filePath) return;
-    const result = await window.electronAPI?.system?.saveFileAs?.(filePath, filenameOf(filePath));
-    if (!result || result.canceled) return;
-    setMessage(result.ok ? "Saved" : (result.error ?? "Could not save"));
-  }, [filePath]);
-  const copy = useCallback(async () => {
-    try {
-      if (copyText != null) setMessage((await copyTextToClipboard(copyText)) ? "Copied" : "Could not copy");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not copy");
-    }
-  }, [copyText]);
-  const canSave = Boolean(filePath && window.electronAPI?.system?.saveFileAs);
-  const canCopy = copyText != null;
-  if (!canSave && !canCopy && !extra?.length) return null;
-  return (
-    <row gap={6} align="center" wrap>
-      {canSave ? <Button size="small" variant="secondary" onPress={() => void save()}>Save</Button> : null}
-      {canCopy ? <Button size="small" variant="secondary" onPress={() => void copy()}>Copy</Button> : null}
-      {extra?.map((action) => (
-        <Button key={action.label} size="small" variant="secondary" onPress={action.run}>
-          {action.label}
-        </Button>
-      ))}
-      {message ? (
-        <text {...look(11, 400)} color={t.c.textWeak} enter="fade">
-          {message}
-        </text>
-      ) : null}
-    </row>
   );
 }
 
@@ -219,28 +183,35 @@ function AudioView({ filePath }: { filePath: string }) {
   );
 }
 
+/**
+ * A file with no preview. The header names it and holds Download, Copy path and the rest; the body says what
+ * it is, and a file on this computer can be shown in its folder. A Drive file's path isn't on this computer.
+ */
 function DownloadView({ filePath, label, variant }: { filePath: string; label: string; variant: "model3d" | "download" }) {
   const t = useT();
   const tk = useTokens();
+  const reveal = window.electronAPI?.system?.showItemInFolder;
+  const onComputer = !useContext(DisplayFileSourceContext)?.drivePath && Boolean(reveal);
   return (
-    <row gap={12} py={14} px={4} align="start">
+    <row gap={12} py={14} px={4} align="center">
       <box w={48} h={48} radius={12} center fill={tk.c.surfaceBase} border={tk.c.borderWeak}>
         <text {...look(20, 500)} color={tk.c.textWeak}>
           {variant === "model3d" ? "◆" : "↓"}
         </text>
       </box>
       <col gap={6} minW={0} shrink>
-        <text {...look(14, 600)} color={tk.c.textStrong}>
-          {label}
-        </text>
-        <text {...look(11, 400)} color={tk.c.textWeak} truncate>
-          {filenameOf(filePath)}
-        </text>
-        <MediaActions
-          filePath={filePath}
-          copyText={filePath}
-          extra={[{ label: t("shell.display.media.revealInFinder"), run: () => window.electronAPI?.system?.showItemInFolder?.(filePath) }]}
-        />
+        {label !== filenameOf(filePath) ? (
+          <text {...look(14, 600)} color={tk.c.textStrong}>
+            {label}
+          </text>
+        ) : null}
+        {onComputer ? (
+          <row>
+            <Button size="small" variant="secondary" onPress={() => reveal?.(filePath)}>
+              {t("shell.display.media.revealInFinder")}
+            </Button>
+          </row>
+        ) : null}
       </col>
     </row>
   );
@@ -301,14 +272,17 @@ const useViewerMediaActions = (item: MediaTabItem, onDelete: (() => void) | null
  * the file and holds its actions (share, download, copy, delete in More, expand), so the body is only the media.
  */
 export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
-  const { items, index } = useViewerSiblings(item.id, mediaKindOf(item));
+  // The viewer's own id steps through the strip: a Drive file's is `drive:<id>` (or `drive:<owner>:<id>`).
+  const viewerItemId = useContext(ViewerItemContext);
+  const navId = viewerItemId ?? item.id;
+  const { items, index } = useViewerSiblings(navId, mediaKindOf(item));
   const neighbours = useMemo(() => (index === -1 ? { previous: null, next: null } : { previous: items[index - 1] ?? null, next: items[index + 1] ?? null }), [index, items]);
   const step = useCallback(
     (direction: "next" | "previous") => {
       const target = direction === "next" ? neighbours.next : neighbours.previous;
-      if (target) showSibling(item.id, target);
+      if (target) showSibling(navId, target);
     },
-    [item.id, neighbours],
+    [navId, neighbours],
   );
   const remove = useCallback(() => {
     removeGeneratedMediaItem(item.id);
@@ -317,7 +291,7 @@ export const MediaTabContent = ({ item }: { item: MediaTabItem }) => {
   }, [item.id]);
   // A Drive file opens as `drive:<id>` (or `drive:<owner>:<id>`) and isn't one of this computer's generated items:
   // Delete would do nothing there.
-  const local = useContext(ViewerItemContext) === item.id;
+  const local = viewerItemId === item.id;
   useViewerMediaActions(item, local ? remove : null);
 
   const edgeToEdge = onPhone() && item.asset.kind === "image";

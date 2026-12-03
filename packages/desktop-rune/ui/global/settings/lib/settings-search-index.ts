@@ -197,6 +197,20 @@ export const SETTINGS_SEARCH_ENTRY_DEFS: SettingsSearchEntryDef[] = [
   {
     tab: "general",
     availability: "native",
+    titleKey: "shell.appSource.autoUpdate.label",
+    descriptionKey: "shell.appSource.autoUpdate.detail",
+    keywords: [
+      "automatic updates",
+      "auto update",
+      "updates",
+      "new version",
+      "upgrade",
+      "restart",
+    ],
+  },
+  {
+    tab: "general",
+    availability: "native",
     titleKey: "settings.power.title",
     descriptionKey: "settings.power.description",
     keywords: [

@@ -764,7 +764,7 @@ export const REVERSE_ENGINEERING_PAGES: ProblemPage[] = [
       task: "Unpacking The Question",
       rows: ["Opening archive.rpa", "Turning the scripts back into text", "Putting it all in one folder"],
       reply:
-        "Done. **The Question - unpacked** is on your Desktop: 60 pictures, the music and 4 scripts. The story is in script.rpy, and any text editor opens it. Your game folder wasn't touched.",
+        "Done. **The Question - unpacked** is next to the game: 60 pictures and 4 scripts. The story is in script.rpy, and any text editor opens it. Your game folder wasn't touched.",
     },
     faq: [
       ["What's an RPA file?", "The one big file where a Ren'Py game keeps its pictures, sounds and story."],

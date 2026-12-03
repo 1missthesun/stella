@@ -129,9 +129,9 @@ export const TORRENTING_PAGES: ProblemPage[] = [
     demo: {
       ack: "On it. Measuring the speed before I change anything.",
       task: "Speeding up qBittorrent",
-      rows: ["Measuring today's speed", "Lifting three limits stacked up", "Letting the download finish"],
+      rows: ["Measuring today's speed", "Lifting four limits stacked up", "Letting the download finish"],
       reply:
-        "Fixed. A daily schedule, this download and the overall setting each had a speed limit.\n**Before:** 48 KiB/s. **After:** about 9.5 MiB/s, roughly 200 times faster.",
+        "Fixed. This download, the overall setting, the alternative limit and a daily schedule each had a speed limit.\n**Before:** 47 KiB/s. **After:** about 33 MiB/s, roughly 700 times faster.",
     },
     faq: [
       ["Why is qBittorrent so slow when my internet is fast?", "Often a speed limit someone turned on and forgot. Stella checks every one."],

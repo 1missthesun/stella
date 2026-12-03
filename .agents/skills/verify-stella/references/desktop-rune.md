@@ -42,7 +42,7 @@ On Linux the copy also gets its own session bus and runtime folder (the run fold
 
 Shared: the OS user and every path outside `~/.stella`, the CLIs on `PATH` (and their logins, such as `gh`), the network, and on Windows and macOS `--show` the display. Links the app opens externally are written to the run's `host.log` (`STELLA_RUNE_EXTERNAL_OPEN=log`) instead of opening the user's browser, which also proves a browser handoff.
 
-Test copies are muted: `STELLA_RUNE_MUTE_AUDIO=1` plays every sound at volume 0 (message sounds still play to their end), silences the media page (voice, cues, read-aloud) and starts Chromium with `--mute-audio`. Pages in native web views (Cloud Apps, canvases) are not muted. `--audible` is for claims about sound.
+Test copies are muted: `STELLA_RUNE_MUTE_AUDIO=1` plays every sound at volume 0 (message sounds still play to their end), silences the media page (voice, cues, read-aloud) and starts Chromium with `--mute-audio`. Pages in native web views (Cloud Apps, canvases) are not muted. `--audible` is for claims about sound. To prove sound without reaching the user's speakers, load a null sink (`pactl load-module module-null-sink sink_name=<name>`, unload it after), start with `PULSE_SINK=<name>` (the media page plays through Pulse) and record `<name>.monitor` with one `parecord`. Never mute or unmute a test copy's stream in a mixer: PipeWire remembers mute per application name, and test copies share Stella's ("Stella"; older engines used "electron"), so it mutes the user's own Stella too.
 
 ## Looking
 

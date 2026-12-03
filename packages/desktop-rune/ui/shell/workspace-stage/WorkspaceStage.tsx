@@ -15,7 +15,7 @@ import { addAgentDisplayPayload, openDisplayPayloadTab } from "@/features/worksp
 import { isDocumentTab, sidebarSections, useSidebarActiveTabId, useSidebarOpenTabs, type SidebarTab } from "@/features/workspace-display/sidebar-sections";
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
-import { publicDriveLink, publicFileLink } from "@/features/cloud/file-share-link";
+import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
@@ -414,6 +414,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   const detached = placement === "window";
   const { detail: meta, actions } = useViewerItem(item.id);
   const drivePath = item.payload?.cloudDrivePath ?? null;
+  const driveOwner = item.payload?.cloudDriveOwner ?? null;
   const path = drivePath ?? payloadPath(item.payload);
   const filePath = drivePath ? null : localFilePath(item.payload);
   const attachment = useViewerChatAttachment(item);
@@ -455,8 +456,11 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   const canShare = Boolean(drivePath || filePath) && item.kind !== "canvas";
   const share = useCallback(() => {
     if (sharing) return;
+    // A paired computer's Drive file is shared from its own bytes: the same path in this account's Drive is another file.
     const link = drivePath
-      ? publicDriveLink(drivePath)
+      ? driveOwner
+        ? publicPeerDriveLink(drivePath, driveOwner)
+        : publicDriveLink(drivePath)
       : filePath
         ? publicFileLink(filePath, null).catch(async () => publicFileLink(filePath, await readFileBlob(filePath)))
         : null;
@@ -475,7 +479,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         setSharing(false);
       }
     })();
-  }, [drivePath, filePath, sharing]);
+  }, [driveOwner, drivePath, filePath, sharing]);
 
   const copyBody = useCallback(async () => {
     if (!actions?.copy) return;

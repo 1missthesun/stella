@@ -635,6 +635,12 @@ export class AppSourceService {
    * HEAD, state) is from before the swap.
    */
   private replaced = false;
+  /**
+   * The move a host swap handed this generation and the Kernel accepted (health check and UI swap passed). It is kept
+   * whatever a journal for it still says on disk (a kept-write or read that failed, a stale copy written back), until
+   * this generation begins another apply: a later settle never takes it for unfinished and puts it back.
+   */
+  private acceptedMove: { from: string; to: string } | null = null;
   private timeline: { last: number; startedAt: number; steps: string[] } | null =
     null;
   private readonly onFocus = () => void this.refresh();
@@ -745,7 +751,7 @@ export class AppSourceService {
         this.wantSync("stale");
       }
       // A kept apply whose receipt couldn't be written yet: written again, in line with every other action.
-      if (this.options.installed && this.applyJournal?.phase === "kept") {
+      if (this.options.installed && (this.applyJournal?.phase === "kept" || (this.acceptedMove && this.applyJournal !== null))) {
         this.queue = this.queue.then(() =>
           this.settleApply(this.options.stellaAppDir, false).then(
             // Held while the journal stayed: what was kept goes to the fork now.
@@ -2200,9 +2206,15 @@ export class AppSourceService {
    * and UI swap have accepted. Retires draft/journal/receipt ONCE, then activates background polling.
    */
   async commitAfterHandover(spec: ApplySettleSpec | null): Promise<void> {
-    this.handoverPending = false;
-    if (spec) {
-      await this.finishHotSwappedApply(spec);
+    // Actions stay refused (`handoverPending`) until the move is settled on disk: one let in earlier would find the
+    // journal still "moved", take the accepted move for an unfinished one and put it back.
+    try {
+      if (spec) await this.finishHotSwappedApply(spec);
+    } catch {
+      // Logged by finishHotSwappedApply. The move stays kept (`acceptedMove`); the next action or the safety poll
+      // writes what is still owed.
+    } finally {
+      this.handoverPending = false;
     }
     this.start({ skipLaunchSettle: true });
     void this.refresh();
@@ -2221,18 +2233,9 @@ export class AppSourceService {
       to: spec?.to.slice(0, 12) ?? "unknown",
       reason: reason.slice(0, 400),
     });
-    const wanted = spec?.wanted as Partial<Wanted> | undefined;
-    if (wanted?.kind === "version" && wanted.auto && typeof wanted.version === "string") {
-      // It stopped Stella from running: refused for good here (Update still offers it), never tried again by itself.
-      const version = wanted.version;
-      await this.saveIntent((intent) => {
-        intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
-        if (intent.autoTaking === version) intent.autoTaking = null;
-        if (intent.autoCutShort?.version === version) intent.autoCutShort = null;
-      }).catch((error: unknown) =>
-        this.options.log("app-source.rollback-auto-failed", { message: errorMessage(error) }),
-      );
-    }
+    await this.refuseTakenBackAuto(cwd, spec).catch((error: unknown) =>
+      this.options.log("app-source.rollback-auto-failed", { message: errorMessage(error) }),
+    );
     await Promise.resolve(this.options.afterApply?.(cwd)).catch((error: unknown) =>
       this.options.log("app-source.rollback-sign-failed", { message: errorMessage(error) }),
     );
@@ -2254,11 +2257,46 @@ export class AppSourceService {
     void this.refresh();
   }
 
+  /**
+   * What the Kernel took back stopped Stella from running: the automatic versions it brought are refused for good here
+   * (Update still offers them), never tried again by themselves. One write retires them all, the try's own version and
+   * every automatic wanted entry the taken-back commit holds (a merge's draft names no version), so nothing left saved
+   * takes the same broken update again. Entries asked for by a person, or newer than it, stay.
+   */
+  private async refuseTakenBackAuto(cwd: string, spec: ApplySettleSpec | null) {
+    if (!spec) return;
+    const named = spec.wanted as Partial<Wanted> | undefined;
+    const versions = new Set<string>();
+    if (named?.kind === "version" && named.auto && typeof named.version === "string") versions.add(named.version);
+    for (const entry of (await this.loadIntent()).wanted) {
+      if (entry.kind !== "version" || !entry.auto || versions.has(entry.version)) continue;
+      if (await isAncestor(cwd, entry.version, spec.to)) versions.add(entry.version);
+    }
+    if (versions.size === 0) return;
+    const saved = await this.saveIntent((intent) => {
+      intent.wanted = intent.wanted.filter(
+        (entry) => !(entry.kind === "version" && entry.auto && versions.has(entry.version)),
+      );
+      intent.autoDone = [...intent.autoDone.filter((done) => !versions.has(done)), ...versions];
+      if (intent.autoTaking && versions.has(intent.autoTaking)) intent.autoTaking = null;
+      if (intent.autoCutShort && versions.has(intent.autoCutShort.version)) intent.autoCutShort = null;
+    });
+    this.options.log("app-source.auto-update-refused", {
+      versions: [...versions].map((version) => version.slice(0, 12)).join(","),
+      saved,
+    });
+  }
+
   /** Called on Gen N+1 immediately after `swapHostMain` succeeds to settle journal, receipt, runtime & fork. */
   async finishHotSwappedApply(spec: ApplySettleSpec): Promise<void> {
     const cwd = this.options.stellaAppDir;
+    this.acceptedMove = { from: spec.from, to: spec.to };
     try {
-      await this.journalPhase(cwd, "kept");
+      // A failed kept-write doesn't stop the rest (arrival, runtime restart, fork): the move is accepted either way
+      // (`acceptedMove`), and the next settle writes it again.
+      await this.journalPhase(cwd, "kept").catch((error: unknown) =>
+        this.options.log("app-source.kept-write-failed", { to: spec.to.slice(0, 12), message: errorMessage(error) }),
+      );
       const written = await this.settleReceipt(cwd, spec.from, spec.to, spec.receipt);
       if (spec.receipt?.draft) {
         await this.shareTaskMerge(spec.receipt.draft, spec.to).catch((error: unknown) =>
@@ -2783,10 +2821,22 @@ export class AppSourceService {
     if (this.applyJournal !== undefined) return this.applyJournal;
     const file = this.journalFile(await this.commonDir(cwd));
     let saved: Partial<ApplyJournal> | null = null;
+    let raw: string | null = null;
     try {
-      saved = JSON.parse(await fs.readFile(file, "utf8")) as Partial<ApplyJournal>;
+      raw = await fs.readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        // Unknown is not absent: a journal that couldn't be read may name a move, and taking it for none would let it
+        // be settled wrong (or a kept-write skipped). Nothing is cached; whoever asked fails for now and asks again.
+        this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
+        throw new PlainFailure("in-progress", `The last change's record couldn't be read: ${errorMessage(error)}`);
+      }
+    }
+    if (raw !== null) {
+      try {
+        saved = JSON.parse(raw) as Partial<ApplyJournal>;
+      } catch (error) {
+        // Written whole by rename, so this isn't a write in progress: an unusable file is no journal.
         this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
       }
     }
@@ -2811,6 +2861,7 @@ export class AppSourceService {
   }
 
   private async writeApplyJournal(cwd: string, journal: ApplyJournal | null) {
+    this.assertLive("write the apply journal");
     const file = this.journalFile(await this.commonDir(cwd));
     this.applyGen += 1;
     this.applyJournal = journal;
@@ -2825,6 +2876,8 @@ export class AppSourceService {
 
   /** Saved before git moves anything: if it can't be saved, nothing moves. */
   private async beginApply(cwd: string, journal: ApplyJournal) {
+    // A new apply is judged on its own journal from here on, even one between the same two versions.
+    this.acceptedMove = null;
     await this.writeApplyJournal(cwd, journal);
   }
 
@@ -2835,7 +2888,12 @@ export class AppSourceService {
 
   /** The move was kept or put back: its journal goes (a failure to delete it is logged; it is settled again later). */
   private async endApply(cwd: string) {
-    if ((await this.readApplyJournal(cwd)) === null) return;
+    const journal = await this.readApplyJournal(cwd).catch((error: unknown) => {
+      this.options.log("app-source.apply-journal-failed", { message: errorMessage(error) });
+      return undefined;
+    });
+    // Unknown: left for the next settle, which reads it again.
+    if (journal === null || journal === undefined) return;
     await this.writeApplyJournal(cwd, null).catch((error: unknown) =>
       this.options.log("app-source.apply-journal-failed", { message: errorMessage(error) }),
     );
@@ -2856,7 +2914,8 @@ export class AppSourceService {
     if (!journal) return true;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     const { from, to, phase } = journal;
-    if (phase === "kept" || (head === to && launch && phase !== "taking-back")) {
+    const accepted = this.acceptedMove?.from === from && this.acceptedMove.to === to && head === to;
+    if (phase === "kept" || (head === to && (launch || accepted) && phase !== "taking-back")) {
       // Kept (or started on at launch): it stays. Only its receipt may be owed, written again here; the journal goes
       // once it is. Until then nothing else moves the checkout (a new apply would replace this journal): the next
       // action, launch or safety poll writes it again.
@@ -2952,7 +3011,7 @@ export class AppSourceService {
    */
   private async acceptedHead(cwd: string) {
     const gen = this.applyGen;
-    if (await this.readApplyJournal(cwd)) return null;
+    if ((await this.readApplyJournal(cwd).catch(() => "unknown" as const)) !== null) return null;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
     if (gen !== this.applyGen || this.applyJournal) return null;
     return head;
@@ -3453,6 +3512,12 @@ export class AppSourceService {
    * on is always what a relaunch would read. False (nothing changed) when the write failed.
    */
   private async saveIntent(change: (intent: UpdateIntent) => void | boolean) {
+    if (this.replaced) {
+      // A replaced generation's intent is a copy from before the swap: written whole, it would undo what the running
+      // generation saved since (a version it refused, say).
+      console.error("[app-source] refused to save the update intent: this host generation was replaced");
+      return false;
+    }
     const commonDir = await this.commonDir(this.options.stellaAppDir);
     const write = this.intentWrites.then(async () => {
       const next = structuredClone(await this.loadIntent());

@@ -1500,7 +1500,11 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         let body = shaped.body;
         if (served.provider === "openrouter" && testControls?.openRouterEndpoints.length) {
           const pinned = JSON.parse(body) as Record<string, unknown>;
-          pinned.provider = { order: testControls.openRouterEndpoints, allow_fallbacks: false };
+          pinned.provider = {
+            order: testControls.openRouterEndpoints,
+            only: testControls.openRouterEndpoints,
+            allow_fallbacks: false,
+          };
           body = JSON.stringify(pinned);
         }
         return deps.fetch(shaped.url, {
@@ -1798,7 +1802,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       },
     );
     console.log(
-      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
+      `[model-gateway] trace=${traceId} agent=${agentType} requested=${route.requestedModel} resolved=${route.resolvedModel} provider=${served.provider}${usage?.host ? ` host=${JSON.stringify(usage.host)}` : ""}${fellBackFrom ? ` fallback_from=${fellBackFrom}` : ""} protocol=${protocol} status=${upstream.status} ratelimit=${upstreamRateLimit(upstream.headers)} charged=${cost.chargedMicroCents} basis=${cost.basis} attempt=${attemptNumber} max_output=${upstreamMaxOutputTokens ?? "-"} held=${heldMicroCents} reported=${usage ? 1 : 0} ledger_settled=${settlement ? (settlement.ok ? 1 : 0) : "-"} ledger_spent=${settlement?.spentMicroCents ?? "-"} ledger_reserved=${settlement?.reservedMicroCents ?? "-"} ms=${deps.now() - startedAt}`,
     );
     return new Response(bodyText, {
       status: upstream.status,

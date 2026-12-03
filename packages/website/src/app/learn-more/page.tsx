@@ -25,12 +25,13 @@ import { PageShell } from "@/components/landing/page-shell";
 import pg from "@/components/landing/page.module.css";
 import {
   noteText,
-  releaseDateLabel,
   releaseAnchor,
   releaseKey,
   stellaReleases,
 } from "@stella/contracts/stella-releases";
 import lm from "./learn-more.module.css";
+import { ReleaseDate } from "./whats-new/release-date";
+import { releaseDateProps } from "./whats-new/release-date-props";
 
 export const metadata: Metadata = {
   title: "Learn More",
@@ -334,7 +335,7 @@ export default function LearnMore() {
             <Link key={releaseKey(entry)} href={`/learn-more/whats-new#${releaseAnchor(entry)}`} className={lm.newsCard}>
               <span className={lm.newsMeta}>
                 <b>{entry.title}</b>
-                <span>{releaseDateLabel(entry)}</span>
+                <span><ReleaseDate {...releaseDateProps(entry)} /></span>
               </span>
               <ul>
                 {(entry.highlights ?? []).slice(0, 2).map((item, i) => (

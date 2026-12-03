@@ -255,11 +255,13 @@ function renderWhatsNew(): string {
   };
 
   for (const entry of stellaReleases) {
-    const date = releaseDateLabel(entry);
+    // The day alone, the same in every zone; the exact publish time as a UTC instant beneath it.
+    const date = releaseDateLabel(entry, "en-US", "long", { time: false });
     const headline = entry.title ?? entry.era ?? date;
     const secondary = entry.title || entry.era ? ` (${date})` : "";
     const tags = entry.tags?.length ? ` — ${entry.tags.join(", ")}` : "";
     lines.push(`## ${headline}${secondary}${tags}`, "");
+    if (entry.at && !entry.from) lines.push(`Published ${entry.at} (UTC)`, "");
 
     if (entry.highlights?.length) {
       lines.push("### Highlights");

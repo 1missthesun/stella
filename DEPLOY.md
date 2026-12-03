@@ -658,7 +658,12 @@ Learn More teaser) and the desktop's post-update bell line and What's new
 window all read it. Put a new entry at the top (or add a line to today's
 entry): `date` (ISO, `from` for a range), `title`, `summary` (one plain line,
 the bell shows it truncated), `highlights` and `more` (`{ text, product:
-"Mobile" }` for phone-only notes). Plain words a user would say: no internal
+"Mobile" }` for phone-only notes), and `release` (the `--release <n>` number
+it ships as). Its `at` (publish time) is only known once it's live: the
+backend records the moment each release number's commit becomes a tip and
+What's New in the app and on stella.sh fill a missing `at` from that, so the
+next release only needs to write the recorded time in (`GET
+/api/app-source/releases`). Plain words a user would say: no internal
 names, commit hashes, branch names or people's names. The desktop shows it
 after the app-source publish; stella.sh after the website deploy.
 

@@ -133,4 +133,11 @@ export type AppSourceReleaseFrame = {
   versions?: { main: string | null; rune?: string | null };
 };
 
+/**
+ * `GET APP_SOURCE_RELEASES_PATH`: when each release went live, by release number (the published
+ * commit's `Stella-Release` trailer), as UTC ISO instants. Recorded by the backend the moment a
+ * release's commit became a branch tip, so a release learns its own publish time after it shipped.
+ */
+export type AppSourceReleaseTimes = { releases: Record<string, string> };
+
 export const WEB_RENDERER_UPLOAD_PREFIX = "/api/app-source/web-renderer/";

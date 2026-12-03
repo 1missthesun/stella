@@ -3,7 +3,6 @@ import {
   noteProduct,
   releaseAnchor,
   noteText,
-  releaseDateLabel,
   releaseDemoUrl,
   releaseHeadline,
   releaseKey,
@@ -15,6 +14,7 @@ import posterManifest from "../../../../whats-new-demos/posters/manifest.json";
 import { PageShell } from "@/components/landing/page-shell";
 import pg from "@/components/landing/page.module.css";
 import { ReleaseDate } from "./release-date";
+import { releaseDateProps } from "./release-date-props";
 import w from "./whats-new.module.css";
 
 export const metadata: Metadata = {
@@ -111,7 +111,7 @@ export default function WhatsNew() {
                 <div className={w.meta}>
                   <span className={w.release}>{releaseHeadline(entry)}</span>
                   <span className={w.date}>
-                    <ReleaseDate label={releaseDateLabel(entry, "en-US", "long", { time: false })} date={entry.date} at={entry.from ? undefined : entry.at} />
+                    <ReleaseDate {...releaseDateProps(entry)} />
                     {entry.tags && entry.tags.length > 0 ? (
                       <span className={w.tags}> · {entry.tags.join(" · ")}</span>
                     ) : null}

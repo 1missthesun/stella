@@ -1,4 +1,5 @@
 import { SOCKET_TICKET_PATH } from "@stella/contracts/socket-ticket";
+import { APP_SOURCE_RELEASES_PATH } from "@stella/contracts/backend/app-source";
 import {
   SLACK_INSTALL_FINISH_PATH,
   SLACK_INSTALL_START_PATH,
@@ -22,6 +23,7 @@ const isBrowserRoute = (path: string): boolean =>
   /^\/owners\/me\/(devices|dispatches|apps)(\/|$)/u.test(path) ||
   path.startsWith("/cloud-home/") ||
   path === SOCKET_TICKET_PATH ||
+  path === APP_SOURCE_RELEASES_PATH ||
   path.startsWith("/api/rpc/") ||
   path.startsWith("/api/media/v1/") ||
   path.startsWith("/api/voice/") ||

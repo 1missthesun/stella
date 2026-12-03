@@ -10,6 +10,7 @@ import {
   releaseDemoUrl,
   releaseKey,
   stellaReleases,
+  withPublishTimes,
   type StellaRelease,
   type StellaReleaseDemo,
   type StellaReleaseNote,
@@ -22,6 +23,7 @@ import { useSelfHostedServer } from "@/platform/backend/server-discovery";
 import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
 import { prefersReducedMotion } from "@/shared/lib/device-perf";
 import { demoPoster } from "./demo-posters.gen";
+import { usePublishTimes } from "./publish-times";
 import { useTokens } from "../../theme";
 import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, RAIL_WIDTH, useWhatsNew } from "./whats-new.styles";
 
@@ -211,7 +213,8 @@ export const ReleaseHistory = () => {
   const t = useT();
   const locale = useLocale();
   const chosen = useWhatsNewSelected();
-  const selected = stellaReleases.find((release) => releaseKey(release) === chosen) ?? stellaReleases[0];
+  const releases = withPublishTimes(stellaReleases, usePublishTimes());
+  const selected = releases.find((release) => releaseKey(release) === chosen) ?? releases[0];
   const selectedKey = selected ? releaseKey(selected) : null;
   const firstRender = useRef(true);
 
@@ -230,14 +233,14 @@ export const ReleaseHistory = () => {
 
   const move = (key: string) => {
     if (!selected) return;
-    const index = stellaReleases.indexOf(selected);
+    const index = releases.indexOf(selected);
     const target: Record<string, number> = {
       ArrowDown: index + 1,
       ArrowUp: index - 1,
       Home: 0,
-      End: stellaReleases.length - 1,
+      End: releases.length - 1,
     };
-    const next = stellaReleases[target[key] ?? -1];
+    const next = releases[target[key] ?? -1];
     if (!next) return;
     const nextKey = releaseKey(next);
     whatsNewDialog.select(nextKey);
@@ -249,7 +252,7 @@ export const ReleaseHistory = () => {
       <col {...s.whatsNewRail} role="navigation" label={t("shell.whatsNew.releases")}>
         <DialogTitle {...s.whatsNewTitle}>{t("shell.whatsNew.title")}</DialogTitle>
         <col id={LIST_ID} w="full" {...s.whatsNewList} role="tablist" keys={LIST_KEYS} onKey={({ key }) => move(key)}>
-          {stellaReleases.map((release) => {
+          {releases.map((release) => {
             const key = releaseKey(release);
             const active = key === selectedKey;
             const title = releaseHeadline(release);

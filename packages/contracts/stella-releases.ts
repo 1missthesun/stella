@@ -22,6 +22,13 @@ export type StellaRelease = {
    * date, in the reader's own time zone, so releases on the same day can be told apart.
    */
   at?: string;
+  /**
+   * The release number it shipped as (`--release <n>`, the published commit's `Stella-Release`
+   * trailer). Its publish time is only known after it goes live, so a release written before that
+   * gets `at` from the backend's record of that moment (`withPublishTimes`) until the next one
+   * writes it in.
+   */
+  release?: number;
   from?: string;
   title?: string;
   era?: string;
@@ -45,6 +52,25 @@ export const releaseDemoUrl = (
   const query = new URLSearchParams({ theme: options.theme ?? "dark" });
   if (options.motion) query.set("motion", options.motion);
   return `${origin}/whats-new/demos/${encodeURIComponent(demo.id)}.html?${query}`;
+};
+
+/**
+ * The releases with any missing publish time filled in from `times` (release number → UTC instant,
+ * from `GET /api/app-source/releases`). Entries that carry their own `at` keep it.
+ */
+export const withPublishTimes = (
+  releases: readonly StellaRelease[],
+  times: Readonly<Record<string, string>> | null | undefined,
+): readonly StellaRelease[] => {
+  if (!times) return releases;
+  let changed = false;
+  const filled = releases.map((release) => {
+    const at = release.at || release.from || release.release === undefined ? undefined : times[String(release.release)];
+    if (!at || Number.isNaN(new Date(at).getTime())) return release;
+    changed = true;
+    return { ...release, at };
+  });
+  return changed ? filled : releases;
 };
 
 export const releaseKey = (release: StellaRelease): string =>
@@ -126,6 +152,7 @@ export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-02",
     at: "2026-12-03T02:58:18Z",
+    release: 70,
     title: "Quicker cloud tasks, menus that open on press",
     summary: "Tasks in the cloud start working seconds sooner, menus open the moment you press, and Free chats run on DeepSeek V4.1 Flash.",
     tags: ["Speed", "Fixes"],

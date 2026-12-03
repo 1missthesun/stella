@@ -50,7 +50,7 @@ import {
   MODEL_UNAVAILABLE_STATUS,
   modelUnavailableMessage,
 } from "@stella/contracts/gateway/model-unavailable";
-import { reportRouteUnavailable } from "./gates/route-health.js";
+import { reportRouteUnavailable, type RouteFailureReason } from "./gates/route-health.js";
 import {
   getManagedGatewayConfig,
   resolveManagedGatewayApiKeyFromEnv,
@@ -155,6 +155,12 @@ const FIRST_DATA_GIVE_UP_MS_PER_INPUT_TOKEN = 0.3;
 const MAX_LIVE_UPSTREAM_ATTEMPTS = 3;
 /** The `fail=<host>:hang` test fault: a candidate that accepts the call and never answers. */
 const INJECTED_HANG = -1;
+/** `fail=<host>:eof`: a streamed reply whose connection closes cleanly part-way, with no finish. */
+const INJECTED_EOF = -2;
+/** `fail=<host>:slow`: the real call, sent only after INJECTED_SLOW_MS (a host slower than the hedge wait). */
+const INJECTED_SLOW = -3;
+const INJECTED_SLOW_MS = 3_000;
+const INJECTED_KINDS: Record<string, number> = { hang: INJECTED_HANG, eof: INJECTED_EOF, slow: INJECTED_SLOW };
 
 const upstreamRetryable = (status: number): boolean =>
   status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
@@ -266,7 +272,8 @@ const upstreamLabel = (upstream: ManagedUpstream): string =>
  * Dev-only switches (the dev gateway sets STELLA_TEST_ACCOUNTS): `x-stella-test-upstreams:
  * order=meta,openrouter;fail=openrouter:429;or=meta` puts those providers first, answers a
  * provider's calls with that status instead of sending them (`:200` is a streamed reply that
- * fails mid-way, as OpenRouter reports it; `:hang` never answers), and replaces the request's
+ * fails mid-way, as OpenRouter reports it; `:eof` closes part-way with no finish; `:hang` never
+ * answers; `:slow` sends the real call 3 s late), and replaces the request's
  * model's OpenRouter endpoints with those, to prove fallbacks and replays for real. A `fail`
  * entry names a provider (`openrouter`), an OpenRouter endpoint (`deepinfra/fp8`) or a model
  * (`deepseek/deepseek-v4.1-flash`). A request without the header
@@ -303,8 +310,8 @@ const upstreamTestControls = async (
     if (key === "fail") {
       for (const entry of value.split(",")) {
         const [provider, status] = entry.split(":").map((piece) => piece.trim());
-        const code = status === "hang" ? INJECTED_HANG : Number(status);
-        if (provider && Number.isInteger(code) && ((code >= 400 && code <= 599) || code === 200 || code === INJECTED_HANG)) fail.set(provider, code);
+        const code: number = (status ? INJECTED_KINDS[status] : undefined) ?? Number(status);
+        if (provider && Number.isInteger(code) && ((code >= 400 && code <= 599) || code === 200 || code < 0)) fail.set(provider, code);
       }
     }
   }
@@ -674,6 +681,18 @@ export type AttemptCost = {
   chargedMicroCents: number;
   tokens: GatewayUsageTokens;
   basis: "actual" | "estimated";
+};
+
+/** An attempt's cost to the user, and when another model served it, what it cost Stella. */
+type LaneCost = AttemptCost & { providerMicroCents?: number };
+
+/** How the request's own model failed, for its operator alert. */
+type OwnModelFailure = {
+  provider: string;
+  upstreamStatus: number | null;
+  /** Refused (429/5xx), failed (connection or reply broke), or slow (outwaited or outrun by a fallback). */
+  reason: RouteFailureReason;
+  injected: boolean;
 };
 
 export const attemptCost = (args: {
@@ -1386,7 +1405,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     const tariffVersion = `models@${new Date(config.snapshot.updatedAt).toISOString()}`;
     const finish = async (
       outcome: GatewayUsageOutcome,
-      cost: AttemptCost,
+      cost: LaneCost,
       upstreamStatus: number | undefined,
       refundRequest: boolean,
       result?: RelaySettlement["result"],
@@ -1413,7 +1432,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             provider: served.provider,
             protocol,
             requestedModel: route.requestedModel,
-            resolvedModel: route.resolvedModel,
+            // The model that served it (a fallback's own SKU), though the user pays the requested one's tariff.
+            resolvedModel: served.route.resolvedModel,
             usage: cost.tokens,
             chargedMicroCents,
             outcome,
@@ -1423,7 +1443,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             billable: true,
             networkClass,
             ...(deviceKeyHash ? { deviceKeyHash } : {}),
-            providerCostMicroCents: chargedMicroCents,
+            // What the providers billed Stella: this attempt's own cost plus every discarded one's.
+            providerCostMicroCents: (cost.providerMicroCents ?? chargedMicroCents) + discardedProviderMicroCents,
             costBasis: cost.basis,
             attempt: attemptNumber,
             tariffVersion,
@@ -1471,7 +1492,25 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
     });
     let usageParser = createRelayUsageParser(served.provider);
     let streamedOutputChars = 0;
-    const costOf = (usage: RelayUsage | null, complete: boolean): AttemptCost => {
+    /** What one candidate's attempt cost Stella: its provider's reported cost, else its own model's tariff. */
+    const providerCostOf = (candidate: ManagedUpstream, usage: RelayUsage | null, complete: boolean): number => {
+      const ownModel = candidate.route.resolvedModel === route.resolvedModel;
+      const cost = attemptCost({
+        model: candidate.route.resolvedModel,
+        price: ownModel ? price : (config.priceFor(candidate.route.resolvedModel) ?? price),
+        usage,
+        inputTokens: estimate.inputTokens,
+        streamedOutputTokens: Math.ceil(streamedOutputChars / 4),
+        complete,
+      });
+      const tier = candidate.longContext;
+      return cost.basis === "estimated" && tier && cost.tokens.inputTokens > tier.aboveInputTokens
+        ? Math.round(cost.chargedMicroCents * tier.multiplier)
+        : cost.chargedMicroCents;
+    };
+    /** Provider cost of replies that failed part-way and were thrown away (never charged to the user). */
+    let discardedProviderMicroCents = 0;
+    const costOf = (usage: RelayUsage | null, complete: boolean): LaneCost => {
       // A fallback model is charged at the request's own model's tariff from the tokens it
       // served, never at its own reported cost, so an outage never costs the user more.
       const crossModel = served.route.resolvedModel !== route.resolvedModel;
@@ -1487,11 +1526,11 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       // A provider that bills the whole request higher past a long-context threshold
       // reports no cost of its own, so its tier is applied here.
       const tier = crossModel ? undefined : served.longContext;
-      return cost.basis === "estimated" &&
-        tier &&
-        cost.tokens.inputTokens > tier.aboveInputTokens
-        ? { ...cost, chargedMicroCents: Math.round(cost.chargedMicroCents * tier.multiplier) }
-        : cost;
+      const charged =
+        cost.basis === "estimated" && tier && cost.tokens.inputTokens > tier.aboveInputTokens
+          ? { ...cost, chargedMicroCents: Math.round(cost.chargedMicroCents * tier.multiplier) }
+          : cost;
+      return crossModel ? { ...charged, providerMicroCents: providerCostOf(served, usage, complete) } : charged;
     };
     const nothingBilled: AttemptCost = {
       chargedMicroCents: 0,
@@ -1553,16 +1592,13 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           testControls.fail.get(candidate.provider))
         : undefined;
     /** How the request's own model last failed, for the operator alert when a fallback model served. */
-    let ownModelFailure: { provider: string; upstreamStatus: number | null; injected: boolean } | null = null;
+    let ownModelFailure: OwnModelFailure | null = null;
     /**
      * Logs a failure of the request's model and counts it toward its operator alert: every one of
      * its hosts refused (429 or a passing 5xx), failed or couldn't be reached. `servedBy` is the
      * fallback model that answered instead, if one did.
      */
-    const reportOwnModelUnavailable = (
-      failure: { provider: string; upstreamStatus: number | null; injected: boolean },
-      servedBy?: string,
-    ): void => {
+    const reportOwnModelUnavailable = (failure: OwnModelFailure, servedBy?: string): void => {
       console.error(
         JSON.stringify({
           event: "managed_route_unavailable",
@@ -1572,6 +1608,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           provider: failure.provider,
           providers: upstreams.map(upstreamLabel),
           upstreamStatus: failure.upstreamStatus,
+          reason: failure.reason,
           injected: failure.injected,
           ...(servedBy ? { servedBy } : {}),
           ...(claims.turn ? { turnId: claims.turn.turnId, conversationId: claims.turn.conversationId } : {}),
@@ -1582,6 +1619,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         displayName: managedModelDisplayName(route.resolvedModel),
         provider: failure.provider,
         upstreamStatus: failure.upstreamStatus,
+        reason: failure.reason,
+        servedBy: servedBy ?? null,
         injected: failure.injected,
         at: deps.now(),
       });
@@ -1598,6 +1637,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         ownModelFailure ?? {
           provider: served.provider,
           upstreamStatus,
+          reason: upstreamStatus === null ? "failed" : "refused",
           injected: injectedFault(served) !== undefined,
         },
       );
@@ -1654,6 +1694,13 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
       }
+      if (injected === INJECTED_EOF) {
+        const model = candidate.route.resolvedModel;
+        return new Response(
+          `data: ${JSON.stringify({ id: "gen-injected", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] })}\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
       if (injected === 200) {
         const chunk = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
         const model = candidate.route.resolvedModel;
@@ -1671,7 +1718,8 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }
-      if (injected !== undefined) {
+      if (injected === INJECTED_SLOW) await waitUnlessAborted(INJECTED_SLOW_MS, signal);
+      if (injected !== undefined && injected !== INJECTED_SLOW) {
         return withNoServingHostMark(
           new Response(
             candidate.provider === "openrouter" && injected === 404
@@ -1791,8 +1839,20 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       candidate.route.resolvedModel === route.resolvedModel;
     const failureProvider = (candidate: ManagedUpstream): string =>
       candidate.host ? `${candidate.provider}/${candidate.host}` : candidate.provider;
-    /** The next candidate not yet tried. */
-    let nextCandidate = 0;
+    /** Candidates not yet tried, in order. */
+    const pending: ManagedUpstream[] = [...upstreams];
+    /**
+     * Candidates ended before they had answered because another sent reply data first. If that
+     * reply then fails, each goes back in line once: it may have been the healthy one.
+     */
+    const outrun: ManagedUpstream[] = [];
+    const readmitted = new Set<ManagedUpstream>();
+    const readmitOutrun = (): void => {
+      const back = outrun.splice(0).filter((candidate) => !readmitted.has(candidate));
+      for (const candidate of back) readmitted.add(candidate);
+      pending.unshift(...back);
+      pending.sort((a, b) => upstreams.indexOf(a) - upstreams.indexOf(b));
+    };
     /** Candidates started beside a slower one, for the charge log. */
     let hedged = 0;
     /** Ends a call that lost the race or gave up. */
@@ -1816,8 +1876,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       const live = new Set<Live>();
       let newestStartedAt = 0;
       const start = (): void => {
-        const candidate = upstreams[nextCandidate]!;
-        nextCandidate += 1;
+        const candidate = pending.shift()!;
         const abort = new AbortController();
         const onAbort = (): void => abort.abort(controller.signal.reason);
         if (controller.signal.aborted) onAbort();
@@ -1834,7 +1893,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           startedAt: deps.now(),
           done: undefined as unknown as Live["done"],
         };
-        entry.done = openCandidate(candidate, abort.signal, nextCandidate === upstreams.length).then(
+        entry.done = openCandidate(candidate, abort.signal, pending.length === 0).then(
           (opening) => ({ live: entry, opening }),
         );
         live.add(entry);
@@ -1849,7 +1908,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       let last: { opening: Opening; candidate: ManagedUpstream } | null = null;
       let lastRefusal: { opening: Opening & { kind: "refused" }; candidate: ManagedUpstream } | null = null;
       while (true) {
-        const mayHedge = nextCandidate < upstreams.length;
+        const mayHedge = pending.length > 0;
         let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
         const hedge = mayHedge
           ? new Promise<"hedge">((resolve) => {
@@ -1866,7 +1925,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
         if (next === "hedge") {
           console.warn(
-            `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${hedgeAfterMs} hedge=${upstreamLabel(upstreams[nextCandidate]!)}`,
+            `[model-gateway] trace=${traceId} upstream=${[...live].map((entry) => upstreamLabel(entry.candidate)).join(",")} no_data_ms=${hedgeAfterMs} hedge=${upstreamLabel(pending[0]!)}`,
           );
           hedged += 1;
           // At the cap, the one waiting longest (several waits without a byte) makes room.
@@ -1874,7 +1933,12 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             const oldest = [...live].reduce((a, b) => (b.startedAt < a.startedAt ? b : a));
             end(oldest, "outwaited");
             if (entryIsOwnModel(oldest.candidate)) {
-              ownModelFailure = { provider: failureProvider(oldest.candidate), upstreamStatus: null, injected: injectedFault(oldest.candidate) !== undefined };
+              ownModelFailure = {
+                provider: failureProvider(oldest.candidate),
+                upstreamStatus: null,
+                reason: "slow",
+                injected: injectedFault(oldest.candidate) !== undefined,
+              };
             }
           }
           start();
@@ -1884,11 +1948,14 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         clearTimeout(entry.giveUp);
         live.delete(entry);
         if (opening.kind === "open") {
-          for (const other of [...live]) end(other, "outrun");
+          for (const other of [...live]) {
+            end(other, "outrun");
+            if (!readmitted.has(other.candidate)) outrun.push(other.candidate);
+          }
           if (lastRefusal) await lastRefusal.opening.response.body?.cancel().catch(() => undefined);
           return { kind: "open", candidate: entry.candidate, response: opening.response, abort: entry.abort };
         }
-        const following = nextCandidate < upstreams.length ? upstreamLabel(upstreams[nextCandidate]!) : "-";
+        const following = pending.length > 0 ? upstreamLabel(pending[0]!) : "-";
         const status = opening.kind === "refused" ? opening.response.status : null;
         console.warn(
           `[model-gateway] trace=${traceId} upstream=${upstreamLabel(entry.candidate)} ${
@@ -1901,6 +1968,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           ownModelFailure = {
             provider: failureProvider(entry.candidate),
             upstreamStatus: status,
+            reason: opening.kind === "refused" ? "refused" : "failed",
             injected: injectedFault(entry.candidate) !== undefined,
           };
         }
@@ -1913,14 +1981,14 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
           for (const other of [...live]) end(other, "aborted");
           throw controller.signal.reason;
         }
-        if (live.size === 0 && nextCandidate >= upstreams.length) {
+        if (live.size === 0 && pending.length === 0) {
           const final = lastRefusal ?? last;
           return { kind: "exhausted", last: final.opening, candidate: final.candidate };
         }
         // The next starts at once unless one still in flight is within its own wait.
         const now = deps.now();
         if (
-          nextCandidate < upstreams.length &&
+          pending.length > 0 &&
           live.size < MAX_LIVE_UPSTREAM_ATTEMPTS &&
           [...live].every((other) => now - other.startedAt >= hedgeAfterMs)
         ) {
@@ -2036,6 +2104,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         detail?: unknown;
         final?: boolean;
         providerError?: boolean;
+        endedEarly?: boolean;
       } | null = null;
       let budgetStop: AttemptCost | null = null;
       /** The connection broke part-way (not a cancel, timeout or budget stop). */
@@ -2064,6 +2133,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         } else if (!upstream.body) {
           assemblyFailure = {
             message: "The model provider returned an empty stream.",
+            endedEarly: true,
           };
         } else {
           const reader = upstream.body.getReader();
@@ -2151,6 +2221,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
                   detail: outcome.detail,
                   final: outcome.final,
                   providerError: outcome.providerError,
+                  endedEarly: outcome.endedEarly,
                 };
               }
             }
@@ -2192,22 +2263,27 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       }
 
       usage = usageParser.finish();
-      if (assemblyFailure?.providerError) {
-        // The provider failed mid-reply. The relay hands back whole replies only, so the caller got
-        // none of it: nothing is charged and nothing is kept for replay. The next candidate gets
-        // the request while one is left; else it counts as unavailable.
+      if (assemblyFailure?.providerError || assemblyFailure?.endedEarly) {
+        // The provider failed mid-reply: it reported an error, the connection broke, or the stream
+        // closed before the reply finished. The relay hands back whole replies only, so the caller
+        // got none of it: nothing is charged and nothing is kept for replay (what the provider
+        // billed Stella is still recorded). Hosts this one outran go back in line, then the next
+        // candidate gets the request while one is left; else it counts as unavailable.
+        if (firstUpstreamByte) discardedProviderMicroCents += providerCostOf(served, usage, false);
+        readmitOutrun();
         console.warn(
-          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} ${brokeMidReply ? "connection broke" : "provider error"} mid-reply: ${assemblyFailure.message} detail=${JSON.stringify(assemblyFailure.detail ?? null).slice(0, 2_000)} next=${nextCandidate < upstreams.length ? upstreamLabel(upstreams[nextCandidate]!) : "-"}`,
+          `[model-gateway] trace=${traceId} upstream=${upstreamLabel(served)} ${brokeMidReply ? "connection broke" : assemblyFailure.endedEarly ? "stream ended early" : "provider error"} mid-reply: ${assemblyFailure.message} detail=${JSON.stringify(assemblyFailure.detail ?? null).slice(0, 2_000)} next=${pending.length > 0 ? upstreamLabel(pending[0]!) : "-"}`,
         );
         attemptAbort?.abort("failed_mid_reply");
         if (served.route.resolvedModel === route.resolvedModel) {
           ownModelFailure = {
-            provider: served.host ? `${served.provider}/${served.host}` : served.provider,
+            provider: failureProvider(served),
             upstreamStatus: providerErrorStatus(assemblyFailure.detail),
+            reason: "failed",
             injected: injectedFault(served) !== undefined,
           };
         }
-        if (nextCandidate < upstreams.length) {
+        if (pending.length > 0) {
           controller.touch();
           continue;
         }
@@ -2237,9 +2313,19 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       break;
     }
 
-    // A fallback model answered: the request's own model still failed, so operators hear of it.
-    if (served.route.resolvedModel !== route.resolvedModel && ownModelFailure) {
-      reportOwnModelUnavailable(ownModelFailure, served.route.resolvedModel);
+    // A fallback model answered: the request's own model still failed (refused, broke, or was too
+    // slow and outrun), so operators hear of it, with the fallback that served the user.
+    if (served.route.resolvedModel !== route.resolvedModel) {
+      const ownFirst = upstreams.find(entryIsOwnModel) ?? upstreams[0]!;
+      reportOwnModelUnavailable(
+        ownModelFailure ?? {
+          provider: failureProvider(ownFirst),
+          upstreamStatus: null,
+          reason: "slow",
+          injected: injectedFault(ownFirst) !== undefined,
+        },
+        served.route.resolvedModel,
+      );
     }
 
     const bodyText = JSON.stringify(assembled);

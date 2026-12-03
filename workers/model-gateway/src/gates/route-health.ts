@@ -27,6 +27,9 @@ const SCHEMA = [
     injected INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS failures_at ON failures(at)`,
+  // Added later: why the model failed, and the fallback model that answered instead (null: the user saw an error).
+  `ALTER TABLE failures ADD COLUMN reason TEXT`,
+  `ALTER TABLE failures ADD COLUMN served_by TEXT`,
   `CREATE TABLE IF NOT EXISTS alert_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     model TEXT NOT NULL,
@@ -43,6 +46,9 @@ const SCHEMA = [
   )`,
 ];
 
+/** Refused (429/5xx), failed (connection or reply broke), or slow (outwaited, or outrun by a fallback model). */
+export type RouteFailureReason = "refused" | "failed" | "slow";
+
 export type RouteUnavailable = {
   /** The upstream model id, e.g. `deepseek/deepseek-v4.1-flash`. */
   model: string;
@@ -50,6 +56,9 @@ export type RouteUnavailable = {
   /** The last provider tried, e.g. `openrouter`. */
   provider: string;
   upstreamStatus: number | null;
+  reason?: RouteFailureReason;
+  /** The fallback model that answered the user instead; absent when the user got the error notice. */
+  servedBy?: string | null;
   /** Caused by a test account's dev fault switches, not by the provider. */
   injected: boolean;
   at: number;
@@ -71,7 +80,14 @@ export class ManagedRouteHealth extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
-      for (const statement of SCHEMA) this.ctx.storage.sql.exec(statement);
+      for (const statement of SCHEMA) {
+        try {
+          this.ctx.storage.sql.exec(statement);
+        } catch (error) {
+          // An added column that is already there.
+          if (!/duplicate column/iu.test(error instanceof Error ? error.message : "")) throw error;
+        }
+      }
     });
   }
 
@@ -80,15 +96,17 @@ export class ManagedRouteHealth extends DurableObject<Env> {
     const at = Number.isFinite(event.at) ? event.at : Date.now();
     sql.exec("DELETE FROM failures WHERE at < ?", at - KEEP_MS);
     sql.exec(
-      "INSERT INTO failures (at, provider, upstream_status, injected) VALUES (?, ?, ?, ?)",
+      "INSERT INTO failures (at, provider, upstream_status, injected, reason, served_by) VALUES (?, ?, ?, ?, ?, ?)",
       at,
       event.provider.slice(0, 64),
       event.upstreamStatus,
       event.injected ? 1 : 0,
+      event.reason ?? null,
+      event.servedBy?.slice(0, 96) ?? null,
     );
     const window = sql
-      .exec<{ count: number; first_at: number | null; injected: number | null }>(
-        "SELECT COUNT(*) AS count, MIN(at) AS first_at, SUM(injected) AS injected FROM failures WHERE at >= ?",
+      .exec<{ count: number; first_at: number | null; injected: number | null; covered: number | null }>(
+        "SELECT COUNT(*) AS count, MIN(at) AS first_at, SUM(injected) AS injected, SUM(served_by IS NOT NULL) AS covered FROM failures WHERE at >= ?",
         at - WINDOW_MS,
       )
       .one();
@@ -99,13 +117,28 @@ export class ManagedRouteHealth extends DurableObject<Env> {
     if (!sustained) return { alerted: false };
     if (state && at - state.last_alerted_at < REALERT_INTERVAL_MS) return { alerted: false };
     const statuses = sql
-      .exec<{ upstream_status: number | null; provider: string; count: number }>(
-        "SELECT upstream_status, provider, COUNT(*) AS count FROM failures WHERE at >= ? GROUP BY upstream_status, provider ORDER BY count DESC",
+      .exec<{ upstream_status: number | null; provider: string; reason: string | null; count: number }>(
+        "SELECT upstream_status, provider, reason, COUNT(*) AS count FROM failures WHERE at >= ? GROUP BY upstream_status, provider, reason ORDER BY count DESC",
         at - WINDOW_MS,
       )
       .toArray()
-      .map((row) => `${row.count}× ${row.provider} ${row.upstream_status ?? "no connection"}`)
+      .map(
+        (row) =>
+          `${row.count}× ${row.provider} ${
+            row.upstream_status ?? (row.reason === "slow" ? "too slow (no reply data in time)" : "no connection or broken reply")
+          }`,
+      )
       .join(", ");
+    const fallbacks = sql
+      .exec<{ served_by: string; count: number }>(
+        "SELECT served_by, COUNT(*) AS count FROM failures WHERE at >= ? AND served_by IS NOT NULL GROUP BY served_by ORDER BY count DESC",
+        at - WINDOW_MS,
+      )
+      .toArray()
+      .map((row) => `${row.count}× ${row.served_by}`)
+      .join(", ");
+    const covered = window.covered ?? 0;
+    const errored = window.count - covered;
     sql.exec(
       `INSERT INTO alert_state (singleton, model, first_alerted_at, last_alerted_at) VALUES (1, ?, ?, ?)
        ON CONFLICT(singleton) DO UPDATE SET last_alerted_at = excluded.last_alerted_at`,
@@ -123,6 +156,7 @@ export class ManagedRouteHealth extends DurableObject<Env> {
         failures: window.count,
         spanMs: span,
         injected,
+        servedByFallback: covered,
       }),
     );
     await this.notify({
@@ -131,7 +165,15 @@ export class ManagedRouteHealth extends DurableObject<Env> {
         ? `${event.displayName} is still unavailable on Stella`
         : `${event.displayName} is unavailable on Stella`,
       text: [
-        `${window.count} requests for ${event.displayName} (${event.model}) found no provider that would serve them in the last ${Math.round(WINDOW_MS / MINUTE_MS)} minutes, over ${Math.round(span / MINUTE_MS)} minutes${still ? `; the first alert was at ${iso(state.first_alerted_at)}` : ""}. Users on it get "${event.displayName} is unavailable right now" and are not charged.`,
+        `${window.count} requests for ${event.displayName} (${event.model}) found no provider of it that would serve them in the last ${Math.round(WINDOW_MS / MINUTE_MS)} minutes, over ${Math.round(span / MINUTE_MS)} minutes${still ? `; the first alert was at ${iso(state.first_alerted_at)}` : ""}.`,
+        [
+          ...(covered > 0
+            ? [`${covered} were answered by a fallback model instead (${fallbacks}), charged at ${event.displayName}'s price; the user saw no error.`]
+            : []),
+          ...(errored > 0
+            ? [`${errored} ended with an error notice ("Stella couldn't answer just now", or the model named when the user picked it) and were not charged.`]
+            : []),
+        ].join(" "),
         `What the providers answered: ${statuses}.`,
         ...(injected > 0 ? [`${injected} of these were injected by a test account's upstream fault switches.`] : []),
         `Look closer: node scripts/worker-logs.mjs --worker <model gateway worker> --search "managed_route_unavailable". Fix by adding or reordering hosts in MANAGED_MODEL_OPENROUTER_ROUTING / MANAGED_MODEL_FALLBACKS (packages/model-catalog/model.ts). Another mail follows once no request has failed for ${Math.round(RECOVERY_QUIET_MS / MINUTE_MS)} minutes.`,

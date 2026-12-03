@@ -1,3 +1,4 @@
+import { getSourceUrl } from '@stella/node-shared/renderer/window-url.js';
 import fs from 'fs';
 import path from 'path';
 import { loadWindow } from './window-load.js';
@@ -46,6 +47,12 @@ export const createShellWindow = (options) => {
 };
 export const reloadShellMainWindow = (window, options) => {
     if (!window || window.isDestroyed()) {
+        return;
+    }
+    // Showing the app already: reload it, which starts the UI over (host/app.tsx onReload). Loading
+    // the same URL again only counts as a navigation, which leaves a stuck UI as it was.
+    if (window.webContents.getURL() === getSourceUrl(options.mode)) {
+        window.webContents.reload();
         return;
     }
     loadShellMainWindow(window, options);

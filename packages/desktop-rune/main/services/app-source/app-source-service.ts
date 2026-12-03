@@ -425,6 +425,9 @@ class PlainFailure extends Error {
 const installsItself = (record: PreparedUpdate | null): record is PreparedUpdate & { to: string } =>
   Boolean(record?.to && (record.gate === null || record.gate.ok));
 
+/** Automatic tries of one version that may be cut short (taken back, Stella ended) before it is left for Update. */
+const AUTO_CUT_SHORT_TRIES = 2;
+
 const reloadsWindow = (paths: string[]) =>
   paths.some((file) => file.startsWith("packages/desktop-rune/public/"));
 
@@ -626,6 +629,12 @@ export class AppSourceService {
   private skipped: Set<string> | null = null;
   private offeredKeys: string[] = [];
   private disposed = false;
+  /**
+   * Handed over to the next host generation (a host swap): that generation's own service owns the checkout from then
+   * on. Whatever this one still had in flight or queued must not move it, since what it remembers (its apply journal,
+   * HEAD, state) is from before the swap.
+   */
+  private replaced = false;
   private timeline: { last: number; startedAt: number; steps: string[] } | null =
     null;
   private readonly onFocus = () => void this.refresh();
@@ -851,6 +860,28 @@ export class AppSourceService {
     const current = await gitRaw(cwd, ["config", "--get", "rerere.enabled"]).catch(() => null);
     if (!current || current.stdout.trim() !== "") return;
     await gitRaw(cwd, ["config", "rerere.enabled", "true"]).catch(() => undefined);
+  }
+
+  /**
+   * Called by the host generation's teardown on a host swap, instead of `dispose`: this service stops like at quit,
+   * and from now on refuses to move the checkout (see `assertLive`).
+   */
+  handOver() {
+    this.replaced = true;
+    this.dispose();
+  }
+
+  /**
+   * Only the running generation moves the checkout. A replaced one acting on what it remembers took a kept update back
+   * (#74, 2026-12-03: a second automatic try queued behind the one that swapped settled the swapped-in move as
+   * unfinished from its stale apply journal and reset HEAD to the old version). Its file logger may already be closed
+   * by then, so the refusal also goes to stderr, which the Kernel keeps.
+   */
+  private assertLive(what: string) {
+    if (!this.replaced) return;
+    console.error(`[app-source] refused to ${what}: this host generation was replaced by a host swap`);
+    this.options.log("app-source.replaced-refused", { what });
+    throw new PlainFailure("in-progress", "Stella changed version meanwhile. This is tried again on the new version.");
   }
 
   dispose() {
@@ -1752,6 +1783,13 @@ export class AppSourceService {
     }
     const requestedAt = performance.now();
     const result = this.queue.then(async (): Promise<AppSourceActionResult> => {
+      if (this.disposed) {
+        // Queued behind an action that swapped this generation out (or behind quit): it never starts here. The next
+        // generation judges the same thing afresh from what is on disk.
+        if (this.replaced) console.error("[app-source] a queued action was dropped: this host generation was replaced");
+        const gone = new PlainFailure("in-progress", "Stella changed version meanwhile. This is tried again on the new version.");
+        return { ok: false, error: gone.message, ...failureOf(gone) };
+      }
       this.timeline = { startedAt: requestedAt, last: requestedAt, steps: [] };
       await this.waitForRecording();
       this.mark("queued");
@@ -2177,6 +2215,23 @@ export class AppSourceService {
   async commitRollbackAfterHandover(spec: ApplySettleSpec | null, reason: string): Promise<void> {
     this.handoverPending = false;
     const cwd = this.options.stellaAppDir;
+    this.options.log("app-source.host-swap-taken-back", {
+      from: spec?.from.slice(0, 12) ?? "unknown",
+      to: spec?.to.slice(0, 12) ?? "unknown",
+      reason: reason.slice(0, 400),
+    });
+    const wanted = spec?.wanted as Partial<Wanted> | undefined;
+    if (wanted?.kind === "version" && wanted.auto && typeof wanted.version === "string") {
+      // It stopped Stella from running: refused for good here (Update still offers it), never tried again by itself.
+      const version = wanted.version;
+      await this.saveIntent((intent) => {
+        intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
+        if (intent.autoTaking === version) intent.autoTaking = null;
+        if (intent.autoCutShort?.version === version) intent.autoCutShort = null;
+      }).catch((error: unknown) =>
+        this.options.log("app-source.rollback-auto-failed", { message: errorMessage(error) }),
+      );
+    }
     await Promise.resolve(this.options.afterApply?.(cwd)).catch((error: unknown) =>
       this.options.log("app-source.rollback-sign-failed", { message: errorMessage(error) }),
     );
@@ -2294,7 +2349,7 @@ export class AppSourceService {
     paths: string[],
     installedDeps = false,
   ) {
-    const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+    const left = await this.restoreCheckout(cwd, from, to, `apply stopped while ${phase}`).catch(errorMessage);
     // Put back: nothing of it is left to publish or settle. Otherwise the journal stays and the next action (or
     // launch) puts it back before anything else.
     if (!left) await this.endApply(cwd);
@@ -2330,11 +2385,13 @@ export class AppSourceService {
    * a half-checked-out tree). Paths the change didn't touch keep what they have.
    * Returns null once the checkout matches `from` again, or what is still off.
    */
-  private async restoreCheckout(cwd: string, from: string, to: string): Promise<string | null> {
+  private async restoreCheckout(cwd: string, from: string, to: string, why: string): Promise<string | null> {
+    this.assertLive(`put the checkout back to ${from.slice(0, 12)} (${why})`);
     const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
     const changed = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]))
       .split("\0")
       .filter(Boolean);
+    await this.logRestore("restore", cwd, from, to, why);
     const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
     if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
     if (changed.length > 0) {
@@ -2364,6 +2421,24 @@ export class AppSourceService {
     return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
   }
 
+  /**
+   * Every path that moves HEAD back says why, before git runs: a version going away with no reason in the log is how
+   * #74's revert hid (2026-12-03).
+   */
+  private async logRestore(kind: "restore" | "torn-move", cwd: string, from: string, to: string, why: string) {
+    const head = await gitRaw(cwd, ["rev-parse", "HEAD"]).then(
+      (result) => (result.code === 0 ? result.stdout.trim().slice(0, 12) : "unknown"),
+      () => "unknown",
+    );
+    this.options.log("app-source.checkout-restore", {
+      kind,
+      from: from.slice(0, 12),
+      to: to.slice(0, 12),
+      head,
+      why,
+    });
+  }
+
   private async takeBack(
     cwd: string,
     from: string,
@@ -2378,7 +2453,7 @@ export class AppSourceService {
     let left: string | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await delay(250 * attempt);
-      left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      left = await this.restoreCheckout(cwd, from, to, `the window refused it: ${failure.error}`).catch(errorMessage);
       if (!left) break;
       this.options.log("app-source.take-back-retry", { to: to.slice(0, 12), attempt, message: left });
     }
@@ -2518,6 +2593,7 @@ export class AppSourceService {
    */
   private async moveHead(cwd: string, from: string, to: string, receipt?: Receipt) {
     this.refuseInCheckout();
+    this.assertLive(`move the checkout to ${to.slice(0, 12)}`);
     const dirty = await this.dirtyPaths(cwd, from, to);
     // `to` signed first: once the branch is there it is a signed version, and the journal below only ever names a move
     // between two signed versions, which the launcher can settle before Stella starts again.
@@ -2533,7 +2609,7 @@ export class AppSourceService {
     const moved = await gitRaw(cwd, ["merge", "--ff-only", to]);
     if (moved.code !== 0) {
       const message = moved.stderr.trim() || moved.stdout.trim() || "git merge failed";
-      const left = await this.putBackMove(cwd, from, to, dirty);
+      const left = await this.putBackMove(cwd, from, to, dirty, "git merge --ff-only failed");
       this.options.log("app-source.move-failed", {
         to: to.slice(0, 12),
         message: message.slice(-400),
@@ -2547,7 +2623,9 @@ export class AppSourceService {
     try {
       await this.options.afterApply?.(cwd);
     } catch (error) {
-      const left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      const left = await this.restoreCheckout(cwd, from, to, `signing it failed: ${errorMessage(error)}`).catch(
+        errorMessage,
+      );
       if (!left) await this.endApply(cwd);
       this.options.log("app-source.apply-rolled-back", {
         to: to.slice(0, 12),
@@ -2588,18 +2666,26 @@ export class AppSourceService {
    * `from`'s nor `to`'s (someone else's edit: kept, only its index entry goes back). Clears the journal once the
    * checkout is `from` again; returns what is still off otherwise.
    */
-  private async putBackMove(cwd: string, from: string, to: string, dirty: Set<string>, tries = 3) {
+  private async putBackMove(cwd: string, from: string, to: string, dirty: Set<string>, why: string, tries = 3) {
     let left: string | null = null;
     for (let attempt = 0; attempt < tries; attempt++) {
       if (attempt > 0) await delay(250 * attempt);
-      left = await this.restoreTornMove(cwd, from, to, dirty).catch(errorMessage);
+      left = await this.restoreTornMove(cwd, from, to, dirty, why).catch(errorMessage);
       if (!left) break;
     }
     if (!left) await this.endApply(cwd);
     return left;
   }
 
-  private async restoreTornMove(cwd: string, from: string, to: string, dirty: Set<string>): Promise<string | null> {
+  private async restoreTornMove(
+    cwd: string,
+    from: string,
+    to: string,
+    dirty: Set<string>,
+    why: string,
+  ): Promise<string | null> {
+    this.assertLive(`put a torn move back to ${from.slice(0, 12)} (${why})`);
+    await this.logRestore("torn-move", cwd, from, to, why);
     // `:<mode> <mode> <from blob> <to blob> <status>\0<path>\0` per touched path.
     const raw = (await git(cwd, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", from, to])).split("\0");
     const entries: { path: string; fromBlob: string | null; toBlob: string | null }[] = [];
@@ -2761,6 +2847,10 @@ export class AppSourceService {
    * True once nothing is left to settle.
    */
   private async settleApply(cwd: string, launch: boolean) {
+    this.assertLive("settle an unfinished apply");
+    // Read from disk, never from memory: another generation (the one a host swap started) or the Kernel may have kept,
+    // settled or taken back the move since this service last wrote it.
+    this.applyJournal = undefined;
     const journal = await this.readApplyJournal(cwd);
     if (!journal) return true;
     const head = await git(cwd, ["rev-parse", "HEAD"]);
@@ -2785,9 +2875,14 @@ export class AppSourceService {
     let left: string | null;
     if (head === from) {
       // Torn (git wrote files but not the branch) or partly put back: the rest goes back too.
-      left = await this.putBackMove(cwd, from, to, new Set(journal.dirty), 1);
+      left = await this.putBackMove(cwd, from, to, new Set(journal.dirty), `unfinished apply (${phase}), HEAD still the old version`, 1);
     } else if (head === to) {
-      left = await this.restoreCheckout(cwd, from, to).catch(errorMessage);
+      left = await this.restoreCheckout(
+        cwd,
+        from,
+        to,
+        `unfinished apply (${phase}) found ${launch ? "at launch" : "before an action"}`,
+      ).catch(errorMessage);
       if (!left) {
         await this.endApply(cwd);
         const paths = (await git(cwd, ["diff", "--name-only", from, to])).split("\n").filter(Boolean);
@@ -3311,15 +3406,9 @@ export class AppSourceService {
     if (this.intent) return this.intent;
     this.intentLoad ??= this.commonDir(this.options.stellaAppDir)
       .then(readIntent)
-      .then((loaded) => {
+      .then(async (loaded) => {
         const cutShort = loaded.autoTaking;
-        if (cutShort) {
-          // The try that saved this was settled by no one: it ended Stella, or swapped this generation in (kept, or
-          // taken back). Either way it is done, on disk too.
-          loaded.autoDone = [...loaded.autoDone.filter((done) => done !== cutShort), cutShort];
-          loaded.autoTaking = null;
-          this.options.log("app-source.auto-update-settled-at-start", { version: cutShort.slice(0, 12) });
-        }
+        if (cutShort) await this.settleCutShort(loaded, cutShort);
         this.intent ??= loaded;
         if (cutShort) void this.saveIntent(() => {});
         return this.intent;
@@ -3328,6 +3417,34 @@ export class AppSourceService {
         this.intentLoad = null;
       });
     return await this.intentLoad;
+  }
+
+  /**
+   * Settles an automatic try whose own generation never did (it swapped this generation in, ended Stella, or was cut
+   * short), by what the checkout holds now, never by the try having happened: in HEAD, it is done; otherwise it was
+   * taken back or never landed, and is tried again, up to AUTO_CUT_SHORT_TRIES before it is left for Update. Before
+   * this, every such try counted as done, and a version taken back right after it went in was never tried again (#74).
+   */
+  private async settleCutShort(loaded: UpdateIntent, version: string) {
+    loaded.autoTaking = null;
+    const cwd = this.options.stellaAppDir;
+    const head = await git(cwd, ["rev-parse", "HEAD"]).catch(() => null);
+    const kept = head !== null && (await isAncestorStrict(cwd, version, head).catch(() => false));
+    const before = loaded.autoCutShort?.version === version ? loaded.autoCutShort.tries : 0;
+    const tries = kept ? before : before + 1;
+    const outcome = kept ? "kept" : tries >= AUTO_CUT_SHORT_TRIES ? "given-up" : "retry";
+    if (outcome === "retry") {
+      loaded.autoCutShort = { version, tries };
+    } else {
+      loaded.autoDone = [...loaded.autoDone.filter((done) => done !== version), version];
+      if (loaded.autoCutShort?.version === version) loaded.autoCutShort = null;
+    }
+    this.options.log("app-source.auto-update-settled-at-start", {
+      version: version.slice(0, 12),
+      outcome,
+      head: head?.slice(0, 12) ?? "unknown",
+      ...(outcome === "kept" ? {} : { tries }),
+    });
   }
 
   /**
@@ -4228,21 +4345,40 @@ export class AppSourceService {
     }
     const offer = this.autoOffer(version);
     if (!offer) return;
-    const cwd = this.options.stellaAppDir;
-    const head = await git(cwd, ["rev-parse", "HEAD"]);
-    const record = offer.draft ? null : await this.preparer.peek(head, version);
-    // Not prepared yet (or its preparation keeps failing): judged again once it is.
-    if (!offer.draft && !record) return;
+    // Claimed before the first await: a refresh landing while this try is judged would otherwise start a second try of
+    // the same version (#74, 2026-12-03: it queued behind the first, ran on the generation the first swapped out, and
+    // took the update back). Released below when this try ends up not taking it.
+    this.autoTaking = version;
+    let taking = false;
+    try {
+      const cwd = this.options.stellaAppDir;
+      const head = await git(cwd, ["rev-parse", "HEAD"]);
+      const record = offer.draft ? null : await this.preparer.peek(head, version);
+      // Not prepared yet (or its preparation keeps failing): judged again once it is.
+      if (!offer.draft && !record) return;
+      taking = await this.takeAutoUpdate(version, offer, record);
+    } finally {
+      if (!taking && this.autoTaking === version) this.autoTaking = null;
+    }
+  }
+
+  /** True once the try went ahead (settleAuto then ends it); false when it waits for a better moment. */
+  private async takeAutoUpdate(
+    version: string,
+    offer: Extract<AppSourceWaiting, { kind: "version" }>,
+    record: PreparedUpdate | null,
+  ): Promise<boolean> {
     const entry: Wanted = { kind: "version", version, from: null, at: Date.now(), auto: true };
     if (installsItself(record)) {
       const restart = await this.disrupts(record.to).catch(() => null);
       const moment = restart === null ? null : await this.quietMoment(restart);
       if (!moment) {
-        this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), AUTO_UPDATE_POLL_MS);
-        this.autoUpdateTimer.unref?.();
-        return;
+        if (!this.disposed) {
+          this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), AUTO_UPDATE_POLL_MS);
+          this.autoUpdateTimer.unref?.();
+        }
+        return false;
       }
-      this.autoTaking = version;
       this.options.log("app-source.auto-update", { version: version.slice(0, 12), restart, moment });
       const key = `version:${version}`;
       this.publish({
@@ -4261,9 +4397,8 @@ export class AppSourceService {
         ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
       });
       await this.settleAuto(version, result);
-      return;
+      return true;
     }
-    this.autoTaking = version;
     this.options.log("app-source.auto-merge", { version: version.slice(0, 12), draft: offer.draft ?? null });
     if (offer.draft) {
       const saved = await this.want(entry).catch(() => "unsaved" as const);
@@ -4272,7 +4407,7 @@ export class AppSourceService {
         saved === "saved" ? { ok: true } : { ok: false, reason: "in-progress", error: "Another update was wanted meanwhile." },
       );
       void this.refresh();
-      return;
+      return true;
     }
     const result = await this.exclusive((cwd) => this.startUpstream(cwd, true));
     this.options.log("app-source.auto-merge-started", {
@@ -4281,6 +4416,7 @@ export class AppSourceService {
       ...(result.ok ? { background: result.background === true } : { reason: result.reason, error: result.error }),
     });
     await this.settleAuto(version, result);
+    return true;
   }
 
   /**
@@ -4310,6 +4446,7 @@ export class AppSourceService {
       await this.saveIntent((intent) => {
         intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
         if (intent.autoTaking === version) intent.autoTaking = null;
+        if (intent.autoCutShort?.version === version) intent.autoCutShort = null;
       });
     }
     this.autoTaking = null;

@@ -18,6 +18,7 @@ import type { HostSwapBuildReply, HostSwapBuildRequest } from "../services/host-
 import type { HostRuntimeStartOptions, HostRuntimeStarted } from "../services/host-runtime";
 import { bridgeListenerCounts } from "./bridge-io";
 import {
+  currentHostScope,
   HostGenerationScope,
   hostScopeDiagnostics,
   liveHostGenerations,
@@ -304,8 +305,14 @@ async function markKernelJournalTakingBack(cwd: string): Promise<string | null> 
  */
 async function rollbackCheckoutAndDeps(
   spec: KernelRollbackSpec,
+  why: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { cwd, from, to, installedDeps, installArgs } = spec;
+  // Said before git runs: a checkout moved back with no reason in the log is how #74's revert hid (2026-12-03).
+  console.error(
+    `[host-swap] kernel rollback: putting the checkout back from ${to.slice(0, 12)} to ${from.slice(0, 12)}` +
+      `${installedDeps ? " (and its packages)" : ""} because ${why}`,
+  );
   const journalFile = await markKernelJournalTakingBack(cwd).catch(() => null);
 
   let left: string | null = null;
@@ -792,7 +799,7 @@ async function rollbackAndRecover(args: {
 
   // Step 1: Kernel-owned disk + dependency rollback (native timers, verified git & deps).
   if (req.rollbackSpec) {
-    const diskRollback = await rollbackCheckoutAndDeps(req.rollbackSpec);
+    const diskRollback = await rollbackCheckoutAndDeps(req.rollbackSpec, reason);
     if (!diskRollback.ok) {
       const fullReason = `${reason} (${diskRollback.reason})`;
       args.onEmergencyRelaunch(fullReason);
@@ -860,6 +867,14 @@ async function rollbackAndRecover(args: {
 }
 
 export function swapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcome> {
+  // Only the running generation may swap itself out. A replaced one asking (work it still had queued when it was
+  // swapped out) would tear down the generation that replaced it and move the checkout on what it remembers.
+  const caller = currentHostScope();
+  if (caller?.disposed) {
+    const reason = `Host swap (${req.reason}) asked by generation ${caller.id}, which was already replaced.`;
+    console.error(`[host-swap] refused: ${reason}`);
+    return Promise.resolve({ ok: false, fallback: "failed", reason });
+  }
   const run = swapChain.then(() => runSwapHostMain(req));
   swapChain = run.catch(() => {});
   return run;
@@ -978,7 +993,7 @@ async function runSwapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcom
       activeGen = null;
       const reason = `Teardown of generation ${prev.id} failed: ${error instanceof Error ? error.message : String(error)}`;
       if (req.rollbackSpec) {
-        await rollbackCheckoutAndDeps(req.rollbackSpec).catch(() => undefined);
+        await rollbackCheckoutAndDeps(req.rollbackSpec, reason).catch(() => undefined);
       }
       emergencyRelaunchOnce(reason);
       return { ok: false, fallback: "restart", reason };
@@ -1182,7 +1197,7 @@ async function runSwapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcom
     console.error("[host-swap]", reason);
     if (toreDownPrev && !activeGen) {
       if (req.rollbackSpec) {
-        await rollbackCheckoutAndDeps(req.rollbackSpec).catch(() => undefined);
+        await rollbackCheckoutAndDeps(req.rollbackSpec, reason).catch(() => undefined);
       }
       emergencyRelaunchOnce(reason);
       return { ok: false, fallback: "restart", reason };

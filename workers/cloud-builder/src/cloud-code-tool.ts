@@ -230,7 +230,10 @@ const nestedValueForCode = (
       textOfContent(result.content) ?? `Nested tool "${rawName}" failed.`,
     );
   }
-  const text = textOfContent(result.content);
+  // Pictures a tool returned ride with the code call's result as images (definitionForAgentTool lifts
+  // them), so the value the code sees is the tool's text alone.
+  const pictured = result.content.some((block) => block.type === "image");
+  const text = textOfContent(pictured ? result.content.filter((block) => block.type === "text") : result.content);
   const value = cloneBoundedJsonValue(
     text === null ? { content: result.content } : structuredText(text),
     NESTED_RESULT_LIMITS,

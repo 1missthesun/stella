@@ -44,7 +44,10 @@ const parse = (body: unknown): ViewCaptureRequest => {
 // error bar's message if it shows one, and the view's text top to bottom.
 const MEASURE_SCRIPT = `() => {
   const win = document.querySelector("[data-window]") || document.body;
-  const footer = win.querySelector('[role="contentinfo"]');
+  // The share page's own footer ("Made with Stella"): its last row, marked contentinfo on newer pages.
+  const last = win.firstElementChild && win.firstElementChild.firstElementChild && win.firstElementChild.firstElementChild.lastElementChild;
+  const footer = win.querySelector('[role="contentinfo"]') || (last && last.getAttribute("role") !== "alert" && last.querySelector('[role="link"], a') ? last : null);
+  if (footer) footer.style.visibility = "hidden";
   const alert = win.querySelector('[role="alert"]');
   const fullHeight = window.innerHeight - 1;
   let bottom = 0;
@@ -71,7 +74,20 @@ export async function captureView(env: BrowserGatewayEnv, body: unknown): Promis
   const request = parse(body);
   // A page of its own on the share origin, so the page's scripts, styles and fonts load from there.
   const pageUrl = `${request.origin}/_view/__shot`;
-  return await withTimedBrowser(env, 10_000, async (browser) => {
+  return await withTimedBrowser(env, 10_000, (browser) =>
+    draw(browser, request, pageUrl).catch((error: unknown) => {
+      // The page's own failure (it never drew, a script broke) is the tool's to report, not a gateway fault.
+      const detail = error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
+      console.error(JSON.stringify({ service: "browser-gateway", event: "view_capture_failed", detail }));
+      throw new GatewayError("internal_error", 500, detail);
+    }),
+  );
+}
+
+type Browser = Parameters<Parameters<typeof withTimedBrowser>[2]>[0];
+
+async function draw(browser: Browser, request: ViewCaptureRequest, pageUrl: string): Promise<Response> {
+  {
     const context = await browser.newContext({
       viewport: { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: SCALE,
@@ -92,7 +108,7 @@ export async function captureView(env: BrowserGatewayEnv, body: unknown): Promis
       return Response.json({ ok: false, error: `it drew nothing within ${READY_TIMEOUT_MS / 1000} s` }, { headers: { "cache-control": "no-store" } });
     }
     await page.waitForTimeout(SETTLE_MS);
-    const measured = (await page.evaluate(MEASURE_SCRIPT)) as { bottom: number; problem: string | null; text: string };
+    const measured = (await page.evaluate(`(${MEASURE_SCRIPT})()`)) as { bottom: number; problem: string | null; text: string };
     // A short view gives a short picture; one showing an error keeps the whole first screen, as the user sees it.
     const height = measured.problem ? HEIGHT : Math.min(HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(measured.bottom + PAD)));
     const image = await page.screenshot({ type: "jpeg", quality: 84, clip: { x: 0, y: 0, width: WIDTH, height } });
@@ -110,5 +126,5 @@ export async function captureView(env: BrowserGatewayEnv, body: unknown): Promis
       },
       { headers: { "cache-control": "no-store" } },
     );
-  });
+  }
 }

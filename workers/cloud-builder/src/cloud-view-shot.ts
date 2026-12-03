@@ -78,10 +78,14 @@ export const renderCloudViewShot = async (
   if (!metered.ok) return { missing: metered.message };
   const body = (await metered.response.json().catch(() => null)) as
     | { ok: true; image: string; pixelWidth: number; pixelHeight: number; contentHeight: number | null; dark: boolean; problem: string | null; alt: string }
-    | { ok: false; error?: string }
+    | { ok?: false; error?: string | { code?: string; message?: string; detail?: string } }
     | null;
   if (!body) return { missing: `the cloud browser failed (${metered.response.status})` };
-  if (!body.ok) return { missing: body.error || "the cloud browser couldn't draw it" };
+  if (!body.ok) {
+    const error = body.error;
+    const said = typeof error === "string" ? error : error ? [error.message, error.detail].filter(Boolean).join(": ") : "";
+    return { missing: said || "the cloud browser couldn't draw it" };
+  }
   return {
     shot: {
       image: body.image,

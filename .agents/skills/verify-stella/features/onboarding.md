@@ -1,27 +1,34 @@
 # Desktop onboarding
 
-First run is a chat-style walkthrough (`global/onboarding/chat/OnboardingChat.tsx`, steps in `onboarding-chat-flow.ts`, cards in `chat/cards/`). It runs without an account: the desktop works signed out (a local chat), and signing in is optional for local use but needed for the cloud, the phone, Drive, email and apps.
+First run is a chat-style walkthrough (`global/onboarding/chat/OnboardingChat.tsx`, steps in `onboarding-chat-flow.ts`, cards in `chat/cards/`). It runs without an account: the desktop works signed out (a local chat), and signing in is optional for local use but needed for account-backed services such as cloud chat, account Drive and Email. A phone can also [link directly to a computer](mobile-direct-link.md) without an account.
 
 ## Steps
 
-Two steps: **signin** ("Choose your AI", the first thing on launch: Stella on Starter AI is already in use, "Free to start, no subscription needed"; Claude Code, ChatGPT and Gemini each offer Connect, plus "Use an API key" and "Sign in to Stella"; **Start chatting** goes straight to the chat, **Set up extras** to the next step), then **extras** (one optional card: Connect Gmail when signed in to a Stella account, the Chrome extension, and on macOS Accessibility and Screen Recording; "Start chatting" goes straight into the chat). Progress and answers persist in ui-state, so a reload resumes; someone part-way through the old ten-step setup resumes at the step that replaced theirs (demos → signin, later steps → extras). New desktop installs follow the system light/dark setting; Theme lives in Settings and the top-bar menu.
+Two steps, `signin` then `extras`; **Skip setup** leaves at any point.
 
-After use, two one-time nudges (`features/nudges/`, state in ui-state `stella:usage-nudges`): "How did you find Stella?" above the composer after 3 finished replies (only when anonymous counts are on; one tap answers, ✕ counts as skipped), and the phone app in the bell on a second day with a reply, or after 6 replies (its action opens the phone dialog; dismissing ends it). One per app run. Installs that finished the old setup start with both done.
+- **signin** (`cards/SignInCard.tsx`, logic `cards/use-sign-in-card.ts`), titled "Stella is ready" ("Free to start, no subscription needed"). Rows: **Stella** (Starter AI; opens Stella sign-in when it isn't available yet), **Claude Code** (installs the CLI with progress when missing, then signs in), **ChatGPT** (browser sign-in, "Stella connects automatically when you finish"), and **Gemini** when Antigravity is available; the row in use reads "In use". Lead line: "Have Claude, ChatGPT, or Gemini? Connect it for $0 extra…". Actions: **Start chatting** (goes straight into the chat), **Set up extras** (next step), **Use an API key** (provider select plus key; routes the assistant to that provider's default model), **Sign in to Stella** while signed out. Once per install, when the account has no pick yet and Claude Code is installed and signed in, it switches to Claude Code (`stella-onboarding-engine-default-decided`); otherwise leaving the step with nothing chosen picks the first usable of Stella, Claude, ChatGPT, Gemini, API key. A self-hosted server shows its own heading and **Continue**.
+- **extras** (`cards/ExtrasCard.tsx`), "Extras" ("None of these are required…"): **Connect Gmail** when signed in to a Stella account, **Stella for Chrome** (Get extension), and on macOS **Accessibility** and **Screen Recording** (Enable, with a Restart Stella hint for screen access); "All of this lives in Settings too." **Start chatting** finishes.
 
-A signed-out desktop always opens a local chat (`local_…`) with Sign in at the top right (no banner), never a sign-in screen: on a fresh install, after "Skip setup", on reopening, and after signing out (which also offers the sign-in dialog with the remembered account, `auth/RememberedAccountSignIn.tsx`). Picking a Stella model while signed out (Models menu, composer picker, @Stella, Image) opens the dialog and applies the pick after sign-in. Only the web shows a full-page sign-in (`SignInScreen`; a browser has no local chat); signing in later asks keep-local or sync (`SignedOutLocalChoice`), and sync imports the local chat's text. A self-hosted install pairs with its server instead.
+Progress and answers persist in ui-state `stella-onboarding-chat-progress`, so a reload resumes; someone part-way through the old ten-step setup resumes at the step that replaced theirs (capabilities, selfmod, memory → signin; foundVia, gmail, theme, phone, quickstart → extras). Completion is `stella-onboarding-complete` in ui-state. Settings › General › **Onboarding › Replay** runs it again ("Your data stays"). New desktop installs follow the system light/dark setting; Theme is in the account menu.
+
+After use, one one-time nudge (`features/nudges/`, ui-state `stella:usage-nudges`): "Stella is on your phone too" in the [bell](./notifications.md) on a second day with a reply, or after 6 replies (its action opens the phone dialog; dismissing ends it). Only where phone access exists and after onboarding. Installs that finished the old setup start with it done. The former "How did you find Stella?" nudge is gone.
+
+## Signed out
+
+A signed-out desktop always opens a local chat (`local_…`) with **Sign in** at the top right (no banner), never a sign-in screen: on a fresh install, after Skip setup, on reopening, and after signing out (which also offers the sign-in dialog with the remembered account, `global/auth/RememberedAccountSignIn.tsx`). Picking a Stella model while signed out (the AI button, the composer picker, @Stella, Image) opens the sign-in dialog and applies the pick after sign-in (`global/auth/sign-in-then.ts`). On the website a signed-out send is held until sign-in; see [web](web.md). Signing in moves the local work into the account without asking: the local chat is added to the end of the account's chat and Memory starts syncing; nothing in the account is replaced (`global/local-mode/SignedOutLocalSync.tsx`). A self-hosted install pairs with its server instead.
 
 ## Driving it
 
-- Fresh install: `$S start --account signed-out --first-run`. With an account: `--first-run` alone (the account is minted, onboarding still runs). The first chat opens with Stella's welcome and the Meet Stella guide (`features/welcome/`).
-- The check that matters: tap **Start chatting**, send a message, require Stella's reply (`$S wait --key chat-row:assistant`). Starter AI answers without sign-in; see the skill's "First run and Starter AI" for dev's signed-out cap.
-- Arrival at a size: start with `W=<w> H=<h>`; progress survives `$S restart` and the step lands like a first open.
-- Missing Claude Code: launch with a `PATH` without mise and `~/.local/bin`, or `STELLA_CLAUDE_CLI_PATH=/nonexistent/claude`.
-- A `--claude-login` run seeds the Claude Code engine and hides first-run engine defaults; to see them, write `{}` to the run's `data/preferences.json` and `$S restart`.
-- External sign-ins (Connect, Gmail, Google) are logged to the run's `host.log`, never opened in the user's browser; never sign in with the user's accounts.
+- Fresh install: `session.ts start --account signed-out --first-run`. With an account: `--first-run` alone (the account is minted, onboarding still runs). Without `--first-run` the run is seeded complete (`stella-onboarding-complete` in `data/ui-state.json`, `onboardingCompleted` in `data/preferences.json`).
+- Arrival at a size: start with `W=<w> H=<h>` (default 1400×940) or `--default-size`; a mid-flow `$S restart` lands on the saved step as a first open would.
+- Reduced motion: Settings › General › Motion › **Reduce motion** › On, or the OS setting with Motion on System.
+- Missing Claude Code: start with `STELLA_CLAUDE_CLI_PATH=/nonexistent/claude`.
+- A `--claude-login host` run seeds the Claude Code engine and hides first-run engine defaults; to see them, write `{}` to the run's `data/preferences.json` and `$S restart`.
+- In an isolated test copy, external sign-in or extension URLs are recorded in `host.log`, not opened in the user’s browser. For first-run success, choose **Start chatting**, send on Starter AI and require a reply; connecting a provider is not a prerequisite.
 
 ## Gotchas
 
 - Onboarding-complete is per install, not per account.
-- Trigger the nudges without many real turns: edit `stella:usage-nudges` in the run's `data/ui-state.json` (`replies`, `days`), which the app picks up live.
+- Trigger the phone nudge without many real turns: edit `stella:usage-nudges` in the run's `data/ui-state.json` (`replies`, `days`, `nudges.phoneApp`), which the app picks up live.
 - Anonymous counts from a test copy go to the dev dataset (`stella_anonymous_counts_dev`); check that yours arrived with the metrics CLI (private repo `1missthesun/metrics`, checkout `~/Projects/metrics` on omarchy): `node bin/metrics.mjs stella events --dev --today` lists the newest installs' raw events.
-- Phone pairing has no codes or QR any more: the phone signs in to the same account (see [mobile account](./mobile-account-pairing.md)).
+- Phone sign-in needs no codes: the phone signs in to the same account (see [mobile account](./mobile-account-pairing.md)). The QR and code under Settings › Account › Devices are the separate direct device link.

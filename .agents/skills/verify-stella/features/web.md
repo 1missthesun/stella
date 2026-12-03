@@ -1,0 +1,43 @@
+# Stella on the web (stella.sh/chat)
+
+The web app is the desktop's Rune `ui/` running in a browser on a DOM host. It is not the phone app (`packages/mobile` has an Expo web script but no web build or deploy). Most desktop notes apply as written; this note covers how the web build is put together, what it leaves out, and how to check it.
+
+## How it is served
+
+- `stella.sh/chat` is `packages/website/src/app/chat/route.ts`: a static page ("Chat with Stella | Stella") whose only content is a full-window iframe. Its boot script (`chat-frame-source.ts`) points the frame at `/chat-app/index.html`, or at the user's own renderer when localStorage `stella:web-renderer` names one (`/chat-app/u/<fork>/<id>/`).
+- `/chat-app/` is built from `packages/desktop-rune/web/build.ts` by the website's `build:chat`, which runs before every website build, so the web app changes when the website deploys. Details: `packages/desktop-rune/WEB.md`.
+- A pre-rendered page (`web/static-home/`) shows the empty chat's composer, typeable before the bundle runs; the app takes over the draft, selection and focus in place.
+- Per-user renderers: a desktop whose Stella source fork has changes builds its own web renderer and uploads it (`main/services/app-source/web-renderer.ts`); the web app switches to it (`web-renderer-switch`). A user's web UI can therefore differ from `/chat-app/`.
+
+## What is different from the desktop
+
+The switch is `VITE_STELLA_WEB_BUILD=1`, read in `packages/desktop-rune/ui/platform/capabilities.ts` (`platformCapabilities`, `isWebsiteHost()`). Without it, a browser page of `ui/` is `browser-dev`, not the website.
+
+- **Shell.** `ui/shell/FullShell.tsx` renders `WebsiteShell`: the chat surface with no onboarding walkthrough and no sign-in screen (`ui/app/routes/root.tsx` never asks the website to sign in). The page is the only window, so voice windows, Show Stella, region capture and the companion render nothing (`web/replace/ui/app/AuxWindow.tsx`); Stella's own source-update notices are left out (`web/replace/ui/features/app-source/AppSourceNotifications.tsx`; they need `window.desktop.appSource`). Native menus are DOM menus; tray and window commands do nothing.
+- **Top bar and routes.** The web mounts the same floating bar as the desktop (`ShellTopBarFull` in `ui/shell/ShellTopBarFull.tsx`, from `ui/app/routes/root.tsx`): on the left the notifications bell and the schedule control in one pill (the Update pill stays hidden: it needs `window.desktop.appSource`); in the centre the Stella bubble, whose panel ("Progress") lists Working and Done; use Inbox beside the composer for Needs you and the clock for Schedule (`ActivityOverview`, `ui/shell/workspace/WorkspaceSections.tsx`); on the right the model control and account. Because `getPlatform()` is `"unknown"` off the desktop, the **Window controls** button sits at the right end and its Close, Expand and Minimize do nothing. There is no tab strip, no **+** new-tab menu and no Home screen: `ShellTopBarTabs`/`NewTabMenu` aren't mounted on master on any host, and the routes are `/chat` (where `/` redirects), `/apps`, `/apps/$slug`, `/billing` and `/settings` (`ui/app/routes.tsx`). The pre-rendered page above is only the empty chat's composer, shown before the bundle loads (`web/replace/ui/chat/static-home.ts` saves the chat's colours for it).
+- **Other web twins** (`web/replace/ui/…`, swapped in by `web/build-plugin.ts`): chat history comes only from the cloud feeds (`use-local-conversation-feeds.ts`; there is no local chat store), the backdrop gradient is drawn into a canvas or CSS gradients on low-power devices (`theme/ThemeBackdrop.tsx`), fonts come from the page's CSS, and copied Markdown text is produced by an mdast walk instead of Bun (`chat/markdown-*.ts`). A bug that appears only on the web is often in one of these files.
+- **Signed out.** The chat is usable signed out up to sending: a send is held with **Sign in to keep going for free** ("No AI subscription needed. Your message sends as soon as you're in.") and goes out after sign-in (`ui/shell/use-full-shell-chat.ts`, `ui/features/chat/held-send.ts`). A Google sign-in that leaves the page stages the held message for this tab only, briefly, and sends it on return. Editing or clearing the draft lets the held message go.
+- **Sign-in handoff.** A `#ott=<token>` fragment on `/chat` is passed into the frame, removed from the address bar, and redeemed (`ui/global/auth/services/auth-session.ts`). Sign-in from the web returns to `/chat` (`ui/global/auth/services/account-connection.ts`).
+- **Where work runs.** No runtime runs inside the browser. The session can work in the cloud or on an enabled computer. The execution-target control's first choice is **Automatic** with a globe instead of **This computer** with a monitor (`ui/shell/GlobalExecutionTargetControl.tsx`); the account's other computers are listed below it as on the desktop. The model picker is `ui/settings/WebsiteModelPicker.tsx` (cloud engines), and the connect-a-plan offer is ChatGPT only (`connect-plan.ts`).
+- **Composer.** No dictation button (no media page for the microphone) and no realtime voice. Attachments upload from the browser (`browserUploads`: a file input with virtual paths, shown in `ui/chat/BrowserAttachmentTray.tsx`). No starter chips (they need local files).
+- **Settings.** Tabs General, Audio, AI plans, Account, Privacy: no **Shortcuts** and no saved values tab (`availableSettingsTabs` in `ui/global/settings/settings-tabs.ts`). Cards that need the desktop are hidden: companion, native audio devices (speaker choice appears only when the browser supports `setSinkId`), telemetry and anonymous counts, this computer's work, and the phone-app entry in the settings menu. Settings → Account's **Connect a device** (direct device link) is absent, since the page has no link.
+- **Bridges off.** Desktop-only layers don't mount (`ui/app/FullWindow.tsx`): remote-execution consent, device work offers, saved values on this device, self-host server, nearby requests, and the phone-app nudge. Ask cards come from the backend's `userAsks.open` watch instead of the desktop bridge (`ui/features/user-ask/user-ask-store.ts`).
+- **Views.** Stella Views run in the browser (`web/views/`: a worker and the PsychoScript WebAssembly loaded on first use). A view's `fetch` reads a site directly when CORS allows and otherwise goes through Stella's backend; `stella.*` offers clipboard, new tabs, notifications, the Web Share sheet and geolocation (`web/views/capabilities.ts`). HTML canvases and Office previews run in a sandboxed `canvas-host.html` frame (`web/dom/hosted-html.ts`).
+
+## Checking a change on the web
+
+Every `ui/` change reaches the web too; check the web when the change touches anything above, or when the claim is about the web.
+
+1. Build against the dev backend (the build defaults to prod): `VITE_STELLA_BACKEND_URL=https://stella-v2-cloud-builder-dev.fromyou.workers.dev bun packages/desktop-rune/web/build.ts --out ~/.stella/tmp/<thread>/web` (`--no-static-home` to leave the pre-rendered home out).
+2. Serve that folder on `localhost:57314` or `localhost:3000`: dev Better Auth trusts only those origins.
+3. Sign in with a dev test account, never the user's: mint one through `/api/admin/test-accounts/session` with the admin secret from `workers/cloud-builder/.dev.vars`, and seed it the way `packages/website/scripts/perf-chat.mjs` does (localStorage `better-auth_session_token`, `stella_auth_identity_intent` = `connected`). For a signed-out claim, skip this step.
+4. Drive it in Stella's own browser or a headless Chromium (the `stella-browser` skill; `.agents/skills/verify-stella/scripts/latency-web-prewarm.mjs` is a worked CDP example that serves a build, signs in a fresh test owner, types and screenshots). Capture screenshots of the result; the console and network panels catch what the page hides.
+5. Stop the server and browser you started; delete the build folder.
+
+`perf-chat.mjs` (`--variants a=DIR,b=DIR`, `--start-next` for the real `/chat` page) measures load and typing; use it for speed claims rather than one-off timings.
+
+## Gotchas
+
+- The real page frames `/chat-app/index.html`; a direct load of the folder skips the website shell (title, theme bootstrap, ads tag) and fetches the large favicon during the JS download.
+- A user with their own renderer may be on different UI. When reproducing a user's report, check localStorage `stella:web-renderer` before assuming `/chat-app/`.
+- A control that `platformCapabilities` hides on the website is missing by design; check that file before calling an absence a regression.

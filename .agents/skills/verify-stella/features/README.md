@@ -1,41 +1,42 @@
-# Stella Feature Map
+# Stella feature map
 
-These notes describe Stella's desktop and iOS surfaces, entry points, and non-obvious dependencies. Consult the notes relevant to the behavior being verified; there is no requirement to read or exercise every linked surface.
+Use the **desktop** paths below for the current Rune shell on Mac, Windows and Linux. For the **phone** start with [store-client navigation](mobile-shell-auth.md); for **stella.sh/chat**, use [web differences](web.md). The [Rune phone branch](mobile-rune.md) is a separate client, not a source of instructions for the store app. Labels here are in English. A path that depends on an account, a pending item, an OS permission or another computer says so in its topic.
 
-The [verification skill](../SKILL.md) defines evidence and isolation boundaries. Driving sections are examples to adapt, not mandatory sequences or exhaustive acceptance criteria. Their expected states describe those examples; choose coverage from the requested behavior, current source, and observed app state.
+## Where is it? How do I turn it off?
 
-The [Rune desktop reference](../references/desktop-rune.md) covers the desktop app: test copies, driving, evidence and diagnostics. Desktop recipes here use `S="bun packages/desktop-rune/scripts/session.ts"` from the repository root; find a control with `$S elements` (by role and label) rather than a fixed position. Source pointers are under `packages/desktop-rune/` (`ui/` for the interface, `main/` for the main services, `host/` for the platform). The [iOS infrastructure reference](ios.md) covers running on the Mac, disposable source staging, dev builds, test-account sign-in, and Simulator control. Keep environment and resource-ownership requirements when adapting an example.
+| On desktop, I want to… | Go here |
+|---|---|
+| Stop being notified when Stella needs an answer | **Account → Settings → General → Notify me when Stella needs me** off. The question still appears in chat. This is not a mute for all notifications. On the phone: **Account → Notifications → Notify me when Stella needs me**. [Normal vs urgent](asks-and-chat-cards.md) · [Bell vs banners](notifications.md) |
+| Silence or hide voice features | **Left rail → Stella → Read replies aloud** off for spoken replies; **Live voice** off to hide the call button (dictation remains). For reply sounds: **Settings → General → Message sound**. For input, output and dictation controls: **Settings → Audio**. [Chat](chat.md) · [Settings](settings.md) |
+| Hide the pet or reduce movement | **Left rail → Stella → Show pet** for visibility; **Settings → General → Desktop companion** for the companion setting. **General → Motion → Reduce motion** changes motion, not transparency. For colors use **Account → Theme → Appearance**. There is no Liquid Glass toggle. [Companion](companion.md) · [Appearance and accessibility](settings.md) |
+| Choose a model, computer or subscription | **Top-right AI → Where Stella works** to choose placement; the model list is in the same panel. **Show in composer** pins the picker. Connect a provider via **Account → Settings → AI plans**; Stella billing and usage are in **Account → Plan & usage**. [AI, plans and billing](account-models-billing.md) · [Claude Code](claude-code.md) |
+| Find something Stella made | **Left rail → Files** or **Apps → Browse all → Apps / Views**. **Left rail → Search** (⌘K on Mac; Ctrl+K on Windows/Linux) searches files and work, not settings. [Files and Drive](files-and-viewers.md) · [App shelves](apps.md) · [View screenshots, sharing, versions and local helpers](views.md) |
+| See what is running or waiting for me | **Top-centre Stella bubble → Progress** for work in progress and completed tasks. **Inbox** beside the composer for **Needs you**. **Notifications** (top-left bell) is the history of notices. [Activity and tasks](activity-and-tasks.md) |
+| Change or pause a reminder | **Top-left Schedule** clock → row → **Edit** or **Pause**. **Open full schedule** expands the list. Create one by asking in chat. [Schedule, watches and the 300 limit](schedule.md) |
+| Stop Stella reading Gmail | When the Email page is available: **Email → Rules → Automation → Turn off** and confirm. **Inbox → Email** is conditional on having a Needs you section; phone has **Apps → Email**. [Email entry points and actions](email.md) |
+| Stop updates, undo one, or read release notes | With an offer: **top-left Update → Update options** (chevron) → uncheck **Automatic updates**. No always-visible switch with nothing waiting. **Notifications → Stella updated → Undo** when offered. **Account → What's new** is release notes, not an update control. [Updates and drafts](updates.md) |
+| Turn off memory, cloud chat history or work on this device | **Account → Settings → Privacy**: **Memory**, **Save chat history in the cloud** and **Work from your other devices** are separate switches. Disabling memory is not erasing it. [Memory and erase confirmations](memory.md) · [Settings](settings.md) |
+| Pair, revoke or disconnect | **Account → Settings → Account → Devices** for direct pairing; **Signed-in devices** manages account sessions. **Account → Stella on your phone** manages which computers accept work. **Account → Connectors** manages service connections. [Account actions](account-actions.md) · [Phone direct link](mobile-direct-link.md) |
 
-## Desktop features
+Signed out on desktop? Use the top-right **Settings gear → Settings** rather than the signed-in **Account → Settings** path. Settings search is not exhaustive: use the named tab if a search yields no match.
 
-- [Top bar, tabs and the stage](./top-bar-and-tabs.md) covers the top bar's controls, the + menu and its places, tabs, and the stage they open on.
-- [Chat](./chat.md) covers the single conversation's readiness, sending, silent turns, dictation routes, and chat alerts.
-- [Rich chat](./chat-rich.md) covers attachments, context, model selection, voice, queued sends, message actions, and artifacts.
-- [Home](./home.md) covers the full-body Home overlay, when it shows, and its composer-driven exit.
-- [Activity and tasks](./activity-and-tasks.md) covers the Activity mark and list, waiting, long calls, paused groups, stop/resume, and tasks across restarts.
-- [Ask cards and chat cards](./asks-and-chat-cards.md) covers question and secure-input cards, asks through the orchestrator, safety stops, and usage limits.
-- [Notifications](./notifications.md) covers the bell: what lands there, toasts, and actions.
-- [Schedule](./schedule.md) covers the Schedule tab, schedule cards (grouped), fired reminders, and where schedules run.
-- [Email](./email.md) covers the Email page Stella keeps, her reads and wakes, taps and rules, and the dev email account.
-- [Updates, drafts and Undo](./updates.md) covers the Update pill, the Updates tab, updates across computers, drafts, and Undo.
-- [Record screen](./record-screen.md) covers Show Stella recording on macOS.
-- [Files, viewers and Drive](./files-and-viewers.md) covers Files, Trash, the file viewer and its kinds, Drive files and their versions.
-- [Browser and takeover](./browser-and-takeover.md) covers the Browser tab, the Stella Browser extension, task tab cleanup, and cloud-browser takeover.
-- [Agent cursor and computer use](./agent-cursor-and-computer-use.md) covers computer use on macOS, Windows and Linux/Hyprland, and the agent cursor.
-- [Apps](./apps.md) covers empty, loading, populated, and error states of the cloud app library.
-- [Settings](./settings.md) covers entry points, tabs, global search, and dismissal.
-- [Desktop companion](./companion.md) covers the floating mark: toggle, hover arc, mini composer, bubbles, drag, and shortcut dictation.
-- [Account, models and billing](./account-models-billing.md) covers the Account menu, where Stella works, the Models dialog and live model lists, usage, and billing.
-- [Claude Code engine](./claude-code.md) covers running on the user's Claude Code: install, plain tool names, auto-update, login ends, and limits.
-- [Memory](./memory.md) covers main, rules and area files, who reads them, and sync limits.
-- [Desktop onboarding](./onboarding.md) covers the first-run walkthrough and signed-out use.
+## Desktop topics
 
-Personal drafts may be present on the developer's own installs; they are not product features and have no notes here.
+| Surface | What the topic locates |
+|---|---|
+| [Window, rail and shortcuts](top-bar-and-tabs.md) | Top bar, platform window controls, left rail, stage, minimize/restore, search, reload/close/quit. No permanent Home tab or top-bar + menu. |
+| [New desktop install](onboarding.md) · [Empty chat](home.md) | Start chatting with Starter AI; optional setup and replay; the three starter chips and look choices. |
+| [Composer and sending](chat.md) · [Rich chat](chat-rich.md) | Add, attachment chips, mentions, voice-send placeholder, notices, message actions, scrolling, artifacts and linked tasks. |
+| [Record screen / Show Stella](record-screen.md) · [Computer use](agent-cursor-and-computer-use.md) | Capture, draw, review, send or discard; OS-specific permissions, foreground/background input and cursor. |
+| [Browser and takeover](browser-and-takeover.md) | In-app browser versus browser extension; open a web link; intervene privately when a task needs a sign-in. |
+| [All Settings tabs](settings.md) · [Account menu actions](account-actions.md) | General, Audio, Shortcuts, AI plans, Account, Privacy, Saved private values; connectors, phone access, feedback, account/data removal. |
 
-## iOS features
+## Phone and browser topics
 
-- [iOS verification infrastructure](./ios.md) covers running on the Mac, staging, Expo builds, test-account sign-in, Simulator control, evidence, and cleanup.
-- [Mobile shell and authentication](./mobile-shell-auth.md) covers startup gates, sign-in (including the dev test-account link), onboarding, and main navigation.
-- [Mobile chat](./mobile-chat.md) covers thread selection, composer behavior, messages, artifacts, and browser intervention cards.
-- [Mobile account and pairing](./mobile-account-pairing.md) covers account settings, desktop pairing, Cloud Home, appearance, and sign-out.
-- [Mobile sharing and notifications](./mobile-share-and-notifications.md) covers share intake, deep links, notifications, and OS share output.
+- [Phone shell and sign-in](mobile-shell-auth.md) → [Chat and composer](mobile-chat.md) · [Schedule, Apps, Files and Email](mobile-places.md).
+- [Phone Account settings and server pairing](mobile-account-pairing.md) · [Direct connection to a computer](mobile-direct-link.md) · [Share sheet, deep links and phone notifications](mobile-share-and-notifications.md).
+- [Stella on the web](web.md): web-only sign-in flow and what the browser build leaves out. [Rune phone branch](mobile-rune.md): branch-specific surfaces and limitations.
+
+## Verifying a path
+
+Start with the [verification skill](../SKILL.md), [Rune desktop controls](../references/desktop-rune.md) or [iOS verification](ios.md). On desktop, `S="bun packages/desktop-rune/scripts/session.ts"` in an isolated checkout; `$S elements` reads the controls the window actually drew. A component definition or a string in a translation file is **not** proof of an entry point: trace it from the current shell, respecting visibility gates. Examples use test accounts, not the user's data. Personal drafts are not product features.

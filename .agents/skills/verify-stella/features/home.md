@@ -1,33 +1,37 @@
-# Home
+# Home (removed): the empty chat
 
-Home is the empty state of the conversation: a full-body overlay over the chat column (`.full-body-home-overlay`) with a time-of-day greeting ("Good night") and the main composer centred. It is not a launcher; places open from the top bar's + menu (see [top bar and tabs](./top-bar-and-tabs.md)).
+There is no Home any more. The centred greeting with its own composer was removed on 2026-11-26 (`122ff4c948`, "Chat has no separate empty Home: the composer always sits at the bottom"), together with `use-chat-home-surface.ts`, `HomeContent` and `view.chat.emptyConversation`. An empty conversation is the normal chat: the timeline, the composer docked at the bottom, and starter suggestions above it. `chat/static-home.ts` is only a stub for the web build's first paint.
 
-## Sub-features
+## What an empty chat shows
 
-- `home-open` shows the overlay automatically on an empty conversation.
-- `home-compose` accepts a prompt in the Home composer (**Do anything**, Add, dictation).
-- `home-exit` returns to the chat timeline after a send.
+- **Timeline.** While history loads it shows a spinner (`status` "Loading conversation"). With no rows it shows "Start a conversation" (or the history notice) centred (`chat/ChatTimeline.tsx`). Open asks with no rows yet show as ask records instead.
+- **Starter suggestions** (`features/welcome/StarterChips.tsx`, rendered by `AboveComposerCards` in `chat/ChatColumn.tsx`) sit just above the composer: a `group` labelled "Try one of these" with three chips.
+  - **Tidy my Downloads** (`starter-chip-downloads`) sends its prompt at once.
+  - **What's slowing my computer?** (`starter-chip-computer`) sends its prompt at once.
+  - **Change how Stella looks** (`starter-chip-look`) opens a menu above it: Warm paper, Retro terminal, Sunset tangerine, Live clock in top bar. Each sends a prompt that has Stella restyle herself.
 
-## When Home shows
+  They send through `STELLA_SEND_MESSAGE_EVENT`, the same path as typing.
+- **When the starters show.** Only on desktop (`STARTER_CHIPS_AVAILABLE = platformCapabilities.localFiles`; the website leaves them out), and only while all of these hold:
+  - history is fully loaded, with no older page left;
+  - the user has no message in it;
+  - no reply is running;
+  - no send is pending.
 
-The rule is `chatHomeSurface` in `packages/desktop-rune/ui/shell/use-chat-home-surface.ts`, the one place that decides:
-
-- Home is the empty state only: it shows when the conversation is known to have no messages.
-- A conversation with messages never shows it: not at launch, after a reload or restart, after any idle time, or when coming back from Settings or a tab.
-- While the messages are not known yet (launch, sign-in, slow sync, offline) the timeline shows, unless this computer last knew that same conversation to be empty (`view.chat.emptyConversation` in the durable UI state), in which case Home paints at once.
-- "Known empty" for a cloud conversation means the journal is canonical and the records on hand reach its head; `ready` arrives before the records do.
+  A composer notice replaces them while it shows, and opening the look menu hides the quiet notice. Once the user has written anything they never come back.
+- **Composer.** "Do anything", docked at the bottom with Add, dictation and Send, and the Inbox button on its left. It's the same composer as any chat ([chat](./chat.md), [rich chat](./chat-rich.md)).
+- **First run.** A new install gets Stella's welcome message in this chat after onboarding (`beginFirstRun`, `features/welcome/first-run`). An onboarding hand-off draft lands in the composer. See [onboarding](./onboarding.md).
 
 ## Driving it
 
-Preconditions: a fresh `$S start` (a new account) gives an empty conversation; there is no New chat control to make another.
+Preconditions: a fresh `$S start` has a new test account with an empty conversation (`--first-run` for a fresh install with onboarding). Nothing makes a second empty chat.
 
-- **Open.** `$S elements` shows the Home composer when Home is showing.
-- **Inspect.** `$S elements`: the Home composer (`Do anything`), **Add**, **Start dictation**, the send button.
-- **Exit.** `$S type --text "<prompt>" --enter`; require Home gone and the message in the timeline (`$S elements`).
+- **Empty state.** `$S wait --label "Try one of these"`, then `$S elements --key starter-chip`; require three chips and the "Start a conversation" text.
+- **Starter send.** `$S tap --key starter-chip-downloads`; require a user bubble with the Downloads prompt (`$S wait --key chat-row:user`) and the chips gone.
+- **Look menu.** `$S tap --key starter-chip-look`, then `$S elements --role menuitem`; require four items, then pick one and require its prompt as the sent message.
+- **Typed send.** `$S tap --role textbox` (the composer's field, key `composer-input:…`), `$S type --text "<prompt>" --enter`; require the bubble and no starters.
 
 ## Gotchas
 
-- Nothing brings Home back once the conversation has messages; a claim that needs Home needs a fresh account.
-- Opening a tab from Home puts the stage above the centred composer, so it covers only the top of the window until the first message moves the composer down.
-- A test copy relaunched over a populated chat opens on the timeline, never Home.
-- Home's mascot animation dominates the window's idle CPU; profile idle cost with Home showing and with a populated chat.
+- Notes or scripts that wait for a Home overlay, `.full-body-home-overlay`, a greeting, or a centred composer describe the removed design.
+- Starters need history fully read: a conversation still paging older history, or one that has any user message, shows none, even if the visible part is empty.
+- A test copy restarted over a chat with messages never shows starters. A claim about them needs a fresh account.

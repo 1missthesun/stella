@@ -1,16 +1,17 @@
-# Email
+# Email: Gmail triage and rules
 
-With Email on, Stella reads the user's Gmail herself, in batches, and keeps one living **Email page**. It is on in every build (`EMAIL_FEATURE_ENABLED` in `packages/contracts/email-feature.ts`) but opt-in per user: nothing is read until the user turns it on from the Email page.
+**Email is opt-in.** Connecting Gmail authorizes access; turning on Email starts Stella’s scheduled reads. Email is not the Notifications bell, and the composer’s **Inbox** also contains non-email things waiting on you.
 
-## How it works
+| To… | Desktop route and behavior |
+|---|---|
+| Open Email | Beside the composer → **Inbox** → **Email** at the right of **Needs you**, when that section has items. Or expand a mail row → **Email**; **Open in Gmail** opens the original thread instead. An urgent email notification in the bell also offers **Open**. An empty Inbox shows **Nothing needs you**: there is **no permanent Email launcher** on the left rail or in Account. On the master phone client, use **Apps → Email** (see [phone places](mobile-places.md)). |
+| Set it up | On the Email page, **Sign in** if signed out → **Connect Gmail** (or **Reconnect Gmail** when permission lapsed; complete Google authorization) → **Turn on**. Connecting alone doesn't turn on sorting. |
+| Read or respond | **Needs you**, **Waiting on others**, **I handled**. Select a row in the wide layout; on a narrow page expand **Details** or **Read draft** where offered. Each item can have a suggested action, **Tell Stella** → **Send to Stella**, and **Open in Gmail** when a thread is linked. An action goes to chat; **Stella's on it.** means requested, not completed. **Ignored** expands the filtered-mail summary when there is one. |
+| Refresh now | Page toolbar → **Check now**. Between reads, urgent mail can wake Stella. Grouped threads can appear as one item. |
+| See or change rules | Toolbar sliders **Rules** → **Rules & settings** → **Your rules**. Tell Stella in chat what should wake her, be handled automatically, or be left off this page; remove an existing rule with its **Remove rule …** control. The page also shows **Inboxes** and **Next automatic check**. |
+| Stop the automatic reads | **Email → Rules → Rules & settings → Automation → Turn off Email → Turn off**, then confirm **Turn off**. This stops reading and clears the Email page; it is not the command to revoke Gmail access. |
 
-- **Reads**: scheduled turns at local hours (paid 8/13/18, Free 9), plus **Check now**. Stella uses the `email` tool (`inbox`, `read`, `search`, `draft`, `send`, `archive`, `page`, `rules`, `off`; `packages/runtime/kernel/tools/defs/email-tool-def.ts`) and answers in chat with `<no-reply/>` or one line. The Email section of her context (`renderEmailAccess` in `packages/contracts/execution-context.ts`) says how.
-- **Gate**: each arriving email gets a cheap Decision-model check that only decides whether to wake Stella before her next read (6 wakes a day paid, 2 Free; quiet hours 22–7, except mail matching a "wake" rule). It never decides what the user sees.
-- **Page** (backend JSON, view `email.page`; `packages/contracts/email-page.ts`): **Needs you** (gist with Stella's recommendation, a drafted reply behind "Read the reply", one short button plus **Tell Stella** and **Open in Gmail**), **I handled** (Undo only when undoable), **Waiting on others**, an expandable **Ignored** count, and a footer with the reads line, **Your rules** and **Turn off**. Related mail is one item ("2 emails"). The time shown is when the item's newest email arrived.
-- **Taps** are canvas actions (`do:<id>`, `undo:<id>`, `tell:<id>`, `check`): they arrive in chat as `<canvas-action>` messages, shown as an "Email · …" chip plus the user's words; the item shows "Stella's on it." until she updates it. `off` and rule removal are handled by the app itself.
-- **Urgent** items (Stella's mark) reach the phone as a push and the desktop/web bell; the Email tab shows an unseen count.
-- **Rules**: wake (tell at once), act (do it at once), ignore (leave it off the page). "That doesn't matter" in Tell Stella becomes an ignore rule.
-- Surfaces: desktop/web `shell/sidebar-sections/EmailSection.tsx` (the page is a canvas frame), phone `src/components/EmailPage.tsx`.
+Desktop source: `packages/desktop-rune/ui/shell/workspace/{WorkspaceSections,InboxEmailRows}.tsx`, `shell/sidebar-sections/{EmailSection,EmailWorkspace}.tsx`, `features/email/EmailNotifications.tsx`. The desktop page is native Rune, not a browser frame. The owner-store `email` domain runs regular local-time reads at 09:00 on Free, 08:00/13:00/18:00 on paid. In between, new mail is screened for an earlier read, not automatically shown: up to 2 wakes/day on Free or 6 on paid; 22:00–07:00 quiet hours unless a wake rule matched.
 
 ## Driving it
 
@@ -21,9 +22,9 @@ With Email on, Stella reads the user's Gmail herself, in batches, and keeps one 
   - `import` `{raw, account}` puts a raw RFC 822 email into a fake inbox as if it had just arrived (Gmail push included); it refuses any other inbox. Use senders at `*.example`.
   - `fakeList` `{email}` lists the inbox (labels, from, to, subject) to check what Stella sent, drafted or archived.
   - `readNow` runs a read; `tool` runs an `email` tool call (`args` = tool args) as the owner.
-- The dev account `email-e2e2@test.stella.local` has `qa-inbox@fake-gmail.test`: `$S start --email email-e2e2@test.stella.local`, then open **Email** from the top bar's + menu. Read the page with `backend-call.mjs view email.page '{}'`.
+- The dev account `email-e2e2@test.stella.local` has `qa-inbox@fake-gmail.test`: `$S start --email email-e2e2@test.stella.local`, then seed a fake Needs you item and open it from **Inbox → Email**. Read the page with `backend-call.mjs view email.page '{}'`.
 - Keep the account on Pro (`--account pro`): a restart re-mints the launch plan, and Free's gate budget ($0.01 a month) runs out fast, after which nothing wakes Stella early.
-- The page is a web view: click its buttons with `$S tap --x <x> --y <y>` and type with `$S type` (input on a web view is delivered to it).
+- In the native Email page use `$S tap --key email-rules` for Rules and `$S tap --key email-check-now` for Check now. Verify effects against the fake inbox, not just the presence of a button.
 - To see a wake, add a wake rule (`email.tool` `{"action":"rules","op":"add","kind":"wake",...}`) and import matching mail; outside quiet hours an urgent-sounding email wakes her too.
 
 ## Gotchas

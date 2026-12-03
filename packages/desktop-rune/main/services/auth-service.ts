@@ -1,4 +1,4 @@
-import { noteFreshTokenTime } from "@stella/contracts/backend/client";
+import { BackendRequestError, noteFreshTokenTime } from "@stella/contracts/backend/client";
 import { serverNow } from "@stella/contracts/server-clock";
 import { app, powerMonitor, shell } from "../../host/platform/index.ts";
 import fs from "node:fs";
@@ -1533,6 +1533,22 @@ export class AuthService {
   async getBackendToken(request?: { force?: boolean }): Promise<string | null> {
     if (!request?.force) return await this.getAuthToken();
     return (await this.refreshRuntimeAuth()).token;
+  }
+
+  /**
+   * For a BackendClient: null only when no session is held (signed out, or the backend rejected it).
+   * A held session whose token couldn't be minted (a 503 or a network blip) throws a retryable
+   * error, so live views and calls retry instead of being told to sign in.
+   */
+  async getBackendClientToken(request?: { force?: boolean }): Promise<string | null> {
+    const token = await this.getBackendToken(request);
+    if (token || !this.getBearerToken()) return token;
+    throw new BackendRequestError({
+      code: "UNAVAILABLE",
+      message: "Stella is still confirming your sign-in.",
+      retryable: true,
+      reason: "sign_in_unconfirmed",
+    });
   }
 
   async whenRuntimeAuthenticated(): Promise<boolean> {

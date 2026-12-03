@@ -1,5 +1,6 @@
-import { BackendClient, backendTokenSubject } from "@stella/contracts/backend/client";
+import { BackendClient, BackendRequestError, backendTokenSubject } from "@stella/contracts/backend/client";
 import { getAuthToken } from "@/global/auth/services/auth-token";
+import { getAuthSessionSnapshot } from "@/global/auth/services/auth-session";
 import { backendUrl } from "./backend-url";
 import { createMainLiveTransport } from "./main-live-transport";
 import { startLocalOwnerImport } from "./local-owner-import";
@@ -29,8 +30,25 @@ let localOwnerMode = false;
 /** What this computer kept while no one was signed in, on its way into the signed-in account. */
 let localOwnerImport: { epoch: number; stop: () => void } | null = null;
 
-const getToken = (options?: { force?: boolean }) =>
-  getAuthToken(options?.force ? { forceRefresh: true } : {});
+/**
+ * A signed-in account whose token can't be had right now (the backend briefly answering 503, as it
+ * does while it deploys) is a retryable failure, never "no one is signed in": a missing token sends
+ * calls unauthenticated, and their 401 reads as signed out, which loads such as the chat's owner
+ * lookup take as final. Only a session that is gone (signed out, or rejected) gives no token.
+ */
+const getToken = async (options?: { force?: boolean }) => {
+  const token = await getAuthToken(options?.force ? { forceRefresh: true } : {});
+  if (token || localOwnerMode) return token;
+  const session = getAuthSessionSnapshot();
+  const signedIn = Boolean(session.data) && (session.status === "authenticated" || session.status === "unknown");
+  if (!signedIn) return null;
+  throw new BackendRequestError({
+    code: "UNAVAILABLE",
+    message: "Stella is still confirming your sign-in.",
+    retryable: true,
+    reason: "sign_in_unconfirmed",
+  });
+};
 
 // The account's live views go through Electron main when it carries them, else over this client's
 // own socket. Rune attaches `stella.host` after the UI loads, so the local store is looked up per use.

@@ -258,7 +258,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     const backendLive = createBackendLiveApi({
         getBackendUrl: () => services.authService.getBackendUrl(),
-        getToken: (request) => services.authService.getBackendToken(request),
+        getToken: (request) => services.authService.getBackendClientToken(request),
     });
     state.backendLiveDispose = backendLive.dispose;
     state.backendLiveSnapshot = backendLive.snapshotWatches;

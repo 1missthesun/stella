@@ -151,6 +151,7 @@ export const releaseDateLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    at: "2026-12-03T20:44:28Z",
     release: 72,
     title: "Long tasks that keep going, and notifications that know what's urgent",
     summary: "Long tasks hand off and keep working instead of stopping, Stella looks at the views she makes before showing them, and questions that need you now arrive as urgent notifications.",

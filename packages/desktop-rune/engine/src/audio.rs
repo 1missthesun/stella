@@ -7,7 +7,8 @@
 //!   Chromium does, so `ended` still comes when the audio would have finished.
 //! - `audio.play {id, stream: true, format, volume, device}`: the same for bytes that arrive while
 //!   it plays (`format`, e.g. "mp3", is the container hint): the reply comes once the first
-//!   `audio.feed` bytes decode, and it plays them as they come.
+//!   `audio.feed` bytes decode to samples, and it plays them as they come. A file or stream that
+//!   ends or fails before any samples fails the play itself.
 //! - `audio.feed {id, blob}` appends a blob's bytes to that stream; `audio.feed {id, end: true}`
 //!   says no more come, so it ends after what it has. A stream that runs dry waits (silence).
 //! - `audio.control {id, op: pause|resume|stop|volume|output, value}`.
@@ -640,11 +641,32 @@ mod imp {
             Output::Device { name, .. } => Value::from(name.clone()),
             Output::Null { .. } => Value::Null,
         };
+        // It answers only once sound is queued: a source that opens but yields no samples (bad data, a stream
+        // that ends or breaks before its first frame) fails the play, so the caller can still use its own copy.
+        let mut first = VecDeque::new();
+        let mut decoded_all = false;
+        while first.is_empty() && !decoded_all {
+            match source.next() {
+                Ok(Some((samples, channels))) => converter.push(&samples, channels, &mut first),
+                Ok(None) => {
+                    converter.finish(&mut first);
+                    decoded_all = true;
+                }
+                Err(e) => {
+                    crate::engine::reply_any_thread(rid, Err(e));
+                    return Ok(Finish::Stopped);
+                }
+            }
+        }
+        if first.is_empty() {
+            crate::engine::reply_any_thread(rid, Err("no audio in the source".into()));
+            return Ok(Finish::Stopped);
+        }
+        shared.samples.lock().unwrap_or_else(|e| e.into_inner()).extend(first);
         crate::engine::reply_any_thread(
             rid,
             Ok(json!({ "device": device_label, "sampleRate": opened.rate, "channels": opened.channels, "duration": source.duration })),
         );
-        let mut decoded_all = false;
         loop {
             let target = (opened.rate as f32 * opened.channels as f32 * BUFFER_SECONDS) as usize;
             while !decoded_all && shared.samples.lock().unwrap_or_else(|e| e.into_inner()).len() < target {

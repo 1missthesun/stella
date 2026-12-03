@@ -56,6 +56,7 @@ import {
   OWNER_MODEL_GRANT_FREEZE_TIMEOUT_MS,
   CLOUD_CHAT_READER_PREPARE_TIMEOUT_MS,
   CLOUD_CHAT_READER_PREPARE_CACHE_MAX,
+  WORLD_MEMORY_EMPTY_KEY,
 } from "./constants.js";
 import {
   DDL,
@@ -94,6 +95,15 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
 
   constructor(ctx: DurableObjectState, env: OwnerGateEnv) {
     super(ctx, env);
+    if (ctx.storage.kv.get<number>(WORLD_MEMORY_EMPTY_KEY) === undefined) {
+      const hasTables =
+        ctx.storage.sql
+          .exec<{ present: number }>(
+            "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' LIMIT 1",
+          )
+          .toArray().length > 0;
+      ctx.storage.kv.put(WORLD_MEMORY_EMPTY_KEY, hasTables ? 0 : 1);
+    }
     try {
       ctx.setWebSocketAutoResponse(
         new WebSocketRequestResponsePair(
@@ -107,6 +117,16 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
       });
     }
   }
+  protected isWorldMemoryEmpty(): boolean {
+    return this.ctx.storage.kv.get<number>(WORLD_MEMORY_EMPTY_KEY) === 1;
+  }
+
+  protected clearWorldMemoryEmpty(): void {
+    if (this.ctx.storage.kv.get<number>(WORLD_MEMORY_EMPTY_KEY) === 1) {
+      this.ctx.storage.kv.put(WORLD_MEMORY_EMPTY_KEY, 0);
+    }
+  }
+
   protected backendRegistry(): OwnerRegistry {
     return ownerRegistry;
   }

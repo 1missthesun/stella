@@ -1,16 +1,18 @@
+import { timingSafeEqual } from "node:crypto";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { createToolHost } from "@stella/runtime/kernel/tools/host.js";
-import type {
-  ToolContext,
-  ToolHost,
-} from "@stella/runtime/kernel/tools/host.js";
+import {
+  createAttachedToolHost,
+  type AttachedWorkspaceToolHost,
+} from "@stella/runtime/kernel/tools/attached-host.js";
 import {
   TOOL_RESULT_AUTHORIZED_IMAGES,
   TOOL_RESULT_MEMORY_READ,
+  type ToolContext,
   type ToolResult,
 } from "@stella/runtime/kernel/tools/types.js";
 import type { TurnBrokerInput } from "@stella/contracts/turn-credential-broker";
@@ -37,7 +39,7 @@ import {
   hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
   resolveOfficeBinPath,
-} from "./agent-turn.js";
+} from "./cloud-tool-workspace.js";
 import { toDriveFile } from "./produced-files.js";
 import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
 import {
@@ -75,6 +77,8 @@ export type AttachedToolHostInput = Readonly<{
     name: string;
     capability: string;
   }>;
+  httpPort?: number;
+  httpToken?: string;
 }>;
 
 // How long quiesce waits, after canceling the running tools, for every
@@ -159,6 +163,14 @@ export const parseAttachedToolHostInput = (
   ) {
     throw new Error("Attached tool host input is invalid.");
   }
+  const httpPort =
+    typeof row.httpPort === "number" &&
+    Number.isSafeInteger(row.httpPort) &&
+    row.httpPort >= 1024 &&
+    row.httpPort <= 65535
+      ? row.httpPort
+      : undefined;
+  const httpToken = boundedText(row.httpToken, 256) ? row.httpToken : undefined;
   return {
     turnId: row.turnId,
     attemptGeneration: Number(row.attemptGeneration),
@@ -171,6 +183,7 @@ export const parseAttachedToolHostInput = (
       name: world.name,
       capability: world.capability,
     },
+    ...(httpPort !== undefined && httpToken ? { httpPort, httpToken } : {}),
   };
 };
 
@@ -526,12 +539,11 @@ export const runAttachedToolHost = (
       };
 
       const officeBinPath = resolveOfficeBinPath();
-      const toolHost: ToolHost = yield* Effect.acquireRelease(
+      const toolHost: AttachedWorkspaceToolHost = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          createToolHost({
+          createAttachedToolHost({
             stellaAppDir: workspaceRoot,
             stellaDataDir: CLOUD_HOST_STATE,
-            recoverStaleSecrets: false,
             enableShellShims: false,
             shellsEndWithTurn: true,
             ...(officeBinPath ? { stellaOfficeBinPath: officeBinPath } : {}),
@@ -543,6 +555,23 @@ export const runAttachedToolHost = (
             catch: asError,
           }).pipe(Effect.orDie),
       );
+
+      // Start initial world pull alongside drive hydration so the world-tree
+      // helper and initial revision check are already done before the first
+      // workspace tool call arrives.
+      let initialWorldPull: Promise<string | null> | undefined =
+        pullWorldProjection({
+          root: workspaceRoot,
+          access: input.world,
+        }).then(
+          () => null,
+          (error: unknown) => {
+            const message = asError(error).message;
+            console.error(`world pull failed: ${message}`);
+            return `pull failed: ${message}`;
+          },
+        );
+      void initialWorldPull.catch(() => undefined);
 
       const context: ToolContext = cloudAgentToolContext({
         threadId: input.threadId,
@@ -571,17 +600,21 @@ export const runAttachedToolHost = (
           toolName === "apply_patch";
         const syncNotices: string[] = [];
         if (syncAtBoundary) {
-          await Promise.all([
-            driveReady,
-            pullWorldProjection({
-              root: workspaceRoot,
-              access: input.world,
-            }).catch((error) => {
-              const message = asError(error).message;
-              console.error(`world pull failed: ${message}`);
-              syncNotices.push(`pull failed: ${message}`);
-            }),
-          ]);
+          const pendingPull = initialWorldPull;
+          initialWorldPull = undefined;
+          const pullPromise = pendingPull
+            ? pendingPull.then((notice) => {
+                if (notice) syncNotices.push(notice);
+              })
+            : pullWorldProjection({
+                root: workspaceRoot,
+                access: input.world,
+              }).catch((error) => {
+                const message = asError(error).message;
+                console.error(`world pull failed: ${message}`);
+                syncNotices.push(`pull failed: ${message}`);
+              });
+          await Promise.all([driveReady, pullPromise]);
           if (!(await worldBaseEstablished(workspaceRoot))) {
             const error = new Error(
               `The workspace could not sync with the world, so ${toolName} did not run. ${syncNotices.join(" ")}`.trim(),
@@ -805,6 +838,100 @@ export const runAttachedToolHost = (
           socket.end();
         }
       };
+
+      if (input.httpPort !== undefined && input.httpToken) {
+        const expectedToken = Buffer.from(input.httpToken, "utf8");
+        const tokenMatches = (presented: string | string[] | undefined): boolean => {
+          if (typeof presented !== "string") return false;
+          const actual = Buffer.from(presented, "utf8");
+          return actual.length === expectedToken.length && timingSafeEqual(actual, expectedToken);
+        };
+        const httpServer: HttpServer = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: async () => {
+              const listener = createHttpServer((req, res) => {
+                if (!tokenMatches(req.headers["x-stella-attached-token"])) {
+                  res.writeHead(401, { "content-type": "application/json" });
+                  res.end('{"error":"unauthorized"}\n');
+                  return;
+                }
+                if (req.method === "GET" && req.url === "/healthz") {
+                  res.writeHead(200, { "content-type": "application/json" });
+                  res.end('{"ok":true}\n');
+                  return;
+                }
+                if (req.method !== "POST" || req.url !== "/rpc") {
+                  res.writeHead(404, { "content-type": "application/json" });
+                  res.end('{"error":"not_found"}\n');
+                  return;
+                }
+                const chunks: Buffer[] = [];
+                let totalBytes = 0;
+                let tooLarge = false;
+                req.on("data", (chunk: Buffer) => {
+                  totalBytes += chunk.byteLength;
+                  if (totalBytes > ATTACHED_TOOL_REQUEST_MAX_BYTES) {
+                    tooLarge = true;
+                    req.destroy();
+                    res.writeHead(413, { "content-type": "application/json" });
+                    res.end('{"error":"request_too_large"}\n');
+                    return;
+                  }
+                  chunks.push(chunk);
+                });
+                req.on("end", () => {
+                  if (tooLarge) return;
+                  void (async () => {
+                    let frame: unknown;
+                    try {
+                      frame = decodeAttachedToolFrame(
+                        Buffer.concat(chunks).toString("utf8"),
+                        ATTACHED_TOOL_REQUEST_MAX_BYTES,
+                      );
+                    } catch (error) {
+                      res.writeHead(400, { "content-type": "application/json" });
+                      res.end(
+                        `${encodeAttachedToolFrame(
+                          attachedToolAnswerFailure({}, asError(error).message),
+                        )}\n`,
+                      );
+                      return;
+                    }
+                    try {
+                      const answer = await dispatcher.answer(frame);
+                      res.writeHead(200, { "content-type": "application/json" });
+                      res.end(`${encodeAttachedToolFrame(answer)}\n`);
+                    } catch (error) {
+                      const message = asError(error).message;
+                      console.error(`attached tool http call failed: ${message}`);
+                      res.writeHead(200, { "content-type": "application/json" });
+                      res.end(
+                        `${encodeAttachedToolFrame(
+                          attachedToolAnswerFailure(frame, message),
+                        )}\n`,
+                      );
+                    }
+                  })();
+                });
+              });
+              await new Promise<void>((resolve, reject) => {
+                listener.once("error", reject);
+                listener.listen(input.httpPort, "0.0.0.0", () => resolve());
+              });
+              return listener;
+            },
+            catch: asError,
+          }),
+          (listener) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => listener.close(() => resolve())),
+            ),
+        );
+        httpServer.on("error", (error) => {
+          console.error(`attached tool http failed: ${error.message}`);
+        });
+      }
 
       const server: Server = yield* Effect.acquireRelease(
         Effect.tryPromise({

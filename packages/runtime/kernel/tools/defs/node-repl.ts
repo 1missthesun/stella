@@ -1,7 +1,7 @@
-import {
+import type {
   NodeReplKernelRegistry,
-  type NodeReplCellObservation,
-  type NodeReplKernelManagerOptions,
+  NodeReplCellObservation,
+  NodeReplKernelManagerOptions,
 } from "../../computer-use/kernel.js";
 import { AGENT_IDS } from "@stella/contracts/agent-runtime";
 import type { ToolDefinition } from "../types.js";
@@ -16,6 +16,7 @@ import {
 
 export type CodeToolOptions = NodeReplKernelManagerOptions & {
   registry?: NodeReplKernelRegistry;
+  getRegistry?: () => Promise<NodeReplKernelRegistry>;
 };
 
 const FAILED_OUTPUT_MAX_CHARS = 1_900;
@@ -35,7 +36,15 @@ const cleanCodeError = (raw: string): string => {
 };
 
 export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
-  const registry = options.registry ?? new NodeReplKernelRegistry(options);
+  let fallbackRegistryPromise: Promise<NodeReplKernelRegistry> | null = null;
+  const resolveRegistry = async (): Promise<NodeReplKernelRegistry> => {
+    if (options.registry) return options.registry;
+    if (options.getRegistry) return await options.getRegistry();
+    fallbackRegistryPromise ??= import("../../computer-use/kernel.js").then(
+      ({ NodeReplKernelRegistry }) => new NodeReplKernelRegistry(options),
+    );
+    return await fallbackRegistryPromise;
+  };
   const observationDetails = (observation: NodeReplCellObservation) => {
     const media = observation.content?.filter((item) => item.type !== "text");
     return {
@@ -153,6 +162,7 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           ? args.cursor
           : undefined;
       try {
+        const registry = await resolveRegistry();
         const observation = hasCode
           ? await registry.startCell(args.code as string, context, {
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),

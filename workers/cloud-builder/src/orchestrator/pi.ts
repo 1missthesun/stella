@@ -213,7 +213,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   ): Promise<string | null> {
     if (this.env.AGENT_SPARES !== "1") return null;
     const claimed = await this.ownerGate(owner.ownerId)
-      .claimAgentSpareLease()
+      .claimAgentSpareLease({ requireReady: true })
       .then((spare) => spare?.sandboxId ?? null)
       .catch(() => null);
     if (claimed) {
@@ -508,10 +508,12 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             ? {}
             : {
                 rules: async (authority: { ownerId: string }) =>
-                  await readWorldStellaText(
-                    await ownerMemoryWorld(this.env.WORLDS, authority.ownerId),
-                    RULES_MEMORY_RELATIVE_PATH,
-                  ),
+                  this.worldMemoryKnownEmpty
+                    ? null
+                    : await readWorldStellaText(
+                        await ownerMemoryWorld(this.env.WORLDS, authority.ownerId),
+                        RULES_MEMORY_RELATIVE_PATH,
+                      ),
               }),
           moveBrain: slack ? undefined : async (authority, host, brief, model) => {
             const handoff: BrainHandoff = {
@@ -704,11 +706,14 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       authority: Authority,
       parentTurnId: string,
       attempt: Parameters<typeof dispatchCloudAgentTurn>[0]["attempt"],
-    ) =>
-      await this.rememberCloudAgentControlReceipt(
+    ) => {
+      this.worldMemoryKnownEmpty = false;
+      return await this.rememberCloudAgentControlReceipt(
         await dispatchCloudAgentTurn({
           dependencies: {
             env: this.env,
+            admitAgentStart: async (input) =>
+              await this.ownerGate(authority.ownerId).admitAgentStart(input),
             ownerGateAdmit: async (input) =>
               await this.ownerGateAdmit(input.ownerId, {
                 lane: "agent",
@@ -731,13 +736,22 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           attempt,
         }),
       );
+    };
     return {
       check: (model, authority) => {
         executionOf(model, authority);
       },
       start: async (args, authority, parentTurnId) => {
-        const threadId = args.threadId ?? (await scopedId(authority, parentTurnId, "thread", args.key));
+        const spawnThreadKey = `piSpawnThread:${parentTurnId}:${args.key}`;
+        const storedThreadId = args.threadId
+          ? undefined
+          : await this.ctx.storage.get<string>(spawnThreadKey);
+        const threadId =
+          args.threadId ??
+          storedThreadId ??
+          (await scopedId(authority, parentTurnId, "thread", args.key));
         const turnId = await scopedId(authority, parentTurnId, "turn", args.key);
+        const allowSpareThreadId = !args.threadId && !storedThreadId;
         const control = await dispatch(authority, parentTurnId, {
           threadId,
           attemptGeneration: 1,
@@ -747,6 +761,14 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           prompt: args.prompt,
           execution: executionOf(args.model, authority),
           ...(args.workspace ? { workspace: args.workspace } : {}),
+          ...(allowSpareThreadId
+            ? {
+                allowSpareThreadId: true,
+                onThreadIdSelected: async (selectedThreadId) => {
+                  await this.ctx.storage.put(spawnThreadKey, selectedThreadId);
+                },
+              }
+            : {}),
         });
         return { threadId: control.threadId };
       },

@@ -247,6 +247,9 @@ export const emitTurnEvent = async (
   } = {},
 ): Promise<number> => {
   options.signal?.throwIfAborted();
+  if (turn.agentRole === "orchestrator" && options.terminal !== true) {
+    return 0;
+  }
   await host.assertTurnWritable(turn);
   options.signal?.throwIfAborted();
   const attemptGeneration = turn.attemptGeneration ?? 1;

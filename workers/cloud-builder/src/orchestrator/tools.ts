@@ -291,6 +291,12 @@ export abstract class OrchestratorTools extends OrchestratorPi {
             () => ownerMemoryWorld(worldBinding, turn.ownerId),
             agentHome.memoryEpochFence(),
             memoryEpoch,
+            async () => {
+              this.worldMemoryKnownEmpty = false;
+              await this.ownerGate(turn.ownerId)
+                .markWorldMemoryWritten()
+                .catch(() => undefined);
+            },
           )
         : undefined;
     const codeTool = await createCloudCodeAgentTool({

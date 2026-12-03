@@ -25,8 +25,11 @@ import { retryOwnerEventDebt } from "./session-core.js";
 import {
   prepareOwnerAgentSpare,
   prewarmOrchestratorContainer,
+  returnAgentSpare,
   retryDueSandboxDestroyDebts,
 } from "./session-sandbox.js";
+import { releaseAgentContainerSlot } from "../agent-container.js";
+import type { PreclaimedAgentStart } from "../owner-gate/types.js";
 import type { Env } from "./shared/env.js";
 import {
   AgentTurnAuthorityLostError,
@@ -95,6 +98,9 @@ export class BuildSessionObject extends DurableObject<Env> {
     if (request.method !== "POST") {
       return json({ error: "Method not allowed." }, 405);
     }
+    if (url.pathname === "/warm") {
+      return json({ warmed: true });
+    }
     if (url.pathname === "/owner-purge-cancel") {
       return cancelForOwnerPurge(this.host, request);
     }
@@ -155,8 +161,20 @@ export class BuildSessionObject extends DurableObject<Env> {
     }
     delete turn.turnBrokerRoute;
     delete turn.gateAdmittedByCaller;
+    delete turn.preclaimed;
     if (request.headers.get(HEADER_GATE_ADMITTED)?.trim() === "1") {
       turn.gateAdmittedByCaller = true;
+      const rawPreclaimed =
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as { preclaimed?: unknown }).preclaimed
+          : undefined;
+      if (
+        rawPreclaimed &&
+        typeof rawPreclaimed === "object" &&
+        !Array.isArray(rawPreclaimed)
+      ) {
+        turn.preclaimed = rawPreclaimed as PreclaimedAgentStart;
+      }
     }
     if (turn.agentRole === "orchestrator") {
       if (!turn.gateAdmittedByCaller) {
@@ -317,12 +335,31 @@ export class BuildSessionObject extends DurableObject<Env> {
       const fenceStarted = performance.now();
       delete turn.ownerPurgeGeneration;
       delete turn.ownerPurgeLeaseId;
-      turn.ownerPurgeGeneration = await this.host.registerTurn(turn);
+      turn.ownerPurgeGeneration = turn.preclaimed?.lease
+        ? await this.host.adoptPreclaimedBuildOwnerFenceLease({
+            turn,
+            lease: turn.preclaimed.lease,
+          })
+        : await this.host.registerTurn(turn);
       this.host.assertAgentTurnIdentity(turn);
       const fenceMs = Math.round(performance.now() - fenceStarted);
       return await acceptAgentTurn(this.host, turn, { receivedAt, admitMs, fenceMs });
     } catch (error) {
       await this.host.unregisterTurn(turn);
+      if (turn.preclaimed?.acquiredSandboxId) {
+        await releaseAgentContainerSlot(
+          this.env,
+          turn.ownerId,
+          turn.preclaimed.acquiredSandboxId,
+        );
+      }
+      if (turn.preclaimed?.spareClaim) {
+        await returnAgentSpare(
+          this.env,
+          turn.ownerId,
+          turn.preclaimed.spareClaim,
+        ).catch(() => undefined);
+      }
       await this.host.releaseOwnerGate(turn);
       if (error instanceof OwnerFenceUnavailableError) {
         return json({ error: "Owner fence is unavailable; try again." }, 503);

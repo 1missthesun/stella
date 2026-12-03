@@ -125,10 +125,10 @@ export const turnDispatchIdentity = (
   turnBrokerRoute: turn.turnBrokerRoute,
 });
 
-export type StoredTurn = Omit<TurnRequest, "orchestratorCli">;
+export type StoredTurn = Omit<TurnRequest, "orchestratorCli" | "preclaimed">;
 
 export const durableTurnRecord = (turn: TurnRequest): StoredTurn => {
-  const { orchestratorCli: _spec, ...record } = turn;
+  const { orchestratorCli: _spec, preclaimed: _preclaimed, ...record } = turn;
   return record;
 };
 

@@ -24,7 +24,6 @@ import {
 } from "./types.js";
 
 import { log, logError, recoverStaleSecretFiles } from "./utils.js";
-import { TaskTabs } from "../browser-use/task-tabs.js";
 import {
   buildAgentShellEnvironment,
   createShellState,
@@ -52,28 +51,21 @@ import {
 } from "../shared/secure-value-redaction.js";
 import { describeToolCatalogEntry, searchToolCatalog } from "./code-catalog.js";
 import {
+  CODE_TOOL_NAME,
   LEGACY_NODE_REPL_TOOL_NAME,
   toolRequiresExplicitApproval,
 } from "./code-tool.js";
-import {
-  NODE_REPL_EXCLUDED_TOOL_NAMES,
-  NodeReplKernelRegistry,
-} from "../computer-use/kernel.js";
-import {
-  createMacComputerUseSession,
-  releaseMacStellaComputerSession,
-} from "../computer-use/stella-computer-executor.js";
-import { createWindowsComputerUseSession } from "../computer-use/windows-session.js";
-import {
-  createLinuxComputerUseSession,
-  releaseLinuxComputerSession,
-} from "../computer-use/linux-session.js";
+import type { NodeReplKernelRegistry } from "../computer-use/kernel.js";
 import { createComputerUseSession } from "../computer-use/session.js";
-import { cleanupWindowsStellaComputerSessionDaemon } from "../cli/stella-computer-windows.js";
-import { createReplConnectClient } from "../connectors/connect-service.js";
 import { createDiskMemory } from "../memory/disk-memory.js";
 import { runMemoryRequest } from "@stella/node-shared/memory/memory-client.js";
 import { loadLocalPreferences } from "@stella/node-shared/preferences/local-preferences.js";
+
+const NODE_REPL_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  CODE_TOOL_NAME,
+  LEGACY_NODE_REPL_TOOL_NAME,
+  "multi_tool_use_parallel",
+]);
 
 import type { ToolDefinition } from "../extensions/types.js";
 import type { HookEmitter } from "../extensions/hook-emitter.js";
@@ -300,163 +292,219 @@ export const createToolHost = ({
       }
       return body;
     });
-  const connectClient =
-    codeConnectClient ??
-    createReplConnectClient({
-      stellaAppDir: stateRoot,
-      ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
-      ...(deviceId ? { deviceId } : {}),
-      reservedToolNames: () => new Set(toolCatalog.keys()),
-      onBridgeUnreachable: (message) =>
-        logError("code connect bridge unreachable", message),
-    });
-  const listConnectorTools = () =>
-    connectClient.tools().catch((error: unknown) => {
-      logError("connector tools unavailable", error);
-      return [];
-    });
-  const nodeReplRegistry = new NodeReplKernelRegistry({
-    browserBinPath: _stellaBrowserBinPath,
-    ...(stellaDataDir
-      ? {
-          taskTabs: new TaskTabs(
-            path.join(stellaDataDir, "browser-task-tabs.json"),
-          ),
-        }
-      : {}),
-    ...(requestBrowserExtensionConnect
-      ? { requestBrowserExtensionConnect }
-      : {}),
-    sessionFactory: ({ sessionId, getSignal, timeoutMs }) => {
-      if (process.platform === "win32") {
-        return createWindowsComputerUseSession();
-      }
-      if (process.platform === "darwin") {
-        return createMacComputerUseSession({
-          sessionId,
-          getSignal,
-          commandTimeoutMs: timeoutMs,
-          ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
+  let nodeReplRegistryPromise: Promise<NodeReplKernelRegistry> | null = null;
+  const getNodeReplRegistry = (): Promise<NodeReplKernelRegistry> => {
+    if (nodeReplRegistryPromise) return nodeReplRegistryPromise;
+    nodeReplRegistryPromise = (async () => {
+      const [
+        { NodeReplKernelRegistry: Registry },
+        { TaskTabs },
+        connectClient,
+        platformModules,
+      ] = await Promise.all([
+        import("../computer-use/kernel.js"),
+        import("../browser-use/task-tabs.js"),
+        codeConnectClient
+          ? Promise.resolve(codeConnectClient)
+          : import("../connectors/connect-service.js").then(
+              ({ createReplConnectClient }) =>
+                createReplConnectClient({
+                  stellaAppDir: stateRoot,
+                  ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
+                  ...(deviceId ? { deviceId } : {}),
+                  reservedToolNames: () => new Set(toolCatalog.keys()),
+                  onBridgeUnreachable: (message) =>
+                    logError("code connect bridge unreachable", message),
+                }),
+            ),
+        process.platform === "win32"
+          ? Promise.all([
+              import("../computer-use/windows-session.js"),
+              import("../cli/stella-computer-windows.js"),
+            ]).then(([win, winCli]) => ({
+              kind: "win32" as const,
+              createWindowsComputerUseSession: win.createWindowsComputerUseSession,
+              cleanupWindowsStellaComputerSessionDaemon:
+                winCli.cleanupWindowsStellaComputerSessionDaemon,
+            }))
+          : process.platform === "darwin"
+            ? import("../computer-use/stella-computer-executor.js").then(
+                (mac) => ({
+                  kind: "darwin" as const,
+                  createMacComputerUseSession: mac.createMacComputerUseSession,
+                  releaseMacStellaComputerSession:
+                    mac.releaseMacStellaComputerSession,
+                }),
+              )
+            : !browserSessionFactory && process.platform === "linux"
+              ? import("../computer-use/linux-session.js").then((linux) => ({
+                  kind: "linux" as const,
+                  createLinuxComputerUseSession:
+                    linux.createLinuxComputerUseSession,
+                  releaseLinuxComputerSession:
+                    linux.releaseLinuxComputerSession,
+                }))
+              : Promise.resolve({ kind: "other" as const }),
+      ]);
+      const listConnectorTools = () =>
+        connectClient.tools().catch((error: unknown) => {
+          logError("connector tools unavailable", error);
+          return [];
         });
-      }
-      if (browserSessionFactory) {
-        return createBrowserOnlyComputerUseSession();
-      }
-      if (process.platform === "linux") {
-        return createLinuxComputerUseSession();
-      }
-      return createComputerUseSession(async () => {
-        throw new Error(
-          `Typed Computer Use is not available on ${process.platform}.`,
-        );
-      });
-    },
-    ...(browserSessionFactory ? { browserSessionFactory } : {}),
-    disposeSession: async (sessionId) => {
-      if (process.platform === "win32") {
-        await cleanupWindowsStellaComputerSessionDaemon(sessionId);
-      } else if (process.platform === "darwin") {
-        await releaseMacStellaComputerSession(sessionId);
-      } else if (process.platform === "linux") {
-        await releaseLinuxComputerSession(sessionId);
-      }
-    },
-    executeTool: executeNestedToolCall,
-    toolHoldsCell: (toolName) =>
-      toolCatalog.get(toolName)?.awaitsUser === true || CHAT_SHOWN_TOOLS.has(toolName),
-    searchTools: async (query, context, limit) =>
-      searchToolCatalog(
-        [
-          ...collectReplSearchableTools(toolCatalog.values(), context),
-          ...(await listConnectorTools()),
-        ],
-        query,
-        limit,
-      ),
-    ...(stellaDataDir
-      ? {
-          memory: (() => {
-            const memory = createDiskMemory(
-              stellaDataDir,
-              () => loadLocalPreferences(stellaDataDir).memoryEnabled,
+      return new Registry({
+        browserBinPath: _stellaBrowserBinPath,
+        ...(stellaDataDir
+          ? {
+              taskTabs: new TaskTabs(
+                path.join(stellaDataDir, "browser-task-tabs.json"),
+              ),
+            }
+          : {}),
+        ...(requestBrowserExtensionConnect
+          ? { requestBrowserExtensionConnect }
+          : {}),
+        sessionFactory: ({ sessionId, getSignal, timeoutMs }) => {
+          if (platformModules.kind === "win32") {
+            return platformModules.createWindowsComputerUseSession();
+          }
+          if (platformModules.kind === "darwin") {
+            return platformModules.createMacComputerUseSession({
+              sessionId,
+              getSignal,
+              commandTimeoutMs: timeoutMs,
+              ...(cliBridgeSocketPath ? { cliBridgeSocketPath } : {}),
+            });
+          }
+          if (browserSessionFactory) {
+            return createBrowserOnlyComputerUseSession();
+          }
+          if (platformModules.kind === "linux") {
+            return platformModules.createLinuxComputerUseSession();
+          }
+          return createComputerUseSession(async () => {
+            throw new Error(
+              `Typed Computer Use is not available on ${process.platform}.`,
             );
-            return {
-              available: (context: ToolContext) =>
-                context.agentType === AGENT_IDS.ORCHESTRATOR,
-              call: (args: Record<string, unknown>) =>
-                runMemoryRequest(memory, args),
-            };
-          })(),
-        }
-      : {}),
-    queryHistory: async (args, context) => {
-      const view =
-        args.op === "read" && args.raw !== true
-          ? historyReadOptions(args)
-          : undefined;
-      const result = await queryCodeHistory(args, context);
-      return view ? historyReadView(result, view) : result;
-    },
-    toolParameters: (name) => toolCatalog.get(name)?.parameters,
-    ...(stellaDataDir ? { wrongCallLogPath: codeWrongCallLogPath(stellaDataDir) } : {}),
-    describeTool: async (name, context, cursor) => {
-      const tool =
-        collectReplSearchableTools(toolCatalog.values(), context).find(
-          (entry) => entry.name === name,
-        ) ?? (await listConnectorTools()).find((entry) => entry.name === name);
-      if (!tool) {
-        const reachable = new Set(collectReplSearchableTools(toolCatalog.values(), context).map((entry) => entry.name));
-        throw new Error(
-          directCodeToolMessage(name, reachable) ??
-            `Tool "${name}" is unknown or not available to describe in this context.`,
-        );
-      }
+          });
+        },
+        ...(browserSessionFactory ? { browserSessionFactory } : {}),
+        disposeSession: async (sessionId) => {
+          if (platformModules.kind === "win32") {
+            await platformModules.cleanupWindowsStellaComputerSessionDaemon(
+              sessionId,
+            );
+          } else if (platformModules.kind === "darwin") {
+            await platformModules.releaseMacStellaComputerSession(sessionId);
+          } else if (platformModules.kind === "linux") {
+            await platformModules.releaseLinuxComputerSession(sessionId);
+          }
+        },
+        executeTool: executeNestedToolCall,
+        toolHoldsCell: (toolName) =>
+          toolCatalog.get(toolName)?.awaitsUser === true ||
+          CHAT_SHOWN_TOOLS.has(toolName),
+        searchTools: async (query, context, limit) =>
+          searchToolCatalog(
+            [
+              ...collectReplSearchableTools(toolCatalog.values(), context),
+              ...(await listConnectorTools()),
+            ],
+            query,
+            limit,
+          ),
+        ...(stellaDataDir
+          ? {
+              memory: (() => {
+                const memory = createDiskMemory(
+                  stellaDataDir,
+                  () => loadLocalPreferences(stellaDataDir).memoryEnabled,
+                );
+                return {
+                  available: (context: ToolContext) =>
+                    context.agentType === AGENT_IDS.ORCHESTRATOR,
+                  call: (args: Record<string, unknown>) =>
+                    runMemoryRequest(memory, args),
+                };
+              })(),
+            }
+          : {}),
+        queryHistory: async (args, context) => {
+          const view =
+            args.op === "read" && args.raw !== true
+              ? historyReadOptions(args)
+              : undefined;
+          const result = await queryCodeHistory(args, context);
+          return view ? historyReadView(result, view) : result;
+        },
+        toolParameters: (name) => toolCatalog.get(name)?.parameters,
+        ...(stellaDataDir
+          ? { wrongCallLogPath: codeWrongCallLogPath(stellaDataDir) }
+          : {}),
+        describeTool: async (name, context, cursor) => {
+          const tool =
+            collectReplSearchableTools(toolCatalog.values(), context).find(
+              (entry) => entry.name === name,
+            ) ?? (await listConnectorTools()).find((entry) => entry.name === name);
+          if (!tool) {
+            const reachable = new Set(
+              collectReplSearchableTools(toolCatalog.values(), context).map(
+                (entry) => entry.name,
+              ),
+            );
+            throw new Error(
+              directCodeToolMessage(name, reachable) ??
+                `Tool "${name}" is unknown or not available to describe in this context.`,
+            );
+          }
 
-      const description = describeToolCatalogEntry(tool);
-      const serialized = JSON.stringify(description);
-      if (serialized.length <= MAX_INLINE_TOOL_DESCRIPTION_CHARS) {
-        if (cursor !== undefined && cursor !== 0) {
-          throw new Error(
-            `Tool "${name}" does not have another description page.`,
+          const description = describeToolCatalogEntry(tool);
+          const serialized = JSON.stringify(description);
+          if (serialized.length <= MAX_INLINE_TOOL_DESCRIPTION_CHARS) {
+            if (cursor !== undefined && cursor !== 0) {
+              throw new Error(
+                `Tool "${name}" does not have another description page.`,
+              );
+            }
+            return description;
+          }
+
+          const start = cursor ?? 0;
+          if (start >= serialized.length) {
+            throw new Error(
+              `Tool "${name}" description cursor is past the end of the document.`,
+            );
+          }
+          let end = Math.min(
+            serialized.length,
+            start + TOOL_DESCRIPTION_CHUNK_CHARS,
           );
-        }
-        return description;
-      }
-
-      const start = cursor ?? 0;
-      if (start >= serialized.length) {
-        throw new Error(
-          `Tool "${name}" description cursor is past the end of the document.`,
-        );
-      }
-      let end = Math.min(
-        serialized.length,
-        start + TOOL_DESCRIPTION_CHUNK_CHARS,
-      );
-      if (
-        end < serialized.length &&
-        /[\uD800-\uDBFF]/.test(serialized.charAt(end - 1))
-      ) {
-        end -= 1;
-      }
-      const nextCursor = end < serialized.length ? end : undefined;
-      return {
-        name,
-        complete: nextCursor === undefined,
-        format: "lossless-json-chunks",
-        totalChars: serialized.length,
-        totalBytes: Buffer.byteLength(serialized, "utf8"),
-        sha256: createHash("sha256").update(serialized).digest("hex"),
-        cursor: start,
-        chunk: serialized.slice(start, end),
-        ...(nextCursor !== undefined ? { nextCursor } : {}),
-        instruction:
-          "Concatenate chunk values in cursor order, requesting each nextCursor with await tools.$describe(name, { cursor: nextCursor }), then JSON.parse the exact combined string. No schema fields were clipped.",
-      };
-    },
-    connectClient,
-    ...(cloudBrowser ? { cloudBrowser } : {}),
-  });
+          if (
+            end < serialized.length &&
+            /[\uD800-\uDBFF]/.test(serialized.charAt(end - 1))
+          ) {
+            end -= 1;
+          }
+          const nextCursor = end < serialized.length ? end : undefined;
+          return {
+            name,
+            complete: nextCursor === undefined,
+            format: "lossless-json-chunks",
+            totalChars: serialized.length,
+            totalBytes: Buffer.byteLength(serialized, "utf8"),
+            sha256: createHash("sha256").update(serialized).digest("hex"),
+            cursor: start,
+            chunk: serialized.slice(start, end),
+            ...(nextCursor !== undefined ? { nextCursor } : {}),
+            instruction:
+              "Concatenate chunk values in cursor order, requesting each nextCursor with await tools.$describe(name, { cursor: nextCursor }), then JSON.parse the exact combined string. No schema fields were clipped.",
+          };
+        },
+        connectClient,
+        ...(cloudBrowser ? { cloudBrowser } : {}),
+      });
+    })();
+    return nodeReplRegistryPromise;
+  };
 
   if (recoverStaleSecrets) {
     void recoverStaleSecretFiles(stateRoot)
@@ -500,7 +548,7 @@ export const createToolHost = ({
     ...(viewConversationId ? { viewConversationId } : {}),
     ...(activityWriter ? { activityWriter } : {}),
     shellState,
-    nodeReplRegistry,
+    nodeReplRegistry: getNodeReplRegistry,
     executeTool: executeNestedToolCall,
   };
   const builtinToolNames = new Set<string>();
@@ -682,7 +730,10 @@ export const createToolHost = ({
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       await shutdownManagedShells(shellState);
-      await nodeReplRegistry.dispose();
+      if (nodeReplRegistryPromise) {
+        const registry = await nodeReplRegistryPromise.catch(() => null);
+        await registry?.dispose();
+      }
     })();
     return shutdownPromise;
   };
@@ -754,11 +805,27 @@ export const createToolHost = ({
     claimShellExit: (sessionId: string) => claimShellExit(shellState, sessionId),
     releaseShellExit: (sessionId: string) => releaseShellExit(shellState, sessionId),
     releaseAgentComputerSessions: (agentId: string) =>
-      nodeReplRegistry.releaseAgentNativeSessions(agentId),
-    browserTaskStarted: (agentId: string) =>
-      nodeReplRegistry.browserTaskStarted(agentId),
+      nodeReplRegistryPromise
+        ? nodeReplRegistryPromise.then(
+            (registry) => registry.releaseAgentNativeSessions(agentId),
+            () => undefined,
+          )
+        : Promise.resolve(),
+    browserTaskStarted: (agentId: string) => {
+      if (nodeReplRegistryPromise) {
+        void nodeReplRegistryPromise.then(
+          (registry) => registry.browserTaskStarted(agentId),
+          () => undefined,
+        );
+      }
+    },
     browserTaskEnded: (agentId: string, keepTabs: boolean, report?: string) =>
-      nodeReplRegistry.browserTaskEnded(agentId, keepTabs, report),
+      nodeReplRegistryPromise
+        ? nodeReplRegistryPromise.then(
+            (registry) => registry.browserTaskEnded(agentId, keepTabs, report),
+            () => undefined,
+          )
+        : Promise.resolve(),
     killAllShells,
     stopTaskShell,
     shutdown,

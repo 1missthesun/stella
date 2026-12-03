@@ -7,6 +7,7 @@ import type {
   TurnBrokerTurnStateCheckpointRequest,
 } from "@stella/contracts/turn-credential-broker";
 import type { InstanceSize } from "../../instance-size.js";
+import type { PreclaimedAgentStart } from "../../owner-gate/types.js";
 
 export type Execution = {
   success: boolean;
@@ -50,6 +51,7 @@ export type TurnRequest = {
   ownerPurgeGeneration?: string;
   ownerPurgeLeaseId?: string;
   gateAdmittedByCaller?: boolean;
+  preclaimed?: PreclaimedAgentStart;
 };
 
 export type BuildOwnerFenceLeaseReceipt = {

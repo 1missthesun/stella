@@ -30,6 +30,7 @@ export type AttachBoot = Readonly<{
   daemonStartMs?: number;
   daemonWaitMs?: number;
   daemonWaitAttempts?: number;
+  httpBridge?: boolean;
 }>;
 
 export type SandboxAttachment = Readonly<{
@@ -254,6 +255,7 @@ export const createAgentSandboxAttachment = (
   let attached: ExecutionSession | undefined;
   let daemon: Process | undefined;
   let daemonDirectory: string | undefined;
+  let httpBridge: Readonly<{ port: number; token: string }> | undefined;
   let daemonLossReported = false;
   // Set once the daemon stops answering. The lease is then unhealthy: later
   // calls throw so the runtime replaces the lease instead of reusing it.
@@ -285,9 +287,30 @@ export const createAgentSandboxAttachment = (
         "This turn has no workspace bridge directory.",
       );
     }
+    deps.context.assertActive();
+    if (httpBridge && session.fetchPort) {
+      const response = await session.fetchPort({
+        port: httpBridge.port,
+        path: "/rpc",
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-stella-attached-token": httpBridge.token,
+        },
+        body: encodeAttachedToolFrame(frame),
+      });
+      if (!response.ok) {
+        throw new AttachedToolHostUnavailableError(
+          `The workspace HTTP bridge returned ${response.status}.`,
+        );
+      }
+      return decodeAttachedToolFrame(
+        response.text.trim(),
+        ATTACHED_TOOL_RESPONSE_MAX_BYTES,
+      );
+    }
     const paths = attachedToolPathsForDirectory(daemonDirectory);
     const exchange = attachedToolExchangePaths(paths, crypto.randomUUID());
-    deps.context.assertActive();
     let needsCleanup = true;
     try {
       await session.prepareFiles({
@@ -548,6 +571,13 @@ export const createAgentSandboxAttachment = (
           : undefined;
       deps.context.assertActive();
       const inputStarted = performance.now();
+      const candidateHttpBridge = world.session.fetchPort
+        ? {
+            port: 41_000 + Math.floor(Math.random() * 10_000),
+            token: `${crypto.randomUUID().replaceAll("-", "")}${crypto.randomUUID().replaceAll("-", "")}`,
+          }
+        : undefined;
+      httpBridge = undefined;
       await world.session.prepareFiles({
         dirs: [{ path: paths.directory, owner: "0:0", mode: "0700" }],
         files: [
@@ -556,7 +586,15 @@ export const createAgentSandboxAttachment = (
             : []),
           {
             path: paths.hostInput,
-            content: JSON.stringify(handoff),
+            content: JSON.stringify({
+              ...handoff,
+              ...(candidateHttpBridge
+                ? {
+                    httpPort: candidateHttpBridge.port,
+                    httpToken: candidateHttpBridge.token,
+                  }
+                : {}),
+            }),
             mode: "600",
           },
         ],
@@ -585,6 +623,19 @@ export const createAgentSandboxAttachment = (
         paths.socket,
         processId,
       );
+      if (candidateHttpBridge && world.session.fetchPort) {
+        const probe = await world.session
+          .fetchPort({
+            port: candidateHttpBridge.port,
+            path: "/healthz",
+            headers: { "x-stella-attached-token": candidateHttpBridge.token },
+            timeoutMs: 2_000,
+          })
+          .catch(() => null);
+        if (probe?.ok) {
+          httpBridge = candidateHttpBridge;
+        }
+      }
       const daemonWaitMs = Math.round(performance.now() - waitStarted);
       return {
         coldStartMs: world.coldContainerStartMs,
@@ -595,6 +646,7 @@ export const createAgentSandboxAttachment = (
         daemonStartMs,
         daemonWaitMs,
         daemonWaitAttempts,
+        httpBridge: Boolean(httpBridge),
       };
     },
 

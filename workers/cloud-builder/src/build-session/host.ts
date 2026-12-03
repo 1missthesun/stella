@@ -54,6 +54,7 @@ import {
   runContainerAgentTurn,
 } from "./container-turn.js";
 import {
+  adoptPreclaimedBuildOwnerFenceLease,
   armOwnerFenceLeaseReconciliationAlarm,
   hasOwnerFenceLeaseRetirementDebt,
   ownerFenceLeaseSlotKey,
@@ -256,6 +257,10 @@ export interface BuildSessionInternals {
     leaseId?: string;
     mutateTurn?: boolean;
   }): Promise<{ generation: string; expiresAt: number; leaseId: string }>;
+  adoptPreclaimedBuildOwnerFenceLease(args: {
+    turn: TurnRequest;
+    lease: { leaseId: string; generation: string; expiresAt: number };
+  }): Promise<string>;
   unregisterTurn(turn: TurnRequest): Promise<void>;
   unregisterTurnLease(
     turn: TurnRequest,
@@ -478,6 +483,7 @@ export const createBuildSessionHost = (
     armOwnerFenceLeaseReconciliationAlarm: bound(armOwnerFenceLeaseReconciliationAlarm),
     hasOwnerFenceLeaseRetirementDebt: bound(hasOwnerFenceLeaseRetirementDebt),
     registerBuildOwnerFenceLease: bound(registerBuildOwnerFenceLease),
+    adoptPreclaimedBuildOwnerFenceLease: bound(adoptPreclaimedBuildOwnerFenceLease),
     unregisterTurn: bound(unregisterTurn),
     unregisterTurnLease: bound(unregisterTurnLease),
     retireBuildOwnerFenceLease: bound(retireBuildOwnerFenceLease),

@@ -767,11 +767,12 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         } else if (snapshotAllowsCloudSandbox(snapshot)) {
           this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
         }
-        const work = (
+        const work = Promise.all([
           harnessExecution
             ? mintOrchestratorTurnCapability(this.env, turn, harnessExecution)
-            : Promise.resolve()
-        ).then(() => this.prepareCloudHomeContext(turn, admittedHomeContext));
+            : Promise.resolve(),
+          this.prepareCloudHomeContext(turn, admittedHomeContext),
+        ]).then(([, context]) => context);
         void work.catch(() => undefined);
         this.cloudHomePreparations.set(turnId, {
           home: work,

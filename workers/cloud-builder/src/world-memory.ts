@@ -135,6 +135,7 @@ const createWorldMemoryStore = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
   turnEpoch?: string,
+  onWrite?: () => Promise<void> | void,
 ): MemoryFileStore => ({
   read: async (relative) => (await world()).readFile(worldStellaPath(relative)),
   write: async (relative, bytes, sha, expectSha) => {
@@ -180,7 +181,10 @@ const createWorldMemoryStore = (
         ],
         deleted: [],
       });
-      if (committed.status === "committed") return { ok: true };
+      if (committed.status === "committed") {
+        await onWrite?.();
+        return { ok: true };
+      }
       if (committed.status === "missing_blobs") {
         throw new Error(
           `memory: the workspace did not keep the content for ${relative}; nothing was written. Try again.`,
@@ -228,8 +232,9 @@ export const createWorldMemory = (
   world: () => Promise<MemoryWorld>,
   fence?: MemoryEpochFence,
   turnEpoch?: string,
+  onWrite?: () => Promise<void> | void,
 ): MemoryClient =>
-  createMemoryClient(createWorldMemoryStore(world, fence, turnEpoch));
+  createMemoryClient(createWorldMemoryStore(world, fence, turnEpoch, onWrite));
 
 export const createWorldMemoryFile = async (
   world: () => Promise<MemoryWorld>,

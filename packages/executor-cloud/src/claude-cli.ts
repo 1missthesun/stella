@@ -228,7 +228,7 @@ export const prepareCloudClaudeCli = async (): Promise<void> => {
   }
 };
 
-/** Reads the CLI a turn will start into the page cache (and installs one first when the image's is too old). */
+/** Reads the CLI and bundled executor files a turn will start into the page cache (and installs the CLI first when the image's is too old). */
 export const warmCloudClaudeCli = async (): Promise<void> => {
   if (!existsSync(EXECUTOR)) return;
   let cli = IMAGE_CLI;
@@ -236,12 +236,20 @@ export const warmCloudClaudeCli = async (): Promise<void> => {
     if (!(await nativeStarts())) await refreshCloudClaudeCli().catch(() => undefined);
     if (await nativeStarts()) cli = NATIVE_CLI;
   }
-  await new Promise<void>((resolve) => {
-    const reader = spawn("sh", ["-c", 'cat -- "$(readlink -f -- "$0")" >/dev/null', cli], {
-      stdio: "ignore",
-    });
-    reader.on("error", () => resolve());
-    reader.on("close", () => resolve());
-  });
-  await readClaudeCliVersion(cli, installerEnv()).catch(() => null);
+  await Promise.all([
+    new Promise<void>((resolve) => {
+      const reader = spawn(
+        "sh",
+        [
+          "-c",
+          'cat -- "$(readlink -f -- "$0")" /opt/stella/packages/executor-cloud/src/*.ts >/dev/null 2>&1',
+          cli,
+        ],
+        { stdio: "ignore" },
+      );
+      reader.on("error", () => resolve());
+      reader.on("close", () => resolve());
+    }),
+    readClaudeCliVersion(cli, installerEnv()).catch(() => null),
+  ]);
 };

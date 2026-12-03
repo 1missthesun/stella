@@ -5,14 +5,23 @@ import type {
   SandboxEgressPolicy,
   SandboxExecResult,
   SandboxNormalizeWorkspace,
+  SandboxPortFetchRequest,
+  SandboxPortFetchResponse,
   SandboxPrepareFilesRequest,
   SandboxProcessInfo,
   SandboxProcessStatus,
   SandboxSessionConfig,
+  SandboxSessionHints,
   SandboxState,
 } from "./sandbox-container.js";
 
-export type { SandboxNormalizeWorkspace, SandboxPrepareFilesRequest };
+export type {
+  SandboxNormalizeWorkspace,
+  SandboxPortFetchRequest,
+  SandboxPortFetchResponse,
+  SandboxPrepareFilesRequest,
+  SandboxSessionHints,
+};
 
 export type ExecResult = SandboxExecResult;
 
@@ -45,6 +54,7 @@ export interface Process {
 
 export interface ExecutionSession {
   readonly id: string;
+  readonly sessionHints?: SandboxSessionHints;
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   readFile(path: string, options: { encoding: "none" }): Promise<
     Extract<ReadFileResult, { encoding: "none" }>
@@ -68,6 +78,9 @@ export interface ExecutionSession {
   startProcess(command: string, options?: ProcessOptions): Promise<Process>;
   getProcess(id: string): Promise<Process | null>;
   killProcess(id: string, signal?: string): Promise<void>;
+  fetchPort?(request: SandboxPortFetchRequest): Promise<SandboxPortFetchResponse>;
+  markWorldMaterialized?(world: string): Promise<void>;
+  markSkillsMaterialized?(digest: string): Promise<void>;
 }
 
 export interface SandboxHandle extends Omit<ExecutionSession, "id"> {
@@ -189,6 +202,13 @@ const scoped = (
     killProcess: async (id, signal) => {
       await stub.killProcess(id, signal);
     },
+    fetchPort: async (request) => await stub.fetchPort(boot, request),
+    markWorldMaterialized: async (world) => {
+      await stub.markWorldMaterialized(world).catch(() => undefined);
+    },
+    markSkillsMaterialized: async (digest) => {
+      await stub.markSkillsMaterialized(digest).catch(() => undefined);
+    },
   };
 };
 
@@ -198,8 +218,12 @@ export const sandboxClient = (
   boot: SandboxBoot,
 ): SandboxHandle => {
   const stub = namespace.getByName(sandboxId.toLowerCase());
-  const session = (config: SandboxSessionConfig): ExecutionSession => ({
+  const session = (
+    config: SandboxSessionConfig,
+    sessionHints?: SandboxSessionHints,
+  ): ExecutionSession => ({
     id: config.id,
+    ...(sessionHints ? { sessionHints } : {}),
     ...scoped(stub, boot, config),
   });
   return {
@@ -213,8 +237,9 @@ export const sandboxClient = (
           ? { commandTimeoutMs: options.commandTimeoutMs }
           : {}),
       };
+      let sessionHints: SandboxSessionHints | undefined;
       try {
-        await stub.ensureSession(boot, config, options.normalize);
+        sessionHints = await stub.ensureSession(boot, config, options.normalize);
       } catch (error) {
         if (!isMissingRpcMethod(error)) throw error;
         await stub.ensure(boot);
@@ -230,7 +255,7 @@ export const sandboxClient = (
           }
         }
       }
-      return session(config);
+      return session(config, sessionHints);
     },
     getSession: async (id) => {
       const config = await stub.getSession(id);

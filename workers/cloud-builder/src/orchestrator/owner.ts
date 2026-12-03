@@ -54,6 +54,8 @@ import {
 const USAGE_LIMIT_HOLD_SCAN = 200;
 
 export abstract class OrchestratorOwner extends OrchestratorSessionCore {
+  protected worldMemoryKnownEmpty = false;
+
   protected ownerFence(ownerId: string): OwnerFenceClient {
     return ownerFenceClient(this.env.OWNER_GATES, ownerId);
   }
@@ -681,9 +683,9 @@ export abstract class OrchestratorOwner extends OrchestratorSessionCore {
     const timings: Record<string, number> = {};
     const measure = measureInto(timings);
     const home = this.cloudAgentHome(turn);
-    const metadata =
+    const metadata: OwnerHomeContext =
       admittedContext ??
-      (await measure("homeMetadataMs", async () => {
+      (await measure("homeMetadataMs", async (): Promise<OwnerHomeContext> => {
         if (!turn.ownerPurgeGeneration) {
           const [memory, skills] = await Promise.all([
             home.cloudStore().getMemoryContext(),
@@ -699,8 +701,10 @@ export abstract class OrchestratorOwner extends OrchestratorSessionCore {
     timings.homeMetadataRevision = metadata.revision;
     if (this.purged()) throw new Error("Conversation was purged.");
     const memoryPreference = metadata.memory.preference;
+    const worldMemoryEmpty = metadata.worldMemoryEmpty === true;
+    this.worldMemoryKnownEmpty = worldMemoryEmpty;
     const { memoryDocuments, personalityOverride } =
-      memoryPreference.memoryEnabled
+      memoryPreference.memoryEnabled && !worldMemoryEmpty
         ? await measure("memoryDocumentsMs", () =>
             requireCloudContext(
               "agent_home_memory",

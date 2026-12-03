@@ -141,6 +141,26 @@ export type SandboxNormalizeWorkspace = {
   command: string;
 };
 
+export type SandboxSessionHints = {
+  worldMaterialized: boolean;
+  skillsDigest: string | null;
+};
+
+export type SandboxPortFetchRequest = {
+  port: number;
+  path: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+};
+
+export type SandboxPortFetchResponse = {
+  ok: boolean;
+  status: number;
+  text: string;
+};
+
 export type SandboxState = {
   status: "running" | "stopped";
   size?: SandboxInstanceSize;
@@ -184,6 +204,19 @@ const WARM_WINDOW_MS = 45_000;
 const DEFAULT_CWD = "/workspace";
 const EGRESS_KEY = "egress";
 const BOOTED_EGRESS_KEY = "bootedEgress";
+const NORMALIZED_ROOTS_KEY = "normalizedRoots";
+const MATERIALIZED_WORLD_KEY = "materializedWorld";
+const MATERIALIZED_SKILLS_KEY = "materializedSkillsDigest";
+const PREPARE_FILES_INLINE_MAX_CHARS = 84_000;
+
+const utf8ToBase64 = (value: string): string => {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes.byteLength; offset += 32_768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  }
+  return btoa(binary);
+};
 const CONTAINERS_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const TRUST_CONTAINERS_CA = `for i in $(seq 1 50); do [ -s ${CONTAINERS_CA} ] && break; sleep 0.1; done
 [ -s ${CONTAINERS_CA} ] || { echo "The container has no interception CA." >&2; exit 1; }
@@ -391,12 +424,24 @@ export class Sandbox extends DurableObject<Env> {
   #lastActiveAt: number;
   #lastActiveWritten = 0;
   #normalizedRoots = new Set<string>();
+  #materializedWorld: string | null = null;
+  #materializedSkillsDigest: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const lastActive = ctx.storage.kv.get<number>(LAST_ACTIVE_KEY);
     this.#lastActiveAt = lastActive === undefined ? Date.now() : lastActive + LAST_ACTIVE_WRITE_EVERY_MS;
     if (ctx.container?.running) {
+      const normalized = ctx.storage.kv.get<string[]>(NORMALIZED_ROOTS_KEY);
+      if (Array.isArray(normalized)) {
+        for (const root of normalized) {
+          if (typeof root === "string") this.#normalizedRoots.add(root);
+        }
+      }
+      this.#materializedWorld =
+        ctx.storage.kv.get<string>(MATERIALIZED_WORLD_KEY) ?? null;
+      this.#materializedSkillsDigest =
+        ctx.storage.kv.get<string>(MATERIALIZED_SKILLS_KEY) ?? null;
       const boot = ctx.storage.kv.get<SandboxBoot>("boot");
       if (boot) {
         // Cleared however it settles: #stopReleased waits in a loop until #booting is null, and a
@@ -408,7 +453,20 @@ export class Sandbox extends DurableObject<Env> {
           });
         this.#booting = configuring;
       }
+    } else {
+      ctx.storage.kv.delete(NORMALIZED_ROOTS_KEY);
+      ctx.storage.kv.delete(MATERIALIZED_WORLD_KEY);
+      ctx.storage.kv.delete(MATERIALIZED_SKILLS_KEY);
     }
+  }
+
+  #clearRuntimeHints(): void {
+    this.#normalizedRoots.clear();
+    this.#materializedWorld = null;
+    this.#materializedSkillsDigest = null;
+    this.ctx.storage.kv.delete(NORMALIZED_ROOTS_KEY);
+    this.ctx.storage.kv.delete(MATERIALIZED_WORLD_KEY);
+    this.ctx.storage.kv.delete(MATERIALIZED_SKILLS_KEY);
   }
 
   get #container(): Container {
@@ -525,7 +583,7 @@ export class Sandbox extends DurableObject<Env> {
     ensureTimings?: { openMeterMs: number; capLeaseMs: number },
   ): Promise<void> {
     const container = this.#container;
-    this.#normalizedRoots.clear();
+    this.#clearRuntimeHints();
     const image = container.images.sandbox!;
     const world = this.#world(boot);
     const snapshotLookupStartedAt = Date.now();
@@ -721,17 +779,21 @@ export class Sandbox extends DurableObject<Env> {
       const configureMs = Date.now() - configureStartedAt;
       // `start()` returns before the container accepts commands.
       const probeStartedAt = Date.now();
+      const deadlineMs = boot.spare ? 25_000 : READY_DEADLINE_MS;
       let readyAttempts = 0;
       let delayMs = 25;
       while (true) {
         readyAttempts += 1;
         try {
-          const probe = await container.exec(["true"]);
-          if ((await probe.exitCode) === 0) break;
+          const code = await Promise.race([
+            container.exec(["true"]).then((probe) => probe.exitCode),
+            scheduler.wait(15_000).then(() => -1),
+          ]);
+          if (code === 0) break;
         } catch (error) {
-          if (Date.now() - startedAt > READY_DEADLINE_MS) throw error;
+          if (Date.now() - startedAt > deadlineMs) throw error;
         }
-        if (Date.now() - startedAt > READY_DEADLINE_MS) {
+        if (Date.now() - startedAt > deadlineMs) {
           throw new Error("The sandbox container did not become ready.");
         }
         await scheduler.wait(delayMs);
@@ -896,13 +958,14 @@ export class Sandbox extends DurableObject<Env> {
         ]);
         const readCpuMs = Date.now() - adoptStartedAt;
         const closeMeterStartedAt = Date.now();
-        await this.#closeMeter(Date.now(), handoffCpuUsec, "succeeded");
+        await this.#closeMeter(Date.now(), handoffCpuUsec, "succeeded", { flush: false });
+        this.ctx.waitUntil(this.#flushClosing().catch(() => undefined));
         const closeMeterMs = Date.now() - closeMeterStartedAt;
         const reinstallStartedAt = Date.now();
         const reinstalled = installed !== sandboxCode().sha256 ? await this.#installCode(owned) : null;
         const reinstallMs = Date.now() - reinstallStartedAt;
         const openMeterStartedAt = Date.now();
-        await this.#openMeter(owned);
+        await this.#openMeter(owned, { flushClosing: false });
         const openMeterMs = Date.now() - openMeterStartedAt;
         this.#meterStarting();
         this.#meterBaseline({ handoffCpuUsec });
@@ -1048,10 +1111,10 @@ export class Sandbox extends DurableObject<Env> {
     if (this.ctx.container?.running) {
       const cpuUsec = await this.#readCpu();
       await this.#container.destroy();
-      this.#normalizedRoots.clear();
+      this.#clearRuntimeHints();
       await this.#closeMeter(Date.now(), cpuUsec, "succeeded");
     } else {
-      this.#normalizedRoots.clear();
+      this.#clearRuntimeHints();
       await this.#closeMeter(Date.now(), undefined, "succeeded");
     }
     await this.#settleCapLease();
@@ -1351,11 +1414,20 @@ export class Sandbox extends DurableObject<Env> {
     }
   }
 
-  async #openMeter(boot: SandboxBoot): Promise<void> {
+  async #openMeter(
+    boot: SandboxBoot,
+    options: { flushClosing?: boolean } = {},
+  ): Promise<void> {
     const kv = this.ctx.storage.kv;
     const stale = kv.get<ContainerMeter>(METER_KEY);
-    if (stale) await this.#closeMeter(this.#lostStopTime(stale), undefined, "succeeded");
-    await this.#flushClosing();
+    if (stale) {
+      await this.#closeMeter(this.#lostStopTime(stale), undefined, "succeeded", {
+        flush: options.flushClosing !== false,
+      });
+    }
+    if (options.flushClosing !== false) {
+      await this.#flushClosing();
+    }
     if (!boot.owner) {
       this.#meterLog("container_meter_unowned", { workload: boot.workload });
       return;
@@ -1447,7 +1519,12 @@ export class Sandbox extends DurableObject<Env> {
     return Math.max(meter.settledThrough, Math.min(now, meter.lastSeenAt + (now - meter.lastSeenAt) / 2));
   }
 
-  async #closeMeter(until: number, cpuUsec: number | undefined, outcome: CostOutcome): Promise<void> {
+  async #closeMeter(
+    until: number,
+    cpuUsec: number | undefined,
+    outcome: CostOutcome,
+    options: { flush?: boolean } = {},
+  ): Promise<void> {
     const kv = this.ctx.storage.kv;
     const meter = kv.get<ContainerMeter>(METER_KEY);
     if (!meter) return;
@@ -1460,7 +1537,7 @@ export class Sandbox extends DurableObject<Env> {
     );
     kv.put(METER_CLOSING_KEY, closing);
     kv.delete(METER_KEY);
-    await this.#flushClosing();
+    if (options.flush !== false) await this.#flushClosing();
   }
 
   #replaceClosing(entry: ClosingMeter): void {
@@ -1669,7 +1746,7 @@ export class Sandbox extends DurableObject<Env> {
       failure = errorText(error);
     });
     if (!failure) {
-      this.#normalizedRoots.clear();
+      this.#clearRuntimeHints();
       await this.#settleCapLease();
       await this.#closeMeter(Date.now(), cpuUsec, reason === "budget" ? "aborted" : "succeeded");
     }
@@ -1851,7 +1928,11 @@ export class Sandbox extends DurableObject<Env> {
     boot: SandboxBoot,
     config: SandboxSessionConfig,
     normalize?: SandboxNormalizeWorkspace,
-  ): Promise<void> {
+  ): Promise<SandboxSessionHints> {
+    let hints: SandboxSessionHints = {
+      worldMaterialized: false,
+      skillsDigest: null,
+    };
     await this.#active(async () => {
       await this.#ensure(boot);
       if (normalize && !this.#normalizedRoots.has(normalize.root)) {
@@ -1864,9 +1945,55 @@ export class Sandbox extends DurableObject<Env> {
           );
         }
         this.#normalizedRoots.add(normalize.root);
+        this.ctx.storage.kv.put(NORMALIZED_ROOTS_KEY, [...this.#normalizedRoots]);
       }
+      hints = {
+        worldMaterialized: Boolean(boot.world && this.#materializedWorld === boot.world),
+        skillsDigest: this.#materializedSkillsDigest,
+      };
     });
     await this.putSession(config);
+    return hints;
+  }
+
+  async markWorldMaterialized(world: string): Promise<void> {
+    if (this.ctx.container?.running) {
+      this.#materializedWorld = world;
+      this.ctx.storage.kv.put(MATERIALIZED_WORLD_KEY, world);
+    }
+  }
+
+  async markSkillsMaterialized(digest: string): Promise<void> {
+    if (this.ctx.container?.running) {
+      this.#materializedSkillsDigest = digest;
+      this.ctx.storage.kv.put(MATERIALIZED_SKILLS_KEY, digest);
+    }
+  }
+
+  async fetchPort(
+    boot: SandboxBoot,
+    request: SandboxPortFetchRequest,
+  ): Promise<SandboxPortFetchResponse> {
+    return await this.#active(async () => {
+      await this.#ensure(boot);
+      const path = request.path.startsWith("/") ? request.path : `/${request.path}`;
+      const response = await this.#container.getTcpPort(request.port).fetch(
+        `http://127.0.0.1:${request.port}${path}`,
+        {
+          method: request.method ?? "GET",
+          ...(request.headers ? { headers: request.headers } : {}),
+          ...(request.body !== undefined ? { body: request.body } : {}),
+          ...(request.timeoutMs !== undefined
+            ? { signal: AbortSignal.timeout(request.timeoutMs) }
+            : {}),
+        },
+      );
+      return {
+        ok: response.ok,
+        status: response.status,
+        text: await response.text(),
+      };
+    });
   }
 
   async prepareFiles(
@@ -1877,13 +2004,59 @@ export class Sandbox extends DurableObject<Env> {
       await this.#ensure(boot);
       const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
       const preCommands: string[] = [];
+      const createdDirs = new Set<string>();
       for (const target of request.removePaths ?? []) {
         preCommands.push(`rm -rf -- ${quote(target)}`);
       }
       for (const dir of request.dirs ?? []) {
         preCommands.push(`mkdir -p -- ${quote(dir.path)}`);
+        createdDirs.add(dir.path);
         if (dir.owner) preCommands.push(`chown ${quote(dir.owner)} -- ${quote(dir.path)}`);
         if (dir.mode) preCommands.push(`chmod ${quote(dir.mode)} -- ${quote(dir.path)}`);
+      }
+      const files = request.files ?? [];
+      if (files.length > 0) {
+        let approxChars = preCommands.reduce((sum, line) => sum + line.length + 1, 0);
+        for (const file of files) {
+          approxChars += Math.ceil(file.content.length * 1.45) + file.path.length * 4 + 128;
+        }
+        if (approxChars <= PREPARE_FILES_INLINE_MAX_CHARS) {
+          const inlineLines = [...preCommands];
+          for (const file of files) {
+            const parent = file.path.slice(0, file.path.lastIndexOf("/")) || "/";
+            if (parent !== "/" && !createdDirs.has(parent)) {
+              inlineLines.push(`mkdir -p -- ${quote(parent)}`);
+              createdDirs.add(parent);
+            }
+            const b64 = utf8ToBase64(file.content);
+            if (file.onlyIfChanged) {
+              const tmp = quote(`${file.path}.stella-tmp.$$`);
+              inlineLines.push(
+                `(umask 077 && printf '%s' '${b64}' | base64 -d > ${tmp})`,
+                `if [ -f ${quote(file.path)} ] && cmp -s -- ${tmp} ${quote(file.path)}; then rm -f -- ${tmp}; else ${file.mode ? `chmod ${quote(file.mode)} -- ${tmp} && ` : ""}mv -f -- ${tmp} ${quote(file.path)}; fi`,
+              );
+            } else if (file.mode) {
+              inlineLines.push(
+                `(umask 077 && printf '%s' '${b64}' | base64 -d > ${quote(file.path)})`,
+                `chmod ${quote(file.mode)} -- ${quote(file.path)}`,
+              );
+            } else {
+              inlineLines.push(
+                `printf '%s' '${b64}' | base64 -d > ${quote(file.path)}`,
+              );
+            }
+          }
+          const inlineScript = inlineLines.join("\n");
+          if (inlineScript.length <= PREPARE_FILES_INLINE_MAX_CHARS) {
+            const single = await this.#run(["sh", "-ec", inlineScript]);
+            if (!single.success) {
+              throw new Error(
+                `Sandbox prepareFiles failed: ${single.stderr.trim().slice(-300)}`,
+              );
+            }
+            return { success: true };
+          }
+        }
       }
       if (preCommands.length > 0) {
         const pre = await this.#run(["sh", "-ec", preCommands.join(" && ")]);
@@ -1893,7 +2066,6 @@ export class Sandbox extends DurableObject<Env> {
           );
         }
       }
-      const files = request.files ?? [];
       if (files.length > 0) {
         const writtenFlags = await Promise.all(
           files.map(async (file): Promise<boolean> => {

@@ -22,8 +22,9 @@ import {
   type TurnExecution,
   type TurnExecutionContext,
 } from "../turn-cancellation.js";
+import { releaseAgentContainerSlot } from "../agent-container.js";
 import { agentSandboxId } from "../workspace.js";
-import { claimAgentSpare, orchestratorContainer, settleAgentSpareClaim } from "./session-sandbox.js";
+import { claimAgentSpare, orchestratorContainer, returnAgentSpare, settleAgentSpareClaim } from "./session-sandbox.js";
 import type { BuildSessionInternals } from "./host.js";
 import { AgentTurnAuthorityLostError } from "./shared/errors.js";
 import {
@@ -406,7 +407,11 @@ export const acceptAgentTurn = async (
     turn.agentRole !== "orchestrator" &&
     !pinnedContainerId &&
     !existingTurn;
-  const spareClaim = claimsSpare ? await claimAgentSpare(host, turn) : null;
+  const spareClaim = claimsSpare
+    ? turn.preclaimed?.spareAttemptedByCaller
+      ? (turn.preclaimed.spareClaim ?? null)
+      : await claimAgentSpare(host, turn)
+    : null;
   const spareClaimMs = Math.round(performance.now() - spareStarted);
   const spareContainerId = spareClaim?.sandboxId ?? null;
   const agentContainerId = turn.threadId
@@ -550,10 +555,28 @@ export const acceptAgentTurn = async (
         admission.kind === "start" &&
         admission.sandboxId === spareContainerId,
     );
+  } else if (turn.preclaimed?.spareClaim) {
+    host.ctx.waitUntil(
+      returnAgentSpare(host.env, turn.ownerId, turn.preclaimed.spareClaim).catch(
+        () => undefined,
+      ),
+    );
   }
+  const releasePreclaimedSlot = async () => {
+    if (turn.preclaimed?.acquiredSandboxId) {
+      await releaseAgentContainerSlot(
+        host.env,
+        turn.ownerId,
+        turn.preclaimed.acquiredSandboxId,
+      );
+    }
+  };
   if ("response" in admission) {
     await host.unregisterTurn(turn);
-    if (!admission.response.ok) await host.releaseOwnerGate(turn);
+    if (!admission.response.ok) {
+      await releasePreclaimedSlot();
+      await host.releaseOwnerGate(turn);
+    }
     return admission.response;
   }
   if (admission.kind === "pre_canceled") {
@@ -572,6 +595,7 @@ export const acceptAgentTurn = async (
           ))
         ) {
           await host.unregisterTurn(turn);
+          await releasePreclaimedSlot();
           return json(
             {
               accepted: false,
@@ -587,12 +611,19 @@ export const acceptAgentTurn = async (
       }
     }
     await host.unregisterTurn(turn);
+    await releasePreclaimedSlot();
     await host.releaseOwnerGate(turn);
     return host.agentTurnAccepted(turn, false, {
       canceled: true,
       preAdmission: true,
       durable: true,
     });
+  }
+  if (
+    turn.preclaimed?.acquiredSandboxId &&
+    admission.sandboxId !== turn.preclaimed.acquiredSandboxId
+  ) {
+    await releasePreclaimedSlot();
   }
   const { orphan, orphanTurn } = admission;
   const { sandboxId } = admission;

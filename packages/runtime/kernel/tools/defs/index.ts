@@ -41,7 +41,9 @@ import type { NodeReplKernelRegistry } from "../../computer-use/kernel.js";
 export type BuildBuiltinToolsContext = ToolHostOptions & {
   stellaDataDir: string;
   shellState: ShellState;
-  nodeReplRegistry: NodeReplKernelRegistry;
+  nodeReplRegistry:
+    | NodeReplKernelRegistry
+    | (() => Promise<NodeReplKernelRegistry>);
   executeTool: (
     toolName: string,
     args: Record<string, unknown>,
@@ -79,9 +81,13 @@ export const buildBuiltinTools = (
   tools.push(applyPatchTool);
   tools.push(writeTool);
   tools.push(editTool);
+  const getNodeReplRegistry =
+    typeof options.nodeReplRegistry === "function"
+      ? options.nodeReplRegistry
+      : async () => options.nodeReplRegistry as NodeReplKernelRegistry;
   tools.push(
     createCodeTool({
-      registry: options.nodeReplRegistry,
+      getRegistry: getNodeReplRegistry,
     }),
   );
   tools.push(
@@ -108,8 +114,11 @@ export const buildBuiltinTools = (
       ...(options.revealSecureValueForFill
         ? {
             revealSecureValueForFill: options.revealSecureValueForFill,
-            fillSecureBrowserField: (context, target) =>
-              options.nodeReplRegistry.fillSecureBrowserField(context, target),
+            fillSecureBrowserField: async (context, target) =>
+              (await getNodeReplRegistry()).fillSecureBrowserField(
+                context,
+                target,
+              ),
           }
         : {}),
     }),

@@ -19,7 +19,9 @@ import {
   CLOUD_SKILL_HOME_ROOT,
   CLOUD_SKILL_SANDBOX_ROOT,
   materializeCloudSkillSnapshot,
+  materializedCloudSkillCatalogFor,
   mirrorCloudSkillsIntoHome,
+  skillsCatalogDigest,
 } from "../cloud-skill-materializer.js";
 import { devAcceptanceProbesEnabled } from "../dev-acceptance-probes.js";
 import { executorSessionEnvironment } from "../executor-session-env.js";
@@ -142,7 +144,11 @@ import {
 import { Effect } from "effect";
 import { ownerGateStub } from "../rpc-release.js";
 import { importAgentLogIntoThread } from "./agent-log-bridge.js";
-import { agentDevicesSection, takeAgentMove } from "./agent-move.js";
+import {
+  agentDevicesSection,
+  formatAgentDevicesSection,
+  takeAgentMove,
+} from "./agent-move.js";
 import { agentRulesSection } from "./agent-rules.js";
 import { CLOUD_AGENT_MOVE_TOOL } from "@stella/executor-cloud/cloud-agent-move-protocol";
 import { CLOUD_AGENT_MESSAGE_TOOL } from "@stella/executor-cloud/cloud-agent-message-protocol";
@@ -560,7 +566,10 @@ export const runContainerAgentTurn = async (
     execution.assertActive();
     sandbox = host.sandbox(sandboxId, size, "world", ownerWorld, idleTimeoutMs, turn.ownerId);
     const contextStarted = performance.now();
-    const slot = acquireAgentContainerSlot(host, turn, sandboxId, execution);
+    const slot =
+      turn.preclaimed?.acquiredSandboxId === sandboxId
+        ? Promise.resolve()
+        : acquireAgentContainerSlot(host, turn, sandboxId, execution);
     slot.catch(() => undefined);
     const orchestrator = turn.agentRole === "orchestrator";
     const sessionOptions = {
@@ -611,13 +620,19 @@ export const runContainerAgentTurn = async (
           })
         : undefined;
     const cloudSkillCatalogPromise = cloudSkillHome
-      ? cloudSkillHome.loadSkillCatalog("general")
+      ? turn.preclaimed?.generalSkills
+        ? Promise.resolve(turn.preclaimed.generalSkills)
+        : cloudSkillHome.loadSkillCatalog("general")
       : Promise.resolve(undefined);
     cloudSkillCatalogPromise.catch(() => undefined);
 
     const claudeAccountPromise =
       turn.execution?.engine === "anthropic"
-        ? claudeCloudAccountFor(host.env, turn)
+        ? turn.preclaimed?.claudeAccount
+          ? Promise.resolve().then(() =>
+              resolveClaudeCloudAccountValue(turn.preclaimed!.claudeAccount!),
+            )
+          : claudeCloudAccountFor(host.env, turn)
         : Promise.resolve(null);
     claudeAccountPromise.catch(() => undefined);
     const testClaudeSeedPromise =
@@ -627,25 +642,35 @@ export const runContainerAgentTurn = async (
     testClaudeSeedPromise.catch(() => undefined);
     const devicesAndRulesPromise: Promise<[string | undefined, string | undefined]> = orchestrator
       ? Promise.resolve([undefined, undefined])
-      : Promise.all([agentDevicesSection(host.env, turn), agentRulesSection(host.env, turn)]);
+      : Promise.all([
+          turn.preclaimed?.devices !== undefined
+            ? Promise.resolve(formatAgentDevicesSection(turn.preclaimed.devices))
+            : agentDevicesSection(host.env, turn),
+          agentRulesSection(host.env, turn, turn.preclaimed),
+        ]);
     devicesAndRulesPromise.catch(() => undefined);
 
     const turnStateTask = (async () => {
-      await importAgentLogIntoThread(host, turn, execution.signal);
-      execution.assertActive();
+      if (!turn.preclaimed?.agentLogEmpty) {
+        await importAgentLogIntoThread(host, turn, execution.signal);
+        execution.assertActive();
+      }
       const history = host.fetchCanonicalAgentHistory(turn, {
         excludeCurrentTurn: true,
         signal: execution.signal,
       });
       execution.assertActive();
 
-      const canonicalHistoryCursor = await nativeHistoryCursorFromRows(history);
-      let resolvedTurnState = await host.resolveAgentTurnState(
-        turn,
-        canonicalHistoryCursor,
-      );
+      let resolvedTurnState =
+        history.length === 0 && turn.preclaimed?.emptyHistoryTurnState
+          ? turn.preclaimed.emptyHistoryTurnState
+          : await host.resolveAgentTurnState(
+              turn,
+              await nativeHistoryCursorFromRows(history),
+            );
       execution.assertActive();
       if (resolvedTurnState.workspacePublication) {
+        const canonicalHistoryCursor = await nativeHistoryCursorFromRows(history);
         if (!resolvedTurnState.workspacePublication.publishable) {
           throw new AgentTurnError(
             "This workspace is still recovering a previous agent turn. Try again shortly.",
@@ -1757,20 +1782,25 @@ export const attachAgentWorld = async (
   const { name } = preparedName;
   let materializationMs = 0;
   if (materializeWorld) {
-    const materializationStarted = performance.now();
-    const materialized = await materializeAgentWorld(session, {
-      secret: builderServiceSecret(host.env),
-      origin: host.env.CLOUD_BUILDER_PUBLIC_URL,
-      worldRoot,
-      worldName: name,
-      turnId: turn.turnId,
-      attemptGeneration: turn.attemptGeneration!,
-      ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
-      timeoutMs: args.commandTimeoutMs,
-    });
-    if (!materialized.ok) throw new AgentTurnError(materialized.message);
-    turnExecution.assertActive();
-    materializationMs = phaseMs(materializationStarted);
+    if (session.sessionHints?.worldMaterialized) {
+      materializationMs = 0;
+    } else {
+      const materializationStarted = performance.now();
+      const materialized = await materializeAgentWorld(session, {
+        secret: builderServiceSecret(host.env),
+        origin: host.env.CLOUD_BUILDER_PUBLIC_URL,
+        worldRoot,
+        worldName: name,
+        turnId: turn.turnId,
+        attemptGeneration: turn.attemptGeneration!,
+        ttlMs: Math.max(1, Math.min(30 * 60_000, args.commandTimeoutMs)),
+        timeoutMs: args.commandTimeoutMs,
+      });
+      if (!materialized.ok) throw new AgentTurnError(materialized.message);
+      await session.markWorldMaterialized?.(name).catch(() => undefined);
+      turnExecution.assertActive();
+      materializationMs = phaseMs(materializationStarted);
+    }
   }
   let restoreMs = phaseMs(restoreStarted);
 
@@ -1993,22 +2023,21 @@ export const runAgentAttempt = async (
     nativeRestored,
     deferredClearStateRoot,
   } = world;
-  if (args.startedEvent) {
-    await args.startedEvent;
-    turnExecution.assertActive();
-  }
-  const sandboxReadyEvent = host.event(
-    turn,
-    "auto",
-    "sandbox_ready",
-    {
-      coldContainerStartMs,
-      restoreMs,
-      restored: Boolean(args.turnStateWorkspaceRestore),
-      instanceType: INSTANCE_TIERS[args.size].instanceType,
-    },
-    false,
-    turnExecution.signal,
+  const sandboxReadyEvent = (args.startedEvent ?? Promise.resolve(0)).then(
+    () =>
+      host.event(
+        turn,
+        "auto",
+        "sandbox_ready",
+        {
+          coldContainerStartMs,
+          restoreMs,
+          restored: Boolean(args.turnStateWorkspaceRestore),
+          instanceType: INSTANCE_TIERS[args.size].instanceType,
+        },
+        false,
+        turnExecution.signal,
+      ),
   );
   sandboxReadyEvent.catch(() => undefined);
 
@@ -2028,6 +2057,11 @@ export const runAgentAttempt = async (
         entries: [],
       };
     }
+    const digest = skillsCatalogDigest(args.cloudSkillCatalog);
+    if (session.sessionHints?.skillsDigest === digest) {
+      skillsMs = 0;
+      return await materializedCloudSkillCatalogFor(args.cloudSkillCatalog);
+    }
     const started = performance.now();
     turnExecution.assertActive();
     const materialized = await materializeCloudSkillSnapshot({
@@ -2037,14 +2071,19 @@ export const runAgentAttempt = async (
       assertActive: () => turnExecution.assertActive(),
     });
     turnExecution.assertActive();
+    let mirrored = true;
     await mirrorCloudSkillsIntoHome({ session, catalog: materialized }).catch(
       (error: unknown) => {
+        mirrored = false;
         log("error", "cloud_skills_home_mirror_failed", {
           turnId: turn.turnId,
           message: errorMessage(error),
         });
       },
     );
+    if (mirrored) {
+      await session.markSkillsMaterialized?.(digest).catch(() => undefined);
+    }
     turnExecution.assertActive();
     skillsMs = Math.round(performance.now() - started);
     return materialized;
@@ -2213,7 +2252,6 @@ export const runAgentAttempt = async (
         : []),
     ];
     await session.prepareFiles({ removePaths, dirs, files });
-    await sandboxReadyEvent;
     turnExecution.assertActive();
     setupStep("prepareFiles");
     const markerKey = agentExecutionMarkerKey(
@@ -2411,6 +2449,7 @@ export const runAgentAttempt = async (
     capturedExecutionError = error;
   } finally {
     endPhase.quiescedAt = Date.now();
+    await sandboxReadyEvent.catch(() => undefined);
     recordedExecutorResultText ??= await readCloudAgentTurnResultText(
       session,
       attemptPaths.result,
@@ -2612,6 +2651,19 @@ const settleAdmittedMessages = async (
   }
 };
 
+const resolveClaudeCloudAccountValue = (
+  value: { key: string; email: string } | { missing: true; email?: string },
+): { key: string; email: string } => {
+  if ("missing" in value) {
+    throw new AgentTurnError(
+      value.email
+        ? `Claude isn't signed in to ${value.email} in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.`
+        : "No Claude account is signed in in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.",
+    );
+  }
+  return value;
+};
+
 const claudeCloudAccountFor = async (
   env: Env,
   turn: TurnRequest,
@@ -2630,12 +2682,5 @@ const claudeCloudAccountFor = async (
   const value = response.value as
     | { key: string; email: string }
     | { missing: true; email?: string };
-  if ("missing" in value) {
-    throw new AgentTurnError(
-      value.email
-        ? `Claude isn't signed in to ${value.email} in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.`
-        : "No Claude account is signed in in your cloud. Sign in under Settings › AI plans (on the phone: the chat settings), or pick another model.",
-    );
-  }
-  return value;
+  return resolveClaudeCloudAccountValue(value);
 };

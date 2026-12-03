@@ -88,6 +88,38 @@ export type MaterializedCloudSkillCatalog = {
   entries: MaterializedCloudSkill[];
 };
 
+export const skillsCatalogDigest = (
+  snapshot: Pick<CloudSkillCatalogSnapshot, "entries">,
+): string =>
+  snapshot.entries
+    .map((entry) => `${entry.skillId}\0${entry.versionId}\0${entry.slug}`)
+    .sort()
+    .join("\n");
+
+export const materializedCloudSkillCatalogFor = async (
+  snapshot: CloudSkillCatalogSnapshot,
+): Promise<MaterializedCloudSkillCatalog> => {
+  const entries: MaterializedCloudSkill[] = [];
+  for (const entry of snapshot.entries) {
+    const skillSegment = `skill-${(await sha256Hex(entry.skillId)).slice(0, 32)}`;
+    const versionSegment = `version-${(await sha256Hex(entry.versionId)).slice(0, 32)}`;
+    entries.push({
+      skillId: entry.skillId,
+      slug: entry.slug,
+      name: entry.name,
+      description: entry.description,
+      versionId: entry.versionId,
+      revision: entry.revision,
+      root: `${CLOUD_SKILL_SANDBOX_ROOT}/${skillSegment}/${versionSegment}`,
+    });
+  }
+  return {
+    loadedAt: snapshot.loadedAt,
+    root: CLOUD_SKILL_SANDBOX_ROOT,
+    entries,
+  };
+};
+
 const safeRelativePath = (value: string): string => {
   const normalized = value.normalize("NFC");
   if (

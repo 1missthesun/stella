@@ -253,30 +253,34 @@ export const openPiComputeLease = async (
     context.assertActive();
     const coldContainerStartMs = Date.now() - started;
     const restoring = Date.now();
-    // normalizeToolWorkspaceRootLines runs inside worldMaterializationCommand.
+    // normalizeToolWorkspaceRootLines runs inside worldMaterializationCommand
+    // (or was already executed during spare pre-materialization).
     const normalizeMs = 0;
     const materializeStarted = performance.now();
-    const materialized = await materializeAgentWorld(session, {
-      secret: builderServiceSecret(host.env),
-      origin: publicOrigin(host),
-      worldRoot: WORLD_ROOT,
-      worldName: world,
-      turnId,
-      attemptGeneration,
-      ttlMs: CREDENTIAL_TTL_MS,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    });
-    const materializeMs = Math.round(performance.now() - materializeStarted);
-    if (!materialized.ok) {
-      host.log("pi_agent_world_materialize_failed", {
-        threadId,
+    if (!session.sessionHints?.worldMaterialized) {
+      const materialized = await materializeAgentWorld(session, {
+        secret: builderServiceSecret(host.env),
+        origin: publicOrigin(host),
+        worldRoot: WORLD_ROOT,
+        worldName: world,
         turnId,
-        exitCode: materialized.result.exitCode,
-        stderr: materialized.result.stderr.trim().slice(-1500),
-        stdout: materialized.result.stdout.trim().slice(-500),
+        attemptGeneration,
+        ttlMs: CREDENTIAL_TTL_MS,
+        timeoutMs: COMMAND_TIMEOUT_MS,
       });
-      throw new Error(materialized.message);
+      if (!materialized.ok) {
+        host.log("pi_agent_world_materialize_failed", {
+          threadId,
+          turnId,
+          exitCode: materialized.result.exitCode,
+          stderr: materialized.result.stderr.trim().slice(-1500),
+          stdout: materialized.result.stdout.trim().slice(-500),
+        });
+        throw new Error(materialized.message);
+      }
+      await session.markWorldMaterialized?.(world);
     }
+    const materializeMs = Math.round(performance.now() - materializeStarted);
     const repoDir = await prepareSlackRepo(host.env, session, owner.conversationId, publicOrigin(host), host.log, expiresAt);
     await prepareSlackPreviews(host.env, session, owner.conversationId, publicOrigin(host), host.log);
     if (isSlackConversationId(owner.conversationId) && slackEnvironmentsEnabled(host.env)) {
@@ -406,6 +410,7 @@ export const openPiComputeLease = async (
       daemonStartMs: booted.daemonStartMs ?? 0,
       daemonWaitMs: booted.daemonWaitMs ?? 0,
       daemonWaitAttempts: booted.daemonWaitAttempts ?? 0,
+      httpBridge: Boolean(booted.httpBridge),
       bootReportMs: 0,
       ...(container.spare ? { spare: true } : {}),
       readyAt: Date.now(),

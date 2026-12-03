@@ -1,4 +1,7 @@
+import type { CloudExecutionSelection } from "@stella/contracts/agent-engine";
+import type { CloudSkillCatalogSnapshot } from "../cloud-home-store.js";
 import type { OwnerHomeContext } from "../owner-home-context.js";
+import type { ResolvedTurnState } from "../turn-state-registry.js";
 import type { OwnerSnapshot } from "@stella/contracts/turn-plane/owner-snapshot";
 import type {
   DispatchState,
@@ -21,6 +24,7 @@ export type OwnerGateEnv = Pick<
     Pick<
       Cloudflare.Env,
       | "AGENT_HOME"
+      | "AGENT_SPARES"
       | "TURN_TIMEOUT_MS"
       | "ORCHESTRATOR_SESSIONS"
       | "BUILD_SESSIONS"
@@ -193,6 +197,54 @@ export type OwnerGateStatusResult =
   | { ok: false; error: DispatchError["error"] };
 
 /** One handout of the owner's spare agent container; only its claimer can give it back. */
-export type AgentSpareClaim = { sandboxId: string; claim: string };
+export type AgentSpareClaim = { sandboxId: string; claim: string; threadId?: string };
 
 export type AgentSpareReturnDisposition = "kept" | "displaced" | "unrecognized";
+
+export type PreclaimedAgentStart = {
+  lease?: {
+    leaseId: string;
+    generation: string;
+    expiresAt: number;
+  };
+  spareAttemptedByCaller?: boolean;
+  spareClaim?: AgentSpareClaim;
+  /** Present when OwnerGate already acquired the agent_containers slot for this sandboxId. */
+  acquiredSandboxId?: string;
+  claudeAccount?: { key: string; email: string } | { missing: true; email?: string };
+  devices?: DevicesResponse;
+  generalSkills?: CloudSkillCatalogSnapshot;
+  memoryEnabled?: boolean;
+  worldMemoryEmpty?: boolean;
+  agentLogEmpty?: boolean;
+  emptyHistoryTurnState?: ResolvedTurnState;
+};
+
+export type OwnerGateAdmitAgentStartInput = {
+  turnId: string;
+  conversationId: string;
+  expectedGeneration: string;
+  execution: CloudExecutionSelection;
+  fallbackThreadId: string;
+  allowSpareThreadId?: boolean;
+  claimSpare?: boolean;
+  spareEligibleWorld?: boolean;
+  workspace?: "large";
+  leaseId?: string;
+  now?: number;
+};
+
+export type OwnerGateAdmitAgentStartResult =
+  | {
+      ok: true;
+      snapshot: OwnerSnapshot;
+      replayed: boolean;
+      threadId: string;
+      preclaimed?: PreclaimedAgentStart;
+    }
+  | {
+      ok: false;
+      refusal?: OwnerGateRefusal;
+      executionUnavailable?: string;
+      fenceRefused?: Exclude<OwnerGateFenceLeaseOutcome, { status: "registered" }>;
+    };

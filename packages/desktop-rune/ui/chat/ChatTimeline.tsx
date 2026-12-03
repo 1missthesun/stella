@@ -591,6 +591,10 @@ export const ChatTimeline = memo(function ChatTimeline({
       dropped = true;
       if (last.unseen.has(id)) droppedUnseen = true;
     }
+    // Rows older than all already shown are a page loading above, not arrivals, even when newer
+    // than what was read (the chat reopened on its newest page after a long absence).
+    let shownFrom = Number.POSITIVE_INFINITY;
+    for (const at of last.known.values()) if (at !== undefined) shownFrom = Math.min(shownFrom, at);
     // Only while the list follows its end (or already holds a reply where it starts): one reading
     // higher up finds what came in behind the jump button, and a send from there stays where they
     // read. A message sent elsewhere waiting unseen with no reply under it yet holds nothing.
@@ -602,6 +606,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       for (const item of messages) {
         if (last.known.has(item.id)) continue;
         const at = item.row.timestampMs;
+        if (at !== undefined && at < shownFrom) continue;
         const newer = at === undefined || at > last.readThrough;
         if (newer && (item.row.kind === "assistant" || settling || away)) last.unseen.add(item.id);
       }

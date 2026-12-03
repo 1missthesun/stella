@@ -3,12 +3,13 @@
 // draws the view in a hidden window and captures it (ui/views/ViewShots.tsx), and this crops the
 // capture to the view's content, scales it to the size a model reads well and writes the answer.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { answerViewShot, viewDataPath, viewShotDir, viewSourceHash, viewStatusPath, type ViewShotAnswer, type ViewShotRequest, type ViewStatusFile } from "@stella/views/files";
 import { VIEW_SHOT_HEIGHT, VIEW_SHOT_JPEG_QUALITY, VIEW_SHOT_PAD, VIEW_SHOT_SCALE, VIEW_SHOT_WIDTH, viewShotAlt, type ViewShotElement, type ViewShotProblem } from "@stella/views/shot";
 import { shrinkImage } from "./view-files";
+import { watchDir } from "./dir-watch";
 
 /** A view the window should draw for a picture, and where it writes the window's frame. */
 export type ViewShotJob = { id: string; filePath: string; source: string; png: string };
@@ -107,20 +108,28 @@ export function createViewShots(dataDir: string) {
     offer(request);
   };
 
-  let watcher: FSWatcher | null = null;
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    watcher = watch(dir, (_event, name) => {
-      if (name) read(String(name));
-    });
-    // Requests from before this host started (an asker waiting through a restart), and stale leftovers.
-    for (const name of readdirSync(dir)) {
+  /** Requests waiting in the folder (from before this host started, or written while its folder was made again), and stale leftovers. */
+  const scan = () => {
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
       const file = join(dir, name);
       try {
         if (Date.now() - statSync(file).mtimeMs > STALE_MS) rmSync(file, { force: true });
         else read(name);
       } catch {}
     }
+  };
+  let unwatch: (() => void) | null = null;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // The folder is in the temp folder, which a cleaner may empty: it is watched again once it's back.
+    unwatch = watchDir(dir, (_event, name) => (name === null ? scan() : read(name)));
+    scan();
   } catch (error) {
     console.error(`[views] can't watch ${dir} for picture requests:`, error);
   }
@@ -186,8 +195,8 @@ export function createViewShots(dataDir: string) {
       }
     },
     dispose() {
-      try { watcher?.close(); } catch {}
-      watcher = null;
+      try { unwatch?.(); } catch {}
+      unwatch = null;
       for (const { timer } of waiting.values()) clearTimeout(timer);
       waiting.clear();
       listeners.length = 0;

@@ -4,10 +4,10 @@
 // so an agent's edit swaps the running view in place, and keeps the view's storage on disk. A view
 // whose file isn't on this computer (made in the cloud, by another computer, or by a task) runs from
 // the newest source the conversation carries, as on the web and the phone.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { ViewLiveDataSync, newestViewData, sameViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { ViewSession, type ViewCanvasListener, type ViewCapabilities, type ViewRelease, type ViewRun, type ViewSnapshot, type ViewStorage, type ViewVm } from "@stella/views/session";
 import type { ViewMessage, ViewPost, ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
@@ -46,6 +46,7 @@ import { HELPER_TOKEN_HEADER, createViewHelpers, type ViewHelpers } from "./view
 import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
 import { viewFileCapabilities } from "./view-files";
+import { watchDir } from "./dir-watch";
 import { createViewShots, type DrawnViewShot, type ViewShotJob } from "./view-shots";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
 import type { engine as BridgeEngine, onEngineEvent as BridgeOn } from "../bridge";
@@ -528,7 +529,10 @@ type Entry = {
   filePath: string;
   storage: MovableViewStorage;
   viewId: string | null;
-  watchers: FSWatcher[];
+  /** Stops following its file and data file (watchFile). */
+  unwatch: (() => void) | null;
+  /** A read of its file and data file due shortly (`touch`): a burst of change events reads them once. */
+  touchTimer?: ReturnType<typeof setTimeout> | null;
   refs: number;
   /** How many of the surfaces holding it are on screen: with none, its frames wait (ViewSession.setVisible). */
   shown: number;
@@ -924,7 +928,7 @@ export function createViewsHost(engine: Engine, on: On) {
         if (process.env.STELLA_VIEWS_LOG === "1" || log.level === "error") console.error(`[view ${basename(filePath)}] ${log.level}: ${log.text}`);
       },
     });
-    const entry: Entry = { session, filePath, storage, viewId, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
+    const entry: Entry = { session, filePath, storage, viewId, unwatch: null, refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: data === null ? null : JSON.stringify(data), sourceHash: "", remote, live: null, liveOff: null, liveWrittenAt: 0 };
     self = entry;
     session.setVisible(false);
     const status = statusWriter(entry);
@@ -946,36 +950,37 @@ export function createViewsHost(engine: Engine, on: On) {
     return entry;
   };
 
+  /** Reads an open view's file and data file again shortly (both watchers below may report one change). */
+  function touch(entry: Entry) {
+    if (entry.touchTimer) clearTimeout(entry.touchTimer);
+    entry.touchTimer = setTimeout(() => {
+      entry.touchTimer = null;
+      if (entries.get(entry.filePath) !== entry) return;
+      readSource(entry);
+      if (!entry.remote) readData(entry);
+    }, 2);
+  }
+
   /** Follows edits to the view's file and its data file, once the file is on this computer. */
   function watchFile(entry: Entry) {
-    if (entry.watchers.length > 0) return;
-    const dir = dirname(entry.filePath);
+    if (entry.unwatch) return;
     const names = new Set([basename(entry.filePath), basename(dataPathFor(entry.filePath))]);
-    let pending: ReturnType<typeof setTimeout> | null = null;
-    try {
-      entry.watchers.push(
-        watch(dir, (_event, name) => {
-          if (name && !names.has(String(name))) return;
-          if (pending) clearTimeout(pending);
-          pending = setTimeout(() => {
-            pending = null;
-            readSource(entry);
-            if (!entry.remote) readData(entry);
-          }, 2);
-        }),
-      );
-    } catch (error) {
-      console.error(`[views] can't watch ${dir}:`, error);
-    }
+    // Null: its folder was deleted and made again, so both files may be new.
+    entry.unwatch = watchDir(dirname(entry.filePath), (_event, name) => {
+      if (name === null || names.has(name)) touch(entry);
+    });
   }
 
   const close = (filePath: string) => {
     const entry = entries.get(filePath);
     if (!entry) return;
-    for (const watcher of entry.watchers) watcher.close();
+    entry.unwatch?.();
+    entry.unwatch = null;
+    if (entry.touchTimer) clearTimeout(entry.touchTimer);
     entry.liveOff?.();
     entry.session.dispose();
     entries.delete(filePath);
+    if (entry.preview === undefined) helpers.forget(filePath);
     if (entry.preview === undefined) rmSync(viewStatusPath(filePath), { force: true });
   };
 
@@ -1000,7 +1005,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }
     const storage = new MovableViewStorage(previewStorage(live?.storage ?? null));
     const session = new ViewSession({ id: hash(key), title: version.title, vm, features: FEATURES, storage, capabilities: caps, theme, data, requestFrame, now });
-    const entry: Entry = { session, filePath: key, storage, viewId: null, watchers: [], refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source, live: null, liveOff: null, liveWrittenAt: 0 };
+    const entry: Entry = { session, filePath: key, storage, viewId: null, unwatch: null, refs: 0, shown: 0, closeTimer: null, lastSource: null, lastData: null, sourceHash: "", remote: true, preview: version.source, live: null, liveOff: null, liveWrittenAt: 0 };
     session.setVisible(false);
     entries.set(key, entry);
     readSource(entry);
@@ -1032,12 +1037,23 @@ export function createViewsHost(engine: Engine, on: On) {
   let lastTheme: ViewTheme = { dark: true, accent: "#3b82f6", platform: "desktop" };
   const outputs = join(dataDir(), "outputs", "views");
   const preOpen = (name: string) => {
+    // A data file: the open view it belongs to reads it.
+    if (name.endsWith(".data.json")) {
+      const stem = join(outputs, name.slice(0, -".data.json".length));
+      for (const ext of ["tsx", "ts", "jsx", "js"]) {
+        const entry = entries.get(`${stem}.view.${ext}`);
+        if (entry && !entry.remote) touch(entry);
+      }
+      return;
+    }
     if (!isViewPath(name)) return;
     // `<slug>.view.tsx` (a view from before chats had folders), or `<conversation>/<slug>.view.tsx`.
     const filePath = join(outputs, name);
     const running = entries.get(filePath);
     if (running) {
+      // Its own watch reports this too; this one also covers its folder made again since it opened.
       if (running.remote) readSource(running);
+      else if (running.preview === undefined) touch(running);
       return;
     }
     if (!existsSync(filePath)) return;
@@ -1047,17 +1063,25 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.closeTimer.unref?.();
     }
   };
-  let outputsWatcher: FSWatcher | null = null;
+  let outputsWatcher: (() => void) | null = null;
   try {
     mkdirSync(outputs, { recursive: true });
-    outputsWatcher = watch(outputs, { recursive: true }, (_event, name) => {
-      if (!name) return;
-      try {
-        preOpen(String(name));
-      } catch (error) {
-        console.error(`[views] couldn't open ${String(name)}:`, error);
-      }
-    });
+    outputsWatcher = watchDir(
+      outputs,
+      (_event, name) => {
+        // The views folder made again: the open views in it read their files again.
+        if (name === null) {
+          for (const entry of entries.values()) if (!entry.remote && entry.filePath.startsWith(outputs + sep)) touch(entry);
+          return;
+        }
+        try {
+          preOpen(name);
+        } catch (error) {
+          console.error(`[views] couldn't open ${name}:`, error);
+        }
+      },
+      { recursive: true },
+    );
     const marker = viewHostMarkerPath(dataDir());
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
     writeFileSync(marker, JSON.stringify({ pid: process.pid, dataDir: dataDir(), at: Date.now() } satisfies ViewHostMarker));
@@ -1280,7 +1304,7 @@ export function createViewsHost(engine: Engine, on: On) {
     }),
     /** Tears down all view sessions, watchers, frame clock and helpers for a clean host swap. */
     dispose() {
-      try { outputsWatcher?.close(); } catch {}
+      try { outputsWatcher?.(); } catch {}
       shots.dispose();
       outputsWatcher = null;
       requestFrame.dispose();
@@ -1288,7 +1312,8 @@ export function createViewsHost(engine: Engine, on: On) {
         const entry = entries.get(filePath);
         if (!entry) continue;
         if (entry.closeTimer) clearTimeout(entry.closeTimer);
-        for (const watcher of entry.watchers) { try { watcher.close(); } catch {} }
+        try { entry.unwatch?.(); } catch {}
+        if (entry.touchTimer) clearTimeout(entry.touchTimer);
         try { entry.liveOff?.(); } catch {}
         try { entry.session.dispose(); } catch {}
         entries.delete(filePath);

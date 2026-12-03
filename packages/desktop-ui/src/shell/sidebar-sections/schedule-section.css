@@ -118,7 +118,52 @@
   margin-top: 2px;
   color: var(--destructive, var(--text-weak));
   font-size: var(--font-size-xs, 12px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-section__failure > summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  list-style: none;
+}
+
+.schedule-section__failure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.schedule-section__failure > summary::after {
+  content: " ›";
+}
+
+.schedule-section__failure[open] > summary::after {
+  content: " ⌄";
+}
+
+.schedule-section__failure-summary {
+  margin-top: 6px;
+  color: var(--text-base, inherit);
+  font-size: var(--font-size-xs, 12px);
   overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.schedule-section__failure-raw {
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--foreground, currentColor) 5%, transparent);
+  color: var(--text-weak, inherit);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .schedule-edit {

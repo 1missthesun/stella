@@ -165,7 +165,7 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
       if (busyKey) return;
       const cadence = summarizeSchedule(s.schedule, undefined, s.nextRunAtMs, s.zone) || t("mobile.activityHub.schedule.customCadence");
       const status = !s.enabled ? t("mobile.activityHub.schedule.paused") : s.waitingSinceMs !== undefined ? t("schedule.waiting") : t("mobile.activityHub.schedule.next", { when: formatNextRun(s.nextRunAtMs, Date.now()) });
-      const message = [[cadence, status].join(" · "), s.enabled && s.lastError ? t("mobile.activityHub.schedule.lastRunFailed", { error: summarizeRunError(s.lastError) }) : null].filter(Boolean).join("\n");
+      const message = [[cadence, status].join(" · "), s.lastError ? t("mobile.activityHub.schedule.lastRunFailed", { error: summarizeRunError(s.lastError) }) : null].filter(Boolean).join("\n");
       const picked = await phoneSheet({
         title: s.title,
         message,
@@ -241,7 +241,7 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
             key={item.key}
             schedule={item.schedule}
             when={item.when}
-            failed={item.schedule.enabled && item.schedule.lastError ? failedLabel : null}
+            failed={item.schedule.lastError ? failedLabel : null}
             busy={busyKey === item.key}
             highlighted={highlight === item.key}
             onPress={openActions}

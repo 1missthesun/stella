@@ -335,15 +335,38 @@ export const describeScheduleTiming = (
 
 const RUN_ERROR_SUMMARY_CHARS = 160;
 const RUN_STATUS_LINE = /^(?:exit -?\d+|script timed out after \d+ms)$/;
-const RUN_ERROR_LINE = /^(?:[A-Z]\w*(?:Error|Exception)\b|E[A-Z]{2,}\b|(?:error|fatal|panic)\b)/i;
+// `TypeError: …`, an errno (`ENOENT: …`), or an error/fatal/panic prefix; case-sensitive so ordinary words
+// (`Executing check`) never read as an error code.
+const RUN_ERROR_LINE = /^(?:[A-Z]\w*(?:Error|Exception)\b|E[A-Z0-9]{2,}:|(?:error|Error|ERROR|fatal|Fatal|FATAL|panic|PANIC)\b)/;
 const RUN_NOISE_LINE = [
   /^\d+\s*\|/, // a code frame line: `10 |   const pid = …`
   /^[\s^~]+$/, // the caret under a code frame
   /^at\s/, // a stack frame
   /^Bun v\d/, // Bun's version footer
   /^Traceback \(most recent call last\)/,
-  /^\.\.\.$/,
+  /^(?:\.\.\.|…)/, // where a long output was cut
 ];
+
+/** A run error's lines that aren't code: not indented, not a code frame, stack frame, footer or cut mark. */
+const plainRunErrorLines = (raw: string): string[] =>
+  raw
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "" && !/^\s/.test(line))
+    .map((line) => line.trim())
+    .filter((line) => !RUN_NOISE_LINE.some((noise) => noise.test(line)));
+
+/**
+ * The line of a run's raw error that names the error (`TypeError: …`, `ENOENT: …`, `error: …`), if one does: the
+ * last one, since a script's fatal error comes after anything it logged and after any error it was handling.
+ */
+export const runErrorCauseLine = (raw: string): string | undefined => {
+  const lines = plainRunErrorLines(raw);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!;
+    if (!RUN_STATUS_LINE.test(line) && RUN_ERROR_LINE.test(line)) return line;
+  }
+  return undefined;
+};
 
 /**
  * One short line for a failed run's raw error (a script's exit status, stderr, a stack trace or a
@@ -351,14 +374,13 @@ const RUN_NOISE_LINE = [
  * status. The raw error stays for whoever opens its details.
  */
 export const summarizeRunError = (raw: string): string => {
-  const lines = raw.split(/\r?\n/).filter((line) => line.trim() !== "");
-  const plain = lines
-    .filter((line) => !/^\s/.test(line))
-    .map((line) => line.trim())
-    .filter((line) => !RUN_NOISE_LINE.some((noise) => noise.test(line)));
-  const status = plain.find((line) => RUN_STATUS_LINE.test(line));
-  const named = plain.find((line) => !RUN_STATUS_LINE.test(line) && RUN_ERROR_LINE.test(line));
-  const line = named ?? plain.find((candidate) => !RUN_STATUS_LINE.test(candidate)) ?? status ?? lines[0]?.trim() ?? "";
+  const plain = plainRunErrorLines(raw);
+  const line =
+    runErrorCauseLine(raw) ??
+    plain.find((candidate) => !RUN_STATUS_LINE.test(candidate)) ??
+    plain.find((candidate) => RUN_STATUS_LINE.test(candidate)) ??
+    raw.trim().split(/\r?\n/)[0]?.trim() ??
+    "";
   const flat = line.replace(/\s+/g, " ");
   return flat.length > RUN_ERROR_SUMMARY_CHARS ? `${flat.slice(0, RUN_ERROR_SUMMARY_CHARS - 1).trimEnd()}…` : flat;
 };

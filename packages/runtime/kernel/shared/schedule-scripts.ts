@@ -1,5 +1,6 @@
 import path from 'path'
 import { spawn } from 'child_process'
+import { runErrorCauseLine } from '@stella/contracts/schedule-format'
 
 export const SCHEDULE_SCRIPTS_DIRNAME = 'schedule-scripts'
 
@@ -16,6 +17,77 @@ export type ScriptRunResult = {
   stderr: string
   durationMs: number
   timedOut: boolean
+}
+
+/** The start of `text` up to `maxChars`, ending on a whole line when one ends in its second half. */
+const headLines = (text: string, maxChars: number): string => {
+  const head = text.slice(0, Math.max(0, maxChars))
+  const end = head.lastIndexOf('\n')
+  return end >= head.length / 2 ? head.slice(0, end) : head
+}
+
+/** The end of `text` up to `maxChars`, starting on a whole line when one starts in its first half. */
+const tailLines = (text: string, maxChars: number): string => {
+  const tail = maxChars > 0 ? text.slice(-maxChars) : ''
+  const start = tail.indexOf('\n')
+  return start >= 0 && start < tail.length / 2 ? tail.slice(start + 1) : tail
+}
+
+/**
+ * A failed run's error output, clipped to `maxChars` without losing why it failed: its first lines (where a thrown
+ * error and its stack start), the line naming the error when neither end has it, and its last lines (where Bun,
+ * Node and Python print a code frame's error or a traceback's exception).
+ */
+export const clipRunError = (text: string, maxChars: number): string => {
+  if (text.length <= maxChars) return text
+  const head = headLines(text, Math.floor(maxChars * 0.35))
+  const cause = runErrorCauseLine(text)
+  const fullTail = tailLines(text, maxChars - head.length - 3)
+  const reserve =
+    cause && !head.includes(cause) && !fullTail.includes(cause)
+      ? cause.length > maxChars / 4
+        ? `${cause.slice(0, Math.floor(maxChars / 4) - 1)}…`
+        : cause
+      : ''
+  const tail = reserve ? tailLines(text, maxChars - head.length - reserve.length - 6) : fullTail
+  const clipped = [head, '…', ...(reserve ? [reserve, '…'] : []), tail].join('\n')
+  return clipped.length > maxChars ? clipped.slice(0, maxChars) : clipped
+}
+
+/**
+ * Collects a script's stderr while it runs, holding at most about 3 × SCRIPT_CAPTURE_BYTES: its start, a rolling window
+ * of its end, and the last line naming an error that scrolled out between them, so a long log never pushes out the error
+ * it ended on.
+ */
+class ErrorOutputCapture {
+  private head: string | null = null
+  private rest = ''
+  private dropped = 0
+  private droppedCause: string | undefined
+
+  push(chunk: string) {
+    this.rest += chunk
+    if (this.head === null) {
+      if (this.rest.length <= SCRIPT_CAPTURE_BYTES * 2) return
+      this.head = headLines(this.rest, SCRIPT_CAPTURE_BYTES)
+      this.rest = this.rest.slice(this.head.length)
+    }
+    if (this.rest.length <= SCRIPT_CAPTURE_BYTES * 2) return
+    const from = this.rest.length - SCRIPT_CAPTURE_BYTES
+    const lineStart = this.rest.indexOf('\n', from)
+    const cut = lineStart >= 0 && lineStart < from + SCRIPT_CAPTURE_BYTES / 2 ? lineStart + 1 : from
+    const gone = this.rest.slice(0, cut)
+    this.droppedCause = runErrorCauseLine(gone) ?? this.droppedCause
+    this.dropped += gone.length
+    this.rest = this.rest.slice(cut)
+  }
+
+  /** What was collected, clipped to SCRIPT_CAPTURE_BYTES around its cause. */
+  text(): string {
+    if (this.head === null) return clipRunError(this.rest, SCRIPT_CAPTURE_BYTES)
+    const cause = this.droppedCause && !runErrorCauseLine(this.rest) ? `${this.droppedCause}\n…\n` : ''
+    return clipRunError(`${this.head}\n…[${this.dropped} chars cut]\n${cause}${this.rest}`, SCRIPT_CAPTURE_BYTES)
+  }
 }
 
 const truncateOutput = (value: string): string => {
@@ -72,7 +144,7 @@ export const runScheduleScript = (
     })
 
     let stdout = ''
-    let stderr = ''
+    const stderr = new ErrorOutputCapture()
     let timedOut = false
     let settled = false
 
@@ -88,11 +160,10 @@ export const runScheduleScript = (
       const result: ScriptRunResult = {
         exitCode,
         stdout: truncateOutput(stdout),
-        stderr: truncateOutput(
+        stderr:
           tail.kind === 'error' && tail.message
-            ? `${stderr}\n[spawn error: ${tail.message}]`
-            : stderr,
-        ),
+            ? `${stderr.text()}\n[spawn error: ${tail.message}]`
+            : stderr.text(),
         durationMs,
         timedOut,
       }
@@ -105,11 +176,9 @@ export const runScheduleScript = (
         stdout = stdout.slice(0, SCRIPT_CAPTURE_BYTES * 2)
       }
     })
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf-8')
-      if (stderr.length > SCRIPT_CAPTURE_BYTES * 2) {
-        stderr = stderr.slice(0, SCRIPT_CAPTURE_BYTES * 2)
-      }
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => {
+      stderr.push(chunk)
     })
 
     const timer = setTimeout(() => {

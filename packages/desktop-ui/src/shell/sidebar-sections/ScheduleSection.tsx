@@ -5,7 +5,7 @@ import {
   type LocalCronJobUpdatePatch,
   type LocalCronPayload,
 } from "@stella/contracts/scheduling";
-import { formatNextRun, summarizeSchedule } from "@stella/contracts/schedule-format";
+import { formatNextRun, summarizeRunError, summarizeSchedule } from "@stella/contracts/schedule-format";
 import { cronJobOfScheduleRow, scheduleUpdateArgsOf } from "@stella/contracts/schedule-records";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
@@ -292,6 +292,23 @@ function ScheduleEditor({ job, onDone }: { job: LocalCronJobRecord; onDone: () =
   );
 }
 
+/**
+ * A failed run reads as one line under the schedule's name. The raw error (exit status, stderr, a code
+ * frame or stack trace) is for a terminal, so it waits behind a click, in a bounded box that scrolls.
+ */
+function FailedRun({ error }: { error: string }) {
+  const t = useT();
+  const raw = error.trim();
+  const summary = summarizeRunError(error);
+  return (
+    <details className="schedule-section__failure">
+      <summary className="schedule-section__error">{t("schedule.lastFailed")}</summary>
+      {summary && summary !== raw ? <div className="schedule-section__failure-summary">{summary}</div> : null}
+      <pre className="schedule-section__failure-raw">{raw}</pre>
+    </details>
+  );
+}
+
 function ScheduleItem({
   job,
   nowMs,
@@ -408,10 +425,12 @@ function ScheduleItem({
           <div className="updates-section__detail" title={detail}>
             {detail}
           </div>
-          {job.enabled && job.lastError ? (
-            <div className="schedule-section__error">{t("schedule.lastFailed", { error: job.lastError })}</div>
+          {job.lastError ? <FailedRun error={job.lastError} /> : null}
+          {error ? (
+            <div className="schedule-section__error" title={error}>
+              {error}
+            </div>
           ) : null}
-          {error ? <div className="schedule-section__error">{error}</div> : null}
         </div>
         <div className="schedule-section__actions">
           <button
@@ -488,7 +507,8 @@ export function ScheduleSection({ active }: { active: boolean }) {
           !job.enabled &&
           job.lastRunAtMs !== undefined &&
           job.lastRunAtMs >= job.schedule.atMs &&
-          job.lastStatus !== "error"
+          job.lastStatus !== "error" &&
+          !job.lastError
         ),
     );
     return {

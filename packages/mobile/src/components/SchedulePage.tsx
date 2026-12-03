@@ -233,7 +233,7 @@ export function SchedulePage() {
               ? t("schedule.waiting")
               : t("mobile.activityHub.schedule.next", { when: badge.label }),
         ].join(" · "),
-        schedule.enabled && schedule.lastError
+        schedule.lastError
           ? t("mobile.activityHub.schedule.lastRunFailed", {
               error: summarizeRunError(schedule.lastError),
             })
@@ -338,7 +338,7 @@ export function SchedulePage() {
               schedule={item.schedule}
               when={item.when}
               failed={
-                item.schedule.enabled && item.schedule.lastError
+                item.schedule.lastError
                   ? t("mobile.activityHub.task.failed")
                   : null
               }

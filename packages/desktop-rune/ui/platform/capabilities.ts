@@ -24,6 +24,8 @@ export const platformCapabilities = Object.freeze({
   localFiles: !websiteBuild,
   localModels: !websiteBuild,
   realtimeVoice: !websiteBuild,
+  /** The website build has no media page, so it can't open the microphone. */
+  dictation: !websiteBuild,
   browserUploads: websiteBuild,
   automaticExecutionLabel: websiteBuild ? "Automatic" : "This computer",
   canSelectSpeaker: browserCanSelectSpeaker,

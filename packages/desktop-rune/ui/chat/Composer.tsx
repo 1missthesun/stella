@@ -378,14 +378,16 @@ function ComposerImpl({
         <>
           <row align="center" gap={2}>
             {transcribingShown ? <DictationCancelButton onClick={dictation.cancel} /> : null}
-            <MemoComposerMicButton
-              isTranscribing={transcribingShown}
-              disabled={transcribingShown}
-              onPress={dictation.toggle}
-              onHover={(inside) => inside && dictation.prewarm({ microphone: true })}
-              onFocus={(isFocused) => isFocused && dictation.prewarm({ microphone: true })}
-              title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
-            />
+            {platformCapabilities.dictation ? (
+              <MemoComposerMicButton
+                isTranscribing={transcribingShown}
+                disabled={transcribingShown}
+                onPress={dictation.toggle}
+                onHover={(inside) => inside && dictation.prewarm({ microphone: true })}
+                onFocus={(isFocused) => isFocused && dictation.prewarm({ microphone: true })}
+                title={dictation.error ? t("app.chat.composer.dictationError", { error: dictation.error }) : undefined}
+              />
+            ) : null}
             {showRealtimeVoice ? <ComposerRealtimeVoiceButton active={Boolean(uiState.isVoiceRtcActive)} onPress={toggleRealtimeVoice} /> : null}
           </row>
           {showRealtimeVoice ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={submitComposer} />}

@@ -50,7 +50,12 @@ without asking.
   `--browser-bridge shared` without asking. Linux test windows go to a
   private headless compositor (the harness default). The Mac runs one iOS simulator at a
   time. The verify harness keeps one run per checkout; `STELLA_VERIFY_RUN=<name>`
-  gives you your own.
+  gives you your own. On omarchy, builds, headless browsers and video renders
+  go through shared lanes (its `omarchy-swarm` skill): plain `cargo` shares
+  compiled crates across worktrees and queues compilers by memory pressure, so
+  build in your own checkout with no shared `CARGO_TARGET_DIR` and no `-j`;
+  scripts connect to the shared headless Chrome (`swarm-browser cdp`) instead
+  of launching one; renders use the GPU lane (`uf export`, `swarm-render`).
 - **Credentials.** A test instance borrows Claude Code only through
   `session launch --claude-login host` (access token only, deleted at
   cleanup). Never put a secret in a message or an ask card: collect a code,

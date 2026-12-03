@@ -42,7 +42,7 @@ $S restart                    # same data and account, a real app restart
 $S stop
 ```
 
-A fresh worktree needs `bun run deps desktop` and the gitignored `workers/cloud-builder/.dev.vars` copied from the main checkout (mode 600; delete it with the worktree) so `start` can mint a test account. `--engine build` when the change touches `packages/desktop-rune/engine`. Copies are muted (`--audible` for a sound claim) and never hear the real microphone (`--mic <audio file>` plays a clip into each dictation). On Linux they run in a home jail on their own session bus; `$S desktop` reads and drives their stand-in shortcuts, notifications, tray and keyring. Stop with `$S stop`.
+A fresh worktree needs `bun run deps desktop` and the gitignored `workers/cloud-builder/.dev.vars` copied from the main checkout (mode 600; delete it with the worktree) so `start` can mint a test account. `--engine build` only when the change touches `packages/desktop-rune/engine` (everything else proves on the pinned engine, no Rust build); on omarchy `cargo build --release` restores dependencies from the machine's shared cache, so a new worktree compiles only the engine crate. Copies are muted (`--audible` for a sound claim) and never hear the real microphone (`--mic <audio file>` plays a clip into each dictation). On Linux they run in a home jail on their own session bus; `$S desktop` reads and drives their stand-in shortcuts, notifications, tray and keyring. Stop with `$S stop`.
 
 Stella on the web (stella.sh/chat) is built from the same `ui/` (`packages/desktop-rune/WEB.md`), so a UI change shows there too.
 

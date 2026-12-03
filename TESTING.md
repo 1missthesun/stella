@@ -25,7 +25,11 @@ and host or main edits apply on the next launch.
 `packages/desktop-rune/scripts/session.ts` starts an isolated test copy on a
 private headless compositor and drives it (`start`, `shot`, `eval`, `tap`,
 `type`, `stop`); the verify-stella skill
-(`references/desktop-rune.md`) covers it.
+(`references/desktop-rune.md`) covers it. It runs the pinned engine by default,
+so host, main and interface changes need no Rust build; build the engine only
+when the change is under `packages/desktop-rune/engine` (on omarchy, `cargo`
+shares compiled crates across worktrees, so a new worktree compiles only the
+engine crate itself).
 
 ## Test accounts
 

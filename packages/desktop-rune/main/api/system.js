@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, dialog, powerSaveBlocker, shell } from "../../host/platform/index.ts";
 import { spawn } from "node:child_process";
-import { copyFile, readdir, stat, unlink } from "node:fs/promises";
-import { existsSync, watch } from "node:fs";
+import { copyFile, readdir, rename, stat, unlink } from "node:fs/promises";
+import { createWriteStream, existsSync, watch } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { fetchWithInactivity, REQUEST_BUDGET_MS } from "@stella/contracts/request-deadline";
 import os from "node:os";
 import path from "node:path";
 import { getMainLogger } from "../observability/main-logger.js";
@@ -836,6 +839,59 @@ export const createSystemApi = (options) => {
                         return { ok: true, path: result.filePath };
                     }
                     catch (error) {
+                        return {
+                            ok: false,
+                            error: error instanceof Error ? error.message : String(error),
+                        };
+                    }
+                }),
+            ),
+            /**
+             * Asks where to save `url` (a Drive file's link: signed, or a paired computer's on this
+             * device's loopback) and downloads it there. Written beside the target first, so a failed
+             * or cut-off download never leaves a partial file under the name the user chose.
+             */
+            saveUrlAs: fromWindow(
+                /** @type {(caller: Caller, urlArg: string, defaultNameArg: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>} */ (async (caller, urlArg, defaultNameArg) => {
+                    let url;
+                    try {
+                        url = new URL(typeof urlArg === "string" ? urlArg : "");
+                    }
+                    catch {
+                        return { ok: false, error: "Missing file link." };
+                    }
+                    if (url.protocol !== "https:" && url.protocol !== "http:") {
+                        return { ok: false, error: "Only web links can be saved." };
+                    }
+                    const defaultName = typeof defaultNameArg === "string" && defaultNameArg.trim()
+                        ? path.basename(defaultNameArg.trim())
+                        : path.basename(decodeURIComponent(url.pathname)) || "download";
+                    const owner = visibleDialogParent(caller.sender);
+                    const saveOptions = { defaultPath: defaultName };
+                    const result = owner
+                        ? await dialog.showSaveDialog(owner, saveOptions)
+                        : await dialog.showSaveDialog(saveOptions);
+                    if (result.canceled || !result.filePath) {
+                        return { ok: false, canceled: true };
+                    }
+                    const target = result.filePath;
+                    const partial = `${target}.${randomUUID().slice(0, 8)}.part`;
+                    try {
+                        const response = await fetchWithInactivity(fetch, url.href, {}, {
+                            label: "Download",
+                            idleMs: REQUEST_BUDGET_MS.transferIdle,
+                        });
+                        if (!response.ok || !response.body) {
+                            await response.body?.cancel().catch(() => undefined);
+                            return { ok: false, error: `Couldn't download the file (${response.status}).` };
+                        }
+                        await pipeline(Readable.fromWeb(/** @type {import("node:stream/web").ReadableStream<Uint8Array>} */ (/** @type {unknown} */ (response.body))), createWriteStream(partial));
+                        await rename(partial, target);
+                        return { ok: true, path: target };
+                    }
+                    catch (error) {
+                        await unlink(partial).catch(() => undefined);
+                        getMainLogger()?.warn("system.save-url-failed", { error: error instanceof Error ? error.message : String(error) });
                         return {
                             ok: false,
                             error: error instanceof Error ? error.message : String(error),

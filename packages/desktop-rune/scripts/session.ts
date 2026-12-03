@@ -23,6 +23,7 @@
 // The stand-in desktop (Linux): its own session bus, see privateDesktop below
 //   bun scripts/session.ts desktop [state]                       bound global shortcuts, notifications, tray items and menus, keyring items
 //   bun scripts/session.ts desktop shortcut <Ctrl+Shift+Y|id>      press a bound global shortcut (portal Activated, then Deactivated)
+//   bun scripts/session.ts desktop file-dialog <path>...           answer the next open/save dialog with these paths (none queued: it cancels)
 //   bun scripts/session.ts desktop notification <id> [--action <key>]   click a notification (default action unless named)
 //   bun scripts/session.ts desktop tray [--click <menu label>]    activate the tray icon, or pick an item from its menu
 //
@@ -397,7 +398,12 @@ async function desktopCommand(action: string | undefined) {
         return `/notification?id=${id}&action=${encodeURIComponent(flag("--action") ?? "default")}`;
       }
       case "tray": return `/tray${flag("--click") ? `?click=${encodeURIComponent(flag("--click")!)}` : ""}`;
-      default: return fail("usage: session.ts desktop [state|shortcut <which>|notification <id> [--action <key>]|tray [--click <label>]]");
+      case "file-dialog": {
+        const paths = rest.filter((a, i) => i > 0 && !a.startsWith("--") && rest[i - 1] !== "--name").map((p) => path.resolve(p));
+        if (!paths.length) fail("usage: session.ts desktop file-dialog <path>... (answers the next open or save dialog)");
+        return `/file-dialog?${paths.map((p) => `path=${encodeURIComponent(p)}`).join("&")}`;
+      }
+      default: return fail("usage: session.ts desktop [state|shortcut <which>|notification <id> [--action <key>]|tray [--click <label>]|file-dialog <path>...]");
     }
   })();
   const response = await fetch(`http://desktop${query}`, { unix: sock } as RequestInit);

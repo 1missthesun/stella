@@ -16,6 +16,7 @@ import { isDocumentTab, sidebarSections, useSidebarActiveTabId, useSidebarOpenTa
 import { displayTabs, useDisplayPanelOpen, useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTab } from "@/features/workspace-display/types";
 import { publicDriveLink, publicFileLink, publicPeerDriveLink } from "@/features/cloud/file-share-link";
+import { canSaveDriveFile, saveDriveFileAs } from "@/features/cloud/drive-save";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { translateNow, useT } from "@/shared/i18n";
 import { fileMenu, linkMenu, type MenuBuilder, type MenuSection } from "@/platform/context-menu";
@@ -421,6 +422,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   const [status, setStatus] = useState<string | null>(null);
   const [manualLink, setManualLink] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [armed, setArmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -444,14 +446,26 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
     return () => clearTimeout(timer);
   }, [status]);
 
-  const canSave = Boolean(filePath && window.desktop?.system?.saveFileAs);
+  // A Drive file is downloaded from the Drive to where the user picks; a computer file is copied there.
+  const canSave = drivePath ? canSaveDriveFile() : Boolean(filePath && window.desktop?.system?.saveFileAs);
 
   const download = useCallback(async () => {
-    if (!filePath) return;
-    const result = await window.desktop?.system?.saveFileAs?.(filePath, fileNameOf(filePath));
-    if (!result || result.canceled) return;
-    setStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
-  }, [filePath]);
+    if (saving) return;
+    setSaving(true);
+    try {
+      const result = drivePath
+        ? await saveDriveFileAs(drivePath, driveOwner, fileNameOf(drivePath))
+        : filePath
+          ? await window.desktop?.system?.saveFileAs?.(filePath, fileNameOf(filePath))
+          : undefined;
+      if (!result || result.canceled) return;
+      setStatus(result.ok ? "Saved" : (result.error ?? "Couldn't save"));
+    } catch (err) {
+      setStatus(errorText(err, "Couldn't save"));
+    } finally {
+      setSaving(false);
+    }
+  }, [driveOwner, drivePath, filePath, saving]);
 
   const canShare = Boolean(drivePath || filePath) && item.kind !== "canvas";
   const share = useCallback(() => {
@@ -578,7 +592,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         {viewPath ? (
           <ViewHistoryButton filePath={viewPath} scope={idBase} renderTrigger={(p) => <HeaderButton id={p.id} label={p.label} onPress={p.toggle} pressed={p.active} icon={withStroke(Icons.stella.History, 1.75)} />} />
         ) : canSave ? (
-          <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} icon={withStroke(Icons.stella.Download, 1.75)} />
+          <HeaderButton id={`${idBase}-download`} label="Download" onPress={() => void download()} disabled={saving} icon={withStroke(saving ? Icons.stella.LoaderCircle : Icons.stella.Download, 1.75)} />
         ) : null}
         <SharedLinksPopover
           id={`${idBase}-shared-links`}

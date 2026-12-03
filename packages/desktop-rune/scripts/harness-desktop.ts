@@ -9,6 +9,9 @@
 // Serves, on that bus:
 // - org.freedesktop.portal.Desktop: GlobalShortcuts (v1) and the host Registry. Bound shortcuts are
 //   listed in state.json; `session.ts desktop shortcut <trigger|id>` presses one.
+// - org.freedesktop.portal.FileChooser: open and save dialogs. Each is answered with the next path(s)
+//   queued by `session.ts desktop file-dialog <path>...`, or cancelled when none is queued; every
+//   dialog asked for is listed in state.json (`fileDialogs`).
 // - org.freedesktop.Notifications: each notification is kept in state.json; `session.ts desktop
 //   notification <id> [action]` clicks it.
 // - org.kde.StatusNotifierWatcher (with a host registered): tray items are read live by
@@ -20,6 +23,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Bus, DBusError, type Message, v, Variant } from "@stella/node-shared/shared/dbus";
 
 const [address, stateDir] = process.argv.slice(2);
@@ -76,7 +80,27 @@ type Note = { id: number; app: string; summary: string; body: string; actions: s
 const shortcuts: Shortcut[] = [];
 const notes: Note[] = [];
 const tray: { service: string; owner: string; at: number }[] = [];
-const saveState = () => writeJson(path.join(stateDir, "state.json"), { shortcuts, notifications: notes, tray });
+type FileDialog = { kind: string; title: string; at: number; answer: string[] | null };
+const fileDialogs: FileDialog[] = [];
+const fileAnswers: string[][] = [];
+const saveState = () => writeJson(path.join(stateDir, "state.json"), { shortcuts, notifications: notes, tray, fileDialogs });
+
+// ---------------------------------------------------------------- portal: FileChooser
+
+const FC = "org.freedesktop.portal.FileChooser";
+const FILE_DIALOGS = new Set(["OpenFile", "SaveFile", "SaveFiles"]);
+bus.onCall((m) => {
+  if (m.path !== "/org/freedesktop/portal/desktop" || m.iface !== FC || !FILE_DIALOGS.has(m.member ?? "")) return undefined;
+  const [, title, options] = m.body as [string, string, Record<string, Variant>];
+  const request = requestPath(m, options);
+  const answer = fileAnswers.shift() ?? null;
+  fileDialogs.push({ kind: m.member!, title: String(title ?? ""), at: now(), answer });
+  saveState();
+  // Response 0 with the chosen files' URIs, or 1: the user cancelled.
+  setTimeout(() => bus.signal(request, "org.freedesktop.portal.Request", "Response", "ua{sv}",
+    answer ? [0, { uris: v("as", answer.map((file) => pathToFileURL(file).href)) }] : [1, {}], m.sender), 5);
+  return ok("o", [request]);
+});
 
 // ---------------------------------------------------------------- portal: GlobalShortcuts
 
@@ -93,6 +117,7 @@ const requestPath = (m: Message, options: Record<string, unknown>) => {
   return `${PORTAL}/request/${senderPart(m.sender!)}/${token}`;
 };
 expose(PORTAL, GS, { version: () => v("u", 1) });
+expose(PORTAL, FC, { version: () => v("u", 4) });
 /** The XDG shortcuts form (`CTRL+SHIFT+y`) and accelerators (`Control+Shift+Y`) alike, normalized. */
 const normalizeTrigger = (t: string) => {
   const parts = t.toLowerCase().replaceAll(" ", "").split("+").filter(Boolean);
@@ -387,7 +412,13 @@ Bun.serve({
     const url = new URL(req.url);
     const json = (value: unknown, status = 200) => Response.json(value, { status });
     try {
-      if (url.pathname === "/state") return json({ shortcuts, notifications: notes, tray: await readTray(), secrets: items.map((i) => ({ label: i.label, attributes: i.attributes })) });
+      if (url.pathname === "/state") return json({ shortcuts, notifications: notes, tray: await readTray(), fileDialogs, secrets: items.map((i) => ({ label: i.label, attributes: i.attributes })) });
+      if (url.pathname === "/file-dialog") {
+        const paths = url.searchParams.getAll("path");
+        if (!paths.length) return json({ error: "no path" }, 400);
+        fileAnswers.push(paths);
+        return json({ queued: fileAnswers });
+      }
       if (url.pathname === "/shortcut") {
         const hits = await pressShortcut(url.searchParams.get("which") ?? "");
         return hits.length ? json({ pressed: hits }) : json({ error: "no bound shortcut matches", bound: shortcuts }, 404);

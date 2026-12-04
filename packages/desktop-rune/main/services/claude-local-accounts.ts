@@ -113,6 +113,12 @@ export type ClaudeLocalAccountsOptions = {
   loadDeviceId: () => Promise<string | null>;
   onChanged: () => void;
   onCliFound?: () => void;
+  /**
+   * Whether to check Claude Code's sign-in in the background (at launch, every while, on focus): `claude auth
+   * status` reaches Anthropic, so only while this computer's Claude Code may be used (it is the chosen engine, or
+   * this computer is signed in and its other devices can run on it). Otherwise it is checked when asked for.
+   */
+  backgroundChecks?: () => boolean;
 };
 
 const ANSI_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[A-Za-z]/g;
@@ -164,7 +170,9 @@ export class ClaudeLocalAccounts {
       void this.reportIfChanged();
     });
     void this.loadDeviceId().then(() => this.broadcastIfChanged());
-    const check = () => void this.refresh().catch(() => undefined);
+    const check = () => {
+      if (this.backgroundChecksAllowed()) void this.refresh().catch(() => undefined);
+    };
     const first = setTimeout(check, FIRST_CHECK_DELAY_MS);
     const periodic = setInterval(check, PERIODIC_CHECK_MS);
     first.unref?.();
@@ -178,12 +186,23 @@ export class ClaudeLocalAccounts {
 
   async list(): Promise<ClaudeLocalAccountsState> {
     if (!this.configs || steadyNow() - this.lastRefreshAt >= FOCUS_REFRESH_MIN_INTERVAL_MS) {
-      await this.refresh();
+      // Shown on screen only: from the login stored on this computer, without asking Claude Code (which reaches
+      // Anthropic) unless this computer's Claude Code may be in use (see backgroundChecks).
+      await this.refresh({ localOnly: !this.backgroundChecksAllowed() });
     }
     return this.state();
   }
 
+  private backgroundChecksAllowed(): boolean {
+    try {
+      return this.options.backgroundChecks?.() ?? true;
+    } catch {
+      return true;
+    }
+  }
+
   noteWindowFocus(): void {
+    if (!this.backgroundChecksAllowed()) return;
     if (steadyNow() - this.lastRefreshAt < FOCUS_REFRESH_MIN_INTERVAL_MS) return;
     void this.refresh().catch(() => undefined);
   }
@@ -610,15 +629,18 @@ export class ClaudeLocalAccounts {
     configId: string,
     dir: string | null,
     createdAt: number,
+    localOnly = false,
   ): Promise<ConfigStatus> {
     const base = { configId, isDefault: dir === null, dir, createdAt };
-    // `claude auth status` exits 1 while signed out; its JSON is still printed.
-    const { stdout } = await this.runCli(executable, dir, ["auth", "status", "--json"], STATUS_TIMEOUT_MS);
-    let status: Record<string, unknown>;
-    try {
-      status = JSON.parse(stdout) as Record<string, unknown>;
-    } catch {
-      return { ...base, loggedIn: false, known: false };
+    let status: Record<string, unknown> = {};
+    if (!localOnly) {
+      // `claude auth status` exits 1 while signed out; its JSON is still printed.
+      const { stdout } = await this.runCli(executable, dir, ["auth", "status", "--json"], STATUS_TIMEOUT_MS);
+      try {
+        status = JSON.parse(stdout) as Record<string, unknown>;
+      } catch {
+        return { ...base, loggedIn: false, known: false };
+      }
     }
     // Stella's turns run on the claude.ai login stored here. The status
     // describes a different credential when Claude Code's settings carry a
@@ -702,7 +724,7 @@ export class ClaudeLocalAccounts {
     return this.deviceId;
   }
 
-  private refresh(): Promise<void> {
+  private refresh(options: { localOnly?: boolean } = {}): Promise<void> {
     if (this.refreshing) return this.refreshing;
     const run = (async () => {
       if (!this.deviceId) await this.loadDeviceId();
@@ -716,7 +738,9 @@ export class ClaudeLocalAccounts {
         ];
         const previous = new Map((this.configs ?? []).map((config) => [config.configId, config]));
         const statuses = await Promise.all(
-          entries.map((entry) => this.readStatus(executable, entry.configId, entry.dir, entry.createdAt)),
+          entries.map((entry) =>
+            this.readStatus(executable, entry.configId, entry.dir, entry.createdAt, options.localOnly === true),
+          ),
         );
         this.configs = statuses.map((status) => {
           const last = previous.get(status.configId);

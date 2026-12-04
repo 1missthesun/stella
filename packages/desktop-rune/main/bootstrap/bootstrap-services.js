@@ -22,7 +22,7 @@ import { LocalChatHistoryService } from "../services/local-chat-history-service.
 import { SecurityPolicyService } from "../services/security-policy-service.js";
 import { UiStateService } from "../services/ui-state-service.js";
 import { RENDERER_ORIGIN } from "@stella/node-shared/renderer/origin.js";
-import { getOnboardingCompleted } from "@stella/node-shared/preferences/local-preferences";
+import { getOnboardingCompleted, loadLocalPreferences } from "@stella/node-shared/preferences/local-preferences";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { TelemetryEligibility } from "../observability/telemetry-eligibility.js";
@@ -209,6 +209,8 @@ export const createBootstrapServices = (options) => {
             claudeAccountsChanged.broadcast(options.getAllWindows());
         },
         onCliFound: () => claudeCliUpdater.noteCliFound(),
+        backgroundChecks: () => authService.hasStoredAccount() ||
+            loadLocalPreferences(config.stellaDataDirPath).agentRuntimeEngine === "claude_code_local",
     });
     const memorySync = new MemorySyncService({
         stellaDataDir: config.stellaDataDirPath,

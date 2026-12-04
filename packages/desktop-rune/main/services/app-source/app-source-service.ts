@@ -81,9 +81,7 @@ import {
   classifyChangeSet,
   classifyUpdate,
   conflictedPaths,
-  installs,
   interfaceOnly,
-  relaunches,
   restartsRuntime,
   runtimeChange,
   type UpdatePlan,
@@ -3489,7 +3487,9 @@ export class AppSourceService {
         upstreamShown = ready;
         if (ready && record?.to) this.versionReady = version;
       }
-      if (ready && target.ref === UPSTREAM_REF) this.autoVersion = version;
+      // A merge made elsewhere (the account's recorded result, or the fork holding it) was checked to bring only this
+      // version onto this computer's own (`updateTarget`): once prepared here it goes in like the version itself.
+      if (ready && (target.ref === UPSTREAM_REF || installsItself(record))) this.autoVersion = version;
     }
     const wantedVersion =
       version !== null &&
@@ -4387,12 +4387,15 @@ export class AppSourceService {
     let chosen: Wanted | null = null;
     let applies: (() => Promise<string | null>) | null = null;
     let auto = false;
+    // This try starts the merge task (nothing goes in by it).
+    let dispatches = false;
     // Nobody on this computer asked for it (Update pressed on another one, or a merge with the account's Stella):
     // it goes in at the moment an automatic update would.
     let unasked = false;
     let label = "";
     for (const entry of intent.wanted) {
       auto = false;
+      dispatches = false;
       unasked = false;
       applies = null;
       if (entry.kind === "version") {
@@ -4415,6 +4418,7 @@ export class AppSourceService {
           // For a merge task: nothing goes in by this try unless it was asked for here. `task` is saved by the dispatch
           // once the task has started, so a dispatch that fails leaves the entry to be tried again (with backoff).
           const approved = entry.auto === true || entry.from !== null ? false : undefined;
+          dispatches = true;
           action = async () => {
             if (!this.versionNeedsTask(entry)) return { ok: true };
             return await this.exclusive((cwd) =>
@@ -4448,6 +4452,9 @@ export class AppSourceService {
     if (!action || !chosen) return;
     const run = action;
     const tried = chosen;
+    // An automatic merge (shown as nothing, `byItself`) whose task keeps failing to start is given up, so Update and
+    // the clash show for the user. The version stays in `autoDone`: it isn't tried by itself again.
+    const givesUp = dispatches && auto;
     const lands = auto || unasked ? applies : null;
     const attempt = async () => {
       this.wantTimer = null;
@@ -4495,6 +4502,15 @@ export class AppSourceService {
         const inMs = retryInMs(failures);
         if (this.wantRetry.size > 64) this.wantRetry.clear();
         this.wantRetry.set(label, failures);
+        if (givesUp && failures >= AUTO_SHOWN_AFTER_FAILURES) {
+          this.wantRetry.delete(label);
+          await this.saveIntent((intent) => {
+            intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
+          });
+          this.options.log("app-source.auto-merge-given-up", { what: label, failures });
+          void this.refresh();
+          return;
+        }
         this.options.log("app-source.wanted-retry", { what: label, failures, inMs });
         this.wantTimer = setTimeout(() => {
           this.wantTimer = null;
@@ -4618,9 +4634,13 @@ export class AppSourceService {
     try {
       const cwd = this.options.stellaAppDir;
       const head = await git(cwd, ["rev-parse", "HEAD"]);
-      const record = offer.draft ? null : await this.preparer.peek(head, version);
+      // What Update would take: the version, or a merge of it made elsewhere (`updateTarget`), prepared under its tip.
+      const target = offer.draft ? null : await this.updateTarget(cwd, head, version);
+      const record = target ? await this.preparer.peek(head, target.tip) : null;
       // Not prepared yet (or its preparation keeps failing): judged again once it is.
       if (!offer.draft && !record) return;
+      // A merge made elsewhere that can't go in as prepared is never merged again from here unasked.
+      if (target && target.ref !== UPSTREAM_REF && !installsItself(record)) return;
       taking = await this.takeAutoUpdate(version, offer, record);
     } finally {
       if (!taking && this.autoTaking === version) this.autoTaking = null;

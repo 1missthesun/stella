@@ -20,7 +20,7 @@ const isPreviewFormat = (value) => value === "docx" || value === "xlsx" || value
 const asString = (value) => typeof value === "string" ? value : "";
 const asNumber = (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
 const resolvePreviewRoot = (stellaDataDir) => path.join(stellaDataDir, PREVIEW_ROOT_DIRNAME);
-const readSnapshotFromSessionDir = async (sessionDir) => {
+const readManifestFromSessionDir = async (sessionDir) => {
     try {
         const manifestPath = path.join(sessionDir, SESSION_MANIFEST_NAME);
         const manifestRaw = await fs.readFile(manifestPath, "utf-8");
@@ -31,14 +31,8 @@ const readSnapshotFromSessionDir = async (sessionDir) => {
         if (!sessionId || !title || !sourcePath) {
             return null;
         }
-        let html = "";
-        try {
-            html = await fs.readFile(path.join(sessionDir, SESSION_HTML_NAME), "utf-8");
-        }
-        catch {
-            html = "";
-        }
         return {
+            sessionDir,
             sessionId,
             title,
             sourcePath,
@@ -46,7 +40,6 @@ const readSnapshotFromSessionDir = async (sessionDir) => {
             startedAt: asNumber(manifest.startedAt, Date.now()),
             updatedAt: asNumber(manifest.updatedAt, Date.now()),
             status: isPreviewStatus(manifest.status) ? manifest.status : "starting",
-            html,
             ...(typeof manifest.error === "string" && manifest.error.trim()
                 ? { error: manifest.error }
                 : {}),
@@ -55,6 +48,23 @@ const readSnapshotFromSessionDir = async (sessionDir) => {
     catch {
         return null;
     }
+};
+const readSnapshotFromManifest = async (meta) => {
+    let html = "";
+    try {
+        html = await fs.readFile(path.join(meta.sessionDir, SESSION_HTML_NAME), "utf-8");
+    }
+    catch {
+        html = "";
+    }
+    const { sessionDir: _dir, ...rest } = meta;
+    return { ...rest, html };
+};
+const readSnapshotFromSessionDir = async (sessionDir) => {
+    const meta = await readManifestFromSessionDir(sessionDir);
+    if (!meta)
+        return null;
+    return await readSnapshotFromManifest(meta);
 };
 export const listOfficePreviewSnapshots = async (stellaDataDir) => {
     const previewRoot = resolvePreviewRoot(stellaDataDir);
@@ -232,27 +242,49 @@ export const startOfficePreviewBridge = (context) => {
     };
     const scan = async () => {
         try {
-            const snapshots = await listOfficePreviewSnapshots(stellaDataDir);
+            const entries = await fs
+                .readdir(previewRoot, { withFileTypes: true })
+                .catch((error) => {
+                if (error?.code === "ENOENT")
+                    return null;
+                throw error;
+            });
+            if (stopped) {
+                return;
+            }
+            const metas = entries === null
+                ? []
+                : (await Promise.all(entries
+                    .filter((entry) => entry.isDirectory())
+                    .map((entry) => readManifestFromSessionDir(path.join(previewRoot, entry.name)))))
+                    .filter((meta) => meta !== null)
+                    .sort((left, right) => left.updatedAt - right.updatedAt);
             if (stopped) {
                 return;
             }
             if (lastDeliveredAt.size > 0) {
-                const present = new Set(snapshots.map((snapshot) => snapshot.sessionId));
+                const present = new Set(metas.map((meta) => meta.sessionId));
                 for (const sessionId of lastDeliveredAt.keys()) {
                     if (!present.has(sessionId)) {
                         lastDeliveredAt.delete(sessionId);
                     }
                 }
             }
-            for (const snapshot of snapshots) {
-                const previousUpdatedAt = lastDeliveredAt.get(snapshot.sessionId) ?? -1;
-                if (previousUpdatedAt >= snapshot.updatedAt) {
+            let hasStarting = false;
+            for (const meta of metas) {
+                if (meta.status === "starting")
+                    hasStarting = true;
+                const previousUpdatedAt = lastDeliveredAt.get(meta.sessionId) ?? -1;
+                if (previousUpdatedAt >= meta.updatedAt) {
                     continue;
                 }
+                const snapshot = await readSnapshotFromManifest(meta);
+                if (stopped)
+                    return;
                 lastDeliveredAt.set(snapshot.sessionId, snapshot.updatedAt);
                 officePreviewUpdate.broadcast(getAllWindows(context), snapshot);
             }
-            arm(snapshots.length > 0 ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
+            arm(hasStarting ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
         }
         catch (error) {
             console.debug("[office-preview] Failed to scan preview sessions:", error instanceof Error ? error.message : String(error));

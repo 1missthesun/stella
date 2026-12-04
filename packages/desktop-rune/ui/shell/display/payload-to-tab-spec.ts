@@ -503,7 +503,20 @@ const prefetchPayload = (payload: DisplayTabPayload): void => {
     case "pdf":
       preloadPdfViewer();
       if (drivePath) prefetchDriveFile(drivePath, { readMaxBytes: DRIVE_PREFETCH_MAX_BYTES, owner });
-      else prefetchDisplayFileBytes(payload.filePath);
+      else {
+        // Large local PDFs stream on-demand via PDFDataRangeTransport; only prefetch small PDFs into RAM.
+        const stat = typeof window !== "undefined" ? window.desktop?.display?.statPath : undefined;
+        if (typeof stat === "function") {
+          void stat(payload.filePath).then(
+            (info) => {
+              if (info && info.kind === "file" && info.sizeBytes <= 2 * 1024 * 1024) {
+                prefetchDisplayFileBytes(payload.filePath);
+              }
+            },
+            () => undefined,
+          );
+        }
+      }
       return;
     case "markdown":
       preloadMarkdownViewer();

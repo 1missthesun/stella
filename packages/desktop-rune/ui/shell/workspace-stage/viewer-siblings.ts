@@ -122,19 +122,22 @@ const setsOf = (items: readonly StripEntry[]): StripSet[] => {
   return sets;
 };
 
-export const useViewerSiblings = (
-  itemId: string,
-  kind: DisplayTabKind,
-): {
+export type ViewerSiblingsState = {
   items: StripEntry[];
   index: number;
   sets: StripSet[];
   set: StripSet | null;
-} => {
+};
+
+export const useViewerSiblings = (
+  itemId: string,
+  kind: DisplayTabKind,
+): ViewerSiblingsState => {
   const opened = useFileEntries();
   const linked = useConversationStripEntries();
+  const isStripKind = STRIP_KINDS.has(kind);
   const ordered = useMemo(() => {
-    if (!STRIP_KINDS.has(kind)) return { items: [], sets: NO_SETS };
+    if (!isStripKind) return { items: [], sets: NO_SETS };
     const byId = new Map<string, StripEntry>();
     for (const entry of linked) {
       if (STRIP_KINDS.has(entry.kind)) byId.set(entry.id, entry);
@@ -152,7 +155,7 @@ export const useViewerSiblings = (
         a.id.localeCompare(b.id),
     );
     return { items, sets: setsOf(items) };
-  }, [kind, linked, opened]);
+  }, [isStripKind, linked, opened]);
   return useMemo(() => {
     const index = ordered.items.findIndex((entry) => entry.id === itemId);
     const set =

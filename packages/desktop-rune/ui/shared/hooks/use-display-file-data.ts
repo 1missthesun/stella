@@ -40,6 +40,7 @@ type CacheEntry = {
   url: string | null;
   refCount: number;
   idleSince: number;
+  evictTimer: ReturnType<typeof setTimeout> | null;
   stamp: Promise<FileStamp | null> | null;
   checkedAt: number;
   stale: Set<() => void>;
@@ -84,8 +85,10 @@ export const readDisplayFileOnce = (
   conversationId: string | null,
 ): Promise<DisplayFileRead> =>
   readDisplayFileRaw(filePath, undefined, conversationId, undefined);
-const IDLE_CACHE_MAX_BYTES = 192 * 1024 * 1024;
-const IDLE_CACHE_MAX_ENTRIES = 96;
+const IDLE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const IDLE_CACHE_MAX_ENTRIES = 32;
+const IDLE_LARGE_ENTRY_BYTES = 1 * 1024 * 1024;
+const IDLE_LARGE_EVICT_MS = 2_500;
 const RECHECK_MS = 1500;
 const displayFileCacheKey = (
   filePath: string,
@@ -94,6 +97,17 @@ const displayFileCacheKey = (
   maxBytes?: number,
 ) =>
   `${conversationId ?? ""}\0${filePath}\0${version ?? ""}\0${maxBytes ?? ""}`;
+const touchLru = (cacheKey: string, entry: CacheEntry) => {
+  if (cache.get(cacheKey) !== entry) return;
+  cache.delete(cacheKey);
+  cache.set(cacheKey, entry);
+};
+const clearEvictTimer = (entry: CacheEntry) => {
+  if (entry.evictTimer !== null) {
+    clearTimeout(entry.evictTimer);
+    entry.evictTimer = null;
+  }
+};
 const blobFromBytes = (entry: CacheEntry): Blob | null => {
   if (entry.blob) return entry.blob;
   const resolved = entry.resolved;
@@ -120,29 +134,51 @@ const objectUrlFor = (entry: CacheEntry): string | null => {
   return entry.url;
 };
 const finalizeEvict = (cacheKey: string, entry: CacheEntry) => {
+  clearEvictTimer(entry);
   if (entry.url) {
     URL.revokeObjectURL(entry.url);
     entry.url = null;
   }
   entry.blob = null;
+  entry.resolved = null;
   if (cache.get(cacheKey) === entry) cache.delete(cacheKey);
 };
 
-const entryBytes = (entry: CacheEntry): number =>
-  entry.resolved && !entry.resolved.missing ? entry.resolved.bytes.byteLength : 0;
+const entryBytes = (entry: CacheEntry): number => {
+  if (!entry.resolved || entry.resolved.missing) return 0;
+  const raw = entry.resolved.bytes.byteLength;
+  return entry.blob ? raw * 2 : raw;
+};
 
 const trimIdle = () => {
-  const idle = [...cache.entries()]
-    .filter(([, entry]) => entry.refCount === 0 && entry.resolved)
-    .sort((a, b) => a[1].idleSince - b[1].idleSince);
-  let bytes = idle.reduce((sum, [, entry]) => sum + entryBytes(entry), 0);
-  let count = idle.length;
-  for (const [key, entry] of idle) {
+  let bytes = 0;
+  let count = 0;
+  for (const entry of cache.values()) {
+    if (entry.refCount === 0 && entry.resolved) {
+      bytes += entryBytes(entry);
+      count += 1;
+    }
+  }
+  if (bytes <= IDLE_CACHE_MAX_BYTES && count <= IDLE_CACHE_MAX_ENTRIES) return;
+  // Map iterates in LRU order (oldest first).
+  for (const [key, entry] of cache) {
     if (bytes <= IDLE_CACHE_MAX_BYTES && count <= IDLE_CACHE_MAX_ENTRIES) break;
+    if (entry.refCount !== 0 || !entry.resolved) continue;
     bytes -= entryBytes(entry);
     count -= 1;
     finalizeEvict(key, entry);
   }
+};
+
+const scheduleLargeIdleEvict = (cacheKey: string, entry: CacheEntry) => {
+  clearEvictTimer(entry);
+  if (entry.refCount !== 0 || entryBytes(entry) < IDLE_LARGE_ENTRY_BYTES) return;
+  entry.evictTimer = setTimeout(() => {
+    entry.evictTimer = null;
+    if (entry.refCount === 0 && cache.get(cacheKey) === entry) {
+      finalizeEvict(cacheKey, entry);
+    }
+  }, IDLE_LARGE_EVICT_MS);
 };
 
 const statFile = (
@@ -216,6 +252,7 @@ const acquire = (
       url: null,
       refCount: 0,
       idleSince: 0,
+      evictTimer: null,
       stamp: source ? null : statFile(filePath, conversationId),
       checkedAt: steadyNow(),
       stale: new Set(),
@@ -233,13 +270,20 @@ const acquire = (
         if (created.refCount === 0) {
           created.idleSince = performance.now();
           trimIdle();
+          if (cache.get(cacheKey) === created) {
+            scheduleLargeIdleEvict(cacheKey, created);
+          }
         }
       })
       .catch(() => {
         if (cache.get(cacheKey) === created) cache.delete(cacheKey);
       });
-  } else if (entry.resolved) {
-    recheck(cacheKey, entry, filePath, conversationId);
+  } else {
+    clearEvictTimer(entry);
+    touchLru(cacheKey, entry);
+    if (entry.resolved) {
+      recheck(cacheKey, entry, filePath, conversationId);
+    }
   }
   entry.refCount += 1;
   return entry;
@@ -252,7 +296,11 @@ const release = (cacheKey: string, entry: CacheEntry) => {
     finalizeEvict(cacheKey, entry);
     return;
   }
+  touchLru(cacheKey, entry);
   trimIdle();
+  if (cache.get(cacheKey) === entry) {
+    scheduleLargeIdleEvict(cacheKey, entry);
+  }
 };
 
 export const prefetchDisplayFile = (

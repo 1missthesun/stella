@@ -7,16 +7,18 @@ import { driveFileLink } from "@/features/cloud/CloudFileSource";
 import { base64ToBytes } from "../../host/base64";
 
 const EDGE_PX = 120;
-const MAX_KEPT = 600;
+const MAX_KEPT = 160;
+const MAX_KEPT_BYTES = 8 * 1024 * 1024;
 const PAGE_RASTER_TIMEOUT_MS = 10_000;
 const RUNNING_AT_ONCE = 2;
 const START_DELAY_MS = 260;
 
 export type StripThumbKind = "image" | "video" | "pdf";
 
-type Thumb = { url: string | null; done: boolean; listeners: Set<() => void> };
+type Thumb = { url: string | null; bytes: number; done: boolean; listeners: Set<() => void> };
 
 const thumbs = new Map<string, Thumb>();
+let keptBytes = 0;
 const queue: Array<{ key: string; run: () => Promise<string | null> }> = [];
 let running = 0;
 let delayUntil = 0;
@@ -69,9 +71,11 @@ const notify = (thumb: Thumb) => {
 };
 
 const forgetOldest = () => {
+  if (thumbs.size <= MAX_KEPT && keptBytes <= MAX_KEPT_BYTES) return;
   for (const [key, thumb] of thumbs) {
-    if (thumbs.size <= MAX_KEPT) return;
+    if (thumbs.size <= MAX_KEPT && keptBytes <= MAX_KEPT_BYTES) return;
     if (!thumb.done || thumb.listeners.size > 0) continue;
+    keptBytes = Math.max(0, keptBytes - thumb.bytes);
     thumbs.delete(key);
   }
 };
@@ -104,8 +108,13 @@ const pump = () => {
       .then(({ url, failed }) => {
         running -= 1;
         thumb.url = url;
+        thumb.bytes = url ? url.length : 0;
         thumb.done = true;
-        if (failed && thumbs.get(job.key) === thumb) thumbs.delete(job.key);
+        if (failed && thumbs.get(job.key) === thumb) {
+          thumbs.delete(job.key);
+        } else {
+          keptBytes += thumb.bytes;
+        }
         notify(thumb);
         forgetOldest();
         pump();
@@ -124,7 +133,7 @@ const request = (key: string, run: () => Promise<string | null>): Thumb => {
     thumbs.set(key, existing);
     return existing;
   }
-  const thumb: Thumb = { url: null, done: false, listeners: new Set() };
+  const thumb: Thumb = { url: null, bytes: 0, done: false, listeners: new Set() };
   thumbs.set(key, thumb);
   queue.push({ key, run });
   queueMicrotask(pump);
@@ -148,6 +157,7 @@ const useThumb = (key: string | null, run: () => Promise<string | null>): string
     update();
     return () => {
       thumb.listeners.delete(update);
+      forgetOldest();
     };
   }, [key]);
   return shown.key === key ? shown.url : null;

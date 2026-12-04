@@ -18,19 +18,12 @@ export const parseDelimitedRows = (
     return { rows, hitLimit: false };
   }
 
+  const len = text.length;
+  const delimCode = delimiter.charCodeAt(0);
   let row: string[] = [];
   let cell = "";
   let quoted = false;
   let columnsTruncated = false;
-  const append = (value: string) => {
-    if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) cell += value;
-    else columnsTruncated = true;
-  };
-  const commitCell = () => {
-    if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) row.push(cell);
-    else columnsTruncated = true;
-    cell = "";
-  };
 
   const commitRow = (): boolean => {
     rows.push(row);
@@ -39,36 +32,103 @@ export const parseDelimitedRows = (
     return rows.length >= maxRows;
   };
 
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]!;
-    const next = text[index + 1];
+  let index = 0;
+  while (index < len) {
     if (quoted) {
-      if (char === '"' && next === '"') {
-        append('"');
-        index += 1;
-      } else if (char === '"') {
-        quoted = false;
+      const nextQuote = text.indexOf('"', index);
+      if (nextQuote === -1) {
+        if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) {
+          cell += text.slice(index);
+        } else {
+          columnsTruncated = true;
+        }
+        index = len;
+        break;
+      }
+      if (nextQuote > index) {
+        if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) {
+          cell += text.slice(index, nextQuote);
+        } else {
+          columnsTruncated = true;
+        }
+      }
+      if (text.charCodeAt(nextQuote + 1) === 34) {
+        if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) {
+          cell += '"';
+        } else {
+          columnsTruncated = true;
+        }
+        index = nextQuote + 2;
       } else {
-        append(char);
+        quoted = false;
+        index = nextQuote + 1;
       }
       continue;
     }
-    if (char === '"') {
+
+    const code = text.charCodeAt(index);
+    if (code === 34) {
       quoted = true;
-    } else if (char === delimiter) {
-      commitCell();
-    } else if (char === "\n") {
-      commitCell();
+      index += 1;
+      continue;
+    }
+    if (code === delimCode) {
+      if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) row.push(cell);
+      else columnsTruncated = true;
+      cell = "";
+      index += 1;
+      continue;
+    }
+    if (code === 10) {
+      if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) row.push(cell);
+      else columnsTruncated = true;
+      cell = "";
       if (commitRow()) {
         return { rows, hitLimit: true, columnsTruncated };
       }
-    } else if (char !== "\r") {
-      append(char);
+      index += 1;
+      continue;
+    }
+    if (code === 13) {
+      index += 1;
+      continue;
+    }
+
+    // Fast path: scan maximal unquoted run without delimiter, CR, LF, or quote
+    const start = index;
+    index += 1;
+    while (index < len) {
+      const c = text.charCodeAt(index);
+      if (c === delimCode || c === 10 || c === 13 || c === 34) break;
+      index += 1;
+    }
+    if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) {
+      if (cell.length === 0 && index < len) {
+        const stop = text.charCodeAt(index);
+        if (stop === delimCode) {
+          row.push(text.slice(start, index));
+          index += 1;
+          continue;
+        }
+        if (stop === 10) {
+          row.push(text.slice(start, index));
+          if (commitRow()) {
+            return { rows, hitLimit: true, columnsTruncated };
+          }
+          index += 1;
+          continue;
+        }
+      }
+      cell += text.slice(start, index);
+    } else {
+      columnsTruncated = true;
     }
   }
 
   if (cell.length > 0 || row.length > 0) {
-    commitCell();
+    if (row.length < DELIMITED_PREVIEW_MAX_COLUMNS) row.push(cell);
+    else columnsTruncated = true;
+    cell = "";
     if (commitRow()) {
       return { rows, hitLimit: true, columnsTruncated };
     }

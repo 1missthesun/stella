@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { OfficePreviewRef } from "@stella/contracts/office-preview";
 import type { DisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { DisplayFileSourceContext } from "@/shared/hooks/display-file-source";
@@ -38,6 +38,10 @@ const previewLook = (t: Tokens) =>
     delText: t.vars["--diff-delete"] ?? t.c.destructive,
     navHover: mixOklch(t.c.foreground, 5, "transparent"),
     navCurrent: mixOklch(t.c.foreground, 8, "transparent"),
+    cellEdge: alpha(t.c.border, 0.45),
+    rowEdge: alpha(t.c.border, 0.38),
+    headerFill: mixOklch(t.c.background, 92, t.c.foreground),
+    rowHover: alpha(t.c.foreground, 0.04),
   }));
 
 function PreviewButton({ id, label, onPress }: { id: string; label: string; onPress: () => void }) {
@@ -189,37 +193,171 @@ export const OfficeFileTabContent = ({ filePath, title }: { filePath: string; ti
 
 const TABLE_ROW = 32;
 const TABLE_COLUMN = 160;
+const TABLE_ROW_OVERSCAN = 16;
+const TABLE_ROW_HYSTERESIS = 4;
+const TABLE_COL_OVERSCAN = 4;
+const TABLE_COL_HYSTERESIS = 2;
+const TABLE_HEADER_LOOK = look(12, 600, { lh: 17 / 12 });
+const TABLE_CELL_LOOK = look(12, 400, { lh: 17 / 12 });
+const EMPTY_ROWS: string[][] = [];
 
 export const DelimitedTableTabContent = (props: { filePath: string; title?: string }) => {
   const [attempt, setAttempt] = useState(0);
   return <DelimitedTableView key={attempt} {...props} onRetry={() => setAttempt((value) => value + 1)} />;
 };
 
-function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; title?: string; onRetry: () => void }) {
-  const t = useT();
-  const tk = useTokens();
-  const { bytes, error, loading, missing, truncated } = useDisplayFileBytes(filePath, t("shell.display.spreadsheet.desktopRequired"), undefined, undefined, DELIMITED_PREVIEW_MAX_BYTES);
-  const delimiter: "," | "\t" = filePath.toLowerCase().endsWith(".tsv") ? "\t" : ",";
-  const request = useMemo(() => (bytes ? { kind: "table" as const, bytes, delimiter, truncated } : null), [bytes, delimiter, truncated]);
-  const parsed = usePreviewParser(request);
-  const rows = parsed?.result?.rows ?? [];
-  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0);
-  const header = rows[0] ?? [];
-  const body = rows.slice(1);
-  const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({ sourcePath: filePath, suggestedName: title ?? fileName(filePath) ?? "data.csv" });
-  const [tableW, setTableW] = useState(0);
-  const columnW = Math.max(TABLE_COLUMN, columnCount > 0 ? tableW / columnCount : 0);
-  const cellEdge = alpha(tk.c.border, 0.45);
-  const rowEdge = alpha(tk.c.border, 0.38);
-  const headerFill = mixOklch(tk.c.background, 92, tk.c.foreground);
-  const cell = (value: string, key: number, strong: boolean) => (
-    <box key={key} w={columnW} h={TABLE_ROW} px={9} align="center" shrink={false} borderSides={[0, 1, 0, 0]} border={cellEdge}>
-      <box absolute={{ left: 0, right: 0, bottom: 0 }} h={1} fill={rowEdge} />
-      <text {...look(12, strong ? 600 : 400, { lh: 17 / 12 })} color={strong ? tk.c.textStrong : tk.c.foreground} nowrap truncate>
+const TableCell = memo(function TableCell({
+  value,
+  width,
+  strong,
+  border,
+  color,
+}: {
+  value: string;
+  width: number;
+  strong: boolean;
+  border: string;
+  color: string;
+}) {
+  return (
+    <box w={width} h={TABLE_ROW} px={9} align="center" shrink={false} borderSides={[0, 1, 0, 0]} border={border}>
+      <text {...(strong ? TABLE_HEADER_LOOK : TABLE_CELL_LOOK)} color={color} nowrap truncate>
         {value}
       </text>
     </box>
   );
+});
+
+const TableRow = memo(function TableRow({
+  index,
+  row,
+  colStart,
+  colEnd,
+  columnW,
+  cellEdge,
+  rowEdge,
+  rowHover,
+  color,
+}: {
+  index: number;
+  row: string[];
+  colStart: number;
+  colEnd: number;
+  columnW: number;
+  cellEdge: string;
+  rowEdge: string;
+  rowHover: string;
+  color: string;
+}) {
+  const cells = [];
+  for (let i = colStart; i < colEnd; i += 1) {
+    cells.push(<TableCell key={i} value={row[i] ?? ""} width={columnW} strong={false} border={cellEdge} color={color} />);
+  }
+  return (
+    <row id={`display-table-row-${index}`} h={TABLE_ROW} shrink={false} pl={colStart * columnW} hoverFill={rowHover} borderSides={[0, 0, 1, 0]} border={rowEdge}>
+      {cells}
+    </row>
+  );
+});
+
+function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; title?: string; onRetry: () => void }) {
+  const t = useT();
+  const tk = useTokens();
+  const l = previewLook(tk);
+  const { bytes, error, loading, missing, truncated } = useDisplayFileBytes(filePath, t("shell.display.spreadsheet.desktopRequired"), undefined, undefined, DELIMITED_PREVIEW_MAX_BYTES);
+  const delimiter: "," | "\t" = filePath.toLowerCase().endsWith(".tsv") ? "\t" : ",";
+  const request = useMemo(() => (bytes ? { kind: "table" as const, bytes, delimiter, truncated } : null), [bytes, delimiter, truncated]);
+  const parsed = usePreviewParser(request);
+  const rows = parsed?.result?.rows ?? EMPTY_ROWS;
+  const columnCount = useMemo(() => {
+    let max = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const len = rows[i]!.length;
+      if (len > max) max = len;
+    }
+    return max;
+  }, [rows]);
+  const header = rows[0] ?? [];
+  const body = useMemo(() => rows.slice(1), [rows]);
+  const { actionStatus, handleSave, handleCopy } = useFilePreviewActions({ sourcePath: filePath, suggestedName: title ?? fileName(filePath) ?? "data.csv" });
+  const [tableW, setTableW] = useState(0);
+  const columnW = Math.max(TABLE_COLUMN, columnCount > 0 ? tableW / columnCount : 0);
+
+  const initialColCount = Math.max(12, Math.ceil((tableW || 960) / columnW) + TABLE_COL_OVERSCAN);
+  const [windowRange, setWindowRange] = useState(() => ({
+    rowStart: 0,
+    rowEnd: 36,
+    colStart: 0,
+    colEnd: 16,
+  }));
+
+  const rowStart = Math.min(windowRange.rowStart, body.length);
+  const rowEnd = Math.min(Math.max(windowRange.rowEnd, Math.min(body.length, 36)), body.length);
+  const colStart = Math.min(windowRange.colStart, columnCount);
+  const colEnd = Math.min(Math.max(windowRange.colEnd, Math.min(columnCount, initialColCount)), columnCount);
+
+  const onTableScroll = useCallback(
+    (pos: { x: number; y: number; viewport: [number, number] }) => {
+      const viewH = pos.viewport[1] > 0 ? pos.viewport[1] : 480;
+      const viewW = pos.viewport[0] > 0 ? pos.viewport[0] : (tableW || 960);
+      const visRowStart = Math.max(0, Math.floor((pos.y - TABLE_ROW) / TABLE_ROW));
+      const visRowEnd = Math.min(body.length, visRowStart + Math.ceil(viewH / TABLE_ROW) + 1);
+      const visColStart = Math.max(0, Math.floor(pos.x / columnW));
+      const visColEnd = Math.min(columnCount, visColStart + Math.ceil(viewW / columnW) + 1);
+
+      setWindowRange((prev) => {
+        const curRowEnd = Math.min(Math.max(prev.rowEnd, Math.min(body.length, 36)), body.length);
+        const curColEnd = Math.min(Math.max(prev.colEnd, Math.min(columnCount, initialColCount)), columnCount);
+        const rowsOk =
+          (prev.rowStart === 0 || visRowStart >= prev.rowStart + TABLE_ROW_HYSTERESIS) &&
+          (curRowEnd >= body.length || visRowEnd <= curRowEnd - TABLE_ROW_HYSTERESIS);
+        const colsOk =
+          (prev.colStart === 0 || visColStart >= prev.colStart + TABLE_COL_HYSTERESIS) &&
+          (curColEnd >= columnCount || visColEnd <= curColEnd - TABLE_COL_HYSTERESIS);
+        if (rowsOk && colsOk) return prev;
+        return {
+          rowStart: Math.max(0, visRowStart - TABLE_ROW_OVERSCAN),
+          rowEnd: Math.min(body.length, visRowEnd + TABLE_ROW_OVERSCAN),
+          colStart: Math.max(0, visColStart - TABLE_COL_OVERSCAN),
+          colEnd: Math.min(columnCount, visColEnd + TABLE_COL_OVERSCAN),
+        };
+      });
+    },
+    [body.length, columnCount, columnW, initialColCount, tableW],
+  );
+
+  const headerCells = [];
+  for (let i = colStart; i < colEnd; i += 1) {
+    headerCells.push(
+      <TableCell
+        key={i}
+        value={header[i] || t("shell.display.spreadsheet.column", { index: i + 1 })}
+        width={columnW}
+        strong
+        border={l.cellEdge}
+        color={tk.c.textStrong}
+      />,
+    );
+  }
+
+  const visibleRows = [];
+  for (let r = rowStart; r < rowEnd; r += 1) {
+    visibleRows.push(
+      <TableRow
+        key={r}
+        index={r}
+        row={body[r]!}
+        colStart={colStart}
+        colEnd={colEnd}
+        columnW={columnW}
+        cellEdge={l.cellEdge}
+        rowEdge={l.rowEdge}
+        rowHover={l.rowHover}
+        color={tk.c.foreground}
+      />,
+    );
+  }
+
   return (
     <Rich id="display-table">
       <PreviewHeader
@@ -240,16 +378,16 @@ function DelimitedTableView({ filePath, title, onRetry }: { filePath: string; ti
       ) : rows.length === 0 ? (
         <PreviewEmpty title={t("shell.display.preview.emptyTitle")} />
       ) : (
-        <col id="display-table-scroll" shrink minH={0} h={Math.min(480, (body.length + 1) * TABLE_ROW) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={8} clip={8} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))}>
+        <col id="display-table-scroll" shrink minH={0} h={Math.min(480, (body.length + 1) * TABLE_ROW) + 2} pad={1} scrollX scrollY fill={tk.c.card} border={tk.c.border} radius={8} clip={8} onSize={(r) => setTableW((w) => (Math.abs(w - (r.w - 2)) < 0.5 ? w : r.w - 2))} onScroll={onTableScroll}>
           <col w={columnCount * columnW}>
-            <row sticky="top" fill={headerFill}>{Array.from({ length: columnCount }, (_, i) => cell(header[i] || t("shell.display.spreadsheet.column", { index: i + 1 }), i, true))}</row>
-            <list id="display-table-rows" estimate={TABLE_ROW} overscan={[8, 8]} growth={false}>
-              {body.map((row, r) => (
-                <row key={r} id={`display-table-row-${r}`} hoverFill={alpha(tk.c.foreground, 0.04)}>
-                  {Array.from({ length: columnCount }, (_, i) => cell(row[i] ?? "", i, false))}
-                </row>
-              ))}
-            </list>
+            <row sticky="top" fill={l.headerFill} pl={colStart * columnW} borderSides={[0, 0, 1, 0]} border={l.rowEdge}>
+              {headerCells}
+            </row>
+            <col id="display-table-rows">
+              {rowStart > 0 ? <box h={rowStart * TABLE_ROW} shrink={false} /> : null}
+              {visibleRows}
+              {rowEnd < body.length ? <box h={(body.length - rowEnd) * TABLE_ROW} shrink={false} /> : null}
+            </col>
           </col>
         </col>
       )}
@@ -339,40 +477,113 @@ function MarkdownView({ filePath, title, onRetry }: { filePath: string; title?: 
 }
 
 const DIFF_ROW = 18.6;
+const DIFF_HEADER_H = 32;
+const DIFF_LINE_H = 18;
+const DIFF_OVERSCAN = 28;
+const DIFF_HYSTERESIS = 8;
 
-function DiffRows({ id, preview }: { id: string; preview: PreviewResult }) {
+const findOffsetIndex = (offsets: Float64Array, targetY: number, count: number): number => {
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1]! <= targetY) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+const DiffLineRow = memo(function DiffLineRow({
+  id,
+  line,
+}: {
+  id: string;
+  line: PreviewResult["lines"][number];
+}) {
   const tk = useTokens();
   const l = previewLook(tk);
+  if (line.kind === "header") {
+    return (
+      <row id={id} h={DIFF_HEADER_H} shrink={false} align="center" px={10} borderSides={[0, 0, 1, 0]} border={tk.c.borderBase} fill={tk.c.card}>
+        <text size={12} weight={600} family={font.mono} color={tk.c.textStrong} nowrap truncate>
+          {line.text}
+        </text>
+      </row>
+    );
+  }
+  return (
+    <row id={id} h={DIFF_LINE_H} shrink={false} align="center" fill={line.kind === "add" ? l.add : line.kind === "delete" ? l.del : undefined}>
+      <box w={28} shrink={false} center borderSides={[0, 1, 0, 0]} border={l.markerRule}>
+        <text size={11} lineHeight={17} family={font.mono} color={line.kind === "add" ? l.addText : line.kind === "delete" ? l.delText : tk.c.textWeak}>
+          {line.kind === "add" ? "+" : line.kind === "delete" ? "-" : line.kind === "meta" ? "@" : " "}
+        </text>
+      </box>
+      <text size={11} lineHeight={17} family={font.mono} color={tk.c.textBase} px={10} nowrap selectable>
+        {line.text || " "}
+      </text>
+    </row>
+  );
+});
+
+const DiffRows = memo(function DiffRows({ id, preview }: { id: string; preview: PreviewResult }) {
+  const lines = preview.lines;
+  const offsets = useMemo(() => {
+    const arr = new Float64Array(lines.length + 1);
+    let y = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      arr[i] = y;
+      y += lines[i]!.kind === "header" ? DIFF_HEADER_H : DIFF_LINE_H;
+    }
+    arr[lines.length] = y;
+    return arr;
+  }, [lines]);
+  const totalHeight = offsets[lines.length] ?? 0;
+
+  const [range, setRange] = useState(() => ({ start: 0, end: 72 }));
+  const start = Math.min(range.start, lines.length);
+  const end = Math.min(Math.max(range.end, Math.min(lines.length, 72)), lines.length);
+
+  const onDiffScroll = useCallback(
+    (pos: { y: number; viewport: [number, number] }) => {
+      const viewH = pos.viewport[1] > 0 ? pos.viewport[1] : 480;
+      const scrollY = Math.max(0, pos.y - 10);
+      const visStart = findOffsetIndex(offsets, scrollY, lines.length);
+      const visEnd = Math.min(lines.length, findOffsetIndex(offsets, scrollY + viewH, lines.length) + 1);
+      setRange((prev) => {
+        const curEnd = Math.min(Math.max(prev.end, Math.min(lines.length, 72)), lines.length);
+        const ok =
+          (prev.start === 0 || visStart >= prev.start + DIFF_HYSTERESIS) &&
+          (curEnd >= lines.length || visEnd <= curEnd - DIFF_HYSTERESIS);
+        if (ok) return prev;
+        return {
+          start: Math.max(0, visStart - DIFF_OVERSCAN),
+          end: Math.min(lines.length, visEnd + DIFF_OVERSCAN),
+        };
+      });
+    },
+    [lines.length, offsets],
+  );
+
+  const visible = [];
+  for (let i = start; i < end; i += 1) {
+    visible.push(<DiffLineRow key={i} id={`${id}-line-${i}`} line={lines[i]!} />);
+  }
+  const topH = offsets[start] ?? 0;
+  const bottomH = Math.max(0, totalHeight - (offsets[end] ?? totalHeight));
+
   return (
     <>
-      <col id={`${id}-scroll`} shrink={false} h={Math.min(480, preview.lines.length * DIFF_ROW + 20)} scrollY scrollX pad={10}>
-        <list id={`${id}-lines`} estimate={DIFF_ROW} overscan={[24, 24]} growth={false}>
-          {preview.lines.map((line, index) =>
-            line.kind === "header" ? (
-              <row key={index} id={`${id}-line-${index}`} py={8} px={10} borderSides={[0, 0, 1, 0]} border={tk.c.borderBase} fill={tk.c.card}>
-                <text size={12} weight={600} family={font.mono} color={tk.c.textStrong} nowrap truncate>
-                  {line.text}
-                </text>
-              </row>
-            ) : (
-              <row key={index} id={`${id}-line-${index}`} fill={line.kind === "add" ? l.add : line.kind === "delete" ? l.del : undefined}>
-                <box w={28} shrink={false} center borderSides={[0, 1, 0, 0]} border={l.markerRule}>
-                  <text size={11} lineHeight={17} family={font.mono} color={line.kind === "add" ? l.addText : line.kind === "delete" ? l.delText : tk.c.textWeak}>
-                    {line.kind === "add" ? "+" : line.kind === "delete" ? "-" : line.kind === "meta" ? "@" : " "}
-                  </text>
-                </box>
-                <text size={11} lineHeight={17} family={font.mono} color={tk.c.textBase} px={10} nowrap selectable>
-                  {line.text || " "}
-                </text>
-              </row>
-            ),
-          )}
-        </list>
+      <col id={`${id}-scroll`} shrink={false} h={Math.min(480, Math.max(totalHeight + 20, lines.length * DIFF_ROW + 20))} scrollY scrollX pad={10} onScroll={onDiffScroll}>
+        <col id={`${id}-lines`}>
+          {topH > 0 ? <box h={topH} shrink={false} /> : null}
+          {visible}
+          {bottomH > 0 ? <box h={bottomH} shrink={false} /> : null}
+        </col>
       </col>
       {preview.limited ? <LimitNotice /> : null}
     </>
   );
-}
+});
 
 type SourceDiffPayload = Extract<DisplayPayload, { kind: "source-diff" }>;
 
@@ -424,33 +635,35 @@ const useNowTick = (intervalMs: number, active: boolean): number => {
   return now;
 };
 
-function SourceDiffBatchFooter({ batches, activeBatchId, now }: { batches: ReadonlyArray<SourceDiffBatch>; activeBatchId: string | null; now: number }) {
+function SourceDiffBatchFooter({ batches, activeBatchId, active }: { batches: ReadonlyArray<SourceDiffBatch>; activeBatchId: string | null; active: boolean }) {
   const tk = useTokens();
   const l = previewLook(tk);
-  if (batches.length <= 1) return null;
+  const showFooter = batches.length > 1;
+  const now = useNowTick(30_000, active && showFooter);
+  if (!showFooter) return null;
   return (
     <row shrink={false} gap={6} pt={10} wrap>
       {batches.map((batch) => {
-        const active = batch.id === activeBatchId;
+        const isActive = batch.id === activeBatchId;
         const label = batch.label ?? (batch.payloads.length === 1 ? "1 file" : `${batch.payloads.length} files`);
         return (
           <row
             key={batch.id}
             id={`display-diff-batch-${batch.id}`}
             role="button"
-            selected={active}
+            selected={isActive}
             title={batch.payloads.filter((entry): entry is SourceDiffPayload => entry.kind === "source-diff").map((entry) => entry.filePath).join("\n")}
             gap={6}
             px={9}
             py={4}
             radius={999}
             align="center"
-            fill={active ? l.navCurrent : undefined}
+            fill={isActive ? l.navCurrent : undefined}
             hover={l.navHover}
             border={l.buttonBorder}
             onPress={() => sourceDiffBatches.select(batch.id)}
           >
-            <text {...look(11, 500)} color={active ? tk.c.textStrong : tk.c.textBase}>
+            <text {...look(11, 500)} color={isActive ? tk.c.textStrong : tk.c.textBase}>
               {label}
             </text>
             <text {...look(11, 400)} color={tk.c.textWeak}>
@@ -541,9 +754,12 @@ export const SourceDiffTabContent = () => {
   const t = useT();
   const active = useRetainedSurfaceActive();
   const { batches, activeBatchId } = useSourceDiffBatches();
-  const now = useNowTick(30_000, active);
   const [width, setWidth] = useState(0);
   const activeBatch = useMemo(() => (batches.length === 0 ? null : (batches.find((entry) => entry.id === activeBatchId) ?? batches[0]!)), [batches, activeBatchId]);
+  const activePayloads = useMemo(
+    () => (activeBatch ? activeBatch.payloads.filter((payload): payload is SourceDiffPayload => payload.kind === "source-diff") : []),
+    [activeBatch],
+  );
   const headerLabel = activeBatch
     ? activeBatch.payloads.length === 1
       ? activeBatch.payloads[0]!.kind === "source-diff"
@@ -559,10 +775,10 @@ export const SourceDiffTabContent = () => {
           {!activeBatch ? (
             <PreviewEmpty motif="changes" title={t("shell.display.diff.emptyTitle")} body={t("shell.display.diff.emptyBody")} />
           ) : (
-            <SourceDiffBatchFiles key={activeBatch.id} payloads={activeBatch.payloads.filter((payload): payload is SourceDiffPayload => payload.kind === "source-diff")} wide={width > 620} />
+            <SourceDiffBatchFiles key={activeBatch.id} payloads={activePayloads} wide={width > 620} />
           )}
         </col>
-        <SourceDiffBatchFooter batches={batches} activeBatchId={activeBatchId} now={now} />
+        <SourceDiffBatchFooter batches={batches} activeBatchId={activeBatchId} active={active} />
       </col>
     </Rich>
   );

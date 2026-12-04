@@ -1,15 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import type { DisplayFolderListing } from "@stella/contracts/desktop/desktop-types";
 import { useT } from "@/shared/i18n";
 import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icon, Icons } from "../../kit";
-import { look, mixOklch, useTokens } from "../../theme";
+import { derive, look, mixOklch, useTokens, type Tokens } from "../../theme";
 import { PreviewProblem } from "./preview-states";
 import { listDriveFolder } from "@/features/cloud/drive-folder";
 import { cloudDriveEntry } from "@/features/workspace-display/derive-conversation-files";
 import { openConversationFile } from "@/features/cloud/use-cloud-drive-open";
+
+const FOLDER_ROW_H = 36;
+const FOLDER_OVERSCAN = 20;
+const FOLDER_HYSTERESIS = 6;
+const FOLDER_VIRTUALIZE_THRESHOLD = 100;
+const FOLDER_NAME_LOOK = look(12, 400);
+const FOLDER_SIZE_LOOK = look(11, 400);
+
+const folderLook = (t: Tokens) =>
+  derive(t, "folder-tab", (k) => ({
+    rowHover: mixOklch(k.c.foreground, 5, "transparent"),
+    backHover: mixOklch(k.c.foreground, 6, "transparent"),
+  }));
 
 const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -38,22 +51,24 @@ function Subtitle({ children }: { children: string }) {
   );
 }
 
-function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: FolderEntry) => void }) {
+const FolderRow = memo(function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: FolderEntry) => void }) {
   const t = useTokens();
+  const l = folderLook(t);
+  const onPress = useCallback(() => onOpen(entry), [entry, onOpen]);
   return (
-    <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} w="full" px={8} py={9} radius={8} hover={mixOklch(t.c.foreground, 5, "transparent")} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={() => onOpen(entry)}>
+    <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} w="full" h={FOLDER_ROW_H} shrink={false} px={8} radius={8} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={onPress}>
       <row shrink={false}>
         {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textWeak} />}
       </row>
-      <text {...look(12, 400)} grow={1} minW={0} color={t.c.textStrong} nowrap truncate>
+      <text {...FOLDER_NAME_LOOK} grow={1} minW={0} color={t.c.textStrong} nowrap truncate>
         {entry.name}
       </text>
-      <text {...look(11, 400)} shrink={false} features="'tnum' 1" color={t.c.textWeak}>
+      <text {...FOLDER_SIZE_LOOK} shrink={false} features="'tnum' 1" color={t.c.textWeak}>
         {entry.kind === "directory" ? "" : formatSize(entry.sizeBytes)}
       </text>
     </row>
   );
-}
+});
 
 /**
  * desktop-ui's `.folder-tab`: a folder's listing, opening subfolders in place and files in their
@@ -63,10 +78,12 @@ function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: Fold
 export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; drive?: { owner: string | null } }) => {
   const t = useT();
   const tk = useTokens();
+  const l = folderLook(tk);
   const [trail, setTrail] = useState<string[]>([folderPath]);
   const current = trail[trail.length - 1] ?? folderPath;
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [range, setRange] = useState(() => ({ start: 0, end: 64 }));
 
   useEffect(() => {
     setTrail([folderPath]);
@@ -77,6 +94,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
+    setRange({ start: 0, end: 64 });
     const list = inDrive ? (path: string) => listDriveFolder(path, owner) : window.desktop?.display?.listFolder;
     if (!list) {
       setState({ status: "failed", error: t("shell.display.folder.failedBody") });
@@ -112,10 +130,35 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
     setTrail((previous) => (previous.length > 1 ? previous.slice(0, -1) : previous));
   }, []);
 
+  const entryCount = state.status === "ready" ? state.listing.entries.length : 0;
+  const virtualized = entryCount > FOLDER_VIRTUALIZE_THRESHOLD;
+
+  const onScroll = useCallback(
+    (pos: { y: number; viewport: [number, number] }) => {
+      if (!virtualized) return;
+      const viewH = pos.viewport[1] > 0 ? pos.viewport[1] : 640;
+      const listY = Math.max(0, pos.y - 72);
+      const visStart = Math.max(0, Math.floor(listY / FOLDER_ROW_H));
+      const visEnd = Math.min(entryCount, visStart + Math.ceil(viewH / FOLDER_ROW_H) + 1);
+      setRange((prev) => {
+        const curEnd = Math.min(Math.max(prev.end, Math.min(entryCount, 64)), entryCount);
+        const ok =
+          (prev.start === 0 || visStart >= prev.start + FOLDER_HYSTERESIS) &&
+          (curEnd >= entryCount || visEnd <= curEnd - FOLDER_HYSTERESIS);
+        if (ok) return prev;
+        return {
+          start: Math.max(0, visStart - FOLDER_OVERSCAN),
+          end: Math.min(entryCount, visEnd + FOLDER_OVERSCAN),
+        };
+      });
+    },
+    [entryCount, virtualized],
+  );
+
   const header = (
     <row id="folder-tab-header" shrink={false} align="center" gap={10} minW={0}>
       {trail.length > 1 ? (
-        <box id="folder-tab-back" role="button" label={t("shell.display.folder.back")} title={t("shell.display.folder.back")} focusable w={28} h={28} shrink={false} radius={8} align="center" justify="center" hover={mixOklch(tk.c.foreground, 6, "transparent")} hoverColor={tk.c.textStrong} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={goUp}>
+        <box id="folder-tab-back" role="button" label={t("shell.display.folder.back")} title={t("shell.display.folder.back")} focusable w={28} h={28} shrink={false} radius={8} align="center" justify="center" hover={l.backHover} hoverColor={tk.c.textStrong} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={goUp}>
           <Icon icon={Icons.stella.ChevronLeft} size={16} color={tk.c.textWeak} />
         </box>
       ) : (
@@ -132,6 +175,26 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
     </row>
   );
 
+  const renderRows = (entries: readonly FolderEntry[]) => {
+    if (!virtualized) {
+      return entries.map((entry) => <FolderRow key={entry.path} entry={entry} onOpen={openEntry} />);
+    }
+    const start = Math.min(range.start, entries.length);
+    const end = Math.min(Math.max(range.end, Math.min(entries.length, 64)), entries.length);
+    const visible = [];
+    for (let i = start; i < end; i += 1) {
+      const entry = entries[i]!;
+      visible.push(<FolderRow key={entry.path} entry={entry} onOpen={openEntry} />);
+    }
+    return (
+      <>
+        {start > 0 ? <box h={start * FOLDER_ROW_H} shrink={false} /> : null}
+        {visible}
+        {end < entries.length ? <box h={(entries.length - end) * FOLDER_ROW_H} shrink={false} /> : null}
+      </>
+    );
+  };
+
   const body =
     state.status === "failed" ? (
       <PreviewProblem title={t("shell.display.folder.failedTitle")} error={state.error} onRetry={() => setAttempt((value) => value + 1)} />
@@ -143,9 +206,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
           <EmptyState id="folder-empty" motif="files" size="compact" title={t("shell.display.folder.emptyTitle")} />
         ) : (
           <col role="list" shrink={false}>
-            {state.listing.entries.map((entry) => (
-              <FolderRow key={entry.path} entry={entry} onOpen={openEntry} />
-            ))}
+            {renderRows(state.listing.entries)}
           </col>
         )}
         {state.listing.truncated ? <Subtitle>{t("shell.display.folder.truncated", { count: state.listing.entries.length })}</Subtitle> : null}
@@ -153,7 +214,7 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
     );
 
   return (
-    <col id="folder-tab" h="full" gap={14} pt={22} px={18} pb={28} scrollY>
+    <col id="folder-tab" h="full" gap={14} pt={22} px={18} pb={28} scrollY onScroll={virtualized ? onScroll : undefined}>
       {header}
       {body}
     </col>

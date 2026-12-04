@@ -70,8 +70,25 @@ let state: FileViewerState = {
 };
 const listeners = new Set<Listener>();
 
+let activeSlice: Pick<FileViewerState, "fileId" | "mode" | "detached"> = {
+  fileId: state.fileId,
+  mode: state.mode,
+  detached: state.detached,
+};
+
 const emit = (next: FileViewerState) => {
   state = next;
+  if (
+    activeSlice.fileId !== next.fileId ||
+    activeSlice.mode !== next.mode ||
+    activeSlice.detached !== next.detached
+  ) {
+    activeSlice = {
+      fileId: next.fileId,
+      mode: next.mode,
+      detached: next.detached,
+    };
+  }
   for (const listener of listeners) listener();
 };
 
@@ -204,6 +221,23 @@ export const useFileViewer = (): FileViewerState =>
     fileViewer.subscribe,
     fileViewer.getSnapshot,
     fileViewer.getSnapshot,
+  );
+
+export const useFileViewerOpen = (): boolean =>
+  useSyncExternalStore(
+    fileViewer.subscribe,
+    () => Boolean(state.fileId),
+    () => false,
+  );
+
+export const useFileViewerActive = (): Pick<
+  FileViewerState,
+  "fileId" | "mode" | "detached"
+> =>
+  useSyncExternalStore(
+    fileViewer.subscribe,
+    () => activeSlice,
+    () => activeSlice,
   );
 
 export const useFileViewerStageOpen = (): boolean =>

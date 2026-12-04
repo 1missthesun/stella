@@ -42,6 +42,38 @@ const emit = (
 };
 const findIndex = (snap: DisplayTabsState, tabId: string) =>
   snap.tabs.findIndex((tab) => tab.id === tabId);
+
+export type ViewerViewState = {
+  pdfPage?: number;
+  officeZoomPercent?: number;
+  officeSheet?: number | null;
+  officeOutlineIndex?: number;
+};
+
+const MAX_VIEWER_VIEW_STATES = 256;
+const viewerViewStateByKey = new Map<string, ViewerViewState>();
+
+/** Lightweight per-tab view state preserved across heavy viewer body unmounts and cleared on closeTab. */
+export const getViewerViewState = (key: string): ViewerViewState | undefined =>
+  viewerViewStateByKey.get(key);
+
+export const patchViewerViewState = (
+  key: string,
+  patch: Partial<ViewerViewState>,
+): void => {
+  const prev = viewerViewStateByKey.get(key);
+  const next: ViewerViewState = { ...prev, ...patch };
+  viewerViewStateByKey.delete(key);
+  viewerViewStateByKey.set(key, next);
+  if (viewerViewStateByKey.size > MAX_VIEWER_VIEW_STATES) {
+    const oldest = viewerViewStateByKey.keys().next().value;
+    if (oldest !== undefined) viewerViewStateByKey.delete(oldest);
+  }
+};
+
+export const clearViewerViewState = (key: string): void => {
+  viewerViewStateByKey.delete(key);
+};
 export const displayTabs = {
   subscribeTabList(listener: Listener) {
     tabListListeners.add(listener);
@@ -104,6 +136,7 @@ export const displayTabs = {
     );
   },
   closeTab(tabId: string) {
+    viewerViewStateByKey.delete(tabId);
     const idx = findIndex(state, tabId);
     if (idx === -1) return;
     const remaining = state.tabs.filter((tab) => tab.id !== tabId);
@@ -134,6 +167,12 @@ export const useDisplayTabList = () =>
     displayTabs.subscribeTabList,
     displayTabs.getTabListSnapshot,
     displayTabs.getTabListSnapshot,
+  );
+export const useHasDisplayTabs = (): boolean =>
+  useSyncExternalStore(
+    displayTabs.subscribeTabList,
+    () => tabListSnapshot.tabs.length > 0,
+    () => false,
   );
 const useLayoutSlice = <T>(pick: (snapshot: LayoutSnapshot) => T) =>
   useSyncExternalStore(

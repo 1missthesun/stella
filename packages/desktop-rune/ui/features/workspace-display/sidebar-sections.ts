@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
-import { getFileEntries } from "./files-index";
+import { getFileEntryById } from "./files-index";
 import { displayTabs } from "./tab-store";
 import { fileViewer } from "./file-viewer-store";
 import type { DisplayTab, DisplayTabKind } from "./types";
@@ -107,7 +107,7 @@ const resolveFileRecord = (location: string): SidebarFileRecord | undefined => {
     (tab) => tab.id === location,
   );
   if (spec) return fileRecordFrom(spec.title, spec.kind, spec.payload);
-  const entry = getFileEntries().find((item) => item.id === location);
+  const entry = getFileEntryById(location);
   if (entry) return fileRecordFrom(entry.title, entry.kind, entry.payload);
   return undefined;
 };

@@ -49,12 +49,16 @@ const driveFolderOf = (drivePath: string) => {
   return slash > 0 ? drivePath.slice(0, slash) : "";
 };
 
-const driveWorkEntries = (files: readonly DriveFile[]): DriveWorkEntry[] =>
-  userFacingDriveFiles(files).map((file) => {
+const driveWorkEntriesCache = new WeakMap<readonly DriveFile[], DriveWorkEntry[]>();
+
+const driveWorkEntries = (files: readonly DriveFile[]): DriveWorkEntry[] => {
+  const cached = driveWorkEntriesCache.get(files);
+  if (cached) return cached;
+  const computed = userFacingDriveFiles(files).map((file) => {
     const conversationEntry = cloudDriveEntry({ path: file.path, name: file.name, sizeBytes: file.sizeBytes, contentType: file.contentType }, file.updatedAt);
     const payload = { ...conversationEntry.payload, cloudDrivePath: file.path } as DisplayTabPayload;
     return {
-      source: "drive",
+      source: "drive" as const,
       id: `drive-file:${file.path}`,
       kind: displayTabKindForPayload(payload),
       title: file.name,
@@ -64,6 +68,9 @@ const driveWorkEntries = (files: readonly DriveFile[]): DriveWorkEntry[] =>
       payload,
     };
   });
+  driveWorkEntriesCache.set(files, computed);
+  return computed;
+};
 
 const sha256Hex = async (value: string): Promise<string> => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));

@@ -6,7 +6,7 @@ import {
   deviceFileUnavailableMessage,
   type DeviceFileNoun,
 } from "@stella/contracts/device-files";
-import { getFileEntries } from "@/features/workspace-display/files-index";
+import { getFileEntryById } from "@/features/workspace-display/files-index";
 import { isFilesPayload } from "@/features/workspace-display/payload-kind";
 import {
   fileNameFromDisplayTabId,
@@ -19,7 +19,7 @@ export const restorablePayloadFor = (
   if (tab.kind !== "files" || tab.location === null) return null;
   const saved = normalizeDisplayPayload(tab.file?.payload);
   if (saved && isFilesPayload(saved)) return saved;
-  const entry = getFileEntries().find((item) => item.id === tab.location);
+  const entry = getFileEntryById(tab.location);
   return entry && isFilesPayload(entry.payload) ? entry.payload : null;
 };
 

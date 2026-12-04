@@ -26,6 +26,7 @@ const bySource = new Map<FileEntrySource, ReadonlyArray<FileEntry>>();
 const listeners = new Set<() => void>();
 
 let snapshot: ReadonlyArray<FileEntry> = [];
+let snapshotById = new Map<string, FileEntry>();
 
 const compareEntries = (a: FileEntry, b: FileEntry): number =>
   b.createdAt - a.createdAt || a.id.localeCompare(b.id);
@@ -39,6 +40,7 @@ const emit = (): void => {
       merged.set(entry.id, entry);
     }
   }
+  snapshotById = merged;
   snapshot = Array.from(merged.values()).sort(compareEntries);
   for (const listener of listeners) listener();
 };
@@ -99,6 +101,7 @@ export const setFileEntries = (
   source: FileEntrySource,
   entries: ReadonlyArray<FileEntry>,
 ): void => {
+  if (bySource.get(source) === entries) return;
   bySource.set(source, entries);
   emit();
 };
@@ -106,12 +109,25 @@ export const setFileEntries = (
 export const recordArtifactFileEntry = (
   entry: Omit<FileEntry, "source">,
 ): void => {
-  if (removedIds.delete(entry.id)) persistRemovedIds();
-  const next: FileEntry = { ...entry, source: "artifact" };
+  const removedCleared = removedIds.delete(entry.id);
+  if (removedCleared) persistRemovedIds();
   const existing = artifactEntriesById.get(entry.id);
+  if (
+    !removedCleared &&
+    existing &&
+    existing.kind === entry.kind &&
+    existing.title === entry.title &&
+    existing.filePath === entry.filePath &&
+    existing.createdAt === entry.createdAt &&
+    existing.payload === entry.payload
+  ) {
+    return;
+  }
+  const next: FileEntry = { ...entry, source: "artifact" };
   if (existing) {
     const index = artifactEntries.indexOf(existing);
-    artifactEntries[index] = next;
+    if (index >= 0) artifactEntries[index] = next;
+    else artifactEntries.push(next);
   } else {
     artifactEntries.push(next);
   }
@@ -132,6 +148,9 @@ export const forgetArtifactFileEntry = (id: string): void => {
 };
 
 export const getFileEntries = (): ReadonlyArray<FileEntry> => snapshot;
+
+export const getFileEntryById = (id: string): FileEntry | undefined =>
+  snapshotById.get(id);
 
 export const subscribeFileEntries = (listener: () => void): (() => void) => {
   listeners.add(listener);

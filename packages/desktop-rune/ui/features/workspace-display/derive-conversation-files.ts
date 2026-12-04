@@ -156,59 +156,377 @@ export const withDriveOwner = (entries: readonly ConversationFileEntry[], owner:
     ? entries.map((entry) => (entry.cloudDriveFile ? { ...entry, payload: { ...entry.payload, cloudDriveOwner: owner } } : entry))
     : entries;
 
+type ParsedLinkItem =
+  | {
+      kind: "drive-link";
+      key: string;
+      entry: ConversationFileEntry;
+    }
+  | {
+      kind: "bare";
+      key: string;
+      entry: ConversationFileEntry;
+    };
+
+type CloudDriveItemSnapshot = {
+  ref: unknown;
+  path: unknown;
+  name: unknown;
+  sizeBytes: unknown;
+  contentType: unknown;
+  stored: unknown;
+};
+
+type CachedEventExtraction = {
+  id: string;
+  type: EventRecord["type"];
+  timestamp: number;
+  payload: EventRecord["payload"];
+  text: string;
+  cloudDriveFilesRef: unknown;
+  cloudDriveFilesLen: number;
+  cloudDriveSnapshot: readonly CloudDriveItemSnapshot[];
+  cloudFiles: readonly { key: string; entry: ConversationFileEntry }[];
+  links: readonly ParsedLinkItem[];
+  linkTargetCount: number;
+  version: number;
+};
+
+const EMPTY_CLOUD_SNAPSHOT: readonly CloudDriveItemSnapshot[] = [];
+const EMPTY_CLOUD_FILES: readonly { key: string; entry: ConversationFileEntry }[] = [];
+const EMPTY_LINKS: readonly ParsedLinkItem[] = [];
+
+const cloudDriveSnapshotMatches = (
+  rawCloud: unknown,
+  rawCloudLen: number,
+  snapshot: readonly CloudDriveItemSnapshot[],
+): boolean => {
+  if (rawCloudLen !== snapshot.length) return false;
+  if (rawCloudLen === 0) return true;
+  if (!Array.isArray(rawCloud)) return false;
+  for (let i = 0; i < rawCloudLen; i += 1) {
+    const item = rawCloud[i];
+    const snap = snapshot[i]!;
+    if (item !== snap.ref) return false;
+    if (item && typeof item === "object") {
+      const rec = item as {
+        path?: unknown;
+        name?: unknown;
+        sizeBytes?: unknown;
+        contentType?: unknown;
+        stored?: unknown;
+      };
+      if (
+        rec.path !== snap.path ||
+        rec.name !== snap.name ||
+        rec.sizeBytes !== snap.sizeBytes ||
+        rec.contentType !== snap.contentType ||
+        rec.stored !== snap.stored
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const snapshotCloudDriveItems = (
+  rawCloud: unknown,
+  rawCloudLen: number,
+): readonly CloudDriveItemSnapshot[] => {
+  if (rawCloudLen === 0 || !Array.isArray(rawCloud)) return EMPTY_CLOUD_SNAPSHOT;
+  const out = new Array<CloudDriveItemSnapshot>(rawCloudLen);
+  for (let i = 0; i < rawCloudLen; i += 1) {
+    const item = rawCloud[i];
+    if (item && typeof item === "object") {
+      const rec = item as {
+        path?: unknown;
+        name?: unknown;
+        sizeBytes?: unknown;
+        contentType?: unknown;
+        stored?: unknown;
+      };
+      out[i] = {
+        ref: item,
+        path: rec.path,
+        name: rec.name,
+        sizeBytes: rec.sizeBytes,
+        contentType: rec.contentType,
+        stored: rec.stored,
+      };
+    } else {
+      out[i] = {
+        ref: item,
+        path: undefined,
+        name: undefined,
+        sizeBytes: undefined,
+        contentType: undefined,
+        stored: undefined,
+      };
+    }
+  }
+  return out;
+};
+
+const eventExtractionCache = new WeakMap<EventRecord, CachedEventExtraction>();
+let nextExtractionVersion = 1;
+
+const computeEventFiles = (
+  event: EventRecord,
+  text: string,
+  rawCloud: unknown,
+  rawCloudLen: number,
+): CachedEventExtraction => {
+  let cloudFiles: readonly { key: string; entry: ConversationFileEntry }[] = EMPTY_CLOUD_FILES;
+  if (rawCloudLen > 0) {
+    const parsedCloud = cloudDriveFilesFrom(rawCloud);
+    if (parsedCloud.length > 0) {
+      const list: { key: string; entry: ConversationFileEntry }[] = [];
+      for (const file of parsedCloud) {
+        list.push({
+          key: `cloud:${file.path}`,
+          entry: cloudDriveEntry(file, event.timestamp),
+        });
+      }
+      cloudFiles = list;
+    }
+  }
+
+  let links: readonly ParsedLinkItem[] = EMPTY_LINKS;
+  let linkTargetCount = 0;
+  if (text.length > 0) {
+    const targets = extractFileLinkTargets(text);
+    linkTargetCount = targets.length;
+    if (linkTargetCount > 0) {
+      const list: ParsedLinkItem[] = [];
+      for (const filePath of targets) {
+        if (isCloudWorldAppPath(filePath)) continue;
+        const linked = driveLinkEntry(filePath, event.timestamp);
+        if (linked) {
+          list.push({
+            kind: "drive-link",
+            key: `cloud:${linked.path}`,
+            entry: linked,
+          });
+          continue;
+        }
+        const payload = buildPayloadFromBarePath(filePath, event.timestamp, {
+          developerResourcesEnabled: true,
+        });
+        if (!payload || !isDisplayTabPayload(payload)) continue;
+        list.push({
+          kind: "bare",
+          key: filePath,
+          entry: {
+            path: filePath,
+            timestamp: event.timestamp,
+            payload,
+          },
+        });
+      }
+      if (list.length > 0) links = list;
+    }
+  }
+
+  const extracted: CachedEventExtraction = {
+    id: event._id,
+    type: event.type,
+    timestamp: event.timestamp,
+    payload: event.payload,
+    text,
+    cloudDriveFilesRef: rawCloud,
+    cloudDriveFilesLen: rawCloudLen,
+    cloudDriveSnapshot: snapshotCloudDriveItems(rawCloud, rawCloudLen),
+    cloudFiles,
+    links,
+    linkTargetCount,
+    version: nextExtractionVersion++,
+  };
+  eventExtractionCache.set(event, extracted);
+  return extracted;
+};
+
+const extractEventFiles = (event: EventRecord): CachedEventExtraction => {
+  const text = responseTextForFileLinks(event);
+  const eventPayload = event.payload as { cloudDriveFiles?: unknown } | undefined;
+  const rawCloud = eventPayload?.cloudDriveFiles;
+  const rawCloudLen = Array.isArray(rawCloud) ? rawCloud.length : 0;
+
+  const cached = eventExtractionCache.get(event);
+  if (
+    cached &&
+    cached.id === event._id &&
+    cached.type === event.type &&
+    cached.timestamp === event.timestamp &&
+    cached.payload === event.payload &&
+    cached.text === text &&
+    cached.cloudDriveFilesRef === rawCloud &&
+    cached.cloudDriveFilesLen === rawCloudLen &&
+    (rawCloudLen === 0 || cloudDriveSnapshotMatches(rawCloud, rawCloudLen, cached.cloudDriveSnapshot))
+  ) {
+    return cached;
+  }
+  return computeEventFiles(event, text, rawCloud, rawCloudLen);
+};
+
+/** Zero-allocation view of cached event file extraction metadata (shared with agent-files). */
+export const eventFileExtractionSummary = (
+  event: EventRecord,
+): {
+  readonly version: number;
+  readonly linkTargetCount: number;
+  readonly cloudDriveFilesLen: number;
+} => extractEventFiles(event);
+
+/** Cached file-contribution counts for an event (shared with agent-files to avoid duplicate link regex scans). */
+export const eventFileContributionCounts = (
+  event: EventRecord,
+): { linkTargets: number; cloudDriveFiles: number } => {
+  const extracted = extractEventFiles(event);
+  return {
+    linkTargets: extracted.linkTargetCount,
+    cloudDriveFiles: extracted.cloudDriveFilesLen,
+  };
+};
+
+const applyEventExtraction = (
+  seen: Map<string, ConversationFileEntry>,
+  event: EventRecord,
+  extracted: CachedEventExtraction,
+): void => {
+  if (extracted.cloudFiles.length === 0 && extracted.links.length === 0) return;
+  let order = 0;
+  const from = event.type === "user_message" ? "user" : "stella";
+  const nextSet = (): ConversationFileSet => ({
+    key: event._id,
+    from,
+    order: order++,
+  });
+
+  for (const item of extracted.cloudFiles) {
+    seen.set(item.key, {
+      ...item.entry,
+      set: nextSet(),
+    });
+  }
+
+  for (const item of extracted.links) {
+    if (item.kind === "drive-link") {
+      const earlier = seen.get(item.key);
+      // The same path linked with and without its slash: the slash says folder.
+      if (
+        !earlier ||
+        (earlier.cloudDriveFile?.kind === "link" &&
+          item.entry.cloudDriveFile?.kind === "folder")
+      ) {
+        seen.set(item.key, {
+          ...item.entry,
+          set: earlier?.set ?? nextSet(),
+        });
+      }
+      continue;
+    }
+    seen.set(item.key, {
+      ...item.entry,
+      set: nextSet(),
+    });
+  }
+};
+
+type DeriveCacheSnapshot = {
+  events: EventRecord[];
+  versions: number[];
+  seen: Map<string, ConversationFileEntry>;
+  sorted: ConversationFileEntry[];
+};
+
+const MAX_DERIVE_SNAPSHOTS = 2;
+const deriveSnapshots: DeriveCacheSnapshot[] = [];
+
+const findMatchingPrefixSnapshot = (
+  events: ReadonlyArray<EventRecord>,
+): DeriveCacheSnapshot | null => {
+  // Check most recent snapshots first; require strict element identity + extraction version match.
+  for (let s = deriveSnapshots.length - 1; s >= 0; s -= 1) {
+    const snap = deriveSnapshots[s]!;
+    const len = snap.events.length;
+    if (len === 0 || events.length < len) continue;
+    // Fast boundary check before scanning prefix
+    if (events[0] !== snap.events[0] || events[len - 1] !== snap.events[len - 1]) {
+      continue;
+    }
+    let matched = true;
+    for (let i = 0; i < len; i += 1) {
+      const ev = events[i]!;
+      if (ev !== snap.events[i] || extractEventFiles(ev).version !== snap.versions[i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return snap;
+  }
+  return null;
+};
+
+const recordDeriveSnapshot = (snap: DeriveCacheSnapshot): void => {
+  const first = snap.events[0];
+  const existingIdx = first
+    ? deriveSnapshots.findIndex((entry) => entry.events[0] === first)
+    : -1;
+  if (existingIdx !== -1) {
+    deriveSnapshots.splice(existingIdx, 1);
+  } else if (deriveSnapshots.length >= MAX_DERIVE_SNAPSHOTS) {
+    deriveSnapshots.shift();
+  }
+  deriveSnapshots.push(snap);
+};
+
 export function deriveConversationFiles(
   events: ReadonlyArray<EventRecord>,
   options?: { cap?: number },
 ): ConversationFileEntry[] {
-  const seen = new Map<string, ConversationFileEntry>();
+  if (events.length === 0) return [];
 
-  for (const event of events) {
-    const eventPayload = event.payload as
-      | { cloudDriveFiles?: unknown }
-      | undefined;
-    let order = 0;
-    const from = event.type === "user_message" ? "user" : "stella";
-    const nextSet = (): ConversationFileSet => ({
-      key: event._id,
-      from,
-      order: order++,
-    });
-    for (const file of cloudDriveFilesFrom(eventPayload?.cloudDriveFiles)) {
-      seen.set(`cloud:${file.path}`, {
-        ...cloudDriveEntry(file, event.timestamp),
-        set: nextSet(),
-      });
-    }
+  const matched = findMatchingPrefixSnapshot(events);
+  if (matched && matched.events.length === events.length) {
+    return options?.cap === undefined
+      ? matched.sorted.slice()
+      : matched.sorted.slice(0, options.cap);
+  }
 
-    for (const filePath of extractFileLinkTargets(
-      responseTextForFileLinks(event),
-    )) {
-      if (isCloudWorldAppPath(filePath)) continue;
-      const linked = driveLinkEntry(filePath, event.timestamp);
-      if (linked) {
-        const key = `cloud:${linked.path}`;
-        const earlier = seen.get(key);
-        // The same path linked with and without its slash: the slash says folder.
-        if (!earlier || (earlier.cloudDriveFile?.kind === "link" && linked.cloudDriveFile?.kind === "folder")) {
-          seen.set(key, { ...linked, set: earlier?.set ?? nextSet() });
-        }
-        continue;
-      }
-      const payload = buildPayloadFromBarePath(filePath, event.timestamp, {
-        developerResourcesEnabled: true,
-      });
-      if (!payload || !isDisplayTabPayload(payload)) continue;
-      seen.set(filePath, {
-        path: filePath,
-        timestamp: event.timestamp,
-        payload,
-        set: nextSet(),
-      });
-    }
+  let seen: Map<string, ConversationFileEntry>;
+  let startIndex = 0;
+  let versions: number[];
+
+  if (matched) {
+    seen = new Map(matched.seen);
+    startIndex = matched.events.length;
+    versions = matched.versions.slice();
+  } else {
+    seen = new Map<string, ConversationFileEntry>();
+    versions = new Array<number>(events.length);
+  }
+
+  for (let i = startIndex; i < events.length; i += 1) {
+    const event = events[i]!;
+    const extracted = extractEventFiles(event);
+    versions[i] = extracted.version;
+    applyEventExtraction(seen, event, extracted);
   }
 
   const all = Array.from(seen.values()).sort(
     (a, b) => b.timestamp - a.timestamp,
   );
-  return options?.cap === undefined ? all : all.slice(0, options.cap);
+
+  // Only keep prefix snapshots for meaningful event lists (avoid churn from 1-event row lookups)
+  if (events.length >= 16) {
+    recordDeriveSnapshot({
+      events: events.slice(),
+      versions,
+      seen,
+      sorted: all,
+    });
+  }
+
+  return options?.cap === undefined ? all.slice() : all.slice(0, options.cap);
 }

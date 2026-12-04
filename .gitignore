@@ -12,6 +12,10 @@ docs/
 !.codex/config.toml
 DEV-CONTEXT.md
 
+# git's copies of a file's three sides while a merge driver runs (deleted when it ends; left if git is killed
+# mid-merge). Never anyone's work, so they never read as changes made outside Stella.
+.merge_file_*
+
 /state/logs/
 **/state/logs/
 

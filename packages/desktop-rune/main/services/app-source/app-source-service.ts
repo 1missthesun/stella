@@ -48,6 +48,7 @@ import {
   isUpdateDraft,
 } from "@stella/contracts/desktop/app-source";
 import {
+  BUILTIN_MERGE_CONFIG,
   DRAFT_REF_PREFIX,
   git,
   gitRaw,
@@ -1351,6 +1352,7 @@ export class AppSourceService {
         row ? Promise.resolve(row.commit.subject) : git(cwd, ["log", "-1", "--format=%s", sha]),
         git(cwd, ["rev-parse", `${head}^{tree}`]),
         gitRaw(cwd, [
+          ...BUILTIN_MERGE_CONFIG,
           "merge-tree",
           "--write-tree",
           "--merge-base",
@@ -5245,7 +5247,7 @@ export class AppSourceService {
     if (await isAncestor(cwd, onto, tip)) {
       return await git(cwd, ["rev-parse", `${tip}^{tree}`]);
     }
-    const merge = await gitRaw(cwd, ["merge-tree", "--write-tree", onto, tip]);
+    const merge = await gitRaw(cwd, [...BUILTIN_MERGE_CONFIG, "merge-tree", "--write-tree", onto, tip]);
     if (merge.code === 1) return null;
     if (merge.code !== 0) {
       throw new Error(merge.stderr.trim() || "Could not work out the merge.");
@@ -6145,7 +6147,7 @@ export class AppSourceService {
   }
 
   private async mergeToShare(cwd: string, forkTip: string, head: string): Promise<Share> {
-    const merged = await gitRaw(cwd, ["merge-tree", "--write-tree", forkTip, head]);
+    const merged = await gitRaw(cwd, [...BUILTIN_MERGE_CONFIG, "merge-tree", "--write-tree", forkTip, head]);
     if (merged.code === 1) {
       this.options.log("app-source.fork-share-held", {
         reason: "conflict",

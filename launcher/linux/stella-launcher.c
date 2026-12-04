@@ -5224,9 +5224,14 @@ static char *ref_commit(const char *ref) {
 static char *clean_merge_tree(const char *base, const char *ours, const char *theirs) {
     CmdResult r;
     char *tree = NULL, *nl;
-    int rc = base ? git_raw((const char *const[]){"merge-tree", "--write-tree", "--merge-base", base, ours, theirs, NULL},
+    /* Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) stays out, as in
+     * Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). */
+    int rc = base ? git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree",
+                                                  "--merge-base", base, ours, theirs, NULL},
                             P.app, NULL, &r)
-                  : git_raw((const char *const[]){"merge-tree", "--write-tree", ours, theirs, NULL}, P.app, NULL, &r);
+                  : git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "merge-tree", "--write-tree",
+                                                  ours, theirs, NULL},
+                            P.app, NULL, &r);
     if (rc != 0) return NULL;
     if (r.code == 0) {
         tree = trimmed(r.out);

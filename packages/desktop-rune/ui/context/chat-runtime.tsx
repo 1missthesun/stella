@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import { useFullShellChat } from "@/shell/use-full-shell-chat";
 import { ChatComposerContext, ChatRuntimeContext } from "@/context/chat-runtime-context";
 import { ChatMessagesContext } from "@/context/chat-messages-context";
@@ -22,20 +23,34 @@ export function ChatRuntimeProvider({
     isOnChatRoute,
   });
 
-  // A `stella://ask` request that started Stella (stella.sh's Ask Stella chat): into the composer once
-  // the first conversation is set up, after its own draft is restored, so the request isn't overwritten.
+  // A `stella://ask` request from stella.sh's Ask Stella chat, whether it started Stella or came while
+  // it runs: taken only once the open chat is confirmed and its own draft restored, so the request
+  // lands in the right draft and isn't overwritten. It goes through the compose-text path, which
+  // opens the chat and focuses the composer. It is never sent by itself, and a draft already there
+  // stays below it rather than being replaced.
   const composer = runtime.composer;
-  const askTaken = useRef(false);
-  useEffect(() => {
-    if (askTaken.current || !activeConversationId) return;
-    askTaken.current = true;
+  const askReady = Boolean(activeConversationId) && !cloudSelectionUnconfirmed;
+  const askReadyRef = useRef(askReady);
+  askReadyRef.current = askReady;
+  const composerRef = useRef(composer);
+  composerRef.current = composer;
+  const takeAsk = useCallback(() => {
+    if (!askReadyRef.current) return;
     void window.desktop?.website
       ?.takeAsk?.()
       .then((text) => {
-        if (text) composer.setMessage(text);
+        if (!text) return;
+        const draft = composerRef.current.messageStore.getSnapshot().trim();
+        dispatchComposeText({
+          text: !draft || draft.includes(text) ? (draft || text) : `${text}\n\n${draft}`,
+        });
       })
       .catch(() => undefined);
-  }, [activeConversationId, composer]);
+  }, []);
+  useEffect(() => {
+    if (askReady) takeAsk();
+  }, [askReady, takeAsk]);
+  useEffect(() => window.desktop?.website?.onAsk?.(takeAsk), [takeAsk]);
 
   return (
     <ChatRuntimeContext.Provider value={runtime}>

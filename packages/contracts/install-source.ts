@@ -53,7 +53,11 @@ export const ASK_GUIDE_ID = "stella-sh/ask";
 export const cleanAskText = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
   const text = value
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ")
+    // Control characters, bidi controls and invisible format characters (zero-width spaces, word
+    // joiners, tags) go, so what shows in the composer is what gets sent. The joiner and variation
+    // selectors that hold emoji together stay.
+    .replace(/\p{Cc}+/gu, " ")
+    .replace(/[\p{Bidi_Control}\p{Default_Ignorable_Code_Point}](?<![\u200d\ufe00-\ufe0f])/gu, "")
     .replace(/\s+/gu, " ")
     .trim();
   return text && text.length <= INSTALL_ASK_MAX ? text : null;

@@ -19,7 +19,7 @@ import { retireCloudExecutionClientAuthority } from "@/features/cloud/cloud-exec
 import type { WorkspaceStageHandle } from "@/shell/workspace-stage/WorkspaceStage";
 import { useFileViewerStageOpen } from "@/features/workspace-display/file-viewer-store";
 import { useTabStageVisible } from "@/features/workspace-display/tab-stage-visible";
-import { dispatchComposeText, STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
+import { STELLA_COMPOSE_TEXT_EVENT, type StellaComposeTextDetail } from "@/shared/lib/stella-orb-chat";
 import { MobileActivityNotificationsBridge } from "@/global/mobile/MobileActivityNotificationsBridge";
 import { ScheduleZoneReporter } from "@/features/schedule/use-schedule-zone";
 import { useDictationToggleBridge } from "@/shell/root-chrome/use-dictation-toggle-bridge";
@@ -575,21 +575,6 @@ function RootChrome({ conversationId, confirmedConversationId }: {
       window.removeEventListener(STELLA_COMPOSE_TEXT_EVENT, handleComposeText);
     };
   }, [composer, isOnChatRoute, navigate]);
-
-  // A request from stella.sh's Ask Stella chat (`stella://ask`) while Stella runs: into the composer, never
-  // sent by itself. One that started Stella is taken when the first conversation is set up (chat-runtime).
-  useEffect(() => {
-    const api = window.desktop?.website;
-    if (!api?.onAsk) return;
-    return api.onAsk(() => {
-      void api
-        .takeAsk()
-        .then((text) => {
-          if (text) dispatchComposeText({ text });
-        })
-        .catch(() => undefined);
-    });
-  }, []);
 
   useDisplayPayloadRouting({
     workspaceStageRef,

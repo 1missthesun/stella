@@ -44,20 +44,24 @@ const __sv_main = (() => {
   }
 
   /**
-   * `h` for the view's own JSX (`__h`): Sucrase hands every element a props object literal of its own, so an
-   * element without a key takes it as its props rather than a copy. `createElement` (`h`) still copies what it's given.
+   * `h` for the view's own JSX (`__h`): Sucrase hands every element a fresh props object literal of its own,
+   * so we can extract `key` in place rather than cloning the props object via `h()`.
    */
   function jsx(type, props) {
-    if (props && "key" in props) return h.apply(null, arguments);
-    const count = arguments.length - 2;
+    let key = null;
     const all = props || {};
+    if (props && props.key !== undefined) {
+      if (props.key !== null) key = props.key;
+      delete all.key;
+    }
+    const count = arguments.length - 2;
     if (count === 1) all.children = arguments[2];
     else if (count > 1) {
       const children = new Array(count);
       for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
       all.children = children;
     }
-    return { $$v: 1, type, props: all, key: null, $$e: renderEpoch };
+    return { $$v: 1, type, props: all, key, $$e: renderEpoch };
   }
 
   const isElement = (value) => value !== null && typeof value === "object" && value.$$v === 1;
@@ -105,7 +109,7 @@ const __sv_main = (() => {
   let useCanvasPatch = false;
   let useCompactCanvas = false;
 
-  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, sig, misses, wait, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, sent }. */
+  /** Component instances by path: { fn, hooks, out, wireRefs, refIds, sig, misses, wait, el, props, contexts, ownHandlers, ownKeys, childInsts, childProviders, hosts, nodeRefs, storageSetters, sent }. */
   let instances = new Map();
   let seen = new Set();
   const dirty = new Set();
@@ -117,7 +121,16 @@ const __sv_main = (() => {
   /** Active component instance's previous & next host-element cache (for `useMemo(() => <Scroll>...</Scroll>, [])`). */
   let activeHostPrev = null;
   let activeHostNext = null;
+  /** Active component instance's previous & next structural host-node wire refs (`treeRefs` feature). */
+  let activeNodePrev = null;
+  let activeNodeNext = null;
   let hostDepth = 0;
+  let cacheableHostDepth = 0;
+  let inSlotDepth = 0;
+  /** Propagated bottom-up through renderHost: true if the subtree contains a Canvas or an auto-ref'd child. */
+  let subtreeHasCanvas = false;
+  let subtreeHasAutoRef = false;
+  let anyCanvas = false;
   let hookIndex = 0;
   /** Signature the compiler stamps on the next useState/useReducer call (its binding and initial value). */
   let pendingKey = null;
@@ -216,7 +229,7 @@ const __sv_main = (() => {
           return;
         }
       }
-      out.push(renderHost(type.$$host, kitElement(node), path));
+      out.push(renderHost(type.$$host, node, path));
       return;
     }
     if (type && type.$$provider) {
@@ -331,11 +344,14 @@ const __sv_main = (() => {
     for (const entry of map.values()) releaseRefs(entry);
   }
 
+  /** Host node types whose payloads are large enough to warrant automatic `$d`/`$r` wire-ref deduplication. */
+  const HEAVY_HOST_TYPES = { Table: 1, Chart: 1, Map: 1, List: 1, Markdown: 1, Code: 1 };
+
   function isCacheableNode(n) {
     if (!n || typeof n !== "object" || n.$r !== undefined) return false;
     if (n.c && n.c.length > 0) return true;
     const p = n.p;
-    return !!(p && (p.rows || p.cells));
+    return !!(p && (p.rows || p.cells || p.data || p.markers || p.route));
   }
 
   function hasCacheableNode(nodes) {
@@ -372,6 +388,8 @@ const __sv_main = (() => {
         childInsts: null,
         childProviders: null,
         hosts: null,
+        nodeRefs: null,
+        storageSetters: null,
         sent: false,
       };
       instances.set(ipath, inst);
@@ -392,6 +410,8 @@ const __sv_main = (() => {
     const savedCollector = activeCollector;
     const savedHostPrev = activeHostPrev;
     const savedHostNext = activeHostNext;
+    const savedNodePrev = activeNodePrev;
+    const savedNodeNext = activeNodeNext;
     const savedDepth = hostDepth;
     inst.ownHandlers = null;
     inst.ownKeys = null;
@@ -400,6 +420,8 @@ const __sv_main = (() => {
     activeCollector = inst;
     activeHostPrev = inst.hosts;
     activeHostNext = null;
+    activeNodePrev = inst.nodeRefs;
+    activeNodeNext = null;
     hostDepth = 0;
     current = { path: ipath, inst, keys: null };
     hookIndex = 0;
@@ -427,8 +449,17 @@ const __sv_main = (() => {
         });
       }
       inst.hosts = activeHostNext;
+      if (activeNodePrev) {
+        const keptNodes = activeNodeNext;
+        activeNodePrev.forEach((oldEntry, k) => {
+          if (!keptNodes || keptNodes.get(k) !== oldEntry) releaseRefs(oldEntry);
+        });
+      }
+      inst.nodeRefs = activeNodeNext;
       activeHostPrev = savedHostPrev;
       activeHostNext = savedHostNext;
+      activeNodePrev = savedNodePrev;
+      activeNodeNext = savedNodeNext;
       hostDepth = savedDepth;
     }
     inst.el = element;
@@ -436,6 +467,29 @@ const __sv_main = (() => {
     // Tag non-root component outputs as cacheable wire refs so a parent re-rendering never
     // re-serializes a memoized child subtree.
     if (useTreeRefs && path !== "" && hasCacheableNode(mine)) {
+      // If every cacheable node in `mine` already carries its own `$d` id (from `nodeRefs` or a child
+      // component), wire-ref it directly without re-stringifying the same subtree a second time.
+      let allAlreadyDef = true;
+      for (let i = 0; i < mine.length; i++) {
+        const m = mine[i];
+        if (isCacheableNode(m) && m.$d === undefined) {
+          allAlreadyDef = false;
+          break;
+        }
+      }
+      if (allAlreadyDef) {
+        releaseRefs(inst);
+        inst.out = mine;
+        const wireRefs = mine.slice();
+        for (let i = 0; i < mine.length; i++) {
+          const m = mine[i];
+          if (m && typeof m === "object" && m.$d !== undefined) wireRefs[i] = { $r: m.$d };
+        }
+        inst.wireRefs = wireRefs;
+        pendingSent.push(inst);
+        for (let i = 0; i < mine.length; i++) out.push(mine[i]);
+        return;
+      }
       // The nodes as the host receives them, before this render's own ids go on them. A render that
       // made the same nodes as the one the host holds refers to those again: nothing of it is sent,
       // and the host (and the surfaces drawing it) keep the very same subtree. A component whose
@@ -481,6 +535,23 @@ const __sv_main = (() => {
         inst.refIds = refIds;
         inst.wireRefs = wireRefs;
         pendingSent.push(inst);
+      }
+    } else if (useTreeRefs && path !== "" && mine.length > 0) {
+      // Child component returned already-referenced `{ $r }` nodes: keep them as `wireRefs` so a
+      // future `memo()` hit on this component still emits the compact `{ $r }` stubs.
+      let anyRef = false;
+      for (let i = 0; i < mine.length; i++) {
+        const m = mine[i];
+        if (m && typeof m === "object" && m.$r !== undefined) {
+          anyRef = true;
+          break;
+        }
+      }
+      releaseRefs(inst);
+      inst.out = mine;
+      if (anyRef) {
+        inst.wireRefs = mine;
+        inst.sent = true;
       }
     } else {
       releaseRefs(inst);
@@ -532,20 +603,27 @@ const __sv_main = (() => {
     }
 
     const savedCollector = activeCollector;
+    const outerHasCanvas = subtreeHasCanvas;
+    const outerHasAutoRef = subtreeHasAutoRef;
+    subtreeHasCanvas = type === "Canvas";
+    subtreeHasAutoRef = false;
+    if (type === "Canvas") anyCanvas = true;
     let hostEntry = null;
     if (cacheableHost) {
       hostEntry = { el: element, node: null, wireRef: null, refIds: null, ownHandlers: null, ownKeys: null, childInsts: null, childProviders: null, sent: false };
       activeCollector = hostEntry;
+      cacheableHostDepth++;
     }
 
     const node = { t: type };
     if (element.key !== null) node.k = element.key;
     let p = null;
     let hs = null;
+    let buttonLabel = undefined;
     try {
       for (const name in props) {
         if (name === "children") continue;
-        const value = props[name];
+        let value = props[name];
         if (value === undefined) continue;
         if (RENDER_PROPS[name] === 1 && typeof value === "function") continue;
         if (typeof value === "function") {
@@ -554,7 +632,12 @@ const __sv_main = (() => {
         }
         if (typeof value === "object" && value !== null && (value.$$v === 1 || (Array.isArray(value) && hasElement(value)))) {
           const slot = [];
-          renderInto(value, path + "@" + name, slot);
+          inSlotDepth++;
+          try {
+            renderInto(value, path + "@" + name, slot);
+          } finally {
+            inSlotDepth--;
+          }
           (p || (p = {}))[name] = { $slot: slot };
           continue;
         }
@@ -562,7 +645,61 @@ const __sv_main = (() => {
           (p || (p = {}))[name] = calendarValue(value, !!props.time && name === "value");
           continue;
         }
-        (p || (p = {}))[name] = value;
+        // Inline kit web-spelling normalization (no props/element cloning per render).
+        let outName = name;
+        if (name === "gap") {
+          if (typeof value === "string" && hasOwn(SPACE, value)) value = SPACE[value];
+        } else if (name === "padding") {
+          if (typeof value === "string" && hasOwn(SPACE, value)) value = SPACE[value];
+          else if (Array.isArray(value) && hasString(value)) value = value.map(spaceOf);
+        } else if (name === "radius") {
+          if (typeof value === "string" && hasOwn(RADIUS_STEP, value)) value = RADIUS_STEP[value];
+        } else if (type === "Text") {
+          if (name === "tone") {
+            if (props.color !== undefined) continue;
+            outName = "color";
+          } else if (name === "size" && typeof value === "string" && hasOwn(TEXT_VARIANT, value)) {
+            if (props.variant === undefined) (p || (p = {})).variant = TEXT_VARIANT[value];
+            continue;
+          } else if (name === "weight" && typeof value === "string" && hasOwn(WEIGHT_NAME, value)) {
+            value = WEIGHT_NAME[value];
+          } else if (name === "align" && hasOwn(SIDE, value)) {
+            value = SIDE[value];
+          }
+        } else if (type === "Icon") {
+          if (name === "size" && typeof value === "string" && hasOwn(ICON_SIZE, value)) value = ICON_SIZE[value];
+        } else if (type === "Spacer") {
+          if (name === "size" && typeof value === "string" && hasOwn(SPACE, value)) value = SPACE[value];
+        } else if (type === "Button") {
+          if (name === "label") {
+            if (props.children === undefined) buttonLabel = value;
+            continue;
+          }
+        } else if (type === "Disclosure") {
+          if (name === "label") {
+            if (props.title !== undefined) continue;
+            outName = "title";
+          }
+        } else if (type === "Tabs") {
+          if (name === "items") {
+            if (props.tabs !== undefined) continue;
+            outName = "tabs";
+          }
+        } else if (type === "Chart") {
+          if (name === "xKey") {
+            if (props.x !== undefined) continue;
+            outName = "x";
+          } else if (name === "yKey") {
+            if (props.y !== undefined || props.series !== undefined) continue;
+            outName = "y";
+          } else if (name === "series") {
+            if (props.y !== undefined) continue;
+            outName = "y";
+          }
+        } else if (type === "Table" && name === "columns" && Array.isArray(value)) {
+          value = sideColumns(value);
+        }
+        (p || (p = {}))[outName] = value;
       }
       if (type === "Canvas" && typeof props.draw === "function") {
         p = p || {};
@@ -623,22 +760,80 @@ const __sv_main = (() => {
       }
       if (p) node.p = p;
       if (hs) node.h = hs;
-      if (props.children !== undefined && props.children !== null) {
+      const kids = props.children !== undefined ? props.children : buttonLabel;
+      if (typeof kids === "string") {
+        node.c = [kids];
+      } else if (typeof kids === "number") {
+        node.c = [String(kids)];
+      } else if (kids !== undefined && kids !== null && kids !== false && kids !== true) {
         const c = [];
-        renderInto(props.children, path, c);
+        renderInto(kids, path, c);
         if (c.length) node.c = c;
       }
     } finally {
       hostDepth--;
+      if (hostEntry) cacheableHostDepth--;
       activeCollector = savedCollector;
     }
 
+    const myHasCanvas = subtreeHasCanvas;
+    const myHasAutoRef = subtreeHasAutoRef;
+    subtreeHasCanvas = outerHasCanvas || myHasCanvas;
+
     if (hostEntry) {
+      subtreeHasAutoRef = outerHasAutoRef;
       hostEntry.node = node;
       if (savedCollector) mergeCollector(savedCollector, hostEntry);
       if (!activeHostNext) activeHostNext = new Map();
       activeHostNext.set(hkey, hostEntry);
+      return node;
     }
+
+    // Automatic wire-ref deduplication for heavy data nodes (Table, Chart, Map, List, Markdown, Code)
+    // and keyed subtrees with children: unchanged siblings emit a 10-byte `{ $r: id }` stub instead of
+    // re-serializing 10–300 KB over IPC, while handlers registered above stay fresh.
+    const autoRef =
+      useTreeRefs &&
+      cacheableHostDepth === 0 &&
+      inSlotDepth === 0 &&
+      !myHasCanvas &&
+      !myHasAutoRef &&
+      (HEAVY_HOST_TYPES[type] === 1 || (element.key !== null && node.c !== undefined && node.c.length > 0));
+
+    if (autoRef) {
+      subtreeHasAutoRef = true;
+      const prev = activeNodePrev ? activeNodePrev.get(path) : undefined;
+      if (prev && prev.wait > 0) {
+        prev.wait--;
+        if (!activeNodeNext) activeNodeNext = new Map();
+        // Keep the backoff entry without a wire ref until the cooldown finishes.
+        const cooling = { refIds: null, wireRef: null, sig: null, misses: prev.misses, wait: prev.wait, sent: false };
+        activeNodeNext.set(path, cooling);
+        return node;
+      }
+      const sig = JSON.stringify(node);
+      if (prev && prev.sent && prev.sig === sig && prev.wireRef !== null) {
+        prev.misses = 0;
+        if (!activeNodeNext) activeNodeNext = new Map();
+        activeNodeNext.set(path, prev);
+        return prev.wireRef;
+      }
+      const misses = prev ? prev.misses + 1 : 0;
+      const wait = misses >= 3 ? Math.min(32, (1 << misses) - 2) : 0;
+      if (!activeNodeNext) activeNodeNext = new Map();
+      if (wait > 0) {
+        activeNodeNext.set(path, { refIds: null, wireRef: null, sig: null, misses, wait, sent: false });
+        return node;
+      }
+      const rid = nextRefId++;
+      node.$d = rid;
+      const entry = { refIds: [rid], wireRef: { $r: rid }, sig, misses, wait: 0, sent: false };
+      activeNodeNext.set(path, entry);
+      pendingSent.push(entry);
+      return node;
+    }
+
+    subtreeHasAutoRef = outerHasAutoRef || myHasAutoRef;
     return node;
   }
 
@@ -1056,6 +1251,12 @@ const __sv_main = (() => {
     releaseRefs(inst);
     releaseHostMap(inst.hosts);
     inst.hosts = null;
+    releaseHostMap(inst.nodeRefs);
+    inst.nodeRefs = null;
+    inst.storageSetters = null;
+    dataReaders.delete(path);
+    viewportReaders.delete(path);
+    storageAllReaders.delete(path);
     for (const hook of inst.hooks) {
       if (hook && hook.k === "effect" && typeof hook.cleanup === "function") {
         const cleanup = hook.cleanup;
@@ -1077,6 +1278,11 @@ const __sv_main = (() => {
     keyHandlers = new Map();
     effects = [];
     pendingSent = [];
+    anyCanvas = false;
+    subtreeHasCanvas = false;
+    subtreeHasAutoRef = false;
+    cacheableHostDepth = 0;
+    inSlotDepth = 0;
     const out = [];
     try {
       renderInto(h(root, null), "", out);
@@ -1089,6 +1295,7 @@ const __sv_main = (() => {
       for (let i = 0; i < pendingSent.length; i++) {
         pendingSent[i].out = null;
         pendingSent[i].el = null;
+        pendingSent[i].sig = null;
       }
       pendingSent = [];
       fail("render", error);
@@ -1115,7 +1322,7 @@ const __sv_main = (() => {
     const tree = out.length === 0 ? null : out.length === 1 ? out[0] : { t: "Column", c: out };
 
     let sentCanvasOnly = false;
-    if (useCanvasPatch && lastTree !== null && !unmountedAny && keyList === lastKeys && pendingSent.length === 0) {
+    if (useCanvasPatch && lastTree !== null && !unmountedAny && keyList === lastKeys && pendingSent.length === 0 && (anyCanvas || deadRefs.length === 0)) {
       const patches = [];
       if (canvasOnlyDiff(lastTree, tree, patches)) {
         if (patches.length > 0) {
@@ -1263,21 +1470,88 @@ const __sv_main = (() => {
     return value;
   }
 
+  /** Components that read a storage key (or all keys): a change only re-renders readers of that key. */
+  const storageReaders = new Map();
+  const storageAllReaders = new Set();
+  const dataReaders = new Set();
+
+  function trackStorageRead(k) {
+    if (!current) return;
+    let set = storageReaders.get(k);
+    if (!set) {
+      set = new Set();
+      storageReaders.set(k, set);
+    }
+    set.add(current.path);
+  }
+
+  function scheduleStorageKey(k) {
+    const readers = storageReaders.get(k);
+    if (readers) {
+      for (const path of readers) {
+        if (instances.has(path)) schedule(path);
+        else readers.delete(path);
+      }
+    }
+    for (const path of storageAllReaders) {
+      if (instances.has(path)) schedule(path);
+      else storageAllReaders.delete(path);
+    }
+  }
+
+  function scheduleStorageAll() {
+    for (const readers of storageReaders.values()) {
+      for (const path of readers) {
+        if (instances.has(path)) schedule(path);
+        else readers.delete(path);
+      }
+    }
+    for (const path of storageAllReaders) {
+      if (instances.has(path)) schedule(path);
+      else storageAllReaders.delete(path);
+    }
+  }
+
   function useStorage(key, initial) {
     const k = String(key);
+    trackStorageRead(k);
     const value = Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : initial;
+    if (current) {
+      const inst = current.inst;
+      let setters = inst.storageSetters;
+      if (!setters) setters = inst.storageSetters = new Map();
+      let entry = setters.get(k);
+      if (!entry) {
+        entry = { initial };
+        entry.set = (next) => {
+          const prev = Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : entry.initial;
+          const v = typeof next === "function" ? next(prev) : next;
+          if (Object.is(v, prev)) return;
+          storage[k] = v;
+          call("storage.set", [k, v]).catch(() => {});
+          scheduleStorageKey(k);
+        };
+        setters.set(k, entry);
+      } else {
+        entry.initial = initial;
+      }
+      return [value, entry.set];
+    }
     const set = (next) => {
       const prev = Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : initial;
       const v = typeof next === "function" ? next(prev) : next;
       if (Object.is(v, prev)) return;
       storage[k] = v;
       call("storage.set", [k, v]).catch(() => {});
-      schedule();
+      scheduleStorageKey(k);
     };
     return [value, set];
   }
 
-  const useData = () => data;
+  const useData = () => {
+    if (current) dataReaders.add(current.path);
+    return data;
+  };
   /** Components that read the viewport: only a change they can see renders again. */
   const viewportReaders = new Set();
   const useViewport = () => {
@@ -1518,21 +1792,30 @@ const __sv_main = (() => {
 
   const stella = {
     storage: {
-      get: (key) => storage[String(key)],
+      get: (key) => {
+        const k = String(key);
+        trackStorageRead(k);
+        return storage[k];
+      },
       set: (key, value) => {
-        storage[String(key)] = value;
-        schedule();
-        return call("storage.set", [String(key), value]);
+        const k = String(key);
+        storage[k] = value;
+        scheduleStorageKey(k);
+        return call("storage.set", [k, value]);
       },
       remove: (key) => {
-        delete storage[String(key)];
-        schedule();
-        return call("storage.remove", [String(key)]);
+        const k = String(key);
+        delete storage[k];
+        scheduleStorageKey(k);
+        return call("storage.remove", [k]);
       },
-      keys: () => Object.keys(storage),
+      keys: () => {
+        if (current) storageAllReaders.add(current.path);
+        return Object.keys(storage);
+      },
       clear: () => {
         storage = {};
-        schedule();
+        scheduleStorageAll();
         return call("storage.clear", []);
       },
     },
@@ -1670,12 +1953,15 @@ const __sv_main = (() => {
         return;
       case "data":
         data = message.data;
-        schedule();
+        for (const path of dataReaders) {
+          if (instances.has(path)) schedule(path);
+          else dataReaders.delete(path);
+        }
         return;
       case "storage":
         if (message.value === undefined || message.value === null) delete storage[message.key];
         else storage[message.key] = message.value;
-        schedule();
+        scheduleStorageKey(String(message.key));
         return;
       case "key": {
         const fn = keyHandlers.get(message.chord);

@@ -18,17 +18,20 @@ if (files.length === 0) {
 }
 
 let problems = 0;
+const sources = new Map<string, string>();
 for (const file of files) {
-  const compiled = compileView(readFileSync(file, "utf8"), file);
+  const source = readFileSync(file, "utf8");
+  sources.set(file, source);
+  const compiled = compileView(source, file);
   if (!compiled.ok) {
     console.log(`${file}:${compiled.error.line ?? 1}:${compiled.error.column ?? 1} ${compiled.error.message}`);
     problems += 1;
   }
-  for (const problem of iconProblems(readFileSync(file, "utf8"))) {
+  for (const problem of iconProblems(source)) {
     console.log(`${file}:${problem.line}:1 ${problem.message}`);
     problems += 1;
   }
-  for (const problem of await viewTypeProblems(readFileSync(file, "utf8"))) {
+  for (const problem of await viewTypeProblems(source)) {
     console.log(`${file}:${problem.line}:1 ${problem.message}`);
     problems += 1;
   }
@@ -41,7 +44,7 @@ const viewsDir = join(dataDir, "outputs", "views") + sep;
 const host = await liveViewHost(dataDir);
 if (problems === 0) {
   for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const source = sources.get(file)!;
     const ours = host && file.startsWith(viewsDir);
     const status = await awaitViewStatus(file, source, ours ? 3000 : 1500, { appear: ours });
     if (!status) continue;

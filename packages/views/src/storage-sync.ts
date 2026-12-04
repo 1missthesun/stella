@@ -87,9 +87,37 @@ const RETRY_MAX_MS = 30_000;
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const json = (v: unknown): string => JSON.stringify(v ?? null) ?? "null";
 const encoder = typeof TextEncoder === "undefined" ? null : new TextEncoder();
-const sizeOf = (key: string, value: unknown): number => {
-  const text = key + json(value);
-  return encoder ? encoder.encode(text).length : text.length;
+const utf8Bytes = (text: string): number => {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 128) return encoder ? encoder.encode(text).length : text.length;
+  }
+  return text.length;
+};
+const sizeOf = (key: string, value: unknown): number => utf8Bytes(key) + utf8Bytes(json(value));
+const sameJson = (a: unknown, b: unknown): boolean => {
+  const av = a ?? null;
+  const bv = b ?? null;
+  if (av === bv) return true;
+  if (av === null || bv === null || typeof av !== "object" || typeof bv !== "object") return false;
+  const aArr = Array.isArray(av);
+  if (aArr !== Array.isArray(bv)) return false;
+  if (aArr) {
+    const ba = bv as unknown[];
+    if ((av as unknown[]).length !== ba.length) return false;
+    for (let i = 0; i < ba.length; i++) if (!sameJson((av as unknown[])[i], ba[i])) return false;
+    return true;
+  }
+  const ao = av as Record<string, unknown>;
+  const bo = bv as Record<string, unknown>;
+  let aCount = 0;
+  for (const k in ao) {
+    if (ao[k] === undefined) continue;
+    aCount++;
+    if (!(k in bo) || bo[k] === undefined || !sameJson(ao[k], bo[k])) return false;
+  }
+  let bCount = 0;
+  for (const k in bo) if (bo[k] !== undefined) bCount++;
+  return aCount === bCount;
 };
 const isFatal = (error: unknown): boolean => {
   const code = (error as { code?: unknown } | null)?.code;
@@ -197,7 +225,7 @@ export class SyncedViewStorage implements ViewStorage {
     if (bytes > VIEW_STORAGE_LIMITS.maxViewBytes) throw new Error(`This view's storage is full: a view keeps at most ${VIEW_STORAGE_LIMITS.maxViewBytes / 1024} KB.`);
     if (!(key in this.values) && this.sizes.size >= VIEW_STORAGE_LIMITS.maxKeys) throw new Error(`A view keeps at most ${VIEW_STORAGE_LIMITS.maxKeys} storage keys.`);
     this.values[key] = value;
-    this.sized(key, value);
+    this.sized(key, value, size);
     this.pending.set(key, value);
     this.changedHere();
   }
@@ -323,8 +351,11 @@ export class SyncedViewStorage implements ViewStorage {
       else next[key] = value;
     }
     const changed: string[] = [];
-    for (const key of new Set([...Object.keys(this.values), ...Object.keys(next)])) {
-      if (json(this.values[key]) !== json(next[key])) changed.push(key);
+    for (const key in this.values) {
+      if (!sameJson(this.values[key], next[key])) changed.push(key);
+    }
+    for (const key in next) {
+      if (!(key in this.values) && !sameJson(undefined, next[key])) changed.push(key);
     }
     const seqMoved = state.seq !== this.seq;
     this.seq = state.seq;
@@ -433,11 +464,11 @@ export class SyncedViewStorage implements ViewStorage {
     this.save();
   }
 
-  private sized(key: string, value: unknown) {
+  private sized(key: string, value: unknown, precomputedSize?: number) {
     this.bytes -= this.sizes.get(key) ?? 0;
     if (value === undefined || value === null) this.sizes.delete(key);
     else {
-      const size = sizeOf(key, value);
+      const size = precomputedSize ?? sizeOf(key, value);
       this.sizes.set(key, size);
       this.bytes += size;
     }
@@ -608,10 +639,14 @@ export class MovableViewStorage implements ViewStorage {
       const after = await next.load().catch(() => ({}) as Record<string, unknown>);
       this.current = next;
       this.follow();
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (json(before[key]) === json(after[key])) continue;
+      for (const key in before) {
+        if (sameJson(before[key], after[key])) continue;
         const value = key in after ? after[key] : null;
         for (const listener of this.listeners) listener(key, value);
+      }
+      for (const key in after) {
+        if (key in before || sameJson(undefined, after[key])) continue;
+        for (const listener of this.listeners) listener(key, after[key]);
       }
     });
     return this.moving;

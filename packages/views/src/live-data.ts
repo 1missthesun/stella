@@ -27,15 +27,51 @@ export const newestViewData = (...candidates: ReadonlyArray<TimedViewData | null
   return best;
 };
 
-/** Whether two data values are the same JSON. */
-export const sameViewData = (a: unknown, b: unknown): boolean => {
+const sameJsonValue = (a: unknown, b: unknown, depth: number): boolean => {
   if (a === b) return true;
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
+  if (depth > 64) {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    // Non-finite numbers (NaN, Infinity) serialize to `null` in JSON; fall back so edge cases match JSON.stringify.
+    if (typeof a === "number" || typeof b === "number") return JSON.stringify(a) === JSON.stringify(b);
     return false;
   }
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const aa = a as unknown[];
+    const ba = b as unknown[];
+    if (aa.length !== ba.length) return false;
+    for (let i = 0; i < aa.length; i++) if (!sameJsonValue(aa[i], ba[i], depth + 1)) return false;
+    return true;
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  if (typeof ao.toJSON === "function" || typeof bo.toJSON === "function") {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  let aCount = 0;
+  for (const k in ao) {
+    if (ao[k] === undefined) continue;
+    aCount++;
+    if (!(k in bo) || bo[k] === undefined || !sameJsonValue(ao[k], bo[k], depth + 1)) return false;
+  }
+  let bCount = 0;
+  for (const k in bo) if (bo[k] !== undefined) bCount++;
+  return aCount === bCount;
 };
+
+/** Whether two data values are the same JSON. */
+export const sameViewData = (a: unknown, b: unknown): boolean => sameJsonValue(a, b, 0);
 
 type Watch = {
   listeners: Set<(live: TimedViewData | null) => void>;

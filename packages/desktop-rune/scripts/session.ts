@@ -326,7 +326,9 @@ const homeJail = (dataDir: string, runDir: string, { writable, readable, overlay
   // the host's id every test copy shared one long-spent trial and a signed-out copy never got a reply.
   const machineId = path.join(runDir, "machine-id");
   if (!existsSync(machineId)) writeFileSync(machineId, `${randomBytes(16).toString("hex")}\n`);
-  const base = ["--dev-bind", "/", "/", "--ro-bind", machineId, "/etc/machine-id", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
+  // STELLA_VERIFY_HOSTNAME names the run's computer (its device label), so several runs on one account tell apart.
+  const named = process.env.STELLA_VERIFY_HOSTNAME?.trim();
+  const base = [...(named ? ["--unshare-uts", "--hostname", named] : []), "--dev-bind", "/", "/", "--ro-bind", machineId, "/etc/machine-id", "--ro-bind", realHome, realHome, ...(existsSync(realStella) ? ["--bind", dataDir, realStella] : [])];
   // Read-only ones matter only inside the real ~/.stella, which the run's data covers (an engine built in a worktree there).
   const binds = [...unique(readable).filter(under(realStella)).flatMap((entry) => ["--ro-bind", entry, entry]), ...unique(writable).flatMap((entry) => ["--bind", entry, entry])];
   const layered = unique(overlays).filter((entry) => !under(realStella)(entry));

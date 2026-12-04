@@ -44,6 +44,8 @@ export type DeviceDestination = {
   remoteExecution: DeviceRemoteExecution;
   remoteExecutionAskedAt?: number;
   brainHome?: true;
+  /** When the user last picked it for Stella (`devices.setBrainHome`). */
+  selectedAt?: number;
   /** Connected, or within DEVICE_PRESENCE_RECONNECT_GRACE_MS of its connection dropping (then `reconnecting`). */
   online: boolean;
   /** Its presence connection dropped a moment ago and it has until the grace ends to come back; work for it waits. */

@@ -324,9 +324,12 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
         (authKind === "user" || placedHere) && lane === "chat" && !start.piAgent;
       const home = weighsBrain ? await this.piBrainHome(ownerId) : undefined;
       if (home) await this.bringPiBrainHome(home);
-      const brain = weighsBrain
+      let brain = weighsBrain
         ? await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)
         : undefined;
+      if (weighsBrain && !placedHere) {
+        brain = (await this.piBrainLeavesCloudFallback(ownerId, brain)) ?? brain;
+      }
       if (brain?.host === "device" && placedHere) {
         const holder = await this.piBrainHolderState(ownerId, brain.deviceId);
         const claim = await this.claimPiBrain({

@@ -103,6 +103,7 @@ const listRow = (row: ScheduleRow): ScheduleListRow => {
     when: row.on ? eventSourceWhen(row.on) : describeSchedule(parseStoredSchedule(row.schedule)),
     ...(row.on ? { on: row.on } : {}),
     enabled: row.status === "active",
+    ...(row.status === "done" ? { ran: true as const } : {}),
     ...(iso(shownNextRun(row.nextRunAt)) ? { next: iso(shownNextRun(row.nextRunAt)) } : {}),
     ...(message !== undefined ? { message } : { prompt: row.prompt }),
     ...((row.kind === "task" || watch) && row.targetThreadId

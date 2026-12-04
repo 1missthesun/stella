@@ -748,6 +748,119 @@ typedef struct {
 
 static Options O;
 
+/* The stella:// links (browser sign-in, Ask Stella, pairing and connect links) waiting for Stella,
+ * oldest first: this launch's own (its arguments, from the desktop entry's %u), ones later
+ * launches handed over (the window's socket), or ones the launcher handing over to this one had.
+ * The first goes with the next start, as Stella's argument; the rest, and any that arrive while
+ * Stella runs, go one "focus" each once it is ready. Never logged: links carry one-time codes. */
+#define OPEN_URL_LIMIT 16
+#define OPEN_URL_MAX 8192
+static GMutex g_open_url_lock;
+static StrList g_open_urls;
+
+/* A stella:// link as the system passes it: the scheme, then no control characters (each link is
+ * one line on the socket and one argument to Stella). */
+static int is_stella_link(const char *arg) {
+    size_t n = arg ? strlen(arg) : 0, i;
+    if (n < 10 || n > OPEN_URL_MAX || g_ascii_strncasecmp(arg, "stella://", 9) != 0) return 0;
+    for (i = 0; i < n; i++)
+        if ((unsigned char)arg[i] < 0x20 || arg[i] == 0x7f) return 0;
+    return 1;
+}
+
+static void open_url_queue(const char *url) {
+    if (!is_stella_link(url)) return;
+    g_mutex_lock(&g_open_url_lock);
+    if (g_open_urls.count >= OPEN_URL_LIMIT) {
+        LOG("launcher: %zu stella:// links are waiting; dropping the oldest", g_open_urls.count);
+        free(g_open_urls.items[0]);
+        memmove(g_open_urls.items, g_open_urls.items + 1, g_open_urls.count * sizeof(char *));
+        g_open_urls.count--;
+    }
+    sl_push(&g_open_urls, url);
+    g_mutex_unlock(&g_open_url_lock);
+}
+
+/* The oldest waiting link (the caller frees it), or NULL. */
+static char *open_url_take(void) {
+    char *url = NULL;
+    g_mutex_lock(&g_open_url_lock);
+    if (g_open_urls.count) {
+        url = g_open_urls.items[0];
+        /* Moves the list's NULL terminator down with it. */
+        memmove(g_open_urls.items, g_open_urls.items + 1, g_open_urls.count * sizeof(char *));
+        g_open_urls.count--;
+    }
+    g_mutex_unlock(&g_open_url_lock);
+    return url;
+}
+
+static int open_url_waiting(void) {
+    int waiting;
+    g_mutex_lock(&g_open_url_lock);
+    waiting = g_open_urls.count > 0;
+    g_mutex_unlock(&g_open_url_lock);
+    return waiting;
+}
+
+/* Back at the front: a link whose delivery failed (Stella didn't start, or its channel closed). */
+static void open_url_requeue(char *url) {
+    g_mutex_lock(&g_open_url_lock);
+    if (g_open_urls.count >= OPEN_URL_LIMIT) {
+        g_mutex_unlock(&g_open_url_lock);
+        free(url);
+        return;
+    }
+    {
+        char *slot;
+        sl_push(&g_open_urls, "");
+        slot = g_open_urls.items[g_open_urls.count - 1];
+        memmove(g_open_urls.items + 1, g_open_urls.items, (g_open_urls.count - 1) * sizeof(char *));
+        g_open_urls.items[0] = url;
+        free(slot);
+    }
+    g_mutex_unlock(&g_open_url_lock);
+}
+
+/* A launcher handing over (the systemd relaunch, a trial, a newer launcher) passes the waiting
+ * links in its environment, never its arguments: journald records a logging process's command line
+ * (_CMDLINE), and links carry one-time codes. They stay queued here too, for a handover that fails. */
+#define OPEN_URL_ENV "STELLA_LAUNCHER_OPEN_URL_"
+
+static void open_urls_env(StrList *env) {
+    size_t i;
+    g_mutex_lock(&g_open_url_lock);
+    for (i = 0; i < g_open_urls.count; i++) {
+        char *pair = xasprintf(OPEN_URL_ENV "%zu=%s", i, g_open_urls.items[i]);
+        sl_push(env, pair);
+        free(pair);
+    }
+    g_mutex_unlock(&g_open_url_lock);
+}
+
+/* First thing, before anything is logged: the links a launcher handing over passed, then the ones
+ * this launch was opened with, which leave its arguments (/proc/<pid>/cmdline) for the queue.
+ * Returns how many links the arguments had. */
+static int take_links(int argc, char **argv) {
+    int i, from_args = 0;
+    for (i = 0; i < OPEN_URL_LIMIT; i++) {
+        char name[sizeof(OPEN_URL_ENV) + 8];
+        const char *v;
+        snprintf(name, sizeof(name), OPEN_URL_ENV "%d", i);
+        if ((v = getenv(name))) {
+            open_url_queue(v);
+            unsetenv(name);
+        }
+    }
+    for (i = 1; i < argc; i++) {
+        if (!is_stella_link(argv[i])) continue;
+        open_url_queue(argv[i]);
+        memset(argv[i], 0, strlen(argv[i]));
+        from_args++;
+    }
+    return from_args;
+}
+
 static const char *backend_url(void) {
     return O.backend ? O.backend : g_server ? g_server->origin : DEFAULT_BACKEND_URL;
 }
@@ -794,10 +907,12 @@ static const char *USAGE =
     "usage: stella-launcher [--start [--show]] [--recovery] [--version] [--self-test] [--source <path|git url>]\n"
     "                       [--source-ref <ref>] [--backend <url>] [--bun <path>] [--hold <seconds>]\n"
     "                       [--recovery-choice return|repair|retry|quit] [--capture-dir <dir>]\n"
-    "                       [--engine electron|rune] [--engine-bin <path>]\n"
+    "                       [--engine electron|rune] [--engine-bin <path>] [stella://<link>]\n"
     "\n"
     "Opening the launcher starts Stella; its window shows only for an install or update step, or\n"
     "when Stella can't start. --recovery shows the window with Start, rollback and reinstall instead.\n"
+    "A stella:// link (the desktop entry registers the scheme) goes to Stella: with its start, or to\n"
+    "the Stella already running, which comes forward.\n"
     "\n"
     "Environment: STELLA_LAUNCHER_ROOT (install root, for testing),\n"
     "STELLA_LAUNCHER_KEY_FILE (0600 PEM instead of the Secret Service),\n"
@@ -846,6 +961,8 @@ static void parse_options(int argc, char **argv) {
             else if (!strcmp(v, "quit")) O.recovery_choice = CHOICE_QUIT;
             else { fprintf(stderr, "unknown recovery choice\n"); exit(64); }
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(USAGE, stdout); exit(0); }
+        else if (!*a) continue; /* a stella:// link, taken (take_links) */
+        else if (!g_ascii_strncasecmp(a, "stella:", 7)) LOG("launcher: ignoring a stella: argument that isn't a link");
         else LOG("launcher: ignoring argument %s", a);
 #undef VALUE
     }
@@ -2786,23 +2903,58 @@ static gboolean ui_socket_ready(gint fd, GIOCondition condition, gpointer data) 
     if (client >= 0) {
         struct timeval wait = {0, 300000};
         char ask = 0;
-        int running;
+        int running, links = 0;
         char token[sizeof(g_focus_token)] = {0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
         if (read(client, &ask, 1) != 1) ask = 0;
         /* A launcher that knows tokens sends its own after 'f', ended by a newline; an older
          * one closes after the byte (end of file at once). */
         if (ask == 'f') {
+            /* All of it within a second: this runs on the window's thread. */
+            double deadline = now_seconds() + 1.0;
             size_t got = 0;
             char c;
-            while (got + 1 < sizeof(token) && read(client, &c, 1) == 1 && c != '\n') token[got++] = c;
+            int ended = 0, too_long = 0;
+            for (;;) {
+                if (now_seconds() > deadline || read(client, &c, 1) != 1) { ended = 1; break; }
+                if (c == '\n') break;
+                if (got + 1 < sizeof(token)) token[got++] = c;
+                else too_long = 1;
+            }
             token[got] = 0;
-            if (!valid_activation_token(token)) token[0] = 0;
+            if (too_long || !valid_activation_token(token)) token[0] = 0;
+            /* Then the stella:// links that launch was opened with, one a line, handed over before
+             * the focus so the first goes with it (a launcher from before links sends none). */
+            if (!ended) {
+                char *line = malloc(OPEN_URL_MAX + 2);
+                size_t len = 0;
+                int taken = 0, overlong = 0;
+                if (!line) abort();
+                for (;;) {
+                    int more = now_seconds() <= deadline && read(client, &c, 1) == 1;
+                    if (more && c != '\n') {
+                        if (len <= OPEN_URL_MAX) line[len++] = c;
+                        else overlong = 1;
+                        continue;
+                    }
+                    line[len] = 0;
+                    if (len && !overlong && is_stella_link(line) && taken < OPEN_URL_LIMIT) {
+                        open_url_queue(line);
+                        links++;
+                    }
+                    taken++;
+                    len = 0;
+                    overlong = 0;
+                    if (!more || taken >= OPEN_URL_LIMIT) break;
+                }
+                free(line);
+            }
         }
         close(client);
         g_mutex_lock(&U.lock);
         running = U.phase == PHASE_RUNNING;
         g_mutex_unlock(&U.lock);
+        if (links) LOG("ui: Stella was opened again with %d stella:// link%s", links, links == 1 ? "" : "s");
         if (g_finishing_setup) {
             LOG("ui: Stella was opened again while its setup finishes");
             g_reopened = 1;
@@ -2857,29 +3009,56 @@ static void ui_listen(void) {
     free(path);
 }
 
-/* focus: Stella itself comes forward (a plain reopen); else the launcher's window. */
+/* focus: Stella itself comes forward (a plain reopen, with the stella:// links this launch was
+ * opened with); else the launcher's window. */
 static void ask_running_launcher_to_show(int focus) {
     struct sockaddr_un addr;
     char *path = socket_path();
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0), connected = 0;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     if (fd >= 0 && strlen(path) < sizeof(addr.sun_path)) {
+        /* A launcher that has just taken the lock listens a moment later (and one relaunching
+         * itself under systemd hands the lock on): links wait for it, up to 5 seconds. */
+        double deadline = now_seconds() + (focus && open_url_waiting() ? 5.0 : 0);
         strcpy(addr.sun_path, path);
-        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+        for (;;) {
+            if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) { connected = 1; break; }
+            if (now_seconds() >= deadline) break;
+            g_usleep(100000);
+            close(fd);
+            if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) break;
+        }
+        if (connected) {
             char ask = focus ? 'f' : 'w';
             if (write(fd, &ask, 1) != 1) LOG("launcher: could not ask the running launcher (%s)", strerror(errno));
             /* This launch's activation token lets the running Stella take the focus the compositor
              * gave this launch (Wayland gives it only to the process the user started). */
             if (focus) {
                 const char *token = getenv("XDG_ACTIVATION_TOKEN");
+                char *url;
+                int links = 0;
                 if (!token || !*token) token = getenv("DESKTOP_STARTUP_ID");
                 if (token && valid_activation_token(token)) {
                     char line[sizeof(g_focus_token) + 1];
                     int n = snprintf(line, sizeof(line), "%s\n", token);
                     if (n > 0 && write(fd, line, (size_t)n) != n) LOG("launcher: could not pass the activation token (%s)", strerror(errno));
+                } else if (open_url_waiting() && write(fd, "\n", 1) != 1) {
+                    LOG("launcher: could not ask the running launcher (%s)", strerror(errno));
                 }
+                /* The links follow the token's line, one a line; the running launcher reads to the end. */
+                while ((url = open_url_take())) {
+                    char *line = xasprintf("%s\n", url);
+                    size_t n = strlen(line);
+                    if (write(fd, line, n) == (ssize_t)n) links++;
+                    else LOG("launcher: could not pass a stella:// link (%s)", strerror(errno));
+                    free(line);
+                    free(url);
+                }
+                if (links) LOG("launcher: handed %d stella:// link%s to the running launcher", links, links == 1 ? "" : "s");
             }
+        } else if (open_url_waiting()) {
+            LOG("launcher: no running launcher answered; the stella:// link is dropped");
             LOG("launcher: asked the running launcher to %s", focus ? "bring Stella forward" : "show");
         }
     }
@@ -4267,8 +4446,202 @@ out:
 
 static int probe_version(const char *binary);
 
+#define LINK_MIME "x-scheme-handler/stella"
+#define DESKTOP_ID "stella.desktop"
+
+/* Where mimeapps.list names the first handler for stella:// links ([Default Applications]):
+ * 1 with *handler set (the caller frees it) when it names one; else 0, with *line_at and *line_end
+ * the key's line when its value is empty and *after_header just past the section's header. */
+static int mimeapps_scan(const char *text, char **handler, const char **line_at, const char **line_end,
+                         const char **after_header) {
+    const char *p;
+    size_t key_len = strlen(LINK_MIME);
+    int in_defaults = 0;
+    *handler = NULL;
+    *line_at = *line_end = *after_header = NULL;
+    for (p = text; p && *p;) {
+        const char *end = strchr(p, '\n'), *next = end ? end + 1 : p + strlen(p), *q = p;
+        if (!end) end = p + strlen(p);
+        while (q < end && (*q == ' ' || *q == '\t')) q++;
+        if (*q == '[') {
+            in_defaults = !strncmp(q, "[Default Applications]", 22);
+            if (in_defaults && !*after_header) *after_header = next;
+        } else if (in_defaults && !strncmp(q, LINK_MIME, key_len)) {
+            const char *v = q + key_len;
+            while (v < end && (*v == ' ' || *v == '\t')) v++;
+            if (v < end && *v == '=') {
+                const char *first = v + 1, *stop;
+                while (first < end && (*first == ' ' || *first == '\t')) first++;
+                stop = first;
+                while (stop < end && *stop != ';' && *stop != ' ' && *stop != '\t' && *stop != '\r') stop++;
+                if (stop > first) {
+                    *handler = g_strndup(first, (gsize)(stop - first));
+                    return 1;
+                }
+                *line_at = p;
+                *line_end = next;
+            }
+        }
+        p = next;
+    }
+    return 0;
+}
+
+/* The mimeapps.list files after the user's own, in the spec's lookup order: the desktop's own
+ * lists first in each folder, then the plain one. */
+static void mimeapps_lookup_paths(StrList *paths, const char *user_dir) {
+    const char *current = getenv("XDG_CURRENT_DESKTOP"), *home = getenv("HOME");
+    const char *config_dirs = getenv("XDG_CONFIG_DIRS"), *data_home = getenv("XDG_DATA_HOME"),
+               *data_dirs = getenv("XDG_DATA_DIRS");
+    StrList dirs = {0}, names = {0};
+    char **split, **s;
+    size_t i, j;
+    sl_push(&dirs, user_dir);
+    split = g_strsplit(config_dirs && *config_dirs ? config_dirs : "/etc/xdg", ":", -1);
+    for (s = split; *s; s++) if (**s) sl_push(&dirs, *s);
+    g_strfreev(split);
+    {
+        char *apps = data_home && *data_home ? xasprintf("%s/applications", data_home)
+                                             : xasprintf("%s/.local/share/applications", home && *home ? home : "/tmp");
+        sl_push(&dirs, apps);
+        free(apps);
+    }
+    split = g_strsplit(data_dirs && *data_dirs ? data_dirs : "/usr/local/share:/usr/share", ":", -1);
+    for (s = split; *s; s++) {
+        if (**s) {
+            char *apps = xasprintf("%s/applications", *s);
+            sl_push(&dirs, apps);
+            free(apps);
+        }
+    }
+    g_strfreev(split);
+    split = g_strsplit(current ? current : "", ":", -1);
+    for (s = split; *s; s++) {
+        if (**s) {
+            char *lower = g_ascii_strdown(*s, -1), *name = xasprintf("%s-mimeapps.list", lower);
+            sl_push(&names, name);
+            free(name);
+            g_free(lower);
+        }
+    }
+    g_strfreev(split);
+    sl_push(&names, "mimeapps.list");
+    for (i = 0; i < dirs.count; i++) {
+        for (j = 0; j < names.count; j++) {
+            char *path;
+            /* The user's own mimeapps.list is the one this reads and changes. */
+            if (i == 0 && j == names.count - 1) continue;
+            path = xasprintf("%s/%s", dirs.items[i], names.items[j]);
+            sl_push(paths, path);
+            free(path);
+        }
+    }
+    sl_free(&dirs);
+    sl_free(&names);
+}
+
+/* Makes this install's desktop entry the handler for stella:// links in the user's
+ * mimeapps.list (what xdg-open, GIO and browsers ask), unless a mimeapps.list already names
+ * one: what another install of Stella (a package, a development build) or the user set stays. */
+static void register_link_handler(void) {
+    const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+    char *dir = config && *config ? xstrdup(config) : xasprintf("%s/.config", home && *home ? home : "/tmp");
+    char *path = xasprintf("%s/mimeapps.list", dir), *target = NULL, *text = NULL, *out = NULL, *handler = NULL;
+    const char *line_at, *line_end, *after_header, *named_in = NULL;
+    size_t len = 0, i;
+    struct stat st;
+    mode_t mode = 0644;
+    StrList others = {0};
+    /* A mimeapps.list kept elsewhere (dotfiles) and linked here: the file it names changes. */
+    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
+        target = realpath(path, NULL);
+        if (!target) {
+            LOG("install: %s links to a file that can't be opened (%s); not registering stella:// links", path,
+                strerror(errno));
+            goto out;
+        }
+    }
+    text = read_file(target ? target : path, &len);
+    if (!text && errno != ENOENT) {
+        LOG("install: %s can't be read (%s); not registering stella:// links", path, strerror(errno));
+        goto out;
+    }
+    if (text && strlen(text) != len) {
+        LOG("install: %s isn't text; not registering stella:// links", path);
+        goto out;
+    }
+    if (mimeapps_scan(text, &handler, &line_at, &line_end, &after_header)) {
+        named_in = path;
+    } else {
+        mimeapps_lookup_paths(&others, dir);
+        for (i = 0; i < others.count && !handler; i++) {
+            char *other = read_file(others.items[i], NULL);
+            const char *a, *b, *c;
+            if (other && mimeapps_scan(other, &handler, &a, &b, &c)) named_in = others.items[i];
+            free(other);
+        }
+    }
+    if (handler) {
+        if (strcmp(handler, DESKTOP_ID) != 0)
+            LOG("install: stella:// links open %s (%s), which isn't this install; leaving it", handler, named_in);
+        goto out;
+    }
+    if (line_at) {
+        /* An empty default: this entry takes its place. */
+        out = xasprintf("%.*s" LINK_MIME "=" DESKTOP_ID "\n%s", (int)(line_at - text), text, line_end);
+    } else if (after_header) {
+        /* A header on the file's last line, without its newline. */
+        int newline = after_header == text + len && len && text[len - 1] != '\n';
+        out = xasprintf("%.*s%s" LINK_MIME "=" DESKTOP_ID "\n%s", (int)(after_header - text), text,
+                        newline ? "\n" : "", after_header);
+    } else {
+        int newline = len && text[len - 1] != '\n';
+        out = xasprintf("%s%s%s[Default Applications]\n" LINK_MIME "=" DESKTOP_ID "\n", text ? text : "",
+                        newline ? "\n" : "", len ? "\n" : "");
+    }
+    if (text && stat(target ? target : path, &st) == 0) mode = st.st_mode & 07777;
+    if (!text) mkdirs(dir, 0755);
+    if (write_file_atomic(target ? target : path, out, strlen(out), mode) == 0)
+        LOG("install: stella:// links open %s (%s)", DESKTOP_ID, target ? target : path);
+    else
+        LOG("install: could not register stella:// links in %s: %s", target ? target : path, strerror(errno));
+out:
+    sl_free(&others);
+    g_free(handler);
+    free(out);
+    free(target);
+    free(text);
+    free(path);
+    free(dir);
+}
+
+/* The launcher's path as the program in an Exec key: bare unless it has a character the Desktop
+ * Entry spec reserves. xdg-open's own lookup (every desktop without its own opener: Hyprland,
+ * Sway, i3) takes the key's first word as written, quotes and all, so a quoted path there is a
+ * program it can't find and stella:// links go to the browser instead. */
+static char *desktop_exec_program(const char *path) {
+    const char *p;
+    char *out = malloc(strlen(path) * 4 + 3), *o = out;
+    int quote = 0;
+    if (!out) abort();
+    for (p = path; *p; p++)
+        if (strchr(" \t\n\"'\\><~|&;$*?#()`", *p)) quote = 1;
+    if (quote) *o++ = '"';
+    for (p = path; *p; p++) {
+        if (*p == '%') *o++ = '%';
+        /* Escaped for the quoting (a backslash), then that backslash again as a string value. */
+        else if (quote && (*p == '"' || *p == '`' || *p == '$')) { *o++ = '\\'; *o++ = '\\'; }
+        else if (quote && *p == '\\') { *o++ = '\\'; *o++ = '\\'; *o++ = '\\'; }
+        *o++ = *p;
+    }
+    if (quote) *o++ = '"';
+    *o = 0;
+    return out;
+}
+
 static void install_desktop_entry(void) {
-    char self[PATH_MAX], *installed, *apps, *entry_path, *entry, *old_entry, *icon_src, *icon, *existing;
+    char self[PATH_MAX], *installed, *apps, *entry_path, *entry, *old_entry, *older_entry, *icon_src, *icon, *existing;
+    char *program;
     const char *xdg = getenv("XDG_DATA_HOME"), *packaged = getenv("STELLA_LAUNCHER_PACKAGED");
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (n <= 0) return;
@@ -4285,8 +4658,10 @@ static void install_desktop_entry(void) {
     apps = xdg && *xdg ? xasprintf("%s/applications", xdg)
                        : xasprintf("%s/.local/share/applications", getenv("HOME") ? getenv("HOME") : "/tmp");
     mkdirs(apps, 0755);
-    entry_path = xasprintf("%s/stella.desktop", apps);
-    entry = xasprintf(
+    entry_path = xasprintf("%s/" DESKTOP_ID, apps);
+    /* The entries before this one (without the recovery action, then without stella:// links):
+     * a packaged install removes any of them. */
+    older_entry = xasprintf(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=Stella\n"
@@ -4298,28 +4673,63 @@ static void install_desktop_entry(void) {
         "StartupWMClass=Stella\n"
         "StartupNotify=true\n",
         installed, icon);
-    /* The entry before it had the recovery action: a packaged install removes either. */
-    old_entry = entry;
-    entry = xasprintf("%s"
-                      "Actions=recovery;\n"
-                      "\n"
-                      "[Desktop Action recovery]\n"
-                      "Name=Open the launcher (recovery)\n"
-                      "Exec=\"%s\" --recovery\n",
-                      old_entry, installed);
+    old_entry = xasprintf("%s"
+                          "Actions=recovery;\n"
+                          "\n"
+                          "[Desktop Action recovery]\n"
+                          "Name=Open the launcher (recovery)\n"
+                          "Exec=\"%s\" --recovery\n",
+                          older_entry, installed);
+    /* %u: a stella:// link the entry is opened with (MimeType) comes as the launcher's argument. */
+    program = desktop_exec_program(installed);
+    entry = xasprintf(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Stella\n"
+        "Comment=Your personal AI assistant\n"
+        "Exec=%s %%u\n"
+        "Icon=%s\n"
+        "Terminal=false\n"
+        "Categories=Utility;\n"
+        "MimeType=" LINK_MIME ";\n"
+        "StartupWMClass=Stella\n"
+        "StartupNotify=true\n"
+        "Actions=recovery;\n"
+        "\n"
+        "[Desktop Action recovery]\n"
+        "Name=Open the launcher (recovery)\n"
+        "Exec=%s --recovery\n",
+        program, icon, program);
+    free(program);
     existing = read_file(entry_path, NULL);
     if (packaged && *packaged && strcmp(packaged, "0") != 0) {
-        if (existing && (strcmp(existing, entry) == 0 || strcmp(existing, old_entry) == 0) && unlink(entry_path) == 0)
+        if (existing &&
+            (strcmp(existing, entry) == 0 || strcmp(existing, old_entry) == 0 || strcmp(existing, older_entry) == 0) &&
+            unlink(entry_path) == 0)
             LOG("install: packaged; removed %s", entry_path);
     } else {
+        int entry_ok = existing && strcmp(existing, entry) == 0;
         if (file_exists(icon_src)) copy_file(icon_src, icon, 0644);
-        if (!existing || strcmp(existing, entry) != 0) {
-            if (write_file_atomic(entry_path, entry, strlen(entry), 0644) == 0) LOG("install: wrote %s", entry_path);
+        if (!entry_ok) {
+            if (write_file_atomic(entry_path, entry, strlen(entry), 0644) == 0) {
+                entry_ok = 1;
+                char *argv[] = {"update-desktop-database", "-q", apps, NULL};
+                CmdResult r;
+                LOG("install: wrote %s", entry_path);
+                /* The MIME cache in that folder, where there is the tool for it (GIO reads the
+                 * entries themselves; xdg-mime falls back to the cache). */
+                if (run_cmd(argv, NULL, environ, NULL, 10, &r) == 0 && (r.timed_out || r.code != 0))
+                    LOG("install: update-desktop-database exited %d", r.code);
+                cmd_free(&r);
+            }
         }
+        /* Only for this entry as written: a default naming a missing or older entry opens nothing. */
+        if (entry_ok) register_link_handler();
     }
     free(existing);
     free(entry);
     free(old_entry);
+    free(older_entry);
     free(entry_path);
     free(apps);
     free(icon);
@@ -4826,7 +5236,7 @@ static Electron *electron_spawn(const char *executable, char **err) {
     posix_spawnattr_t attr;
     sigset_t none, all;
     StrList argv = {0}, env = electron_environment();
-    char *stamp;
+    char *stamp, *link = NULL;
 
     e->chan = e->out = -1;
     log_trim(P.electron_log);
@@ -4867,6 +5277,9 @@ static Electron *electron_spawn(const char *executable, char **err) {
             sl_push(&argv, "--no-sandbox");
         }
     }
+    /* A stella:// link waiting for Stella goes with this start: the engine passes its arguments
+     * to Stella (and hands launch links to on_open_url), Electron reads its own. */
+    if ((link = open_url_take())) sl_push(&argv, link);
 
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
@@ -4887,6 +5300,14 @@ static Electron *electron_spawn(const char *executable, char **err) {
     close(child_chan);
     sl_free(&argv);
     sl_free(&env);
+    if (link) {
+        if (rc == 0) {
+            LOG("supervisor: a stella:// link goes with this start");
+            free(link);
+        } else {
+            open_url_requeue(link);
+        }
+    }
     if (rc != 0) {
         *err = xasprintf("posix_spawn %s: %s", executable, strerror(rc));
         close(outp[0]);
@@ -4901,9 +5322,10 @@ static Electron *electron_spawn(const char *executable, char **err) {
     return e;
 }
 
-static void electron_send(Electron *e, const char *json_line) {
+/* 0 once the whole line is written. */
+static int electron_send(Electron *e, const char *json_line) {
     size_t len = strlen(json_line), off = 0;
-    if (e->chan < 0) return;
+    if (e->chan < 0) return -1;
     while (off < len) {
         ssize_t w = send(e->chan, json_line + off, len - off, MSG_NOSIGNAL);
         if (w <= 0) {
@@ -4912,6 +5334,7 @@ static void electron_send(Electron *e, const char *json_line) {
         }
         off += (size_t)w;
     }
+    return off == len ? 0 : -1;
 }
 
 static void electron_terminate(Electron *e) {
@@ -5092,7 +5515,7 @@ static Outcome supervise(const char *electron_bin) {
     double timers[T_COUNT] = {0};
     double ready_at = 0, now;
     char *pending_reason = NULL;
-    int quit_requested = 0, announced = 0, announced_code = 0, exited = 0;
+    int quit_requested = 0, announced = 0, announced_code = 0, exited = 0, links_due;
     /* Stella said its exit before ready is meant (a second launch it handed to the Stella already running). */
     int expected_exit = 0;
     /* Someone shut Stella down (the window's Shut down, or a quit signal to this launcher): that
@@ -5242,20 +5665,29 @@ static Outcome supervise(const char *electron_bin) {
         }
 
         now = now_seconds();
-        if (g_atomic_int_get(&g_focus)) {
-            char token[sizeof(g_focus_token)];
+        /* Links wait for ready (ones that arrived while Stella started, or a second one with this
+         * start), then go one "focus" each. */
+        links_due = ready_at && !pending_reason && !announced && !quit_requested && !g_shutdown;
+        if (g_atomic_int_get(&g_focus) || (links_due && open_url_waiting())) {
+            char token[sizeof(g_focus_token)], *url = links_due ? open_url_take() : NULL, *line;
+            char *quoted_url = url ? mj_quote(url) : NULL;
             g_mutex_lock(&g_focus_lock);
             g_atomic_int_set(&g_focus, 0);
             memcpy(token, g_focus_token, sizeof(token));
             g_focus_token[0] = 0;
             g_mutex_unlock(&g_focus_lock);
-            if (token[0]) {
-                char line[sizeof(token) + 32];
-                snprintf(line, sizeof(line), "{\"op\":\"focus\",\"token\":\"%s\"}\n", token);
-                electron_send(e, line);
+            /* The token passed valid_activation_token: nothing in it needs quoting. */
+            line = xasprintf("{\"op\":\"focus\"%s%s%s%s%s}\n", token[0] ? ",\"token\":\"" : "", token,
+                             token[0] ? "\"" : "", quoted_url ? ",\"url\":" : "", quoted_url ? quoted_url : "");
+            if (electron_send(e, line) == 0 || !url) {
+                if (url) LOG("supervisor: a stella:// link goes to %s", child);
+                free(url);
             } else {
-                electron_send(e, "{\"op\":\"focus\"}\n");
+                /* The channel closed under it: the link waits for the next start. */
+                open_url_requeue(url);
             }
+            free(line);
+            free(quoted_url);
             /* A Stella from before "focus" doesn't answer: the window shows instead. */
             timers[T_FOCUS] = now + 1.5;
         }
@@ -6466,8 +6898,12 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
         if (strncmp(*e, "STELLA_LAUNCHER_LOCK_FD=", 24) && strncmp(*e, "STELLA_LAUNCHER_TRIAL_FD=", 25)) sl_push(&env, *e);
     sl_push(&env, "STELLA_LAUNCHER_LOCK_FD=3");
     sl_push(&env, "STELLA_LAUNCHER_TRIAL_FD=4");
+    open_urls_env(&env);
     {
-        char *argv[] = {(char *)slot, "--start", show ? "--show" : NULL, NULL};
+        StrList args = {0};
+        sl_push(&args, slot);
+        sl_push(&args, "--start");
+        if (show) sl_push(&args, "--show");
         posix_spawn_file_actions_init(&fa);
         posix_spawn_file_actions_adddup2(&fa, lock_dup, 3);
         posix_spawn_file_actions_adddup2(&fa, pipe_dup, 4);
@@ -6480,9 +6916,10 @@ static int trial_run(const char *slot, int version, const struct stat *slot_st, 
         /* What the candidate starts stays this launcher's to stop if the candidate dies. */
         prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
         g_trial_running = 1;
-        rc = posix_spawn(&pid, slot, &fa, &attr, argv, env.items);
+        rc = posix_spawn(&pid, slot, &fa, &attr, args.items, env.items);
         posix_spawn_file_actions_destroy(&fa);
         posix_spawnattr_destroy(&attr);
+        sl_free(&args);
     }
     close(lock_dup);
     close(pipe_dup);
@@ -6675,10 +7112,24 @@ static void hand_over_if_updated(int show) {
     }
     {
         char *installed = installed_launcher();
-        char *argv[] = {installed, "--start", show ? "--show" : NULL, NULL};
+        StrList args = {0}, links = {0};
+        size_t k;
+        sl_push(&args, installed);
+        sl_push(&args, "--start");
+        if (show) sl_push(&args, "--show");
+        open_urls_env(&links);
+        for (k = 0; k < links.count; k++) {
+            char *eq = strchr(links.items[k], '=');
+            *eq = 0;
+            setenv(links.items[k], eq + 1, 1);
+        }
         LOG("update: handing over to %d", version);
-        execv(installed, argv);
+        execv(installed, args.items);
         LOG("update: could not start %s: %s", installed, strerror(errno));
+        /* Each item is NAME, cut at its '=' above. */
+        for (k = 0; k < links.count; k++) unsetenv(links.items[k]);
+        sl_free(&links);
+        sl_free(&args);
         free(installed);
     }
 }
@@ -9033,9 +9484,21 @@ static int rttime_relaunch(int argc, char **argv) {
         free(arg);
     }
     sl_push(&args, "--setenv=" RTTIME_RELAUNCHED_ENV "=1");
+    {
+        StrList links = {0};
+        size_t k;
+        open_urls_env(&links);
+        for (k = 0; k < links.count; k++) {
+            arg = xasprintf("--setenv=%s", links.items[k]);
+            sl_push(&args, arg);
+            free(arg);
+        }
+        sl_free(&links);
+    }
     sl_push(&args, "--");
     sl_push(&args, exe);
-    for (i = 1; i < argc; i++) sl_push(&args, argv[i]);
+    /* Empty: a stella:// link, passed in the environment above. */
+    for (i = 1; i < argc; i++) if (*argv[i]) sl_push(&args, argv[i]);
     ok = run_cmd(args.items, NULL, environ, NULL, 30, &r) == 0 && !r.timed_out && r.code == 0;
     if (ok) {
         LOG("launcher: started again as app-stella-launcher-%d.service with the user's systemd limits", (int)getpid());
@@ -9129,13 +9592,14 @@ static gpointer worker(gpointer data) {
 }
 
 int main(int argc, char **argv) {
-    int lock_fd, gl_unset;
+    int lock_fd, gl_unset, links;
     struct sigaction sa;
 
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         printf("%d\n", LAUNCHER_VERSION);
         return 0;
     }
+    links = take_links(argc, argv);
     paths_resolve();
     g_own_exe_known = stat("/proc/self/exe", &g_own_exe) == 0;
     mkdirs(P.logs, 0755);
@@ -9145,6 +9609,7 @@ int main(int argc, char **argv) {
     log_file = fopen(P.launcher_log, "a");
     if (log_file) fcntl(fileno(log_file), F_SETFD, FD_CLOEXEC);
     parse_options(argc, argv);
+    if (links) LOG("launcher: opened with %d stella:// link%s", links, links == 1 ? "" : "s");
 
     lock_fd = trial_adopt();
     if (lock_fd < 0) lock_fd = open(P.lock_file, O_CREAT | O_RDWR | O_CLOEXEC, 0600);

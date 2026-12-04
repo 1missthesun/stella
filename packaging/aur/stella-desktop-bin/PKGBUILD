@@ -36,7 +36,7 @@ source_aarch64=("stella-launcher-${pkgver}-aarch64::${_base}/stella-launcher-lin
 sha256sums=('c8a003e80acb3d1d3be7b6cbd09646d6a6df882be9df7b3fa3e66566e1dd6dbc'
             '7cff97ff5a6830846cd387cc703f67630293de498b0d6e45a4df38518f16206c'
             'b2f5794f1c5d880e5e1fd3c3570940252e8942cbb5831319eb9bc056b8fbde22'
-            'ef601514393aa1674bb2cfc4dcea36d5b1c7d46f4d84ed704eef84cf037feb89')
+            '69f7560400716c7a3f6c080f6d8e8f4cc385f7492d0f59668ae73f29bc933b5f')
 sha256sums_x86_64=('27cf9b2d442b46c535a1be292d6ed417af85e79d73fee8476ce823efb0f77ddb')
 sha256sums_aarch64=('6d4c3fb69920568ca408227347620fa27813f6f8d7c1877d8ec816fc0245ff7b')
 

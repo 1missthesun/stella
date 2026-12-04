@@ -98,8 +98,12 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
     button.showsMenuAsPrimaryAction = true
     // SwiftUI's `Menu` label disappears into the menu and comes back out of it as it closes: UIKit
     // morphs a picture of the drawn button (`preview`), while TS hides the drawn one
-    // (`phone.menuAnchor`) until the menu has gone back into it.
+    // (`phone.menuAnchor`) until the menu starts going back into it.
     button.preview = view.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
+    // The drawn button comes back the moment the menu starts going (`willEndFor`): the menu has
+    // left the screen well before UIKit's dismiss animator completes (about a second later on an
+    // iPhone), and waiting for that left a blank where the button was.
+    button.onClosing = { [weak self, weak button] in self?.reveal(button) }
     button.onEnd = { [weak self, weak button] in
       guard let self else { return }
       if self.anchor === button { self.anchor = nil }
@@ -116,11 +120,18 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
   }
   private var anchor: MenuAnchor?
 
-  /// The drawn button comes back (`phone.menuAnchor`), then its picture goes once it's drawn.
+  /// The drawn button comes back (`phone.menuAnchor`), once per menu.
+  private func reveal(_ button: MenuAnchor?) {
+    guard let button, !button.revealed else { return }
+    button.revealed = true
+    PhoneRequests.event("menuAnchor", ["open": false])
+  }
+
+  /// The drawn button comes back if it hasn't yet, then its picture goes once it's drawn.
   private func release(_ button: MenuAnchor?) {
     guard let button, !button.released else { return }
     button.released = true
-    PhoneRequests.event("menuAnchor", ["open": false])
+    reveal(button)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { button.removeFromSuperview() }
   }
 
@@ -198,7 +209,10 @@ final class Menus: NSObject, UIEditMenuInteractionDelegate {
 
 /// The invisible button a `rect` menu opens from: says when its menu has closed, picked or not.
 final class MenuAnchor: UIButton {
+  /// The menu started closing (`willEndFor`); `onEnd` follows when UIKit's animator completes.
+  var onClosing: (() -> Void)?
   var onEnd: (() -> Void)?
+  var revealed = false
   var released = false
   /// What the menu grows out of and goes back into: the drawn button as it was, so nothing stays
   /// behind in its place (UIKit would only dim the button's own content).
@@ -220,6 +234,7 @@ final class MenuAnchor: UIButton {
   }
   override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
     super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+    onClosing?()
     if let animator {
       animator.addCompletion { [weak self] in self?.onEnd?() }
     } else {

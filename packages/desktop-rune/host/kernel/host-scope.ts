@@ -452,7 +452,9 @@ export class HostGenerationScope {
         if (typeof value === "function") {
           let cached = boundMethods.get(prop);
           if (!cached || cached.raw !== value) {
-            cached = { raw: value, bound: value.bind(t) };
+            // Called on the target, and keeping the function's own properties: `bind` would drop
+            // them (`process.hrtime.bigint`, `process.memoryUsage.rss`).
+            cached = { raw: value, bound: new Proxy(value, { apply: (fn, _this, args) => Reflect.apply(fn, t, args) }) };
             boundMethods.set(prop, cached);
           }
           return cached.bound;

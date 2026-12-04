@@ -1,5 +1,6 @@
 import { savedAgeMs, serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { friendlyDeviceName } from "@stella/contracts/device-files";
+import type { UpdateFailureCause, UpdateWaitCause } from "@stella/contracts/telemetry/anonymous-counts";
 import {
   LEGACY_UPSTREAM_BRANCH,
   RUNE_UPSTREAM_BRANCH,
@@ -173,6 +174,11 @@ type AppSourceServiceOptions = {
   agentRunning?: (agent: DispatchedAgent) => Promise<boolean | null>;
   getDeviceId?: () => string | null;
   modelResolve?: ModelResolve;
+  /**
+   * A try at a published version ended without taking it (refused for good, or given up after failing for a while):
+   * for the anonymous update counts. `version` is the published commit.
+   */
+  onUpdateFailed?: (version: string, cause: UpdateFailureCause) => void;
 };
 
 type TakeSource = {
@@ -499,6 +505,23 @@ const failureOf = (error: unknown): { reason: AppSourceFailure; detail?: string 
           }
         : { reason: "unexpected", detail: errorMessage(error) };
 
+/** A failure that refuses a version for good, as the anonymous update counts name it. */
+const updateFailureCause = (reason: AppSourceFailure | undefined): UpdateFailureCause => {
+  switch (reason) {
+    case "nothing":
+    case "unavailable":
+    case "gone":
+      return "refused";
+    case "would-not-start":
+      return "would_not_start";
+    case "taken-back":
+    case "take-back-incomplete":
+      return "taken_back";
+    default:
+      return "other";
+  }
+};
+
 const RECORDING_HOLD_MAX_MS = 20 * 60_000;
 const REPLY_HOLD_MAX_MS = 3 * 60_000;
 const HOST_SWAP_QUIET_WAIT_MS = 30_000;
@@ -731,6 +754,12 @@ export class AppSourceService {
   private readonly wantRetry = new Map<string, number>();
   private versionReady: string | null = null;
   private versionConflicts: AppSourceConflicts | null = null;
+  /**
+   * The published version offered here as last read (a real upstream offer), and how far it is: being prepared, needing a
+   * merge with this computer's changes, ready to go in, or anything else. Read by `updateWait`.
+   */
+  private offeredVersion: string | null = null;
+  private offeredPhase: "preparing" | "merge" | "ready" | "other" = "other";
   // Bounded commit-keyed caches (git commits are immutable; ancestorCache cleared on ref fetches).
   private readonly ancestorCache = new Map<string, boolean>();
   private readonly draftShapeCache = new Map<string, { files: number; restart: boolean; interfaceOnly: boolean }>();
@@ -1514,8 +1543,14 @@ export class AppSourceService {
   }
 
   /** Update pressed here: this version goes onto every computer on the account. */
-  applyUpstream() {
-    return this.exclusive((cwd) => this.startUpstream(cwd, false));
+  async applyUpstream(): Promise<AppSourceActionResult> {
+    const version = this.offeredVersion;
+    const result = await this.exclusive((cwd) => this.startUpstream(cwd, false));
+    // Refused for good (pressed with nothing to take isn't an update that failed): for the anonymous update counts.
+    if (!result.ok && version && result.reason !== "nothing" && !RETRYABLE.has(result.reason ?? "unexpected")) {
+      this.options.onUpdateFailed?.(version, updateFailureCause(result.reason));
+    }
+    return result;
   }
 
   private async startUpstream(cwd: string, auto: boolean) {
@@ -2422,6 +2457,7 @@ export class AppSourceService {
       versions: [...versions].map((version) => version.slice(0, 12)).join(","),
       saved,
     });
+    for (const version of versions) this.options.onUpdateFailed?.(version, "taken_back");
   }
 
   /** Called on Gen N+1 immediately after `swapHostMain` succeeds to settle journal, receipt, runtime & fork. */
@@ -3471,6 +3507,7 @@ export class AppSourceService {
     this.autoVersion = null;
     const version = upstreamOffer?.real ? upstreamOffer.tip : null;
     let preparing: AppSourcePreparing | null = null;
+    let offeredPhase: AppSourceService["offeredPhase"] = "other";
     if (version) {
       const target = await this.updateTarget(cwd, head, version);
       const resolve = await this.resolveLevel(head, version, target.tip);
@@ -3485,6 +3522,7 @@ export class AppSourceService {
         [`version:${version}`],
       );
       if (!ready) preparing = this.preparer.progressFor(head, target.tip);
+      offeredPhase = ready ? "other" : preparing?.merge ? "merge" : "preparing";
       // A clash being merged for an automatic update shows nothing: Update appears once it is ready to go in.
       if (preparing?.merge && this.autoUpdateOn()) preparing = null;
       const record = await this.preparer.peek(head, target.tip);
@@ -3493,9 +3531,11 @@ export class AppSourceService {
         conflicts = this.conflictsToShow(version, record);
         upstreamShown = conflicts !== undefined;
         this.versionConflicts = conflicts ?? null;
+        offeredPhase = "merge";
       } else {
         upstreamShown = ready;
         if (ready && record?.to) this.versionReady = version;
+        if (ready && record?.to) offeredPhase = "ready";
       }
       // A merge made elsewhere (the account's recorded result, or the fork holding it) was checked to bring only this
       // version onto this computer's own (`updateTarget`): once prepared here it goes in like the version itself.
@@ -3613,6 +3653,8 @@ export class AppSourceService {
       });
     }
     this.offeredKeys = offered.map((offer) => offer.key);
+    this.offeredVersion = version;
+    this.offeredPhase = offeredPhase;
     const skipped = skippedNow;
     await this.pruneWanted(cwd, head, intent, drafts, worktrees);
     const arrived =
@@ -3680,6 +3722,7 @@ export class AppSourceService {
     const before = loaded.autoCutShort?.version === version ? loaded.autoCutShort.tries : 0;
     const tries = kept ? before : before + 1;
     const outcome = kept ? "kept" : tries >= AUTO_CUT_SHORT_TRIES ? "given-up" : "retry";
+    if (outcome === "given-up") this.options.onUpdateFailed?.(version, "taken_back");
     if (outcome === "retry") {
       loaded.autoCutShort = { version, tries };
     } else {
@@ -4514,6 +4557,7 @@ export class AppSourceService {
         this.wantRetry.set(label, failures);
         if (givesUp && failures >= AUTO_SHOWN_AFTER_FAILURES) {
           this.wantRetry.delete(label);
+          if (tried.kind === "version") this.options.onUpdateFailed?.(tried.version, "gave_up");
           await this.saveIntent((intent) => {
             intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
           });
@@ -4529,6 +4573,7 @@ export class AppSourceService {
         this.wantTimer.unref?.();
       } else {
         this.wantRetry.delete(label);
+        if (tried.kind === "version") this.options.onUpdateFailed?.(tried.version, updateFailureCause(result.reason));
         // Refused for good: that entry goes, and only it (one asked for since stays).
         await this.saveIntent((intent) => {
           intent.wanted = intent.wanted.filter((entry) => !sameWanted(entry, tried));
@@ -4574,6 +4619,46 @@ export class AppSourceService {
     const version = (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${UPSTREAM_REF}^{commit}`])).stdout.trim();
     if (!version || !(await isAncestor(cwd, version, to))) return;
     await this.noteArrived({ kind: "version", version, from: null, at: Date.now() }, to);
+  }
+
+  /**
+   * For the anonymous update counts: the published version offered here as last read, and why it hasn't gone in yet
+   * (from a fixed list). Null while none is offered (none newer, a developer checkout, or not read yet).
+   */
+  updateWait(): { version: string; cause: UpdateWaitCause } | null {
+    const version = this.offeredVersion;
+    if (!version || !this.options.installed || this.disposed) return null;
+    const intent = this.intent;
+    const wanted = intent ? pendingVersion(intent) : null;
+    const asked = wanted?.version === version ? wanted : null;
+    const offer = this.state.waiting.find(
+      (entry): entry is Extract<AppSourceWaiting, { kind: "version" }> =>
+        entry.kind === "version" && entry.key === `version:${version}`,
+    );
+    const cause = ((): UpdateWaitCause => {
+      if (!asked && !this.autoUpdateOn()) return "auto_off";
+      const label = `version:${version.slice(0, 12)}`;
+      if ((this.autoRetry.get(version)?.failures ?? 0) > 0 || (this.wantRetry.get(label) ?? 0) > 0) return "retrying";
+      if (this.state.merging?.from === "upstream" || asked?.task || offer?.byItself || offer?.conflicts) return "merge";
+      if (this.offeredPhase === "merge" || this.offeredPhase === "preparing") return this.offeredPhase;
+      if (asked || offer?.draft || (this.offeredPhase === "ready" && !intent?.autoDone.includes(version))) {
+        return "quiet_moment";
+      }
+      return "other";
+    })();
+    return { version, cause };
+  }
+
+  /**
+   * No apply is in flight or left unsettled here (HEAD may hold a move that is still checked, and put back if it
+   * fails): what HEAD holds now is what this computer runs and keeps. For the anonymous update counts.
+   */
+  updateSettled(): boolean {
+    const journal = this.applyJournal;
+    // Undefined: not read yet (a move a crash left may still be put back at launch).
+    return (
+      !this.disposed && !this.handoverPending && !this.busy && (journal === null || journal?.phase === "kept")
+    );
   }
 
   private considerAutoUpdate(state: AppSourceState) {
@@ -4738,6 +4823,7 @@ export class AppSourceService {
       }
     } else {
       this.autoRetry.delete(version);
+      if (!result.ok) this.options.onUpdateFailed?.(version, updateFailureCause(result.reason));
       await this.saveIntent((intent) => {
         intent.autoDone = [...intent.autoDone.filter((done) => done !== version), version];
         if (intent.autoTaking === version) intent.autoTaking = null;

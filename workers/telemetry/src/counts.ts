@@ -69,7 +69,7 @@ const readSmallBody = async (request: Request): Promise<string | null> => {
   return new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(bytes);
 };
 
-/** double2 a setup stage's seconds, double3 an install's try (setup_outcome always has its seconds, so the try is always double3). */
+/** double2 a setup stage's seconds or an update outcome's minutes, double3 an install's try (setup_outcome always has its seconds, so the try is always double3). */
 const doublesOf = (item: AnonymousCountItem): number[] => {
   const value = anonymousCountValue(item.event);
   const attempt = anonymousCountAttempt(item.event);

@@ -47,6 +47,7 @@ export const createBaseBootstrapContext = (config) => {
     const state = {
         appReady: false,
         appSourceService: null,
+        updateOutcomes: null,
         updateTransition: null,
         pendingUpdateHold: null,
         relaunchWindow: null,

@@ -1,3 +1,4 @@
+import { isPaidBillingPlan, normalizeBillingPlan, type PaidBillingPlan } from "../billing-plans.js";
 import {
   INSTALL_SOURCE_PLANS,
   isInstallGuideId,
@@ -226,6 +227,88 @@ export const APP_ENGINE_REASONS = [
 ] as const;
 export type AppEngineReason = (typeof APP_ENGINE_REASONS)[number];
 
+/**
+ * How an install's try at a newer published version of Stella stands:
+ * `applied` (the published source it runs moved forward onto it, however it
+ * got there: an automatic update, Update pressed, the launcher), `waiting`
+ * (still not in a day after the install first saw a newer version), `failed`
+ * (a try ended without taking it).
+ */
+export const UPDATE_OUTCOMES = ["applied", "waiting", "failed"] as const;
+export type UpdateOutcome = (typeof UPDATE_OUTCOMES)[number];
+
+/**
+ * Why a newer version is still waiting: automatic updates are off (it waits
+ * for Update), it is ready and waits for a quiet moment or a restart, it needs
+ * a merge with this computer's own changes, it is still being prepared, its
+ * tries keep failing for a while and are retried, or anything else.
+ */
+export const UPDATE_WAIT_CAUSES = ["auto_off", "quiet_moment", "merge", "preparing", "retrying", "other"] as const;
+export type UpdateWaitCause = (typeof UPDATE_WAIT_CAUSES)[number];
+
+/**
+ * Why a try ended without taking the version: refused for good (nothing to
+ * bring in, not available here, gone), it would not start (its packages or
+ * Stella itself failed to start, or the launcher went back from it), it was
+ * taken back after it went in, or it kept failing until Stella gave up taking
+ * it by itself.
+ */
+export const UPDATE_FAILURE_CAUSES = ["refused", "would_not_start", "taken_back", "gave_up", "other"] as const;
+export type UpdateFailureCause = (typeof UPDATE_FAILURE_CAUSES)[number];
+
+/** An update outcome's minutes are capped at 30 days (the counts worker takes nothing older). */
+export const UPDATE_OUTCOME_MAX_MINUTES = 30 * 24 * 60;
+
+export type UpdateOutcomeEvent =
+  | { type: "update_outcome"; from: string; to: string; outcome: "applied"; minutes: number }
+  | { type: "update_outcome"; from: string; to: string; outcome: "waiting"; cause: UpdateWaitCause; minutes: number }
+  | { type: "update_outcome"; from: string; to: string; outcome: "failed"; cause: UpdateFailureCause; minutes: number };
+
+/**
+ * What the signed-in account started paying for: a Stella plan, or `credit`
+ * (credit bought while on Free).
+ */
+export const PLAN_STARTED_PLANS = ["plus", "pro", "max", "credit"] as const;
+export type PlanStartedPlan = (typeof PLAN_STARTED_PLANS)[number];
+
+/**
+ * `started`: this install saw the account it is signed in to go from not
+ * paying to paying. `at_sign_in`: the account was already paying the first
+ * time this install saw it (its sign-in here, or for an install from before
+ * this count, its first look after updating), so an existing customer's new
+ * computer isn't read as a conversion.
+ */
+export const PLAN_STARTED_SEEN = ["started", "at_sign_in"] as const;
+export type PlanStartedSeen = (typeof PLAN_STARTED_SEEN)[number];
+
+/**
+ * Subscription states that pay, as the backend's billing `isPaying` reads them
+ * (workers/cloud-builder/src/owner-store/domains/billing.ts).
+ */
+const PAYING_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set(["active", "trialing", "past_due", "complimentary"]);
+
+/**
+ * What an account's billing status says it pays for, as the backend's
+ * `isPaying` decides it (a paid plan with a paying subscription, or a credit
+ * balance from a purchase), or null when it doesn't pay.
+ */
+export const payingPlanOf = (status: {
+  plan: unknown;
+  subscriptionStatus: unknown;
+  credits?: { balanceUsd?: unknown } | null;
+}): PlanStartedPlan | null => {
+  const plan = normalizeBillingPlan(status.plan);
+  if (
+    isPaidBillingPlan(plan) &&
+    typeof status.subscriptionStatus === "string" &&
+    PAYING_SUBSCRIPTION_STATUSES.has(status.subscriptionStatus)
+  ) {
+    return plan satisfies PaidBillingPlan;
+  }
+  const balance = status.credits?.balanceUsd;
+  return typeof balance === "number" && balance > 0 ? "credit" : null;
+};
+
 export type AnonymousCountEvent =
   | { type: "first_run"; existingInstall: boolean }
   | { type: "engine_chosen"; engine: AnonymousCountEngine }
@@ -266,7 +349,16 @@ export type AnonymousCountEvent =
        * or more"): only on an install's `started`, from launchers that know it.
        */
       attempt?: number;
-    };
+    }
+  /**
+   * An install's try at a newer published version, once per version and
+   * outcome: `from` the published source it ran and `to` the version (both
+   * published commits, 12 hex), with how many minutes since it first saw a
+   * newer version than it runs.
+   */
+  | UpdateOutcomeEvent
+  /** The account this install is signed in to pays (a plan, or credit bought on Free), once per install. */
+  | { type: "plan_started"; plan: PlanStartedPlan; seen: PlanStartedSeen };
 
 /** Events an older telemetry worker refuses; a refused batch is resent without them. */
 export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type"]> = new Set([
@@ -275,6 +367,8 @@ export const ANONYMOUS_COUNT_LATER_EVENTS: ReadonlySet<AnonymousCountEvent["type
   "turn_error_cause",
   "setup_outcome",
   "signed_in",
+  "update_outcome",
+  "plan_started",
 ]);
 
 /**
@@ -299,7 +393,20 @@ export type AnonymousCountRequest =
   | { type: "setup_step"; step: SetupStep }
   | { type: "message_sent" }
   | { type: "turn_error"; kind: TurnErrorKind; cause?: string }
-  | { type: "plan_connected"; plan: InstallSourcePlan };
+  | { type: "plan_connected"; plan: InstallSourcePlan }
+  /**
+   * The signed-in account's billing as the app last read it: `account` is a
+   * one-way hash of its ID made on this computer, kept here only to tell
+   * accounts apart (never sent), `plan` what it pays for (null: nothing).
+   */
+  | { type: "billing_seen"; account: string; plan: PlanStartedPlan | null };
+
+/** A `billing_seen` account: a SHA-256 in hex. */
+export const isBillingAccountHash = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+export const isPlanStartedPlan = (value: unknown): value is PlanStartedPlan =>
+  typeof value === "string" && (PLAN_STARTED_PLANS as readonly string[]).includes(value);
 
 export type AnonymousCountItem = {
   eventId: string;
@@ -363,6 +470,28 @@ export const isTurnErrorKind = (value: unknown): value is TurnErrorKind =>
 
 export const isInstallSourcePlan = (value: unknown): value is InstallSourcePlan =>
   isOneOf(value, INSTALL_SOURCE_PLANS);
+
+const PUBLISHED_SOURCE = /^[0-9a-f]{12}$/;
+
+/** A published Stella source as counts carry it: its commit's first 12 hex digits. */
+export const isPublishedSource = (value: unknown): value is string =>
+  typeof value === "string" && PUBLISHED_SOURCE.test(value);
+
+export const isUpdateOutcomeEvent = (value: unknown): value is UpdateOutcomeEvent =>
+  isRecord(value) &&
+  value.type === "update_outcome" &&
+  hasOnlyKeys(value, ["type", "from", "to", "outcome", "cause", "minutes"]) &&
+  isPublishedSource(value.from) &&
+  isPublishedSource(value.to) &&
+  value.from !== value.to &&
+  isOneOf(value.outcome, UPDATE_OUTCOMES) &&
+  (value.outcome === "applied"
+    ? value.cause === undefined
+    : isOneOf(value.cause, value.outcome === "waiting" ? UPDATE_WAIT_CAUSES : UPDATE_FAILURE_CAUSES)) &&
+  typeof value.minutes === "number" &&
+  Number.isInteger(value.minutes) &&
+  value.minutes >= 0 &&
+  value.minutes <= UPDATE_OUTCOME_MAX_MINUTES;
 
 const isEvent = (value: unknown): value is AnonymousCountEvent => {
   if (!isRecord(value)) return false;
@@ -440,6 +569,14 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
             Number.isInteger(value.attempt) &&
             value.attempt >= 1 &&
             value.attempt <= SETUP_ATTEMPT_MAX))
+      );
+    case "update_outcome":
+      return isUpdateOutcomeEvent(value);
+    case "plan_started":
+      return (
+        hasOnlyKeys(value, ["type", "plan", "seen"]) &&
+        isOneOf(value.plan, PLAN_STARTED_PLANS) &&
+        isOneOf(value.seen, PLAN_STARTED_SEEN)
       );
     default:
       return false;
@@ -539,6 +676,7 @@ export const anonymousCountOnceKey = (event: AnonymousCountEvent): string | null
     case "found_via":
     case "install_source":
     case "signed_in":
+    case "plan_started":
       return event.type;
     case "setup_step":
       return `setup_step:${event.step}`;
@@ -546,6 +684,8 @@ export const anonymousCountOnceKey = (event: AnonymousCountEvent): string | null
       return `plan_connected:${event.plan}`;
     case "day1_message":
       return `day1_message:${event.n}`;
+    case "update_outcome":
+      return `update_outcome:${event.to}:${event.outcome}`;
     default:
       return null;
   }
@@ -578,12 +718,19 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
       return "";
     case "setup_outcome":
       return [event.stage, event.outcome, event.step, event.cause].filter(Boolean).join(":");
+    case "plan_started":
+      return `${event.plan}:${event.seen}`;
+    case "update_outcome":
+      // "applied:94e565cd5882>1a2b3c4d5e6f", "waiting:quiet_moment:94e565cd5882>1a2b3c4d5e6f"
+      return event.outcome === "applied"
+        ? `applied:${event.from}>${event.to}`
+        : `${event.outcome}:${event.cause}:${event.from}>${event.to}`;
   }
 };
 
-/** The event's number beside its time: a setup stage's seconds. */
+/** The event's number beside its time: a setup stage's seconds, an update outcome's minutes. */
 export const anonymousCountValue = (event: AnonymousCountEvent): number | null =>
-  event.type === "setup_outcome" ? event.seconds : null;
+  event.type === "setup_outcome" ? event.seconds : event.type === "update_outcome" ? event.minutes : null;
 
 /** Which try at installing an install's `started` is, when its launcher says. */
 export const anonymousCountAttempt = (event: AnonymousCountEvent): number | null =>

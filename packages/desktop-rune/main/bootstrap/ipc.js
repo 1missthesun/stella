@@ -65,6 +65,7 @@ import { t } from "../services/i18n-service.js";
 import { buildAndUploadWebRenderer } from "../services/app-source/web-renderer.js";
 import { assertHeadSigned, signCommit, signHead } from "../launcher-client.js";
 import { getMainLogger } from "../observability/main-logger.js";
+import { UpdateOutcomes } from "../observability/update-outcomes.js";
 import { startupAppPainted } from "../observability/app-paint.js";
 import { buildBrowserExtensionClientsState, readBrowserExtensionRouting, saveBrowserExtensionRouting, } from "../services/browser-extension-routing-store.js";
 import { openDraftPreview } from "../../host/services/draft-preview.ts";
@@ -491,6 +492,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                     updateTransition.prewarm();
                 }
                 appSourceState.broadcast(getAllWindows(context), next);
+                state.updateOutcomes?.observe();
             },
             isAnyWindowVisible: () => BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
             requestRuntimeRestart: () => state.stellaHostRunner?.requestRuntimeRestart(),
@@ -585,11 +587,26 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 getAuthToken: () => services.authService.getAuthToken(),
                 log: (event, data) => getMainLogger()?.process(event, data),
             }),
+            onUpdateFailed: (version, cause) => state.updateOutcomes?.failed(version, cause),
         });
         state.appSourceService = appSourceService;
         state.processRuntime.registerCleanup("will-quit", "app-source", () => {
             appSourceService.dispose();
         });
+        // The anonymous update counts: only an installed Stella takes published versions (a developer checkout doesn't).
+        if (isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1") {
+            const updateOutcomes = new UpdateOutcomes({
+                stellaDataDirPath: state.stellaDataDirPath ?? config.stellaDataDirPath,
+                stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,
+                updateWait: () => appSourceService.updateWait(),
+                settled: () => appSourceService.updateSettled(),
+                record: (event) => services.anonymousCounts?.recordUpdateOutcome(event) ?? Promise.resolve(),
+                log: (event, data) => getMainLogger()?.process(event, data),
+            });
+            state.updateOutcomes = updateOutcomes;
+            updateOutcomes.start();
+            state.processRuntime.registerCleanup("will-quit", "update-outcomes", () => updateOutcomes.stop());
+        }
     }
     const selfHostApi = createSelfHostApi({
         service: services.selfHostService,

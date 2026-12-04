@@ -21,6 +21,9 @@ import {
   isSetupStep,
   isTurnErrorCause,
   isTurnErrorKind,
+  isUpdateOutcomeEvent,
+  isBillingAccountHash,
+  isPlanStartedPlan,
   anonymousCountOnceKey,
   isAnonymousCountsAck,
   type AnonymousCountEngine,
@@ -32,6 +35,8 @@ import {
   type AnonymousCountRequest,
   type AnonymousCountsBatch,
   type TurnErrorKind,
+  type UpdateOutcomeEvent,
+  type PlanStartedPlan,
   type LinuxDesktop,
   type LinuxSessionType,
 } from "@stella/contracts/telemetry/anonymous-counts";
@@ -54,6 +59,11 @@ type CountsState = {
   day1Messages?: number;
   turnErrorDay?: string;
   turnErrorsThatDay?: number;
+  /**
+   * The accounts this install saw not paying (hashes of their IDs made here, never sent), for `plan_started`:
+   * paying later on that same account is a start, paying on an account first seen paying is not.
+   */
+  billingUnpaidAccounts?: string[];
   queue: AnonymousCountItem[];
   /** The newest intents already merged into this state (their IDs), so a spool file merged twice counts once. */
   applied?: string[];
@@ -87,9 +97,19 @@ type IntentRule =
   | { kind: "new-install-once"; event: AnonymousCountEvent }
   | { kind: "day1"; engine: AnonymousCountEngine }
   | { kind: "turn-error"; errorKind: TurnErrorKind; cause?: string; engine: AnonymousCountEngine }
-  | { kind: "active-day"; event: AnonymousCountEvent };
+  | { kind: "active-day"; event: AnonymousCountEvent }
+  /**
+   * Counted each time it is asked for: its asker keeps which it sent (an update
+   * outcome, by update-outcomes.ts), and the counts ledger keeps it once by its
+   * once key, so a resend never counts twice.
+   */
+  | { kind: "each"; event: AnonymousCountEvent }
+  /** The signed-in account's billing as last read (see `billing_seen`): counts `plan_started` once per install. */
+  | { kind: "billing"; account: string; plan: PlanStartedPlan | null };
 
 const DAY_MS = 24 * 60 * 60_000;
+/** How many accounts seen not paying the counts state remembers, for `plan_started`. */
+const MAX_UNPAID_ACCOUNTS = 10;
 
 /** A Linux install's session type and desktop for its `active_day`: names from fixed lists only. */
 const linuxSession = (): { session: LinuxSessionType; desktop: LinuxDesktop } | null => {
@@ -351,6 +371,24 @@ const applyIntent = (state: CountsState, intent: Intent): boolean => {
       push(intent.id, rule.event);
       return true;
     }
+    case "each":
+      push(intent.id, rule.event);
+      return true;
+    case "billing": {
+      if (state.recorded.plan_started) return false;
+      const unpaid = state.billingUnpaidAccounts ?? [];
+      if (!rule.plan) {
+        if (!unpaid.includes(rule.account)) state.billingUnpaidAccounts = [...unpaid, rule.account].slice(-MAX_UNPAID_ACCOUNTS);
+        return false;
+      }
+      const seen = unpaid.includes(rule.account) ? "started" : "at_sign_in";
+      state.recorded.plan_started = true;
+      delete state.billingUnpaidAccounts;
+      push(intent.id, { type: "plan_started", plan: rule.plan, seen });
+      return true;
+    }
+    default:
+      return false;
   }
 };
 
@@ -619,6 +657,17 @@ export class AnonymousCounts {
   }
 
   /**
+   * How a try at a newer published version stands (update-outcomes.ts decides
+   * when, and sends each version and outcome once). Resolves once it is written
+   * down here (or not counted: counts off, or not a valid outcome).
+   */
+  async recordUpdateOutcome(event: UpdateOutcomeEvent): Promise<void> {
+    if (!this.active() || !isUpdateOutcomeEvent(event)) return;
+    const queued = await this.note(() => [...this.firstRunIntents(), this.intent({ kind: "each", event })]);
+    if (queued) void this.flush();
+  }
+
+  /**
    * Writes what was asked for to the spool (each call's intents in a file of
    * their own, flushed to disk) and then merges the spool into the counts
    * state. Resolves whether anything new was queued to send.
@@ -687,6 +736,14 @@ export class AnonymousCounts {
           : [];
       case "plan_connected":
         return isInstallSourcePlan(request.plan) ? this.planIntents(request.plan) : [];
+      case "billing_seen": {
+        if (!isBillingAccountHash(request.account)) return [];
+        const plan = isPlanStartedPlan(request.plan) ? request.plan : null;
+        const state = this.state;
+        // Nothing new: already counted, or the same account still not paying.
+        if (state?.recorded.plan_started || (!plan && state?.billingUnpaidAccounts?.includes(request.account))) return [];
+        return [this.intent({ kind: "billing", account: request.account, plan })];
+      }
       case "message_sent": {
         const state = this.state;
         if (state && (state.firstRunAtMs === undefined || Date.now() - state.firstRunAtMs > DAY_MS)) return [];
@@ -938,10 +995,16 @@ export class AnonymousCounts {
     gen: string,
   ): Promise<"retry" | { done: Set<string>; keep: Set<string> }> {
     const ids = batch.events.map((item) => item.eventId);
+    // A worker that reads a batch event by event refuses a count newer than it only by that count's ID: those wait for
+    // a worker that takes them (up to the age the worker takes), as they do with a worker that refuses the whole batch.
+    const later = new Set(
+      batch.events.filter((item) => ANONYMOUS_COUNT_LATER_EVENTS.has(item.event.type)).map((item) => item.eventId),
+    );
     const answered = (result: SendResult & { outcome: "sent" }, sentIds: string[]) => {
       // A worker with the counts ledger answers for each count; one from before it took them all.
       const stored = result.stored ?? new Set(sentIds);
-      const done = new Set([...stored, ...result.rejected].filter((id) => ids.includes(id)));
+      const refused = [...result.rejected].filter((id) => !later.has(id));
+      const done = new Set([...stored, ...refused].filter((id) => ids.includes(id)));
       return { done, keep: new Set(ids.filter((id) => !done.has(id))) };
     };
     let result = await this.send(batch, gen);
@@ -1064,6 +1127,9 @@ export class AnonymousCounts {
         ? { turnErrorsThatDay: parsed.turnErrorsThatDay }
         : {}),
       ...(typeof parsed?.gen === "string" ? { gen: parsed.gen } : {}),
+      ...(Array.isArray(parsed?.billingUnpaidAccounts)
+        ? { billingUnpaidAccounts: parsed.billingUnpaidAccounts.filter(isBillingAccountHash).slice(-MAX_UNPAID_ACCOUNTS) }
+        : {}),
       ...(Array.isArray(parsed?.applied)
         ? { applied: parsed.applied.filter((id): id is string => typeof id === "string").slice(-MAX_APPLIED) }
         : {}),

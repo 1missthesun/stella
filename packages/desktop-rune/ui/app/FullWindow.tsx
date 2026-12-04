@@ -16,6 +16,7 @@ import { CloudHomeSyncBridge } from "@/features/cloud/CloudHomeSyncBridge";
 import { CloudMemoryPreferenceBridge } from "@/features/cloud/CloudMemoryPreferenceBridge";
 import { CloudModelSelectionBridge } from "@/features/cloud/CloudModelSelectionBridge";
 import { TelemetryPreferenceBridge } from "@/features/cloud/TelemetryPreferenceBridge";
+import { PlanStartedBridge } from "@/features/anonymous-counts/PlanStartedBridge";
 import { EmotesPreferenceBridge } from "@/features/emotes/EmotesPreferenceBridge";
 import { SelfHostLayer } from "@/global/self-host/SelfHostLayer";
 import { NearbyRequestLayer } from "../global/devices/NearbyRequestLayer";
@@ -102,6 +103,7 @@ function App() {
         <EmotesPreferenceBridge />
         {platformCapabilities.nativeBridges ? <CloudModelSelectionBridge /> : null}
         {platformCapabilities.nativeBridges ? <TelemetryPreferenceBridge /> : null}
+        {platformCapabilities.nativeBridges ? <PlanStartedBridge /> : null}
         <CloudHomeSyncBridge />
         <UserAskEventsLayer />
         <ViewsAccountBridge />

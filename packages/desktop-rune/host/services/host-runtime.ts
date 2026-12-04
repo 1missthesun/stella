@@ -320,6 +320,7 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
   safe("engine-account-access", () => services.engineAccountAccess?.dispose?.());
   safe("saved-values-sync", () => services.savedValuesSync?.dispose?.());
   safe("memory-sync", () => services.memorySync?.dispose?.());
+  safe("update-outcomes", () => state.updateOutcomes?.stop?.());
   safe("anonymous-counts", () => services.anonymousCounts?.stop?.());
   safe("global-input-hook", () => services.globalInputHook?.dispose?.());
   await safeAsync("telemetry", () => services.telemetry?.close?.({ timeoutMs: 500, send: false }));

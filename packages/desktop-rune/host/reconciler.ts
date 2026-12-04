@@ -900,29 +900,6 @@ function sameData(a: unknown, b: unknown): boolean {
   return keys === 0;
 }
 
-/** Whether two prop values are the same plain data (arrays and plain objects compared by content), so they serialize the same. */
-function sameData(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!sameData(a[i], b[i])) return false;
-    return true;
-  }
-  if (Array.isArray(b)) return false;
-  const proto = Object.getPrototypeOf(a);
-  if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
-  const x = a as Record<string, unknown>;
-  const y = b as Record<string, unknown>;
-  let keys = 0;
-  for (const k in x) {
-    if (!(k in y) || !sameData(x[k], y[k])) return false;
-    keys++;
-  }
-  for (const _ in y) keys--;
-  return keys === 0;
-}
-
 /**
  * Fast path for `commitUpdate`: React hands every host element of a re-rendered component to
  * `commitUpdate` (its props object is new each render), and most render the same data again in

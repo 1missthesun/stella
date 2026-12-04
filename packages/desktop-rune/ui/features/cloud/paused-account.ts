@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { uiState } from "@/platform/ui-state";
-import type { ChatContext } from "@/shared/types/electron";
+import type { ChatContext } from "@/shared/types/desktop";
 import type { MessageMetadata } from "@/features/chat/lib/event-transforms";
 import { pendingPrompts } from "./conversation-outbox";
 import { cloudConversationCacheClient } from "./cloud-conversation-cache-client";

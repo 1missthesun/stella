@@ -10,7 +10,10 @@ import type { SendMessageArgs } from "../streaming/chat-types";
 import type { EventRecord } from "@/features/chat/lib/event-transforms";
 import type { MessageRecord } from "@stella/contracts/local-chat";
 import { resolveComposerContextState } from "../composer-context";
-import { toDisplayAttachments } from "../streaming/message-context";
+import {
+  buildAllLocalAttachments,
+  toDisplayAttachments,
+} from "../streaming/message-context";
 import { prepareSentContext, sentMessageContent } from "../lib/sent-message-content";
 import { rememberSentAttachmentPreviews } from "@/features/cloud/drive-attachment-previews";
 import { useLocalAgentStream } from "../streaming/use-local-agent-stream";
@@ -46,7 +49,7 @@ const buildOptimisticUserEvent = (args: {
   timezone?: string;
   locale?: string;
   metadata?: SendMessageArgs["metadata"];
-  attachments: ReturnType<typeof toDisplayAttachments>;
+  attachments: ReturnType<typeof buildAllLocalAttachments>;
   mode?: string;
   /** The chat's newest record on screen at Send: what was there stays above it. */
   sentAfterSequence?: number;
@@ -88,6 +91,8 @@ export function useStreamingChatCore({
   const reconcileAcceptedUserMessage = useCallback(
     (conversationId: string, optimisticId: string, acceptedId: string) => {
       if (optimisticId === acceptedId) return;
+      // The same bubble under its accepted id keeps the arrival it had, so it doesn't animate in again.
+      carryMessageArrival(optimisticId, acceptedId);
       aliasSentMessageId(acceptedId, optimisticId);
       const sentAfterSequence = sentAfterByIdRef.current.get(optimisticId);
       if (sentAfterSequence !== undefined && !sentPlaces.of(conversationId)?.has(optimisticId)) {
@@ -232,18 +237,12 @@ export function useStreamingChatCore({
       pendingSendRef.current = sendAttempt;
       setIsSending(true);
 
-      const { attachments: pickedAttachments, metadata: messageMetadata } = sentMessageContent(
+      const { attachments, metadata: messageMetadata } = sentMessageContent(
         options.chatContext,
         options.selectedText,
         options.metadata,
         isLocalStorage,
       );
-      // Only a local chat sends these as attachment refs; a cloud chat's go up from its context.
-      const attachments = isLocalStorage ? pickedAttachments : [];
-      // Either way the bubble shows the picked previews from its first frame, and keeps showing
-      // them once the stored message (with its Drive refs) replaces it, rather than thumbnails
-      // popping in above it when they upload.
-      const shownAttachments = toDisplayAttachments(pickedAttachments);
       const platform = getPlatform();
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const requestLocale = locale;
@@ -267,10 +266,13 @@ export function useStreamingChatCore({
         timezone,
         locale: requestLocale,
         ...(messageMetadata ? { metadata: messageMetadata } : {}),
-        attachments: shownAttachments,
+        attachments: toDisplayAttachments(attachments),
       });
 
-      rememberSentAttachmentPreviews(optimisticUserMessageId, shownAttachments);
+      rememberSentAttachmentPreviews(
+        optimisticUserMessageId,
+        toDisplayAttachments(attachments),
+      );
       setOptimisticEvents((current) => [...current, optimisticEvent]);
       setPendingUserMessageId(optimisticUserMessageId);
       options.onClear();

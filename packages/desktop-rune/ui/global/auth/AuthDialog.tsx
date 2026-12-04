@@ -13,6 +13,7 @@ import { startBrowserGoogleSignIn } from "@/global/auth/services/account-connect
 import { refreshAuthSession } from "@/global/auth/services/auth-session";
 import { useT } from "@/shared/i18n";
 import { BrowserSignIn, resetBrowserSignInAutoStart } from "./BrowserSignIn";
+import { nativeSignIn, type NativeSignInResult } from "./native-sign-in";
 
 interface AuthDialogProps {
   open: boolean;
@@ -81,20 +82,21 @@ function SignInChoices({ onDismiss }: { onDismiss: () => void }) {
       <RememberedAccountSignIn hint={hint} account={account} onSignIn={() => setShowMethods(true)} onDismiss={onDismiss} />
     );
   }
-  return <AuthMethods autoStart />;
+  return <AuthMethods autoStart loginHint={hint?.signedOut ? hint.email : null} />;
 }
 
 /**
  * The ways to sign in. The desktop app signs in through the person's own browser (`autoStart`
  * opens it right away, for a dialog someone opened by pressing "Sign in"); the web chat offers
- * Google, a passkey and an emailed link in the page.
+ * Google, a passkey and an emailed link in the page; the phone app signs in with the platform's
+ * own sheets (Google, and Apple where it has it), `loginHint` naming the account it last had.
  */
-export function AuthMethods({ autoStart = false }: { autoStart?: boolean } = {}) {
+export function AuthMethods({ autoStart = false, loginHint = null }: { autoStart?: boolean; loginHint?: string | null } = {}) {
   if (window.desktop) return <BrowserSignIn autoStart={autoStart} />;
-  return <WebAuthMethods />;
+  return <WebAuthMethods loginHint={loginHint} />;
 }
 
-function WebAuthMethods() {
+function WebAuthMethods({ loginHint }: { loginHint: string | null }) {
   const s = useAuthDialog();
   const t = useT();
   return (
@@ -103,7 +105,8 @@ function WebAuthMethods() {
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
         <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSub")}</T>
       </col>
-      <GoogleAuthButton />
+      {nativeSignIn?.apple ? <AppleAuthButton signIn={nativeSignIn.apple} /> : null}
+      <GoogleAuthButton loginHint={loginHint} />
       <PasskeyAuthButton />
       <row {...s.authDialogMethodDivider}>
         <box {...s.authDialogMethodDividerLine} />
@@ -115,8 +118,8 @@ function WebAuthMethods() {
   );
 }
 
-/** Google's page replaces this one; it comes back signed in. */
-function GoogleAuthButton() {
+/** Google's page replaces this one and comes back signed in; on the phone, the system's sheet signs in. */
+function GoogleAuthButton({ loginHint }: { loginHint: string | null }) {
   const s = useAuthDialog();
   const t = useT();
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -125,6 +128,17 @@ function GoogleAuthButton() {
   const handleSignIn = useCallback(async () => {
     setError(null);
     setIsSigningIn(true);
+    if (nativeSignIn) {
+      try {
+        const result = await nativeSignIn.google(loginHint);
+        if ("error" in result) setError(result.error);
+      } catch {
+        setError(t("global.auth.googleStartFailed"));
+      } finally {
+        setIsSigningIn(false);
+      }
+      return;
+    }
     // A message waiting for the sign-in goes with the tab, to send when it comes back signed in.
     stageHeldSendForRedirect();
     try {
@@ -137,7 +151,7 @@ function GoogleAuthButton() {
       setError(t("global.auth.googleStartFailed"));
       setIsSigningIn(false);
     }
-  }, [t]);
+  }, [loginHint, t]);
 
   return (
     <col {...s.authDialogGoogleWrap}>
@@ -185,8 +199,7 @@ function AppleAuthButton({ signIn }: { signIn: () => Promise<NativeSignInResult>
 
 const APPLE_LOGO = '<path fill="currentColor" d="M14.38 9.55c-.02-2.08 1.7-3.09 1.78-3.14-.97-1.42-2.48-1.61-3.01-1.63-1.27-.13-2.5.75-3.14.75-.65 0-1.64-.73-2.7-.71-1.38.02-2.67.82-3.38 2.08-1.46 2.53-.37 6.25 1.03 8.3.7 1 1.52 2.12 2.6 2.08 1.05-.04 1.44-.67 2.7-.67s1.62.67 2.72.65c1.13-.02 1.85-1.01 2.52-2.03.8-1.15 1.13-2.28 1.14-2.34-.03-.01-2.24-.86-2.26-3.34ZM12.32 3.43c.56-.7.94-1.65.84-2.61-.82.04-1.85.57-2.43 1.25-.52.61-.99 1.6-.87 2.52.93.07 1.88-.47 2.46-1.16Z"/>';
 
-/** Passkeys bind to the auth domain, so this only offers itself in the web shell (not the phone app, which signs in natively). */
-/** Passkeys bind to the auth domain, so only the web chat offers them. */
+/** Passkeys bind to the auth domain, so only the web chat offers them (not the phone app, which signs in natively). */
 function PasskeyAuthButton() {
   const s = useAuthDialog();
   const t = useT();
@@ -210,6 +223,7 @@ function PasskeyAuthButton() {
     }
   }, [t]);
 
+  if (nativeSignIn) return null;
   return (
     <col {...s.authDialogGoogleWrap}>
       <Press {...s.authDialogGoogle} onPress={handleSignIn} disabled={isSigningIn} {...((isSigningIn) ? s.authDialogGoogleDisabled : null)}>

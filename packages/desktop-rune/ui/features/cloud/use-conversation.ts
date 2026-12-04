@@ -56,7 +56,6 @@ import {
   remotePendingPrompts,
   REMOTE_OUTBOX_AUTHORITY,
   remoteSendStops,
-  remoteSendsOffered,
   withdrawRemoteSend,
   type CloudConversationOutboxAuthority,
   type PendingCloudTurnSubmission,
@@ -439,6 +438,8 @@ export const useConversation = (
     : null;
   const activeAuthorityKeyRef = useRef(activeAuthorityKey);
   activeAuthorityKeyRef.current = activeAuthorityKey;
+  const dispatchAllowedRef = useRef(!paused);
+  dispatchAllowedRef.current = !paused;
   const attachmentOwner =
     webShell && !remote && authority
       ? attachmentOwnerKey(authority.accountScope, conversationId)
@@ -1046,9 +1047,11 @@ export const useConversation = (
   );
   const cancelTurn = useCallback(
     async (turnId: string): Promise<boolean> => {
+      if (!dispatchAllowedRef.current) return false;
       // Saved until the computer takes it: a link that drops before then sends it again when it's back.
       if (remote) return conversationId ? requestRemoteStop(conversationId, { turnId }) : false;
-      const journalDispatchId = state.records.find(
+      const records = store?.getSnapshot().records ?? IDLE_STATE.records;
+      const journalDispatchId = records.find(
         (record) =>
           record.kind === "message" &&
           record.role === "user" &&
@@ -1075,7 +1078,7 @@ export const useConversation = (
       }
       return store?.cancelTurn(turnId) ?? false;
     },
-    [config.httpOrigin, conversationId, remote, state.records, store],
+    [config.httpOrigin, conversationId, remote, store],
   );
   const loadOlder = useCallback(() => store?.loadOlder() ?? false, [store]);
   const holdReadBack = useCallback(() => store?.holdReadBack() ?? noRelease, [store]);
@@ -1149,6 +1152,11 @@ const classifySendFailure = (
 const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
   const sendAuthority = REMOTE_OUTBOX_AUTHORITY;
   const clientMsgId = entry.clientMsgId;
+  // Only a send still waiting to go, as it is now (not as the caller last saw it): one the computer
+  // took (dispatched) waits for its record, and a stopped one that may have reached it is withdrawn
+  // (withdrawFromComputer), never offered again.
+  const current = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+  if (current?.kind !== "queued" || current.cancelRequested) return;
   if (!remotePendingPrompts.claimDispatch(sendAuthority, clientMsgId)) return;
   const stop = new AbortController();
   remoteSendStops.set(clientMsgId, stop);
@@ -1190,7 +1198,11 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...(entry.submission.context ? { context: entry.submission.context } : {}),
       ...(entry.submission.locale ? { locale: entry.submission.locale } : {}),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, stop.signal, () => remoteSendsOffered.add(clientMsgId));
+    }, stop.signal, () => {
+      // Saved before the request leaves: whatever happens to its answer, it may be on the computer now.
+      remotePendingPrompts.transition(sendAuthority, clientMsgId, { type: "offered" });
+    });
+    notePairedSendAccepted(clientMsgId);
     remotePendingPrompts.transition(
       sendAuthority,
       clientMsgId,
@@ -1198,8 +1210,11 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       { dispatchId: clientMsgId },
     );
   } catch (error) {
-    // Stopped while the computer was away: the message never reached it, so it goes.
-    if (stopped()) {
+    // Stopped before it left (while the computer was away, say): it never reached it, so it goes.
+    // One that left may be on the computer whatever the error: failing keeps its Stop (stopPendingIn),
+    // and withdrawFromComputer asks the computer for its real outcome.
+    const now = remotePendingPrompts.find(sendAuthority, clientMsgId)?.send;
+    if (stopped() && !(now && offeredIn(now))) {
       remotePendingPrompts.drop(sendAuthority, clientMsgId);
       return;
     }
@@ -1208,10 +1223,7 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
       ...classifySendFailure(error),
     });
   } finally {
-    if (remoteSendStops.get(clientMsgId) === stop) {
-      remoteSendStops.delete(clientMsgId);
-      remoteSendsOffered.delete(clientMsgId);
-    }
+    if (remoteSendStops.get(clientMsgId) === stop) remoteSendStops.delete(clientMsgId);
     done();
     // The chain's tail goes only once everything before it settled too: a stopped send finishing
     // ahead of the one it waited on mustn't let a newer message start before that one.
@@ -1220,6 +1232,41 @@ const dispatchToComputer = async (entry: PendingPrompt): Promise<void> => {
     });
     remotePendingPrompts.releaseDispatch(sendAuthority, clientMsgId);
   }
+};
+
+/** Stopped sends being withdrawn from their computer now, by clientMsgId. */
+const remoteWithdrawals = new Set<string>();
+
+/**
+ * A stopped send that may have reached its computer (offered, or taken with its Stop pressed since)
+ * is withdrawn there: the computer refuses it from now on if it never took it, or stops the turn
+ * holding it. The send stays until the computer answers, waiting while it is away.
+ */
+const withdrawFromComputer = async (entry: PendingPrompt): Promise<void> => {
+  const clientMsgId = entry.clientMsgId;
+  const target = entry.submission.requestedConversationId;
+  const link = remoteConversations();
+  if (!link || remoteWithdrawals.has(clientMsgId)) return;
+  const drop = () => remotePendingPrompts.drop(REMOTE_OUTBOX_AUTHORITY, clientMsgId);
+  // Nothing can be asked (no chat, or a link from before withdrawing): it goes, as it did before.
+  if (!target || !link.withdrawTurn) {
+    drop();
+    return;
+  }
+  remoteWithdrawals.add(clientMsgId);
+  let again = false;
+  try {
+    await link.withdrawTurn(target, clientMsgId);
+    drop();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A computer from before it could be asked, or one no longer paired: nothing there can settle it.
+    if (/Unknown request|isn't paired/i.test(message)) drop();
+    else again = true;
+  } finally {
+    remoteWithdrawals.delete(clientMsgId);
+  }
+  if (again) setTimeout(schedulePump, WITHDRAW_RETRY_MS);
 };
 
 /**
@@ -1239,12 +1286,12 @@ const pumpRemoteOutbox = (): void => {
   for (const entry of remotePendingPrompts.getSnapshot()) {
     if (
       entry.accountScope !== REMOTE_OUTBOX_AUTHORITY.accountScope ||
-      entry.ownerGeneration !== REMOTE_OUTBOX_AUTHORITY.ownerGeneration ||
-      entry.send.kind !== "queued"
+      entry.ownerGeneration !== REMOTE_OUTBOX_AUTHORITY.ownerGeneration
     ) {
       continue;
     }
-    void dispatchToComputer(entry);
+    if (stopPendingIn(entry.send) && entry.send.kind !== "admitting") void withdrawFromComputer(entry);
+    else if (entry.send.kind === "queued") void dispatchToComputer(entry);
   }
 };
 

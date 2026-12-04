@@ -40,7 +40,7 @@ import {
   type CloudAttachment,
 } from "./cloud-composer-store";
 import {
-  createActiveCloudUserMessageIds,
+  activeCloudUserMessageIds,
   createJournalMessageProjection,
   mergeCanonicalMessagesWithLocalCache,
   withReleasedAgents,
@@ -50,7 +50,7 @@ import { completeJournalWindowRecords } from "@stella/contracts/conversation-jou
 import { provideLineageSource } from "@/features/chat/services/lineage-messages-store";
 import {
   journalRecordsToCloudActivityEvents,
-  cloudFileEvents,
+  journalRecordsToCloudFileEvents,
   mergeCanonicalCloudEventsWithLocalOverlay,
   nextLocalCloudEventOverlayExpiry,
 } from "./journal-activity-files";
@@ -428,14 +428,14 @@ export function useCloudChatBridge({
       journalConversationId,
       withReleasedAgents(journalAgentsOf(completeRecords), released?.agents),
     );
+    if (remote) noteJournalRecords(completeRecords);
     presentLatestTurnUsageLimit(journalConversationId, completeRecords);
     if (webShell) presentUsageLimitPauses(journalConversationId, completeRecords);
     if (webShell) presentSafeguardBlocks(journalConversationId, completeRecords);
-  }, [completeRecords, enabled, journalAgentsOf, journalConversationId, released, webShell]);
-  const [activeUserIdsOf] = useState(createActiveCloudUserMessageIds);
+  }, [completeRecords, enabled, journalAgentsOf, journalConversationId, released, remote, webShell]);
   const activeUserIds = useMemo(
-    () => activeUserIdsOf(completeRecords),
-    [activeUserIdsOf, completeRecords],
+    () => activeCloudUserMessageIds(completeRecords),
+    [completeRecords],
   );
   const mayUseLocalOverlay = shouldUseLocalCloudOverlay(
     conversation.state.status,
@@ -474,8 +474,8 @@ export function useCloudChatBridge({
     [completeRecords],
   );
   const canonicalFiles = useMemo(
-    () => cloudFileEvents(canonicalActivities),
-    [canonicalActivities],
+    () => journalRecordsToCloudFileEvents(completeRecords),
+    [completeRecords],
   );
   const overlayNowMs = useLocalOverlayClock(
     enabled && mayUseLocalOverlay,
@@ -558,12 +558,6 @@ export function useCloudChatBridge({
   );
   // Once the stored message (with its Drive refs) replaces a pending one, its bubble keeps the
   // tiles it drew from the first frame instead of dropping them until Drive answers.
-  useEffect(() => {
-    for (const event of optimisticEvents) {
-      const attachments = (event.payload as { attachments?: Attachment[] } | undefined)?.attachments;
-      if (attachments?.length) rememberSentAttachmentPreviews(event._id, attachments, { ownsUrls: true });
-    }
-  }, [optimisticEvents]);
   useEffect(() => {
     for (const event of optimisticEvents) {
       const attachments = (event.payload as { attachments?: Attachment[] } | undefined)?.attachments;

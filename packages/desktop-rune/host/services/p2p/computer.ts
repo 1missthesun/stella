@@ -13,10 +13,10 @@ import { serveJournalChannel, type JournalChannelSession, type JournalHubHead } 
 import type { JournalRecord, ServerFrame } from "@stella/contracts/conversation-protocol";
 import type { PiChatEventsPayload, PiChatRequest, PiJournalRequest } from "@stella/contracts/pi-chat";
 import { NEEDS_ACCOUNT, type BackendError, type RpcResponse } from "@stella/contracts/backend/protocol";
+import { CLIENT_MSG_ID_PATTERN } from "@stella/contracts/turn-plane/turn-start";
 import {
   P2P_FILE_CHUNK,
   P2P_PROTOCOL_VERSION,
-  isMessageRecordOf,
   isRemoteConversationId,
   peerTag,
   type P2pEvent,
@@ -73,8 +73,8 @@ const MAX_CHANNELS_PER_DEVICE = 16;
 const MAX_LIVE_PER_DEVICE = 256;
 /** Messages devices withdrew, remembered so a copy of one still on its way never runs. */
 const MAX_WITHDRAWN = 1_024;
-/** How far back a stop by message looks for the turn that message started. */
-const STOP_LOOKBACK_RECORDS = 500;
+/** The longest turn id a device's stop may name (the chat's own ids are far shorter). */
+const MAX_TURN_ID = 128;
 const MAX_READ_HANDLES = 8;
 const READ_HANDLE_IDLE_MS = 5_000;
 const READABLE_CACHE_TTL_MS = 2_000;
@@ -615,50 +615,45 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
     // time, so these copies go. Otherwise the chat holds them now.
     // A copy another admission of the same message names too stays claimed for recovery to settle.
     await release(taken.filter((path) => (admitting.get(path) ?? 0) <= 1), Boolean(started.replayed));
-    // Withdrawn while the chat was taking it: the turn it started stops.
-    if (withdrawn.has(withdrawnKey(conversationId, turn.clientMsgId))) await stopMessage(conversationId, turn.clientMsgId);
+    // A withdrawal that came in while the chat was taking it is ordered by the chat itself
+    // (journal.withdraw waits for this admission, then stops exactly the turn it started).
     return started;
   };
 
-  /** The turn a message started, among the chat's newest records; null when it started none (yet). */
-  const turnOfMessage = async (conversationId: string, clientMsgId: string): Promise<string | null> => {
-    const head = (await deps.piChat({ op: "journal.head", conversationId })) as JournalHubHead;
-    if (head.headSeq < head.floorSeq) return null;
-    const records = (await deps.piChat({
-      op: "journal.range",
-      conversationId,
-      fromSeq: Math.max(head.floorSeq, head.headSeq - STOP_LOOKBACK_RECORDS + 1),
-      toSeq: head.headSeq,
-      limit: STOP_LOOKBACK_RECORDS,
-    })) as JournalRecord[];
-    return records.findLast((record) => isMessageRecordOf(record, clientMsgId))?.turnId ?? null;
+  /**
+   * Remembers a message a device withdrew, here as well as in the chat: the chat's memory goes with
+   * its runtime, and a copy of the message still on its way after a restart there must never run.
+   */
+  const rememberWithdrawn = (conversationId: string, clientMsgId: string) => {
+    const entry = withdrawnKey(conversationId, clientMsgId);
+    withdrawn.delete(entry);
+    withdrawn.add(entry);
+    while (withdrawn.size > MAX_WITHDRAWN) withdrawn.delete(withdrawn.values().next().value!);
   };
 
-  const stopTurn = async (conversationId: string, turnId: string) =>
-    void (await deps.piChat({ op: "journal.cancel", conversationId, turnId: turnId.slice(0, 128) }));
-
-  const stopMessage = async (conversationId: string, clientMsgId: string) => {
-    const turnId = await turnOfMessage(conversationId, clientMsgId);
-    if (turnId) await stopTurn(conversationId, turnId);
+  /**
+   * A message a device offered, withdrawn: the chat orders this against any admission of it still
+   * in flight, then acts on exactly that message (never taken, taken off the queue, its turn
+   * stopped, or its turn already over).
+   */
+  const withdrawMessage = async (conversationId: string, clientMsgId: string): Promise<P2pTurnWithdrawn> => {
+    rememberWithdrawn(conversationId, clientMsgId);
+    return (await deps.piChat({ op: "journal.withdraw", conversationId, clientMsgId })) as P2pTurnWithdrawn;
   };
 
   /**
    * A device's stop, answered once it is in effect: the turn stops (one already over stays over).
-   * A stop by message also withdraws it, so a copy of it still arriving never starts.
+   * A stop by message withdraws it, so a copy of it still arriving never starts.
    */
   const cancelTurn = async (body: Extract<P2pRequest, { m: "turn.cancel" }>): Promise<P2pTurnCanceled> => {
     if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
-    const clientMsgId = typeof body.clientMsgId === "string" && /^[\w.:-]{1,128}$/.test(body.clientMsgId) ? body.clientMsgId : null;
-    const turnId = typeof body.turnId === "string" && body.turnId ? body.turnId : null;
-    if (!clientMsgId && !turnId) throw new Error("Bad stop.");
-    if (clientMsgId) {
-      const entry = withdrawnKey(body.conversationId, clientMsgId);
-      withdrawn.delete(entry);
-      withdrawn.add(entry);
-      while (withdrawn.size > MAX_WITHDRAWN) withdrawn.delete(withdrawn.values().next().value!);
-    }
-    if (turnId) await stopTurn(body.conversationId, turnId);
-    else await stopMessage(body.conversationId, clientMsgId!);
+    const clientMsgId = body.clientMsgId === undefined ? null : body.clientMsgId;
+    const turnId = body.turnId === undefined ? null : body.turnId;
+    if (clientMsgId !== null && (typeof clientMsgId !== "string" || !CLIENT_MSG_ID_PATTERN.test(clientMsgId))) throw new Error("Bad message id.");
+    if (turnId !== null && (typeof turnId !== "string" || !turnId || turnId.length > MAX_TURN_ID)) throw new Error("Bad turn id.");
+    if (clientMsgId === null && turnId === null) throw new Error("Bad stop.");
+    if (clientMsgId !== null) await withdrawMessage(body.conversationId, clientMsgId);
+    else await deps.piChat({ op: "journal.cancel", conversationId: body.conversationId, turnId: turnId! });
     return { stopped: true };
   };
 
@@ -700,12 +695,8 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         return await cancelTurn(body);
       case "turn.withdraw": {
         if (!reachable(body.conversationId)) throw new Error("Only this computer's private chats are reachable.");
-        if (typeof body.clientMsgId !== "string" || !body.clientMsgId) throw new Error("Bad message id.");
-        return (await deps.piChat({
-          op: "journal.withdraw",
-          conversationId: body.conversationId,
-          clientMsgId: body.clientMsgId,
-        })) as P2pTurnWithdrawn;
+        if (typeof body.clientMsgId !== "string" || !CLIENT_MSG_ID_PATTERN.test(body.clientMsgId)) throw new Error("Bad message id.");
+        return await withdrawMessage(body.conversationId, body.clientMsgId);
       }
       case "file.read": {
         const readGen = grantGenOf(device);
@@ -862,51 +853,6 @@ export function serveDevices(transport: P2pTransport, deps: ComputerDeps) {
         } finally {
           if (uploadChains.get(uploadKey) === next) uploadChains.delete(uploadKey);
         }
-        if (abandoned()) {
-          removeFile(current.staging);
-          throw new Error("That upload ended.");
-        }
-        current.size += data.length;
-        if (!body.done) return { received: current.size };
-        // Published under a folder of its own, made here and now (an existing one fails, never
-        // replaced): two files of the same name never share a path, and a path a turn holds
-        // always reads the bytes it held. The name the person gave it stays its name.
-        await mkdir(inboxOf(device), { recursive: true, mode: 0o700 });
-        let folder = "";
-        for (let tries = 0; !folder; tries += 1) {
-          const candidate = join(inboxOf(device), randomUUID());
-          try {
-            await mkdir(candidate, { mode: 0o700 });
-            folder = candidate;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 8) throw error;
-          }
-        }
-        current.path = join(folder, safeName(body.name));
-        // On the ledger before it's in the inbox: a restart from here on finds it and collects it.
-        owed.set(current.path, { device, state: "arrived" });
-        await saveLedger();
-        if (abandoned()) {
-          await release([current.path], true);
-          removeFile(current.staging);
-          throw new Error("That upload ended.");
-        }
-        uploads.delete(uploadKey);
-        try {
-          await rename(current.staging, current.path);
-        } catch (error) {
-          removeFile(current.staging);
-          await release([current.path], true);
-          throw error;
-        }
-        // The link may have ended during the move (and let go of the file before it was there):
-        // its device sends the file again.
-        if (current.attempt !== attemptOf(device)) {
-          await release([current.path], true);
-          await removeInboxFile(current.path);
-          throw new Error("That upload ended.");
-        }
-        return { path: current.path };
       }
       case "rpc": {
         if (typeof body.name !== "string" || !body.name) throw new Error("Bad call.");

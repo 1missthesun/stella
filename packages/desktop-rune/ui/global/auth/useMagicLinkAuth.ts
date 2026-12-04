@@ -123,11 +123,23 @@ function useMagicLinkAuthState(): MagicLinkAuthState {
       const backendUrl = requireBackendUrl();
       const sendRequest = buildMagicLinkSendRequest(targetEmail);
       const claimSecret = generateClaimSecret();
-      claimSecretRef.current = claimSecret;
+      const attemptId = createSignInAttemptId();
+      const claimHash = await hashClaimSecret(claimSecret);
+      // Watched from before the request goes out: if the reply is lost, the email may still
+      // arrive and its link still finishes here.
+      attempt = {
+        requestId: attemptId,
+        claimSecret,
+        deadline: signInAttemptDeadline({}, steadyNow()),
+        unconfirmed: true,
+      };
+      trackAttempt(attempt);
       const body = JSON.stringify({
         ...sendRequest.body,
-        claimHash: await hashClaimSecret(claimSecret),
+        claimHash,
+        attemptId,
       });
+      // The platform's proof (the web chat's human check, the phone's app attestation) goes with it.
       const response = await sendWithAuthProof((proofHeaders) =>
         fetchWithDeadline(
           fetch,

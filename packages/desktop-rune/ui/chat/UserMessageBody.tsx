@@ -8,6 +8,7 @@ import { openChatWebLink } from "./Markdown";
 import { bubbleLinkLook, linkHref, withLinkRuns } from "./text-links";
 import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
 import { ChatColumnWidthContext } from "./row-visibility";
+import { onPhone } from "../shell/phone";
 
 const CLAMP_LINES = 4;
 const SHADOW_ABSOLUTE = { left: 0, top: 0, right: -1 } as const;
@@ -117,6 +118,10 @@ export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
  * already known (`UserMessageMeasure`), shows Show more from the first frame rather than once the
  * text has been measured.
  */
+// A phone draws chat text at the reader's system text size (up to twice the base size), which the
+// classifier's base-size estimate can't see: a message it thinks fits is measured there instead.
+const fitsUnmeasured = <C extends string>(clamp: C): C | "maybe" => (clamp === "never" && onPhone() ? "maybe" : clamp);
+
 export const UserMessageBody = memo(function UserMessageBody({ text, ghost = false, standIn = false, overflows }: { text: string; ghost?: boolean; standIn?: boolean; overflows?: boolean }) {
   const t = useT();
   const tokens = useTokens();
@@ -132,7 +137,7 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
         ? overflows
           ? "always"
           : "never"
-        : classifyClampLines(text, columnWidthStore.get(), surfaceText.size, maxFraction, surface.user.px),
+        : fitsUnmeasured(classifyClampLines(text, columnWidthStore.get(), surfaceText.size, maxFraction, surface.user.px)),
   );
   const [expanded, setExpanded] = useState(false);
   const [measuredOverflow, setMeasuredOverflow] = useState<boolean | null>(null);

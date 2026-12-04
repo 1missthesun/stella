@@ -79,6 +79,8 @@ function useMessageArrivals(
   const seededConversationRef = useRef<string | null | undefined>(undefined);
   const shownRef = useRef<{
     conversationId: string | null | undefined;
+    rows: readonly EventRowViewModel[];
+    pending: string | null | undefined;
     rowIds: ReadonlySet<string>;
     hasNewer: boolean;
   } | null>(null);
@@ -106,6 +108,19 @@ function useMessageArrivals(
   // bottom (`hasNewerMessages`), and jumping back from an older window lands on rows that were
   // already there. Only a message seen arriving live, while the chat was open, caught up and at
   // its newest window, plays its entrance. Never gated on wall-clock timestamps.
+  // A render that changes none of the arrival inputs (a status or indicator update over the same
+  // rows) has nothing new to record: skip rescanning the window.
+  const prev = shownRef.current;
+  if (
+    prev !== null &&
+    prev.rows === rows &&
+    prev.conversationId === conversationId &&
+    prev.pending === pendingUserMessageId &&
+    prev.hasNewer === hasNewerMessages &&
+    seededConversationRef.current === conversationId
+  ) {
+    return;
+  }
   if (seededConversationRef.current !== conversationId) {
     if (rows.length > 0) {
       seededConversationRef.current = conversationId;
@@ -137,6 +152,8 @@ function useMessageArrivals(
   if (rows.length > 0) {
     shownRef.current = {
       conversationId,
+      rows,
+      pending: pendingUserMessageId,
       rowIds: new Set(rows.filter(isMessageRow).map((row) => row.id)),
       hasNewer: hasNewerMessages,
     };

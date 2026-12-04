@@ -1,7 +1,7 @@
 import { lookMaterial } from "../looks/seams";
 import type { Effect } from "../../host/rune-jsx/props";
-import { legibleGlass } from "../kit/legible-glass";
-import { derive, mixOklch, type Shadow, type Tokens } from "../theme";
+import { legibleGlass, type Material } from "../kit/legible-glass";
+import { derive, mixOklch, type Gradient, type Shadow, type Tokens } from "../theme";
 
 const highlight = (t: Tokens): Shadow => ({ x: 0, y: 1, blur: 0, spread: 0, color: t.c.panelSurfaceHighlight, inset: true });
 
@@ -24,7 +24,7 @@ export const panelSurface = (t: Tokens) =>
  * by scaling: faded, it would see no backdrop and flash a grey slab.
  */
 export const floatingCard = (t: Tokens) =>
-  derive(t, "chat:floating-card", (k) => ({
+  derive(t, "chat:floating-card", (k): Material & { gradient?: Gradient; enter: Effect } => ({
     ...legibleGlass(k, k.shadow.md, k.dark ? 0.86 : 0.88),
     enter: { scale: 0.96, y: 6, dur: 0.2, bounce: 0 } satisfies Effect,
   }));

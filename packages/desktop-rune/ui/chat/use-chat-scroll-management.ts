@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createChatScrollFlags, type ChatScrollFlagStore } from "@/features/chat/chat-scroll-flags";
-import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX } from "@/shell/chat-follow-target";
+import { AT_BOTTOM_TOLERANCE_PX, NEAR_END_PX, shouldFollowSend } from "@/shell/chat-follow-target";
 import {
   ChatHistoryPaginationGate,
   emitChatHistoryPaginationDebug,
@@ -761,7 +761,9 @@ export function useChatScrollManagement({
 
   // The engine pins a viewport landing at its end only while its box sticks there, so the request
   // goes once the follow has reached the box (`stickBottom`), a frame later.
+  // A phone keeping its place across the background stays there: only the reader lets go of it.
   const followEnd = useCallback(() => {
+    if (keepRef.current) return;
     setFollow(true);
     requestAnimationFrame(() => {
       if (followRef.current) glideToEnd();
@@ -816,7 +818,14 @@ export function useChatScrollManagement({
     return m ? Math.max(0, m.maxY - m.y) : null;
   };
   // Resting where a stop at what came in unseen left it is still the list's own place, not the reader's.
-  const getShouldFollowSend = useCallback(() => followRef.current || unseenHeldRef.current || restingShortRef.current, []);
+  const getShouldFollowSend = useCallback(() => {
+    if (followRef.current || unseenHeldRef.current || restingShortRef.current) return true;
+    // A phone back from the background stopped following wherever it was: a send from at or
+    // near the end still goes down with it.
+    if (!onPhone()) return false;
+    const d = distanceFromBottom();
+    return d !== null && shouldFollowSend({ distanceFromBottomPx: d, isFollowingLatest: false });
+  }, []);
   const getIsEffectivelyAtBottom = useCallback(() => {
     const d = distanceFromBottom();
     return d === null ? flags.get().isNearBottom : d <= AT_BOTTOM_TOLERANCE_PX;

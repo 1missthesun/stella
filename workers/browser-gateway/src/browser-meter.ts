@@ -28,6 +28,7 @@ type MeterRow = {
   last_used_at: number;
   seq: number;
   closed_at: number | null;
+  closed_basis: "actual" | "estimated" | null;
   /** The interval sent under `seq` and not yet acknowledged; a retry resends exactly it. */
   pending_through: number | null;
   pending_basis: "actual" | "estimated" | null;
@@ -43,6 +44,7 @@ type Interval = {
 };
 
 const PENDING_COLUMNS = [
+  ["closed_basis", "TEXT"],
   ["pending_through", "INTEGER"],
   ["pending_basis", "TEXT"],
   ["pending_final", "INTEGER"],
@@ -203,11 +205,53 @@ export class BrowserSessionMeter {
     this.table();
     const at = this.now();
     this.sql.exec(
-      "UPDATE browser_meter SET closed_at = ?, last_used_at = ? WHERE session_id = ? AND closed_at IS NULL",
+      "UPDATE browser_meter SET closed_at = ?, closed_basis = 'actual', last_used_at = ? WHERE session_id = ? AND closed_at IS NULL",
       at,
       at,
       sessionId,
     );
+    if (this.lastUsedSessionId === sessionId) {
+      this.lastUsedSessionId = undefined;
+      this.lastUsedWriteAt = 0;
+    }
+  }
+
+  /**
+   * Reconciles a session that was already absent when close was attempted: uses Cloudflare's
+   * actual session endTime from history when available, or a bounded estimated end time
+   * (`min(now, last_used_at + keepAliveMs)`) instead of stamping late wake time as "actual".
+   */
+  async closedAbsent(sessionId: string): Promise<void> {
+    this.table();
+    const openRows = this.rows().filter(
+      (row) => row.session_id === sessionId && row.closed_at === null,
+    );
+    if (openRows.length === 0) return;
+    const now = this.now();
+    const closedByCloudflare = new Map(
+      (await history(this.endpoint).catch(() => [])).map((session) => [
+        session.sessionId,
+        session.endTime,
+      ]),
+    );
+    const providerEnd = closedByCloudflare.get(sessionId);
+    for (const row of openRows) {
+      const endAt =
+        providerEnd !== undefined
+          ? Math.min(now, Math.max(row.settled_through, providerEnd))
+          : Math.min(
+              now,
+              Math.max(row.settled_through, row.last_used_at + this.keepAliveMs),
+            );
+      const basis: "actual" | "estimated" =
+        providerEnd !== undefined ? "actual" : "estimated";
+      this.sql.exec(
+        "UPDATE browser_meter SET closed_at = ?, closed_basis = ? WHERE run = ? AND closed_at IS NULL",
+        endAt,
+        basis,
+        row.run,
+      );
+    }
     if (this.lastUsedSessionId === sessionId) {
       this.lastUsedSessionId = undefined;
       this.lastUsedWriteAt = 0;
@@ -219,7 +263,12 @@ export class BrowserSessionMeter {
     if (!this.billing) return;
     for (const row of this.rows()) {
       if (row.closed_at !== null) {
-        await this.settle(row, row.closed_at, "actual", true);
+        await this.settle(
+          row,
+          row.closed_at,
+          row.closed_basis ?? "actual",
+          true,
+        );
       }
     }
   }
@@ -261,7 +310,12 @@ export class BrowserSessionMeter {
     for (const row of this.rows()) {
       const now = this.now();
       if (row.closed_at !== null) {
-        await this.settle(row, row.closed_at, "actual", true);
+        await this.settle(
+          row,
+          row.closed_at,
+          row.closed_basis ?? "actual",
+          true,
+        );
         continue;
       }
       if (now >= row.last_used_at + this.keepAliveMs + EXPIRY_GRACE_MS) {

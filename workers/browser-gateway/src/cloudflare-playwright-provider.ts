@@ -153,6 +153,49 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     return this.currentPolicyDigest;
   }
 
+  async reattach(
+    sessionId: string,
+    policyDigest?: string,
+  ): Promise<"attached" | "absent" | "unavailable"> {
+    if (
+      this.browser &&
+      this.context &&
+      this.currentSessionId === sessionId &&
+      this.browser.isConnected()
+    ) {
+      return "attached";
+    }
+    let browser: Browser;
+    try {
+      browser = await connect(this.endpoint, sessionId);
+    } catch {
+      return (await this.remoteSessionIsActive(sessionId))
+        ? "unavailable"
+        : "absent";
+    }
+    const existingContext =
+      browser.contexts().find((ctx) => ctx.pages().length > 0) ??
+      browser.contexts()[0];
+    if (!existingContext) {
+      await browser.close().catch(() => undefined);
+      return (await this.remoteSessionIsActive(sessionId))
+        ? "unavailable"
+        : "absent";
+    }
+    await this.closeContext();
+    if (this.browser) {
+      await this.browser.close().catch(() => undefined);
+      this.browser = undefined;
+    }
+    this.browser = browser;
+    this.context = existingContext;
+    this.page = existingContext.pages()[0];
+    this.currentSessionId = sessionId;
+    this.currentPolicyDigest = policyDigest;
+    this.recordNetwork(existingContext);
+    return "attached";
+  }
+
   async ensure(args: {
     sessionId?: string;
     storageState?: BrowserStorageSnapshot;
@@ -167,7 +210,8 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
       this.browser &&
       this.context &&
       this.page &&
-      this.currentPolicyDigest === policyDigest
+      this.currentPolicyDigest === policyDigest &&
+      this.browser.isConnected()
     ) {
       return;
     }
@@ -186,6 +230,26 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
         browser = undefined;
       }
     }
+    if (browser) {
+      const existingContext = browser
+        .contexts()
+        .find((ctx) => ctx.pages().length > 0);
+      if (existingContext) {
+        this.browser = browser;
+        this.context = existingContext;
+        this.page = existingContext.pages()[0];
+        this.currentPolicyDigest = policyDigest;
+        this.recordNetwork(existingContext);
+        return;
+      }
+    }
+
+    // Load and validate any persisted snapshot BEFORE creating a billing hold or acquiring a paid browser,
+    // so a missing/corrupt R2 snapshot never leaks a paid browser session.
+    const storageState = args.loadStorageState
+      ? await args.loadStorageState()
+      : args.storageState;
+
     if (!browser) {
       await args.beforeAcquire?.();
       let acquired: { sessionId: string };
@@ -204,14 +268,12 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
       try {
         browser = await connect(this.endpoint, acquired.sessionId);
       } catch {
+        await this.closeRemote(acquired.sessionId).catch(() => undefined);
         throw new GatewayError("browser_unavailable", 503);
       }
     }
     this.browser = browser;
     this.currentPolicyDigest = policyDigest;
-    const storageState = args.loadStorageState
-      ? await args.loadStorageState()
-      : args.storageState;
     try {
       this.context = await browser.newContext(
         storageState ? { storageState } : undefined,
@@ -820,6 +882,7 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
       }
       return outcome;
     }
+    const wasConnected = this.browser ? this.browser.isConnected() : false;
     await this.closeContext();
     if (this.browser) {
       await shutDownBrowser(this.browser);
@@ -828,9 +891,10 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     this.currentSessionId = undefined;
     this.currentPolicyDigest = undefined;
     // A shutdown that failed leaves the session running on its own: it is closed only once the provider no longer
-    // lists it.
+    // lists it. If we were no longer connected to the browser, report already_closed so billing reconciles provider endTime.
     if (target === undefined) return "closed";
-    return (await this.remoteSessionIsActive(target)) ? "pending" : "closed";
+    if (await this.remoteSessionIsActive(target)) return "pending";
+    return wasConnected ? "closed" : "already_closed";
   }
 
   // Closes a session other than the attached one on its own connection, so an old close can never reach a replacement.
@@ -839,7 +903,9 @@ export class CloudflarePlaywrightProvider implements BrowserBackend {
     try {
       target = await connect(this.endpoint, sessionId);
     } catch {
-      return (await this.remoteSessionIsActive(sessionId)) ? "pending" : "closed";
+      return (await this.remoteSessionIsActive(sessionId))
+        ? "pending"
+        : "already_closed";
     }
     await shutDownBrowser(target);
     return (await this.remoteSessionIsActive(sessionId)) ? "pending" : "closed";

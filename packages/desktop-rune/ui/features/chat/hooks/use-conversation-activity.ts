@@ -26,6 +26,56 @@ const EMPTY_SNAPSHOT: LocalActivityWindowSnapshot = {
   error: null,
 };
 
+const deepEqual = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    const val = aObj[key];
+    if (val === undefined) continue;
+    aDefined += 1;
+    if (!deepEqual(val, bObj[key])) return false;
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i += 1) {
+    if (bObj[bKeys[i]!] !== undefined) bDefined += 1;
+  }
+  return aDefined === bDefined;
+};
+
+const sameEventList = (a: readonly EventRecord[], b: readonly EventRecord[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!deepEqual(a[i], b[i])) return false;
+  }
+  return true;
+};
+
+const sameActivitySnapshot = (
+  a: LocalActivityWindowSnapshot,
+  b: LocalActivityWindowSnapshot,
+): boolean =>
+  a === b ||
+  (a.hasLoaded === b.hasLoaded &&
+    a.error === b.error &&
+    sameEventList(a.window.activities, b.window.activities));
+
 export type ConversationActivityFeed = {
   activities: EventRecord[];
   hasOlderActivity: boolean;
@@ -104,7 +154,11 @@ export const useConversationActivity = (
           window.clearTimeout(retryTimer);
           retryTimer = null;
         }
-        setSnapshotState({ visitToken, snapshot });
+        setSnapshotState((prev) =>
+          prev.visitToken === visitToken && sameActivitySnapshot(prev.snapshot, snapshot)
+            ? prev
+            : { visitToken, snapshot },
+        );
         const noticeId = `load-failed:chatActivity:${conversationId}`;
         if (!snapshot.error) {
           if (snapshot.hasLoaded) {

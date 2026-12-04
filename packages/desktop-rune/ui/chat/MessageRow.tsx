@@ -25,7 +25,7 @@ import { useReplyHandoffController } from "@/app/chat/reply-handoff";
 import { truncateChipLabel } from "@/features/chat/composer-context";
 import { primaryCopyAttachment } from "@/app/chat/message-copy-attachment";
 import { messageMenu } from "@/app/chat/message-context-menu";
-import { contextMenu } from "./context-menu";
+import { addContextMenu } from "./context-menu";
 import { emoteImageUrl, emoteShortcodeName, plainEmoteText } from "@stella/contracts/emotes";
 import { useEmoteLookup } from "@/features/emotes/emotes-store";
 import { withEmoteReports } from "./emote-menu";
@@ -69,7 +69,12 @@ import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payloa
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { previewCard, pillColors } from "./surfaces";
 import { useBubblePop } from "./bubble-pop";
-import { ChatRowLastContext } from "./row-visibility";
+import { ChatColumnWidthContext, ChatRowLastContext } from "./row-visibility";
+
+const EMPTY_STRINGS: string[] = [];
+const EMPTY_FILES: ConversationFileEntry[] = [];
+const EMPTY_DISPLAY_PAYLOADS: DisplayPayload[] = [];
+const NO_TABLE_WIDTH: { onSize?: (s: { w: number }) => void; textWidth?: number } = {};
 
 
 type Translate = ReturnType<typeof useT>;
@@ -386,7 +391,19 @@ export const UserMessageRow = memo(
     const reactionEmoteName = reaction ? emoteShortcodeName(reaction) : null;
     const reactionEmote = reactionEmoteName ? emoteLookup.shown.get(reactionEmoteName) : undefined;
     const reactionShown = reaction ? (reactionEmote?.name ?? plainEmoteText(reaction, emoteLookup)) : "";
-    const userMenu = contextMenu(withEmoteReports(messageMenu({ text, messageKey: row.id, copyAttachment, onReply: reply, sendFailed: Boolean(row.sendFailed) }), reaction ?? "", emoteLookup));
+    const userMenuDataRef = useRef({ text, messageKey: row.id, copyAttachment, reply, sendFailed: Boolean(row.sendFailed), reaction: reaction ?? "", emoteLookup });
+    userMenuDataRef.current = { text, messageKey: row.id, copyAttachment, reply, sendFailed: Boolean(row.sendFailed), reaction: reaction ?? "", emoteLookup };
+    const userMenu = useCallback((at: { x: number; y: number }) => {
+      const d = userMenuDataRef.current;
+      addContextMenu(
+        at,
+        withEmoteReports(
+          messageMenu({ text: d.text, messageKey: d.messageKey, copyAttachment: d.copyAttachment, onReply: d.reply, sendFailed: d.sendFailed }),
+          d.reaction,
+          d.emoteLookup,
+        ),
+      );
+    }, []);
     return (
       <col
         w="full"
@@ -395,7 +412,7 @@ export const UserMessageRow = memo(
         onContextMenu={voice ? undefined : userMenu}
       >
         {chips.length > 0 ? <UserContextChips chips={chips} /> : null}
-        <AttachmentTileRow items={tiles} align="end" maxW="85%" />
+        {tiles.length > 0 ? <AttachmentTileRow items={tiles} align="end" maxW="85%" /> : null}
         {text.trim() || voice || chips.length > 0 || tiles.length > 0 ? (
           <row w="full" minW={0} justify="end" align="start" gap={4}>
             {morphing ? (
@@ -539,20 +556,30 @@ function useReplyArrival(justArrived: boolean, finalAnswer: boolean) {
 
 /** The Stella Views a reply made or changed, one per file, in the order it first touched them. */
 export const rowViewPayloads = (row: AssistantRowViewModel): DisplayPayload[] =>
-  row.viewPayloads ?? (row.resourcePayload?.kind === "canvas-html" && isViewFile(row.resourcePayload.filePath) ? [row.resourcePayload] : []);
+  row.viewPayloads ?? (row.resourcePayload?.kind === "canvas-html" && isViewFile(row.resourcePayload.filePath) ? [row.resourcePayload] : EMPTY_DISPLAY_PAYLOADS);
 
 /**
  * The most a reply bubble's text may take, for a reply with a table: the row's width at the
  * bubble's `maxW`, less its padding. The bubble fits its content, so it can't be measured itself
  * (a table sized to it would hold it at that width); the row is always the column's full width.
  * Only a reply with a table listens, so resizing the window doesn't re-render every reply.
+ * Initializes from the timeline's latest known column width so newly mounted table rows render
+ * at their final width on the first pass without a follow-up `onSize` re-render.
  */
 function useBubbleTableWidth(text: string, bubble: { maxW: `${number}%`; px: number }): { onSize?: (s: { w: number }) => void; textWidth?: number } {
   const hasTable = useMemo(() => markdownHasTable(text), [text]);
-  const [rowW, setRowW] = useState(0);
-  const onSize = useCallback((s: { w: number }) => setRowW(s.w), []);
-  if (!hasTable) return {};
-  return { onSize, textWidth: rowW > 0 ? (rowW * Number.parseFloat(bubble.maxW)) / 100 - 2 * bubble.px : undefined };
+  const columnWidthStore = useContext(ChatColumnWidthContext);
+  const [rowW, setRowW] = useState(() => (hasTable ? columnWidthStore.get() : 0));
+  const onSize = useCallback(
+    (s: { w: number }) => {
+      if (s.w > 0) columnWidthStore.update(s.w);
+      setRowW((prev) => (Math.abs(prev - s.w) < 0.5 ? prev : s.w));
+    },
+    [columnWidthStore],
+  );
+  if (!hasTable) return NO_TABLE_WIDTH;
+  const effectiveW = rowW > 0 ? rowW : columnWidthStore.get();
+  return { onSize, textWidth: effectiveW > 0 ? (effectiveW * Number.parseFloat(bubble.maxW)) / 100 - 2 * bubble.px : undefined };
 }
 
 export const AssistantMessageRow = memo(
@@ -569,124 +596,186 @@ export const AssistantMessageRow = memo(
     const hasText = text.trim().length > 0;
     const hasMapArtifacts = (row.mapArtifacts?.length ?? 0) > 0;
     const labelIds = shownAgentLabelIds(row);
-    const pillCompletions = [...new Map((row.agentCompletion?.sections ?? []).filter((section) => labelIds.includes(section.agentId)).map((section) => [section.agentId, section] as const)).values()];
-    const pillRefs: ReplyRef[] = [
-      ...(row.replyRefs ?? []).filter((ref) => ref.kind === "message"),
-      ...labelIds
-        .filter((threadId) => !pillCompletions.some((section) => section.agentId === threadId))
-        .map(
-          (threadId): ReplyRef => ({
-            kind: "agent",
-            threadId,
-            title:
-              row.backgroundWork?.descriptions?.[threadId] ??
-              row.replyRefs?.find((ref): ref is Extract<ReplyRef, { kind: "agent" }> => ref.kind === "agent" && ref.threadId === threadId)?.title ??
-              "",
-          }),
-        ),
-    ];
+    const pillCompletions =
+      labelIds.length > 0 && row.agentCompletion?.sections.length
+        ? [...new Map(row.agentCompletion.sections.filter((section) => labelIds.includes(section.agentId)).map((section) => [section.agentId, section] as const)).values()]
+        : [];
+    const pillRefs: ReplyRef[] =
+      (row.replyRefs?.length ?? 0) > 0 || labelIds.length > 0
+        ? [
+            ...(row.replyRefs ?? []).filter((ref) => ref.kind === "message"),
+            ...labelIds
+              .filter((threadId) => !pillCompletions.some((section) => section.agentId === threadId))
+              .map(
+                (threadId): ReplyRef => ({
+                  kind: "agent",
+                  threadId,
+                  title:
+                    row.backgroundWork?.descriptions?.[threadId] ??
+                    row.replyRefs?.find((ref): ref is Extract<ReplyRef, { kind: "agent" }> => ref.kind === "agent" && ref.threadId === threadId)?.title ??
+                    "",
+                }),
+              ),
+          ]
+        : [];
     const driveOwner = isRemoteConversation(conversationId) ? conversationId! : null;
-    const linkedFiles = withDriveOwner(row.linkedFiles ?? [], driveOwner);
-    const linkTargets = hasText ? extractFileLinkTargets(text) : [];
+    const linkedFiles = row.linkedFiles?.length ? withDriveOwner(row.linkedFiles, driveOwner) : EMPTY_FILES;
+    const linkTargets = useMemo(() => (hasText && text.includes("](") ? extractFileLinkTargets(text) : EMPTY_STRINGS), [hasText, text]);
     const resourcePayload = row.resourcePayload;
     const canvasPage = resourcePayload?.kind === "canvas-html" && isHtmlPagePath(resourcePayload.filePath) ? resourcePayload : null;
     // Each view the reply made: a card with a still of it, like a file's, where this is the newest reply to touch it; a chip otherwise.
-    const livePaths = new Set(liveViews ? liveViews.split("\n") : []);
-    const views = rowViewPayloads(row).filter((payload): payload is Extract<DisplayPayload, { kind: "canvas-html" }> => payload.kind === "canvas-html");
-    const viewCards = globalThis.stella.views ? views.filter((payload) => !payload.driveBacked && livePaths.has(payload.filePath)) : [];
-    const viewChips: ConversationFileEntry[] = views
-      .filter((payload) => !viewCards.includes(payload))
-      .flatMap((payload) => {
-        const path = localFilePathForPayload(payload);
-        return path ? [{ path, timestamp: payload.createdAt ?? row.timestampMs ?? 0, payload } as ConversationFileEntry] : [];
-      });
+    const views = useMemo(() => {
+      const all = rowViewPayloads(row);
+      if (all.length === 0) return EMPTY_DISPLAY_PAYLOADS as Extract<DisplayPayload, { kind: "canvas-html" }>[];
+      return all.filter((payload): payload is Extract<DisplayPayload, { kind: "canvas-html" }> => payload.kind === "canvas-html");
+    }, [row]);
+    const livePaths = liveViews ? new Set(liveViews.split("\n")) : null;
+    const viewCards = views.length > 0 && livePaths && globalThis.stella.views ? views.filter((payload) => !payload.driveBacked && livePaths.has(payload.filePath)) : [];
+    const viewChips: ConversationFileEntry[] =
+      views.length > 0
+        ? views
+            .filter((payload) => !viewCards.includes(payload))
+            .flatMap((payload) => {
+              const path = localFilePathForPayload(payload);
+              return path ? [{ path, timestamp: payload.createdAt ?? row.timestampMs ?? 0, payload } as ConversationFileEntry] : [];
+            })
+        : EMPTY_FILES;
     const canvasDrivePath = canvasPage?.driveBacked ? canvasPage.filePath.replace(/^\/+/, "") : null;
     const canvasLocalPath = canvasPage && !canvasPage.driveBacked ? canvasPage.filePath : null;
-    const evidencePaths = [...new Set([...linkTargets.filter((target) => !driveLinkPath(target)), ...(canvasLocalPath ? [canvasLocalPath] : [])])];
-    const evidencePathSet = new Set(evidencePaths);
-    const linkedDrivePaths = [
-      ...new Set([
-        ...linkTargets.flatMap((target) => {
-          const drivePath = driveLinkPath(target);
-          return drivePath ? [drivePath] : [];
-        }),
-        ...(canvasDrivePath ? [canvasDrivePath] : []),
-      ]),
-    ];
+    const { evidencePaths, linkedDrivePaths, mediaDrivePaths } = useMemo(() => {
+      if (linkTargets.length === 0 && !canvasLocalPath && !canvasDrivePath) {
+        return { evidencePaths: EMPTY_STRINGS, linkedDrivePaths: EMPTY_STRINGS, mediaDrivePaths: EMPTY_STRINGS };
+      }
+      const ev = [...new Set([...linkTargets.filter((target) => !driveLinkPath(target)), ...(canvasLocalPath ? [canvasLocalPath] : [])])];
+      const drv = [
+        ...new Set([
+          ...linkTargets.flatMap((target) => {
+            const drivePath = driveLinkPath(target);
+            return drivePath ? [drivePath] : [];
+          }),
+          ...(canvasDrivePath ? [canvasDrivePath] : []),
+        ]),
+      ];
+      const mediaDrv = drv.length > 0 ? drv.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media") : EMPTY_STRINGS;
+      return {
+        evidencePaths: ev.length > 0 ? ev : EMPTY_STRINGS,
+        linkedDrivePaths: drv.length > 0 ? drv : EMPTY_STRINGS,
+        mediaDrivePaths: mediaDrv.length > 0 ? mediaDrv : EMPTY_STRINGS,
+      };
+    }, [canvasDrivePath, canvasLocalPath, linkTargets]);
     // A picture, video, recording or page linked from the Drive is a card under the reply. While its
     // card is read, its place in the row is already there: never a pill that turns into a card.
-    const { cards: driveCards, pending: pendingDrivePaths } = useDriveEvidenceCards(
-      linkedDrivePaths.filter((drivePath) => replyAttachmentPlacement(drivePath) === "media"),
-      driveOwner,
-    );
-    const previewedDrivePaths = new Set([
-      ...driveCards.flatMap((card) => {
-        const drivePath = evidenceCardDrivePath(card);
-        return drivePath ? [drivePath] : [];
-      }),
-      ...pendingDrivePaths,
-    ]);
+    const { cards: driveCards, pending: pendingDrivePaths } = useDriveEvidenceCards(mediaDrivePaths, driveOwner);
+    const previewedDrivePaths =
+      driveCards.length > 0 || pendingDrivePaths.length > 0
+        ? new Set([
+            ...driveCards.flatMap((card) => {
+              const drivePath = evidenceCardDrivePath(card);
+              return drivePath ? [drivePath] : [];
+            }),
+            ...pendingDrivePaths,
+          ])
+        : null;
     // The reply's views open its media row, each the size of the images and pages beside it.
-    const viewTiles: LeadTile[] = viewCards.map((payload) => ({
-      key: `view:${payload.filePath}`,
-      width: VIEW_TILE_W,
-      node: <ViewPreviewCard filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />,
-    }));
+    const viewTiles: LeadTile[] =
+      viewCards.length > 0
+        ? viewCards.map((payload) => ({
+            key: `view:${payload.filePath}`,
+            width: VIEW_TILE_W,
+            node: <ViewPreviewCard filePath={payload.filePath} title={getDisplayPayloadTitle(payload)} version={payload.createdAt ?? row.timestampMs ?? 0} onOpen={() => openDisplayPayloadTab(payload)} />,
+          }))
+        : [];
     const hasMedia = evidencePaths.length > 0 || driveCards.length > 0 || pendingDrivePaths.length > 0 || viewTiles.length > 0;
-    const unpreviewableFiles = linkedFiles.filter((file) => file.cloudDriveFile || !evidencePathSet.has(file.path));
+    const evidencePathSet = evidencePaths.length > 0 ? new Set(evidencePaths) : null;
+    const unpreviewableFiles =
+      linkedFiles.length > 0
+        ? linkedFiles.filter((file) => file.cloudDriveFile || !evidencePathSet?.has(file.path))
+        : EMPTY_FILES;
     const resourceShownElsewhere =
       !resourcePayload ||
       resourcePayload.kind === "source-diff" ||
       canvasLocalPath !== null ||
       (resourcePayload.kind === "canvas-html" && isViewFile(resourcePayload.filePath)) ||
-      (canvasDrivePath !== null && previewedDrivePaths.has(canvasDrivePath)) ||
+      (canvasDrivePath !== null && Boolean(previewedDrivePaths?.has(canvasDrivePath))) ||
       (resourcePayload.kind === "media" && resourcePayload.presentation === "inline-image") ||
       (resourcePayload.kind === "office" && Boolean(row.officePreviewRef));
     const resourceFilePath = resourcePayload && !resourceShownElsewhere ? localFilePathForPayload(resourcePayload) : null;
-    const attachedFiles: ConversationFileEntry[] = [
-      ...unpreviewableFiles,
-      ...viewChips,
-      ...(resourcePayload && resourceFilePath
-        ? [{ path: resourceFilePath, timestamp: ("createdAt" in resourcePayload ? resourcePayload.createdAt : undefined) ?? row.timestampMs ?? 0, payload: resourcePayload } as ConversationFileEntry]
-        : []),
-    ];
+    const attachedFiles: ConversationFileEntry[] =
+      unpreviewableFiles.length === 0 && viewChips.length === 0 && !resourceFilePath
+        ? EMPTY_FILES
+        : [
+            ...unpreviewableFiles,
+            ...viewChips,
+            ...(resourcePayload && resourceFilePath
+              ? [{ path: resourceFilePath, timestamp: ("createdAt" in resourcePayload ? resourcePayload.createdAt : undefined) ?? row.timestampMs ?? 0, payload: resourcePayload } as ConversationFileEntry]
+              : []),
+          ];
     const fileKey = (file: ConversationFileEntry) => (file.cloudDriveFile ? `cloud:${file.cloudDriveFile.path}` : `local:${file.path}`);
-    const replyFiles = attachedFiles.filter(
-      (file, index, all) => (file.cloudDriveFile ? !previewedDrivePaths.has(file.cloudDriveFile.path) : !evidencePathSet.has(file.path)) && all.findIndex((other) => fileKey(other) === fileKey(file)) === index,
-    );
-    const hiddenFileKeys = linkedFiles
-      .map(fileKey)
-      .concat(evidencePaths.map((filePath) => `local:${filePath}`))
-      .concat(linkedDrivePaths.map((drivePath) => `cloud:${drivePath}`));
-    const hiddenFileKeySet = new Set(hiddenFileKeys);
-    const bodyText = hasText
-      ? dropAttachmentOnlyLines(presentAssistantText(text), (filePath) => {
-          const drivePath = driveLinkPath(filePath);
-          return hiddenFileKeySet.has(`local:${filePath}`) || (drivePath !== null && hiddenFileKeySet.has(`cloud:${drivePath}`));
-        })
-      : text;
+    const replyFiles =
+      attachedFiles.length === 0
+        ? EMPTY_FILES
+        : (() => {
+            const seenKeys = new Set<string>();
+            const out: ConversationFileEntry[] = [];
+            for (const file of attachedFiles) {
+              if (file.cloudDriveFile ? previewedDrivePaths?.has(file.cloudDriveFile.path) : evidencePathSet?.has(file.path)) continue;
+              const key = fileKey(file);
+              if (seenKeys.has(key)) continue;
+              seenKeys.add(key);
+              out.push(file);
+            }
+            return out.length > 0 ? out : EMPTY_FILES;
+          })();
+    const hiddenFileKeys = useMemo<readonly string[]>(() => {
+      if (linkedFiles.length === 0 && evidencePaths.length === 0 && linkedDrivePaths.length === 0) return EMPTY_STRINGS;
+      return linkedFiles
+        .map(fileKey)
+        .concat(evidencePaths.map((filePath) => `local:${filePath}`))
+        .concat(linkedDrivePaths.map((drivePath) => `cloud:${drivePath}`));
+    }, [evidencePaths, linkedDrivePaths, linkedFiles]);
+    const bodyText = useMemo(() => {
+      if (!hasText) return text;
+      const presented = presentAssistantText(text);
+      if (hiddenFileKeys.length === 0 || !presented.includes("](")) return presented;
+      const hiddenFileKeySet = new Set(hiddenFileKeys);
+      return dropAttachmentOnlyLines(presented, (filePath) => {
+        const drivePath = driveLinkPath(filePath);
+        return hiddenFileKeySet.has(`local:${filePath}`) || (drivePath !== null && hiddenFileKeySet.has(`cloud:${drivePath}`));
+      });
+    }, [hasText, hiddenFileKeys, text]);
     // A Drive link written into a sentence stays where it was written, a link in the text; only one on
     // a line of nothing but links leaves the text, for its pill (or card) under it. Only a link the
     // bubble draws as one counts: not a picture (`![…]`, hidden when its card shows it), and not one
     // in text long enough to be drawn plain, where the pill is its only way to open.
-    const inlineDrivePaths = new Set(
-      hasText
-        ? splitInlineViews(bodyText).flatMap((segment) =>
-            segment.kind === "markdown" && !shouldUseBoundedMarkdownPlaintext(segment.text.length) ? extractDriveTextLinkPaths(segment.text) : [],
-          )
-        : [],
-    );
-    const unsettledPills = replyFiles.filter((file) => !(file.cloudDriveFile && inlineDrivePaths.has(file.cloudDriveFile.path)));
+    const hasCloudReplyFile = replyFiles.some((file) => Boolean(file.cloudDriveFile));
+    const unsettledPills = useMemo(() => {
+      if (!hasCloudReplyFile) return replyFiles;
+      const inlineDrivePaths = new Set(
+        hasText
+          ? splitInlineViews(bodyText).flatMap((segment) =>
+              segment.kind === "markdown" && !shouldUseBoundedMarkdownPlaintext(segment.text.length) ? extractDriveTextLinkPaths(segment.text) : [],
+            )
+          : [],
+      );
+      return replyFiles.filter((file) => !(file.cloudDriveFile && inlineDrivePaths.has(file.cloudDriveFile.path)));
+    }, [bodyText, hasCloudReplyFile, hasText, replyFiles]);
     // A link to a name without an extension (`proof`, `Dockerfile`) reads as a folder until the Drive
     // says which it is.
-    const driveKinds = useDrivePathKinds(
-      unsettledPills.flatMap((file) => (file.cloudDriveFile?.kind === "link" && !driveNameHasExtension(file.cloudDriveFile.path) ? [file.cloudDriveFile.path] : [])),
-      driveOwner,
+    const pendingKindPaths = useMemo(
+      () =>
+        unsettledPills.length === 0
+          ? EMPTY_STRINGS
+          : unsettledPills.flatMap((file) => (file.cloudDriveFile?.kind === "link" && !driveNameHasExtension(file.cloudDriveFile.path) ? [file.cloudDriveFile.path] : [])),
+      [unsettledPills],
     );
-    const pillFiles = unsettledPills.map((file) => {
-      const kind = file.cloudDriveFile ? driveKinds.get(file.cloudDriveFile.path) : undefined;
-      return kind ? confirmedDriveEntry(file, kind) : file;
-    });
+    const driveKinds = useDrivePathKinds(pendingKindPaths, driveOwner);
+    const pillFiles =
+      driveKinds.size === 0
+        ? unsettledPills
+        : unsettledPills.map((file) => {
+            const kind = file.cloudDriveFile ? driveKinds.get(file.cloudDriveFile.path) : undefined;
+            return kind ? confirmedDriveEntry(file, kind) : file;
+          });
     const tableWidth = useBubbleTableWidth(bodyText, surface.assistant);
     const hasBody = !row.reminder && bodyText.trim().length > 0;
     // A reply with widgets in it takes the bubble's full width, which they size to.
@@ -694,12 +783,37 @@ export const AssistantMessageRow = memo(
     // What copying, replying to or reading the reply aloud takes: its prose, without its widgets' source.
     const prose = widgets ? stripInlineViews(bodyText) : bodyText;
     const copyText = widgets ? stripInlineViews(text) : text;
-    const inlineImages = (row.inlineImagePayloads ?? []).filter(
-      (payload): payload is Extract<DisplayPayload, { kind: "media" }> => payload.kind === "media" && payload.presentation === "inline-image" && payload.asset.kind === "image",
-    );
+    const inlineImages =
+      row.inlineImagePayloads?.length
+        ? row.inlineImagePayloads.filter(
+            (payload): payload is Extract<DisplayPayload, { kind: "media" }> => payload.kind === "media" && payload.presentation === "inline-image" && payload.asset.kind === "image",
+          )
+        : [];
     const inlineImageStrip = inlineImages.length > 0 ? <InlineGeneratedImageStrip conversationId={conversationId} payloads={inlineImages} /> : null;
+    const menuDataRef = useRef({ hasBody, copyText, rowId: row.id, prose, isIntraTurn: Boolean(row.isIntraTurn), reply, bodyText, emoteLookup });
+    menuDataRef.current = { hasBody, copyText, rowId: row.id, prose, isIntraTurn: Boolean(row.isIntraTurn), reply, bodyText, emoteLookup };
+    const menu = useCallback((at: { x: number; y: number }) => {
+      const d = menuDataRef.current;
+      addContextMenu(
+        at,
+        withEmoteReports(
+          messageMenu({
+            text: d.hasBody ? d.copyText : "",
+            messageKey: d.rowId,
+            renderedText: () => (!d.hasBody ? null : shouldUseBoundedMarkdownPlaintext(d.prose.length) ? d.prose : markdownPlainText(d.prose)),
+            onReply: d.isIntraTurn ? null : d.reply,
+            readAloud: !d.isIntraTurn,
+          }),
+          d.hasBody ? d.bodyText : "",
+          d.emoteLookup,
+        ),
+      );
+    }, []);
+    const appLinkSlugs = useMemo(
+      () => (hasText && text.includes("stella://app/") ? extractStellaAppLinkSlugs(text) : EMPTY_STRINGS),
+      [hasText, text],
+    );
     if (!assistantRowHasVisibleContent(row)) return null;
-    const menu = contextMenu(withEmoteReports(messageMenu({ text: hasBody ? copyText : "", messageKey: row.id, renderedText: () => (!hasBody ? null : shouldUseBoundedMarkdownPlaintext(prose.length) ? prose : markdownPlainText(prose)), onReply: row.isIntraTurn ? null : reply, readAloud: !row.isIntraTurn }), hasBody ? bodyText : "", emoteLookup));
     return (
       <col w="full" hoverGroup>
         <col w="full" gap={PART_GAP} loop={pop.loop}>
@@ -739,7 +853,7 @@ export const AssistantMessageRow = memo(
             </col>
           ) : null}
           {!hasBody && pillFiles.length > 0 ? <FilePills files={pillFiles} /> : null}
-          {hasText ? extractStellaAppLinkSlugs(text).map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
+          {appLinkSlugs.length > 0 ? appLinkSlugs.map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
           {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} mt={hasBody ? ASSISTANT_RUN_GAP - PART_GAP : 0} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}
           {row.connectPlan ? <ConnectPlanChoices conversationId={conversationId ?? null} {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})} continueAfter /> : null}

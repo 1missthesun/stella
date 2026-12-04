@@ -350,7 +350,7 @@ export function useFullShellChat({
     [threadActivityRecords],
   );
   const activities = useMemo(
-    () => mergeEvents(cloudChat.activities, piAgentEvents),
+    () => (piAgentEvents.length === 0 ? cloudChat.activities : mergeEvents(cloudChat.activities, piAgentEvents)),
     [cloudChat.activities, piAgentEvents],
   );
   const replyFiles = useMemo(
@@ -360,15 +360,16 @@ export function useFullShellChat({
         : EMPTY_EVENTS,
     [cloudChatShown, persistedMessages],
   );
-  const persistedFiles = useMemo(
-    () =>
-      mergeEvents(
-        cloudChat.files,
-        replyFiles,
-        piAgentEvents.filter((event) => event.type === "agent-completed"),
-      ),
-    [cloudChat.files, piAgentEvents, replyFiles],
-  );
+  const persistedFiles = useMemo(() => {
+    const completedAgents =
+      piAgentEvents.length === 0
+        ? EMPTY_EVENTS
+        : piAgentEvents.filter((event) => event.type === "agent-completed");
+    if (replyFiles.length === 0 && completedAgents.length === 0) {
+      return cloudChat.files;
+    }
+    return mergeEvents(cloudChat.files, replyFiles, completedAgents);
+  }, [cloudChat.files, piAgentEvents, replyFiles]);
   const tasks = cloudChat.tasks;
   const desktopOptimisticEvents = useDesktopSendOutbox({
     conversationId: activeConversationId,
@@ -381,6 +382,7 @@ export function useFullShellChat({
     : desktopOptimisticEvents;
   // A send marked not sent isn't being taken in, so it doesn't keep the chat working.
   const awaitingLocalAdmission = useMemo(() => {
+    if (desktopOptimisticEvents.length === 0) return false;
     const persistedIds = acceptedUserMessageIds(persistedMessages);
     return desktopOptimisticEvents.some(
       (event) =>
@@ -653,6 +655,7 @@ export function useFullShellChat({
     return bubbles.length > 0 ? [...optimisticEvents, ...bubbles] : optimisticEvents;
   }, [activeConversationId, optimisticEvents, persistedMessages, voiceEntries]);
   useEffect(() => {
+    if (voiceEntries.length === 0) return;
     const present = new Set(optimisticEvents.map((event) => event._id));
     for (const message of persistedMessages) present.add(message._id);
     for (const entry of voiceEntries) {

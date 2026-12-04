@@ -183,10 +183,16 @@ function ScrollToBottomButton({ shown, onPress, bottom, measure }: { shown: bool
   );
 }
 
+const PAUSED_BANNER_ABS = { left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 } as const;
+const COMPOSER_STACK_ABS_FULL = { left: 0, right: 0, bottom: COMPOSER_BOTTOM } as const;
+const COMPOSER_STACK_ABS_START = { left: 0, right: undefined, bottom: COMPOSER_BOTTOM } as const;
+const SCROLLBAR_TRACK_ABS = { top: 0, right: 0, bottom: 0 } as const;
+const SCROLLBAR_MOTION = { dur: 0.2, bounce: 0 } as const;
+
 /** `.chat-scrollbar`: the overlay thumb the scroll hook drives, draggable, at the layer's right edge.
  *  The thumb follows the scroll through direct updates (`ref.set`), so scrolling costs no commits;
  *  React renders only when it first appears and when hover or drag changes its look. */
-function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle | null) => void; onDrag: (dy: number, phase: "start" | "move" | "end") => void }) {
+const ChatScrollbar = memo(function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle | null) => void; onDrag: (dy: number, phase: "start" | "move" | "end") => void }) {
   const tokens = useTokens();
   const [shown, setShown] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -220,7 +226,7 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
   useLayoutEffect(place, [place, wide, shown]);
   const t = thumb.current;
   return (
-    <box absolute={{ top: 0, right: 0, bottom: 0 }} w={SCROLLBAR_W} raise={15} onHover={setHovered}>
+    <box absolute={SCROLLBAR_TRACK_ABS} w={SCROLLBAR_W} raise={15} onHover={setHovered}>
       {shown ? (
         <box
           ref={thumbEl}
@@ -230,7 +236,7 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
           radius={999}
           fill={dragging ? look.active : look.rest}
           opacity={t.visible || wide ? 1 : 0}
-          motion={{ dur: 0.2, bounce: 0 }}
+          motion={SCROLLBAR_MOTION}
           cursor={dragging ? "grabbing" : "grab"}
           onDrag={(d) => {
             if (d.phase === "start") setDragging(true);
@@ -241,7 +247,7 @@ function ChatScrollbar({ bind, onDrag }: { bind: (handle: ChatScrollThumbHandle 
       ) : null}
     </box>
   );
-}
+});
 
 export const ChatColumn = memo(function ChatColumn({ conversation, composer, scroll, composerEntering, conversationId }: ChatColumnProps) {
   useStaticHomeLook(useTokens());
@@ -354,6 +360,9 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
   );
   const startMeasure = atStart ? (lookChatMaxW ?? CHAT_COLUMN_MAX_W) : undefined;
   const [composerStackH, setComposerStackH] = useState(64);
+  const onComposerStackLayout = useCallback((r: Layout) => {
+    setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h));
+  }, []);
   // The composer stack's room at the list's end glides with it (see TimelineEndClearanceContext);
   // only the fixed part stays as viewport padding.
   const endClearance = composerStackH + COMPOSER_BOTTOM + (composerGround ? COMPOSER_GROUND_RISE : -COMPOSER_OVERLAP);
@@ -426,7 +435,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
     <row w="full" h="full" grow={1} minW={0} minH={0} align="stretch">
       <row grow={1} minW={0} minH={0} align="stretch">
         <col grow={1} minW={0} minH={0} {...dropHandlers}>
-          <col absolute={{ left: 0, top: SHELL_TOPBAR_HEIGHT, right: 0 }} raise={2}>
+          <col absolute={PAUSED_BANNER_ABS} raise={2}>
             <SessionPausedBanner />
           </col>
           <box grow={1} minH={0} w="full" clip={0} onLayout={onColumnLayout}>
@@ -440,6 +449,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
                       pendingUserMessageId={conversation.streaming.pendingUserMessageId}
                       indicator={indicatorProps}
                       hasOlderMessages={conversation.history.hasOlderMessages}
+                      hasNewerMessages={conversation.history.hasNewerMessages}
                       isLoadingOlder={conversation.history.isLoadingOlder}
                       isLoadingHistory={conversation.history.isInitialLoading}
                       historyNotice={conversation.history.notice}
@@ -457,7 +467,7 @@ export const ChatColumn = memo(function ChatColumn({ conversation, composer, scr
           </box>
           {/* The composer stack (cards, peek, composer) resizes on the timeline's growth spring, so what sits above the composer and the end-clearance row move with its glass in lockstep. */}
           {composerGround ? <box inert absolute={{ left: 0, right: 0, bottom: 0 }} h={composerStackH + COMPOSER_BOTTOM + COMPOSER_GROUND_RISE} raise={2} {...composerGround} /> : null}
-          <col absolute={{ left: 0, right: atStart ? undefined : 0, bottom: COMPOSER_BOTTOM }} w={atStart ? "full" : undefined} maxW={startMeasure} raise={2} motion={CHAT_GLIDE} onLayout={(r) => setComposerStackH((h) => (Math.abs(h - r.h) < 0.5 ? h : r.h))}>
+          <col absolute={atStart ? COMPOSER_STACK_ABS_START : COMPOSER_STACK_ABS_FULL} w={atStart ? "full" : undefined} maxW={startMeasure} raise={2} motion={CHAT_GLIDE} onLayout={onComposerStackLayout}>
             <col w="full" onLayout={composerArea.chatAbove}>
               <ComposerStackPeek replyPeek={chatReplyPeek} />
               <AboveComposerCards conversationId={conversationId} starters={showStarters} />

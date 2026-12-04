@@ -1,11 +1,93 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useT } from "@/shared/i18n";
 import { isUserMessageOverflowing, shouldShowUserMessageToggle } from "@/app/chat/user-message-clamp";
 import { derive, fontSize, mix, radius, useTokens } from "../theme";
 import { modelMentionRuns, USER_MENTION_BOX } from "./ModelMentionText";
 import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
+import { ChatColumnWidthContext } from "./row-visibility";
 
 const CLAMP_LINES = 4;
+const SHADOW_ABSOLUTE = { left: 0, top: 0, right: -1 } as const;
+const NOOP_SUBSCRIBE = () => () => {};
+
+/**
+ * Width-aware, strictly conservative three-way clamp classification for `CLAMP_LINES` (4 lines):
+ * - `"always"`: contains >= 4 explicit line breaks (5+ lines) -> guaranteed to overflow 4 lines at any width.
+ * - `"never"`: provably cannot wrap past 4 lines at the actual current column width even under worst-case
+ *   glyph widths (1.1× fontSize for ASCII, 1.5× for non-ASCII) with a 0.85 width safety margin and no
+ *   `@model` mention badges -> skip hidden shadow `<text>` and `onSize`. Re-evaluated automatically on resize.
+ * - `"maybe"`: measure via shadow `<text>` + `onSize` into refs and update state only when overflow changes.
+ */
+const classifyClampLines = (
+  rawText: string,
+  columnW: number,
+  fontSizePx: number,
+  maxFraction: number,
+  padX: number,
+): "never" | "always" | "maybe" => {
+  const text = rawText.trimEnd();
+  if (text.length === 0) return "never";
+  let newlines = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) {
+      newlines += 1;
+      if (newlines >= CLAMP_LINES) return "always";
+    }
+  }
+  if (columnW <= 0 || text.includes("@")) return "maybe";
+  // Reserve 28 pt for the adjacent MessageActions rail (24 pt + 4 pt gap) and bubble horizontal padding.
+  const bubbleTextW = Math.min(columnW * maxFraction, columnW - 28) - padX * 2;
+  const safeLineW = bubbleTextW * 0.85;
+  if (safeLineW <= fontSizePx * 4) return "maybe";
+  const asciiW = fontSizePx * 1.1;
+  const wideW = fontSizePx * 1.5;
+  let lines = 1;
+  let lineW = 0;
+  let wordW = 0;
+  const flushWord = () => {
+    if (wordW <= 0) return;
+    if (lineW === 0) {
+      if (wordW <= safeLineW) {
+        lineW = wordW;
+      } else {
+        const extra = Math.ceil(wordW / safeLineW) - 1;
+        lines += extra;
+        lineW = wordW - extra * safeLineW;
+      }
+    } else if (lineW + wordW <= safeLineW) {
+      lineW += wordW;
+    } else {
+      lines += 1;
+      if (wordW <= safeLineW) {
+        lineW = wordW;
+      } else {
+        const extra = Math.ceil(wordW / safeLineW) - 1;
+        lines += extra;
+        lineW = wordW - extra * safeLineW;
+      }
+    }
+    wordW = 0;
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 10) {
+      flushWord();
+      lines += 1;
+      lineW = 0;
+      if (lines > CLAMP_LINES) return "maybe";
+      continue;
+    }
+    if (code === 32 || code === 9) {
+      flushWord();
+      if (lines > CLAMP_LINES) return "maybe";
+      lineW += asciiW;
+      continue;
+    }
+    wordW += code > 0x7f ? wideW : asciiW;
+  }
+  flushWord();
+  return lines > CLAMP_LINES ? "maybe" : "never";
+};
 
 const bodyLook = (tokens: ReturnType<typeof useTokens>) =>
   derive(tokens, "user-body", (k) => ({
@@ -25,28 +107,93 @@ export const USER_MESSAGE_TOGGLE_H = 6 + 2 * 2 + fontSize.sm;
  * already known (`UserMessageMeasure`), shows Show more from the first frame rather than once the
  * text has been measured.
  */
-export function UserMessageBody({ text, ghost = false, standIn = false, overflows }: { text: string; ghost?: boolean; standIn?: boolean; overflows?: boolean }) {
+export const UserMessageBody = memo(function UserMessageBody({ text, ghost = false, standIn = false, overflows }: { text: string; ghost?: boolean; standIn?: boolean; overflows?: boolean }) {
   const t = useT();
   const tokens = useTokens();
   const c = bodyLook(tokens);
+  const surface = useChatSurfaceLook();
+  const surfaceText = surface.text;
+  const maxFraction = Number.parseFloat(surface.user.maxW) / 100 || 0.85;
+  const columnWidthStore = useContext(ChatColumnWidthContext);
+  const clampClass = useSyncExternalStore(
+    overflows !== undefined ? NOOP_SUBSCRIBE : columnWidthStore.subscribe,
+    () =>
+      overflows !== undefined
+        ? overflows
+          ? "always"
+          : "never"
+        : classifyClampLines(text, columnWidthStore.get(), surfaceText.size, maxFraction, surface.user.px),
+  );
   const [expanded, setExpanded] = useState(false);
-  const [clampedH, setClampedH] = useState(0);
-  const [fullH, setFullH] = useState(0);
+  const [measuredOverflow, setMeasuredOverflow] = useState<boolean | null>(null);
+  // `clampedHRef` mirrors the engine's cached last-reported size for the primary `<text>` node
+  // (which never unmounts), while `fullHRef` tracks the conditionally mounted shadow `<text>`.
+  // Retaining both across same-size edits ensures Rune's deduplicated `onSize` never drops overflow state.
+  const clampedHRef = useRef(0);
+  const fullHRef = useRef(0);
+  const prevTextRef = useRef(text);
   useLayoutEffect(() => {
+    if (prevTextRef.current === text) return;
+    prevTextRef.current = text;
     setExpanded(false);
   }, [text]);
-  const measured = fullH > 0 && clampedH > 0;
-  const overflowing = !expanded && (measured || overflows === undefined ? isUserMessageOverflowing({ scrollHeight: fullH, clientHeight: clampedH }) : overflows);
-  const [wasOverflowing, setWasOverflowing] = useState(false);
-  if (!expanded && overflowing !== wasOverflowing && fullH > 0 && clampedH > 0) setWasOverflowing(overflowing);
+  const needsMeasure = !expanded && clampClass === "maybe";
+  useLayoutEffect(() => {
+    if (!needsMeasure) {
+      fullHRef.current = 0;
+      setMeasuredOverflow(null);
+    }
+  }, [needsMeasure]);
+  const syncOverflow = useCallback(() => {
+    const ch = clampedHRef.current;
+    const fh = fullHRef.current;
+    if (ch <= 0 || fh <= 0) return;
+    const next = isUserMessageOverflowing({ scrollHeight: fh, clientHeight: ch });
+    setMeasuredOverflow((prev) => (prev === next ? prev : next));
+  }, []);
+  const handleClampedSize = useCallback(
+    (r: { h: number }) => {
+      if (clampedHRef.current === r.h) return;
+      clampedHRef.current = r.h;
+      syncOverflow();
+    },
+    [syncOverflow],
+  );
+  const handleFullSize = useCallback(
+    (r: { h: number }) => {
+      if (fullHRef.current === r.h) return;
+      fullHRef.current = r.h;
+      syncOverflow();
+    },
+    [syncOverflow],
+  );
+  const [wasOverflowing, setWasOverflowing] = useState(() => clampClass === "always");
+  const overflowing =
+    !expanded &&
+    (clampClass === "always" ? true : clampClass === "never" ? false : (measuredOverflow ?? wasOverflowing));
+  if (!expanded && overflowing !== wasOverflowing && (clampClass !== "maybe" || measuredOverflow !== null)) {
+    setWasOverflowing(overflowing);
+  }
   const showToggle = shouldShowUserMessageToggle({ overflowing: expanded ? wasOverflowing : overflowing, expanded });
-  const runs = modelMentionRuns(text, c.mention, USER_MENTION_BOX);
-  const look = { ...useChatSurfaceLook().text, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES };
+  const runs = useMemo(() => modelMentionRuns(text, c.mention, USER_MENTION_BOX), [c.mention, text]);
+  const look = useMemo(
+    () => ({ ...surfaceText, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES }),
+    [surfaceText, tokens.c.chatUserBubbleText],
+  );
   return (
     <col w="full" minW={0}>
       <col w="full" minW={0} align="stretch">
-        <text {...look} spans={runs} selectable={!ghost && !standIn} hidden={ghost || undefined} inert={ghost || standIn || undefined} maxLines={expanded ? undefined : CLAMP_LINES} truncate={expanded ? undefined : "end"} onSize={(r) => setClampedH(r.h)} />
-        {expanded ? null : <text {...look} spans={runs} absolute={{ left: 0, top: 0, right: -1 }} hidden inert onSize={(r) => setFullH(r.h)} />}
+        <text
+          {...look}
+          spans={runs}
+          selectable={!ghost && !standIn}
+          hidden={ghost || undefined}
+          inert={ghost || standIn || undefined}
+          maxLines={expanded ? undefined : CLAMP_LINES}
+          truncate={expanded ? undefined : "end"}
+          onSize={needsMeasure ? handleClampedSize : undefined}
+        />
+        {needsMeasure ? <text {...look} spans={runs} absolute={SHADOW_ABSOLUTE} hidden inert onSize={handleFullSize} /> : null}
       </col>
       {showToggle && (ghost || standIn) ? (
         <box selfAlign="end" mt={6} py={2} hidden={ghost || undefined} inert>
@@ -63,7 +210,7 @@ export function UserMessageBody({ text, ghost = false, standIn = false, overflow
       ) : null}
     </col>
   );
-}
+});
 
 export type UserMessageSize = { w: number; h: number; overflows: boolean };
 

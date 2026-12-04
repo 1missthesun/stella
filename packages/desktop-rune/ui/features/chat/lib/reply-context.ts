@@ -30,6 +30,24 @@ export function withReplyContext(
   rows: EventRowViewModel[],
   options: ReplyContextOptions = {},
 ): EventRowViewModel[] {
+  let needsProjection = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "assistant") {
+      if (
+        row.replyRefs?.length ||
+        row.backgroundWork ||
+        row.spawnedThreadIds?.length ||
+        row.spawnedDescriptions?.length ||
+        row.agentCompletion?.sections.length
+      ) {
+        needsProjection = true;
+        break;
+      }
+    }
+  }
+  if (!needsProjection) return rows;
+
   const threadIdsByTitle = new Map<string, string[]>();
   const citedThreadIds = new Set<string>();
   const learn = (title: string | undefined, threadId: string) => {

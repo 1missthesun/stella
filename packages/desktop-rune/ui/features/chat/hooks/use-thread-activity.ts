@@ -14,6 +14,60 @@ const EMPTY_SNAPSHOT: ThreadActivitySnapshot = {
   hasLoaded: false,
   error: null,
 };
+
+const deepEqual = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj);
+  const bKeys = Object.keys(bObj);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    const val = aObj[key];
+    if (val === undefined) continue;
+    aDefined += 1;
+    if (!deepEqual(val, bObj[key])) return false;
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i += 1) {
+    if (bObj[bKeys[i]!] !== undefined) bDefined += 1;
+  }
+  return aDefined === bDefined;
+};
+
+const sameThreadRecords = (
+  a: readonly DesktopThreadActivityRecord[],
+  b: readonly DesktopThreadActivityRecord[],
+): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!deepEqual(a[i], b[i])) return false;
+  }
+  return true;
+};
+
+const sameThreadSnapshot = (
+  a: ThreadActivitySnapshot,
+  b: ThreadActivitySnapshot,
+): boolean =>
+  a === b ||
+  (a.hasLoaded === b.hasLoaded &&
+    a.error === b.error &&
+    a.retrying === b.retrying &&
+    sameThreadRecords(a.records, b.records));
 export const useThreadActivity = (
   conversationId?: string | null,
 ): {
@@ -50,7 +104,11 @@ export const useThreadActivity = (
       conversationId,
       (snapshot) => {
         if (cancelled) return;
-        setSnapshotState({ visitToken, snapshot });
+        setSnapshotState((prev) =>
+          prev.visitToken === visitToken && sameThreadSnapshot(prev.snapshot, snapshot)
+            ? prev
+            : { visitToken, snapshot },
+        );
         if (!snapshot.error) {
           // Loaded: a failure from before (Stella still starting, a dropped connection) is over,
           // so its notice leaves the bell's history as well as the live notices.

@@ -1,6 +1,8 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { DisplayFolderListing } from "@stella/contracts/desktop/desktop-types";
-import { useT } from "@/shared/i18n";
+import { translateNow, useT } from "@/shared/i18n";
+import { contextMenu } from "../../chat/context-menu";
+import { deleteFromDrive, onDriveTrashChange } from "@/features/cloud/drive-trash";
 import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { openLocalPathOrExplain } from "@/features/chat/lib/open-local-path";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
@@ -51,21 +53,33 @@ function Subtitle({ children }: { children: string }) {
   );
 }
 
-const FolderRow = memo(function FolderRow({ entry, onOpen }: { entry: FolderEntry; onOpen: (entry: FolderEntry) => void }) {
+const FolderRow = memo(function FolderRow({ entry, onOpen, onDelete }: { entry: FolderEntry; onOpen: (entry: FolderEntry) => void; onDelete?: (entry: FolderEntry) => void }) {
   const t = useTokens();
   const l = folderLook(t);
   const onPress = useCallback(() => onOpen(entry), [entry, onOpen]);
+  const remove = useCallback(() => onDelete?.(entry), [entry, onDelete]);
+  const onContextMenu = useMemo(
+    () => (onDelete ? contextMenu(() => [[{ label: translateNow("contextMenu.open"), run: onPress }], [{ label: "Delete", run: remove }]]) : undefined),
+    [onDelete, onPress, remove],
+  );
   return (
-    <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} w="full" h={FOLDER_ROW_H} shrink={false} px={8} radius={8} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={onPress}>
-      <row shrink={false}>
-        {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textWeak} />}
+    <row align="center" w="full" h={FOLDER_ROW_H} shrink={false} radius={8} hover={l.rowHover} hoverGroup onContextMenu={onContextMenu}>
+      <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} grow={1} minW={0} h="full" px={8} radius={8} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 8 }} onPress={onPress}>
+        <row shrink={false}>
+          {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textWeak} />}
+        </row>
+        <text {...FOLDER_NAME_LOOK} grow={1} minW={0} color={t.c.textStrong} nowrap truncate>
+          {entry.name}
+        </text>
+        <text {...FOLDER_SIZE_LOOK} shrink={false} features="'tnum' 1" color={t.c.textWeak}>
+          {entry.kind === "directory" ? "" : formatSize(entry.sizeBytes)}
+        </text>
       </row>
-      <text {...FOLDER_NAME_LOOK} grow={1} minW={0} color={t.c.textStrong} nowrap truncate>
-        {entry.name}
-      </text>
-      <text {...FOLDER_SIZE_LOOK} shrink={false} features="'tnum' 1" color={t.c.textWeak}>
-        {entry.kind === "directory" ? "" : formatSize(entry.sizeBytes)}
-      </text>
+      {onDelete ? (
+        <box role="button" label={`Delete ${entry.name}`} title="Delete" focusable w={24} h={24} mr={6} shrink={false} center radius={6} hoverOpacity={[0, 1]} hover={l.backHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: 6 }} onPress={remove}>
+          <Icon icon={Icons.stella.Trash2} size={14} strokeWidth={1.8} color={t.c.textWeak} />
+        </box>
+      ) : null}
     </row>
   );
 });
@@ -90,6 +104,15 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
   }, [folderPath]);
   const inDrive = drive !== undefined;
   const owner = drive?.owner ?? null;
+  // The account's own Drive (or this computer's, signed out) can delete; a paired computer's Drive is read here.
+  const canDelete = inDrive && owner === null;
+
+  useEffect(() => (inDrive ? onDriveTrashChange(() => setAttempt((value) => value + 1)) : undefined), [inDrive]);
+
+  const deleteEntry = useCallback((entry: FolderEntry) => {
+    void deleteFromDrive([entry.path]);
+  }, []);
+  const onDelete = canDelete ? deleteEntry : undefined;
 
   useEffect(() => {
     let cancelled = false;
@@ -177,14 +200,14 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
 
   const renderRows = (entries: readonly FolderEntry[]) => {
     if (!virtualized) {
-      return entries.map((entry) => <FolderRow key={entry.path} entry={entry} onOpen={openEntry} />);
+      return entries.map((entry) => <FolderRow key={entry.path} entry={entry} onOpen={openEntry} onDelete={onDelete} />);
     }
     const start = Math.min(range.start, entries.length);
     const end = Math.min(Math.max(range.end, Math.min(entries.length, 64)), entries.length);
     const visible = [];
     for (let i = start; i < end; i += 1) {
       const entry = entries[i]!;
-      visible.push(<FolderRow key={entry.path} entry={entry} onOpen={openEntry} />);
+      visible.push(<FolderRow key={entry.path} entry={entry} onOpen={openEntry} onDelete={onDelete} />);
     }
     return (
       <>

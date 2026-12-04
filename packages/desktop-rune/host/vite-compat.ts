@@ -249,11 +249,18 @@ function readyImports(src: string): string {
  * `appPaths: false` (the web page) leaves a module's own location (`import.meta.url`,
  * `__dirname`) to the browser, where it is the chunk's URL, instead of the app folder's files.
  */
-export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean } = {}): BunPlugin {
+export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: boolean; getSource?: (file: string) => string | undefined } = {}): BunPlugin {
   const appPaths = options.appPaths ?? true;
+  const getSource = options.getSource;
+  let cachedEnvExpr: string | null = null;
+  const currentEnvExpr = () => (cachedEnvExpr ??= envExpression());
   return {
     name: "stella-vite-compat",
     setup(build) {
+      build.onStart(() => {
+        cachedEnvExpr = null;
+      });
+
       build.onResolve({ filter: /^@\// }, (args) => {
         const path = resolveSpecifier(args.path, args.importer);
         return path ? { path } : undefined;
@@ -279,19 +286,25 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
       });
 
       build.onLoad({ filter: SOURCE }, (args) => {
-        const src = readFileSync(args.path, "utf8");
+        const isNodeModule = /[\\/]node_modules[\\/]/.test(args.path);
+        if (isNodeModule && !appPaths) return undefined;
+        const src = getSource?.(args.path) ?? readFileSync(args.path, "utf8");
+        if (isNodeModule) {
+          if (!MODULE_PATHS.test(src)) return undefined;
+          const ext = args.path.match(SOURCE)![1];
+          return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+        }
         const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
         const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
         if (stub !== null) return { contents: stub, loader: "js" };
         const ownPaths = appPaths && MODULE_PATHS.test(src);
-        if (/[\\/]node_modules[\\/]/.test(args.path) && !ownPaths) return undefined;
         const glob = src.includes("import.meta.glob");
         const env = src.includes("import.meta.env");
         const ready = !!options.readyImports && src.includes("import(");
         if (!glob && !env && !ownPaths && !ready) return undefined;
         let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
         if (ready) contents = readyImports(contents);
-        if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, envExpression());
+        if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, currentEnvExpr());
         if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
         const ext = args.path.match(SOURCE)![1];
         return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };

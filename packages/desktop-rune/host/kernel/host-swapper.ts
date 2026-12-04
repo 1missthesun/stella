@@ -10,7 +10,7 @@
 //   - single-coordinator commit (journal/receipt/draft retired ONCE only after host health + UI accept)
 //   - guaranteed outcome: healthy live generation with gate open, or real Kernel emergency relaunch.
 
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Subprocess } from "bun";
@@ -49,6 +49,7 @@ import { app as platformApp } from "../platform/app";
 import { releaseSessionGeneration } from "../platform/session";
 import { updateHostModule } from "../services/host-modules";
 import { buildHostBundle } from "../services/host-bundle";
+import { stampOfSync } from "../services/source-stamps";
 
 export type HostRuntimeExports = {
   HANDOVER_SCHEMA: number;
@@ -485,17 +486,48 @@ export function freshHostBuilder(): void {
   if (child) retireBuilder(child);
 }
 
-async function buildHostRuntimeInChild(): Promise<Extract<HostSwapBuildReply, { ok: true }>> {
+/** Set once any dependency/zod swap runs after boot, so boot-time lazy chunks are never reused after a dep change. */
+let depSwappedSinceBoot = false;
+
+const LAZY_CHUNK_SENSITIVE_PATH = /(?:^|\/)(?:bun\.lock|package\.json|sucrase-loader\.ts|host-bundle-plugin\.ts)$/;
+
+function hasValidLazyHostChunks(root: string, changedPaths: readonly string[]): boolean {
+  if (depSwappedSinceBoot) return false;
+  if (changedPaths.some((p) => LAZY_CHUNK_SENSITIVE_PATH.test(p.replaceAll("\\", "/")))) return false;
+  const dir = (globalThis as { __stellaHostBundleDir?: unknown }).__stellaHostBundleDir;
+  if (typeof dir !== "string" || dir.length === 0) return false;
+  if (!existsSync(path.join(dir, "lazy-sucrase.js")) || !existsSync(path.join(dir, "lazy-zod.js"))) return false;
+  let meta: { stamps?: unknown };
+  try {
+    meta = JSON.parse(readFileSync(path.join(dir, "lazy-chunks.meta.json"), "utf8")) as { stamps?: unknown };
+  } catch {
+    return false;
+  }
+  const stamps = meta?.stamps;
+  if (!stamps || typeof stamps !== "object" || Array.isArray(stamps)) return false;
+  const entries = Object.entries(stamps as Record<string, unknown>);
+  if (entries.length === 0) return false;
+  for (let i = 0; i < entries.length; i++) {
+    const [key, expected] = entries[i]!;
+    if (typeof expected !== "string" || expected.length === 0) return false;
+    const abs = path.isAbsolute(key) ? key : path.join(root, key);
+    if (stampOfSync(abs) !== expected) return false;
+  }
+  return true;
+}
+
+async function buildHostRuntimeInChild(options: { lazyHostChunks?: boolean; paths?: readonly string[] } = {}): Promise<Extract<HostSwapBuildReply, { ok: true }>> {
   if (idleTimer) { nativeClearTimeout(idleTimer); idleTimer = null; }
   const c = (child ??= spawnBuilder());
   await c.ready;
   const id = ++nextReqId;
   const entry = hostRuntimeEntry();
   const root = appRoot();
+  const lazyHostChunks = Boolean(options.lazyHostChunks && hasValidLazyHostChunks(root, options.paths ?? []));
   const reply = await withKernelTimeout(
     new Promise<HostSwapBuildReply>((resolve) => {
       c.pending.set(id, resolve);
-      c.proc.send({ id, entry, repoRoot: root } satisfies HostSwapBuildRequest);
+      c.proc.send({ id, entry, repoRoot: root, lazyHostChunks } satisfies HostSwapBuildRequest);
     }),
     BUILD_TIMEOUT_MS,
     "buildHostRuntimeInChild",
@@ -901,7 +933,7 @@ async function runSwapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcom
     }
     let built: Extract<HostSwapBuildReply, { ok: true }>;
     try {
-      built = await buildHostRuntimeInChild();
+      built = await buildHostRuntimeInChild({ lazyHostChunks: !req.hasDepChanges, paths: req.paths });
     } catch (error) {
       return {
         ok: false,
@@ -1159,6 +1191,7 @@ async function runSwapHostMain(req: SwapHostMainRequest): Promise<HostSwapOutcom
     }
 
     // Phase 6: BOTH host healthCheck AND UI apply succeeded! Commit ONCE.
+    if (req.hasDepChanges || zodUpdated) depSwappedSinceBoot = true;
     lastGoodSource = { kind: "code", code: built.code };
     swapsCount++;
 

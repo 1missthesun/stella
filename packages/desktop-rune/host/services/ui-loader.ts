@@ -69,7 +69,7 @@ export type UiLoadKind = "fresh" | SwapResult["kind"];
 type Child = { proc: Subprocess; ready: Promise<void>; builds: number; pending: Map<number, (reply: UiBuildReply) => void> };
 
 export function createUiLoader(options: UiLoaderOptions) {
-  const recycleAfter = options.recycleAfter ?? 25;
+  const recycleAfter = options.recycleAfter ?? 100;
   const recycleAboveMb = options.recycleAboveMb ?? 400;
   const envModules = process.env.STELLA_RUNE_UI_MODULES;
   const modulesFrom = envModules === "0" ? "never" : envModules === "boot" || envModules === "swap" ? envModules : options.modules ?? "boot";
@@ -84,6 +84,8 @@ export function createUiLoader(options: UiLoaderOptions) {
   let nextId = 0;
   let child: Child | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let synced: { child: Child; token: string } | null = null;
+  let lastInputs: string[] = [];
 
   const spawnChild = (onGone: (c: Child) => void = (c) => { if (child === c) child = null; }): Child => {
     let resolveReady!: () => void;
@@ -126,6 +128,7 @@ export function createUiLoader(options: UiLoaderOptions) {
 
   const retire = (c: Child) => {
     if (child === c) child = null;
+    if (synced?.child === c) synced = null;
     c.proc.kill();
   };
 
@@ -170,13 +173,18 @@ export function createUiLoader(options: UiLoaderOptions) {
     cacheTimer.unref();
   };
 
-  const build = async (): Promise<{ code: string; modules?: ModulesBuild }> => {
+  const build = async (): Promise<{ code: string; modules?: ModulesBuild; builder: Child }> => {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     cancelCache();
     const c = (child ??= spawnChild());
     await c.ready;
     const id = ++nextId;
-    const modules = bundleNext() ? undefined : ((startFresh ? null : registry?.have()) ?? { have: {}, deps: null });
+    const canSync = !startFresh && registry !== null && synced !== null && synced.child === c;
+    const modules = bundleNext()
+      ? undefined
+      : canSync
+        ? { have: {}, deps: registry!.depsHash(), helpers: registry!.sharedHelpers()?.hashes ?? null, syncToken: synced!.token }
+        : ((startFresh ? null : registry?.have()) ?? { have: {}, deps: null });
     const reply = await new Promise<UiBuildReply>((resolve) => {
       c.pending.set(id, resolve);
       c.proc.send({ id, entry: options.entry, tsconfig: options.tsconfig, external: options.external, cache: options.bootCache, modules } satisfies UiBuildRequest);
@@ -184,9 +192,13 @@ export function createUiLoader(options: UiLoaderOptions) {
     c.builds++;
     if (c.builds >= recycleAfter || reply.rssMb > recycleAboveMb) retire(c);
     else stopWhenIdle();
-    if (!reply.ok) throw new Error(reply.error);
-    if (reply.inputs) scheduleCache(reply.inputs);
-    return { code: reply.code, modules: reply.modules };
+    if (!reply.ok) {
+      synced = null;
+      throw new Error(reply.error);
+    }
+    if (reply.inputs && reply.inputs.length > 0) lastInputs = reply.inputs;
+    if (options.bootCache && (reply.inputs || lastInputs.length > 0)) scheduleCache(reply.inputs ?? lastInputs);
+    return { code: reply.code, modules: reply.modules, builder: c };
   };
 
   const evaluate = (code: string, generation: number): UiModule => {
@@ -340,14 +352,22 @@ export function createUiLoader(options: UiLoaderOptions) {
         }
       }
       if (!loaded) {
-        const { code, modules } = await build();
+        const { code, modules, builder } = await build();
         bootMark("ui-built");
         if (modules) {
-          const value = applyModules(modules);
+          let value: UiModule;
+          try {
+            value = applyModules(modules);
+          } catch (error) {
+            synced = null;
+            throw error;
+          }
+          synced = modules.syncToken && child === builder ? { child: builder, token: modules.syncToken } : null;
           replaceBundle();
           settle();
           return value;
         }
+        synced = null;
         startFresh = false;
         if (registry) {
           replacedRegistries.push(registry);
@@ -401,6 +421,7 @@ export function createUiLoader(options: UiLoaderOptions) {
      */
     startOver() {
       startFresh = true;
+      synced = null;
     },
     /** The next build runs in a new builder process: one that failed to resolve imports keeps those misses for its life. */
     freshBuilder() {

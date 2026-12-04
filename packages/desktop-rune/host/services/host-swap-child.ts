@@ -11,6 +11,7 @@ export type HostSwapBuildRequest = {
   id: number;
   entry: string;
   repoRoot?: string;
+  lazyHostChunks?: boolean;
 };
 
 export type HostSwapBuildReply =
@@ -46,12 +47,13 @@ const REQUIRED_HOST_RUNTIME_EXPORTS = [
   "handleControl",
 ] as const;
 
+const tsTranspiler = new Bun.Transpiler({ loader: "ts" });
+
 /** Statically checks that the target `host-runtime.ts` exports the required lifecycle contract before Gen N is ever torn down. */
 function missingRequiredExports(entryFile: string): string[] {
   try {
     const src = readFileSync(entryFile, "utf8");
-    const transpiler = new Bun.Transpiler({ loader: "ts" });
-    const exported = new Set(transpiler.scan(src).exports);
+    const exported = new Set(tsTranspiler.scan(src).exports);
     return REQUIRED_HOST_RUNTIME_EXPORTS.filter((name) => !exported.has(name));
   } catch {
     return [...REQUIRED_HOST_RUNTIME_EXPORTS];
@@ -107,7 +109,7 @@ async function buildOnce(req: HostSwapBuildRequest): Promise<HostSwapBuildReply>
     const plugin = await hostRuntimeBundlePlugin({
       externals,
       pageInputs,
-      lazyHostChunks: false,
+      lazyHostChunks: Boolean(req.lazyHostChunks),
       repoRoot,
     });
     const result = await Bun.build({

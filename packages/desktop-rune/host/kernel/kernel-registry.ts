@@ -129,18 +129,24 @@ export function createGenerationModuleResolver(scope: HostGenerationScope) {
   };
 
   /** Wraps a Kernel EventEmitter singleton so listeners registered from Gen N always enter Gen N's scope. */
+  const REG_METHODS = new Set<string | symbol>(["on", "once", "addListener", "prependListener", "prependOnceListener"]);
   const scopeEmitterProxy = <T extends object>(emitter: T): T => {
-    const REG_METHODS = new Set<string | symbol>(["on", "once", "addListener", "prependListener", "prependOnceListener"]);
+    const cachedMethods = new Map<PropertyKey, { raw: Function; wrapped: Function }>();
     return new Proxy(emitter, {
-      get(target, prop, receiver) {
+      get(target, prop) {
         const value = Reflect.get(target, prop, target);
         if (typeof value !== "function") return value;
-        if (REG_METHODS.has(prop)) {
-          return function (this: unknown, ...args: unknown[]) {
-            return hostScope.runInHostScope(effectiveScope(), () => value.apply(target, args));
-          };
+        let cached = cachedMethods.get(prop);
+        if (!cached || cached.raw !== value) {
+          const wrapped = REG_METHODS.has(prop)
+            ? function (this: unknown, ...args: unknown[]) {
+                return hostScope.runInHostScope(effectiveScope(), () => value.apply(target, args));
+              }
+            : value.bind(target);
+          cached = { raw: value, wrapped };
+          cachedMethods.set(prop, cached);
         }
-        return value.bind(target);
+        return cached.wrapped;
       },
       set(target, prop, val) {
         return Reflect.set(target, prop, val, target);
@@ -190,11 +196,18 @@ export function createGenerationModuleResolver(scope: HostGenerationScope) {
   const scopedBrowserWindow = () => {
     const rawHostWindows = platformBrowserWindow.hostWindows;
     const trackedSubscribe = scope.trackSubscription(rawHostWindows.subscribe);
+    const boundHostWindowMethods = new Map<PropertyKey, { raw: Function; bound: Function }>();
     const wrappedHostWindows = new Proxy(rawHostWindows, {
       get(target, prop) {
         if (prop === "subscribe") return trackedSubscribe;
         const v = Reflect.get(target, prop, target);
-        return typeof v === "function" ? v.bind(target) : v;
+        if (typeof v !== "function") return v;
+        let cached = boundHostWindowMethods.get(prop);
+        if (!cached || cached.raw !== v) {
+          cached = { raw: v, bound: v.bind(target) };
+          boundHostWindowMethods.set(prop, cached);
+        }
+        return cached.bound;
       },
     });
     const scopedOnWindowsAllClosed = (handler: () => void) => {

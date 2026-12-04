@@ -90,7 +90,67 @@ const folder = await buildFolder(HOST_CACHE_DIR);
 const sucraseEntry = Bun.resolveSync("sucrase", path.join(REPO_ROOT, "packages/views"));
 const zodEntry = Bun.resolveSync("zod", path.join(REPO_ROOT, "packages/desktop-rune"));
 
-const [result, runtimeRaw, sucraseResult, zodResult] = await Promise.all([
+const runtimeFile = path.join(folder.path, "host-runtime.js");
+const [kernelPlugin, runtimePlugin] = await Promise.all([
+  hostBundlePlugin(externals, pageInputs),
+  hostRuntimeBundlePlugin({ externals, pageInputs, lazyHostChunks: true }),
+]);
+
+const runtimeBuildAndBytecode = async () => {
+  const runtimeRaw = await Bun.build({
+    entrypoints: [RUNTIME_ENTRY],
+    target: "bun",
+    format: "cjs",
+    minify: { whitespace: true, syntax: true, identifiers: false },
+    sourcemap: "none",
+    external: ["react", "react/*", "*.node"],
+    plugins: [runtimePlugin],
+    metafile: true,
+  } as Parameters<typeof Bun.build>[0]);
+
+  let runtimeBytecodeOk = false;
+  if (runtimeRaw.success && runtimeRaw.outputs[0]) {
+    const cjsBody = await runtimeRaw.outputs[0].text();
+    const factorySource = wrapHostRuntimeFactory(cjsBody);
+    const wrappedTmp = path.join(folder.path, ".host-runtime-wrapped.js");
+    await Bun.write(wrappedTmp, `module.exports = ${factorySource};\n`);
+    try {
+      const compiled = await Bun.build({
+        entrypoints: [wrappedTmp],
+        target: "bun",
+        format: "cjs",
+        bytecode: true,
+        sourcemap: "none",
+        outdir: folder.path,
+        naming: { entry: "host-runtime.js" },
+        plugins: [
+          {
+            name: "stella-runtime-factory-external-all",
+            setup(b) {
+              b.onResolve({ filter: /.*/ }, (args) =>
+                args.kind === "entry-point-build" || args.kind === "entry-point-run"
+                  ? undefined
+                  : { path: args.path, external: true },
+              );
+            },
+          },
+        ],
+      } as Parameters<typeof Bun.build>[0]);
+      runtimeBytecodeOk =
+        compiled.success &&
+        (await Bun.file(runtimeFile).exists()) &&
+        (await Bun.file(`${runtimeFile}.jsc`).exists());
+      if (!compiled.success) {
+        console.error("[host] host-runtime bytecode compile failed:", compiled.logs.map(String).join("\n"));
+      }
+    } finally {
+      rmSync(wrappedTmp, { force: true });
+    }
+  }
+  return { runtimeRaw, runtimeBytecodeOk };
+};
+
+const [result, { runtimeRaw, runtimeBytecodeOk }, sucraseResult, zodResult] = await Promise.all([
   Bun.build({
     entrypoints: [ENTRY],
     target: "bun",
@@ -100,19 +160,10 @@ const [result, runtimeRaw, sucraseResult, zodResult] = await Promise.all([
     sourcemap: "external",
     outdir: folder.path,
     external: ["react", "react/*", "*.node"],
-    plugins: [await hostBundlePlugin(externals, pageInputs)],
+    plugins: [kernelPlugin],
     metafile: true,
   } as Parameters<typeof Bun.build>[0]),
-  Bun.build({
-    entrypoints: [RUNTIME_ENTRY],
-    target: "bun",
-    format: "cjs",
-    minify: { whitespace: true, syntax: true, identifiers: false },
-    sourcemap: "none",
-    external: ["react", "react/*", "*.node"],
-    plugins: [await hostRuntimeBundlePlugin({ externals, pageInputs, lazyHostChunks: true })],
-    metafile: true,
-  } as Parameters<typeof Bun.build>[0]),
+  runtimeBuildAndBytecode(),
   Bun.build({
     entrypoints: [sucraseEntry],
     target: "bun",
@@ -133,48 +184,6 @@ const [result, runtimeRaw, sucraseResult, zodResult] = await Promise.all([
     plugins: [zodLazyLocalesPlugin()],
   }),
 ]);
-
-// Wrap the reloadable host-runtime CJS bundle as a 10-arg lexical factory and compile to JSC bytecode!
-let runtimeBytecodeOk = false;
-const runtimeFile = path.join(folder.path, "host-runtime.js");
-if (runtimeRaw.success && runtimeRaw.outputs[0]) {
-  const cjsBody = await runtimeRaw.outputs[0].text();
-  const factorySource = wrapHostRuntimeFactory(cjsBody);
-  const wrappedTmp = path.join(folder.path, ".host-runtime-wrapped.js");
-  await Bun.write(wrappedTmp, `module.exports = ${factorySource};\n`);
-  try {
-    const compiled = await Bun.build({
-      entrypoints: [wrappedTmp],
-      target: "bun",
-      format: "cjs",
-      bytecode: true,
-      sourcemap: "none",
-      outdir: folder.path,
-      naming: { entry: "host-runtime.js" },
-      plugins: [
-        {
-          name: "stella-runtime-factory-external-all",
-          setup(b) {
-            b.onResolve({ filter: /.*/ }, (args) =>
-              args.kind === "entry-point-build" || args.kind === "entry-point-run"
-                ? undefined
-                : { path: args.path, external: true },
-            );
-          },
-        },
-      ],
-    } as Parameters<typeof Bun.build>[0]);
-    runtimeBytecodeOk =
-      compiled.success &&
-      (await Bun.file(runtimeFile).exists()) &&
-      (await Bun.file(`${runtimeFile}.jsc`).exists());
-    if (!compiled.success) {
-      console.error("[host] host-runtime bytecode compile failed:", compiled.logs.map(String).join("\n"));
-    }
-  } finally {
-    rmSync(wrappedTmp, { force: true });
-  }
-}
 
 const file = result.outputs.find((o) => o.path.endsWith(".js"))?.path;
 const kernelInputs = Object.keys((result as { metafile?: { inputs: Record<string, unknown> } }).metafile?.inputs ?? {})
@@ -210,5 +219,17 @@ const map = JSON.parse(await Bun.file(mapFile).text()) as { sources?: string[]; 
 const transparent = transparentColumnRanges(map);
 await Bun.write(`${file}.transparent.json`, JSON.stringify(transparent));
 renameSync(mapFile, `${mapFile}.offline`);
+// Record exact input fingerprint for lazy-sucrase.js and lazy-zod.js so host swaps only reuse them when unmodified.
+const lazyChunkInputs = [
+  path.join(REPO_ROOT, "bun.lock"),
+  path.join(REPO_ROOT, "packages/views/src/sucrase-loader.ts"),
+  path.join(REPO_ROOT, "packages/desktop-rune/host/services/host-bundle-plugin.ts"),
+  sucraseEntry,
+  zodEntry,
+];
+const lazyChunkStamps = await stampAll(lazyChunkInputs);
+if (lazyChunkStamps) {
+  await Bun.write(path.join(folder.path, "lazy-chunks.meta.json"), JSON.stringify({ stamps: lazyChunkStamps }));
+}
 await recordBuild(HOST_CACHE_DIR, folder.name, path.basename(file), hostBundleKey(), stamps);
 console.error(`[host] host bundle built in ${Date.now() - startedAt} ms (${kernelInputs.length} kernel + ${runtimeInputs.length} runtime = ${allInputs.length} files)`);

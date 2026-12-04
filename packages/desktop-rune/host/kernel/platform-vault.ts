@@ -1194,15 +1194,24 @@ export class ViewsHostVault {
   private current: any = null;
   private scope: HostGenerationScope | null = null;
   private lastBackend: { client: any; account?: string | null } | null = null;
-  private readonly noticeListeners = new Set<(notice: any) => void>();
-  private readonly historyListeners = new Set<(filePath: string) => void>();
-  private readonly shotListeners = new Set<(job: any) => void>();
+  private readonly subs = new Set<SubEntry>();
   private readonly viewSubs = new Set<ViewSubRecord>();
-  private currentUnsubs: Array<() => void> = [];
   readonly facade: any;
 
   constructor() {
     const self = this;
+    const persistSub = (attach: (v: any) => () => void): (() => void) => {
+      const entry: SubEntry = { attach, detach: null };
+      self.subs.add(entry);
+      if (self.current) {
+        entry.detach = runInHostScope(self.scope, () => attach(self.current));
+      }
+      return () => {
+        if (!self.subs.delete(entry)) return;
+        try { entry.detach?.(); } catch {}
+        entry.detach = null;
+      };
+    };
     const call = <R = any>(fn: (v: any) => R, fallback?: R): R => {
       const v = self.current;
       if (!v) return fallback as R;
@@ -1233,12 +1242,7 @@ export class ViewsHostVault {
       previewing: (filePath: string) => call((v) => v.previewing(filePath), null),
       setPreview: (filePath: string, versionId: string | null) => call((v) => v.setPreview(filePath, versionId), undefined),
       onHistory(listener: (filePath: string) => void) {
-        self.historyListeners.add(listener);
-        const off = self.current ? runInHostScope(self.scope, () => self.current.onHistory(listener)) : null;
-        return () => {
-          self.historyListeners.delete(listener);
-          try { off?.(); } catch {}
-        };
+        return persistSub((v) => v.onHistory(listener));
       },
       subscribePreview: (filePath: string, versionId: string, theme: any, listener: (snapshot: any) => void) =>
         call((v) => v.subscribePreview(filePath, versionId, theme, listener), () => undefined),
@@ -1265,30 +1269,21 @@ export class ViewsHostVault {
       },
       syncState: (filePath: string) => call((v) => v.syncState(filePath), null),
       onNotice(listener: (notice: any) => void) {
-        self.noticeListeners.add(listener);
-        const off = self.current ? runInHostScope(self.scope, () => self.current.onNotice(listener)) : null;
-        return () => {
-          self.noticeListeners.delete(listener);
-          try { off?.(); } catch {}
-        };
+        return persistSub((v) => v.onNotice(listener));
       },
       reload: (filePath: string) => call((v) => v.reload(filePath), undefined),
       isShown: (filePath: string) => call((v) => v.isShown(filePath), false),
       onShot(listener: (job: any) => void) {
-        self.shotListeners.add(listener);
-        const off = self.current ? runInHostScope(self.scope, () => self.current.onShot(listener)) : null;
-        return () => {
-          self.shotListeners.delete(listener);
-          try { off?.(); } catch {}
-        };
+        return persistSub((v) => v.onShot(listener));
       },
       finishShot: (id: string, drawn: any) => call((v) => v.finishShot(id, drawn), Promise.resolve()),
     };
   }
 
   detachCurrent(): void {
-    for (const off of this.currentUnsubs.splice(0)) {
-      try { off(); } catch {}
+    for (const entry of this.subs) {
+      try { entry.detach?.(); } catch {}
+      entry.detach = null;
     }
     for (const rec of this.viewSubs) {
       try { rec.release?.(); } catch {}
@@ -1307,14 +1302,12 @@ export class ViewsHostVault {
       if (this.lastBackend) {
         try { next.connectBackend(this.lastBackend.client, this.lastBackend.account); } catch {}
       }
-      for (const listener of this.noticeListeners) {
-        this.currentUnsubs.push(next.onNotice(listener));
-      }
-      for (const listener of this.historyListeners) {
-        this.currentUnsubs.push(next.onHistory(listener));
-      }
-      for (const listener of this.shotListeners) {
-        this.currentUnsubs.push(next.onShot(listener));
+      for (const entry of this.subs) {
+        try {
+          entry.detach = entry.attach(next);
+        } catch (error) {
+          console.error("[views-host-vault] re-attach subscription failed:", error);
+        }
       }
       for (const rec of this.viewSubs) {
         try {

@@ -4,7 +4,7 @@
 // an expression on the app folder the bundle runs from.
 
 import type { BunPlugin } from "bun";
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { atAppRoot, relocateModulePaths, MODULE_PATHS } from "../../../../scripts/lib/module-paths.mjs";
 import { BROWSER_PAGES, browserPageFile, buildBrowserPage, type BrowserPageName } from "./browser-pages";
@@ -86,17 +86,61 @@ const LOADERS: Record<string, "ts" | "tsx" | "js" | "jsx"> = { ".ts": "ts", ".mt
  * same files the links lead to.
  */
 type WorkspacePackage = { dir: string; exports?: Record<string, string | null> };
-const WORKSPACE = new Map<string, WorkspacePackage>();
-for (const entry of readdirSync(path.join(REPO_ROOT, "packages"), { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
-  const dir = path.join(REPO_ROOT, "packages", entry.name);
+type WorkspaceCacheEntry = {
+  dirMtimeMs: number;
+  pkgStamps: Map<string, string>;
+  map: Map<string, WorkspacePackage>;
+};
+const workspaceCache = new Map<string, WorkspaceCacheEntry>();
+
+const fileMtimeSize = (file: string): string => {
   try {
-    const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as { name?: unknown; exports?: unknown };
-    if (typeof manifest.name !== "string" || !manifest.name.startsWith("@stella/")) continue;
-    const exports = manifest.exports && typeof manifest.exports === "object" ? (manifest.exports as Record<string, string | null>) : undefined;
-    WORKSPACE.set(manifest.name, { dir, exports });
-  } catch {}
+    const s = statSync(file);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "";
+  }
+};
+
+function getWorkspaceMap(root: string): Map<string, WorkspacePackage> {
+  const packagesDir = path.join(root, "packages");
+  let dirMtimeMs = -1;
+  try {
+    dirMtimeMs = statSync(packagesDir).mtimeMs;
+  } catch {
+    return new Map();
+  }
+  const cached = workspaceCache.get(root);
+  if (cached && cached.dirMtimeMs === dirMtimeMs) {
+    let valid = true;
+    for (const [pkgJson, stamp] of cached.pkgStamps) {
+      if (fileMtimeSize(pkgJson) !== stamp) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return cached.map;
+  }
+  const map = new Map<string, WorkspacePackage>();
+  const pkgStamps = new Map<string, string>();
+  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(packagesDir, entry.name);
+    const pkgJson = path.join(dir, "package.json");
+    const stamp = fileMtimeSize(pkgJson);
+    if (!stamp) continue;
+    pkgStamps.set(pkgJson, stamp);
+    try {
+      const manifest = JSON.parse(readFileSync(pkgJson, "utf8")) as { name?: unknown; exports?: unknown };
+      if (typeof manifest.name !== "string" || !manifest.name.startsWith("@stella/")) continue;
+      const exports = manifest.exports && typeof manifest.exports === "object" ? (manifest.exports as Record<string, string | null>) : undefined;
+      map.set(manifest.name, { dir, exports });
+    } catch {}
+  }
+  workspaceCache.set(root, { dirMtimeMs, pkgStamps, map });
+  return map;
 }
+
 const WORKSPACE_SPECIFIER = /^(@stella\/[^/]+)(\/.*)?$/;
 const exportTarget = (exports: Record<string, string | null>, subpath: string): string | null | undefined => {
   if (Object.hasOwn(exports, subpath)) return exports[subpath];
@@ -113,9 +157,9 @@ const exportTarget = (exports: Record<string, string | null>, subpath: string): 
   if (!best) return undefined;
   return typeof best.target === "string" ? best.target.split("*").join(best.star) : null;
 };
-const resolveWorkspace = (specifier: string): string | undefined => {
+const resolveWorkspaceIn = (workspaceMap: Map<string, WorkspacePackage>, specifier: string): string | undefined => {
   const match = WORKSPACE_SPECIFIER.exec(specifier);
-  const pkg = match ? WORKSPACE.get(match[1]!) : undefined;
+  const pkg = match ? workspaceMap.get(match[1]!) : undefined;
   if (!match || !pkg) return undefined;
   const subpath = `.${match[2] ?? ""}`;
   const target = pkg.exports ? exportTarget(pkg.exports, subpath) : subpath;
@@ -127,14 +171,64 @@ const resolveWorkspace = (specifier: string): string | undefined => {
   }
 };
 
+type CachedBrowserPages = {
+  pages: Record<string, string>;
+  inputs: string[];
+  stamps: Map<string, string>;
+};
+let cachedPages: CachedBrowserPages | null = null;
+const pageStamp = (file: string) => {
+  try {
+    const s = statSync(file);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "";
+  }
+};
+async function loadBrowserPages(pageInputs: Set<string>): Promise<Record<string, string>> {
+  if (cachedPages) {
+    let valid = true;
+    for (const [file, stamp] of cachedPages.stamps) {
+      if (pageStamp(file) !== stamp) { valid = false; break; }
+    }
+    if (valid) {
+      for (const file of cachedPages.inputs) pageInputs.add(file);
+      return cachedPages.pages;
+    }
+  }
+  const collected = new Set<string>();
+  const pages: Record<string, string> = {};
+  const names = Object.keys(BROWSER_PAGES) as BrowserPageName[];
+  const built = await Promise.all(names.map((name) => buildBrowserPage(browserPageFile(name), collected)));
+  for (let i = 0; i < names.length; i++) pages[names[i]!] = built[i]!;
+  const stamps = new Map<string, string>();
+  for (const file of collected) {
+    stamps.set(file, pageStamp(file));
+    pageInputs.add(file);
+  }
+  cachedPages = { pages, inputs: [...collected], stamps };
+  return pages;
+}
+
+const realpathCache = new Map<string, string>();
+const cachedRealpath = (p: string): string => {
+  let real = realpathCache.get(p);
+  if (real === undefined) {
+    real = realpathSync(p);
+    realpathCache.set(p, real);
+  }
+  return real;
+};
+
 /**
  * The host as one Bun bundle (host-bundle-build.ts). `pageInputs` collects the browser pages'
  * sources, `externals` the native addons and React. Every inlined file keeps its own
  * `import.meta` and `__dirname`, and no `import.meta` is left, since CJS bytecode refuses it.
  */
 export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<string>): Promise<BunPlugin> {
-  const pages: Record<string, string> = {};
-  for (const name of Object.keys(BROWSER_PAGES) as BrowserPageName[]) pages[name] = await buildBrowserPage(browserPageFile(name), pageInputs);
+  const pages = await loadBrowserPages(pageInputs);
+  const workspaceMap = getWorkspaceMap(REPO_ROOT);
+  const pkgCache = new Map<string, { path: string; external?: boolean } | null>();
   return {
     name: "stella-rune-host-bundle",
     setup(build) {
@@ -151,20 +245,35 @@ export async function hostBundlePlugin(externals: Set<string>, pageInputs: Set<s
       build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
       build.onLoad({ filter: SUCRASE_LOADER }, () => ({ contents: LAZY_SUCRASE_SOURCE, loader: "js" }));
       build.onResolve({ filter: WORKSPACE_SPECIFIER }, (args) => {
-        const resolved = resolveWorkspace(args.path);
+        const resolved = resolveWorkspaceIn(workspaceMap, args.path);
         return resolved ? { path: resolved } : undefined;
       });
       build.onResolve({ filter: /^[^./]/ }, (args) => {
         if (/^(bun|node):/.test(args.path) || !args.importer) return undefined;
-        const resolved = resolvePackage(args.path, path.dirname(args.importer));
-        if (!resolved) return undefined;
-        if (!path.isAbsolute(resolved)) return undefined;
-        const real = realpathSync(resolved);
-        if (!/[\\/]node_modules[\\/]/.test(real)) return undefined;
-        if (!/\.node$/.test(real) && !SHARED_WITH_UI.test(args.path)) return { path: real };
+        const dir = path.dirname(args.importer);
+        const key = `${dir}\0${args.path}`;
+        const hit = pkgCache.get(key);
+        if (hit !== undefined) return hit ?? undefined;
+        const resolved = resolvePackage(args.path, dir);
+        if (!resolved || !path.isAbsolute(resolved)) {
+          pkgCache.set(key, null);
+          return undefined;
+        }
+        const real = cachedRealpath(resolved);
+        if (!/[\\/]node_modules[\\/]/.test(real)) {
+          pkgCache.set(key, null);
+          return undefined;
+        }
+        if (!/\.node$/.test(real) && !SHARED_WITH_UI.test(args.path)) {
+          const out = { path: real };
+          pkgCache.set(key, out);
+          return out;
+        }
         externals.add(real);
         // By name: it resolves from the bundle's folder to the app's node_modules, wherever that is.
-        return { path: args.path, external: true };
+        const out = { path: args.path, external: true };
+        pkgCache.set(key, out);
+        return out;
       });
       build.onLoad({ filter: /\.([cm]?[jt]sx?)$/ }, (args) => {
         const file = args.path;
@@ -193,10 +302,7 @@ export async function hostRuntimeBundlePlugin(options: {
   const root = options.repoRoot ?? REPO_ROOT;
   const atApp = atAppRoot(root);
   const lazyChunks = options.lazyHostChunks ?? false;
-  const pages: Record<string, string> = {};
-  for (const name of Object.keys(BROWSER_PAGES) as BrowserPageName[]) {
-    pages[name] = await buildBrowserPage(browserPageFile(name), options.pageInputs);
-  }
+  const pages = await loadBrowserPages(options.pageInputs);
   const storeHoist = path.join(root, "node_modules", ".bun");
   const resolvePkg = (specifier: string, from: string): string | undefined => {
     for (const dir of [from, storeHoist]) {
@@ -206,31 +312,13 @@ export async function hostRuntimeBundlePlugin(options: {
     }
     return undefined;
   };
-  // Re-scan workspace packages for `root` (important when building in a scratch checkout or after workspace edits).
-  const workspaceMap = new Map<string, WorkspacePackage>();
-  for (const entry of readdirSync(path.join(root, "packages"), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(root, "packages", entry.name);
-    try {
-      const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as { name?: unknown; exports?: unknown };
-      if (typeof manifest.name !== "string" || !manifest.name.startsWith("@stella/")) continue;
-      const exports = manifest.exports && typeof manifest.exports === "object" ? (manifest.exports as Record<string, string | null>) : undefined;
-      workspaceMap.set(manifest.name, { dir, exports });
-    } catch {}
-  }
-  const resolveWs = (specifier: string): string | undefined => {
-    const match = WORKSPACE_SPECIFIER.exec(specifier);
-    const pkg = match ? workspaceMap.get(match[1]!) : undefined;
-    if (!match || !pkg) return undefined;
-    const subpath = `.${match[2] ?? ""}`;
-    const target = pkg.exports ? exportTarget(pkg.exports, subpath) : subpath;
-    if (typeof target !== "string") return undefined;
-    try {
-      return Bun.resolveSync(target.startsWith(".") ? target : `./${target}`, pkg.dir);
-    } catch {
-      return undefined;
-    }
-  };
+  // Stamp-checked workspace manifest cache so subpath edits in packages/*/package.json are always picked up on warm children.
+  const workspaceMap = getWorkspaceMap(root);
+  const resolveWs = (specifier: string): string | undefined => resolveWorkspaceIn(workspaceMap, specifier);
+
+  const runeRootPrefix = path.join(root, "packages", "desktop-rune") + path.sep;
+  const relKernelCache = new Map<string, string | null>();
+  const pkgCache = new Map<string, { path: string; external?: boolean } | null>();
 
   return {
     name: "stella-rune-host-runtime-bundle",
@@ -252,15 +340,23 @@ export async function hostRuntimeBundlePlugin(options: {
       build.onLoad({ filter: ZOD_LOCALES }, (args) => ({ contents: lazyZodLocales(args.path), loader: "js" }));
 
       // Externalize any relative import that resolves to an immutable Kernel module!
+      // Only files inside `packages/desktop-rune/` (outside node_modules) can relative-import a Kernel module.
       build.onResolve({ filter: /^\./ }, (args) => {
         if (!args.importer) return undefined;
+        if (!args.importer.startsWith(runeRootPrefix) || args.importer.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+        const dir = path.dirname(args.importer);
+        const key = `${dir}\0${args.path}`;
+        const hit = relKernelCache.get(key);
+        if (hit !== undefined) return hit ? { path: hit, external: true } : undefined;
         let resolved: string;
         try {
-          resolved = Bun.resolveSync(args.path, path.dirname(args.importer));
+          resolved = Bun.resolveSync(args.path, dir);
         } catch {
+          relKernelCache.set(key, null);
           return undefined;
         }
         const kernelId = kernelModuleIdForAbsolute(resolved, root);
+        relKernelCache.set(key, kernelId);
         if (kernelId) return { path: kernelId, external: true };
         return undefined;
       });
@@ -275,13 +371,29 @@ export async function hostRuntimeBundlePlugin(options: {
 
       build.onResolve({ filter: /^[^./]/ }, (args) => {
         if (/^(bun|node):/.test(args.path) || args.path.startsWith("@stella-kernel/") || !args.importer) return undefined;
-        const resolved = resolvePkg(args.path, path.dirname(args.importer));
-        if (!resolved || !path.isAbsolute(resolved)) return undefined;
-        const real = realpathSync(resolved);
-        if (!/[\\/]node_modules[\\/]/.test(real)) return undefined;
-        if (!/\.node$/.test(real) && !SHARED_WITH_UI.test(args.path)) return { path: real };
+        const dir = path.dirname(args.importer);
+        const key = `${dir}\0${args.path}`;
+        const hit = pkgCache.get(key);
+        if (hit !== undefined) return hit ?? undefined;
+        const resolved = resolvePkg(args.path, dir);
+        if (!resolved || !path.isAbsolute(resolved)) {
+          pkgCache.set(key, null);
+          return undefined;
+        }
+        const real = cachedRealpath(resolved);
+        if (!/[\\/]node_modules[\\/]/.test(real)) {
+          pkgCache.set(key, null);
+          return undefined;
+        }
+        if (!/\.node$/.test(real) && !SHARED_WITH_UI.test(args.path)) {
+          const out = { path: real };
+          pkgCache.set(key, out);
+          return out;
+        }
         options.externals.add(real);
-        return { path: args.path, external: true };
+        const out = { path: args.path, external: true };
+        pkgCache.set(key, out);
+        return out;
       });
 
       build.onLoad({ filter: /\.([cm]?[jt]sx?)$/ }, (args) => {

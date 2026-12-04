@@ -444,11 +444,19 @@ export class HostGenerationScope {
       removeListener: remove,
     };
 
+    const boundMethods = new Map<PropertyKey, { raw: Function; bound: Function }>();
     const proxy: T = new Proxy(target, {
       get(t, prop, receiver) {
         if (typeof prop === "string" && prop in handlers) return handlers[prop];
         const value = Reflect.get(t, prop, t);
-        if (typeof value === "function") return value.bind(t);
+        if (typeof value === "function") {
+          let cached = boundMethods.get(prop);
+          if (!cached || cached.raw !== value) {
+            cached = { raw: value, bound: value.bind(t) };
+            boundMethods.set(prop, cached);
+          }
+          return cached.bound;
+        }
         void receiver;
         return value;
       },

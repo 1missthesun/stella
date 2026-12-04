@@ -340,6 +340,34 @@ static bool writeFileAtomic(const wstring &path, const string &data) {
     return true;
 }
 
+// Replaces path with data, or removes it for "", flushed to disk before it returns. Tried again for
+// a moment while an antivirus or indexer holds the file.
+static bool writeFileDurable(const wstring &path, const string &data, int attempts = 5) {
+    DWORD error = ERROR_SUCCESS;
+    for (int tries = 0; tries < attempts; tries++) {
+        if (tries) Sleep(40 * tries);
+        if (data.empty()) {
+            if (DeleteFileW(path.c_str())) return true;
+            error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return true;
+            continue;
+        }
+        wstring tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId());
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { error = GetLastError(); continue; }
+        DWORD written = 0;
+        bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size() &&
+                  FlushFileBuffers(h);
+        if (!ok) error = GetLastError();
+        CloseHandle(h);
+        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        if (ok) error = GetLastError();
+        DeleteFileW(tmp.c_str());
+    }
+    SetLastError(error);
+    return false;
+}
+
 static void removeTree(const wstring &path) {
     if (!exists(path)) return;
     if (!isDir(path)) {
@@ -451,6 +479,9 @@ struct Paths {
     wstring serverFile() const { return root + L"\\server.json"; }
     wstring app() const { return installRoot() + L"\\app"; }
     wstring appStaging() const { return installRoot() + L"\\app.partial"; }
+    // Written before an app bundle moves into place, removed once the state records it: an app folder
+    // that has it and no .git is the bundle it names, whatever became of the state's save.
+    wstring appBundleJournal() const { return installRoot() + L"\\app-bundle-placing.json"; }
     wstring runtimes() const { return root + L"\\runtimes"; }
     wstring logs() const { return root + L"\\logs"; }
     wstring launcherLog() const { return logs() + L"\\launcher.log"; }
@@ -559,6 +590,9 @@ struct State {
     string bundleCommit;
     // The manifest's `history` for that commit (a git pack on the CDN), if it has one.
     string bundleHistory, bundleHistorySha256;
+    // When Stella first came up from that bundle: until then a start from it is still the first
+    // install, counted as one (an earlier start stopped or failed before it was ready).
+    string bundleReadyAt;
 
     static State load() {
         State s;
@@ -572,11 +606,13 @@ struct State {
         if (const char *v = mj_get_string(json, "bundleCommit")) s.bundleCommit = v;
         if (const char *v = mj_get_string(json, "bundleHistory")) s.bundleHistory = v;
         if (const char *v = mj_get_string(json, "bundleHistorySha256")) s.bundleHistorySha256 = v;
+        if (const char *v = mj_get_string(json, "bundleReadyAt")) s.bundleReadyAt = v;
         mj_free(json);
         return s;
     }
 
-    void save() const {
+    // False when it couldn't be written (after a few tries): the caller decides what that costs.
+    bool save() const {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         string out = "{";
         bool first = true;
@@ -591,11 +627,21 @@ struct State {
         add("bundleCommit", bundleCommit);
         add("bundleHistory", bundleHistory);
         add("bundleHistorySha256", bundleHistorySha256);
+        add("bundleReadyAt", bundleReadyAt);
         add("caughtUpTo", caughtUpTo);
         add("installedAt", installedAt);
         add("preparedHead", preparedHead);
         out += "\n}\n";
-        writeFileAtomic(P.stateFile(), out);
+        if (writeFileDurable(P.stateFile(), out, 10)) return true;
+        LOG("state: could not write %s (error %lu)", utf8(P.stateFile()).c_str(), GetLastError());
+        return false;
+    }
+
+    void forgetBundle() {
+        bundleCommit.clear();
+        bundleHistory.clear();
+        bundleHistorySha256.clear();
+        bundleReadyAt.clear();
     }
 };
 
@@ -6111,6 +6157,13 @@ static Outcome supervise(const wstring &electron) {
                         setupEnd(0, "done", string());
                         setupCountsFlushLater();
                     }
+                    if (gBundleStage) {
+                        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+                        if (!S.bundleCommit.empty() && S.bundleReadyAt.empty()) {
+                            S.bundleReadyAt = isoNow();
+                            S.save();
+                        }
+                    }
                     if (gBundleStage) hydrateStart();
                     process->events.after(O.stableSeconds, "stable");
                     gUi->running();
@@ -7172,27 +7225,7 @@ struct SetupQueueLock {
     SetupQueueLock &operator=(const SetupQueueLock &) = delete;
 };
 
-// Replaces path with data, or removes it for "", on disk before it returns.
-static bool setupWriteDurable(const wstring &path, const string &data) {
-    for (int tries = 0; tries < 5; tries++) {
-        if (tries) Sleep(40 * tries); // an antivirus or indexer holding it a moment
-        if (data.empty()) {
-            if (DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
-                return true;
-            continue;
-        }
-        wstring tmp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId());
-        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        DWORD written = 0;
-        bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size() &&
-                  FlushFileBuffers(h);
-        CloseHandle(h);
-        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-        DeleteFileW(tmp.c_str());
-    }
-    return false;
-}
+static bool setupWriteDurable(const wstring &path, const string &data) { return writeFileDurable(path, data); }
 
 static void setupQueueLogDropped(int dropped, int stale) {
     if (stale) LOG("counts: left out %d setup event(s) counted before anonymous counts were last turned off", stale);
@@ -7570,6 +7603,21 @@ static void startBundleEnginePrefetch(const mj_value *engine) {
     }).detach();
 }
 
+static string appBundleRecord(const string &commit, const string &history, const string &historySha) {
+    string out = "{";
+    auto add = [&](const char *name, const string &value) {
+        char *q = mj_quote(value.c_str());
+        out += format("%s\"%s\":%s", out.size() > 1 ? "," : "", name, q);
+        free(q);
+    };
+    add("commit", commit);
+    if (!history.empty() && !historySha.empty()) {
+        add("history", history);
+        add("historySha256", historySha);
+    }
+    return out + "}\n";
+}
+
 // Stage 1's download: leaves P.app() holding the bundle and S.bundleCommit set.
 // False means the manifest was valid and genuinely has no bundle for this platform.
 static bool bundleInstall(const string &manifest) {
@@ -7651,8 +7699,16 @@ static bool bundleInstall(const string &manifest) {
         mkdirs(P.installRoot());
         extractArchive(archive, staging);
         LOG("install: unpacked the app bundle in %.1fs", (GetTickCount64() - unpacking) / 1000.0);
-        if (!moveWithRetry(staging, P.app()))
-            fail(format("could not move the app into place (error %lu)", GetLastError()));
+        // The bundle is named on disk before it takes the app folder's place, and the state records it
+        // after: a launcher stopped between the two (or a state it couldn't save) still finds its own
+        // bundle next time (settleAppBundle) instead of an app folder it can't use or replace.
+        if (!writeFileDurable(P.appBundleJournal(), appBundleRecord(commit, historyUrl, historySha), 10))
+            fail(format("could not record the app bundle before moving it into place (error %lu)", GetLastError()));
+        if (!moveWithRetry(staging, P.app())) {
+            const DWORD error = GetLastError();
+            writeFileDurable(P.appBundleJournal(), string());
+            fail(format("could not move the app into place (error %lu)", error));
+        }
     } catch (...) {
         removeTree(staging);
         throw;
@@ -7665,10 +7721,115 @@ static bool bundleInstall(const string &manifest) {
         S.bundleCommit = commit;
         S.bundleHistory = historyUrl;
         S.bundleHistorySha256 = historySha;
-        S.save();
+        if (S.save()) writeFileDurable(P.appBundleJournal(), string());
+        else LOG("install: the state didn't save; %s still names the app bundle", utf8(P.appBundleJournal()).c_str());
     }
     LOG("install: app bundle in place in %.1fs", (GetTickCount64() - started) / 1000.0);
     return true;
+}
+
+// An app folder with no .git that the state doesn't record as a bundle (an older launcher stopped
+// between moving its bundle into place and saving that, or the save failed): every start then
+// found the folder taken and couldn't open Stella or clone beside it. The bundle this install
+// named on disk (P.appBundleJournal) is taken up again; a bundle an older launcher left, which it
+// can be told by (the commit's index only a Windows bundle carries) but no longer names, is
+// replaced; anything else is moved aside, kept, and a new install takes the folder's place.
+static void settleOrphanedApp() {
+    const wstring app = P.app(), journal = P.appBundleJournal();
+    string text, commit, history, historySha;
+    if (readFile(journal, text)) {
+        mj_value *json = mj_parse(text.data(), text.size());
+        if (const char *v = mj_get_string(json, "commit")) commit = v;
+        if (const char *v = mj_get_string(json, "history")) history = v;
+        if (const char *v = mj_get_string(json, "historySha256")) historySha = v;
+        mj_free(json);
+        if (!hexDigest(commit, 40) && !hexDigest(commit, 64)) commit.clear();
+    }
+    const bool hasApp = exists(app), hasGit = exists(app + L"\\.git");
+    bool recorded;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        // The state on disk, not only this launcher's copy: one tried on trial (a launcher update)
+        // may have recorded a bundle since this one read it.
+        const State disk = State::load();
+        if (!hasGit && S.bundleCommit.empty() && !disk.bundleCommit.empty()) S = disk;
+        if (hasApp && !hasGit && !commit.empty()) {
+            // The journal is written after any state this folder had, just before its bundle took the
+            // empty folder's place: where they differ, it names what is there.
+            if (disk.bundleCommit != commit) {
+                S = State();
+                S.installedAt = isoNow();
+                S.bundleCommit = commit;
+                S.bundleHistory = history;
+                S.bundleHistorySha256 = historySha;
+                LOG("install: the app bundle %s was moved into place but never recorded; taking it up again",
+                    short12(commit).c_str());
+                if (!S.save()) return; // the journal still names it next time
+            }
+            // The state on disk records it now: the journal's work is done.
+            writeFileDurable(journal, string());
+        }
+        recorded = !S.bundleCommit.empty();
+    }
+    // Nothing for the journal to name: no bundle in place, or a checkout there already.
+    if (exists(journal) && (commit.empty() || !hasApp || hasGit)) writeFileDurable(journal, string());
+    if (!hasApp || hasGit || recorded) return;
+    // Never deleted: even a bundle this launcher's kind made may hold files someone put there since.
+    const bool bundle = exists(app + L"\\packages\\desktop-rune\\.cache\\hydrate-git-index");
+    const wstring aside = P.installRoot() + (bundle ? L"\\app.orphaned-" : L"\\app.unrecognized-") +
+                          std::to_wstring((long long)time(nullptr));
+    if (!moveWithRetry(app, aside))
+        fail(format("could not move aside the unfinished app folder %s (error %lu)", utf8(app).c_str(), GetLastError()));
+    LOG("install: %s was %s; kept it as %s and installing again", utf8(app).c_str(),
+        bundle ? "an app bundle an earlier launcher left unrecorded" : "neither a checkout nor an app bundle",
+        utf8(aside).c_str());
+}
+
+// Hydration moves its checkout into place, then signs it and only then forgets the bundle's commit.
+// A checkout with the bundle still recorded is one of: hydration stopped before it signed (HEAD the
+// bundle's commit, unsigned), which would read as changed outside Stella, so it goes and hydration
+// runs again; or hydration finished and only the state's save didn't (HEAD signed, or Stella has
+// moved it on since), which is a real install: its record is the stale part.
+static void settleHydratedCheckout() {
+    const wstring app = P.app(), git = app + L"\\.git";
+    string commit;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        commit = S.bundleCommit;
+    }
+    if (commit.empty() || !exists(git)) return;
+    if (!adoptGit()) ensureGit(false);
+    if (!gSigner) gSigner.reset(new TreeSigner());
+    CmdResult head = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD^{commit}"}, app);
+    CmdResult tree = gGit->raw({"rev-parse", "--verify", "--quiet", "HEAD^{tree}"}, app);
+    const string h = trim(head.out), t = trim(tree.out);
+    if (head.code != 0 || tree.code != 0 || h.empty() || t.empty()) {
+        // Not a checkout git can read: kept beside the install, never deleted.
+        const wstring aside = P.installRoot() + L"\\app-git.unreadable-" + std::to_wstring((long long)time(nullptr));
+        if (!moveWithRetry(git, aside))
+            fail(format("could not move aside the unfinished checkout's .git (error %lu)", GetLastError()));
+        LOG("hydrate: an earlier hydration left a .git git can't read; kept it as %s and hydrating again", utf8(aside).c_str());
+        return;
+    }
+    if (h == commit && !commitSigned(h, t)) {
+        // Hydration's own unsigned checkout has no signatures at all. One with signatures that don't
+        // verify here (another signing key, a damaged note) is someone's: kept beside the install.
+        if (gGit->raw({"rev-parse", "--verify", "--quiet", string("refs/notes/") + kNotesRef}, app).code != 0) {
+            LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
+            removeTree(git);
+        } else {
+            const wstring aside = P.installRoot() + L"\\app-git.unverified-" + std::to_wstring((long long)time(nullptr));
+            if (!moveWithRetry(git, aside))
+                fail(format("could not move aside the unverified checkout's .git (error %lu)", GetLastError()));
+            LOG("hydrate: the checkout's signature doesn't verify; kept its .git as %s and hydrating again", utf8(aside).c_str());
+        }
+        return;
+    }
+    LOG("hydrate: the checkout at %s was set up (%s) but its app bundle was still recorded; keeping the checkout",
+        short12(h).c_str(), h == commit ? "signed" : "moved on since");
+    std::lock_guard<std::recursive_mutex> lock(gStateLock);
+    S.forgetBundle();
+    S.save();
 }
 
 static std::atomic<bool> gHydrating{false}, gHydrateFinished{false};
@@ -7876,13 +8037,12 @@ static void hydrate(bool rune) {
         if (!gSigner) gSigner.reset(new TreeSigner());
         signHead(commit);
         // A signed checkout: from here on the launcher treats it as installed,
-        // and installs what is missing before the window if this run stops.
+        // and installs what is missing before the window if this run stops. A save that
+        // doesn't land is settled next start (settleHydratedCheckout: HEAD is signed).
         {
             std::lock_guard<std::recursive_mutex> lock(gStateLock);
-            S.bundleCommit.clear();
-            S.bundleHistory.clear();
-            S.bundleHistorySha256.clear();
-            S.save();
+            S.forgetBundle();
+            if (!S.save()) LOG("hydrate: the state didn't save; the next start finds the checkout signed");
         }
         placed = false;
 
@@ -7987,19 +8147,19 @@ static wstring prepareForLaunch() {
     }
     followServerFile();
     if (!exists(P.app() + L"\\.git")) startBunPrefetch();
-    {
-        // Hydration moves its checkout into place, then signs it and only then forgets the
-        // bundle's commit: a launcher stopped in between (killed, signed out, shut down)
-        // leaves a checkout it never signed, which would read as changed outside Stella.
-        // Hydration sets it up again instead.
-        std::lock_guard<std::recursive_mutex> lock(gStateLock);
-        if (!S.bundleCommit.empty() && exists(P.app() + L"\\.git") && !gHydrating) {
-            LOG("hydrate: an earlier hydration stopped before signing its checkout; hydrating again");
-            removeTree(P.app() + L"\\.git");
-        }
+    if (!gHydrating) {
+        settleHydratedCheckout();
+        settleOrphanedApp();
     }
-    // A first install, or trying one again after it failed: counted until Stella is ready.
-    if (!exists(P.app() + L"\\.git") && (!exists(P.app()) || gInstallFailed)) setupBegin(SetupInstall, "bootstrap");
+    // A first install, trying one again after it failed, or starting again from its bundle before
+    // Stella was ever ready from it (the last start stopped or failed first): counted until ready.
+    bool bundleBeforeReady;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        bundleBeforeReady = !S.bundleCommit.empty() && S.bundleReadyAt.empty();
+    }
+    if (!exists(P.app() + L"\\.git") && (!exists(P.app()) || gInstallFailed || bundleBeforeReady))
+        setupBegin(SetupInstall, "bootstrap");
     if (!exists(P.app() + L"\\.git") && !exists(P.app()) && !electronForced()) {
         // A first install: from the app bundle when there is one.
         string manifest = trim(utf8(envVar(L"STELLA_LAUNCHER_BUNDLE_MANIFEST")));

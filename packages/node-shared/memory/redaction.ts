@@ -32,6 +32,7 @@ const maskSecret = (value: string): string => {
 
 const URL_SECRET_QUERY_HINT_RE =
   /(?:^|[?&])(?:access_token|auth_token|api_?key|code|key|password|secret|token)=/i;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
 
 const redactUrlSecretParams = (text: string): string => {
   if (!text.includes("://")) return text;
@@ -41,7 +42,9 @@ const redactUrlSecretParams = (text: string): string => {
     const query = rawUrl.slice(qIndex + 1);
     if (
       !query.includes("=") ||
-      (!query.includes("%") && !URL_SECRET_QUERY_HINT_RE.test(query))
+      (!query.includes("%") &&
+        !NON_ASCII_RE.test(query) &&
+        !URL_SECRET_QUERY_HINT_RE.test(query))
     ) {
       return rawUrl;
     }

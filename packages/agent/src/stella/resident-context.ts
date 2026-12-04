@@ -360,6 +360,9 @@ type ResidentCheckpoint = {
   changed: boolean;
   baselineSeen: boolean;
   seen: ReadonlyMap<string, string>;
+  pending: ReadonlyMap<string, string | null>;
+  pendingTimestamp: number;
+  forced: ReadonlySet<string>;
   ranOn: RunsOn | undefined;
   checked: RunsOn | undefined;
   lastInput: readonly Message[];
@@ -400,12 +403,12 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
   const out: Message[] = canResume ? existing.cpOut.slice() : [];
   const residentMessages = new Set<Message>();
   const seen = canResume ? new Map(existing.seen) : new Map<string, string>();
-  const pending = new Map<string, string | null>();
-  let pendingTimestamp = 0;
+  const pending = canResume ? new Map(existing.pending) : new Map<string, string | null>();
+  let pendingTimestamp = canResume ? existing.pendingTimestamp : 0;
   let pendingAt: number | undefined;
   let ranOn: RunsOn | undefined = canResume ? existing.ranOn : undefined;
   let checked: RunsOn | undefined = canResume ? existing.checked : undefined;
-  const forced = new Set<string>();
+  const forced = canResume ? new Set(existing.forced) : new Set<string>();
 
   let safeInputLen = canResume ? existing.cpInputLen : 0;
   let safeOutLen = canResume ? existing.cpOut.length : 0;
@@ -414,14 +417,23 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
   let safeRanOn = ranOn;
   let safeChecked = checked;
   let safeSeen: Map<string, string> | null = null;
+  let safePending: Map<string, string | null> | null = null;
+  let safePendingTimestamp = pendingTimestamp;
+  let safeForced: Set<string> | null = null;
 
-  const preserveSafeSeen = () => {
-    if (safeInputLen > 0 && safeSeen === null) {
-      safeSeen = new Map(seen);
+  const preserveSafeState = () => {
+    if (safeInputLen > 0) {
+      if (safeSeen === null) safeSeen = new Map(seen);
+      if (safePending === null) {
+        safePending = new Map(pending);
+        safePendingTimestamp = pendingTimestamp;
+      }
+      if (safeForced === null) safeForced = new Set(forced);
     }
   };
 
   const hold = (sections: [string, string | null][], timestamp: number) => {
+    preserveSafeState();
     for (const [key, text] of sections) {
       pending.delete(key);
       pending.set(key, text);
@@ -432,13 +444,13 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     const at = pendingAt;
     pendingAt = undefined;
     if (at === undefined) return;
+    preserveSafeState();
     const sections = [...pending].filter(([key, text]) =>
       forced.has(key) || (text === null ? seen.has(key) : seen.get(key) !== text),
     );
     pending.clear();
     forced.clear();
     if (sections.length === 0) return;
-    preserveSafeSeen();
     const before = new Map(seen);
     for (const [key, text] of sections) {
       if (text === null) seen.delete(key);
@@ -466,7 +478,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     if (message.role === "assistant") ranOn = replyRunsOn(message) ?? ranOn;
     if (message.role !== "system" || message.sections === undefined) {
       out.push(message);
-      if (message.role !== "system" && message.role !== "user") {
+      if (message.role !== "system" && message.role !== "user" && pendingAt === undefined) {
         safeInputLen = idx + 1;
         safeOutLen = out.length;
         safeChanged = changed;
@@ -474,6 +486,9 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
         safeRanOn = ranOn;
         safeChecked = checked;
         safeSeen = null;
+        safePending = null;
+        safePendingTimestamp = pendingTimestamp;
+        safeForced = null;
       }
       continue;
     }
@@ -507,7 +522,7 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     }
     let at = 0;
     while (at < out.length && out[at]!.role === "system") at += 1;
-    preserveSafeSeen();
+    preserveSafeState();
     for (const [key, text] of resident) if (text !== null) seen.set(key, text);
     const user: UserMessage = {
       role: "user",
@@ -531,6 +546,10 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     changed: safeChanged,
     baselineSeen: safeBaselineSeen,
     seen: safeInputLen > 0 ? (safeSeen ?? new Map(seen)) : new Map(),
+    pending: safeInputLen > 0 ? (safePending ?? new Map(pending)) : new Map(),
+    pendingTimestamp:
+      safeInputLen > 0 ? (safePending !== null ? safePendingTimestamp : pendingTimestamp) : 0,
+    forced: safeInputLen > 0 ? (safeForced ?? new Set(forced)) : new Set(),
     ranOn: safeRanOn,
     checked: safeChecked,
     lastInput,

@@ -109,13 +109,21 @@ const loadExtensionFactories = (
 
     const entries = yield* readDirDirentsOrEmpty(baseDir);
     const candidateDirs = entries.filter(
-      (entry) => entry.isDirectory() && !entry.name.startsWith("."),
+      (entry) =>
+        !entry.name.startsWith(".") &&
+        (entry.isDirectory() || entry.isSymbolicLink()),
     );
 
     const resolvedEntries = yield* Effect.all(
       candidateDirs.map((entry) =>
         Effect.gen(function* () {
           const extensionDir = path.join(baseDir, entry.name);
+          if (entry.isSymbolicLink()) {
+            const stat = yield* tryExtensionOp(() => fs.stat(extensionDir)).pipe(
+              Effect.catch(() => Effect.succeed(null)),
+            );
+            if (!stat?.isDirectory()) return null;
+          }
           for (const fileName of ["index.js", "index.ts"]) {
             const candidate = path.join(extensionDir, fileName);
             const accessible = yield* tryExtensionOp(() =>

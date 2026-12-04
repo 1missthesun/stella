@@ -128,6 +128,7 @@ export const materializeAgentWorld = async (
     attemptGeneration: number;
     ttlMs: number;
     timeoutMs: number;
+    view?: string;
   },
 ): Promise<{ ok: true } | { ok: false; message: string; result: ExecResult }> => {
   const capability = await issueWorldCapability({
@@ -137,10 +138,16 @@ export const materializeAgentWorld = async (
     attemptGeneration: args.attemptGeneration,
     now: Date.now(),
     ttlMs: args.ttlMs,
+    ...(args.view !== undefined ? { view: args.view } : {}),
   });
   const exportUrl = new URL(`${args.origin.replace(/\/+$/u, "")}/internal/worlds/${args.worldName}/export`);
   const result = await session.exec(
-    worldMaterializationCommand({ worldRoot: args.worldRoot, exportUrl: exportUrl.toString(), capability }),
+    worldMaterializationCommand({
+      worldRoot: args.worldRoot,
+      exportUrl: exportUrl.toString(),
+      capability,
+      ...(args.view !== undefined ? { view: args.view } : {}),
+    }),
     { timeout: args.timeoutMs },
   );
   if (!result.success) return { ok: false, message: worldMaterializationFailure(result), result };

@@ -37,7 +37,7 @@ import { conversationWorldName } from "./slack/scope.js";
 import { startTurnExecution } from "./turn-cancellation.js";
 import { initialInstanceSize, type InstanceSize } from "./instance-size.js";
 import { issueWorldCapability } from "./world-capability.js";
-import { agentSandboxId, WORLD_ROOT, worldName } from "./workspace.js";
+import { agentSandboxId, turnSaveKey, WORLD_ROOT, worldName } from "./workspace.js";
 
 export type PiComputeEnv = Pick<
   Cloudflare.Env,
@@ -291,6 +291,7 @@ export const openPiComputeLease = async (
         attemptGeneration,
         ttlMs: CREDENTIAL_TTL_MS,
         timeoutMs: COMMAND_TIMEOUT_MS,
+        view: turnSaveKey({ threadId }),
       });
       if (!materialized.ok) {
         host.log("pi_agent_world_materialize_failed", {
@@ -360,6 +361,7 @@ export const openPiComputeLease = async (
         attemptGeneration,
         now: Date.now(),
         ttlMs: Math.max(1, expiresAt - Date.now()),
+        view: turnSaveKey({ threadId }),
       }),
     ]);
     await host.storage.put(turnBrokerStorageKey(brokerIdentity), issued.record);

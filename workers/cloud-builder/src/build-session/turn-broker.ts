@@ -41,7 +41,7 @@ import type {
   TurnStateCandidate,
   TurnStateWorkspaceHead,
 } from "../turn-state-registry.js";
-import { worldName } from "../workspace.js";
+import { turnSaveKey, worldName } from "../workspace.js";
 import {
   issueWorldCapability,
   WORLD_CAPABILITY_TTL_MS,
@@ -1101,6 +1101,7 @@ const handleBrokerLocalRequest = async (
           attemptGeneration: turn.attemptGeneration!,
           now: Date.now(),
           ttlMs: WORLD_CAPABILITY_TTL_MS,
+          view: turnSaveKey(turn),
         }),
       } satisfies CloudWorldCapabilityResponse);
     }

@@ -441,6 +441,7 @@ const bootAgentSpare = async (
         attemptGeneration: 1,
         ttlMs: 60_000,
         timeoutMs: 20_000,
+        view: "",
       }).catch(() => ({ ok: false as const }));
       if (materialized.ok) {
         worldMaterialized = true;

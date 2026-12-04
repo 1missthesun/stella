@@ -742,9 +742,11 @@ const TURN_ERROR_SHAPES: readonly (readonly [string, string])[] = [
 ]
 
 // The operating system's fixed error codes ("EBUSY: resource busy or locked, …"),
-// and SQLite's ("SQLITE_BUSY: …"): only the code is read, never the path after it.
+// and SQLite's primary result codes ("SQLITE_BUSY: …"), from these exact lists
+// only: only the code is read, never the text after it. Anything else that
+// merely looks like a code reads as no code.
 const SYSTEM_ERROR_CODE =
-  /\b(eacces|eperm|ebusy|enospc|emfile|enfile|eexist|enoent|enotdir|eisdir|erofs|eio|eagain|enotempty|enametoolong|edquot|exdev|eloop|etxtbsy|sqlite_[a-z_]{2,30})(?=:)/
+  /\b(eacces|eperm|ebusy|enospc|emfile|enfile|eexist|enoent|enotdir|eisdir|erofs|eio|eagain|enotempty|enametoolong|edquot|exdev|eloop|etxtbsy|sqlite_(?:error|internal|perm|abort|busy|locked|nomem|readonly|interrupt|ioerr|corrupt|notfound|full|cantopen|protocol|empty|schema|toobig|constraint|mismatch|misuse|nolfs|auth|format|range|notadb))(?=[:_])/
 
 // Generic stream failures (a Responses stream's error event, an incomplete
 // response): read after the classifier's phrases, which name them better.

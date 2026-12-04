@@ -75,6 +75,7 @@ import {
 import { TURN_BROKER_RESPONSE_HEADERS } from "@stella/contracts/turn-credential-broker";
 import { rpcErrorStatus, type RpcResponse } from "@stella/contracts/backend/protocol";
 import { TURN_BROKER_DRIVE_PATHS } from "../turn-credential-broker.js";
+import { CLOUD_DRIVE_CALLS, type CloudDriveCallResponse } from "@stella/executor-cloud/cloud-drive-protocol";
 import type { DriveTurnFilesResult } from "../owner-store/domains/drive.js";
 import type {
   TurnBrokerTurnStateCheckpointReceipt,
@@ -669,7 +670,14 @@ export const serveTurnDriveRequest = async (
                   have: body.have,
                 },
               }
-            : null;
+            : path === TURN_BROKER_DRIVE_PATHS.call &&
+                (CLOUD_DRIVE_CALLS as readonly unknown[]).includes(body.name) &&
+                body.args !== null &&
+                typeof body.args === "object" &&
+                !Array.isArray(body.args)
+              ? // A task's `drive` tool, as the orchestrator's cloud Drive tool calls it.
+                { name: body.name as string, args: body.args, tool: true }
+              : null;
   if (!call) return brokerFailure(403);
   const crew = await crewScopeForConversation(env, turn.conversationId ?? turn.originConversationId);
   const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
@@ -677,6 +685,14 @@ export const serveTurnDriveRequest = async (
     ownerGeneration: turn.ownerGeneration,
     ...(crew ? { crew } : {}),
   })) as RpcResponse;
+  if ("tool" in call) {
+    // The tool reads the call's own error, whatever went wrong.
+    return driveJson(
+      response.ok
+        ? ({ ok: true, value: response.value } satisfies CloudDriveCallResponse)
+        : ({ ok: false, error: response.error.message } satisfies CloudDriveCallResponse),
+    );
+  }
   if (!response.ok) {
     return driveJson(
       { error: response.error.message },

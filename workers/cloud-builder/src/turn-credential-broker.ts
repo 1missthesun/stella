@@ -1,6 +1,7 @@
 import { CLOUD_AGENT_MOVE_PATH } from "@stella/executor-cloud/cloud-agent-move-protocol";
 import { CLOUD_AGENT_MESSAGE_PATH } from "@stella/executor-cloud/cloud-agent-message-protocol";
 import { CLOUD_VIEW_PATH } from "@stella/executor-cloud/cloud-view-protocol";
+import { CLOUD_DRIVE_CALL_PATH } from "@stella/executor-cloud/cloud-drive-protocol";
 import { CLOUD_ACTIVITY_PATH } from "@stella/executor-cloud/cloud-activity-protocol";
 import { CLOUD_WORLD_CAPABILITY_PATH } from "@stella/executor-cloud/cloud-world-capability-protocol";
 import { CLOUD_CODE_CONNECT_PATH } from "@stella/executor-cloud/cloud-code-connect-protocol";
@@ -39,6 +40,8 @@ export const TURN_BROKER_DRIVE_PATHS = {
   stage: "/api/cloud/drive/stage",
   delete: "/api/cloud/drive/delete",
   sync: "/api/cloud/drive/sync",
+  /** A task's `drive` tool: one owner Drive call (list, fetch, delete, Recently deleted, restore). */
+  call: CLOUD_DRIVE_CALL_PATH,
 } as const;
 const DRIVE_PATHS = new Set<string>(Object.values(TURN_BROKER_DRIVE_PATHS));
 

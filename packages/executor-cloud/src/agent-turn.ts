@@ -58,6 +58,7 @@ import {
   type CloudViewShotRequest,
   type CloudViewShotResponse,
 } from "./cloud-view-protocol.js";
+import { CLOUD_DRIVE_CALL_PATH, type CloudDriveCallResponse } from "./cloud-drive-protocol.js";
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerConnectClient } from "./cloud-code-services.js";
 import { createBrokerCloudBrowser } from "./cloud-browser-client.js";
@@ -455,6 +456,18 @@ export const runAgentTurn = (
             askUser: userAsks.handlers.askUser,
             requestSecureInput: userAsks.handlers.requestSecureInput,
             useSecureValue: userAsks.handlers.useSecureValue,
+            // The account's Drive (list, fetch, delete, Recently deleted, restore) through the turn broker:
+            // this sandbox has no sign-in of its own.
+            driveBackend: {
+              scope: `cloud-turn-broker\0${input.threadId}`,
+              call: async (name, args) => {
+                const response = await postJson(CLOUD_DRIVE_CALL_PATH, { turnId: input.turnId, name, args });
+                const body = (await response.json().catch(() => null)) as CloudDriveCallResponse | null;
+                if (!body) throw new Error(`the Drive didn't answer (${response.status})`);
+                if (!body.ok) throw new Error(body.error);
+                return body.value;
+              },
+            },
             // A task's views go into the user's conversation (out of sight until Stella shows them) through the turn broker,
             // named for that chat rather than this task's own thread.
             viewConversationId: input.conversationId,

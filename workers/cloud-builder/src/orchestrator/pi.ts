@@ -91,6 +91,7 @@ import { RULES_MEMORY_RELATIVE_PATH } from "@stella/node-shared/memory/memory-la
 import { createCloudImageGenTool } from "../cloud-image-gen-tool.js";
 import { createCloudVideoGenTool } from "../cloud-video-gen-tool.js";
 import { createCloudViewTool } from "../cloud-view-tool.js";
+import { createCloudDriveTool } from "../cloud-drive-tool.js";
 import { renderCloudViewShot } from "../cloud-view-shot.js";
 import { createCloudScheduleTools } from "../cloud-schedule-tools.js";
 import { unwrapRpc } from "../owner-store/errors.js";
@@ -2436,9 +2437,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
             },
           }),
         ];
+    // The account's Drive (list, fetch, delete, Recently deleted, restore), as Stella has it.
+    const drive = createCloudDriveTool({ ownerInternal });
     const code = await createCloudCodeAgentTool({
       loader: this.env.LOADER,
-      tools: [web, ...views, ...schedules],
+      tools: [web, drive, ...views, ...schedules],
       executionScope: `${authority.ownerGeneration}:${authority.conversationId}:pi-agents`,
       connect: createCloudConnectClient(connectors),
       ...(browser ? { browser } : {}),
@@ -2459,7 +2462,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         await delivery.deliver(files);
       },
     };
-    return [code, web, ...views, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
+    return [code, web, drive, ...views, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
   }
 
   protected async awaitPiBrowserHandoff(

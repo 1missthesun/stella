@@ -15,10 +15,67 @@ import {
   DRIVE_TOOL_PARAMETERS,
   DRIVE_TOOL_REPLAY,
 } from "./drive-def.js";
-import { DRIVE_TRASH_ACTIONS, runDriveTrashAction } from "./drive-trash-actions.js";
+import { DRIVE_TRASH_ACTIONS, runDriveTrashAction, type DriveTrashActions } from "./drive-trash-actions.js";
+
+/** The Drive calls this tool makes, answered by the account (`drive.*` owner calls). */
+type DriveCalls = {
+  list: (args: { prefix?: string; limit: number }) => Promise<{ files: DriveFile[] }>;
+  fileUrl: (args: { path: string }) => Promise<{ path: string; name: string; url: string; version?: string; sizeBytes: number; contentType: string }>;
+  moveToTrash: (paths: string[]) => ReturnType<DriveTrashActions["moveToTrash"]>;
+  trash: (limit: number) => ReturnType<DriveTrashActions["trash"]>;
+  restore: (ids: string[]) => ReturnType<DriveTrashActions["restore"]>;
+};
+
+/**
+ * Where a session with no sign-in of its own (a cloud task's sandbox) reaches the account's Drive:
+ * `call` runs one `drive.*` owner call through the task's turn broker; `scope` names the account
+ * for the fetch cache.
+ */
+export type DriveBackend = {
+  scope: string;
+  call: (name: "drive.list" | "drive.fileUrl" | "drive.moveToTrash" | "drive.trash" | "drive.restore", args: Record<string, unknown>) => Promise<unknown>;
+};
 
 export type DriveToolOptions = {
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
+  backend?: DriveBackend;
+};
+
+const driveCalls = (
+  options: DriveToolOptions,
+): { calls: DriveCalls; scope: string; dispose: () => void } | null => {
+  if (options.backend) {
+    const { call, scope } = options.backend;
+    return {
+      scope,
+      dispose: () => {},
+      calls: {
+        list: async (args) => (await call("drive.list", args)) as { files: DriveFile[] },
+        fileUrl: async (args) => (await call("drive.fileUrl", args)) as Awaited<ReturnType<DriveCalls["fileUrl"]>>,
+        moveToTrash: async (paths) => (await call("drive.moveToTrash", { paths })) as Awaited<ReturnType<DriveCalls["moveToTrash"]>>,
+        trash: async (limit) => (await call("drive.trash", { limit })) as Awaited<ReturnType<DriveCalls["trash"]>>,
+        restore: async (ids) => (await call("drive.restore", { ids })) as Awaited<ReturnType<DriveCalls["restore"]>>,
+      },
+    };
+  }
+  const auth = options.getCloudBackendAuth?.();
+  if (!auth) return null;
+  const client = new BackendClient({
+    baseUrl: auth.baseUrl,
+    getToken: async () => auth.authToken,
+  });
+  return {
+    scope: `${auth.baseUrl}\0${backendTokenSubject(auth.authToken) ?? auth.authToken}`,
+    dispose: () => client.dispose(),
+    calls: {
+      list: (args) => client.call("drive.list", args),
+      fileUrl: (args) => client.call("drive.fileUrl", args),
+      moveToTrash: (paths) => client.call("drive.moveToTrash", { paths }),
+      trash: (limit) =>
+        client.read("drive.trash", { limit }, { timeoutMs: 20_000, timeoutMessage: "Recently deleted did not load." }),
+      restore: (ids) => client.call("drive.restore", { ids }),
+    },
+  };
 };
 
 const MAX_FETCH_BYTES = 50 * 1024 * 1024;
@@ -201,29 +258,25 @@ export const createDriveTool = (
       prefix?: unknown;
       limit?: unknown;
     };
-    const auth = options.getCloudBackendAuth?.();
-    if (!auth) {
+    const backend = driveCalls(options);
+    if (!backend) {
       return failure(
         "The user's Stella Drive is unavailable: this device is not signed in to Stella Cloud.",
       );
     }
+    const { calls } = backend;
     const action = typeof input.action === "string" ? input.action.trim() : "";
     const trashAction = DRIVE_TRASH_ACTIONS.find((name) => name === action);
     if (action !== "list" && action !== "fetch" && !trashAction) {
       return failure("drive requires action to be 'list', 'fetch', 'delete', 'deleted' or 'restore'.");
     }
 
-    const client = new BackendClient({
-      baseUrl: auth.baseUrl,
-      getToken: async () => auth.authToken,
-    });
     try {
       if (trashAction) {
         const outcome = await runDriveTrashAction(trashAction, input as Record<string, unknown>, {
-          moveToTrash: (paths) => client.call("drive.moveToTrash", { paths }),
-          trash: (limit) =>
-            client.read("drive.trash", { limit }, { timeoutMs: 20_000, timeoutMessage: "Recently deleted did not load." }),
-          restore: (ids) => client.call("drive.restore", { ids }),
+          moveToTrash: calls.moveToTrash,
+          trash: calls.trash,
+          restore: calls.restore,
         });
         return outcome.ok ? { result: outcome.text, details: outcome.details } : failure(outcome.error);
       }
@@ -236,7 +289,7 @@ export const createDriveTool = (
         const limit = Number.isFinite(requested)
           ? Math.min(Math.max(Math.trunc(requested), 1), MAX_LIST_LIMIT)
           : DEFAULT_LIST_LIMIT;
-        const listed = await client.call("drive.list", {
+        const listed = await calls.list({
           ...(prefix ? { prefix } : {}),
           limit,
         });
@@ -268,7 +321,7 @@ export const createDriveTool = (
           "drive fetch cannot store the file: this session has no data directory.",
         );
       }
-      const file = await client.call("drive.fileUrl", { path: drivePath });
+      const file = await calls.fileUrl({ path: drivePath });
       if (file.sizeBytes > MAX_FETCH_BYTES) {
         return failure(
           `${file.path} is ${file.sizeBytes} bytes, over this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
@@ -288,12 +341,11 @@ export const createDriveTool = (
         Number.isFinite(file.sizeBytes) &&
         file.sizeBytes >= 0;
       const canonicalDir = canonicalCacheDir(context);
-      const ownerScope = backendTokenSubject(auth.authToken) ?? auth.authToken;
       const cacheKey =
         version && hasKnownSize && canonicalDir
           ? createHash("sha256")
               .update(
-                `${auth.baseUrl}\0${ownerScope}\0${file.path}\0${version}\0${file.sizeBytes}`,
+                `${backend.scope}\0${file.path}\0${version}\0${file.sizeBytes}`,
               )
               .digest("hex")
               .slice(0, 32)
@@ -435,7 +487,7 @@ export const createDriveTool = (
         }`,
       );
     } finally {
-      client.dispose();
+      backend.dispose();
     }
   },
 });

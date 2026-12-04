@@ -605,7 +605,12 @@ export const openPiComputeLease = async (
       // never starts it twice; the daemon answers pending until it finishes,
       // then the stored result.
       const joinUntil = Date.now() + PENDING_JOIN_MS;
+      // Every poll asks as a resume: about a call already confirmed running, never a fresh delivery that a full or
+      // fenced lane could refuse as "did not run".
+      const join = { ...request, resume: true as const };
+      let joined = false;
       while (response.status === "pending") {
+        joined = true;
         if (Date.now() >= joinUntil) {
           return failure(
             "That call is still running in the workspace from an earlier delivery and its result did not arrive in time. It was not run again; check its effects before repeating it.",
@@ -613,9 +618,15 @@ export const openPiComputeLease = async (
         }
         await context.cancellation.sleep(PENDING_POLL_MS);
         context.assertActive();
-        response = await attachment.callTool({ sandboxId: record.sandboxId, request });
+        response = await attachment.callTool({ sandboxId: record.sandboxId, request: join });
       }
-      if (response.status !== "completed") return failure(response.error);
+      if (response.status !== "completed") {
+        return failure(
+          joined
+            ? `That call was running in the workspace but its result could not be read back (${response.error}). It was not run again; check its effects before repeating it.`
+            : response.error,
+        );
+      }
       const result = response.result;
       if (!bootNotice || result.outcome.kind !== "ok") return result;
       const notice = bootNotice;

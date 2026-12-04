@@ -283,6 +283,34 @@ function useWrapReserve(message: string, expanded: boolean, allowAsciiFastPath: 
   return { measure, minLines, noteFieldW };
 }
 
+type ModelPillState = { want: boolean; expanded: boolean; shown: boolean; waiting: boolean };
+
+/**
+ * Whether the composer draws its model pill. "Show in composer" adds the pill in the same commit
+ * that opens the pill-shaped composer into its two rows, and the shell's content is laid out in
+ * place while the shell springs open from its top: the new bottom row sits below the glass until
+ * the shell catches up. A pill fading in at once was drawn there, under the composer, so a pill
+ * that arrives with the opening waits for the shell (the mic and send buttons glide down to their
+ * row meanwhile) and then fades in beside them. Anything else (switched on while already open, a
+ * computer's chat saying which model it runs, switched off) lands at once.
+ */
+function useModelPillShown(want: boolean, expanded: boolean): boolean {
+  const [state, setState] = useState<ModelPillState>({ want, expanded, shown: want, waiting: false });
+  let next = state;
+  if (state.want !== want || state.expanded !== expanded) {
+    const arrivesWithOpening = want && !state.shown && expanded && !state.expanded;
+    const waiting = want && expanded && (arrivesWithOpening || state.waiting);
+    next = { want, expanded, shown: want && !waiting, waiting };
+    setState(next);
+  }
+  useEffect(() => {
+    if (!next.waiting) return;
+    const timer = setTimeout(() => setState((s) => (s.waiting ? { ...s, waiting: false, shown: s.want } : s)), SHELL_SPRING.dur * 1000);
+    return () => clearTimeout(timer);
+  }, [next.waiting]);
+  return next.shown;
+}
+
 /** Isolates `useUiState()` to the realtime voice button so UI state updates outside chat never re-render the composer. */
 const ComposerRealtimeVoiceSlot = memo(function ComposerRealtimeVoiceSlot({ onPress }: { onPress: () => void }) {
   const { state: uiState } = useUiState();
@@ -308,8 +336,17 @@ type ComposerRightControlsProps = {
 
 // The controls move between the pill row and the expanded bottom row (a remount): `matched`
 // carries each from where it was drawn on the shell's spring, so it never jumps a frame ahead.
-// While dictation owns the controls this row is empty: matched from there, the buttons would
-// grow out of a zero-width frame, so they fade in where they land instead.
+// The model pill and the mic/send cluster are matched apart: "Show in composer" adds the pill in
+// the same commit that expands the composer, and one matched row then sprang from the narrow
+// mic + send frame to the wide pill + mic + send one, laying the buttons out past its clipped
+// right edge so they slid in from the right (and, switched off, squashed in from the wide frame).
+// Matched apart, mic and send keep their size and go straight down (or up), while the pill fades
+// in where it lands (or drops with the bottom row); with the pill shown in both shapes it is
+// carried along on its own id. Both are direct children of the row they sit in: nested under an
+// unmatched wrapper, the cluster leaving the bottom row (`exit="none"`) was dropped with it
+// before it could be matched, and faded in on the pill row instead of rising to it.
+// While dictation owns the controls the cluster isn't there: matched from an empty row, the
+// buttons would grow out of a zero-width frame, so they fade in where they land instead.
 const ComposerRightControls = memo(function ComposerRightControls({
   inputId,
   dictationOwnsControls,
@@ -327,10 +364,14 @@ const ComposerRightControls = memo(function ComposerRightControls({
   onSubmit,
 }: ComposerRightControlsProps) {
   return (
-    <row key="right" shrink={false} align="center" gap={8} matched={dictationOwnsControls ? undefined : `${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
-      {showModelPicker ? <MiniModelPicker /> : null}
+    <>
+      {showModelPicker ? (
+        <box key="model" shrink={false} matched={`${inputId}-model`} matchedInPlace motion={SHELL_SPRING} enter="fade" exit="fade">
+          <MiniModelPicker />
+        </box>
+      ) : null}
       {dictationOwnsControls ? null : (
-        <>
+        <row key="buttons" shrink={false} align="center" gap={8} matched={`${inputId}-right`} matchedInPlace motion={SHELL_SPRING}>
           <row align="center" gap={2}>
             {transcribingShown ? <DictationCancelButton onClick={onCancelDictation} /> : null}
             {dictationEnabled ? (
@@ -346,9 +387,9 @@ const ComposerRightControls = memo(function ComposerRightControls({
             {showRealtimeVoice ? <ComposerRealtimeVoiceSlot onPress={onToggleRealtimeVoice} /> : null}
           </row>
           {showRealtimeVoice ? null : <MemoComposerSubmitButton disabled={!canSubmitWithDictation} animated onPress={onSubmit} />}
-        </>
+        </row>
       )}
-    </row>
+    </>
   );
 });
 
@@ -442,6 +483,7 @@ function ComposerImpl({
   const pill = usePillExpansion(message, forceExpanded, allowAsciiFastPath);
   const isExpanded = pill.expanded || forceExpanded;
   const wrap = useWrapReserve(message, isExpanded, allowAsciiFastPath);
+  const modelPillShown = useModelPillShown(modelPinned || computerChat, isExpanded);
 
   // Flush any debounced draft on unmount / hot-swap so unsent text survives UI reloads.
   useEffect(() => () => composerTabMemory.flush(), []);
@@ -614,7 +656,7 @@ function ComposerImpl({
     <ComposerRightControls
       inputId={inputId}
       dictationOwnsControls={dictationOwnsControls}
-      showModelPicker={modelPinned || computerChat}
+      showModelPicker={modelPillShown}
       transcribingShown={transcribingShown}
       dictationEnabled={platformCapabilities.dictation}
       dictationErrorTitle={dictationErrorTitle}
@@ -675,12 +717,14 @@ function ComposerImpl({
               {isExpanded ? null : rightControls}
             </row>
             {/* `enter="none"`: this row mounts as the composer expands, and Rune's default fade-in
-                would carry the matched + and send buttons in it from nothing. */}
+                would carry the matched + and send buttons in it from nothing. The spacer pushes the
+                right controls (siblings here, see ComposerRightControls) to the end. */}
             {isExpanded ? (
-              <row w="full" align="center" justify="between" pt={2} px={8} pb={6} enter="none" exit="none">
+              <row w="full" align="center" gap={8} pt={2} px={8} pb={6} enter="none" exit="none">
                 <row align="center" gap={4} matched={`${inputId}-add`} matchedInPlace motion={SHELL_SPRING}>
                   {addMenu}
                 </row>
+                <box key="gap" grow={1} />
                 {rightControls}
               </row>
             ) : null}

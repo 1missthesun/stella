@@ -28,16 +28,49 @@ function replacementOf(file: string): string | undefined {
   return fs.existsSync(candidate) ? candidate : undefined;
 }
 
+/**
+ * Desktop-only UI modules whose capabilities are disabled on the website build (`platformCapabilities`
+ * has `dictation: false`, `realtimeVoice: false`, `nativeBridges: false`, and `window.desktop` is
+ * absent). Stubbing them keeps desktop-only audio/dictation/browser-view/local-sync bytes out of
+ * the chat-app boot bundle without modifying shared desktop source.
+ */
+const WEB_STUBS: Record<string, string> = {
+  "ui/shell/sidebar-sections/BrowserSection.tsx": "export function BrowserSection() { return null; }\n",
+  "ui/views/ViewShots.tsx": "export function ViewShots() { return null; }\n",
+  "ui/shell/companion/use-companion-bridge.ts": "export function useCompanionBridge() {}\nexport function CompanionBridge() { return null; }\n",
+  "ui/global/local-mode/SignedOutLocalSync.tsx": "export function SignedOutLocalSync() { return null; }\n",
+  "ui/features/voice/runtime/VoiceErrorToastListener.tsx": "export function VoiceErrorToastListener() { return null; }\n",
+  "ui/features/voice/runtime/VoiceRuntimeRoot.tsx": "export function VoiceRuntimeRoot() { return null; }\n",
+  "ui/shell/root-chrome/use-dictation-toggle-bridge.ts": "export function useDictationToggleBridge() {}\n",
+  "ui/features/dictation/hooks/use-dictation-paste.ts": "export const useDictationPaste = () => {};\n",
+  "ui/chat/DictationKeyDialog.tsx": `export const DICTATION_KEY_NEEDED_EVENT = "stella:dictation-key-needed";\nexport const DICTATION_KEY_SAVED_EVENT = "stella:dictation-key-saved";\nexport const requestDictationKey = () => false;\nexport function DictationKeyDialog() { return null; }\n`,
+  "ui/chat/DictationRecordingBar.tsx": "export function DictationRecordingBar() { return null; }\nexport function DictationCancelButton() { return null; }\n",
+  "ui/features/dictation/hooks/use-dictation.ts": `const noop = () => {};\nconst zero = () => 0;\nconst IDLE = Object.freeze({ arm: noop, isRecording: false, isRecordingVisible: false, isTranscribing: false, isSendPending: false, showControls: false, state: "idle", toggle: noop, prewarm: noop, cancel: noop, commitAndSend: noop, readLevel: zero, elapsedMs: 0, error: null });\nexport const DICTATION_TOGGLE_EVENT = "stella:dictation-toggle";\nexport const DEFAULT_DICTATION_SCOPE = "window";\nexport const useDictation = () => IDLE;\n`,
+};
+
+function stubKeyOf(file: string): string | undefined {
+  if (!file.startsWith(RUNE + path.sep) || file.startsWith(WEB + path.sep)) return undefined;
+  const rel = path.relative(RUNE, file).split(path.sep).join("/");
+  return rel in WEB_STUBS ? rel : undefined;
+}
+
 export const webPlugin: BunPlugin = {
   name: "stella-rune-web",
   setup(build) {
-    // A Rune module with a web twin (web/replace/<its path in the package>) resolves to the twin.
+    // A Rune module with a web twin (web/replace/<its path in the package>) or desktop-only stub resolves to it.
     build.onResolve({ filter: /^(@\/|\.\.?\/)[^?]*$/ }, (a) => {
       if (!a.importer.startsWith(RUNE + path.sep)) return undefined;
       const file = resolveSpecifier(a.path, a.importer);
       const replacement = file && replacementOf(file);
-      return replacement ? { path: replacement } : undefined;
+      if (replacement) return { path: replacement };
+      const stub = file && stubKeyOf(file);
+      if (stub) return { path: stub, namespace: "stella-web-stub" };
+      return undefined;
     });
+    build.onLoad({ filter: /.*/, namespace: "stella-web-stub" }, (a) => ({
+      contents: WEB_STUBS[a.path] ?? "",
+      loader: "js",
+    }));
     const runeSource = (importer: string) => importer.startsWith(path.join(RUNE, "ui") + path.sep) || importer.startsWith(REPLACE + path.sep);
     build.onResolve({ filter: /^(rune-jsx|react)\/jsx-(dev-)?runtime$/ }, (a) =>
       a.path.startsWith("rune-jsx") || runeSource(a.importer) ? { path: path.join(WEB, "jsx-runtime.ts") } : undefined,

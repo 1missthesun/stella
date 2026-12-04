@@ -1,11 +1,9 @@
 import type { Appearance, engine as BridgeEngine, EngineEvent, MenuItem } from "../host/bridge";
 import { registerAll } from "./dom/files";
-import { popupMenu } from "./dom/menu";
-import { loadHostedHtml } from "./dom/hosted-html";
 import { elementOf } from "./dom/registry";
 import type { FramedMediaHost } from "./dom/elements";
 import { downloadPath } from "./downloads";
-import { createEngineViews } from "./views/wasm-vm";
+import type { createEngineViews } from "./views/wasm-vm";
 import { viewOpenableUrl } from "@stella/views/links";
 
 type Engine = typeof BridgeEngine;
@@ -184,7 +182,7 @@ export const webEngine: Engine = {
   app: { setBadge: async () => false, setAppUserModelId: async () => {} },
   power: { block: async () => false, unblock: async () => false },
   menu: {
-    popup: (items: MenuItem[], at) => popupMenu(items, at),
+    popup: async (items: MenuItem[], at) => (await import("./dom/menu")).popupMenu(items, at),
     setApplicationMenu: async () => {},
   },
   tray: {
@@ -319,7 +317,21 @@ export const webEngine: Engine = {
     },
     probe: () => unsupported("media.probe"),
   },
-  views: createEngineViews(emit),
+  views: (() => {
+    let loaded: ReturnType<typeof createEngineViews> | null = null;
+    let loading: Promise<ReturnType<typeof createEngineViews>> | null = null;
+    const ensure = () => (loading ??= import("./views/wasm-vm").then((m) => (loaded = m.createEngineViews(emit))));
+    return {
+      start: async (o: Parameters<ReturnType<typeof createEngineViews>["start"]>[0]) => (await ensure()).start(o),
+      deliver: (id: string, messages: unknown[]) => loaded?.deliver(id, messages),
+      stop: (id: string) => loaded?.stop(id),
+      pause: async (id: string) => (loaded ? loaded.pause(id) : false),
+      resume: async (id: string) => (loaded ? loaded.resume(id) : false),
+      frame: () => {
+        requestAnimationFrame((time) => emit({ t: "views", id: "", kind: "frame", at: performance.timeOrigin + time }));
+      },
+    };
+  })(),
   location: () => unsupported("location.get"),
   webview: {
     post: async (id, data, origin) => { frameOf(id)?.contentWindow?.postMessage(data, origin ?? "*"); },
@@ -331,7 +343,7 @@ export const webEngine: Engine = {
     },
     loadHtml: async (id, html) => {
       const f = frameOf(id);
-      if (f) loadHostedHtml(f, html);
+      if (f) (await import("./dom/hosted-html")).loadHostedHtml(f, html);
     },
     reload: async (id) => {
       const f = frameOf(id);

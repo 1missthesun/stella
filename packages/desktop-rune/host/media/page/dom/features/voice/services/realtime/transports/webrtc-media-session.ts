@@ -351,7 +351,7 @@ export class WebRTCMediaSession {
       this.inputTrack.enabled = false;
     }
     this.applySoftInputMute(false);
-    this.releaseMicrophoneCapture();
+    this.releaseMicrophoneCapture(true);
   }
 
   private async resumeMicrophoneCapture(): Promise<void> {
@@ -365,14 +365,14 @@ export class WebRTCMediaSession {
 
     const lease = await acquireSharedMicrophone();
     if (!this.micEnabled || this.closed) {
-      lease.release();
+      lease.release({ immediate: true });
       return;
     }
     this.micLease = lease;
     this.localStream = lease.stream;
     this.inputTrack = this.localStream.getTracks()[0] ?? null;
     if (!this.inputTrack) {
-      this.micLease.release();
+      this.micLease.release({ immediate: true });
       this.micLease = null;
       this.localStream = null;
       throw new Error("No microphone track available");
@@ -386,7 +386,7 @@ export class WebRTCMediaSession {
         this.processedInputTrack ?? this.inputTrack,
       );
     } catch (err) {
-      this.releaseMicrophoneCapture();
+      this.releaseMicrophoneCapture(true);
       throw err;
     }
   }

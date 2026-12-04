@@ -1,6 +1,7 @@
 let context: AudioContext | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
 let currentStream: StreamPlayback | null = null;
+let playbackEpoch = 0;
 let publishedPlaying = false;
 const playingListeners = new Set<() => void>();
 
@@ -54,13 +55,18 @@ export async function playReadAloud(
   encoded: ArrayBuffer,
   options: PlayOptions = {},
 ): Promise<void> {
+  const epoch = ++playbackEpoch;
+  stopCurrent();
+
   const ctx = getContext();
   if (ctx.state === "suspended") {
     await ctx.resume().catch(() => undefined);
+    if (epoch !== playbackEpoch) return;
   }
 
   // decodeAudioData detaches its input buffer, so it decodes a copy.
   const decoded = await ctx.decodeAudioData(encoded.slice(0));
+  if (epoch !== playbackEpoch) return;
 
   stopCurrent();
 
@@ -74,7 +80,7 @@ export async function playReadAloud(
       currentSource = null;
       publishPlaying();
     }
-    options.onEnded?.();
+    if (epoch === playbackEpoch) options.onEnded?.();
   };
 
   currentSource = source;
@@ -107,6 +113,7 @@ export async function playReadAloudStream(
     throw new Error("read-aloud stream response has no body");
   }
 
+  const epoch = ++playbackEpoch;
   stopCurrent();
 
   const audio = new Audio();
@@ -125,9 +132,13 @@ export async function playReadAloudStream(
   let endOfStreamSignaled = false;
   let waitingForPlayback = false;
 
+  let onTorn: (() => void) | null = null;
+
   const teardown = () => {
     if (torn) return;
     torn = true;
+    onTorn?.();
+    onTorn = null;
     try {
       void reader.cancel().catch(() => undefined);
     } catch {}
@@ -165,6 +176,7 @@ export async function playReadAloudStream(
         resolve();
       }
     };
+    onTorn = finishStart;
 
     const fail = (error: unknown) => {
       const wasStarted = started;
@@ -245,7 +257,7 @@ export async function playReadAloudStream(
     audio.onended = () => {
       detach();
       teardown();
-      options.onEnded?.();
+      if (epoch === playbackEpoch) options.onEnded?.();
     };
     audio.onerror = () => fail(new Error("read-aloud audio element error"));
     audio.ontimeupdate = () => {
@@ -257,7 +269,7 @@ export async function playReadAloudStream(
     mediaSource.addEventListener(
       "sourceopen",
       () => {
-        if (torn) return;
+        if (torn || epoch !== playbackEpoch) return;
         try {
           sourceBuffer = mediaSource.addSourceBuffer(STREAM_MIME);
         } catch (error) {
@@ -265,7 +277,7 @@ export async function playReadAloudStream(
           return;
         }
         sourceBuffer.addEventListener("updateend", () => {
-          if (torn) return;
+          if (torn || epoch !== playbackEpoch) return;
           if (!started && sourceBuffer && sourceBuffer.buffered.length > 0) {
             void audio
               .play()
@@ -282,6 +294,7 @@ export async function playReadAloudStream(
 }
 
 export function stopReadAloud(): void {
+  playbackEpoch += 1;
   stopCurrent();
 }
 

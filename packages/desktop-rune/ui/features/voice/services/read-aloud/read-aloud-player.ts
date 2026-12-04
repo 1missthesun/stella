@@ -93,6 +93,7 @@ const stopEngineStream = () => {
 const stopPage = () => {
   const media = mediaPage();
   if (media?.running && (holds.size > 0 || pagePlaying)) void media.invoke("stopReadAloud").catch(() => undefined);
+  endedCallbacks.clear();
   releaseHolds();
   setPagePlaying(false);
 };
@@ -106,6 +107,7 @@ const start = async (options: PlayOptions, g: number) => {
   }
   listen();
   stopEngineStream();
+  endedCallbacks.clear();
   releaseHolds();
   const id = ++nextPlayback;
   holds.set(id, release);
@@ -139,6 +141,10 @@ async function playOnPage(encoded: ArrayBuffer, options: PlayOptions, g: number)
   const { media, id } = held;
   try {
     await media.invoke("playReadAloud", [bytesToBase64(new Uint8Array(encoded)), id]);
+    if (!owns(g)) {
+      endedCallbacks.delete(id);
+      releaseHold(id);
+    }
   } catch (error) {
     endedCallbacks.delete(id);
     releaseHold(id);

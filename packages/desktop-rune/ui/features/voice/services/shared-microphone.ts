@@ -1,6 +1,7 @@
 // The shared microphone lives in the media page, next to the WebRTC and capture code that reads it:
 // a lease here holds the page's lease and a stand-in for its stream.
 
+import type { MediaPage } from "../../../../host/media/media-page";
 import type { SharedMicrophoneLease } from "../../../../host/media/page/dom/features/voice/services/shared-microphone";
 import { isMicrophoneEnabled } from "../../../../host/media/page/dom/features/voice/services/shared-microphone";
 import type { HandleRef } from "../../../../host/media/protocol";
@@ -8,7 +9,10 @@ import { PageMediaStream, useMediaPage } from "../../../host/media-client";
 
 export * from "../../../../host/media/page/dom/features/voice/services/shared-microphone";
 
-let warmRelease: (() => void) | null = null;
+let warmHold: { media: MediaPage; release: () => void } | null = null;
+let desiredKeepWarm = false;
+let keepWarmEpoch = 0;
+let keepWarmQueue: Promise<void> = Promise.resolve();
 
 export async function acquireSharedMicrophone(): Promise<SharedMicrophoneLease> {
   if (!isMicrophoneEnabled()) {
@@ -34,24 +38,38 @@ export async function acquireSharedMicrophone(): Promise<SharedMicrophoneLease> 
   };
 }
 
-export async function setSharedMicrophoneKeepWarm(keepWarm: boolean): Promise<void> {
-  if (keepWarm && !warmRelease) {
-    const { media, release } = await useMediaPage();
-    warmRelease = release;
-    try {
-      await media.invoke("setSharedMicrophoneKeepWarm", [true]);
-    } catch (error) {
-      if (warmRelease === release) warmRelease = null;
-      release();
-      throw error;
+export function setSharedMicrophoneKeepWarm(keepWarm: boolean): Promise<void> {
+  desiredKeepWarm = keepWarm;
+  const epoch = ++keepWarmEpoch;
+  const step = keepWarmQueue.catch(() => undefined).then(async () => {
+    if (epoch !== keepWarmEpoch) return;
+    if (desiredKeepWarm) {
+      if (warmHold) return;
+      const { media, release } = await useMediaPage();
+      if (!desiredKeepWarm || epoch !== keepWarmEpoch) {
+        release();
+        return;
+      }
+      try {
+        await media.invoke("setSharedMicrophoneKeepWarm", [true]);
+      } catch (error) {
+        release();
+        throw error;
+      }
+      if (!desiredKeepWarm || epoch !== keepWarmEpoch) {
+        await media.invoke("setSharedMicrophoneKeepWarm", [false]).catch(() => undefined);
+        release();
+        return;
+      }
+      warmHold = { media, release };
+      return;
     }
-    return;
-  }
-  if (!keepWarm && warmRelease) {
-    const release = warmRelease;
-    warmRelease = null;
-    const media = globalThis.stella?.host?.media;
-    await media?.invoke("setSharedMicrophoneKeepWarm", [false]).catch(() => undefined);
-    release();
-  }
+    const hold = warmHold;
+    if (!hold) return;
+    warmHold = null;
+    await hold.media.invoke("setSharedMicrophoneKeepWarm", [false]).catch(() => undefined);
+    hold.release();
+  });
+  keepWarmQueue = step.catch(() => undefined);
+  return step;
 }

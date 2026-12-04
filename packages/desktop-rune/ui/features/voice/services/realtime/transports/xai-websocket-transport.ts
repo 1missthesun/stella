@@ -411,7 +411,7 @@ export class XaiWebSocketTransport implements RealtimeTransport {
     if (!this.micStream) {
       const lease = await acquireSharedMicrophone();
       if (!this.micEnabled || this.destroyed) {
-        lease.release();
+        lease.release({ immediate: true });
         return;
       }
       this.micLease = lease;

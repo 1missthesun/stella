@@ -156,6 +156,7 @@ class DictationWarmCapture {
     if (enabled) {
       this.clearIdle();
       await this.start();
+      if (!this.pinned) await this.stop();
     } else {
       await this.stop();
     }
@@ -272,22 +273,40 @@ class DictationWarmCapture {
     this.timings = {};
     const t0 = performance.now();
     const { context: ctx, moduleReady } = this.prepare();
+    let acquiredLease: SharedMicrophoneLease | null = null;
+    let aborted = false;
+    const micPromise = acquireSharedMicrophone().then((value) => {
+      this.timings.getUserMedia = performance.now() - t0;
+      if (aborted) {
+        value.release({ immediate: true });
+        throw new Error("Dictation audio was released while starting.");
+      }
+      acquiredLease = value;
+      return value;
+    });
     let lease: SharedMicrophoneLease;
     try {
       [lease] = await Promise.all([
-        acquireSharedMicrophone().then((value) => {
-          this.timings.getUserMedia = performance.now() - t0;
-          return value;
-        }),
+        micPromise,
         moduleReady,
         ctx.state === "suspended" ? ctx.resume() : Promise.resolve(),
       ]);
     } catch (error) {
+      aborted = true;
+      const pendingLease = acquiredLease as SharedMicrophoneLease | null;
+      if (pendingLease) {
+        pendingLease.release({ immediate: true });
+        acquiredLease = null;
+      }
+      void micPromise.catch(() => undefined);
       if (this.audioContext === ctx) this.closeContext();
       throw error;
     }
-    if (this.audioContext !== ctx) {
+    if (this.audioContext !== ctx || (!this.pinned && !this.listener && !this.armedTimer)) {
       lease.release({ immediate: true });
+      if (this.audioContext === ctx && !this.pinned && !this.listener && !this.armedTimer) {
+        this.scheduleIdleClose();
+      }
       throw new Error("Dictation audio was released while starting.");
     }
     this.micLease = lease;
@@ -349,13 +368,30 @@ class DictationWarmCapture {
 }
 
 const warmCapture = new DictationWarmCapture();
+let superFastEpoch = 0;
 
 export async function setDictationSuperFastModeEnabled(
   enabled: boolean,
 ): Promise<void> {
+  const epoch = ++superFastEpoch;
   setDictationSuperFastPreference(enabled);
-  await setSharedMicrophoneKeepWarm(enabled);
-  await warmCapture.pin(enabled);
+  try {
+    await setSharedMicrophoneKeepWarm(enabled);
+  } catch (error) {
+    if (epoch === superFastEpoch && enabled) {
+      await warmCapture.pin(false).catch(() => undefined);
+    }
+    throw error;
+  }
+  if (epoch !== superFastEpoch) return;
+  try {
+    await warmCapture.pin(enabled);
+  } catch (error) {
+    if (epoch === superFastEpoch && enabled) {
+      await setSharedMicrophoneKeepWarm(false).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export async function ensureDictationSuperFastWarm(): Promise<void> {

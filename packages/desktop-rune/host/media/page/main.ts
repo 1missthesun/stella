@@ -265,9 +265,11 @@ const functions: Record<string, (args: unknown[], signal: AbortSignal) => unknow
 subscribeReadAloudPlaying(() => emit(playingHandle, "readAloudPlaying", isReadAloudPlaying()));
 
 const aborts = new Map<number, AbortController>();
+const earlyAborts = new Set<number>();
 
 const run = async (id: number, work: (signal: AbortSignal) => unknown) => {
   const controller = new AbortController();
+  if (earlyAborts.delete(id)) controller.abort();
   aborts.set(id, controller);
   try {
     const value = await work(controller.signal);
@@ -304,9 +306,15 @@ const receive = (message: ToPage) => {
         if (message.method === "open") return target.open!(signal);
         return target[message.method]!(...args);
       });
-    case "abort":
-      aborts.get(message.id)?.abort();
+    case "abort": {
+      const controller = aborts.get(message.id);
+      if (controller) controller.abort();
+      else {
+        earlyAborts.add(message.id);
+        setTimeout(() => earlyAborts.delete(message.id), 30_000);
+      }
       return;
+    }
     case "drop":
       objects.delete(message.handle);
       analysed.delete(message.handle);

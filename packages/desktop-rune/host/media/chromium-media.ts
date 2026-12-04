@@ -208,12 +208,21 @@ export class ChromiumMediaHost {
     }
   }
 
-  post(message: ToPage) {
+  post(message: ToPage): Promise<void> {
     const proc = this.proc;
     const sessionId = this.sessionId;
-    if (!proc || !sessionId || this.stopped) throw new Error("The media page is not running.");
-    void proc.send("Runtime.evaluate", { expression: `window.__stellaBridge.receive(${JSON.stringify(message)})`, silent: true }, sessionId)
-      .catch((error: Error) => console.error("[media] post failed:", error.message));
+    if (!proc || !sessionId || this.stopped) return Promise.reject(new Error("The media page is not running."));
+    return proc
+      .send<{ exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
+        "Runtime.evaluate",
+        { expression: `window.__stellaBridge.receive(${JSON.stringify(message)})`, silent: true },
+        sessionId,
+      )
+      .then((res) => {
+        if (res?.exceptionDetails) {
+          throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "Media page evaluation failed");
+        }
+      });
   }
 
   /** Evaluates `expression` in the page (promises awaited, value by JSON); for checks from a session. */

@@ -66,6 +66,7 @@ export const pageHtml = (script: string) =>
 class MediaPage {
   private users = 0;
   private mounted = false;
+  private pageGeneration = 0;
   private lingerTimer: ReturnType<typeof setTimeout> | null = null;
   private readyPromise: Promise<MediaPageCaps> | null = null;
   private readyWaiter: Waiter | null = null;
@@ -173,6 +174,7 @@ class MediaPage {
   }
 
   private unmount(reason: string) {
+    this.pageGeneration += 1;
     this.dropPageState(reason);
     this.readyWaiter?.reject(new Error(`Media page closed (${reason}).`));
     this.readyWaiter = null;
@@ -255,18 +257,25 @@ class MediaPage {
 
   private post(message: ToPage) {
     if (!this.mounted || !this.caps) throw new Error("The media page is not running.");
-    if (this.chromium) return this.chromium.post(message);
+    const gen = this.pageGeneration;
+    const handleFailure = (error: Error) => {
+      console.error("[media] post failed:", error.message);
+      if (this.pageGeneration !== gen) return;
+      if (message.t === "call" || message.t === "new") {
+        const waiter = this.pending.get(message.id);
+        this.pending.delete(message.id);
+        waiter?.cleanup?.();
+        waiter?.reject(error);
+      }
+      if (this.caps) this.unmount(`the page is gone: ${error.message}`);
+    };
+    if (this.chromium) {
+      void this.chromium.post(message).catch(handleFailure);
+      return;
+    }
     const e = engine();
     if (!e) throw new Error("The media page is not running.");
-    void e.webview.post(ELEMENT_ID, message).catch((error: Error) => {
-      console.error("[media] post failed:", error.message);
-      if (this.caps) return this.unmount(`the page is gone: ${error.message}`);
-      if (message.t !== "call" && message.t !== "new") return;
-      const waiter = this.pending.get(message.id);
-      this.pending.delete(message.id);
-      waiter?.cleanup?.();
-      waiter?.reject(error);
-    });
+    void e.webview.post(ELEMENT_ID, message).catch(handleFailure);
   }
 
   /** A message from the page. */
@@ -323,16 +332,22 @@ class MediaPage {
   }
 
   private call<T>(handle: number, method: string, args: unknown[], signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) {
+      const reason = signal.reason instanceof Error ? signal.reason : Object.assign(new Error("Aborted"), { name: "AbortError" });
+      return Promise.reject(reason);
+    }
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       let cleanup: (() => void) | undefined;
       if (signal) {
-        const abort = () => this.running && this.post({ t: "abort", id });
-        if (signal.aborted) abort();
-        else {
-          signal.addEventListener("abort", abort, { once: true });
-          cleanup = () => signal.removeEventListener("abort", abort);
-        }
+        const abort = () => {
+          if (!this.running) return;
+          try {
+            this.post({ t: "abort", id });
+          } catch {}
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        cleanup = () => signal.removeEventListener("abort", abort);
       }
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, cleanup });
       try {

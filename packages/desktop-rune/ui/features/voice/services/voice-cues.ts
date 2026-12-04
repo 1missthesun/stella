@@ -71,37 +71,69 @@ const synthesizeCueWavUrl = (cue: VoiceCue): string => {
 };
 
 let activeCueAudio: HTMLAudioElement | null = null;
+let cueToken = 0;
+
+const playOnMediaPage = (cue: VoiceCue, token: number): void => {
+  void useMediaPage()
+    .then(({ media, release }) => {
+      if (token !== cueToken) {
+        release();
+        return;
+      }
+      return media.invoke("playVoiceCue", [cue]).finally(() => setTimeout(release, CUE_HOLD_MS));
+    })
+    .catch(() => undefined);
+};
+
+const tryPlayNativeCue = async (url: string, speakerId: string | null, token: number): Promise<boolean> => {
+  if (token !== cueToken) return true;
+  if (activeCueAudio) {
+    activeCueAudio.pause();
+    activeCueAudio.load();
+    activeCueAudio = null;
+  }
+  const audio = new Audio(url);
+  activeCueAudio = audio;
+  const clearIfCurrent = () => {
+    if (activeCueAudio === audio) activeCueAudio = null;
+  };
+  audio.onended = clearIfCurrent;
+  audio.onerror = clearIfCurrent;
+  const withSink = audio as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
+  if (speakerId && typeof withSink.setSinkId === "function") {
+    try {
+      await withSink.setSinkId(speakerId);
+    } catch {
+      clearIfCurrent();
+      return false;
+    }
+  }
+  if (token !== cueToken) {
+    clearIfCurrent();
+    return true;
+  }
+  try {
+    await audio.play();
+    return true;
+  } catch {
+    clearIfCurrent();
+    return false;
+  }
+};
 
 export const playVoiceCue = (cue: VoiceCue): void => {
-  if (typeof Audio !== "undefined") {
-    if (activeCueAudio) {
-      activeCueAudio.pause();
-      activeCueAudio.load();
-      activeCueAudio = null;
-    }
-    const audio = new Audio(synthesizeCueWavUrl(cue));
-    activeCueAudio = audio;
-    const clearIfCurrent = () => {
-      if (activeCueAudio === audio) activeCueAudio = null;
-    };
-    audio.onended = clearIfCurrent;
-    audio.onerror = clearIfCurrent;
-    const speakerId = uiState.getItem("stella-preferred-speaker-id");
-    const withSink = audio as HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
-    const start = () => {
-      if (activeCueAudio !== audio) return;
-      void audio.play().catch(clearIfCurrent);
-    };
-    if (speakerId && typeof withSink.setSinkId === "function") {
-      void withSink.setSinkId(speakerId).catch(() => undefined).finally(start);
-    } else {
-      start();
-    }
+  const token = ++cueToken;
+  if (typeof Audio === "undefined") {
+    playOnMediaPage(cue, token);
     return;
   }
-  void useMediaPage()
-    .then(({ media, release }) =>
-      media.invoke("playVoiceCue", [cue]).finally(() => setTimeout(release, CUE_HOLD_MS)),
-    )
-    .catch(() => undefined);
+  const url = synthesizeCueWavUrl(cue);
+  const preferredSpeaker = uiState.getItem("stella-preferred-speaker-id") || null;
+  void (async () => {
+    if (await tryPlayNativeCue(url, preferredSpeaker, token)) return;
+    if (token !== cueToken) return;
+    if (preferredSpeaker && (await tryPlayNativeCue(url, null, token))) return;
+    if (token !== cueToken) return;
+    playOnMediaPage(cue, token);
+  })();
 };

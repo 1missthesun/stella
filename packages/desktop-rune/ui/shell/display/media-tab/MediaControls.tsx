@@ -48,13 +48,13 @@ type MediaClockOptions = {
 function useMediaClock(
   id: string,
   options: MediaClockOptions,
-): [Clock, (next: Partial<Clock>) => void, () => number] {
+): readonly [Clock, (next: Partial<Clock>) => void, () => Promise<number>, () => void, () => number] {
   const [clock, setClock] = useState<Clock>({ playing: false, current: 0, duration: 0, buffered: [], error: null });
   const playingRef = useRef(false);
   const durationRef = useRef(0);
   const zeroReads = useRef(0);
   const latestTimeRef = useRef(0);
-  const latestAtRef = useRef(0);
+  const actionEpochRef = useRef(0);
   const optsRef = useRef(options);
   optsRef.current = options;
   const triggerReadRef = useRef<(() => void) | null>(null);
@@ -84,6 +84,7 @@ function useMediaClock(
     const read = () => {
       if (!live || inFlight) return;
       inFlight = true;
+      const readEpoch = actionEpochRef.current;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -91,7 +92,7 @@ function useMediaClock(
       void stella.engine.media
         .state(id)
         .then((state) => {
-          if (!live) return;
+          if (!live || readEpoch !== actionEpochRef.current) return;
           playingRef.current = state.playing;
           if (state.duration) durationRef.current = state.duration;
           // A player that has just paused can answer 0 for a moment while it settles (GStreamer
@@ -102,7 +103,6 @@ function useMediaClock(
               ? latestTimeRef.current
               : state.time;
           latestTimeRef.current = settledTime;
-          latestAtRef.current = performance.now();
 
           const o = optsRef.current;
           const showTimeline = o.hasControls && (!state.playing || o.controlsVisibleWhenPlaying);
@@ -147,22 +147,36 @@ function useMediaClock(
     }
   }, [options.active, options.hasControls, options.controlsVisibleWhenPlaying]);
 
+  const bumpEpoch = useCallback(() => {
+    actionEpochRef.current += 1;
+  }, []);
+
   const patch = useCallback((next: Partial<Clock>) => {
+    actionEpochRef.current += 1;
     if (next.playing !== undefined) playingRef.current = next.playing;
-    if (next.current !== undefined) {
-      latestTimeRef.current = next.current;
-      latestAtRef.current = performance.now();
-    }
+    if (next.current !== undefined) latestTimeRef.current = next.current;
     setClock((prev) => ({ ...prev, ...next }));
   }, []);
 
-  const getCurrentTime = useCallback(() => {
-    if (!playingRef.current || latestAtRef.current === 0) return latestTimeRef.current;
-    const extrapolated = latestTimeRef.current + (performance.now() - latestAtRef.current) / 1000;
-    return durationRef.current > 0 ? Math.min(durationRef.current, extrapolated) : extrapolated;
-  }, []);
+  /** Authoritative playback position from the engine (handles looping wraps, pauses and faded controls). */
+  const readCurrentTime = useCallback(async (): Promise<number> => {
+    try {
+      const state = await stella.engine.media.state(id);
+      if (state.duration) durationRef.current = state.duration;
+      const time =
+        state.time === 0 && !state.playing && latestTimeRef.current > 0.5
+          ? latestTimeRef.current
+          : state.time;
+      latestTimeRef.current = time;
+      return time;
+    } catch {
+      return latestTimeRef.current;
+    }
+  }, [id]);
 
-  return [clock, patch, getCurrentTime];
+  const getLastKnownTime = useCallback(() => latestTimeRef.current, []);
+
+  return [clock, patch, readCurrentTime, bumpEpoch, getLastKnownTime] as const;
 }
 
 /** The engine player's transport; `onError` hears once why a clip can't play. */
@@ -171,37 +185,65 @@ function useTransport(
   options: MediaClockOptions,
   onError?: (message: string) => void,
 ) {
-  const [clock, patch, getCurrentTime] = useMediaClock(id, options);
+  const [clock, patch, readCurrentTime, bumpEpoch, getLastKnownTime] = useMediaClock(id, options);
   const reported = useRef<string | null>(null);
+  const actionSeq = useRef(0);
   useEffect(() => {
     if (!clock.error || reported.current === clock.error) return;
     reported.current = clock.error;
     onError?.(clock.error);
   }, [clock.error, onError]);
   const toggle = useCallback(() => {
+    const seq = ++actionSeq.current;
     if (clock.playing) {
-      patch({ playing: false, current: getCurrentTime() });
-      void stella.engine.media.pause(id).catch(() => undefined);
+      patch({ playing: false });
+      void stella.engine.media
+        .pause(id)
+        .then(() => readCurrentTime())
+        .then((time) => {
+          if (actionSeq.current === seq) patch({ current: time });
+        })
+        .catch(() => undefined);
     } else {
-      const now = getCurrentTime();
-      const restart = clock.duration > 0 && now >= clock.duration - 0.05;
-      patch({ playing: true, ...(restart ? { current: 0 } : {}) });
-      void (restart ? stella.engine.media.seek(id, 0) : Promise.resolve())
-        .then(() => stella.engine.media.play(id))
-        .catch(() => patch({ playing: false }));
+      bumpEpoch();
+      void readCurrentTime().then((now) => {
+        if (actionSeq.current !== seq) return;
+        const restart = clock.duration > 0 && now >= clock.duration - 0.05;
+        patch({ playing: true, ...(restart ? { current: 0 } : { current: now }) });
+        void (restart ? stella.engine.media.seek(id, 0) : Promise.resolve())
+          .then(() => stella.engine.media.play(id))
+          .catch(() => {
+            if (actionSeq.current === seq) patch({ playing: false });
+          });
+      });
     }
-  }, [clock.duration, clock.playing, getCurrentTime, id, patch]);
+  }, [bumpEpoch, clock.duration, clock.playing, id, patch, readCurrentTime]);
   const seekTo = useCallback(
     (seconds: number) => {
       if (clock.duration <= 0) return;
+      actionSeq.current += 1;
       const time = Math.min(clock.duration, Math.max(0, seconds));
       patch({ current: time });
       void stella.engine.media.seek(id, time).catch(() => undefined);
     },
     [clock.duration, id, patch],
   );
+  const seekBy = useCallback(
+    (deltaSeconds: number) => {
+      if (clock.duration <= 0) return;
+      const seq = ++actionSeq.current;
+      bumpEpoch();
+      void readCurrentTime().then((now) => {
+        if (actionSeq.current !== seq) return;
+        const time = Math.min(clock.duration, Math.max(0, now + deltaSeconds));
+        patch({ current: time });
+        void stella.engine.media.seek(id, time).catch(() => undefined);
+      });
+    },
+    [bumpEpoch, clock.duration, id, patch, readCurrentTime],
+  );
   const seekRatio = useCallback((ratio: number) => seekTo(Math.min(1, Math.max(0, ratio)) * clock.duration), [clock.duration, seekTo]);
-  return { clock, getCurrentTime, toggle, seekTo, seekRatio };
+  return { clock, readCurrentTime, getLastKnownTime, toggle, seekTo, seekBy, seekRatio };
 }
 
 /** Mute and volume, as the player's own state: the engine takes them as props. */
@@ -228,14 +270,14 @@ const PLAYER_KEYS = ["Space", "k", "ArrowLeft", "ArrowRight", "j", "l", "ArrowUp
 
 function playerKey(
   key: string,
-  { clock, getCurrentTime, toggle, seekTo, volume, onFullSize }: { clock: Clock; getCurrentTime: () => number; toggle: () => void; seekTo: (seconds: number) => void; volume: Volume; onFullSize?: () => void },
+  { clock, toggle, seekTo, seekBy, volume, onFullSize }: { clock: Clock; toggle: () => void; seekTo: (seconds: number) => void; seekBy: (deltaSeconds: number) => void; volume: Volume; onFullSize?: () => void },
 ) {
   key = key === " " || key === "Spacebar" ? "Space" : key.length === 1 ? key.toLowerCase() : key;
   if (key === "Space" || key === "k") toggle();
-  else if (key === "ArrowLeft") seekTo(getCurrentTime() - 5);
-  else if (key === "ArrowRight") seekTo(getCurrentTime() + 5);
-  else if (key === "j") seekTo(getCurrentTime() - 10);
-  else if (key === "l") seekTo(getCurrentTime() + 10);
+  else if (key === "ArrowLeft") seekBy(-5);
+  else if (key === "ArrowRight") seekBy(5);
+  else if (key === "j") seekBy(-10);
+  else if (key === "l") seekBy(10);
   else if (key === "ArrowUp") volume.nudge(0.1);
   else if (key === "ArrowDown") volume.nudge(-0.1);
   else if (key === "m") volume.toggleMute();
@@ -330,7 +372,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
   const t = useT();
   const tk = useTokens();
   const surfaceActive = useRetainedSurfaceActive();
-  const { clock, getCurrentTime, toggle, seekTo, seekRatio } = useTransport(
+  const { clock, toggle, seekTo, seekBy, seekRatio } = useTransport(
     id,
     { active: surfaceActive, hasControls: true, controlsVisibleWhenPlaying: true, needsErrors: Boolean(onError) },
     onError,
@@ -353,7 +395,7 @@ export function AudioPlayer({ id, src, onError, title, autoplay, loop, muted: st
       radius={16}
       fill={alpha(tk.c.foreground, 0.04)}
       keys={PLAYER_KEYS}
-      onKey={({ key }: KeyEvent) => playerKey(key, { clock, getCurrentTime, toggle, seekTo, volume })}
+      onKey={({ key }: KeyEvent) => playerKey(key, { clock, toggle, seekTo, seekBy, volume })}
     >
       <audio id={id} src={src} {...(referrer ? { referrer } : {})} absolute={{ left: 0, top: 0 }} w={1} h={1} inert muted={volume.muted} volume={volume.volume} {...(autoplay ? { autoplay: true } : {})} {...(loop ? { loopMedia: true } : {})} />
       <box
@@ -493,7 +535,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
   const [scrubbing, setScrubbing] = useState(false);
   const [touched, setTouched] = useState(false);
   const [box, setBox] = useState({ w: 0, h: 0 });
-  const { clock, getCurrentTime, toggle, seekTo, seekRatio } = useTransport(
+  const { clock, readCurrentTime, getLastKnownTime, toggle, seekTo, seekBy, seekRatio } = useTransport(
     id,
     {
       active: surfaceActive,
@@ -530,19 +572,26 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
       firstLayer.current = false;
       return;
     }
-    const savedCurrent = getCurrentTime();
+    let cancelled = false;
     const savedPlaying = lastPlaying.current;
+    const preTransitionTime = getLastKnownTime();
+    const capturedTime = readCurrentTime().then((t) =>
+      t <= 0.5 && preTransitionTime > 0.75 ? preTransitionTime : t,
+    );
     const timer = setTimeout(() => {
-      void stella.engine.media
-        .state(id)
-        .then((now) => {
+      void Promise.all([capturedTime, stella.engine.media.state(id)])
+        .then(([savedCurrent, now]) => {
+          if (cancelled) return;
           if (Math.abs(now.time - savedCurrent) > 0.75) void stella.engine.media.seek(id, savedCurrent).catch(() => undefined);
           if (savedPlaying && !now.playing) void stella.engine.media.play(id).catch(() => undefined);
         })
         .catch(() => undefined);
     }, 120);
-    return () => clearTimeout(timer);
-  }, [layered, id, getCurrentTime]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [layered, id, getLastKnownTime, readCurrentTime]);
   const shown = controls && (!clock.playing || hover || awake || scrubbing);
   // An autoplaying clip shows no big play button while it starts; once it has played or been touched, it does whenever it rests.
   const centrePlay = controls && !clock.playing && !scrubbing && !clock.error && (!autoplay || touched) && box.w >= 120 && box.h >= 90;
@@ -564,7 +613,7 @@ export function VideoPlayer({ id, src, onFullSize, fullSized, onMore, onError, a
             onKey: ({ key }: KeyEvent) => {
               wake();
               setTouched(true);
-              playerKey(key, { clock, getCurrentTime, toggle, seekTo, volume, ...(onFullSize ? { onFullSize } : {}) });
+              playerKey(key, { clock, toggle, seekTo, seekBy, volume, ...(onFullSize ? { onFullSize } : {}) });
             },
             onHover: (inside: boolean) => {
               setHover(inside);

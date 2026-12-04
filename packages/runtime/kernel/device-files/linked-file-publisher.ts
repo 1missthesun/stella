@@ -90,20 +90,30 @@ export type LinkedFilePublisher = {
 };
 
 type CopyResult =
-  | { kind: "copied"; drivePath: string; sizeBytes: number }
-  | { kind: "oversized"; sizeBytes: number };
+  | { kind: "copied"; drivePath: string; sizeBytes: number; signature: string }
+  | { kind: "oversized"; sizeBytes: number; signature?: string };
+
+type BoundedReadResult = {
+  bytes: Buffer;
+  signature: string;
+  sizeBytes: number;
+};
+
+const MAX_PRELOAD_FILE_BYTES = 1024 * 1024;
+const MAX_PRELOAD_TOTAL_BYTES = 4 * 1024 * 1024;
+const MAX_INFLIGHT_COPY_BYTES = 25 * 1024 * 1024;
 
 const readBounded = async (
   sourcePath: string,
   maxBytes: number,
-): Promise<Buffer | null> => {
+): Promise<BoundedReadResult | null> => {
   const handle = await fs.open(sourcePath, "r");
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > maxBytes) {
+    const openedStat = await handle.stat();
+    if (!openedStat.isFile() || openedStat.size > maxBytes) {
       return null;
     }
-    const capacity = Math.min(stat.size + 1, maxBytes + 1);
+    const capacity = Math.min(openedStat.size + 1, maxBytes + 1);
     const buffer = Buffer.allocUnsafe(capacity);
     let offset = 0;
     while (offset < buffer.byteLength) {
@@ -116,24 +126,28 @@ const readBounded = async (
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
+    let bytes: Buffer;
     if (offset <= maxBytes && offset < capacity) {
-      return buffer.subarray(0, offset);
-    }
-    if (offset > maxBytes) {
+      bytes = buffer.subarray(0, offset);
+    } else if (offset > maxBytes) {
       return null;
+    } else {
+      // File grew while reading: finish reading up to maxBytes + 1 in bounded chunks.
+      const chunks: Buffer[] = [buffer.subarray(0, offset)];
+      let total = offset;
+      while (total <= maxBytes) {
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
+        const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, total);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > maxBytes) return null;
+        chunks.push(chunk.subarray(0, bytesRead));
+      }
+      bytes = Buffer.concat(chunks, total);
     }
-    // File grew while reading: finish reading up to maxBytes + 1 in bounded chunks.
-    const chunks: Buffer[] = [buffer.subarray(0, offset)];
-    let total = offset;
-    while (total <= maxBytes) {
-      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
-      const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, total);
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      if (total > maxBytes) return null;
-      chunks.push(chunk.subarray(0, bytesRead));
-    }
-    return Buffer.concat(chunks, total);
+    const finalStat = await handle.stat();
+    const signature = `${bytes.byteLength}:${finalStat.mtimeMs}`;
+    return { bytes, signature, sizeBytes: bytes.byteLength };
   } finally {
     await handle.close();
   }
@@ -141,18 +155,25 @@ const readBounded = async (
 
 const htmlDocumentAssets = async (
   documentPath: string,
-  preloaded: Map<string, Buffer>,
+  preloaded: Map<string, BoundedReadResult>,
+  preloadBudget: { remaining: number },
 ): Promise<string[]> => {
-  const bytes = await readBounded(
+  const read = await readBounded(
     documentPath,
     DEVICE_FILE_COPY_LIMITS.maxFileBytes,
   ).catch(() => null);
-  if (!bytes) return [];
-  preloaded.set(documentPath, bytes);
+  if (!read) return [];
+  if (
+    read.sizeBytes <= MAX_PRELOAD_FILE_BYTES &&
+    read.sizeBytes <= preloadBudget.remaining
+  ) {
+    preloaded.set(documentPath, read);
+    preloadBudget.remaining -= read.sizeBytes;
+  }
   const root = await fs.realpath(path.dirname(documentPath)).catch(() => null);
   if (!root) return [];
   const assets: string[] = [];
-  const text = bytes.toString("utf8");
+  const text = read.bytes.toString("utf8");
   const candidates = /\.html?$/iu.test(documentPath)
     ? relativeHtmlAssetPaths(text, documentPath)
     : relativeMarkdownImagePaths(text, documentPath);
@@ -222,14 +243,39 @@ const folderContents = async (
 
 const COPY_CONCURRENCY = 4;
 
+const createByteBudget = (limitBytes: number) => {
+  let inFlight = 0;
+  const waiters: Array<() => void> = [];
+  const wake = () => {
+    while (waiters.length > 0) {
+      const next = waiters.shift();
+      next?.();
+    }
+  };
+  return {
+    acquire: async (bytes: number): Promise<void> => {
+      const cost = Math.max(0, bytes);
+      while (inFlight > 0 && inFlight + cost > limitBytes) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+      }
+      inFlight += cost;
+    },
+    release: (bytes: number): void => {
+      inFlight = Math.max(0, inFlight - Math.max(0, bytes));
+      wake();
+    },
+  };
+};
+
 const withHtmlDocumentAssets = async (
   paths: string[],
-): Promise<{ paths: string[]; preloaded: Map<string, Buffer> }> => {
+): Promise<{ paths: string[]; preloaded: Map<string, BoundedReadResult> }> => {
   const expanded = new Set(paths);
-  const preloaded = new Map<string, Buffer>();
+  const preloaded = new Map<string, BoundedReadResult>();
+  const preloadBudget = { remaining: MAX_PRELOAD_TOTAL_BYTES };
   for (const sourcePath of paths) {
     if (!isAssetDocumentPath(sourcePath)) continue;
-    for (const asset of await htmlDocumentAssets(sourcePath, preloaded)) {
+    for (const asset of await htmlDocumentAssets(sourcePath, preloaded, preloadBudget)) {
       expanded.add(asset);
     }
   }
@@ -312,20 +358,21 @@ export const createLinkedFilePublisher = (deps: {
     client: BackendClient,
     sourcePath: string,
     contentType: string,
-    preloadedBytes?: Buffer,
+    preloaded?: BoundedReadResult,
   ): Promise<CopyResult> => {
-    const bytes =
-      preloadedBytes ??
+    const snapshot =
+      preloaded ??
       (await readBounded(
         sourcePath,
         DEVICE_FILE_COPY_LIMITS.maxFileBytes,
       ));
-    if (!bytes) {
+    if (!snapshot) {
       return {
         kind: "oversized",
         sizeBytes: DEVICE_FILE_COPY_LIMITS.maxFileBytes + 1,
       };
     }
+    const { bytes, signature } = snapshot;
     const targetDrivePath = deviceFileCopyDrivePath({
       deviceName: deps.deviceName,
       sourceDigest: createHash("sha256")
@@ -347,14 +394,19 @@ export const createLinkedFilePublisher = (deps: {
     if (needsThumbnail) {
       await publishThumbnail(client, record.path, thumbnailPromise);
     }
-    return { kind: "copied", drivePath: record.path, sizeBytes: record.sizeBytes };
+    return {
+      kind: "copied",
+      drivePath: record.path,
+      sizeBytes: record.sizeBytes,
+      signature,
+    };
   };
 
   const copyWithRetry = async (
     client: BackendClient,
     sourcePath: string,
     contentType: string,
-    preloadedBytes?: Buffer,
+    preloaded?: BoundedReadResult,
   ): Promise<CopyResult | null> => {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
@@ -362,7 +414,7 @@ export const createLinkedFilePublisher = (deps: {
           client,
           sourcePath,
           contentType,
-          attempt === 1 ? preloadedBytes : undefined,
+          attempt === 1 ? preloaded : undefined,
         );
       } catch (error) {
         deps.onLog?.("device_file_copy_failed", {
@@ -444,6 +496,7 @@ export const createLinkedFilePublisher = (deps: {
         record: DeviceFileRecordInput;
         settledEntry?: [string, string];
       } | null>(pendingFiles.length).fill(null);
+      const copyBudget = createByteBudget(MAX_INFLIGHT_COPY_BYTES);
       let fileCursor = 0;
       const workerCount = Math.min(COPY_CONCURRENCY, pendingFiles.length);
       await Promise.all(
@@ -452,6 +505,8 @@ export const createLinkedFilePublisher = (deps: {
             const slot = fileCursor++;
             if (!stillSameOwner()) return;
             const sourcePath = pendingFiles[slot]!;
+            const preloadedEntry = preloaded.get(sourcePath);
+            preloaded.delete(sourcePath);
             let stat: Awaited<ReturnType<typeof fs.stat>>;
             try {
               stat = await fs.stat(sourcePath);
@@ -464,15 +519,26 @@ export const createLinkedFilePublisher = (deps: {
             if (published.get(key) === signature) continue;
             if (!stillSameOwner()) return;
             const contentType = contentTypeFor(sourcePath);
-            const preloadedBytes = preloaded.get(sourcePath);
+            // Reuse a preloaded small document only when both size and mtime still match.
             const usablePreloaded =
-              preloadedBytes && preloadedBytes.byteLength === stat.size
-                ? preloadedBytes
+              preloadedEntry && preloadedEntry.signature === signature
+                ? preloadedEntry
                 : undefined;
-            const copy =
+            const reserveBytes =
               stat.size > 0 && stat.size <= DEVICE_FILE_COPY_LIMITS.maxFileBytes
-                ? await copyWithRetry(client, sourcePath, contentType, usablePreloaded)
-                : ({ kind: "oversized", sizeBytes: stat.size } as const);
+                ? stat.size
+                : 0;
+            await copyBudget.acquire(reserveBytes);
+            let copy: CopyResult | null;
+            try {
+              copy =
+                stat.size > 0 && stat.size <= DEVICE_FILE_COPY_LIMITS.maxFileBytes
+                  ? await copyWithRetry(client, sourcePath, contentType, usablePreloaded)
+                  : ({ kind: "oversized", sizeBytes: stat.size, signature } as const);
+            } finally {
+              copyBudget.release(reserveBytes);
+            }
+            const settledSignature = copy?.signature ?? signature;
             fileSlots[slot] = {
               record: {
                 sourcePath,
@@ -480,7 +546,7 @@ export const createLinkedFilePublisher = (deps: {
                 sizeBytes: copy?.sizeBytes ?? stat.size,
                 contentType,
               },
-              ...(copy ? { settledEntry: [key, signature] } : {}),
+              ...(copy ? { settledEntry: [key, settledSignature] } : {}),
             };
           }
         }),

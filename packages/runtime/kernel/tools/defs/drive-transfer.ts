@@ -5,7 +5,7 @@ import {
 } from "@stella/contracts/request-deadline";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, openAsBlob, promises as fs } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -103,23 +103,54 @@ const publishWithoutReplacing = async (temporary: string, destination: string): 
   return "published";
 };
 
-const hashLocalFile = async (
+const stageAndHashLocalFile = async (
   filePath: string,
+  stageDir: string,
   maxBytes: number,
-): Promise<{ sha256: string; sizeBytes: number }> => {
+): Promise<{ stagingPath: string; sha256: string; sizeBytes: number }> => {
+  await fs.mkdir(stageDir, { recursive: true, mode: 0o700 });
+  const stagingPath = path.join(stageDir, `.${randomUUID()}.stage`);
   const hash = createHash("sha256");
   let sizeBytes = 0;
-  for await (const chunk of createReadStream(filePath, { highWaterMark: 256 * 1024 })) {
-    const buf = chunk as Buffer;
-    sizeBytes += buf.byteLength;
-    if (sizeBytes > maxBytes) {
+  try {
+    await pipeline(
+      createReadStream(filePath, { highWaterMark: 256 * 1024 }),
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          sizeBytes += chunk.byteLength;
+          if (sizeBytes > maxBytes) {
+            callback(
+              new Error(
+                `${filePath} exceeded the ${maxBytes}-byte limit while reading.`,
+              ),
+            );
+            return;
+          }
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      }),
+      createWriteStream(stagingPath, { flags: "wx", mode: 0o600 }),
+    );
+    const stagedStat = await fs.stat(stagingPath);
+    if (!stagedStat.isFile() || stagedStat.size !== sizeBytes) {
       throw new Error(
-        `${filePath} exceeded the ${maxBytes}-byte limit while reading.`,
+        `Failed to stage ${filePath} cleanly (expected ${sizeBytes} bytes, staged ${stagedStat.size}).`,
       );
     }
-    hash.update(buf);
+    await fs.chmod(stagingPath, 0o400).catch(() => undefined);
+    return { stagingPath, sha256: hash.digest("hex"), sizeBytes };
+  } catch (error) {
+    await fs.chmod(stagingPath, 0o600).catch(() => undefined);
+    await fs.rm(stagingPath, { force: true }).catch(() => undefined);
+    throw error;
   }
-  return { sha256: hash.digest("hex"), sizeBytes };
+};
+
+const cleanupStagingFile = async (stagingPath: string | null): Promise<void> => {
+  if (!stagingPath) return;
+  await fs.chmod(stagingPath, 0o600).catch(() => undefined);
+  await fs.rm(stagingPath, { force: true }).catch(() => undefined);
 };
 
 const fileUploadBody = async (
@@ -210,61 +241,75 @@ export const createDriveTransferTools = (
           ? input.drivePath.trim().replace(/^\/+/, "")
           : defaultDrivePath(path.basename(localPath));
       const contentType = contentTypeFor(localPath);
+      const stageDir = context.stellaDataDir
+        ? path.join(context.stellaDataDir, "cache", "drive-upload-stage")
+        : path.join(tmpdir(), "stella-drive-upload-stage");
       return withClient(options, async (client) => {
-        // Overlap streaming SHA-256 hashing with drive.prepareUpload RPC so
-        // large uploads never buffer up to 500 MiB in RAM or block the loop.
-        const [hashed, prepared] = await Promise.all([
-          hashLocalFile(localPath, MAX_TRANSFER_BYTES),
-          client.call("drive.prepareUpload", {
-            path: drivePath,
-            sizeBytes: stat.size,
-            contentType,
-          }),
-        ]);
-        if (hashed.sizeBytes !== stat.size) {
-          return failure(
-            `${localPath} changed size while preparing the upload (expected ${stat.size} bytes, read ${hashed.sizeBytes}). Retry once it stops changing.`,
+        let stagingPath: string | null = null;
+        try {
+          // Stream and hash the source file once into a private read-only staging
+          // snapshot while preparing the upload, so the PUT always transmits the
+          // exact bytes that were hashed even if the source path changes concurrently.
+          const [staged, prepared] = await Promise.all([
+            stageAndHashLocalFile(localPath, stageDir, MAX_TRANSFER_BYTES),
+            client.call("drive.prepareUpload", {
+              path: drivePath,
+              sizeBytes: stat.size,
+              contentType,
+            }),
+          ]);
+          stagingPath = staged.stagingPath;
+          if (staged.sizeBytes !== stat.size) {
+            return failure(
+              `${localPath} changed size while preparing the upload (expected ${stat.size} bytes, read ${staged.sizeBytes}). Retry once it stops changing.`,
+            );
+          }
+          const sha256 = staged.sha256;
+          const body = await fileUploadBody(
+            staged.stagingPath,
+            staged.sizeBytes,
+            prepared.contentType,
           );
+          const response = await putSignedUpload({
+            url: prepared.uploadUrl,
+            contentType: prepared.contentType,
+            body,
+            label: `Uploading ${drivePath}`,
+          });
+          if (!response.ok) {
+            return failure(`Uploading ${drivePath} failed (${response.status}).`);
+          }
+          const record = await client.call("drive.finalizeUpload", {
+            path: prepared.path,
+            uploadId: prepared.uploadId,
+            contentType: prepared.contentType,
+            source: "agent",
+          });
+          if (record.keptExisting) {
+            return failure(
+              `${record.path} was added to the drive by something else while this upload was on its way, so that file was kept and this one wasn't saved. Upload again to replace it, or choose another drivePath.`,
+            );
+          }
+          if (record.sizeBytes !== staged.sizeBytes) {
+            return failure(
+              `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${staged.sizeBytes} were sent.`,
+            );
+          }
+          const details = {
+            drivePath: record.path,
+            name: record.name,
+            sourcePath: localPath,
+            sizeBytes: record.sizeBytes,
+            sha256,
+            contentType: record.contentType,
+          };
+          return {
+            result: `Uploaded ${localPath} to drivePath ${record.path} (${record.sizeBytes} bytes, sha256 ${sha256}); link [${record.name}](<${driveLinkTarget(record.path)}>).`,
+            details,
+          };
+        } finally {
+          await cleanupStagingFile(stagingPath);
         }
-        const sha256 = hashed.sha256;
-        const body = await fileUploadBody(localPath, hashed.sizeBytes, prepared.contentType);
-        const response = await putSignedUpload({
-          url: prepared.uploadUrl,
-          contentType: prepared.contentType,
-          body,
-          label: `Uploading ${drivePath}`,
-        });
-        if (!response.ok) {
-          return failure(`Uploading ${drivePath} failed (${response.status}).`);
-        }
-        const record = await client.call("drive.finalizeUpload", {
-          path: prepared.path,
-          uploadId: prepared.uploadId,
-          contentType: prepared.contentType,
-          source: "agent",
-        });
-        if (record.keptExisting) {
-          return failure(
-            `${record.path} was added to the drive by something else while this upload was on its way, so that file was kept and this one wasn't saved. Upload again to replace it, or choose another drivePath.`,
-          );
-        }
-        if (record.sizeBytes !== hashed.sizeBytes) {
-          return failure(
-            `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${hashed.sizeBytes} were sent.`,
-          );
-        }
-        const details = {
-          drivePath: record.path,
-          name: record.name,
-          sourcePath: localPath,
-          sizeBytes: record.sizeBytes,
-          sha256,
-          contentType: record.contentType,
-        };
-        return {
-          result: `Uploaded ${localPath} to drivePath ${record.path} (${record.sizeBytes} bytes, sha256 ${sha256}); link [${record.name}](<${driveLinkTarget(record.path)}>).`,
-          details,
-        };
       });
     },
   },

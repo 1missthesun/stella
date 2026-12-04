@@ -1440,7 +1440,33 @@ private:
 struct HttpResponse {
     DWORD status = 0;
     string body;
+    // A download to a file: the whole file's size when the response said it (a 200's length, a
+    // 206's Content-Range total), else 0.
+    unsigned long long total = 0;
 };
+
+static bool parseDecimal(const wstring &text, unsigned long long &out) {
+    if (text.empty() || text.size() > 19 || text.find_first_not_of(L"0123456789") != wstring::npos) return false;
+    out = _wcstoui64(text.c_str(), nullptr, 10);
+    return true;
+}
+
+// A 206's Content-Range, "bytes <first>-<last>/<total or *>" (RFC 9110 14.4): a server or a cache
+// on the way may answer an open range with only part of it.
+static bool parseContentRange(const wstring &value, unsigned long long &first, unsigned long long &last,
+                              unsigned long long &total) {
+    static const wstring kUnit = L"bytes ";
+    if (value.compare(0, kUnit.size(), kUnit) != 0) return false;
+    const size_t dash = value.find(L'-', kUnit.size()), slash = value.find(L'/', kUnit.size());
+    if (dash == wstring::npos || slash == wstring::npos || slash < dash) return false;
+    if (!parseDecimal(value.substr(kUnit.size(), dash - kUnit.size()), first) ||
+        !parseDecimal(value.substr(dash + 1, slash - dash - 1), last) || last < first)
+        return false;
+    const wstring rest = value.substr(slash + 1);
+    total = 0;
+    if (rest == L"*") return true;
+    return parseDecimal(rest, total) && last < total;
+}
 
 static HttpResponse http(const wstring &url, const wchar_t *method, const string &body, const wstring &toFile,
                          unsigned long long resumeAt = 0) {
@@ -1492,17 +1518,34 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
                         &response.status, &size, WINHTTP_NO_HEADER_INDEX);
     HANDLE file = INVALID_HANDLE_VALUE;
     bool append = !toFile.empty() && response.status == 206;
+    // WinHTTP can report EOF without an error when the peer closes a fixed-length response early.
+    wchar_t length[32] = {};
+    DWORD lengthBytes = sizeof(length);
+    unsigned long long expectedBytes = 0, receivedBytes = 0;
+    bool haveLength = WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length,
+                                          &lengthBytes, WINHTTP_NO_HEADER_INDEX) &&
+                      parseDecimal(length, expectedBytes);
     if (append) {
+        // Only the bytes asked for, from exactly where the partial file ends, and no more than it says.
         wchar_t range[128] = {};
         DWORD bytes = sizeof(range);
-        wstring prefix = L"bytes " + std::to_wstring(resumeAt) + L"-";
-        if (!resumeAt || !WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX,
-                                               range, &bytes, WINHTTP_NO_HEADER_INDEX) ||
-            wstring(range).compare(0, prefix.size(), prefix) != 0) {
+        unsigned long long first = 0, last = 0;
+        if (!resumeAt ||
+            !WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX, range, &bytes,
+                                 WINHTTP_NO_HEADER_INDEX) ||
+            !parseContentRange(range, first, last, response.total) || first != resumeAt ||
+            (haveLength && expectedBytes != last - first + 1)) {
+            LOG("download: %s answered a range from %llu with \"%s\"; starting over", utf8(url).c_str(), resumeAt,
+                utf8(range).c_str());
             cleanup();
             response.status = 416;
             return response;
         }
+        // Never past what the range says, whatever the length header did.
+        haveLength = true;
+        expectedBytes = last - first + 1;
+    } else if (response.status == 200 && haveLength) {
+        response.total = expectedBytes;
     }
     if (!toFile.empty() && (response.status == 200 || append)) {
         file = CreateFileW(toFile.c_str(), GENERIC_WRITE, 0, nullptr, append ? OPEN_EXISTING : CREATE_ALWAYS,
@@ -1521,18 +1564,7 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
             }
         }
     }
-    // WinHTTP can report EOF without an error when the peer closes a fixed-length response early.
-    wchar_t length[32] = {};
-    DWORD lengthBytes = sizeof(length);
-    bool haveLength = file != INVALID_HANDLE_VALUE &&
-                      WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
-                                          length, &lengthBytes, WINHTTP_NO_HEADER_INDEX);
-    unsigned long long expectedBytes = 0, receivedBytes = 0;
-    if (haveLength) {
-        wchar_t *end = nullptr;
-        expectedBytes = _wcstoui64(length, &end, 10);
-        haveLength = end != length && !*end;
-    }
+    if (file == INVALID_HANDLE_VALUE) haveLength = false;
     vector<char> buf(1 << 16);
     for (;;) {
         DWORD n = 0;
@@ -1544,6 +1576,8 @@ static HttpResponse http(const wstring &url, const wchar_t *method, const string
         }
         if (n == 0) break;
         if (file != INVALID_HANDLE_VALUE) {
+            if (haveLength && receivedBytes + n > expectedBytes) n = (DWORD)(expectedBytes - receivedBytes);
+            if (n == 0) break;
             DWORD w;
             if (!WriteFile(file, buf.data(), n, &w, nullptr) || w != n) {
                 DWORD error = GetLastError();
@@ -1572,18 +1606,40 @@ static unsigned long long downloadBytes(const wstring &path) {
 
 static void downloadOnce(const string &url, const wstring &dest, const string &sha256, bool bundle) {
     wstring staging = dest + L".download";
-    unsigned long long offset = downloadBytes(staging);
+    unsigned long long offset = downloadBytes(staging), total = 0;
     if (!offset || _stricmp(sha256File(staging).c_str(), sha256.c_str()) != 0) {
-        HttpResponse r = http(wide(url), L"GET", string(), staging, offset);
-        if (offset && r.status == 416) {
-            DeleteFileW(staging.c_str());
-            r = http(wide(url), L"GET", string(), staging);
-        }
-        if (r.status != 200 && r.status != 206) {
-            const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
-            if (retryableHttpStatus(r.status)) downloadFailed(reason);
-            if (bundle && (r.status == 404 || r.status == 410)) bundleDownloadFailed(reason);
-            fail(reason);
+        // Each answer continues from where the partial file ends: one that sent only part of the
+        // range asked for (bytes K-J of a larger file) is kept and the rest asked for at once.
+        // The checksum is of the whole file, once there is all of it.
+        for (;;) {
+            if (offset) LOG("download: continuing %s at byte %llu", url.c_str(), offset);
+            HttpResponse r = http(wide(url), L"GET", string(), staging, offset);
+            if (offset && r.status == 416) {
+                // Nothing (valid) past the end of the partial file: with no total ever said, that end
+                // may be the file's; else start over.
+                if (!total && _stricmp(sha256File(staging).c_str(), sha256.c_str()) == 0) break;
+                DeleteFileW(staging.c_str());
+                offset = 0;
+                total = 0;
+                continue; // from the start: no Range, so never another 416
+            }
+            if (r.status != 200 && r.status != 206) {
+                const string reason = format("Download of %s failed (HTTP %lu).", url.c_str(), r.status);
+                if (retryableHttpStatus(r.status)) downloadFailed(reason);
+                if (bundle && (r.status == 404 || r.status == 410)) bundleDownloadFailed(reason);
+                fail(reason);
+            }
+            // A 200 is the whole file (http() checked it got all it said): the checksum decides.
+            if (r.status == 200) break;
+            if (r.total) total = r.total;
+            const unsigned long long now = downloadBytes(staging);
+            if (total && now > total) {
+                DeleteFileW(staging.c_str());
+                downloadFailed(format("Download of %s came to %llu bytes, past its %llu.", url.c_str(), now, total));
+            }
+            if (total && now == total) break;
+            if (now <= offset) downloadFailed(format("Download of %s sent nothing past byte %llu.", url.c_str(), offset));
+            offset = now;
         }
         string actual = sha256File(staging);
         if (_stricmp(actual.c_str(), sha256.c_str()) != 0) {
@@ -1616,10 +1672,13 @@ static void download(const string &url, const wstring &dest, const string &sha25
     const wstring partial = dest + L".download";
     vector<bool> skip(sources.size(), false);
     SetupBackoff backoff;
+    // Progress is bytes past the furthest the partial file has been: getting the same start again
+    // after it was dropped (a checksum mismatch, a server that wouldn't continue) doesn't count, or
+    // a download that always fails the same way would never run out of time.
+    unsigned long long furthest = downloadBytes(partial);
     for (;;) {
         LauncherError lastError;
         LauncherError transient;
-        const auto before = downloadBytes(partial);
         for (size_t i = 0; i < sources.size(); i++) {
             if (skip[i]) continue;
             const auto &source = sources[i];
@@ -1643,7 +1702,10 @@ static void download(const string &url, const wstring &dest, const string &sha25
             }
         }
         if (!transient.retryDownload && !transient.retryBundle) throw lastError;
-        if (!backoff.wait(transient, downloadBytes(partial) > before)) throw transient;
+        const unsigned long long reached = downloadBytes(partial);
+        const bool progressed = reached > furthest;
+        if (progressed) furthest = reached;
+        if (!backoff.wait(transient, progressed)) throw transient;
     }
 }
 

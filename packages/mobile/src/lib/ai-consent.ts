@@ -55,6 +55,21 @@ export function requestAiConsent(then?: () => void, dropped?: () => void): void 
   [...requestListeners].at(-1)?.();
 }
 
+/**
+ * Resolves true once consent is given (at once if it already was), false when it's declined or a
+ * newer request takes its place. With no screen open to ask, it resolves false.
+ */
+export async function ensureAiConsent(): Promise<boolean> {
+  if (await loadAiConsent()) return true;
+  if (requestListeners.size === 0) return false;
+  return await new Promise<boolean>((resolve) => {
+    requestAiConsent(
+      () => resolve(true),
+      () => resolve(false),
+    );
+  });
+}
+
 export function subscribeAiConsentRequested(listener: Listener): () => void {
   requestListeners.add(listener);
   return () => {

@@ -15,7 +15,7 @@ import { fonts } from "../theme/fonts";
 const TITLE = "Stella uses AI to reply";
 const BODY = isSelfHostedLaunch
   ? "Your messages, files and voice audio go only to your own server and the AI providers set up on it, never to Stella's cloud."
-  : "Your messages, files and voice audio go through Stella's cloud to the AI providers you use, like OpenAI, Anthropic and Google, or any you connect.";
+  : "Your messages, files and voice audio go through Stella's cloud or your paired computer to the AI providers you use, like OpenAI, Anthropic and Google, or any you connect.";
 
 type Props = {
   visible: boolean;

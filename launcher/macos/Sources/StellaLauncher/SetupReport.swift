@@ -7,6 +7,8 @@ struct SetupStartup {
     let engineVersion: String
     var termination = "other"
     private(set) var phase = "launching"
+    /// Stella said ready (not sent with setup counts; an update's note says "ready" for it).
+    var ready = false
 
     init(appRelease: String?, engineVersion: String?) {
         self.appRelease = Self.revision(appRelease, lengths: [40, 64])
@@ -21,6 +23,16 @@ struct SetupStartup {
     }
 
     mutating func spawned() { phase = "spawned" }
+
+    /// launcher/common/setup_report.h RETURNED_FROM_NOTE: how the start the launcher went back from ended, beside
+    /// refs/stella/returned-from in the checkout's git dir; the app adds it to its would_not_start update count.
+    static let returnedFromNote = "stella-returned-from.json"
+
+    static func note(_ startup: SetupStartup?, commit: String) -> String {
+        let phase = startup.map { $0.ready ? "ready" : $0.phase } ?? "not-started"
+        return "{\"commit\":\"\(commit)\",\"termination\":\"\(startup?.termination ?? "none")\","
+            + "\"phase\":\"\(phase)\",\"engine\":\"\(startup?.engineVersion ?? "none")\"}\n"
+    }
 
     mutating func advance(_ phase: String?) {
         if phase == "window-painted" { self.phase = "window-painted" }

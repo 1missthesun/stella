@@ -1412,6 +1412,9 @@ final class Launcher {
                 }
             }
             setupStartup = SetupStartup(appRelease: release, engineVersion: engine.map { release == nil ? "other" : $0.version })
+        } else {
+            // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
+            setupStartup = SetupStartup(appRelease: nil, engineVersion: engine?.version)
         }
         let child = engine == nil ? "Electron" : "stella-engine"
         let process: ElectronProcess
@@ -1479,6 +1482,7 @@ final class Launcher {
                         break
                     }
                     readyAt = Date()
+                    setupStartup?.ready = true
                     log("supervisor: ready")
                     // Links that arrived while Stella started.
                     if OpenLinks.waiting { process.events.post(.timer("focus")) }
@@ -1948,6 +1952,19 @@ final class Launcher {
     /// Back to the last working version. Automatic (a start that failed) only when this
     /// install's own changes since then come along: false, changing nothing, when they wouldn't.
     /// Chosen in the recovery window, it goes back regardless; they stay under returnedFromRef.
+    /// How the start Stella goes back from ended (setupStartup of the last supervised run), beside returnedFromRef:
+    /// the app adds it to its would_not_start update count. Best effort; a note for another commit is never read.
+    private func noteReturnedFrom(_ git: GitTool, head: String) {
+        guard let dir = try? git.run(["rev-parse", "--absolute-git-dir"], cwd: paths.app), dir.hasPrefix("/") else {
+            log("recovery: could not find the git dir for \(SetupStartup.returnedFromNote)")
+            return
+        }
+        let file = URL(fileURLWithPath: dir).appendingPathComponent(SetupStartup.returnedFromNote)
+        do { try SetupStartup.note(setupStartup, commit: head).write(to: file, atomically: true, encoding: .utf8) } catch {
+            log("recovery: could not write \(file.path): \(error)")
+        }
+    }
+
     @discardableResult
     private func returnToKnownGood(automatic: Bool) throws -> Bool {
         let (git, signer) = try tools()
@@ -1983,6 +2000,7 @@ final class Launcher {
                 // inside them. returnedFromRef keeps what was left, so a failed start doesn't
                 // take it again.
                 try git.run(["update-ref", Launcher.returnedFromRef, head], cwd: app)
+                noteReturnedFrom(git, head: head)
                 try git.run(["reset", "--hard", "--quiet", known], cwd: app)
                 log("recovery: went back from \(head.prefix(12)) to the last working version \(known.prefix(12))")
                 if let replayed, replayed != known {

@@ -259,10 +259,32 @@ export type UpdateFailureCause = (typeof UPDATE_FAILURE_CAUSES)[number];
 /** An update outcome's minutes are capped at 30 days (the counts worker takes nothing older). */
 export const UPDATE_OUTCOME_MAX_MINUTES = 30 * 24 * 60;
 
+/** The last startup step an update's start reached: setup's steps, or `ready` (it said ready, then stopped). */
+export const UPDATE_START_PHASES = [...SETUP_STARTUP_PHASES, "ready"] as const;
+
+/**
+ * How the start of a version the launcher went back from ended, as the launcher recorded it: setup's
+ * termination values (timed out, reported a failure, an exit code bucket, a signal), the last step it reached,
+ * and the engine it ran on (a 12-hex Rune pin, electron, none, or other). Only on `would_not_start`.
+ */
+export interface UpdateStart {
+  termination: (typeof SETUP_STARTUP_TERMINATIONS)[number];
+  phase: (typeof UPDATE_START_PHASES)[number];
+  engine: string;
+}
+
 export type UpdateOutcomeEvent =
   | { type: "update_outcome"; from: string; to: string; outcome: "applied"; minutes: number }
   | { type: "update_outcome"; from: string; to: string; outcome: "waiting"; cause: UpdateWaitCause; minutes: number }
-  | { type: "update_outcome"; from: string; to: string; outcome: "failed"; cause: UpdateFailureCause; minutes: number };
+  | {
+      type: "update_outcome";
+      from: string;
+      to: string;
+      outcome: "failed";
+      cause: UpdateFailureCause;
+      minutes: number;
+      start?: UpdateStart;
+    };
 
 /**
  * What the signed-in account started paying for: a Stella plan, or `credit`
@@ -509,10 +531,21 @@ const PUBLISHED_SOURCE = /^[0-9a-f]{12}$/;
 export const isPublishedSource = (value: unknown): value is string =>
   typeof value === "string" && PUBLISHED_SOURCE.test(value);
 
+export const isUpdateStart = (value: unknown): value is UpdateStart =>
+  isRecord(value) &&
+  hasOnlyKeys(value, ["termination", "phase", "engine"]) &&
+  isOneOf(value.termination, SETUP_STARTUP_TERMINATIONS) &&
+  isOneOf(value.phase, UPDATE_START_PHASES) &&
+  (value.engine === "electron" || isSetupRevision(value.engine)) &&
+  (value.phase === "not-started") === (value.termination === "none") &&
+  (value.phase === "not-started") === (value.engine === "none");
+
 export const isUpdateOutcomeEvent = (value: unknown): value is UpdateOutcomeEvent =>
   isRecord(value) &&
   value.type === "update_outcome" &&
-  hasOnlyKeys(value, ["type", "from", "to", "outcome", "cause", "minutes"]) &&
+  hasOnlyKeys(value, ["type", "from", "to", "outcome", "cause", "minutes", "start"]) &&
+  (value.start === undefined ||
+    (value.outcome === "failed" && value.cause === "would_not_start" && isUpdateStart(value.start))) &&
   isPublishedSource(value.from) &&
   isPublishedSource(value.to) &&
   value.from !== value.to &&
@@ -759,10 +792,13 @@ export const anonymousCountDetail = (event: AnonymousCountEvent): string => {
     case "plan_started":
       return `${event.plan}:${event.seen}`;
     case "update_outcome":
-      // "applied:94e565cd5882>1a2b3c4d5e6f", "waiting:quiet_moment:94e565cd5882>1a2b3c4d5e6f"
+      // "applied:94e565cd5882>1a2b3c4d5e6f", "waiting:quiet_moment:94e565cd5882>1a2b3c4d5e6f",
+      // "failed:would_not_start:timeout:window-painted:142baf2af22d:94e565cd5882>1a2b3c4d5e6f" (how its start ended)
       return event.outcome === "applied"
         ? `applied:${event.from}>${event.to}`
-        : `${event.outcome}:${event.cause}:${event.from}>${event.to}`;
+        : event.outcome === "failed" && event.start
+          ? `failed:${event.cause}:${event.start.termination}:${event.start.phase}:${event.start.engine}:${event.from}>${event.to}`
+          : `${event.outcome}:${event.cause}:${event.from}>${event.to}`;
   }
 };
 

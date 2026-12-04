@@ -8,6 +8,7 @@
  * launcher has the same rules in SetupReport.swift. */
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 #ifndef _WIN32
 #include <signal.h>
@@ -77,6 +78,7 @@ typedef struct {
     char engine_version[13];
     const char *termination;
     const char *phase;
+    int ready; /* Stella said ready (not sent with setup counts; an update's note says "ready" for it) */
 } SetupStartup;
 
 static void setup_startup_revision(char out[13], const char *revision, int app) {
@@ -97,6 +99,21 @@ static void setup_startup_begin(SetupStartup *startup, const char *app_release, 
     else strcpy(startup->engine_version, "electron");
     startup->termination = "other";
     startup->phase = "launching";
+    startup->ready = 0;
+}
+
+/* The launcher's note of how the start it went back from ended, written beside refs/stella/returned-from as
+ * <checkout's git dir>/stella-returned-from.json; the app adds it to its update_outcome would_not_start count
+ * (packages/desktop-rune/main/observability/update-outcomes.ts, UpdateStart in the telemetry contract). Only the
+ * values above and the commit left; no start yet reads as not-started. */
+#define RETURNED_FROM_NOTE "stella-returned-from.json"
+static int setup_startup_note(char *out, size_t size, const SetupStartup *startup, const char *commit) {
+    int started = startup && startup->phase;
+    int n = snprintf(out, size, "{\"commit\":\"%s\",\"termination\":\"%s\",\"phase\":\"%s\",\"engine\":\"%s\"}\n",
+                     commit, started ? startup->termination : "none",
+                     !started ? "not-started" : startup->ready ? "ready" : startup->phase,
+                     started ? startup->engine_version : "none");
+    return n > 0 && (size_t)n < size;
 }
 
 static void setup_startup_progress(SetupStartup *startup, const char *phase) {

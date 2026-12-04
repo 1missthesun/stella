@@ -6340,6 +6340,9 @@ static Outcome supervise(const wstring &electron) {
         }
         setup_startup_begin(&gSetupStartup, release.c_str(),
                             isEngine(electron) ? (release.empty() ? "other" : gEngineVersion.c_str()) : nullptr);
+    } else {
+        // Every start's ending is kept too: a version Stella goes back from carries it (returnToKnownGood).
+        setup_startup_begin(&gSetupStartup, "", isEngine(electron) ? gEngineVersion.c_str() : nullptr);
     }
     std::unique_ptr<ElectronProcess> process;
     try {
@@ -6382,6 +6385,7 @@ static Outcome supervise(const wstring &electron) {
                 } else if (!ready) {
                     ready = true;
                     readyAt = GetTickCount64();
+                    gSetupStartup.ready = 1;
                     LOG("supervisor: ready");
                     gUi->hideHold(true);
                     trialConfirm();
@@ -6579,6 +6583,20 @@ static bool isAncestor(const string &ancestor, const string &of) {
 
 static string replayOwnChanges(const string &known, bool &ok);
 
+// How the start Stella goes back from ended (gSetupStartup of the last supervised run), beside kReturnedFromRef:
+// the app adds it to its would_not_start update count. Best effort; a note for another commit is never read.
+static void noteReturnedFrom(const string &head) {
+    char note[256];
+    if (!setup_startup_note(note, sizeof note, &gSetupStartup, head.c_str())) return;
+    try {
+        wstring gitDir = gitPathHere(gGit->run({"rev-parse", "--absolute-git-dir"}, P.app()));
+        if (!writeFileAtomic(gitDir + L"\\" + wide(RETURNED_FROM_NOTE), note))
+            LOG("recovery: could not write %s", RETURNED_FROM_NOTE);
+    } catch (const LauncherError &e) {
+        LOG("recovery: could not write %s: %s", RETURNED_FROM_NOTE, e.message.c_str());
+    }
+}
+
 // Back to the last working version. Automatic (a start that failed) only when this install's
 // own changes since then come along: false, changing nothing, when they wouldn't. Chosen in the
 // recovery window, it goes back regardless; they stay under kReturnedFromRef.
@@ -6616,6 +6634,7 @@ static bool returnToKnownGood(bool automatic) {
             // arrive as they would have, with nothing of the version that broke reverted inside
             // them. kReturnedFromRef keeps what was left, so a failed start doesn't take it again.
             gGit->run({"update-ref", kReturnedFromRef, head}, app);
+            noteReturnedFrom(head);
             gGit->run({"reset", "--hard", "--quiet", known}, app);
             LOG("recovery: went back from %s to the last working version %s", short12(head).c_str(),
                 short12(known).c_str());

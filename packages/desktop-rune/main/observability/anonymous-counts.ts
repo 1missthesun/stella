@@ -206,6 +206,12 @@ const withOlderValues = (batch: AnonymousCountsBatch): AnonymousCountsBatch | nu
     const event = item.event;
     const engine = "engine" in event ? ANONYMOUS_COUNT_LATER_ENGINES[event.engine] : undefined;
     const kind = "kind" in event ? ANONYMOUS_COUNT_LATER_TURN_ERROR_KINDS[event.kind] : undefined;
+    // How a start the launcher went back from ended rides on its update count; a worker from before it takes the count.
+    if (event.type === "update_outcome" && event.outcome === "failed" && event.start) {
+      changed = true;
+      const { start: _start, ...plain } = event;
+      return { ...item, event: plain };
+    }
     if (!engine && !kind) return item;
     changed = true;
     return { ...item, event: { ...event, ...(engine ? { engine } : {}), ...(kind ? { kind } : {}) } as AnonymousCountEvent };

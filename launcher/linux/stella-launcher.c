@@ -5538,6 +5538,10 @@ static Outcome supervise(const char *electron_bin) {
         }
         setup_startup_begin(&g_setup_startup, release, rune ? (release && g_engine_version ? g_engine_version : "other") : NULL);
         free(published);
+    } else {
+        /* Every start's ending is kept too: a version Stella goes back from carries it (return_to_known_good). */
+        int rune = g_engine_bin && !strcmp(electron_bin, g_engine_bin);
+        setup_startup_begin(&g_setup_startup, NULL, rune ? (g_engine_version ? g_engine_version : "other") : NULL);
     }
     e = electron_spawn(electron_bin, &err);
     if (!e) {
@@ -5601,6 +5605,7 @@ static Outcome supervise(const char *electron_bin) {
                             if (ready_at == 0) LOG("supervisor: %s reported ready after this run was ended; ignored", child);
                         } else if (ready_at == 0) {
                             ready_at = now_seconds();
+                            g_setup_startup.ready = 1;
                             LOG("supervisor: ready");
                             trial_confirm();
                             if (setup_active(SETUP_INSTALL)) {
@@ -6248,6 +6253,24 @@ static char *replay_own_changes(const char *known) {
  * this install's own changes since then come along: 1, changing nothing, when
  * they wouldn't. Chosen in the recovery window, it goes back regardless; they
  * stay under RETURNED_FROM_REF. */
+/* How the start Stella goes back from ended (g_setup_startup of the last supervised run), beside
+ * RETURNED_FROM_REF: the app adds it to its would_not_start update count. Best effort; a note for
+ * another commit is never read. */
+static void note_returned_from(const char *head) {
+    char note[256];
+    if (!setup_startup_note(note, sizeof note, &g_setup_startup, head)) return;
+    char *dir = GIT("rev-parse", "--absolute-git-dir");
+    if (!dir || dir[0] != '/') {
+        free(dir);
+        LOG("recovery: could not find the git dir for %s", RETURNED_FROM_NOTE);
+        return;
+    }
+    char *path = xasprintf("%s/%s", dir, RETURNED_FROM_NOTE);
+    if (write_file_atomic(path, note, strlen(note), 0644) != 0) LOG("recovery: could not write %s", path);
+    free(path);
+    free(dir);
+}
+
 static int return_to_known_good(int automatic) {
     StrList dirty = {0};
     char *head, *known_tree, *head_tree, *signed_head, *replayed = NULL;
@@ -6297,6 +6320,7 @@ static int return_to_known_good(int automatic) {
              * version that broke reverted inside them. RETURNED_FROM_REF keeps
              * what was left, so a failed start doesn't take it again. */
             char *saved = GIT("update-ref", RETURNED_FROM_REF, head);
+            if (saved) note_returned_from(head);
             char *moved = saved ? GIT("reset", "--hard", "--quiet", known) : NULL;
             free(saved);
             if (!moved) { free(known); free(head); free(known_tree); free(head_tree); free(replayed); return -1; }

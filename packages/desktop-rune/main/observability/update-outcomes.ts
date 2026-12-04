@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  isUpdateStart,
   UPDATE_OUTCOME_MAX_MINUTES,
   type UpdateFailureCause,
+  type UpdateStart,
   type UpdateOutcomeEvent,
   type UpdateWaitCause,
 } from "@stella/contracts/telemetry/anonymous-counts";
@@ -23,7 +25,8 @@ import { appHydrationInProgress } from "@stella/node-shared/integrations/app-hyd
  *   Once per offered version, with why (app-source-service `updateWait`).
  * - failed: a try ended without taking the version (app-source-service
  *   `onUpdateFailed`), or the launcher went back from it because it couldn't
- *   start (refs/stella/returned-from holds it).
+ *   start (refs/stella/returned-from holds it); then with how that start ended, as the launcher
+ *   noted it (timed out, an exit code or signal bucket, the last startup step, the engine version).
  *
  * Minutes are always wall-clock minutes since the install first saw a newer
  * published version than the one it runs (time Stella was closed counts),
@@ -34,6 +37,12 @@ import { appHydrationInProgress } from "@stella/node-shared/integrations/app-hyd
 
 const UPSTREAM_REF = "refs/remotes/stella-upstream/main";
 const RETURNED_FROM_REF = "refs/stella/returned-from";
+/**
+ * Beside RETURNED_FROM_REF in the checkout's own git dir, the launcher's note of how the start it went back from
+ * ended: `{ commit, termination, phase, engine }` (launcher/{windows,linux,macos} returnToKnownGood). It counts only
+ * while its commit is the one the ref holds.
+ */
+const RETURNED_FROM_FILE = "stella-returned-from.json";
 const STATE_FILE = "update-outcomes.json";
 const WAITING_AFTER_MS = 24 * 60 * 60_000;
 const CHECK_EVERY_MS = 30 * 60_000;
@@ -207,6 +216,7 @@ export class UpdateOutcomes {
     if (!version || !SHA.test(version) || (await this.contains(published, version))) return false;
     const entry = this.track(state, version, now);
     if (entry.failed) return false;
+    const start = await this.howStartEnded(left);
     await this.send(state, {
       type: "update_outcome",
       from: short(published),
@@ -214,11 +224,26 @@ export class UpdateOutcomes {
       outcome: "failed",
       cause: "would_not_start",
       minutes: minutesSince(state.behindSince, now),
+      ...(start ? { start } : {}),
     });
     for (const seen of state.versions) {
       if (seen === entry || (await this.contains(version, seen.sha))) seen.failed = true;
     }
     return true;
+  }
+
+  /** How the start the launcher went back from `left` ended, when its note is about that commit (an older launcher writes none). */
+  private async howStartEnded(left: string): Promise<UpdateStart | null> {
+    const gitDir = await this.git(["rev-parse", "--absolute-git-dir"]);
+    if (!gitDir) return null;
+    try {
+      const note = JSON.parse(await readFile(path.join(gitDir, RETURNED_FROM_FILE), "utf8")) as Record<string, unknown>;
+      if (note?.commit !== left) return null;
+      const start = { termination: note.termination, phase: note.phase, engine: note.engine };
+      return isUpdateStart(start) ? start : null;
+    } catch {
+      return null;
+    }
   }
 
   private track(state: TrackerState, version: string, now: number): SeenVersion {
@@ -237,6 +262,7 @@ export class UpdateOutcomes {
     this.options.log?.("update-outcomes.sent", {
       outcome: event.outcome,
       ...("cause" in event ? { cause: event.cause } : {}),
+      ...("start" in event && event.start ? { start: `${event.start.termination}/${event.start.phase}/${event.start.engine}` } : {}),
       from: event.from,
       to: event.to,
       minutes: event.minutes,

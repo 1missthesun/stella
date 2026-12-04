@@ -7,7 +7,7 @@ import { fixedWorkSha256SecretEqual } from "../service-bearer.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { adminAccessDenied } from "./access.js";
 
-type AdminEnv = Pick<Cloudflare.Env, "OWNER_GATES" | "DB" | "WORLDS" | "ORCHESTRATOR_SESSIONS">;
+type AdminEnv = Pick<Cloudflare.Env, "OWNER_GATES" | "DB" | "WORLDS" | "ORCHESTRATOR_SESSIONS" | "BUILD_SESSIONS">;
 
 const OWNER_ID_MAX = 512;
 const TOP_DEFAULT_LIMIT = 50;
@@ -462,6 +462,17 @@ const conversationRestart = async (request: Request, env: AdminEnv): Promise<Res
   return json(await env.ORCHESTRATOR_SESSIONS.getByName(conversationId).restartForVerification());
 };
 
+// A task's session restarts as on a deploy or a platform reset, its running executor kept:
+// what proves a task's tools and report survive one.
+const sessionRestart = async (request: Request, env: AdminEnv): Promise<Response> => {
+  const { testAccountsEnabled } = await import("../auth/auth.js");
+  if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
+  const body = await readBody(request);
+  const threadId = typeof body?.threadId === "string" ? body.threadId.trim() : "";
+  if (!/^[A-Za-z0-9._-]{8,128}$/.test(threadId)) return fail(400, "threadId is required.");
+  return json(await env.BUILD_SESSIONS.getByName(threadId).restartForVerification());
+};
+
 const emailProbeRoute = async (request: Request, env: AdminEnv): Promise<Response> => {
   const { testAccountsEnabled } = await import("../auth/auth.js");
   if (!testAccountsEnabled(env)) return fail(404, "Test accounts disabled.", { env: "STELLA_TEST_ACCOUNTS" });
@@ -589,6 +600,10 @@ const ROUTES: Record<string, { method: "GET" | "POST"; run: (request: Request, u
   "/api/admin/test-accounts/conversation-restart": {
     method: "POST",
     run: (request, _url, env) => conversationRestart(request, env),
+  },
+  "/api/admin/test-accounts/session-restart": {
+    method: "POST",
+    run: (request, _url, env) => sessionRestart(request, env),
   },
   "/api/admin/test-accounts/email-probe": {
     method: "POST",

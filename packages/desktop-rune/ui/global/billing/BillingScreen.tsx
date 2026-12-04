@@ -1,3 +1,4 @@
+import { getBillingReturnUrl } from "@/global/billing/billing-return-url";
 import { Ink, Input, Press, T, TextScope, tx, useInk, useTextBase } from "../../kit/compat";
 import { useBillingScreen } from "./BillingScreen.styles";
 import { mixOklch, useTokens, type Style } from "../../theme";
@@ -78,15 +79,6 @@ export const usedShare = (used: number, limit: number): number => {
 
 const errorText = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
-
-const getBillingReturnUrl = async (): Promise<string> => {
-  let baseUrl = (import.meta.env.VITE_STELLA_WEB_URL as string | undefined)?.trim() || "https://stella.sh";
-  try {
-    const resolved = await window.desktop?.website?.getBaseUrl?.();
-    if (resolved) baseUrl = resolved;
-  } catch {}
-  return new URL("/billing", baseUrl).toString();
-};
 
 const openSignInDialog = () => {
   void router.navigate({ to: ".", search: (prev) => ({ ...prev, dialog: "auth" }) });

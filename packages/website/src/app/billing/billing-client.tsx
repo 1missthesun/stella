@@ -85,16 +85,22 @@ const openExternal = (url: string) => {
 
 const returnUrl = () => new URL("/billing", window.location.origin).toString();
 
-type Boot = { mock: BillingMockMode | null; checkout: string | null; plan: BillingPlan | null };
+const CHECKOUT_CANCELLED = "Checkout cancelled. Nothing changed.";
+
+/** Where a checkout started: the desktop app (`app`) or the web chat (`chat`); unset from this page. */
+type CheckoutFrom = "app" | "chat" | null;
+type Boot = { mock: BillingMockMode | null; checkout: string | null; plan: BillingPlan | null; from: CheckoutFrom };
 let bootSnapshot: Boot | null = null;
 const readBoot = (): Boot => {
   if (!bootSnapshot) {
     const params = new URL(window.location.href).searchParams;
     const plan = params.get("plan");
+    const from = params.get("from");
     bootSnapshot = {
       mock: readDevBillingMockMode(),
       checkout: params.get("checkout"),
       plan: plan ? normalizeBillingPlan(plan) : null,
+      from: from === "app" || from === "chat" ? from : null,
     };
   }
   return bootSnapshot;
@@ -109,6 +115,7 @@ export function BillingClient() {
     const url = new URL(window.location.href);
     if (!url.searchParams.has("checkout")) return;
     url.searchParams.delete("checkout");
+    url.searchParams.delete("from");
     window.history.replaceState(null, "", url.toString());
   }, []);
 
@@ -121,7 +128,7 @@ export function BillingClient() {
       </Shell>
     );
   }
-  if (authKey < 0) return <SignedOut />;
+  if (authKey < 0) return <SignedOut boot={boot} />;
   return <LiveAccount key={authKey} boot={boot} />;
 }
 
@@ -139,7 +146,7 @@ function MockAccount({ boot, mode }: { boot: Boot; mode: BillingMockMode }) {
     };
   }, [mode]);
   if (status === undefined) return <Shell />;
-  if (!status) return <SignedOut />;
+  if (!status) return <SignedOut boot={boot} />;
   return <Account boot={boot} status={status} user={{ email: "you@example.com", name: "Alex Rivera" }} />;
 }
 
@@ -151,9 +158,9 @@ function LiveAccount({ boot }: { boot: Boot }) {
   const signedIn = Boolean(user) && user?.isAnonymous !== true;
   const status = useBackendValue("billing.status", signedIn ? {} : "skip");
   if (session.isPending && !desktopUser) return <Shell />;
-  if (!signedIn || !user) return <SignedOut />;
+  if (!signedIn || !user) return <SignedOut boot={boot} />;
   if (!status) return <Shell user={user} />;
-  if (!status.authenticated || status.isAnonymous) return <SignedOut />;
+  if (!status.authenticated || status.isAnonymous) return <SignedOut boot={boot} />;
   return <Account boot={boot} status={status} user={user} />;
 }
 
@@ -210,7 +217,51 @@ function Notice({ title, children, action }: { title: string; children: ReactNod
   );
 }
 
-function SignedOut() {
+/**
+ * Back to where the checkout started. The app opens through its stella:// link (a bare link only
+ * brings Stella to the front); the web chat is a page here.
+ */
+function BackToStella({ from, primary }: { from: CheckoutFrom; primary?: boolean }) {
+  const className = `billing-btn ${primary ? "billing-btn--primary" : "billing-btn--ghost"}`;
+  if (from === "chat") {
+    return (
+      <Link className={className} href="/chat">
+        Back to chat
+      </Link>
+    );
+  }
+  return (
+    <a className={className} href="stella://open">
+      Open Stella
+    </a>
+  );
+}
+
+function SignedOut({ boot }: { boot: Boot }) {
+  // Back from a checkout started in the app: this browser may not be signed in, but the payment
+  // went to the account the app is signed in to. Say so, and point back to the app.
+  if (boot.checkout === "success" || boot.checkout === "cancel") {
+    const paid = boot.checkout === "success";
+    return (
+      <Shell>
+        <Notice
+          title={paid ? "Payment received" : "Checkout cancelled"}
+          action={
+            <div className="billing-notice-row">
+              <BackToStella from={boot.from} primary />
+              <button type="button" className="billing-btn billing-btn--ghost" onClick={() => openSignInDialog()}>
+                Sign in to see your plan
+              </button>
+            </div>
+          }
+        >
+          {paid
+            ? "Your new plan is active on your Stella account. Head back to the app to keep going."
+            : "Nothing changed. You can pick a plan any time from Stella."}
+        </Notice>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <Notice
@@ -309,7 +360,7 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
     boot.checkout === "success"
       ? "checkout-success"
       : boot.checkout === "cancel"
-        ? "Checkout cancelled. Nothing changed."
+        ? CHECKOUT_CANCELLED
         : null,
   );
   const shownNotice =
@@ -362,9 +413,12 @@ function Account({ boot, status, user }: { boot: Boot; status: BillingStatus; us
         </p>
       ) : null}
       {shownNotice ? (
-        <p className="billing-banner" role="status">
-          {shownNotice}
-        </p>
+        <div className="billing-banner billing-banner--row" role="status">
+          <span>{shownNotice}</span>
+          {boot.from && (notice === "checkout-success" || notice === CHECKOUT_CANCELLED) ? (
+            <BackToStella from={boot.from} primary={notice === "checkout-success" && !confirming} />
+          ) : null}
+        </div>
       ) : null}
       <div className="billing-layout">
         <nav className="billing-nav" aria-label="Sections">

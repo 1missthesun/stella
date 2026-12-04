@@ -415,6 +415,7 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
         isStreaming: Boolean(conversation.streaming.isStreaming),
         isToolActive: Boolean(conversation.streaming.isToolActive),
         answerLanded: Boolean(conversation.streaming.answerLanded),
+        turnAfterReply: Boolean(conversation.streaming.turnAfterReply),
         activeToolName: conversation.streaming.activeToolName,
         activeToolCallId: conversation.streaming.activeToolCallId,
         runtimeStatusText: conversation.streaming.runtimeStatusText,
@@ -426,6 +427,7 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
       conversation.streaming.isStreaming,
       conversation.streaming.isToolActive,
       conversation.streaming.answerLanded,
+      conversation.streaming.turnAfterReply,
       conversation.streaming.activeToolName,
       conversation.streaming.activeToolCallId,
       conversation.streaming.runtimeStatusText,
@@ -553,6 +555,7 @@ export const PhoneChatColumn = memo(function PhoneChatColumn({ conversation, com
                     pendingUserMessageId={conversation.streaming.pendingUserMessageId}
                     indicator={onPhone() ? indicatorProps : undefined}
                     hasOlderMessages={conversation.history.hasOlderMessages}
+                    hasNewerMessages={conversation.history.hasNewerMessages}
                     isLoadingOlder={conversation.history.isLoadingOlder}
                     isLoadingHistory={conversation.history.isInitialLoading}
                     historyNotice={conversation.history.notice}

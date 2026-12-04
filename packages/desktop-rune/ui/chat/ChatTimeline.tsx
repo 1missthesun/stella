@@ -861,6 +861,11 @@ export const ChatTimeline = memo(function ChatTimeline({
   const onFitViewport = useCallback((r: { h: number }) => {
     chatFit.view = r.h;
   }, []);
+  // An empty chat (the fallback) is all empty space: no content under the keyboard.
+  const onFitEmpty = useCallback((r: { h: number }) => {
+    chatFit.view = r.h;
+    chatFit.content = 0;
+  }, []);
   const onFitContent = useCallback(
     (r: { h: number }) => {
       chatFit.content = r.h + padding.pt + padding.pb;
@@ -927,6 +932,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       {...status}
       onContextMenu={onEmptyCanvasContextMenu}
       onLayout={onFallbackLayout}
+      onSize={fitsPhone ? onFitEmpty : undefined}
     >
       {children}
     </col>

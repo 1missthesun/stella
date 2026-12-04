@@ -2116,15 +2116,23 @@ export class PiConversationRuntime {
       this.#threadAgents.set(attempt.threadId, agent);
     }
     this.#state ??= await this.#options.storage.get<PiAgentState>(PI_AGENT_STATE_KEY);
+    // The agent tools are offered fresh at every attempt, so a task started where no orchestrator turn
+    // binds here (a desktop's chat) gets tools added since this conversation's last bind.
+    const offered = await this.#options.agentTools(attempt.authority, this.#browser(undefined));
+    const agentTools = offered.filter((tool) => !STELLA_HARNESS_TOOL_NAMES.has(tool.name)).map(toolSpec);
     if (!this.#state) {
-      const offered = await this.#options.agentTools(attempt.authority, this.#browser(undefined));
       const state: PiAgentState = {
         version: 1,
         authority: attempt.authority,
         models: [],
         executionContext: attempt.executionContext,
-        agentTools: offered.filter((tool) => !STELLA_HARNESS_TOOL_NAMES.has(tool.name)).map(toolSpec),
+        agentTools,
       };
+      await this.#options.storage.put(PI_AGENT_STATE_KEY, state);
+      this.#state = state;
+      refreshTools();
+    } else if (JSON.stringify(agentTools) !== JSON.stringify(this.#state.agentTools)) {
+      const state: PiAgentState = { ...this.#state, agentTools };
       await this.#options.storage.put(PI_AGENT_STATE_KEY, state);
       this.#state = state;
       refreshTools();

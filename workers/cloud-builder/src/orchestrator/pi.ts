@@ -90,6 +90,8 @@ import { ownerMemoryWorld, readWorldStellaText } from "../world-memory.js";
 import { RULES_MEMORY_RELATIVE_PATH } from "@stella/node-shared/memory/memory-layout.js";
 import { createCloudImageGenTool } from "../cloud-image-gen-tool.js";
 import { createCloudVideoGenTool } from "../cloud-video-gen-tool.js";
+import { createCloudViewTool } from "../cloud-view-tool.js";
+import { renderCloudViewShot } from "../cloud-view-shot.js";
 import { createCloudScheduleTools } from "../cloud-schedule-tools.js";
 import { unwrapRpc } from "../owner-store/errors.js";
 import { sha256Hex } from "../hash.js";
@@ -2414,9 +2416,29 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           ownerInternal,
           ...(delivery?.threadId ? { threadId: delivery.threadId } : {}),
         });
+    // A task makes Stella Views as one on the desktop does: each good version is the user's (Apps or
+    // Views on every device) and Stella shows it in the chat by its slug. Slack threads can't draw views.
+    const threadId = delivery?.threadId;
+    const views = isSlackConversationId(authority.conversationId)
+      ? []
+      : [
+          createCloudViewTool({
+            turnId: `pi-agent:${threadId ?? "unbound"}`,
+            conversationId: authority.conversationId,
+            ownerInternal,
+            shoot: (view) => renderCloudViewShot(this.env, authority.ownerId, view),
+            task: {
+              ...(threadId ? { agentId: threadId } : {}),
+              agentTitle: async () =>
+                threadId
+                  ? (await this.ctx.storage.get<PiThreadRecord>(piThreadKey(threadId)))?.description
+                  : undefined,
+            },
+          }),
+        ];
     const code = await createCloudCodeAgentTool({
       loader: this.env.LOADER,
-      tools: [web, ...schedules],
+      tools: [web, ...views, ...schedules],
       executionScope: `${authority.ownerGeneration}:${authority.conversationId}:pi-agents`,
       connect: createCloudConnectClient(connectors),
       ...(browser ? { browser } : {}),
@@ -2437,7 +2459,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         await delivery.deliver(files);
       },
     };
-    return [code, web, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
+    return [code, web, ...views, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
   }
 
   protected async awaitPiBrowserHandoff(

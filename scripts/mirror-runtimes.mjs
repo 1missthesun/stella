@@ -30,7 +30,8 @@ const launcherAssets = () => {
     for (const [, url, sha256] of read(file).matchAll(pattern)) assets.set(url, sha256);
   }
   const requested = JSON.parse(read("packages/desktop/launcher.json")).bun?.assets ?? {};
-  for (const { url, sha256 } of Object.values(requested)) assets.set(url, sha256);
+  // A pin already on dl.stella.sh (a Bun build Stella hosts itself) needs no mirror.
+  for (const { url, sha256 } of Object.values(requested)) if (url.startsWith("https://github.com/")) assets.set(url, sha256);
   return assets;
 };
 

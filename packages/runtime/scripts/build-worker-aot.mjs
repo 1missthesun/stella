@@ -335,6 +335,13 @@ const compile = (compiler, modules, outfile, log) =>
 /** Remove executables other than the current one and those a host runs (Windows keeps running ones open). */
 const prune = (currentFile) => {
   const held = heldRuntimeAotExecutables(outDir);
+  const ageMs = (name) => {
+    try {
+      return Date.now() - statSync(path.join(outDir, name)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
   let names = [];
   try {
     names = readdirSync(outDir);
@@ -345,7 +352,10 @@ const prune = (currentFile) => {
     const old =
       (/^worker-[0-9a-f]{16}(?:\.exe)?$/.test(name) && name !== currentFile && !held.has(name)) ||
       (name.startsWith(".build-") && !name.endsWith(`-${process.pid}`)) ||
-      (name.startsWith("failed-") && !currentFile.includes(name.slice("failed-".length)));
+      (name.startsWith(".host-stale-") && !existsSync(path.join(outDir, name.slice(".host-stale-".length))) && !existsSync(path.join(outDir, `${name.slice(".host-stale-".length)}.exe`))) ||
+      (name.startsWith("failed-hostpart-")
+        ? ageMs(name) > 7 * 24 * 3600_000
+        : name.startsWith("failed-") && !currentFile.includes(name.slice("failed-".length)));
     if (!old) continue;
     try {
       rmSync(path.join(outDir, name), { recursive: true, force: true });
@@ -413,23 +423,37 @@ export const buildRuntimeWorkerAot = async ({ force = false, log = () => {}, bun
     const workerModules = await listWorkerModules();
     const compilerVersion = await commandOutput(compiler, ["--revision"]);
     const compilerBun = await commandOutput(compiler, ["--version"]);
-    // The host part: the boot bundles the host boots from now, when there are any.
-    const hostFiles = process.env.STELLA_AOT_HOST === "0" ? null : currentHostBootFiles(repoRoot);
-    const hostModules = hostFiles ? Object.keys(hostFiles).map((file) => path.join(repoRoot, ...file.split("/"))) : [];
-    const id = hostFiles
-      ? createHash("sha256").update(JSON.stringify({ stamp, hostFiles, compilerVersion })).digest("hex")
-      : stamp;
+    // The host part: the boot bundles the host boots from now, when there are any. A host part
+    // that failed to build (its inputs replaced mid-build, say) is skipped for that set of files
+    // only, and this build makes the worker alone: the worker never pays for the host's failure.
+    let hostFiles = process.env.STELLA_AOT_HOST === "0" ? null : currentHostBootFiles(repoRoot);
+    const buildId = (files) =>
+      files ? createHash("sha256").update(JSON.stringify({ stamp, hostFiles: files, compilerVersion })).digest("hex") : stamp;
+    const hostFailedMarker = (files) => path.join(outDir, `failed-hostpart-${buildId(files).slice(0, 16)}`);
+    if (hostFiles && existsSync(hostFailedMarker(hostFiles))) {
+      hostFiles = null;
+      if (!force && verdict.usable) return { built: false, reason: "host-part-failed" };
+    }
     const dispatcher = path.join(stagingDir, "stella-aot-main.mjs");
     writeFileSync(dispatcher, dispatcherSource({ exeStamp: stamp }));
-    const modules = [dispatcher, ...workerModules, ...hostModules];
-    const file = runtimeAotExeName(id);
-    const staged = path.join(stagingDir, file);
-    let bundled;
-    try {
-      ({ bundled } = await compile(compiler, modules, staged, log));
-    } catch (error) {
-      markRuntimeAotFailed(repoRoot, stamp, "build failed");
-      throw error;
+    let id, file, staged, bundled;
+    for (;;) {
+      const hostModules = hostFiles ? Object.keys(hostFiles).map((name) => path.join(repoRoot, ...name.split("/"))) : [];
+      id = buildId(hostFiles);
+      file = runtimeAotExeName(id);
+      staged = path.join(stagingDir, file);
+      try {
+        ({ bundled } = await compile(compiler, [dispatcher, ...workerModules, ...hostModules], staged, log));
+        break;
+      } catch (error) {
+        if (!hostFiles) {
+          markRuntimeAotFailed(repoRoot, stamp, "build failed");
+          throw error;
+        }
+        log(`host part failed (${error instanceof Error ? error.message : String(error)}); building the worker alone`);
+        writeFileSync(hostFailedMarker(hostFiles), `${new Date().toISOString()}\n`);
+        hostFiles = null;
+      }
     }
     // Sources that moved while building make this build a mix: drop it.
     if (computeRuntimeSourceStamp(repoRoot) !== stamp) {
@@ -476,7 +500,7 @@ export const buildRuntimeWorkerAot = async ({ force = false, log = () => {}, bun
     );
     prune(file);
     const ms = Date.now() - startedAt;
-    log(`built ${file} (${(statSync(target).size / 1e6).toFixed(1)} MB, ${bundled} modules${hostFiles ? `, host part ${hostModules.length} files` : ""}) in ${ms}ms`);
+    log(`built ${file} (${(statSync(target).size / 1e6).toFixed(1)} MB, ${bundled} modules${hostFiles ? `, host part ${Object.keys(hostFiles).length} files` : ""}) in ${ms}ms`);
     return { built: true, file, ms };
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });

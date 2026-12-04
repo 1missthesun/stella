@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { heldRuntimeAotExecutables, hostSharedExe, type RuntimeAotHostPart } from "@stella/node-shared/shared/shared-exe.js";
+import { heldRuntimeAotExecutables, hostSharedExe, type RuntimeAotHostPart } from "../../../node-shared/shared/shared-exe.js";
 import { computeRuntimeSourceStamp } from "./runtime-bytecode.js";
 
 /**
@@ -86,7 +86,7 @@ export {
   hostSharedExe,
   SHARED_EXE_GLOBAL,
   type RuntimeAotHostPart,
-} from "@stella/node-shared/shared/shared-exe.js";
+} from "../../../node-shared/shared/shared-exe.js";
 
 export const readRuntimeAotBuild = (stellaRoot: string): RuntimeAotBuild | null => {
   try {
@@ -187,7 +187,7 @@ export const isRuntimeAotExe = (stellaRoot: string, file: string): boolean =>
   path.dirname(path.resolve(file)) === runtimeAotDir(stellaRoot) &&
   EXE_NAME.test(path.basename(file));
 
-export { heldRuntimeAotExecutables, runtimeAotHoldMarker } from "@stella/node-shared/shared/shared-exe.js";
+export { heldRuntimeAotExecutables, runtimeAotHoldMarker } from "../../../node-shared/shared/shared-exe.js";
 
 /**
  * Deletes worker executables other than `keep` and the published build. A

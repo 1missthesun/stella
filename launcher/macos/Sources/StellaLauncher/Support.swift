@@ -107,15 +107,15 @@ enum Pins {
         #endif
     }
 
-    static let bunVersion = "1.4.4"
+    static let bunVersion = "1.4.6"
     static let bun: [String: Asset] = [
         "darwin-arm64": Asset(
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-aarch64.zip",
-            sha256: "c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510",
+            url: "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-aarch64.zip",
+            sha256: "70876f382f09c1e37c56c3af517956a9b1e31262f08fa45f5a243bab197f8461",
             member: "bun-darwin-aarch64/bun"),
         "darwin-x64": Asset(
-            url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-x64.zip",
-            sha256: "50a3491f73abc2fe81673171a85762d3bc2cc1680ccecadd983de99adf77977e",
+            url: "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-darwin-x64.zip",
+            sha256: "173e50d516b8b8c2ea040c126117258cf2eb3d8c0d9b1c98cd02181ece7ab1de",
             member: "bun-darwin-x64/bun"),
     ]
 

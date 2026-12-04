@@ -10,14 +10,14 @@
 // same PID, bridge fds, process group); Windows has no `execve`, so Bun runs the host as this
 // process's child on the same pipes and this one only waits for it.
 //
-// Node built-ins and node-shared only: main.tsx loads this before the host bundle.
+// Node built-ins only at load: main.tsx loads this before the host bundle, on a first install
+// before the workspace packages are linked.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setPriority } from "node:os";
 import path from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { computeRuntimeSourceStamp } from "@stella/node-shared/shared/runtime-source-stamp";
 
 type SharedExe = { readonly exePath: string; readonly stamp: string; readonly fresh: boolean };
 
@@ -41,14 +41,30 @@ export function holdSharedExe(): void {
   if (!exe) return;
   const marker = path.join(DIR, `.held-${path.basename(exe.exePath)}-${process.pid}`);
   try { writeFileSync(marker, ""); } catch {}
-  process.once("exit", () => { try { rmSync(marker, { force: true }); } catch {} });
+  process.once("exit", (code) => {
+    try { rmSync(marker, { force: true }); } catch {}
+    // Quitting on purpose before the UI rendered (a second launch handing its request to the
+    // running Stella) is no failed start: this engine's start marker goes too.
+    if (code === 0 && !started) {
+      const tried = path.join(DIR, `.host-try-${plainName(exe.exePath)}`);
+      try { if (readFileSync(tried, "utf8").trim() === String(process.ppid)) rmSync(tried, { force: true }); } catch {}
+    }
+  });
 }
+
+let started = false;
 
 /** The host started from the file and rendered its UI: the engine's start marker goes (`.host-try-<file>`). */
 export function sharedExeStarted(): void {
+  started = true;
   const exe = sharedExe();
   if (exe) rmSync(path.join(DIR, `.host-try-${plainName(exe.exePath)}`), { force: true });
 }
+
+/** The next start stays on Bun (engine/src/main.rs `shared_exe`) and the build is redone. */
+const markStale = (exe: SharedExe) => {
+  try { writeFileSync(path.join(DIR, `.host-stale-${plainName(exe.exePath)}`), ""); } catch {}
+};
 
 /** Bridge fds the engine hands the host (host/ELEMENTS.md) and the launcher's channel on 3: they survive `execve`. */
 const INHERITED_FDS = [3, 4, 5];
@@ -84,26 +100,75 @@ function execve(file: string, argv: string[], env: Record<string, string | undef
  */
 export async function leaveSharedExe(why: string): Promise<void> {
   const exe = sharedExe();
-  const bun = process.env.STELLA_BUN_PATH || process.execPath;
-  if (!exe || !existsSync(bun) || path.resolve(bun) === path.resolve(exe.exePath)) return;
+  const named = process.env.STELLA_BUN_PATH || "bun";
+  const bun = path.isAbsolute(named) ? named : (Bun.which(named) ?? named);
+  if (!exe) return;
+  // Whatever happens below, the next start begins on Bun until a new build.
+  markStale(exe);
+  if (!path.isAbsolute(bun) || !existsSync(bun) || path.resolve(bun) === path.resolve(exe.exePath)) {
+    console.error(`[host] ${why}, and there is no Bun to continue on (${named}): staying on ${path.basename(exe.exePath)}`);
+    return;
+  }
   console.error(`[host] continuing on Bun: ${why}`);
   // It did start from the file: that is no reason to keep the next start off it.
   sharedExeStarted();
   const argv = [bun, ...process.argv.slice(1)];
   if (process.platform !== "win32") {
-    const failure = execve(bun, argv, process.env);
+    let failure: string;
+    try {
+      failure = execve(bun, argv, process.env);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
     console.error(`[host] could not continue on Bun (${failure}); staying on ${path.basename(exe.exePath)}`);
     return;
   }
   const child = spawn(bun, argv.slice(1), { stdio: "inherit", env: process.env, windowsHide: true });
-  const code = await new Promise<number>((resolve) => {
-    child.once("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)));
+  const spawned = await new Promise<boolean>((resolve) => {
+    child.once("spawn", () => resolve(true));
     child.once("error", (error) => {
-      console.error(`[host] could not start Bun (${error.message})`);
-      resolve(1);
+      console.error(`[host] could not start Bun (${error.message}); staying on ${path.basename(exe.exePath)}`);
+      resolve(false);
     });
   });
+  if (!spawned) return;
+  // The engine ends the host by ending this process: Bun's host goes with it (a job object that
+  // holds that one process; what it starts leaves the job, as it would under the engine).
+  if (child.pid) bindToThisProcess(child.pid);
+  const code = await new Promise<number>((resolve) => child.once("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0))));
   process.exit(code);
+}
+
+/** Windows: ends process `pid` when this one ends, however it ends (`KILL_ON_JOB_CLOSE`). */
+function bindToThisProcess(pid: number): void {
+  try {
+    const kernel32 = dlopen("kernel32.dll", {
+      CreateJobObjectW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+      SetInformationJobObject: { args: [FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+      OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+      AssignProcessToJobObject: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    });
+    const job = kernel32.symbols.CreateJobObjectW(null, null);
+    if (!job) throw new Error("CreateJobObjectW failed");
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (144 bytes on 64-bit Windows); LimitFlags at 16.
+    const info = new Uint8Array(144);
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x1000;
+    new DataView(info.buffer).setUint32(16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, true);
+    const JobObjectExtendedLimitInformation = 9;
+    if (!kernel32.symbols.SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr(info), info.byteLength)) throw new Error("SetInformationJobObject failed");
+    const PROCESS_SET_QUOTA = 0x0100;
+    const PROCESS_TERMINATE = 0x0001;
+    const handle = kernel32.symbols.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+    if (!handle) throw new Error("OpenProcess failed");
+    const assigned = kernel32.symbols.AssignProcessToJobObject(job, handle);
+    kernel32.symbols.CloseHandle(handle);
+    if (!assigned) throw new Error("AssignProcessToJobObject failed");
+    // The job handle stays open for this process's life: closing it (this process ending) ends Bun.
+  } catch (error) {
+    console.error(`[host] Bun's host won't end with this process: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 
@@ -113,16 +178,21 @@ export async function leaveSharedExe(why: string): Promise<void> {
  * executable only to continue on Bun: `.host-stale-<file>` keeps the engine's next start on Bun.
  */
 export function noteSharedExeStale(): void {
+  // The stamp code comes with the workspace packages (`requestSharedExeBuild` loads it after the
+  // app is hydrated); before that there is nothing to judge with.
+  if (!sourceStamp) return;
   try {
     const record = JSON.parse(readFileSync(path.join(DIR, "current.json"), "utf8")) as { file?: unknown; stamp?: unknown; host?: unknown };
     if (!record.host || typeof record.file !== "string" || typeof record.stamp !== "string") return;
-    if (computeRuntimeSourceStamp(REPO_ROOT) !== record.stamp) writeFileSync(path.join(DIR, `.host-stale-${plainName(record.file)}`), "");
+    if (sourceStamp(REPO_ROOT) !== record.stamp) writeFileSync(path.join(DIR, `.host-stale-${plainName(record.file)}`), "");
   } catch {
     // No build, or none to judge: the executable's own check stays.
   }
 }
 
 // ------------------------------------------------------------------ keeping the file current
+
+let sourceStamp: ((root: string) => string) | null = null;
 
 const BUILD_SETTLE_MS = 20_000;
 let buildTimer: ReturnType<typeof setTimeout> | null = null;
@@ -138,7 +208,7 @@ export function requestSharedExeBuild(reason: string): void {
   if (buildTimer) clearTimeout(buildTimer);
   buildTimer = setTimeout(() => {
     buildTimer = null;
-    void runSharedExeBuild(reason);
+    runSharedExeBuild(reason).catch((error) => console.error(`[host] one executable not built for ${reason}: ${error instanceof Error ? error.message : String(error)}`));
   }, BUILD_SETTLE_MS);
   buildTimer.unref();
 }
@@ -148,13 +218,15 @@ async function runSharedExeBuild(reason: string): Promise<void> {
   const script = path.join(REPO_ROOT, "packages", "runtime", "scripts", "build-worker-aot.mjs");
   const bun = process.env.STELLA_BUN_PATH || process.execPath;
   if (!existsSync(script) || !existsSync(bun)) return;
-  const [{ currentHostBootFiles, hostPartCurrent, readSharedExeRecord }, hydration] = await Promise.all([
-    import("@stella/node-shared/shared/shared-exe"),
-    import("@stella/node-shared/integrations/app-hydration"),
-  ]);
-  if (!currentHostBootFiles(REPO_ROOT) || hostPartCurrent(REPO_ROOT, readSharedExeRecord(REPO_ROOT))) return;
   // The builder needs the packages, which a first install is still installing behind the app bundle.
+  const hydration = await import("@stella/node-shared/integrations/app-hydration");
   await hydration.waitForAppHydration().catch(() => undefined);
+  const [{ currentHostBootFiles, hostPartCurrent, readSharedExeRecord }, stamps] = await Promise.all([
+    import("@stella/node-shared/shared/shared-exe"),
+    import("@stella/node-shared/shared/runtime-source-stamp"),
+  ]);
+  sourceStamp = stamps.computeRuntimeSourceStamp;
+  if (!currentHostBootFiles(REPO_ROOT) || hostPartCurrent(REPO_ROOT, readSharedExeRecord(REPO_ROOT))) return;
   building = true;
   const startedAt = Date.now();
   try {

@@ -58,7 +58,7 @@ extern char **environ;
 #ifndef LAUNCHER_PUBLISHED
 #define LAUNCHER_PUBLISHED 0
 #endif
-#define BUN_VERSION "1.4.4"
+#define BUN_VERSION "1.4.6"
 #ifndef DEFAULT_BACKEND_URL
 #define DEFAULT_BACKEND_URL "https://stella-v2-cloud-builder-prod.fromyou.workers.dev"
 #endif
@@ -95,12 +95,12 @@ typedef struct {
 } Asset;
 
 static const Asset BUN_ASSETS[] = {
-    {"linux-x64", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip",
-     "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c", "bun-linux-x64/bun"},
-    {"linux-x64-baseline", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64-baseline.zip",
-     "e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76", "bun-linux-x64-baseline/bun"},
-    {"linux-arm64", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-aarch64.zip",
-     "baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e", "bun-linux-aarch64/bun"},
+    {"linux-x64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64.zip",
+     "b577331df6125f0c18fee339cafb5acf877b6e82c599f9a1b51fd5c46217d608", "bun-linux-x64/bun"},
+    {"linux-x64-baseline", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64-baseline.zip",
+     "ab1e27f56a2e4a24a9320ec0bf316c020cabef072dcac8c6bcf8d389c6a4fd95", "bun-linux-x64-baseline/bun"},
+    {"linux-arm64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-aarch64.zip",
+     "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9", "bun-linux-aarch64/bun"},
 };
 
 static const char *platform_key(void) {

@@ -75,7 +75,7 @@ using std::string;
 using std::vector;
 using std::wstring;
 
-static const char *kBunVersion = "1.4.4";
+static const char *kBunVersion = "1.4.6";
 #ifndef STELLA_DEFAULT_BACKEND_URL
 #define STELLA_DEFAULT_BACKEND_URL "https://stella-v2-cloud-builder-prod.fromyou.workers.dev"
 #endif
@@ -120,12 +120,12 @@ struct Asset {
 };
 
 static const Asset kBunAssets[] = {
-    {"win-x64", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip",
-     "cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5", "bun-windows-x64/bun.exe"},
-    {"win-x64-baseline", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64-baseline.zip",
-     "0f20ce6674d4f2dbcc8c5d59fdf99f7ba45f8c3b367e0f5781cbfa30a1c78d99", "bun-windows-x64-baseline/bun.exe"},
-    {"win-arm64", "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-aarch64.zip",
-     "2d57a0eec0cb44d95c918c3f9734f60455a1306ae5085d76fc68f44e3ee30d09", "bun-windows-aarch64/bun.exe"},
+    {"win-x64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64.zip",
+     "703418a663ed38f559ef9477729cb5ab5e41bac313b1ec3681a735534c077de0", "bun-windows-x64/bun.exe"},
+    {"win-x64-baseline", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64-baseline.zip",
+     "f9752c62772642000e3959057b0fe025923c542e760a5d1a4fdb1c288fa13781", "bun-windows-x64-baseline/bun.exe"},
+    {"win-arm64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-aarch64.zip",
+     "2ef0f53285bafbc4137e2b1c7a61cf3c0055d0d1dfa4a30ed4ec2fed42a6926f", "bun-windows-aarch64/bun.exe"},
 };
 
 static const char *kGitVersion = "2.53.0";

@@ -84,7 +84,7 @@ struct Boot {
 /// anything the host or its children print on stdout can't corrupt it; an inherited fd 3 (the
 /// launcher's socket) passes through untouched. Windows uses the host's stdio for now.
 #[cfg(unix)]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
+fn spawn_host(cmd: &mut Command) -> std::io::Result<(Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>)> {
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::process::CommandExt;
     let (from_host, host_out) = std::io::pipe().expect("bridge pipe");
@@ -117,21 +117,21 @@ fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<d
             Ok(())
         });
     }
-    let child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
+    let child = cmd.spawn()?;
     HOST_GROUP.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
     end_host_on_signals();
     drop(host_out);
     drop(host_in);
-    (child, Box::new(from_host), Box::new(to_host))
+    Ok((child, Box::new(from_host), Box::new(to_host)))
 }
 
 #[cfg(not(unix))]
-fn spawn_host(cmd: &mut Command) -> (Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
+fn spawn_host(cmd: &mut Command) -> std::io::Result<(Child, Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>)> {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("could not start the TS host: {e}"));
+    let mut child = cmd.spawn()?;
     let out = child.stdout.take().expect("piped stdout");
     let inp = child.stdin.take().expect("piped stdin");
-    (child, Box::new(out), Box::new(inp))
+    Ok((child, Box::new(out), Box::new(inp)))
 }
 
 /// The host's process group: the host and everything it starts (Bun workers, build children).
@@ -293,13 +293,39 @@ fn shared_exe(root: &str) -> Option<std::path::PathBuf> {
     if !exe.is_file() || failed.exists() || dir.join(format!(".host-stale-{plain}")).exists() {
         return None;
     }
-    if tried.exists() {
+    if let Ok(owner) = std::fs::read_to_string(&tried) {
+        // Another engine is starting its host from this file right now (a second launch): that
+        // start isn't over, so it is no failure. Its host forwards and quits, or renders.
+        if owner.trim().parse::<u32>().is_ok_and(|pid| pid != std::process::id() && process_alive(pid)) {
+            return Some(exe);
+        }
         let _ = std::fs::rename(&tried, &failed);
         eprintln!("[engine] the host did not start from {file} last time: it runs on Bun");
         return None;
     }
     std::fs::write(&tried, std::process::id().to_string()).ok()?;
     Some(exe)
+}
+
+/// Whether process `pid` still runs (the engine that wrote a `.host-try-` marker).
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: a handle opened here, queried and closed.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(handle);
+        alive
+    }
 }
 /// `layer-pages`: a webview in a raised layer (a dialog) shows, over what that layer and the ones
 /// below it draw.
@@ -326,16 +352,42 @@ fn spawn_ts() -> Boot {
     let root = rune_root();
     let bun = std::env::var("STELLA_RUNE_BUN").ok().filter(|b| !b.is_empty()).or_else(|| pinned_bun(&root)).unwrap_or_else(|| "bun".into());
     let host = format!("{root}/host/main.tsx");
-    let mut cmd = match shared_exe(&root) {
+    let exe = shared_exe(&root);
+    let (child, from_host, to_host) = match exe.as_deref().map(|exe| spawn_host(&mut host_command(&root, &bun, &host, Some(exe)))) {
+        Some(Ok(spawned)) => spawned,
+        // The file went (a build replaced it between the choice and the start) or won't run:
+        // this start runs on Bun, and the marker says so to the next.
+        Some(Err(e)) => {
+            eprintln!("[engine] could not start the host from {}: {e}; it runs on Bun", exe.as_deref().map(|p| p.display().to_string()).unwrap_or_default());
+            if let Some(exe) = exe.as_deref() {
+                let plain = exe.file_name().map(|n| n.to_string_lossy().trim_end_matches(".exe").to_owned()).unwrap_or_default();
+                if let Some(dir) = exe.parent() {
+                    let _ = std::fs::rename(dir.join(format!(".host-try-{plain}")), dir.join(format!("failed-host-{plain}")));
+                }
+            }
+            spawn_host(&mut host_command(&root, &bun, &host, None)).unwrap_or_else(|e| panic!("could not start the TS host: {e}"))
+        }
+        None => spawn_host(&mut host_command(&root, &bun, &host, None)).unwrap_or_else(|e| panic!("could not start the TS host: {e}")),
+    };
+    let (tx, rx) = mpsc::channel();
+    let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
+    let w2 = waker.clone();
+    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, views::take_fast)).expect("bridge thread");
+    Boot { rx, to_host, child, waker }
+}
+
+/// The host's command: on Stella's one executable (`exe`) or on Bun.
+fn host_command(root: &str, bun: &str, host: &str, exe: Option<&std::path::Path>) -> Command {
+    let mut cmd = match exe {
         Some(exe) => {
             let mut cmd = Command::new(exe);
             // The executable runs the host for this role; what the host starts runs on Bun.
-            cmd.env("STELLA_AOT_ROLE", "host").env("STELLA_BUN_PATH", &bun);
+            cmd.env("STELLA_AOT_ROLE", "host").env("STELLA_BUN_PATH", bun);
             cmd
         }
-        None => Command::new(&bun),
+        None => Command::new(bun),
     };
-    cmd.arg(&host).args(std::env::args_os().skip(1)).current_dir(&root).stderr(Stdio::inherit());
+    cmd.arg(host).args(std::env::args_os().skip(1)).current_dir(&root).stderr(Stdio::inherit());
     // What the UI may rely on that an older engine lacks, for source run on an older pinned engine.
     cmd.env("STELLA_RUNE_ENGINE_FEATURES", ENGINE_FEATURES);
     #[cfg(windows)]
@@ -355,12 +407,7 @@ fn spawn_ts() -> Boot {
             cmd.env("STELLA_RUNE_KEYCHAIN_HELPER", &exe);
         }
     }
-    let (child, from_host, to_host) = spawn_host(&mut cmd);
-    let (tx, rx) = mpsc::channel();
-    let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
-    let w2 = waker.clone();
-    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, views::take_fast)).expect("bridge thread");
-    Boot { rx, to_host, child, waker }
+    cmd
 }
 
 /// The main window comes on screen with the host's first content, which shows it

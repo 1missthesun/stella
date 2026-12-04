@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { computeRuntimeSourceStamp } from "@stella/node-shared/shared/runtime-source-stamp.js";
+import { computeRuntimeSourceStamp } from "../../../node-shared/shared/runtime-source-stamp.js";
 
 export { computeRuntimeSourceStamp };
 

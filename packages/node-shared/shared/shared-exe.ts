@@ -106,7 +106,7 @@ const pidRuns = (pid: number, file: string): boolean => {
 };
 
 /**
- * Executables a live host process runs: it holds its file with `.held-<file>-<pid>`
+ * Executables a live host process runs, or an engine is starting a host from: it holds its file with `.held-<file>-<pid>`
  * (desktop-rune host/services/shared-exe.ts), so neither a build nor a worker start deletes it
  * under it. Markers of ended processes go.
  */
@@ -119,6 +119,13 @@ export const heldRuntimeAotExecutables = (dir: string): Set<string> => {
     return held;
   }
   for (const name of names) {
+    // An engine is starting a host from it (engine/src/main.rs `shared_exe`): the host's own hold
+    // comes once it runs. A marker a host never cleared turns into `failed-host-` at the next start.
+    const trying = /^\.host-try-(worker-[0-9a-f]{16})$/.exec(name);
+    if (trying) {
+      held.add(trying[1]!).add(`${trying[1]}.exe`);
+      continue;
+    }
     const match = HELD.exec(name);
     if (!match) continue;
     if (pidRuns(Number(match[2]), match[1]!)) held.add(match[1]!);

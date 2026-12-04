@@ -29,6 +29,7 @@ export type ProfileState = Readonly<{
   browserPolicyDigest?: string;
   snapshot?: SnapshotPointer;
   activeInteractionId?: string;
+  lastActivityAt?: number;
   updatedAt: number;
 }>;
 
@@ -65,6 +66,18 @@ export interface ProfileStore {
   bootstrap(): void;
   getState(): ProfileState | null;
   putState(state: ProfileState): void;
+  touchActivity(at: number): void;
+  recordSessionParticipant(
+    sessionId: string,
+    participantKey: string,
+    now: number,
+  ): void;
+  removeSessionParticipant(
+    sessionId: string,
+    participantKey: string,
+  ): readonly string[];
+  sessionParticipants(sessionId: string): readonly string[];
+  clearSessionParticipants(keepSessionId?: string): void;
   getInteraction(interactionId: string): InteractionRecord | null;
   putInteraction(interaction: InteractionRecord): void;
   getReceipt(requestId: string): CommandReceipt | null;
@@ -98,6 +111,7 @@ const DDL = [
     snapshot_object_sha256 TEXT,
     snapshot_content_mac TEXT,
     active_interaction_id TEXT,
+    last_activity_at INTEGER,
     updated_at INTEGER NOT NULL
   ) STRICT`,
   `CREATE TABLE IF NOT EXISTS interactions (
@@ -138,6 +152,12 @@ const DDL = [
     session_id TEXT PRIMARY KEY,
     recorded_at INTEGER NOT NULL
   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS browser_session_participants (
+    session_id TEXT NOT NULL,
+    participant_key TEXT NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, participant_key)
+  ) STRICT`,
 ] as const;
 
 type StateRow = {
@@ -154,6 +174,7 @@ type StateRow = {
   snapshot_object_sha256: string | null;
   snapshot_content_mac: string | null;
   active_interaction_id: string | null;
+  last_activity_at: number | null;
   updated_at: number;
 };
 
@@ -199,6 +220,9 @@ export class SqliteProfileStore implements ProfileStore {
   private bootstrapped = false;
   private cachedState: ProfileState | null | undefined = undefined;
   private cachedPendingRemoteCloses: readonly string[] | undefined = undefined;
+  private cachedParticipants:
+    | { sessionId: string; keys: Set<string> }
+    | undefined = undefined;
   private lastSecretsPruneAt = 0;
 
   constructor(private readonly storage: DurableObjectStorage) {}
@@ -215,6 +239,11 @@ export class SqliteProfileStore implements ProfileStore {
     if (!columns.has("snapshot_content_mac")) {
       this.storage.sql.exec(
         "ALTER TABLE profile_state ADD COLUMN snapshot_content_mac TEXT",
+      );
+    }
+    if (!columns.has("last_activity_at")) {
+      this.storage.sql.exec(
+        "ALTER TABLE profile_state ADD COLUMN last_activity_at INTEGER",
       );
     }
     this.bootstrapped = true;
@@ -239,15 +268,25 @@ export class SqliteProfileStore implements ProfileStore {
     if (!Array.isArray(allowedOrigins)) {
       throw new GatewayError("internal_error", 500);
     }
+    // Only trust a persisted content MAC that is atomically bound to this exact snapshot_object_sha256,
+    // so rolling back to older code (which updates snapshot_object_sha256 without touching snapshot_content_mac)
+    // and rolling forward can never confuse a stale MAC for the new snapshot.
+    const boundPrefix = row.snapshot_object_sha256
+      ? `${row.snapshot_object_sha256}:`
+      : "";
+    const boundContentMac =
+      boundPrefix &&
+      row.snapshot_content_mac &&
+      row.snapshot_content_mac.startsWith(boundPrefix)
+        ? row.snapshot_content_mac.slice(boundPrefix.length) || undefined
+        : undefined;
     const snapshot =
       row.snapshot_key && row.snapshot_revision && row.snapshot_object_sha256
         ? {
             key: row.snapshot_key,
             revision: row.snapshot_revision,
             objectSha256: row.snapshot_object_sha256,
-            ...(row.snapshot_content_mac
-              ? { contentMac: row.snapshot_content_mac }
-              : {}),
+            ...(boundContentMac ? { contentMac: boundContentMac } : {}),
           }
         : undefined;
     const state: ProfileState = {
@@ -269,6 +308,9 @@ export class SqliteProfileStore implements ProfileStore {
       ...(row.active_interaction_id
         ? { activeInteractionId: row.active_interaction_id }
         : {}),
+      ...(row.last_activity_at !== null
+        ? { lastActivityAt: row.last_activity_at }
+        : {}),
       updatedAt: row.updated_at,
     };
     this.cachedState = state;
@@ -276,13 +318,18 @@ export class SqliteProfileStore implements ProfileStore {
   }
 
   putState(state: ProfileState): void {
+    const encodedMac =
+      state.snapshot?.contentMac && state.snapshot.objectSha256
+        ? `${state.snapshot.objectSha256}:${state.snapshot.contentMac}`
+        : null;
     this.storage.sql.exec(
       `INSERT INTO profile_state (
         id, owner_digest, owner_generation_digest, profile_digest,
         profile_epoch, phase, allowed_origins_json, browser_session_id,
         browser_policy_digest, snapshot_key, snapshot_revision,
-        snapshot_object_sha256, snapshot_content_mac, active_interaction_id, updated_at
-      ) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        snapshot_object_sha256, snapshot_content_mac, active_interaction_id,
+        last_activity_at, updated_at
+      ) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         owner_digest = excluded.owner_digest,
         owner_generation_digest = excluded.owner_generation_digest,
@@ -297,6 +344,7 @@ export class SqliteProfileStore implements ProfileStore {
         snapshot_object_sha256 = excluded.snapshot_object_sha256,
         snapshot_content_mac = excluded.snapshot_content_mac,
         active_interaction_id = excluded.active_interaction_id,
+        last_activity_at = excluded.last_activity_at,
         updated_at = excluded.updated_at`,
       state.ownerDigest,
       state.ownerGenerationDigest,
@@ -309,11 +357,92 @@ export class SqliteProfileStore implements ProfileStore {
       state.snapshot?.key ?? null,
       state.snapshot?.revision ?? null,
       state.snapshot?.objectSha256 ?? null,
-      state.snapshot?.contentMac ?? null,
+      encodedMac,
       state.activeInteractionId ?? null,
+      state.lastActivityAt ?? null,
       state.updatedAt,
     );
     this.cachedState = state;
+  }
+
+  touchActivity(at: number): void {
+    this.storage.sql.exec(
+      "UPDATE profile_state SET last_activity_at = ? WHERE id = 0",
+      at,
+    );
+    if (this.cachedState) {
+      this.cachedState = { ...this.cachedState, lastActivityAt: at };
+    }
+  }
+
+  private loadParticipants(sessionId: string): Set<string> {
+    if (this.cachedParticipants?.sessionId === sessionId) {
+      return this.cachedParticipants.keys;
+    }
+    const keys = new Set(
+      this.storage.sql
+        .exec<{ participant_key: string }>(
+          "SELECT participant_key FROM browser_session_participants WHERE session_id = ?",
+          sessionId,
+        )
+        .toArray()
+        .map((row) => row.participant_key),
+    );
+    this.cachedParticipants = { sessionId, keys };
+    return keys;
+  }
+
+  recordSessionParticipant(
+    sessionId: string,
+    participantKey: string,
+    now: number,
+  ): void {
+    const keys = this.loadParticipants(sessionId);
+    if (keys.has(participantKey)) return;
+    this.storage.sql.exec(
+      `INSERT INTO browser_session_participants (session_id, participant_key, last_seen_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(session_id, participant_key) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+      sessionId,
+      participantKey,
+      now,
+    );
+    keys.add(participantKey);
+  }
+
+  removeSessionParticipant(
+    sessionId: string,
+    participantKey: string,
+  ): readonly string[] {
+    const keys = this.loadParticipants(sessionId);
+    if (keys.has(participantKey)) {
+      this.storage.sql.exec(
+        "DELETE FROM browser_session_participants WHERE session_id = ? AND participant_key = ?",
+        sessionId,
+        participantKey,
+      );
+      keys.delete(participantKey);
+    }
+    return [...keys];
+  }
+
+  sessionParticipants(sessionId: string): readonly string[] {
+    return [...this.loadParticipants(sessionId)];
+  }
+
+  clearSessionParticipants(keepSessionId?: string): void {
+    if (keepSessionId) {
+      this.storage.sql.exec(
+        "DELETE FROM browser_session_participants WHERE session_id != ?",
+        keepSessionId,
+      );
+      if (this.cachedParticipants?.sessionId !== keepSessionId) {
+        this.cachedParticipants = undefined;
+      }
+      return;
+    }
+    this.storage.sql.exec("DELETE FROM browser_session_participants");
+    this.cachedParticipants = undefined;
   }
 
   getInteraction(interactionId: string): InteractionRecord | null {
@@ -511,6 +640,7 @@ export class SqliteProfileStore implements ProfileStore {
   async destroy(): Promise<void> {
     this.cachedState = null;
     this.cachedPendingRemoteCloses = [];
+    this.cachedParticipants = undefined;
     this.bootstrapped = false;
     await this.storage.deleteAll();
   }

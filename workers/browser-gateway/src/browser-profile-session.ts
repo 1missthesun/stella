@@ -103,6 +103,7 @@ export class BrowserProfileSession extends DurableObject<BrowserGatewayEnv> {
         60_000,
         30 * 60_000,
       ),
+      keepAliveMs,
       agentIdleTimeoutMs,
       ...(deviceCodeFixture ? { deviceCodeFixture } : {}),
       meter: this.meter,

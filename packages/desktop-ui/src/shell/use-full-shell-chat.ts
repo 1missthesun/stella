@@ -475,7 +475,7 @@ export function useFullShellChat({
     : localPendingUserMessageId;
   const queueWhilePaused = useCallback(
     async (args: SendMessageArgs) => {
-      if (!(await requestAiConsent())) return false;
+      if (!(await requestAiConsent({ route: remoteChat ? "computer" : "cloud" }))) return false;
       const { context } = cloudSendFromSendArgs(args);
       if (context?.text && context.text.length > TURN_CONTEXT_TEXT_MAX_CHARS) {
         showToast({
@@ -507,15 +507,15 @@ export function useFullShellChat({
       }
       return false;
     },
-    [accountScope, activeConversationId, t],
+    [accountScope, activeConversationId, remoteChat, t],
   );
   const sendWhenSignedIn = cloudChat.sendsThroughJournal
     ? cloudChat.sendMessage
     : localSendMessage;
   const sendWithConsent = useCallback(
     async (args: SendMessageArgs) =>
-      (await requestAiConsent()) ? sendWhenSignedIn(args) : false,
-    [sendWhenSignedIn],
+      (await requestAiConsent({ route: remoteChat ? "computer" : "cloud" })) ? sendWhenSignedIn(args) : false,
+    [sendWhenSignedIn, remoteChat],
   );
   const sendMessage = cloudChatPaused ? queueWhilePaused : sendWithConsent;
   const waitingMessages = useWaitingMessages(accountScope);

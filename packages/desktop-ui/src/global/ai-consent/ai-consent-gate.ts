@@ -6,4 +6,4 @@
 export const hasAiConsent = (): boolean => true;
 
 /** Resolves true once the person has agreed (asking if needed); false means nothing may be sent. */
-export const requestAiConsent = async (): Promise<boolean> => true;
+export const requestAiConsent = async (_options: { route?: "cloud" | "computer" } = {}): Promise<boolean> => true;

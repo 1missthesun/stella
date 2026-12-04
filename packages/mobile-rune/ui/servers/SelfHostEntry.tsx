@@ -67,7 +67,7 @@ function SelfHostSheet({ onClose }: { onClose: () => void }) {
         px={SIDE + 1}
         pt={28}
         pb={Math.max(insets.bottom, 16) + 9}
-        modal={{}}
+        modal={{ clickOutside: true }}
         onDismiss={onClose}
         enter={{ y: 420, dur: 0.38, bounce: 0 }}
       >

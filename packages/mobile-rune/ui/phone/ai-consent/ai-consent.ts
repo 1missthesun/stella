@@ -44,7 +44,9 @@ const stored = (): boolean => {
 // The prompt belongs to the account (or signed-out device) that asked: agreeing records consent for
 // that one, and a sign-out or account switch while it's open declines it, so a request started under
 // one account is never sent under another's agreement.
-type Asking = { key: string; resolve: (agreed: boolean) => void; promise: Promise<boolean> };
+/** Where the waiting content goes, for the sheet's wording: through Stella's cloud, or straight to a paired computer. */
+export type AiConsentRoute = "cloud" | "computer";
+type Asking = { key: string; route: AiConsentRoute; resolve: (agreed: boolean) => void; promise: Promise<boolean> };
 let asking: Asking | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
@@ -72,16 +74,23 @@ subscribeAuthSession(() => {
   emit();
 });
 
-export const requestAiConsent = (): Promise<boolean> => {
+export const requestAiConsent = (options: { route?: AiConsentRoute } = {}): Promise<boolean> => {
   if (stored()) return Promise.resolve(true);
   const key = storageKey();
-  if (asking?.key === key) return asking.promise;
+  const route = options.route ?? "cloud";
+  if (asking?.key === key) {
+    if (asking.route !== route) {
+      asking = { ...asking, route };
+      emit();
+    }
+    return asking.promise;
+  }
   if (asking) settle(false);
   let resolve!: (agreed: boolean) => void;
   const promise = new Promise<boolean>((done) => {
     resolve = done;
   });
-  asking = { key, resolve, promise };
+  asking = { key, route, resolve, promise };
   emit();
   return promise;
 };
@@ -100,3 +109,6 @@ const subscribe = (listener: () => void) => {
 const readAsking = () => asking !== null;
 
 export const useAiConsentAsking = (): boolean => useSyncExternalStore(subscribe, readAsking, readAsking);
+
+const readRoute = (): AiConsentRoute => asking?.route ?? "cloud";
+export const useAiConsentRoute = (): AiConsentRoute => useSyncExternalStore(subscribe, readRoute, readRoute);

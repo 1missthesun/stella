@@ -6,7 +6,7 @@ import { ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
 import { isSelfHostedLaunch } from "../../../js/servers";
 import { usePhoneInsets } from "../insets";
 import { rt, useRn } from "../rn";
-import { aiConsent, useAiConsentAsking } from "./ai-consent";
+import { aiConsent, useAiConsentAsking, useAiConsentRoute } from "./ai-consent";
 
 // The AI data-sharing ask (App Review 5.1.1(i)/5.1.2(i)) as a short sheet from the bottom: what is
 // sent, who receives it, the Privacy Policy, and an explicit Continue. "Not now" (or a tap outside)
@@ -49,6 +49,7 @@ function AiConsentSheet() {
   const tokens = useTokens();
   const insets = usePhoneInsets();
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const route = useAiConsentRoute();
   // Dark: a raised surface and a deeper scrim, so the sheet stands off the black page behind it.
   const fill = c.dark ? tokens.c.card : c.background;
 
@@ -70,18 +71,18 @@ function AiConsentSheet() {
         px={SIDE + 1}
         pt={28}
         pb={Math.max(insets.bottom, 16) + 9}
-        modal={{}}
-        onDismiss={aiConsent.decline}
+        modal={{ clickOutside: !privacyOpen }}
+        onDismiss={privacyOpen ? undefined : aiConsent.decline}
         enter={{ y: 420, dur: 0.38, bounce: 0 }}
       >
         <text role="heading" {...F.title} color={c.text}>
           {t("mobile.aiConsent.title")}
         </text>
         <text {...F.body} color={c.text} mt={10} selectable>
-          {isSelfHostedLaunch ? t("mobile.aiConsent.bodySelfHosted") : t("mobile.aiConsent.body")}
+          {route === "computer" ? t("mobile.aiConsent.bodyComputer") : isSelfHostedLaunch ? t("mobile.aiConsent.bodySelfHosted") : t("mobile.aiConsent.body")}
         </text>
         <row mt={10} gap={4} align="center" wrap>
-          {isSelfHostedLaunch ? null : (
+          {isSelfHostedLaunch || route === "computer" ? null : (
             <text {...F.note} color={c.textMuted}>
               {t("mobile.aiConsent.selfHost")}
             </text>

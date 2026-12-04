@@ -1238,6 +1238,7 @@
       "title": "Stella uses AI to reply",
       "body": "Your messages, files and voice audio go through Stella's cloud or your paired computer to the AI providers you use, like OpenAI, Anthropic and Google, or any you connect.",
       "bodySelfHosted": "Your messages, files and voice audio go only to your own server and the AI providers set up on it, never to Stella's cloud.",
+      "bodyComputer": "Your messages and files go straight to your paired computer, not Stella's cloud, then to the AI providers its Stella uses, like OpenAI, Anthropic and Google.",
       "selfHost": "You can also self-host.",
       "privacy": "Privacy Policy",
       "agree": "Continue",

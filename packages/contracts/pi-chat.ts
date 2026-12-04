@@ -111,7 +111,7 @@ export type PiChatEvent =
   | {
       type: "snapshot";
       entries: PiEntry[];
-      run?: { inputs: number[] };
+      run?: { inputs: number[]; first?: number };
       generation?: { attempt: number; message?: PiAssistantMessage; retry?: { at: number; error: string } };
       tools: PiToolSlot[];
       inbox: { id: number; mode: string }[];
@@ -121,7 +121,7 @@ export type PiChatEvent =
       records?: import("./conversation-protocol.js").JournalRecord[];
       frame?: Extract<import("./conversation-protocol.js").ServerFrame, { type: "tool" | "agents" | "hold" }>;
     }
-  | { type: "run_start"; inputs: number[] }
+  | { type: "run_start"; inputs: number[]; first?: number }
   | { type: "run_end"; inputs: number[] }
   | { type: "turn_start" }
   | { type: "turn_end" }
@@ -306,6 +306,12 @@ export type PiChatState = {
   entries: PiEntry[];
   hasOlder: boolean;
   running: boolean;
+  /**
+   * The running run's first entry (pi `run.first`): its own replies come after it. One run can end and the next
+   * start in the same commit (a message that came in while the last reply was being written), so `running` stays
+   * true across them and a reply from the run that ended lands while the next one runs.
+   */
+  runFirst?: number;
   streaming?: PiAssistantMessage;
   tools: Record<string, { name: string; status: PiToolSlot["status"]; output?: string; activity?: string }>;
   requestIds: Record<number, string>;
@@ -392,6 +398,7 @@ const reduceOne = (state: PiChatState, event: PiChatEvent): PiChatState => {
         ...state,
         entries: mergePiEntries(state.entries, event.entries),
         running: !idle,
+        runFirst: event.run?.first,
         ...(idle && event.inbox.length === 0 ? { queued: [] } : {}),
         ...(idle ? { compacting: false, engineStatus: undefined } : {}),
         ...(event.generation?.message ? { streaming: event.generation.message } : { streaming: undefined }),
@@ -400,9 +407,9 @@ const reduceOne = (state: PiChatState, event: PiChatEvent): PiChatState => {
       };
     }
     case "run_start":
-      return { ...state, running: true, failure: undefined, tools: {} };
+      return { ...state, running: true, runFirst: event.first, failure: undefined, tools: {} };
     case "run_end":
-      return { ...state, running: false, streaming: undefined, retry: undefined, compacting: false, engineStatus: undefined };
+      return { ...state, running: false, runFirst: undefined, streaming: undefined, retry: undefined, compacting: false, engineStatus: undefined };
     case "message_start":
       return event.message.role === "assistant" ? { ...state, streaming: event.message } : state;
     case "message_update": {

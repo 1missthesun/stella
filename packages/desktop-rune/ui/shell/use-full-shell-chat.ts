@@ -58,6 +58,7 @@ import { localSentMessageShown, type SendPreview } from "@/features/chat/lib/sen
 import { usePiChat } from "@/features/chat/pi/use-pi-chat";
 import { useDesktopSendOutbox } from "@/features/chat/pi/use-desktop-send-outbox";
 import { remoteTurnRunning } from "@/features/chat/pi/remote-turn-running";
+import { journalWorkingActivity } from "@stella/contracts/journal-working-activity";
 import { useTurnHoldStatus } from "@/features/chat/use-turn-hold-status";
 import {
   turnActivity,
@@ -398,7 +399,7 @@ export function useFullShellChat({
   const runtimeStatusText = piChat.runtimeStatusText;
   const isCompacting = piChat.isCompacting;
   const latestCompletedTool = piChat.latestCompletedTool;
-  const runningElsewhere = useMemo(
+  const elsewhereTurn = useMemo(
     () =>
       remoteTurnRunning({
         // A computer that's away runs nothing anyone can see: its chat says so instead.
@@ -423,6 +424,13 @@ export function useFullShellChat({
       remoteChat,
     ],
   );
+  const runningElsewhere = elsewhereTurn !== null;
+  // The turn running elsewhere, read from its own journal records: a reply that landed for an earlier turn
+  // isn't its answer (`afterReply`, as `piChat.turnAfterReply`).
+  const elsewhereAnswerLanded = useMemo(
+    () => elsewhereTurn !== null && journalWorkingActivity(cloudChat.records, elsewhereTurn).answerLanded,
+    [cloudChat.records, elsewhereTurn],
+  );
   const heldStatusText = useTurnHoldStatus(
     runningElsewhere && !piChat.isRunningHere ? cloudChat.conversation.state.live?.hold : null,
   );
@@ -442,6 +450,7 @@ export function useFullShellChat({
             ? { name: piChat.activeToolName, callId: piChat.activeToolCallId }
             : null,
           answerLanded: piChat.answerLanded,
+          afterReply: piChat.turnAfterReply,
         }
       : null,
     elsewhere: runningElsewhere
@@ -449,13 +458,15 @@ export function useFullShellChat({
           tool: cloudChat.activeToolName
             ? { name: cloudChat.activeToolName, callId: cloudChat.activeToolCallId }
             : null,
-          answerLanded: cloudChat.answerLanded,
+          answerLanded: elsewhereAnswerLanded,
+          afterReply: !elsewhereAnswerLanded,
         }
       : null,
   });
   const run = turnActivityRun(activity);
   const isStreaming = turnActivityBusy(activity);
   const answerLanded = run?.answerLanded ?? false;
+  const turnAfterReply = run?.afterReply ?? false;
   const activeToolName = run?.tool?.name ?? null;
   const activeToolCallId = run?.tool?.callId ?? null;
   const isToolActive = activeToolName !== null;
@@ -976,6 +987,7 @@ export function useFullShellChat({
       streaming: {
         isStreaming,
         answerLanded,
+        turnAfterReply,
         runtimeStatusText,
         heldStatusText,
         isCompacting,
@@ -1028,6 +1040,7 @@ export function useFullShellChat({
       isCompacting,
       isStreaming,
       answerLanded,
+      turnAfterReply,
       isToolActive,
     ],
   );

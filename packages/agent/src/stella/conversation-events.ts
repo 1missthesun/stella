@@ -70,7 +70,7 @@ export const snapshotOf = (view: ConversationView): PiChatSnapshot => {
   return {
     type: "snapshot",
     entries: view.entries.map(asEntry),
-    ...(live.run === undefined ? {} : { run: { inputs: [...live.run.inputs] } }),
+    ...(live.run === undefined ? {} : { run: { inputs: [...live.run.inputs], ...(live.run.first === undefined ? {} : { first: live.run.first }) } }),
     ...(generation === undefined
       ? {}
       : {
@@ -313,7 +313,7 @@ export const eventsBetween = (
       events.push({ type: "compaction_start", reason: status.trigger, blocking: status.blocking });
     }
   }
-  if (run !== undefined && runChanged) events.push({ type: "run_start", inputs: [...run.inputs] });
+  if (run !== undefined && runChanged) events.push({ type: "run_start", inputs: [...run.inputs], ...(run.first === undefined ? {} : { first: run.first }) });
   return events;
 };
 

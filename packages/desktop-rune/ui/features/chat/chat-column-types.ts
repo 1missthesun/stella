@@ -43,6 +43,8 @@ export type ChatColumnConversation = {
     hasToolActivity?: boolean;
     isToolActive?: boolean;
     answerLanded?: boolean;
+    /** The running turn started after the newest reply landed (`TurnRun.afterReply`): that reply doesn't stand in for it. */
+    turnAfterReply?: boolean;
     isCompacting?: boolean;
     pendingUserMessageId: string | null;
   };

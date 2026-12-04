@@ -32,6 +32,12 @@ export type InlineWorkingIndicatorProps = {
 
 export type InlineWorkingIndicatorMountProps = InlineWorkingIndicatorProps & {
   active: boolean;
+  /**
+   * The running turn started after the newest reply landed. A landed reply takes the indicator's place for
+   * the rest of its own turn only: when the next turn starts without the chat going idle in between (a
+   * message sent while that reply was being written), the indicator stays for it.
+   */
+  turnAfterReply?: boolean;
   exitImmediately?: boolean;
   handoff?: boolean;
 };
@@ -40,6 +46,7 @@ export function buildInlineWorkingIndicatorProps({
   isStreaming,
   isToolActive,
   answerLanded,
+  turnAfterReply,
   activeToolName,
   activeToolCallId,
   runtimeStatusText,
@@ -50,6 +57,7 @@ export function buildInlineWorkingIndicatorProps({
   isStreaming: boolean;
   isToolActive: boolean;
   answerLanded?: boolean;
+  turnAfterReply?: boolean;
   activeToolName?: string | null;
   activeToolCallId?: string | null;
   runtimeStatusText?: string | null;
@@ -68,6 +76,7 @@ export function buildInlineWorkingIndicatorProps({
     active,
     ...(!isStreaming && !handoff ? { exitImmediately: true } : {}),
     ...(handoff ? { handoff: true } : {}),
+    ...(isStreaming && turnAfterReply ? { turnAfterReply: true } : {}),
     runningTool: isToolActive ? (activeToolName ?? undefined) : undefined,
     runningToolId: isToolActive ? (activeToolCallId ?? undefined) : undefined,
     status: isThinking ? (runtimeStatusText ?? null) : null,

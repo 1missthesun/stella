@@ -7,6 +7,7 @@ const AGENT_OPERATION = /^pia:/;
 const ownTurn = (turnId: string, deviceId: string) =>
   turnId.startsWith(`desktop:${deviceId}:`) || turnId.startsWith(`voice:${deviceId}:`);
 
+/** The turn running on another computer or in the cloud, by its turn id, or null when none is. */
 export const remoteTurnRunning = ({
   socketLive,
   live,
@@ -21,8 +22,8 @@ export const remoteTurnRunning = ({
   polled: readonly PiRemoteTurn[];
   ownDeviceId: string | null;
   deviceless?: boolean;
-}): boolean => {
-  if (!socketLive) return polled.length > 0;
+}): string | null => {
+  if (!socketLive) return polled[0]?.turnId ?? null;
   const ended = new Set<string>();
   const agentOperations = new Set<string>();
   for (const record of records) {
@@ -31,8 +32,9 @@ export const remoteTurnRunning = ({
       agentOperations.add(record.turnId);
     }
   }
-  if (polled.some((turn) => !ended.has(turn.turnId))) return true;
-  if (!live || (!ownDeviceId && !deviceless)) return false;
-  if (ownDeviceId && ownTurn(live.turnId, ownDeviceId)) return false;
-  return !agentOperations.has(live.turnId) && !ended.has(live.turnId);
+  const polledTurn = polled.find((turn) => !ended.has(turn.turnId));
+  if (polledTurn) return polledTurn.turnId;
+  if (!live || (!ownDeviceId && !deviceless)) return null;
+  if (ownDeviceId && ownTurn(live.turnId, ownDeviceId)) return null;
+  return !agentOperations.has(live.turnId) && !ended.has(live.turnId) ? live.turnId : null;
 };

@@ -29,10 +29,11 @@
 //! A run's posts are JSON the VM wrote. They go into the event line as they are, checked to be one
 //! JSON value each rather than parsed into values and written out again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 
 use psychoscript_mobile::{GpuCanvasState, LiveExit, LiveHandler, LiveOptions, LiveRun, Program, PsychoScriptError};
 use serde_json::{Value, json};
@@ -78,29 +79,34 @@ impl Handler {
     }
 
     /// `{"kind":"posts","posts":[...],"t":"views","id":...,"gen":...}`, each post as the VM wrote it.
-    /// A post that isn't one JSON value is left out (as parsing it used to); one with a line break
-    /// between its tokens is written out again on one line.
+    /// `psychoscript_mobile::json::write` emits single-line valid JSON (no raw `\n`/`\r`), so valid
+    /// single-line posts are spliced directly without re-parsing; any unexpected multi-line post falls
+    /// back to compact re-serialization.
     fn posts_line(&self, posts: &[String]) -> Vec<u8> {
         let size = posts.iter().map(|p| p.len() + 1).sum::<usize>();
         let mut line = Vec::with_capacity(size + self.id.len() + 80);
         line.extend_from_slice(b"{\"kind\":\"posts\",\"posts\":[");
         let mut first = true;
         for post in posts {
-            if serde_json::from_str::<serde::de::IgnoredAny>(post).is_err() {
+            if post.is_empty() {
                 continue;
             }
-            if !first {
-                line.push(b',');
-            }
-            first = false;
             if post.bytes().any(|b| b == b'\n' || b == b'\r') {
                 match serde_json::from_str::<Value>(post) {
                     Ok(value) => {
+                        if !first {
+                            line.push(b',');
+                        }
+                        first = false;
                         let _ = serde_json::to_writer(&mut line, &value);
                     }
-                    Err(_) => line.extend_from_slice(b"null"),
+                    Err(_) => continue,
                 }
             } else {
+                if !first {
+                    line.push(b',');
+                }
+                first = false;
                 line.extend_from_slice(post.as_bytes());
             }
         }
@@ -155,6 +161,13 @@ pub fn take_fast(ops: &mut Vec<crate::protocol::Op>) {
             "views.frame" => {
                 want_frame();
                 reply_now(rid, Ok(Value::Null));
+                false
+            }
+            "views.start" => {
+                match start_request(v) {
+                    Ok(request) => starter(Start { rid, ..request }),
+                    Err(error) => reply_now(rid, Err(error)),
+                }
                 false
             }
             "views.deliver" | "views.stop" | "views.pause" | "views.resume" => {
@@ -279,39 +292,99 @@ fn start_request(v: &Value) -> Result<Start, String> {
     Ok(Start { rid: None, id, program, input, options, generation })
 }
 
-/// Hands a start to the views' compile thread, which starts runs in the order they were asked for.
+/// Bounded compile/start worker pool so concurrent view opens compile in parallel while `STARTING`
+/// generation checks keep per-id superseding and cancellation exact.
+struct StartPoolState {
+    queue: VecDeque<Start>,
+    workers: usize,
+    busy: usize,
+}
+
+struct StartPool {
+    state: Mutex<StartPoolState>,
+    cv: Condvar,
+}
+
+const MAX_START_WORKERS: usize = 4;
+
 fn starter(start: Start) {
-    static QUEUE: Mutex<Option<mpsc::Sender<Start>>> = Mutex::new(None);
-    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    let start = match queue.as_ref() {
-        Some(tx) => match tx.send(start) {
-            Ok(()) => return,
-            Err(mpsc::SendError(start)) => start,
-        },
-        None => start,
-    };
-    let (tx, rx) = mpsc::channel::<Start>();
-    let spawned = std::thread::Builder::new().name("views-start".into()).spawn(move || {
-        for start in rx {
-            finish_start(start);
-        }
+    static POOL: std::sync::OnceLock<Arc<StartPool>> = std::sync::OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        Arc::new(StartPool {
+            state: Mutex::new(StartPoolState {
+                queue: VecDeque::new(),
+                workers: 0,
+                busy: 0,
+            }),
+            cv: Condvar::new(),
+        })
     });
-    match spawned {
-        Ok(_) => {
-            let _ = tx.send(start);
-            *queue = Some(tx);
+    let max_workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(MAX_START_WORKERS))
+        .unwrap_or(2)
+        .max(1);
+    let spawn_idx = {
+        let mut s = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.queue.push_back(start);
+        if s.workers < max_workers && s.busy + s.queue.len() > s.workers {
+            let idx = s.workers;
+            s.workers += 1;
+            Some(idx)
+        } else {
+            None
         }
-        // No thread to be had: start it here, as before.
-        Err(_) => {
-            drop(queue);
-            finish_start(start);
+    };
+    if let Some(idx) = spawn_idx {
+        let p = pool.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("views-start-{idx}"))
+            .spawn(move || loop {
+                let job = {
+                    let mut s = p.state.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(job) = s.queue.pop_front() {
+                            s.busy += 1;
+                            break job;
+                        }
+                        s = p.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                finish_start(job);
+                let mut s = p.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.busy = s.busy.saturating_sub(1);
+            });
+        if spawned.is_err() {
+            let fallback = {
+                let mut s = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.workers = s.workers.saturating_sub(1);
+                if s.workers == 0 {
+                    s.queue.pop_front()
+                } else {
+                    None
+                }
+            };
+            if let Some(job) = fallback {
+                finish_start(job);
+                return;
+            }
         }
     }
+    pool.cv.notify_one();
 }
 
 fn finish_start(start: Start) {
     let Start { rid, id, program, input, options, generation } = start;
+    // Skip compilation completely if a newer start or stop already superseded this generation.
+    let still_current = with_starting(|starting| starting.get(&id) == Some(&generation));
+    if !still_current {
+        reply_now(rid, Ok(json!({ "gen": generation })));
+        return;
+    }
     let result = compiled(program).and_then(|compiled| {
+        // Re-check before spawning a VM thread if superseded while compiling.
+        if !with_starting(|starting| starting.get(&id) == Some(&generation)) {
+            return Ok((json!({ "gen": generation }), Arc::new(Mutex::new(None))));
+        }
         let gate: Gate = Arc::new(Mutex::new(Some(Vec::new())));
         let handler = Handler { id: id.clone(), generation, gate: gate.clone() };
         let live = compiled.start_live(input, Box::new(handler), options, None, None).map_err(|e| message(&e))?;
@@ -354,39 +427,140 @@ fn finish_start(start: Start) {
 }
 
 /// Programs compiled lately, newest last: opening a view again starts from what its program
-/// compiled to. Keyed by the program's whole text; only what compiled is kept.
-static COMPILED: Mutex<Vec<(String, Arc<Program>)>> = Mutex::new(Vec::new());
-const COMPILED_KEPT: usize = 4;
-const COMPILED_KEPT_BYTES: usize = 6 * 1024 * 1024;
+/// compiled to. Pre-hashed by `(len, hash)` to avoid scanning 180 KB strings on lookup, and
+/// verified by exact text equality.
+static COMPILED: Mutex<Vec<(u64, String, Arc<Program>)>> = Mutex::new(Vec::new());
+const COMPILED_KEPT: usize = 32;
+const COMPILED_KEPT_BYTES: usize = 16 * 1024 * 1024;
+
+fn hash_str(s: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.len().hash(&mut h);
+    s.as_bytes().hash(&mut h);
+    h.finish()
+}
+
+/// In-flight compilation deduplication: concurrent starts of the exact same cold source share one
+/// compilation while distinct sources still compile in parallel across the start worker pool.
+struct InFlightCompile {
+    result: Mutex<Option<Result<Arc<Program>, String>>>,
+    cv: Condvar,
+}
+
+static IN_FLIGHT: Mutex<Option<HashMap<(u64, String), Arc<InFlightCompile>>>> = Mutex::new(None);
+
+fn lookup_compiled(kept: &mut Vec<(u64, String, Arc<Program>)>, h: u64, program: &str) -> Option<Arc<Program>> {
+    let at = kept.iter().position(|(kh, text, _)| *kh == h && text.len() == program.len() && text == program)?;
+    let hit = kept.remove(at);
+    let compiled = hit.2.clone();
+    kept.push(hit);
+    Some(compiled)
+}
 
 fn compiled(program: String) -> Result<Arc<Program>, String> {
+    let h = hash_str(&program);
     {
         let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = kept.iter().position(|(text, _)| *text == program) {
-            let hit = kept.remove(at);
-            let compiled = hit.1.clone();
-            kept.push(hit);
-            return Ok(compiled);
+        if let Some(hit) = lookup_compiled(&mut kept, h, &program) {
+            return Ok(hit);
         }
     }
-    let compiled = Arc::new(Program::new(program.clone(), "__input".to_owned()).map_err(|e| message(&e))?);
-    let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
-    if !kept.iter().any(|(text, _)| *text == program) {
-        kept.push((program, compiled.clone()));
-        let mut bytes: usize = kept.iter().map(|(text, _)| text.len()).sum();
-        while kept.len() > COMPILED_KEPT || (bytes > COMPILED_KEPT_BYTES && kept.len() > 1) {
-            bytes -= kept.remove(0).0.len();
+    enum Role {
+        Leader(Arc<InFlightCompile>),
+        Waiter(Arc<InFlightCompile>),
+    }
+    let key = (h, program.clone());
+    let role = {
+        let mut map_guard = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        // Re-check `COMPILED` under `IN_FLIGHT` so a just-finished leader cannot be missed.
+        {
+            let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = lookup_compiled(&mut kept, h, &program) {
+                return Ok(hit);
+            }
+        }
+        let map = map_guard.get_or_insert_with(HashMap::new);
+        if let Some(existing) = map.get(&key) {
+            Role::Waiter(existing.clone())
+        } else {
+            let slot = Arc::new(InFlightCompile { result: Mutex::new(None), cv: Condvar::new() });
+            map.insert(key.clone(), slot.clone());
+            Role::Leader(slot)
+        }
+    };
+    match role {
+        Role::Waiter(slot) => {
+            let mut res = slot.result.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(done) = res.as_ref() {
+                    return done.clone();
+                }
+                res = slot.cv.wait(res).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        Role::Leader(slot) => {
+            struct Guard {
+                key: Option<(u64, String)>,
+                slot: Arc<InFlightCompile>,
+            }
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    if let Some(k) = self.key.take() {
+                        let mut map_guard = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(map) = map_guard.as_mut() {
+                            map.remove(&k);
+                        }
+                        let mut res = self.slot.result.lock().unwrap_or_else(|e| e.into_inner());
+                        if res.is_none() {
+                            *res = Some(Err("views.start: compilation aborted".to_owned()));
+                        }
+                        self.slot.cv.notify_all();
+                    }
+                }
+            }
+            let mut guard = Guard { key: Some(key), slot: slot.clone() };
+            let outcome = Program::new(program.clone(), "__input".to_owned())
+                .map(Arc::new)
+                .map_err(|e| message(&e));
+            let published = match outcome {
+                Ok(compiled) => {
+                    let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(existing) = lookup_compiled(&mut kept, h, &program) {
+                        Ok(existing)
+                    } else {
+                        kept.push((h, program, compiled.clone()));
+                        let mut bytes: usize = kept.iter().map(|(_, text, _)| text.len()).sum();
+                        while kept.len() > COMPILED_KEPT || (bytes > COMPILED_KEPT_BYTES && kept.len() > 1) {
+                            bytes -= kept.remove(0).1.len();
+                        }
+                        Ok(compiled)
+                    }
+                }
+                Err(err) => Err(err),
+            };
+            {
+                let mut map_guard = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+                if let (Some(map), Some(k)) = (map_guard.as_mut(), guard.key.take()) {
+                    map.remove(&k);
+                }
+            }
+            {
+                let mut res = slot.result.lock().unwrap_or_else(|e| e.into_inner());
+                *res = Some(published.clone());
+                slot.cv.notify_all();
+            }
+            published
         }
     }
-    Ok(compiled)
 }
 
 fn deliver(v: &Value) -> Result<Value, String> {
     let id = id_of(v)?;
     let live = with_runs(|runs| runs.get(&id).map(|r| r.live.clone())).ok_or_else(|| format!("views.deliver: no run {id}"))?;
-    let messages = v.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
-    for message in messages {
-        live.deliver(message.to_string()).map_err(|e| message_of(&e))?;
+    if let Some(messages) = v.get("messages").and_then(|m| m.as_array()) {
+        for message in messages {
+            live.deliver_json(message).map_err(|e| message_of(&e))?;
+        }
     }
     Ok(Value::Null)
 }

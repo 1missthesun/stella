@@ -25,6 +25,7 @@ import { sandboxLifecycleFailureFields } from "./sandbox-lifecycle.js";
 import { issueWorldCapability } from "./world-capability.js";
 import {
   worldMaterializationCommand,
+  materializeTiming,
   worldMaterializationFailure,
 } from "./world-materialization.js";
 
@@ -130,7 +131,7 @@ export const materializeAgentWorld = async (
     timeoutMs: number;
     view?: string;
   },
-): Promise<{ ok: true } | { ok: false; message: string; result: ExecResult }> => {
+): Promise<{ ok: true; timing: Record<string, number> } | { ok: false; message: string; result: ExecResult }> => {
   const capability = await issueWorldCapability({
     secret: args.secret,
     worldName: args.worldName,
@@ -151,7 +152,14 @@ export const materializeAgentWorld = async (
     { timeout: args.timeoutMs },
   );
   if (!result.success) return { ok: false, message: worldMaterializationFailure(result), result };
-  return { ok: true };
+  return { ok: true, timing: { ...materializeTiming(result.stdout), ...fetchTiming(result.stdout) } };
+};
+
+/** The fetcher's line: how many large files came after the archive, their bytes and time. */
+const fetchTiming = (stdout: string): Record<string, number> => {
+  const line = stdout.split("\n").find((candidate) => candidate.startsWith("stella-fetch ")) ?? "";
+  const fields = Object.fromEntries([...line.matchAll(/(\w+)=(\d+)/gu)].map((match) => [match[1]!, Number(match[2])]));
+  return line ? { deferredFiles: fields.files ?? 0, deferredBytes: fields.bytes ?? 0, deferredMs: fields.ms ?? 0 } : {};
 };
 
 export type AgentContainerSizeKeys = { size: string; oomBaseline: string; legacyLarge?: string };

@@ -86,11 +86,12 @@ const fetchRange = async (job) => {
   }
 };
 (async () => {
+  const started = Date.now();
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => { while (next < jobs.length) await fetchRange(jobs[next++]); }));
   for (const { file, fd } of opened) {
     fs.fchmodSync(fd, file.mode & 0o7777);
-    const when = new Date(file.mtime);
+    const when = file.mtime / 1000 + 1e-7;
     fs.futimesSync(fd, when, when);
     fs.closeSync(fd);
   }
@@ -98,8 +99,19 @@ const fetchRange = async (job) => {
     fs.chmodSync(dir, st.mode & 0o7777);
     fs.utimesSync(dir, st.atime, st.mtime);
   }
+  console.log("stella-fetch files=" + files.length + " bytes=" + files.reduce((sum, file) => sum + file.size, 0) + " ms=" + (Date.now() - started));
 })().catch((error) => { console.error("Stella could not fetch the workspace's large files: " + error.message); process.exit(1); });
 `;
+
+export const MATERIALIZE_TIMING_PREFIX = "stella-materialize-timing";
+
+/** The restore's own timing line, as fields for a log event. */
+export const materializeTiming = (stdout: string): Record<string, number> => {
+  const line = stdout.split("\n").find((candidate) => candidate.startsWith(MATERIALIZE_TIMING_PREFIX)) ?? "";
+  return Object.fromEntries(
+    [...line.matchAll(/(\w+)=(\d+)/gu)].map((match) => [match[1]!, Number(match[2])]),
+  );
+};
 
 export const worldMaterializationCommand = (args: {
   worldRoot: string;
@@ -127,12 +139,15 @@ export const worldMaterializationCommand = (args: {
       ? 'if [ ! -f "$marker" ]; then'
       : `if [ ! -f "$marker" ] || ! grep -qF ${shellQuote(`"view":${JSON.stringify(args.view)}`)} "$marker"; then`,
     ...normalizeLines,
+    "t0=$(date +%s%3N)",
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
     "in_world_root rm -rf || { in_world_root chmod -R u+rwX && in_world_root rm -rf; }",
     `rm -f -- ${shellQuote(index)}`,
+    "t_wipe=$(date +%s%3N)",
     `curl --fail --silent --show-error --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(deferredExportUrl(args.exportUrl))} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions`,
+    "t_tar=$(date +%s%3N)",
     // Large files come after the archive, in parallel ranges straight from R2 (see DEFERRED_FETCHER).
     `deferred=/workspace/.world-deferred.json`,
     `if [ -f "$root/${WORLD_DEFERRED_LIST_PATH}" ] && [ ! -L "$root/${WORLD_DEFERRED_LIST_PATH}" ]; then`,
@@ -142,6 +157,7 @@ export const worldMaterializationCommand = (args: {
     "fi",
     `rm -f -- "$deferred"`,
     "fi",
+    "t_fetch=$(date +%s%3N)",
     `manifest="$(tr -d '\\r' <"$headers" | awk 'tolower($0) ~ /^x-stella-world-manifest:/ { sub(/^[^:]*: */, ""); print }' | tail -1)"`,
     'case "$manifest" in ""|*[!A-Za-z0-9:_-]*) { echo "The world export named no manifest."; } >&2; exit 1;; esac',
     `revision="$(tr -d '\\r' <"$headers" | awk -F': *' 'tolower($1) == "x-stella-world-revision" { print $2 }' | tail -1)"`,
@@ -151,6 +167,8 @@ export const worldMaterializationCommand = (args: {
       : `printf '{"manifestId":"%s","revision":%s,"view":"%s"}\\n' "$manifest" "$revision" ${shellQuote(args.view)} > "$marker.tmp"`,
     'mv -f -- "$marker.tmp" "$marker"',
     ...(args.worldRoot === WORLD_ROOT ? dependencyAdoptionLines(index) : []),
+    // One line the caller logs: where a restore's time went.
+    `echo "${MATERIALIZE_TIMING_PREFIX} wipeMs=$((t_wipe-t0)) tarMs=$((t_tar-t_wipe)) fetchMs=$((t_fetch-t_tar)) depsMs=$(($(date +%s%3N)-t_fetch))"`,
     "fi",
     ...normalizeLines,
   ].join("\n");

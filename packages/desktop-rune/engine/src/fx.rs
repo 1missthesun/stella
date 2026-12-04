@@ -808,7 +808,11 @@ impl Comp {
             fx.warm(&effects);
             tx.send((device, format, fx)).ok();
         });
-        Comp { warming: built.is_ok().then_some(rx), ..Comp::new(window) }
+        // `Comp` has a `Drop` (a closed window's ride state goes with it), so struct update syntax
+        // (`..Comp::new(window)`) would move fields out of it (E0509).
+        let mut comp = Comp::new(window);
+        comp.warming = built.is_ok().then_some(rx);
+        comp
     }
 
     /// Frosted Liquid Glass that reads its backdrop's brightness, as the app's bars and pills

@@ -12,7 +12,9 @@ export const DEVICE_FILES_DRIVE_FOLDER = "Devices";
  * Where the copy of a linked file a person wouldn't open goes (a log, code, data, an archive, a
  * folder's manifest): a hidden dot folder, so it stays out of Files, Search and the phone on every
  * device, while the reply's link still opens it from the Drive. Pictures, video, audio, documents,
- * pages and 3D models stay under DEVICE_FILES_DRIVE_FOLDER, listed as the user's.
+ * pages and 3D models stay under DEVICE_FILES_DRIVE_FOLDER, listed as the user's. Copies a computer
+ * saved under DEVICE_FILES_DRIVE_FOLDER before this (or saves there still, on an older version) keep
+ * their path; the owner store leaves them out of listings once a device-file record proves them a copy.
  */
 export const HIDDEN_DEVICE_FILES_DRIVE_FOLDER = ".devices";
 
@@ -59,17 +61,6 @@ export const deviceFileCopyDigestFolderOf = (drivePath: string): string | null =
   return segments.length === 4 && isDeviceCopyFolder(segments[0]) ? segments[2] || null : null;
 };
 
-/**
- * A listed copy (`Devices/…`) of a file a person wouldn't open, saved before such copies went to
- * the hidden folder: its path there, else null. The owner store moves these once; listings also
- * leave them out until it has.
- */
-export const hiddenPathForListedDeviceCopy = (drivePath: string, contentType?: string | null): string | null => {
-  const segments = drivePath.replace(/^\/+/, "").split("/");
-  if (segments.length !== 4 || segments[0] !== DEVICE_FILES_DRIVE_FOLDER) return null;
-  if (isPersonFacingFile(segments[3]!, contentType)) return null;
-  return [HIDDEN_DEVICE_FILES_DRIVE_FOLDER, ...segments.slice(1)].join("/");
-};
 
 export const deviceFileCopyDrivePath = (args: {
   deviceName: string;

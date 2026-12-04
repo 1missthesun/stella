@@ -271,6 +271,47 @@ export const FILES_FOLDERS_PAGES: ProblemPage[] = [
     lastChecked: "2026-11-24",
   }),
   shortGuide({
+    slug: "merge-pdf-files",
+    niche: "files-folders",
+    searchPhrases: [
+      "merge pdf files",
+      "combine pdf files into one",
+      "merge pdf files in order",
+      "combine pdfs for rental application",
+      "merge pdf without uploading",
+    ],
+    title: "Merge PDF files into one, in the order you need",
+    description:
+      "Merge PDF files into one, in the order you ask for. Stella (stella.sh) combines them on your computer, keeps the text selectable and leaves the originals alone.",
+    h1: "Merge PDF files into one, in the right order",
+    short: "Merge PDF files",
+    lede: "Several PDFs in one file, in the order the landlord, lender or school asked for.",
+    answer:
+      "To merge PDF files, put them in order and save them as one document. Stella (stella.sh) does it on your computer from a plain sentence, checks each page landed where you said, and keeps the text sharp and selectable.",
+    gets: ["One PDF, pages in your order", "Text still selectable, nothing blurred", "Your original files untouched"],
+    prompt:
+      "Combine the PDFs in my Downloads Apartment folder into one file for the landlord: application first, then the pay stubs, bank statement and reference letter.",
+    demo: {
+      ack: "On it. Combining them in that order.",
+      task: "Combining your apartment PDFs",
+      rows: ["Reading what each PDF is", "Putting them in the order you gave", "Checking every page landed right"],
+      reply:
+        "It's **5 pages** in this order: the application, the October and November pay stubs, the bank statement, then the reference letter. Your original files are still in the folder.",
+      files: ["Maya Chen - Rental application packet.pdf"],
+    },
+    faq: [
+      ["How do I merge PDFs without uploading them to a website?", "Preview on a Mac, PDF24 Creator on Windows and Stella all merge on your own computer, so the files never leave it."],
+      ["Will it notice something missing?", "In the recording above it pointed out that both pay stubs covered only half a month, in case the landlord wanted full months."],
+    ],
+    byHand: [
+      "Mac: open the first PDF in Preview, choose View, Thumbnails, and drag the other files into the sidebar in order. Save with File, Export as PDF.",
+      "Windows: drop the files into Merge PDF in the free PDF24 Creator, drag them into order and save.",
+    ],
+    related: ["files-folders/zip-file-too-large-to-email", "files-folders/rename-multiple-files-at-once"],
+    platforms: ["windows", "mac", "linux"],
+    lastChecked: "2026-12-04",
+  }),
+  shortGuide({
     slug: "combine-gpx-files",
     niche: "files-folders",
     searchPhrases: ["combine gpx files", "merge gpx files", "combine gpx files for strava", "combine gpx files into one"],

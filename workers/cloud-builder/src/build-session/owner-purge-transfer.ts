@@ -54,6 +54,27 @@ import {
 } from "./shared/keys.js";
 import { ownerGateStub, released, releasingStub } from "../rpc-release.js";
 
+
+/**
+ * One `bytes=` range (first-last, first-, or -suffix) against an object's size: null for no or a malformed header (the
+ * whole object), "unsatisfiable" for one that starts past the end.
+ */
+const singleByteRange = (
+  header: string | null,
+  size: number,
+): { offset: number; length: number } | null | "unsatisfiable" => {
+  const match = header ? /^bytes=(\d*)-(\d*)$/u.exec(header.trim()) : null;
+  if (!match || (match[1] === "" && match[2] === "")) return null;
+  if (match[1] === "") {
+    const suffix = Math.min(Number(match[2]), size);
+    return suffix > 0 ? { offset: size - suffix, length: suffix } : "unsatisfiable";
+  }
+  const first = Number(match[1]);
+  const last = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
+  if (first >= size || last < first) return "unsatisfiable";
+  return { offset: first, length: last - first + 1 };
+};
+
 export const cloudHomeLeaseRunner =
   (env: Env): CloudHomeLeaseRunner =>
   async (ownerId, ownerGeneration, activityId, operation) => {
@@ -455,19 +476,19 @@ export const handleWorldRoute = async (
     const location = await stub.blobLocation(action.sha256);
     if (!location) return json({ error: "World blob was not found." }, 404);
     if (location.r2Key) {
-      const object = await env.WORLDS_BUCKET.get(location.r2Key, { range: request.headers });
+      const range = singleByteRange(request.headers.get("range"), location.size);
+      if (range === "unsatisfiable") {
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${location.size}` } });
+      }
+      const object = await env.WORLDS_BUCKET.get(location.r2Key, range ? { range } : {});
       if (!object || !("body" in object)) return json({ error: "World blob was not found." }, 404);
-      const range = object.range as { offset?: number; length?: number } | undefined;
-      const ranged = request.headers.has("range") && range !== undefined;
-      const offset = range?.offset ?? 0;
-      const length = range?.length ?? location.size - offset;
       return new Response(object.body, {
-        status: ranged ? 206 : 200,
+        status: range ? 206 : 200,
         headers: {
           "content-type": "application/octet-stream",
-          "content-length": String(ranged ? length : location.size),
+          "content-length": String(range ? range.length : location.size),
           "accept-ranges": "bytes",
-          ...(ranged ? { "content-range": `bytes ${offset}-${offset + length - 1}/${location.size}` } : {}),
+          ...(range ? { "content-range": `bytes ${range.offset}-${range.offset + range.length - 1}/${location.size}` } : {}),
           "cache-control": "private, no-store",
         },
       });

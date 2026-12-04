@@ -49,32 +49,49 @@ const files = JSON.parse(fs.readFileSync(listPath, "utf8"));
 const RANGE = 16 << 20, PARALLEL = 16;
 const realRoot = fs.realpathSync(root);
 const parents = new Map();
-const opened = [];
-for (const file of files) {
+// A file is opened at its first range and closed after its last, so open files stay near PARALLEL however many there are.
+const open = (file) => {
+  if (file.fd !== undefined) return file.fd;
   const target = path.join(root, file.path);
-  const dir = path.dirname(target);
-  const realDir = fs.realpathSync(dir);
+  const realDir = fs.realpathSync(path.dirname(target));
   if (realDir !== realRoot && !realDir.startsWith(realRoot + "/")) throw new Error("A deferred file leads outside the workspace: " + file.path);
   if (!parents.has(realDir)) {
     const st = fs.statSync(realDir);
     parents.set(realDir, st);
     if (!(st.mode & 0o200)) fs.chmodSync(realDir, (st.mode & 0o7777) | 0o200);
   }
-  const fd = fs.openSync(path.join(realDir, path.basename(target)), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
-  fs.ftruncateSync(fd, file.size);
-  opened.push({ file, fd });
-}
+  file.fd = fs.openSync(path.join(realDir, path.basename(target)), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
+  fs.ftruncateSync(file.fd, file.size);
+  return file.fd;
+};
+const finish = (file) => {
+  fs.fchmodSync(file.fd, file.mode & 0o7777);
+  // 100 ns past the millisecond, so float rounding can't land the time just below it.
+  const when = file.mtime / 1000 + 1e-7;
+  fs.futimesSync(file.fd, when, when);
+  fs.closeSync(file.fd);
+};
 const jobs = [];
-for (const { file, fd } of opened) for (let at = 0; at < file.size; at += RANGE) jobs.push({ file, fd, at, end: Math.min(file.size, at + RANGE) - 1 });
+for (const file of files) {
+  file.left = Math.max(1, Math.ceil(file.size / RANGE));
+  if (file.size === 0) jobs.push({ file, at: 0, end: -1 });
+  for (let at = 0; at < file.size; at += RANGE) jobs.push({ file, at, end: Math.min(file.size, at + RANGE) - 1 });
+}
 const fetchRange = async (job) => {
+  const fd = open(job.file);
+  if (job.end < job.at) return;
   for (let attempt = 1; ; attempt += 1) {
     try {
       const response = await fetch(base + "/" + job.file.sha256, { headers: { authorization: "Bearer " + auth, range: "bytes=" + job.at + "-" + job.end } });
-      if (response.status !== 206) throw new Error("HTTP " + response.status);
+      const expected = "bytes " + job.at + "-" + job.end + "/" + job.file.size;
+      if (response.status !== 206 || response.headers.get("content-range") !== expected) {
+        throw new Error("HTTP " + response.status + " " + response.headers.get("content-range") + ", wanted " + expected);
+      }
       let position = job.at;
       for await (const chunk of response.body) {
+        if (position + chunk.byteLength > job.end + 1) throw new Error("range overran " + expected);
         let written = 0;
-        while (written < chunk.byteLength) written += fs.writeSync(job.fd, chunk, written, chunk.byteLength - written, position + written);
+        while (written < chunk.byteLength) written += fs.writeSync(fd, chunk, written, chunk.byteLength - written, position + written);
         position += chunk.byteLength;
       }
       if (position !== job.end + 1) throw new Error("short range " + position + "/" + (job.end + 1));
@@ -88,13 +105,13 @@ const fetchRange = async (job) => {
 (async () => {
   const started = Date.now();
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => { while (next < jobs.length) await fetchRange(jobs[next++]); }));
-  for (const { file, fd } of opened) {
-    fs.fchmodSync(fd, file.mode & 0o7777);
-    const when = file.mtime / 1000 + 1e-7;
-    fs.futimesSync(fd, when, when);
-    fs.closeSync(fd);
-  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, async () => {
+    while (next < jobs.length) {
+      const job = jobs[next++];
+      await fetchRange(job);
+      if (--job.file.left === 0) finish(job.file);
+    }
+  }));
   for (const [dir, st] of parents) {
     fs.chmodSync(dir, st.mode & 0o7777);
     fs.utimesSync(dir, st.atime, st.mtime);
@@ -140,6 +157,8 @@ export const worldMaterializationCommand = (args: {
       : `if [ ! -f "$marker" ] || ! grep -qF ${shellQuote(`"view":${JSON.stringify(args.view)}`)} "$marker"; then`,
     ...normalizeLines,
     "t0=$(date +%s%3N)",
+    // The old view's marker goes first, so a restore that fails partway never passes for the old view later.
+    'rm -f -- "$marker"',
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
@@ -150,13 +169,15 @@ export const worldMaterializationCommand = (args: {
     "t_tar=$(date +%s%3N)",
     // Large files come after the archive, in parallel ranges straight from R2 (see DEFERRED_FETCHER).
     `deferred=/workspace/.world-deferred.json`,
-    `if [ -f "$root/${WORLD_DEFERRED_LIST_PATH}" ] && [ ! -L "$root/${WORLD_DEFERRED_LIST_PATH}" ]; then`,
+    // The export always ends with the list (empty when nothing was left out); without it the restore isn't whole.
+    `if [ ! -f "$root/${WORLD_DEFERRED_LIST_PATH}" ] || [ -L "$root/${WORLD_DEFERRED_LIST_PATH}" ]; then`,
+    `{ echo "The world export ended without its list of large files."; } >&2; exit 1`,
+    "fi",
     `mv -f -- "$root/${WORLD_DEFERRED_LIST_PATH}" "$deferred"`,
     `if [ "$(head -c 2 "$deferred")" != "[]" ]; then`,
     `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/workspace/.stella-tool-home LANG=C.UTF-8 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt STELLA_WORLD_AUTH=${shellQuote(args.capability)} ${AS_TOOL_USER} /usr/local/bin/node -e ${shellQuote(DEFERRED_FETCHER)} "$root" "$deferred" ${shellQuote(blobBaseUrl(args.exportUrl))}`,
     "fi",
     `rm -f -- "$deferred"`,
-    "fi",
     "t_fetch=$(date +%s%3N)",
     `manifest="$(tr -d '\\r' <"$headers" | awk 'tolower($0) ~ /^x-stella-world-manifest:/ { sub(/^[^:]*: */, ""); print }' | tail -1)"`,
     'case "$manifest" in ""|*[!A-Za-z0-9:_-]*) { echo "The world export named no manifest."; } >&2; exit 1;; esac',

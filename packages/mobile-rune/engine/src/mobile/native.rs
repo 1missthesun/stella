@@ -117,6 +117,8 @@ fn rebuild(n: u32) {
             }
         }
     });
+    // A frame while only a loop runs doesn't poll the app unless the host was woken.
+    crate::windows::wake_all();
 }
 
 /// Where the frame draws field `n`: written while it draws (`El::drawn_rect_into`), through the

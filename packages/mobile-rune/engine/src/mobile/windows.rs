@@ -221,6 +221,11 @@ pub fn set_keyboard_live(h: f32) {
         r.borrow_mut().remove(id);
     }));
     mark_dirty();
+    // Through the host's waker, which tells it the app has something for this frame: without
+    // it, a frame while only a loop runs (the mascot over running tasks, a shimmer) steps the
+    // loop alone and never polls the app, so the riders stayed where they were drawn last
+    // while the keyboard slid on.
+    wake_all();
 }
 
 pub fn keyboard_live() -> f32 {

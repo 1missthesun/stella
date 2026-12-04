@@ -1146,7 +1146,9 @@ class NodeReplKernel {
         new KernelTerminatedError(abortError(signal).message, "cancelled"),
       );
     }
-    if (BLOCKED_NODE_MODULE_RE.test(code)) {
+    // Code mode keeps the worker's runtime locks on child_process/process but not this text scan, which also
+    // refuses a cell that only writes a script mentioning them to a file.
+    if (!slimWorkerHarness() && BLOCKED_NODE_MODULE_RE.test(code)) {
       return Promise.reject(
         new Error(
           "Direct process spawning is blocked in code; use Bash for explicit shell work.",
@@ -3436,7 +3438,9 @@ export class NodeReplKernelRegistry {
     const existingCellId = this.runningCellByOwner.get(id);
     if (existingCellId) {
       throw new Error(
-        `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
+        slimWorkerHarness()
+          ? `Cell ${existingCellId} is still running; one cell runs at a time. Call code with { cell_id: "${existingCellId}", wait_ms } to wait for it, or terminate it. For long jobs, start them with sh(cmd, { background: true }) so cells stay free.`
+          : `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
       );
     }
     const cellId = `c${++this.cellCounter}-${this.cellIncarnation}`;

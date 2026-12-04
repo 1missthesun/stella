@@ -2,6 +2,7 @@ import { MEDIA_MODELS } from "@stella/contracts/media-models";
 import { BUDGET_COVERS, INCLUDED_IN_EVERY_PLAN, PLAN_CATALOG, PLAN_ORDER, planPriceLabel } from "@/lib/plans";
 import { formatStorageSize } from "@stella/contracts/billing-plans";
 import { getSiteUrl } from "@/lib/site-url";
+import { AUR_INSTALL_COMMAND } from "@/lib/downloads";
 
 export type ProductDoc = {
   slug: string;
@@ -71,7 +72,7 @@ Stella is built around one conversation that keeps going: ask, follow up, come b
 `;
 
 const DEVICES_AND_CLOUD = (): string => `## Where Stella runs
-- **Mac** (macOS 12 or later, one app for Apple silicon and Intel), **Windows** (10 and 11), and **Linux** (x64 and arm64; Ubuntu 24.04, Debian 13, Fedora 39 or newer, Arch and Omarchy): ${abs("/download")}. Or install from a terminal: \`curl -fsSL ${abs("/install.sh")} | sh\` on Mac or Linux, \`irm ${abs("/install.ps1")} | iex\` in PowerShell on Windows.
+- **Mac** (macOS 12 or later, one app for Apple silicon and Intel), **Windows** (10 and 11), and **Linux** (x64 and arm64; Ubuntu 24.04, Debian 13, Fedora 39 or newer, Arch and Omarchy): ${abs("/download")}. Or install from a terminal: \`curl -fsSL ${abs("/install.sh")} | sh\` on Mac or Linux, \`irm ${abs("/install.ps1")} | iex\` in PowerShell on Windows. On Arch and Omarchy, \`${AUR_INSTALL_COMMAND}\` installs it from the AUR.
 - **Chromebook (ChromeOS)**: use Stella in Chrome at ${abs("/chat")}, with nothing to install, and from there run work on your other computers or in the cloud. The desktop app needs a newer Linux than ChromeOS's Linux environment has on most Chromebooks.
 - **iPhone and iPad** (App Store) and **Android** (Google Play).
 - **Web**: ${abs("/chat")}, nothing to install.

@@ -29,6 +29,9 @@ export const MAC_APP_ZIP = `${LAUNCHER_STABLE_BASE}/Stella-macos.zip`;
 
 export const INSTALL_COMMAND = `curl -fsSL ${SITE_ORIGIN}/install.sh | sh`;
 
+/** Arch and Omarchy: the stella-desktop-bin package on the AUR (packaging/aur in the repo). */
+export const AUR_INSTALL_COMMAND = "yay -S stella-desktop-bin";
+
 /**
  * The one-line install, carrying the stella.sh guide (`niche/slug`) the visitor came from: the
  * script hands it to the launcher the way a browser download's address would be, so the first

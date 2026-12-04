@@ -108,6 +108,7 @@
 .command {
   display: flex;
   flex-basis: 100%;
+  min-width: 0;
   gap: 8px;
   align-items: center;
 }

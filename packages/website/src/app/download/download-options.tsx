@@ -14,7 +14,7 @@ import {
 } from "@/components/download-button";
 import { reportGoogleAdsDownload } from "@/components/google-ads-tag";
 import pg from "@/components/landing/page.module.css";
-import { installCommand } from "@/lib/downloads";
+import { AUR_INSTALL_COMMAND, installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type Platform } from "@/lib/platform";
 import d from "./download.module.css";
 
@@ -43,9 +43,10 @@ function DesktopLink({ href: path, label }: { href: string; label: string }) {
   );
 }
 
-function CopyCommand() {
+function CopyCommand({ command: given }: { command?: string }) {
   const [copied, setCopied] = useState(false);
-  const command = installCommand(usePageGuide());
+  const script = installCommand(usePageGuide());
+  const command = given ?? script;
   return (
     <div className={d.command}>
       <code>{command}</code>
@@ -94,7 +95,7 @@ export function DownloadOptions() {
     {
       id: "linux",
       name: "Linux",
-      detail: "The .deb for Ubuntu, Debian and Mint; the one-line install for the rest",
+      detail: "The .deb for Ubuntu, Debian and Mint, the AUR package on Arch, and the one-line install for the rest",
       platforms: ["linux"],
       desktop: true,
       action: (
@@ -187,7 +188,12 @@ export function DownloadOptions() {
                   {!phone && (
                     <div className={d.desktopAction}>
                       {row.action}
-                      {row.id === "linux" ? <CopyCommand /> : null}
+                      {row.id === "linux" ? (
+                        <>
+                          <CopyCommand />
+                          <CopyCommand command={AUR_INSTALL_COMMAND} />
+                        </>
+                      ) : null}
                     </div>
                   )}
                   <span className={`${d.later} ${d.phoneAction}`}>On your computer</span>

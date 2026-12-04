@@ -871,7 +871,7 @@ export const ANSWER_PAGES: AnswerPage[] = [
     headline: "An AI assistant for Linux.",
     answer: `Stella (stella.sh) is an [open-source](https://github.com/1missthesun/stella) AI assistant with a Linux desktop app. Install it with one command, including on Arch and Omarchy, and it works with your files, terminal, browser and chat from one ongoing conversation. On Hyprland desktops such as Omarchy it also uses your other apps, in the background. ${PRICE_LINE}`,
     points: [
-      { title: "One-line install", body: "curl -fsSL https://stella.sh/install.sh | sh, with Arch and Omarchy packaging." },
+      { title: "One-line install", body: "curl -fsSL https://stella.sh/install.sh | sh, or yay -S stella-desktop-bin from the AUR on Arch and Omarchy." },
       { title: "Files, terminal, browser", body: "Stella organises files, runs commands, fixes broken environments and browses for you." },
       { title: "Open source", body: "MIT, [on GitHub](https://github.com/1missthesun/stella). The app runs from its own source, so you can read it and change it." },
     ],

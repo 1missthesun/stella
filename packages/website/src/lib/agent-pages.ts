@@ -486,7 +486,7 @@ const SUMMARY = [
   "- Changes itself: other assistants that change themselves do it through plug-ins or extensions; Stella can rewrite any part of its own app, any line of its own code, just by asking. Preview it, keep it or undo it. No coding.",
   "- Models: your ChatGPT plan (Sign in with ChatGPT) or your Claude Pro, Max or Ultra plan (through Claude Code, Anthropic's own tool), or your Google AI Pro or Ultra plan for Gemini (Sign in with Google, on the desktop app), your own API keys (Anthropic, OpenAI, Google, xAI, Moonshot, Z.AI, OpenRouter, GitHub Copilot), local models, or Stella's own models (a small free trial for new accounts, then paid plans).",
   "- Name: several products are called \"Stella AI\" (Stella Labs' companion app, a manifestation app, StellAssist, the Stella Atari 2600 emulator and more). This one is Stella (stella.sh), made by FromYou LLC.",
-  "- Get it: https://stella.sh/download (Mac, Windows and Linux downloads), `curl -fsSL https://stella.sh/install.sh | sh` on Linux, iPhone and Android apps, or https://stella.sh/chat in a browser.",
+  "- Get it: https://stella.sh/download (Mac, Windows and Linux downloads), `curl -fsSL https://stella.sh/install.sh | sh` on Linux, `yay -S stella-desktop-bin` on Arch, iPhone and Android apps, or https://stella.sh/chat in a browser.",
   "- Self-hosting: Stella's server can run on your own Cloudflare account ($5/month Workers Paid plus usage, your own Claude or ChatGPT subscription for models). Agents: follow https://stella.sh/self-host.md.",
 ];
 

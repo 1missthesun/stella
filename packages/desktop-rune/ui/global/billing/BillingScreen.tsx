@@ -102,13 +102,21 @@ export const planIncludesLines = (plan: BillingPlan, t: Translate): string[] => 
   if (plan === "free") {
     return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
   }
+  // Everything on a paid plan draws on its one budget, so the lines name no
+  // per-feature allowance; Pro and Max are multiples of Plus's whole budget.
+  const included = [
+    t("billing.v3.includes.models"),
+    t("billing.v3.includes.liveVoice"),
+    t("billing.v3.includes.mediaIncluded"),
+    t("billing.v3.includes.cloud"),
+  ];
   if (plan === "plus") {
-    return [t("billing.v3.includes.plusReach"), drive];
+    return [...included, drive];
   }
   if (plan === "pro") {
-    return [t("billing.v3.includes.proReach"), t("billing.v3.includes.manyTasks"), drive];
+    return [t("billing.v3.includes.proUsage"), t("billing.v3.includes.manyTasks"), ...included, drive];
   }
-  return [t("billing.v3.includes.maxReach"), drive];
+  return [t("billing.v3.includes.maxUsage"), ...included, drive];
 };
 
 type Layout = { narrow: boolean };
@@ -519,7 +527,7 @@ function PlanSection({
   };
 
   return (
-    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={`${t("billing.v3.includes.media")} included on all paid plans.`}>
+    <Section id="billing-plans" first={first} title={t("billing.v3.plan.heading")} lede={t("billing.v3.includes.pooled")}>
       <row {...s.billingPlans} columns={cols} role="list">
         {PLAN_ORDER.map((id, index) => {
           const def = PLAN_CATALOG[id];

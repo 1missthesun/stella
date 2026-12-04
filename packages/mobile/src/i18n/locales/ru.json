@@ -99,13 +99,16 @@
         "noCard": "Карта не нужна"
       },
       "includes": {
-        "media": "Изображения, видео, музыка и 3D",
         "voice": "Диктовка и чтение вслух",
         "byok": "Свои модели и ключи",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Модели Stella включены",
+        "liveVoice": "Живой голос включён",
+        "mediaIncluded": "Изображения, видео, музыка и 3D включены",
+        "cloud": "Облако включено: задачи продолжают работать при выключенном компьютере",
+        "proUsage": "Лимит в 2,5 раза больше, чем в Plus",
+        "maxUsage": "Лимит в 5 раз больше, чем в Plus",
+        "manyTasks": "Запускайте много задач одновременно",
+        "pooled": "Один бюджет на всё, в любом сочетании. Pro и Max умножают весь бюджет."
       },
       "mobile": {
         "usageRow": "Этот месяц",

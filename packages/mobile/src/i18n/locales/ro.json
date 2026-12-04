@@ -98,13 +98,16 @@
         "noCard": "Fără card"
       },
       "includes": {
-        "media": "Imagine, video, muzică și 3D",
         "voice": "Dictare și citire cu voce tare",
         "byok": "Folosește propriile modele și chei",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Modelele Stella incluse",
+        "liveVoice": "Voce live inclusă",
+        "mediaIncluded": "Imagine, video, muzică și 3D incluse",
+        "cloud": "Cloud inclus, ca sarcinile să continue cu calculatorul oprit",
+        "proUsage": "De 2,5 ori utilizarea din Plus",
+        "maxUsage": "De 5 ori utilizarea din Plus",
+        "manyTasks": "Rulează multe sarcini deodată",
+        "pooled": "Un singur buget pentru tot, în orice combinație. Pro și Max înmulțesc întregul buget."
       },
       "mobile": {
         "usageRow": "Luna aceasta",

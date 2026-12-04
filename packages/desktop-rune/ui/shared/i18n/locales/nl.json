@@ -670,15 +670,17 @@
         "noCard": "Geen kaart nodig"
       },
       "includes": {
-        "media": "Afbeelding, video, muziek en 3D",
         "voice": "Dicteren en voorlezen",
         "drive": "{size} Drive-opslag",
         "byok": "Gebruik je eigen modellen en sleutels",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella's modellen inbegrepen",
+        "liveVoice": "Live spraak inbegrepen",
+        "mediaIncluded": "Beeld, video, muziek en 3D inbegrepen",
+        "cloud": "Cloud inbegrepen, zodat taken doorlopen als je computer uit staat",
+        "proUsage": "2,5x het gebruik van Plus",
+        "maxUsage": "5x het gebruik van Plus",
+        "manyTasks": "Veel taken tegelijk uitvoeren",
+        "pooled": "Eén budget voor alles, in elke mix. Pro en Max vermenigvuldigen het hele budget."
       },
       "credit": {
         "title": "Extra tegoed",

@@ -97,13 +97,16 @@
         "noCard": "Nem kell kártya"
       },
       "includes": {
-        "media": "Kép, videó, zene és 3D",
         "voice": "Diktálás és felolvasás",
         "byok": "Saját modellek és kulcsok",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella modelljei benne vannak",
+        "liveVoice": "Élő hang benne van",
+        "mediaIncluded": "Kép, videó, zene és 3D benne van",
+        "cloud": "Felhő benne van, így a feladatok kikapcsolt géppel is futnak tovább",
+        "proUsage": "A Plus használatának 2,5-szöröse",
+        "maxUsage": "A Plus használatának 5-szöröse",
+        "manyTasks": "Sok feladat futtatása egyszerre",
+        "pooled": "Egy keret mindenre, bármilyen arányban. A Pro és a Max a teljes keretet sokszorozza."
       },
       "mobile": {
         "usageRow": "Ebben a hónapban",

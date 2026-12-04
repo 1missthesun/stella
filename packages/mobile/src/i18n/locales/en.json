@@ -97,13 +97,16 @@
         "noCard": "No card needed"
       },
       "includes": {
-        "media": "Image, video, music and 3D",
         "voice": "Dictation and read-aloud",
         "byok": "Bring your own models and keys",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella's models included",
+        "liveVoice": "Live voice included",
+        "mediaIncluded": "Image, video, music and 3D included",
+        "cloud": "Cloud included, so tasks keep running with your computer off",
+        "proUsage": "2.5x the usage of Plus",
+        "maxUsage": "5x the usage of Plus",
+        "manyTasks": "Run many tasks at once",
+        "pooled": "One budget for everything, in any mix. Pro and Max multiply the whole budget."
       },
       "mobile": {
         "usageRow": "This month",

@@ -676,15 +676,17 @@
         "noCard": "Sem cartão"
       },
       "includes": {
-        "media": "Imagem, vídeo, música e 3D",
         "voice": "Ditado e leitura em voz alta",
         "drive": "{size} de armazenamento no Drive",
         "byok": "Use seus próprios modelos e chaves",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Modelos da Stella incluídos",
+        "liveVoice": "Voz ao vivo incluída",
+        "mediaIncluded": "Imagem, vídeo, música e 3D incluídos",
+        "cloud": "Nuvem incluída, para as tarefas continuarem com o computador desligado",
+        "proUsage": "2,5x o uso do Plus",
+        "maxUsage": "5x o uso do Plus",
+        "manyTasks": "Execute muitas tarefas ao mesmo tempo",
+        "pooled": "Um orçamento para tudo, em qualquer combinação. Pro e Max multiplicam o orçamento inteiro."
       },
       "credit": {
         "title": "Crédito extra",

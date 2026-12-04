@@ -670,15 +670,17 @@
         "noCard": "Inget kort behövs"
       },
       "includes": {
-        "media": "Bild, video, musik och 3D",
         "voice": "Diktering och uppläsning",
         "drive": "{size} Drive-lagring",
         "byok": "Använd egna modeller och nycklar",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stellas modeller ingår",
+        "liveVoice": "Live-röst ingår",
+        "mediaIncluded": "Bild, video, musik och 3D ingår",
+        "cloud": "Moln ingår, så uppgifter fortsätter när datorn är avstängd",
+        "proUsage": "2,5x användningen i Plus",
+        "maxUsage": "5x användningen i Plus",
+        "manyTasks": "Kör många uppgifter samtidigt",
+        "pooled": "En budget för allt, i vilken mix som helst. Pro och Max multiplicerar hela budgeten."
       },
       "credit": {
         "title": "Extra saldo",

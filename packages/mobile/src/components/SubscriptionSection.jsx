@@ -70,13 +70,19 @@ function planIncludes(plan, t) {
   if (plan === "free") {
     return [t("billing.v3.includes.voice"), t("billing.v3.includes.byok")];
   }
+  const included = [
+    t("billing.v3.includes.models"),
+    t("billing.v3.includes.liveVoice"),
+    t("billing.v3.includes.mediaIncluded"),
+    t("billing.v3.includes.cloud"),
+  ];
   if (plan === "plus") {
-    return [t("billing.v3.includes.plusReach")];
+    return included;
   }
   if (plan === "pro") {
-    return [t("billing.v3.includes.proReach"), t("billing.v3.includes.manyTasks")];
+    return [t("billing.v3.includes.proUsage"), t("billing.v3.includes.manyTasks"), ...included];
   }
-  return [t("billing.v3.includes.maxReach")];
+  return [t("billing.v3.includes.maxUsage"), ...included];
 }
 
 function formatDate(ms) {
@@ -465,7 +471,7 @@ export function SubscriptionSection({ embedded = false } = {}) {
     return (
       <View>
         <SectionLabel>{t("billing.v3.plan.heading")}</SectionLabel>
-        <Text style={styles.plansLede}>{`${t("billing.v3.includes.media")} included on all paid plans.`}</Text>
+        <Text style={styles.plansLede}>{t("billing.v3.includes.pooled")}</Text>
 
         {checkoutPhase === "error" && checkout.error ? (
           <View style={styles.notice}>

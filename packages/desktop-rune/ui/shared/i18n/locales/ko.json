@@ -664,15 +664,17 @@
         "noCard": "카드 필요 없음"
       },
       "includes": {
-        "media": "이미지, 동영상, 음악, 3D",
         "voice": "받아쓰기 및 소리 내어 읽기",
         "drive": "Drive 저장공간 {size}",
         "byok": "내 모델과 키 사용",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella 모델 포함",
+        "liveVoice": "실시간 음성 포함",
+        "mediaIncluded": "이미지, 동영상, 음악, 3D 포함",
+        "cloud": "클라우드 포함, 컴퓨터가 꺼져 있어도 작업이 계속 실행됩니다",
+        "proUsage": "Plus의 2.5배 사용량",
+        "maxUsage": "Plus의 5배 사용량",
+        "manyTasks": "여러 작업을 동시에 실행",
+        "pooled": "모든 것에 쓰는 하나의 예산, 어떤 조합이든 가능합니다. Pro는 전체 예산이 Plus의 2.5배, Max는 5배입니다."
       },
       "credit": {
         "title": "추가 크레딧",

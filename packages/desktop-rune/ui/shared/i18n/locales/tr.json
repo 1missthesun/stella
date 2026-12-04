@@ -670,15 +670,17 @@
         "noCard": "Kart gerekmez"
       },
       "includes": {
-        "media": "Görsel, video, müzik ve 3D",
         "voice": "Dikte ve sesli okuma",
         "drive": "{size} Drive depolama",
         "byok": "Kendi modellerinizi ve anahtarlarınızı kullanın",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella modelleri dahil",
+        "liveVoice": "Canlı ses dahil",
+        "mediaIncluded": "Görsel, video, müzik ve 3D dahil",
+        "cloud": "Bulut dahil, böylece görevler bilgisayarınız kapalıyken de sürer",
+        "proUsage": "Plus'ın 2,5 katı kullanım",
+        "maxUsage": "Plus'ın 5 katı kullanım",
+        "manyTasks": "Aynı anda birçok görev çalıştırın",
+        "pooled": "Her şey için tek bütçe, istediğiniz karışımla. Pro ve Max bütçenin tamamını katlar."
       },
       "credit": {
         "title": "Ek kredi",

@@ -664,15 +664,17 @@
         "noCard": "Tanpa kartu"
       },
       "includes": {
-        "media": "Gambar, video, musik, dan 3D",
         "voice": "Dikte dan bacakan",
         "drive": "Penyimpanan Drive {size}",
         "byok": "Gunakan model dan kunci Anda sendiri",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Termasuk model Stella",
+        "liveVoice": "Termasuk suara langsung",
+        "mediaIncluded": "Termasuk gambar, video, musik, dan 3D",
+        "cloud": "Termasuk cloud, jadi tugas tetap berjalan saat komputer mati",
+        "proUsage": "2,5x penggunaan Plus",
+        "maxUsage": "5x penggunaan Plus",
+        "manyTasks": "Jalankan banyak tugas sekaligus",
+        "pooled": "Satu anggaran untuk semuanya, dengan campuran apa pun. Pro dan Max melipatgandakan seluruh anggaran."
       },
       "credit": {
         "title": "Kredit tambahan",

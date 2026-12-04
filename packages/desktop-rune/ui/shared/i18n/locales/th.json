@@ -664,15 +664,17 @@
         "noCard": "ไม่ต้องใช้บัตร"
       },
       "includes": {
-        "media": "ภาพ วิดีโอ เพลง และ 3D",
         "voice": "การป้อนด้วยเสียงและการอ่านออกเสียง",
         "drive": "พื้นที่ Drive {size}",
         "byok": "ใช้โมเดลและคีย์ของคุณเอง",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "รวมโมเดลของ Stella",
+        "liveVoice": "รวมเสียงสด",
+        "mediaIncluded": "รวมภาพ วิดีโอ เพลง และ 3D",
+        "cloud": "รวมคลาวด์ งานจึงทำต่อได้แม้ปิดคอมพิวเตอร์",
+        "proUsage": "ใช้งานได้ 2.5 เท่าของ Plus",
+        "maxUsage": "ใช้งานได้ 5 เท่าของ Plus",
+        "manyTasks": "รันหลายงานพร้อมกัน",
+        "pooled": "งบเดียวสำหรับทุกอย่าง ใช้ผสมแบบไหนก็ได้ Pro และ Max เพิ่มงบทั้งหมดเป็นหลายเท่า"
       },
       "credit": {
         "title": "เครดิตเพิ่มเติม",

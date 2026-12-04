@@ -670,15 +670,17 @@
         "noCard": "कार्ड की ज़रूरत नहीं"
       },
       "includes": {
-        "media": "इमेज, वीडियो, संगीत और 3D",
         "voice": "डिक्टेशन और पढ़कर सुनाना",
         "drive": "{size} Drive स्टोरेज",
         "byok": "अपने मॉडल और कुंजियाँ इस्तेमाल करें",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "smarterChat": "Smarter model in chat",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella के मॉडल शामिल",
+        "liveVoice": "लाइव वॉइस शामिल",
+        "mediaIncluded": "इमेज, वीडियो, संगीत और 3D शामिल",
+        "cloud": "क्लाउड शामिल, ताकि कंप्यूटर बंद होने पर भी काम चलते रहें",
+        "proUsage": "Plus से 2.5 गुना इस्तेमाल",
+        "maxUsage": "Plus से 5 गुना इस्तेमाल",
+        "manyTasks": "एक साथ कई काम चलाएँ",
+        "pooled": "हर चीज़ के लिए एक ही बजट, किसी भी मिश्रण में। Pro और Max पूरे बजट को कई गुना करते हैं।"
       },
       "credit": {
         "title": "अतिरिक्त क्रेडिट",

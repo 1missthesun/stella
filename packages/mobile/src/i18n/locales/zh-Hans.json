@@ -96,13 +96,16 @@
         "noCard": "无需银行卡"
       },
       "includes": {
-        "media": "图片、视频、音乐和 3D",
         "voice": "听写和朗读",
         "byok": "使用你自己的模型和密钥",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "包含 Stella 的模型",
+        "liveVoice": "包含实时语音",
+        "mediaIncluded": "包含图片、视频、音乐和 3D",
+        "cloud": "包含云端，电脑关机时任务也能继续运行",
+        "proUsage": "Plus 的 2.5 倍用量",
+        "maxUsage": "Plus 的 5 倍用量",
+        "manyTasks": "同时运行多个任务",
+        "pooled": "一份预算涵盖一切，可任意搭配。Pro 和 Max 按倍数增加整份预算。"
       },
       "mobile": {
         "usageRow": "本月",

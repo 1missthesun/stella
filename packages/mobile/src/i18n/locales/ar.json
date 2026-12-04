@@ -101,13 +101,16 @@
         "noCard": "لا حاجة إلى بطاقة"
       },
       "includes": {
-        "media": "صور وفيديو وموسيقى وثلاثي الأبعاد",
         "voice": "الإملاء والقراءة بصوت عالٍ",
         "byok": "استخدم نماذجك ومفاتيحك الخاصة",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "نماذج Stella مشمولة",
+        "liveVoice": "المحادثة الصوتية المباشرة مشمولة",
+        "mediaIncluded": "الصور والفيديو والموسيقى وثلاثي الأبعاد مشمولة",
+        "cloud": "السحابة مشمولة، فتستمر المهام في العمل وجهازك مطفأ",
+        "proUsage": "استخدام أكثر بـ2.5 مرة من Plus",
+        "maxUsage": "استخدام أكثر بـ5 مرات من Plus",
+        "manyTasks": "شغّل مهام كثيرة في آن واحد",
+        "pooled": "ميزانية واحدة لكل شيء، بأي مزيج. ميزانية Pro كلها 2.5 ضعف ميزانية Plus، وميزانية Max خمسة أضعافها."
       },
       "mobile": {
         "usageRow": "هذا الشهر",

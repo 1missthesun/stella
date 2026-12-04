@@ -97,13 +97,16 @@
         "noCard": "Χωρίς κάρτα"
       },
       "includes": {
-        "media": "Εικόνα, βίντεο, μουσική και 3D",
         "voice": "Υπαγόρευση και ανάγνωση",
         "byok": "Φέρτε τα δικά σας μοντέλα και κλειδιά",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Τα μοντέλα της Stella περιλαμβάνονται",
+        "liveVoice": "Η ζωντανή φωνή περιλαμβάνεται",
+        "mediaIncluded": "Εικόνα, βίντεο, μουσική και 3D περιλαμβάνονται",
+        "cloud": "Το cloud περιλαμβάνεται, ώστε οι εργασίες να συνεχίζουν με τον υπολογιστή κλειστό",
+        "proUsage": "2,5x η χρήση του Plus",
+        "maxUsage": "5x η χρήση του Plus",
+        "manyTasks": "Εκτελέστε πολλές εργασίες ταυτόχρονα",
+        "pooled": "Ένας προϋπολογισμός για όλα, σε οποιονδήποτε συνδυασμό. Τα Pro και Max πολλαπλασιάζουν ολόκληρο τον προϋπολογισμό."
       },
       "mobile": {
         "usageRow": "Αυτόν τον μήνα",

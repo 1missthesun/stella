@@ -96,13 +96,16 @@
         "noCard": "カード不要"
       },
       "includes": {
-        "media": "画像・動画・音楽・3D",
         "voice": "音声入力と読み上げ",
         "byok": "自分のモデルとキーを使用",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Stella のモデル込み",
+        "liveVoice": "ライブ音声込み",
+        "mediaIncluded": "画像・動画・音楽・3D 込み",
+        "cloud": "クラウド込み。パソコンの電源を切ってもタスクが続きます",
+        "proUsage": "Plus の 2.5 倍の利用量",
+        "maxUsage": "Plus の 5 倍の利用量",
+        "manyTasks": "多くのタスクを同時に実行",
+        "pooled": "すべてに使える 1 つの予算で、組み合わせは自由。Pro と Max では予算全体が何倍にもなります。"
       },
       "mobile": {
         "usageRow": "今月",

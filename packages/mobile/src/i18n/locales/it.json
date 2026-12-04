@@ -98,13 +98,16 @@
         "noCard": "Nessuna carta richiesta"
       },
       "includes": {
-        "media": "Immagini, video, musica e 3D",
         "voice": "Dettatura e lettura ad alta voce",
         "byok": "Usa i tuoi modelli e le tue chiavi",
-        "plusReach": "~400 min live voice a month",
-        "proReach": "2.5x Plus's usage, ~1,000 min live voice a month",
-        "maxReach": "5x Plus's usage, ~2,000 min live voice a month",
-        "manyTasks": "Run many tasks at once"
+        "models": "Modelli di Stella inclusi",
+        "liveVoice": "Voce dal vivo inclusa",
+        "mediaIncluded": "Immagini, video, musica e 3D inclusi",
+        "cloud": "Cloud incluso, così le attività continuano a computer spento",
+        "proUsage": "2,5 volte l'utilizzo di Plus",
+        "maxUsage": "5 volte l'utilizzo di Plus",
+        "manyTasks": "Esegui molte attività insieme",
+        "pooled": "Un solo budget per tutto, in qualsiasi combinazione. Pro e Max moltiplicano l'intero budget."
       },
       "mobile": {
         "usageRow": "Questo mese",

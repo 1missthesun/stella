@@ -15,7 +15,7 @@ import { connectedRunner } from "../stella-runner";
 import type { DesktopApi } from "../desktop-api";
 import { serveDevices } from "./computer";
 import { addLocalOwnerRoute, localDriveFile, localOwnerApi, localOwnerBaseUrl } from "../local-owner";
-import { bulkStream, bulkToFile, directLink, openBulk, type BulkTicket } from "./bulk";
+import { bulkCarried, bulkLinkReason, bulkMissed, bulkStream, bulkToFile, isBulkMiss, openBulk, type BulkTicket } from "./bulk";
 import { linkDrive } from "./link-drive";
 import { activateFastLink, computerName, disposeFastLink, engineTransport, hasPairedPeers, linkStarted, localNetworkSetting, p2pDataDir, saveLocalNetworkSetting, startLink } from "./link";
 import { createConfirmStore, createNearbyStore } from "./nearby";
@@ -158,17 +158,22 @@ const localCopy = (link: ComputerLink, conversationId: string, path: string): Pr
     const partial = `${copy}.${process.pid}.${randomUUID()}.part`;
     // Raw over `stella/bulk/1` when the link is direct and both sides speak it; else (or when that
     // breaks off) the chunked reads below, from the start.
-    if (directLink(store?.get().computers.find((c) => c.id === computerId))) {
+    const linkReason = bulkLinkReason(store?.get().computers.find((c) => c.id === computerId));
+    if (linkReason) bulkMissed(computerId, "copy", linkReason);
+    else {
       const ticket = await openBulk(computerId, { path });
-      if (ticket) {
+      if (isBulkMiss(ticket)) bulkMissed(computerId, "copy", ticket);
+      else {
         // A path of its own: a bulk read the engine is still finishing after this side gave up on
         // it can never write into the chunked attempt's file.
         const bulkPartial = `${partial}.bulk`;
         try {
           await bulkToFile(computerId, ticket, bulkPartial);
           await rename(bulkPartial, copy);
+          bulkCarried(computerId, "copy");
           return copy;
-        } catch {
+        } catch (error) {
+          bulkMissed(computerId, "copy", { code: "fetch-failed", detail: `bulk.fetch failed (${error instanceof Error ? error.message : String(error)}); copying in chunks from the start` });
           await rm(bulkPartial, { force: true }).catch(() => undefined);
         }
       }
@@ -260,25 +265,51 @@ export function startP2p(api: DesktopApi): void {
     localOwnerBaseUrl,
     (computerId, path, offset, length, preview, version) => chats!.readDrive(computerId, path, offset, length, preview, version),
     async (computerId, path, version, size, start, end, warmOnly) => {
-      if (!directLink(store?.get().computers.find((c) => c.id === computerId))) return null;
-      // A player's range requests reuse one ticket (the computer keeps it while it is used).
-      const key = `${computerId}\0${path}\0${version}`;
-      const known = driveTickets.get(key);
-      if (known && Date.now() - known.at < DRIVE_TICKET_REUSE_MS) {
-        const stream = await bulkStream(computerId, known.ticket, start, end);
-        if (stream) return stream;
+      // Where this answers null the chunked reads take over, so each reason is logged there (a
+      // short range with no ticket open yet is not one: by design it goes as one request).
+      try {
+        const linkReason = bulkLinkReason(store?.get().computers.find((c) => c.id === computerId));
+        if (linkReason) {
+          bulkMissed(computerId, "Drive read", linkReason);
+          return null;
+        }
+        // A player's range requests reuse one ticket (the computer keeps it while it is used).
+        const key = `${computerId}\0${path}\0${version}`;
+        const known = driveTickets.get(key);
+        if (known && Date.now() - known.at < DRIVE_TICKET_REUSE_MS) {
+          const stream = await bulkStream(computerId, known.ticket, start, end);
+          if (!isBulkMiss(stream)) return stream;
+          // Only a ticket the computer let go of gets a fresh one below (whose failure is then the
+          // fallback); anything else on this side would fail a fresh ticket the same way.
+          if (stream.code !== "refused" && stream.code !== "size") {
+            bulkMissed(computerId, "Drive read", stream);
+            return null;
+          }
+          driveTickets.delete(key);
+        }
+        if (warmOnly) return null;
+        const ticket = await openBulk(computerId, { drive: path, version });
+        if (isBulkMiss(ticket)) {
+          bulkMissed(computerId, "Drive read", ticket);
+          return null;
+        }
+        if (ticket.size !== size) {
+          bulkMissed(computerId, "Drive read", { code: "size", detail: `the computer's file is ${ticket.size} bytes, not the ${size} its URL named` });
+          return null;
+        }
         driveTickets.delete(key);
+        driveTickets.set(key, { ticket, at: Date.now() });
+        while (driveTickets.size > 32) driveTickets.delete(driveTickets.keys().next().value!);
+        const stream = await bulkStream(computerId, ticket, start, end);
+        if (!isBulkMiss(stream)) return stream;
+        bulkMissed(computerId, "Drive read", stream);
+        return null;
+      } catch (error) {
+        bulkMissed(computerId, "Drive read", { code: "error", detail: `bulk failed unexpectedly (${error instanceof Error ? error.message : String(error)})` });
+        return null;
       }
-      if (warmOnly) return null;
-      const ticket = await openBulk(computerId, { drive: path, version });
-      if (!ticket || ticket.size !== size) return null;
-      driveTickets.delete(key);
-      driveTickets.set(key, { ticket, at: Date.now() });
-      while (driveTickets.size > 32) driveTickets.delete(driveTickets.keys().next().value!);
-      return await bulkStream(computerId, ticket, start, end);
     },
-  );
-  addLocalOwnerRoute(drives.handle);
+  );  addLocalOwnerRoute(drives.handle);
   chats = createComputerLink(transport, store, {
     remembered: {
       load: () => readJson(chatsFile),

@@ -200,6 +200,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?
     const warmOnly = end + 1 - start <= P2P_FILE_CHUNK;
     let offset = start;
     let opened = false;
+    let cancelled = false;
     let bulk: Awaited<ReturnType<OpenBulk>> = null;
     let iterator: AsyncIterator<Uint8Array> | null = null;
     let chunked: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -209,6 +210,11 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?
           if (!opened) {
             opened = true;
             bulk = await openBulk(computerId, path, version, size, start, end, warmOnly).catch(() => null);
+            // Cancelled while it opened: its socket goes now, and nothing more is read.
+            if (cancelled) {
+              bulk?.close();
+              return;
+            }
             iterator = bulk ? bulk.chunks[Symbol.asyncIterator]() : null;
           }
           if (iterator) {
@@ -236,6 +242,7 @@ export function linkDrive(baseUrl: () => string, readDrive: ReadDrive, openBulk?
         }
       },
       cancel() {
+        cancelled = true;
         bulk?.close();
         void chunked?.cancel().catch(() => undefined);
       },

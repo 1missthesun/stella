@@ -14,6 +14,12 @@
 //! connection whose authentication frame is `{token, bulk: {id, ticket, offset?, length?}}` gets
 //! one JSON frame (`{ok, size, length}` or `{ok: false, error}`), then exactly `length` raw bytes,
 //! then the close (fewer bytes: the read broke off). Nothing of it goes through JSON or a reply.
+//!
+//! The socket takes several command clients at once, each with replies of its own (events never
+//! go over it). The host's channel says `{token, role: "host"}`: it has a place of its own (a
+//! newer host channel takes it over from an older one, say after a host swap). Anything else
+//! holding the token (a diagnostic probe, a test harness) is a side client: it never closes
+//! another client, and past `MAX_SIDE_CLIENTS` it gets `{t: "refused", error}` and the close.
 
 use std::sync::{Arc, Mutex};
 
@@ -124,8 +130,11 @@ mod fast {
     /// Unauthenticated sockets may only send the small `{"token":"<64 hex>"}` frame.
     const MAX_AUTH_FRAME: usize = 1024;
     const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
-    /// The command socket, plus one per bulk read in flight (a page with a few videos, say).
+    /// Command clients, plus one socket per bulk read in flight (a page with a few videos, say).
     const MAX_CONCURRENT_SOCKETS: usize = 16;
+    /// Side clients beside the host's channel; the rest of `MAX_CONCURRENT_SOCKETS` stays free for
+    /// bulk reads.
+    const MAX_SIDE_CLIENTS: usize = 4;
     const REPLY_QUEUE_BOUND: usize = 128;
     const IPC_FILE: &str = ".ipc.json";
 
@@ -137,11 +146,12 @@ mod fast {
 
     struct Client {
         epoch: u64,
+        host: bool,
         stream: TcpStream,
     }
 
     static SERVER: Mutex<Option<Server>> = Mutex::new(None);
-    static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+    static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
     static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
     static ACTIVE_SOCKETS: AtomicUsize = AtomicUsize::new(0);
 
@@ -261,7 +271,7 @@ mod fast {
             // Unblock `listener.accept()` cleanly without polling.
             let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], server.port).into(), Duration::from_millis(50));
         }
-        if let Some(client) = CLIENT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        for client in std::mem::take(&mut *CLIENTS.lock().unwrap_or_else(|e| e.into_inner())) {
             let _ = client.stream.shutdown(Shutdown::Both);
         }
     }
@@ -372,11 +382,24 @@ mod fast {
         let Ok(overflow_handle) = stream.try_clone() else { return };
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(REPLY_QUEUE_BOUND);
         let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let host = auth.get("role").and_then(|r| r.as_str()) == Some("host");
         {
-            let mut active = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(prev) = active.replace(Client { epoch, stream: shutdown_handle }) {
-                let _ = prev.stream.shutdown(Shutdown::Both);
+            // A side client (a probe, a harness) must never cut the host's channel, which carries
+            // its commands and tells it bulk reads work; nor can side clients fill its place.
+            let mut active = CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
+            if host {
+                if let Some(at) = active.iter().position(|c| c.host) {
+                    let _ = active.swap_remove(at).stream.shutdown(Shutdown::Both);
+                }
+            } else if active.iter().filter(|c| !c.host).count() >= MAX_SIDE_CLIENTS {
+                drop(active);
+                if let Some(frame) = encode_frame(&json!({ "t": "refused", "error": "too many side clients on the device link socket" })) {
+                    let _ = stream.write_all(&frame);
+                }
+                let _ = stream.shutdown(Shutdown::Both);
+                return;
             }
+            active.push(Client { epoch, host, stream: shutdown_handle });
         }
         let writer = std::thread::Builder::new().name("stella-p2p-tx".into()).spawn(move || {
             let mut batch = Vec::new();
@@ -410,8 +433,9 @@ mod fast {
         });
         // `bulk`: this engine reads `stella/bulk/1` into sockets of their own (bulk_reader); a host
         // never opens one to an engine that doesn't say so (an older one would take it for a new
-        // command client and drop the live one).
-        if let Some(ready) = encode_frame(&json!({ "t": "ready", "bulk": 1 })) {
+        // command client and drop the live one). `clients`: side clients live beside the host's channel here
+        // (engines from before it let the newest client replace the others).
+        if let Some(ready) = encode_frame(&json!({ "t": "ready", "bulk": 1, "clients": MAX_SIDE_CLIENTS })) {
             let _ = tx.try_send(ready);
         }
         while !stopped.load(Ordering::Acquire) {
@@ -453,12 +477,7 @@ mod fast {
                 None => send_reply(Err("the device link hasn't started (p2p.start)".into())),
             }
         }
-        {
-            let mut active = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
-            if active.as_ref().is_some_and(|c| c.epoch == epoch) {
-                active.take();
-            }
-        }
+        CLIENTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.epoch != epoch);
         drop(tx);
         if let Ok(handle) = writer {
             let _ = handle.join();

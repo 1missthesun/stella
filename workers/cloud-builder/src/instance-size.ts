@@ -2,9 +2,9 @@ import type { AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start
 
 /**
  * Container sizes, smallest first: each one has at least the vCPU, memory and disk of every size before it.
- * small is every container's default; heavy is small with a 20 GB disk, for one that ran out of disk; medium and
- * large are what `spawn_agent` `workspace: "large"` and `"xl"` start with, and large is also where one that ran
- * out of memory goes. Stored and logged by these names, so they never change meaning.
+ * small is every container's default; heavy is small with a 20 GB disk, for one that ran out of disk and for the
+ * older disk-only `workspace: "large"`; medium and large are what `spawn_agent` `workspace: "large"` (sent as
+ * "large-v2") and `"xl"` start with, and large is also where one that ran out of memory goes. Stored and logged by these names, so they never change meaning.
  */
 export type InstanceSize = "small" | "heavy" | "medium" | "large";
 
@@ -65,7 +65,8 @@ export const diskClass = (size: InstanceSize): DiskClass =>
     : "standard";
 
 const WORKSPACE_INSTANCE_SIZES: Record<AgentWorkspaceSize, InstanceSize> = {
-  large: "medium",
+  large: "heavy",
+  "large-v2": "medium",
   xl: "large",
 };
 

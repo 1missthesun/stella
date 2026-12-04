@@ -28,7 +28,11 @@ import {
   type AgentStopMiss,
   type AgentStopResult,
 } from "@stella/contracts/backend/agent-threads";
-import { AGENT_WORKSPACE_SIZES, type AgentWorkspaceSize } from "@stella/contracts/turn-plane/turn-start";
+import {
+  AGENT_WORKSPACE_CHOICES,
+  agentWorkspaceSize,
+  type AgentWorkspaceSize,
+} from "@stella/contracts/turn-plane/turn-start";
 import {
   AGENT_STOPPED_REASON,
   isAgentAttemptOutcome,
@@ -2068,7 +2072,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         }),
       ),
       workspace: opt(
-        oneOf(AGENT_WORKSPACE_SIZES, {
+        oneOf(AGENT_WORKSPACE_CHOICES, {
           description:
             'Cloud agents only: the size of its container. Omitted, it has 1 vCPU, 4 GiB of memory and a 12 GB disk, enough for most work. "large" (2 vCPU, 8 GiB, 20 GB disk) for installing or building a big repository (several GB of dependencies, like a monorepo); "xl" (4 vCPU, 12 GiB, 20 GB disk, the largest) for heavy builds, compiles, tests or data work that need the CPU and memory. Larger ones cost more while they run. An agent whose container runs out of memory or disk gets a larger one for its next run.',
         }),
@@ -2103,6 +2107,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       const explicit = named && named !== "default" ? named : undefined;
       const requested = explicit ?? (placedRemote ? sameEngine(callerAgent, placement) : undefined) ?? host.defaultAgentModel?.(callerAgent);
       const description = args.description.trim() || "agent";
+      const workspace = args.workspace ? agentWorkspaceSize(args.workspace) : undefined;
       const choice = requested
         ? await chooseAgentModel(requested, callerAgent, placedRemote ? placement : undefined, context)
         : undefined;
@@ -2128,7 +2133,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             prompt: args.prompt,
             ...(requested ? { model: requested } : {}),
             ...(!orchestrator && caller.threadId ? { parentThreadId: caller.threadId } : {}),
-            ...(args.workspace ? { workspace: args.workspace } : {}),
+            ...(workspace ? { workspace } : {}),
           },
           placement: { kind: placement.kind, ...(placement.kind === "device" ? { deviceId: placement.deviceId } : {}) },
           ...(engine ? { engine } : {}),
@@ -2216,7 +2221,7 @@ export function stellaAgents(host: StellaAgentsHost) {
             placement,
             ...(directory ? { cwd: directory } : {}),
             startedBy,
-            ...(args.workspace ? { workspace: args.workspace } : {}),
+            ...(workspace ? { workspace } : {}),
           });
         },
         context,

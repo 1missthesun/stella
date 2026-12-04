@@ -5,7 +5,7 @@ FROM docker.io/library/golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37c
 WORKDIR /src
 COPY saves-fs/go.mod saves-fs/go.sum ./
 RUN go mod download
-COPY saves-fs/main.go ./
+COPY saves-fs/*.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /stella-saves-fs .
 
 FROM docker.io/library/ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02

@@ -353,6 +353,10 @@ func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int6
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		runRestore(os.Args[2:])
+		return
+	}
 	flag.StringVar(&base, "url", "http://saves.stella.internal", "where the saves are served")
 	mountpoint := flag.String("mount", "/workspace/saves", "where to mount them")
 	owner := flag.Uint("uid", 42424, "owner of every file")

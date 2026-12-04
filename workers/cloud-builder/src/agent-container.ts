@@ -159,7 +159,11 @@ export const materializeAgentWorld = async (
 const fetchTiming = (stdout: string): Record<string, number> => {
   const line = stdout.split("\n").find((candidate) => candidate.startsWith("stella-fetch ")) ?? "";
   const fields = Object.fromEntries([...line.matchAll(/(\w+)=(\d+)/gu)].map((match) => [match[1]!, Number(match[2])]));
-  return line ? { deferredFiles: fields.files ?? 0, deferredBytes: fields.bytes ?? 0, deferredMs: fields.ms ?? 0 } : {};
+  if (!line) return {};
+  // In the background (`background=1`) the time is only putting the files in place; the download runs on.
+  return fields.background
+    ? { deferredFiles: fields.files ?? 0, deferredBytes: fields.bytes ?? 0, deferredPrepareMs: fields.prepareMs ?? 0, deferredBackground: 1 }
+    : { deferredFiles: fields.files ?? 0, deferredBytes: fields.bytes ?? 0, deferredMs: fields.ms ?? 0 };
 };
 
 export type AgentContainerSizeKeys = { size: string; oomBaseline: string; legacyLarge?: string };

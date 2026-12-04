@@ -1,7 +1,7 @@
 import { dependencyAdoptionLines } from "./sandbox-dependencies.js";
 import { worldSyncMarkerPath } from "@stella/contracts/cloud-tool-home";
 import { AS_TOOL_USER, IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
-import { WORLD_DEFERRED_LIST_PATH } from "./world/types.js";
+import { WORLD_DEFERRED_INDEX_NAME, WORLD_DEFERRED_LIST_PATH } from "./world/types.js";
 
 /** The export asks for large files to be listed rather than included. */
 const deferredExportUrl = (exportUrl: string): string => {
@@ -141,7 +141,14 @@ export const worldMaterializationCommand = (args: {
     throw new TypeError("World materialization target must be exact.");
   }
   const marker = worldSyncMarkerPath(args.worldRoot);
-  const index = `${args.worldRoot.slice(0, args.worldRoot.lastIndexOf("/"))}/.stella-world-index.json`;
+  const parent = args.worldRoot.slice(0, args.worldRoot.lastIndexOf("/"));
+  const index = `${parent}/.stella-world-index.json`;
+  const restore = {
+    seed: `${parent}/${WORLD_DEFERRED_INDEX_NAME}`,
+    pid: `${parent}/.world-restore.pid`,
+    ready: `${parent}/.world-restore.ready`,
+    log: `${parent}/.world-restore.log`,
+  };
   const normalizeLines = normalizeToolWorkspaceRootLines(args.worldRoot);
   return [
     "set -euo pipefail",
@@ -162,12 +169,16 @@ export const worldMaterializationCommand = (args: {
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
     `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
+    // A restore still fetching the tree this replaces stops first (its pid file is root's; the check is its name).
+    `old="$(cat ${shellQuote(restore.pid)} 2>/dev/null || true)"`,
+    `if [ -n "$old" ] && tr '\\0' ' ' </proc/"$old"/cmdline 2>/dev/null | grep -q '^/usr/local/bin/stella-saves-fs restore '; then kill "$old" 2>/dev/null || true; fi`,
+    `rm -f -- ${shellQuote(restore.pid)} ${shellQuote(restore.ready)} ${shellQuote(restore.seed)}`,
     "in_world_root rm -rf || { in_world_root chmod -R u+rwX && in_world_root rm -rf; }",
     `rm -f -- ${shellQuote(index)}`,
     "t_wipe=$(date +%s%3N)",
     `curl --fail --silent --show-error --dump-header "$headers" -H ${shellQuote(`Authorization: Bearer ${args.capability}`)} ${shellQuote(deferredExportUrl(args.exportUrl))} | ${IN_TOOL_TREE} /usr/bin/tar -x -f - -C "$root" --no-same-owner --preserve-permissions`,
     "t_tar=$(date +%s%3N)",
-    // Large files come after the archive, in parallel ranges straight from R2 (see DEFERRED_FETCHER).
+    // Large files come after the archive, straight from R2.
     `deferred=/workspace/.world-deferred.json`,
     // The export always ends with the list (empty when nothing was left out); without it the restore isn't whole.
     `if [ ! -f "$root/${WORLD_DEFERRED_LIST_PATH}" ] || [ -L "$root/${WORLD_DEFERRED_LIST_PATH}" ]; then`,
@@ -175,7 +186,23 @@ export const worldMaterializationCommand = (args: {
     "fi",
     `mv -f -- "$root/${WORLD_DEFERRED_LIST_PATH}" "$deferred"`,
     `if [ "$(head -c 2 "$deferred")" != "[]" ]; then`,
+    // Their sums, sizes and times seed the first save scan, so it never opens (and waits on) one still arriving.
+    `jq -c 'map({key: .path, value: {kind: "file", mode: (.mode % 4096), size: .size, mtime: .mtime, sha256: .sha256}}) | from_entries' "$deferred" > ${shellQuote(`${restore.seed}.tmp`)}`,
+    `mv -f -- ${shellQuote(`${restore.seed}.tmp`)} ${shellQuote(restore.seed)}`,
+    // In the background: the files exist at once with their final size, mode and time, and an open of one waits only
+    // until that file is whole (see saves-fs/restore.go). An image without it fetches them all first, here.
+    "if /usr/local/bin/stella-saves-fs restore --probe 2>/dev/null; then",
+    `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin STELLA_WORLD_AUTH=${shellQuote(args.capability)} setsid /usr/local/bin/stella-saves-fs restore --root "$root" --list "$deferred" --base ${shellQuote(blobBaseUrl(args.exportUrl))} --ready ${shellQuote(restore.ready)} </dev/null >>${shellQuote(restore.log)} 2>&1 8<&- 9>&- &`,
+    `restorer=$!`,
+    `echo "$restorer" > ${shellQuote(restore.pid)}`,
+    `until [ -f ${shellQuote(restore.ready)} ]; do`,
+    `if ! kill -0 "$restorer" 2>/dev/null; then { echo "Stella could not restore the workspace's large files:"; tail -c 1500 ${shellQuote(restore.log)}; } >&2; exit 1; fi`,
+    "sleep 0.02",
+    "done",
+    `echo "stella-fetch $(cat ${shellQuote(restore.ready)}) background=1"`,
+    "else",
     `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/workspace/.stella-tool-home LANG=C.UTF-8 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt STELLA_WORLD_AUTH=${shellQuote(args.capability)} ${AS_TOOL_USER} /usr/local/bin/node -e ${shellQuote(DEFERRED_FETCHER)} "$root" "$deferred" ${shellQuote(blobBaseUrl(args.exportUrl))}`,
+    "fi",
     "fi",
     `rm -f -- "$deferred"`,
     "t_fetch=$(date +%s%3N)",

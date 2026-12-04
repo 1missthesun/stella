@@ -52,8 +52,18 @@ pub struct C(pub Color);
 
 impl<'de> Deserialize<'de> for C {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        Ok(C(parse_color(&s).unwrap_or(Color::TRANSPARENT)))
+        struct ColorVisitor;
+        impl serde::de::Visitor<'_> for ColorVisitor {
+            type Value = C;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a CSS colour string")
+            }
+            #[inline]
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                Ok(C(parse_color(s).unwrap_or(Color::TRANSPARENT)))
+            }
+        }
+        d.deserialize_str(ColorVisitor)
     }
 }
 
@@ -62,23 +72,58 @@ pub fn parse_color(s: &str) -> Option<Color> {
     if s.eq_ignore_ascii_case("transparent") {
         return Some(Color::TRANSPARENT);
     }
-    if let Some(h) = s.strip_prefix('#')
-        && h.len() <= 4
-    {
-        let long: String = h.chars().flat_map(|c| [c, c]).collect();
-        return rune::color::hex(&format!("#{long}"));
-    }
-    if s.starts_with('#') {
+    if let Some(h) = s.strip_prefix('#') {
+        let hb = h.as_bytes();
+        if !hb.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        if hb.len() == 4 {
+            let buf = [b'#', hb[0], hb[0], hb[1], hb[1], hb[2], hb[2], hb[3], hb[3]];
+            return std::str::from_utf8(&buf).ok().and_then(rune::color::hex);
+        }
+        if hb.len() == 1 || hb.len() == 2 {
+            let mut buf = [0u8; 9];
+            buf[0] = b'#';
+            let mut j = 1;
+            for &b in hb {
+                buf[j] = b;
+                buf[j + 1] = b;
+                j += 2;
+            }
+            return std::str::from_utf8(&buf[..j]).ok().and_then(rune::color::hex);
+        }
         return rune::color::hex(s);
     }
     let inner = s.strip_prefix("rgba(").or_else(|| s.strip_prefix("rgb("))?.strip_suffix(')')?;
-    let parts: Vec<f32> = inner.split([',', ' ', '/']).filter(|p| !p.is_empty()).filter_map(|p| p.trim().parse().ok()).collect();
-    if parts.len() < 3 {
+    let mut parts = [0.0f32; 4];
+    let mut n = 0usize;
+    for p in inner.split([',', ' ', '/']) {
+        let p = p.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Ok(v) = p.parse::<f32>()
+            && n < 4
+        {
+            parts[n] = v;
+            n += 1;
+        }
+    }
+    if n < 3 {
         return None;
     }
-    let a = parts.get(3).copied().unwrap_or(1.0);
+    let a = if n >= 4 { parts[3] } else { 1.0 };
     let byte = |v: f32| v.clamp(0.0, 255.0).round() as u8;
-    rune::color::hex(&format!("#{:02x}{:02x}{:02x}{:02x}", byte(parts[0]), byte(parts[1]), byte(parts[2]), byte(a * 255.0)))
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let (r, g, b, al) = (byte(parts[0]), byte(parts[1]), byte(parts[2]), byte(a * 255.0));
+    let buf = [
+        b'#',
+        HEX[(r >> 4) as usize], HEX[(r & 0xF) as usize],
+        HEX[(g >> 4) as usize], HEX[(g & 0xF) as usize],
+        HEX[(b >> 4) as usize], HEX[(b & 0xF) as usize],
+        HEX[(al >> 4) as usize], HEX[(al & 0xF) as usize],
+    ];
+    std::str::from_utf8(&buf).ok().and_then(rune::color::hex)
 }
 
 #[derive(Clone, Debug, Deserialize)]

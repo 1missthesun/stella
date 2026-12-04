@@ -11,6 +11,7 @@ import {
 import { ArrowRight, MailCheck, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { clearCachedToken } from "@/lib/auth-token";
+import { useHasStoredAuth } from "@/lib/desktop-bridge-auth";
 import { reportGoogleAdsSignup } from "@/components/google-ads-tag";
 import { useMagicLinkAuth } from "@/lib/use-magic-link-auth";
 import { isBackendConfigured } from "@/lib/backend-url";
@@ -36,11 +37,11 @@ export function SignInDialogProvider({
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [isOpen, setIsOpen] = useState(initiallyOpen);
+  const hasAuth = useHasStoredAuth();
   const close = useCallback(() => {
     setIsOpen(false);
   }, []);
   useOAuthReturnToken(close);
-  useCloseWhenSignedIn(isOpen, close);
 
   const open = useCallback(() => {
     if (!isBackendConfigured()) {
@@ -85,6 +86,7 @@ export function SignInDialogProvider({
   return (
     <>
       {children}
+      {isOpen && hasAuth ? <CloseWhenSignedIn close={close} /> : null}
       <dialog
         ref={dialogRef}
         className={styles.dialog}
@@ -161,7 +163,7 @@ function useOAuthReturnToken(onSignedIn: () => void) {
   }, [onSignedIn]);
 }
 
-function useCloseWhenSignedIn(isOpen: boolean, close: () => void) {
+function CloseWhenSignedIn({ close }: { close: () => void }) {
   const session = authClient.useSession();
   const user = (
     session.data as { user?: { isAnonymous?: boolean | null } } | null
@@ -169,8 +171,10 @@ function useCloseWhenSignedIn(isOpen: boolean, close: () => void) {
   const signedIn = Boolean(user) && user?.isAnonymous !== true;
 
   useEffect(() => {
-    if (isOpen && signedIn) close();
-  }, [isOpen, signedIn, close]);
+    if (signedIn) close();
+  }, [signedIn, close]);
+
+  return null;
 }
 
 function DialogBody({ onClose }: { onClose: () => void }) {

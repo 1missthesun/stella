@@ -3,12 +3,24 @@
 import { createAuthClient } from "better-auth/react";
 import { jwtClient, magicLinkClient } from "better-auth/client/plugins";
 import { readBackendUrl } from "./backend-url";
-
-const SESSION_TOKEN_KEY = "better-auth_session_token";
+import { SESSION_TOKEN_EVENT, SESSION_TOKEN_KEY } from "./desktop-bridge-auth";
 
 let currentSessionToken: string | undefined;
+let latestResponseJwt: string | null = null;
+let storageListenerInstalled = false;
+
+const installStorageSync = () => {
+  if (storageListenerInstalled || typeof window === "undefined") return;
+  storageListenerInstalled = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key !== null && event.key !== SESSION_TOKEN_KEY) return;
+    currentSessionToken = event.newValue?.trim() ?? "";
+    latestResponseJwt = null;
+  });
+};
 
 const readSessionToken = (): string => {
+  installStorageSync();
   if (currentSessionToken === undefined) {
     try {
       currentSessionToken =
@@ -21,16 +33,33 @@ const readSessionToken = (): string => {
 };
 
 export const writeSessionToken = (token: string | null): void => {
-  currentSessionToken = token ?? "";
+  installStorageSync();
+  const next = token?.trim() ?? "";
+  const changed = currentSessionToken !== next;
+  currentSessionToken = next;
+  if (!next) latestResponseJwt = null;
   try {
-    if (token) window.localStorage.setItem(SESSION_TOKEN_KEY, token);
+    if (next) window.localStorage.setItem(SESSION_TOKEN_KEY, next);
     else window.localStorage.removeItem(SESSION_TOKEN_KEY);
   } catch {
-    return;
+    // Ignore storage quota or private-browsing failures.
+  }
+  if (changed && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_TOKEN_EVENT));
   }
 };
 
 export const hasSessionToken = (): boolean => readSessionToken() !== "";
+
+export const consumeResponseJwt = (): string | null => {
+  const jwt = latestResponseJwt;
+  latestResponseJwt = null;
+  return jwt;
+};
+
+export const clearResponseJwt = (): void => {
+  latestResponseJwt = null;
+};
 
 const createPlugins = () => [magicLinkClient(), jwtClient()];
 
@@ -62,6 +91,18 @@ export const authClient = new Proxy({} as WebAuthClient, {
               .get("set-auth-token")
               ?.trim();
             if (rotated) writeSessionToken(rotated);
+            const jwt = context.response.headers.get("set-auth-jwt")?.trim();
+            if (jwt && readSessionToken() !== "") {
+              const url = String(
+                typeof context.request === "string" ||
+                  context.request instanceof URL
+                  ? context.request
+                  : context.request.url,
+              );
+              if (!url.includes("/sign-out")) {
+                latestResponseJwt = jwt;
+              }
+            }
           },
         },
         sessionOptions: {

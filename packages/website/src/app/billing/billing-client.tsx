@@ -4,10 +4,10 @@ import type { BillingStatus } from "@stella/contracts/backend/billing";
 import { getBackendClient, isBackendConfigured, useBackendValue } from "@/lib/backend";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { openSignInDialog } from "@/components/auth/sign-in-dialog";
+import { openSignInDialog } from "@/components/auth/sign-in-dialog-events";
 import { authClient } from "@/lib/auth-client";
 import { signOut } from "@/lib/sign-out";
-import { useDesktopBridgeAuthUser } from "@/lib/desktop-bridge-auth";
+import { useDesktopBridgeAuthUser, useHasStoredAuth } from "@/lib/desktop-bridge-auth";
 import {
   PLAN_CATALOG,
   PLAN_ORDER,
@@ -20,7 +20,25 @@ import {
   type PaidBillingPlan,
 } from "@/lib/plans";
 import { LIGHTER_MODEL_AT_USED_SHARE, limitingUsageLimit } from "@stella/contracts/billing-plans";
-import { billingMockStatus, readBillingMockMode, type BillingMockMode } from "./billing-mock";
+import type { BillingMockMode } from "./billing-mock";
+
+const DEV_BILLING_MOCK_MODES: readonly BillingMockMode[] = [
+  "free",
+  "free-spent",
+  "plus",
+  "plus-near",
+  "plus-out",
+  "pro",
+  "pro-limit",
+  "max-cancel",
+  "signed-out",
+];
+
+const readDevBillingMockMode = (): BillingMockMode | null => {
+  if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return null;
+  const mode = new URL(window.location.href).searchParams.get("mock");
+  return (DEV_BILLING_MOCK_MODES as readonly (string | null)[]).includes(mode) ? (mode as BillingMockMode) : null;
+};
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric" });
@@ -74,7 +92,7 @@ const readBoot = (): Boot => {
     const params = new URL(window.location.href).searchParams;
     const plan = params.get("plan");
     bootSnapshot = {
-      mock: readBillingMockMode(),
+      mock: readDevBillingMockMode(),
       checkout: params.get("checkout"),
       plan: plan ? normalizeBillingPlan(plan) : null,
     };
@@ -85,6 +103,7 @@ const subscribeNever = () => () => {};
 
 export function BillingClient() {
   const boot = useSyncExternalStore(subscribeNever, readBoot, () => null);
+  const hasAuth = useHasStoredAuth();
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -94,7 +113,7 @@ export function BillingClient() {
   }, []);
 
   if (boot === null) return <Shell />;
-  if (boot.mock) return <MockAccount boot={boot} mode={boot.mock} />;
+  if (process.env.NODE_ENV === "development" && boot.mock) return <MockAccount boot={boot} mode={boot.mock} />;
   if (!isBackendConfigured()) {
     return (
       <Shell>
@@ -102,13 +121,24 @@ export function BillingClient() {
       </Shell>
     );
   }
+  if (!hasAuth) return <SignedOut />;
   return <LiveAccount boot={boot} />;
 }
 
 type AccountUser = { email?: string; name?: string; isAnonymous?: boolean | null };
 
 function MockAccount({ boot, mode }: { boot: Boot; mode: BillingMockMode }) {
-  const status = billingMockStatus(mode);
+  const [status, setStatus] = useState<BillingStatus | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void import("./billing-mock").then(({ billingMockStatus }) => {
+      if (!cancelled) setStatus(billingMockStatus(mode));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+  if (status === undefined) return <Shell />;
   if (!status) return <SignedOut />;
   return <Account boot={boot} status={status} user={{ email: "you@example.com", name: "Alex Rivera" }} />;
 }

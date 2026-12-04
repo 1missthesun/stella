@@ -1,22 +1,24 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
+import { PRIVACY_POLICY } from "@stella/contracts/legal-text";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
-import { ThemeProvider } from "../../../../desktop-rune/ui/theme";
+import { ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
 import { isSelfHostedLaunch } from "../../../js/servers";
 import { usePhoneInsets } from "../insets";
 import { rt, useRn } from "../rn";
 import { aiConsent, useAiConsentAsking } from "./ai-consent";
 
-const LegalDialog = lazy(() => import("../../../../desktop-rune/ui/global/legal/LegalDialog").then((m) => ({ default: m.LegalDialog })));
-
 // The AI data-sharing ask (App Review 5.1.1(i)/5.1.2(i)) as a short sheet from the bottom: what is
 // sent, who receives it, the Privacy Policy, and an explicit Continue. "Not now" (or a tap outside)
 // sends nothing. The full disclosure lives in the Privacy Policy; ai-consent.ts keys the stored
-// answer to that text, so changing this sheet's wording never asks again.
+// answer to that text, so changing this sheet's wording never asks again. The policy opens as a
+// page sheet above it (the kit's dialogs sit on a lower layer than this one).
 
 const RAISE = 210;
 const SIDE = 24;
 const RADIUS = 22;
+const PAGE_RADIUS = 12;
+const PAGE_GAP = 10;
 
 const F = {
   title: rt(20, 600, -0.45, 26),
@@ -25,6 +27,9 @@ const F = {
   link: rt(14, 500, -0.05, 20),
   agree: rt(17, 600, -0.3),
   decline: rt(15, 500),
+  pageTitle: rt(18, 600, -0.4),
+  pageDone: rt(16, 600),
+  policy: rt(14, 400, 0, 21),
 } as const;
 
 export function AiConsentLayer() {
@@ -41,27 +46,30 @@ export function AiConsentLayer() {
 function AiConsentSheet() {
   const t = useT();
   const c = useRn();
+  const tokens = useTokens();
   const insets = usePhoneInsets();
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  // Dark: a raised surface and a deeper scrim, so the sheet stands off the black page behind it.
+  const fill = c.dark ? tokens.c.card : c.background;
 
   return (
     <>
-      <box fixed absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} raise={RAISE} fill="rgba(0,0,0,0.32)" inert enter={{ opacity: 0, dur: 0.28, bounce: 0 }} />
+      <box fixed absolute={{ left: 0, top: 0, right: 0, bottom: 0 }} raise={RAISE} fill={c.dark ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.32)"} inert enter={{ opacity: 0, dur: 0.28, bounce: 0 }} />
       <col
         id="phone-ai-consent"
         role="dialog"
         label={t("mobile.aiConsent.title")}
         fixed
-        absolute={{ left: 0, right: 0, bottom: 0 }}
+        absolute={{ left: -1, right: -1, bottom: -1 }}
         raise={RAISE + 1}
-        fill={c.background}
+        fill={fill}
         corners={[RADIUS, RADIUS, 0, 0]}
         clip={RADIUS}
-        borderSides={[0.5, 0, 0, 0]}
-        border={c.border}
-        px={SIDE}
+        border={c.dark ? c.borderStrong : c.border}
+        borderWidth={0.5}
+        px={SIDE + 1}
         pt={28}
-        pb={Math.max(insets.bottom, 16) + 8}
+        pb={Math.max(insets.bottom, 16) + 9}
         modal={{}}
         onDismiss={aiConsent.decline}
         enter={{ y: 420, dur: 0.38, bounce: 0 }}
@@ -94,17 +102,49 @@ function AiConsentSheet() {
             </text>
           </box>
         </col>
-        {privacyOpen ? (
-          <Suspense fallback={null}>
-            <LegalDialog
-              document="privacy"
-              onOpenChange={(open) => {
-                if (!open) setPrivacyOpen(false);
-              }}
-            />
-          </Suspense>
-        ) : null}
       </col>
+      {privacyOpen ? <PrivacyPage onClose={() => setPrivacyOpen(false)} /> : null}
     </>
+  );
+}
+
+/** The Privacy Policy as a page sheet over the consent sheet, as packages/mobile's LegalSheet. */
+function PrivacyPage({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const c = useRn();
+  const insets = usePhoneInsets();
+  return (
+    <col
+      id="phone-ai-consent-privacy-page"
+      role="dialog"
+      label={t("global.legal.privacy.title")}
+      fixed
+      absolute={{ left: 0, top: insets.top + PAGE_GAP, right: 0, bottom: 0 }}
+      raise={RAISE + 2}
+      fill={c.background}
+      corners={[PAGE_RADIUS, PAGE_RADIUS, 0, 0]}
+      clip={PAGE_RADIUS}
+      borderSides={[0.5, 0, 0, 0]}
+      border={c.border}
+      modal={{}}
+      onDismiss={onClose}
+      enter={{ y: 900, dur: 0.42, bounce: 0 }}
+    >
+      <row align="center" justify="between" px={20} py={14} borderSides={[0, 0, 1, 0]} border={c.border} shrink={false}>
+        <text role="heading" {...F.pageTitle} color={c.text}>
+          {t("global.legal.privacy.title")}
+        </text>
+        <box id="phone-ai-consent-privacy-done" role="button" label={t("mobile.common.done")} focusable px={8} py={4} pressScale={0.97} onPress={onClose}>
+          <text {...F.pageDone} color={c.accent}>
+            {t("mobile.common.done")}
+          </text>
+        </box>
+      </row>
+      <col grow={1} minH={0} scrollY px={20} pt={16} pb={insets.bottom + 24}>
+        <text {...F.policy} color={c.text} selectable>
+          {PRIVACY_POLICY}
+        </text>
+      </col>
+    </col>
   );
 }

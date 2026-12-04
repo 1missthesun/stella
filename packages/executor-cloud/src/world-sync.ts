@@ -834,6 +834,7 @@ const postChanges = async (
   missingBlobs: string[];
   revision: number;
   previousRevision: number;
+  directUploads: boolean;
 }> => {
   const requestHeaders = headers(access);
   requestHeaders.set("content-type", "application/json");
@@ -846,6 +847,7 @@ const postChanges = async (
     missingBlobs?: unknown;
     revision?: unknown;
     previousRevision?: unknown;
+    directUploads?: unknown;
   } | null;
   if (
     !response.ok ||
@@ -861,6 +863,7 @@ const postChanges = async (
     missingBlobs: value.missingBlobs,
     revision: parseRevision(value.revision),
     previousRevision: parseRevision(value.previousRevision),
+    directUploads: value.directUploads === true,
   };
 };
 
@@ -934,7 +937,7 @@ const parseBlobOutcomes = async (
   } | null;
   const outcomes = value?.outcomes;
   if (!response.ok || !Array.isArray(outcomes)) {
-    throw new Error(`World blob upload failed with HTTP ${response.status}.`);
+    throw legacyUploadError(response.status);
   }
   const accepted = new Set<string>();
   for (const raw of outcomes) {
@@ -1044,7 +1047,7 @@ const uploadBlobInParts = async (
     if (offset + length < blob.size) {
       const value = (await response.json().catch(() => null)) as { received?: unknown } | null;
       if (!response.ok || value?.received !== true) {
-        throw new Error(`World blob upload failed with HTTP ${response.status}.`);
+        throw legacyUploadError(response.status);
       }
       continue;
     }
@@ -1132,20 +1135,26 @@ class WorldHttpError extends Error {
   }
 }
 
-/** Retries what a world restart or a dropped connection interrupts; a refused request (4xx but 408/409/429) is final. */
+/** Retries what a world restart or a dropped connection interrupts; a refused request (4xx but 408/429) is final. */
 const withWorldRetry = async <T>(run: () => Promise<T>): Promise<T> => {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await run();
     } catch (error) {
       const status = error instanceof WorldHttpError ? error.status : 0;
-      const final = status >= 400 && status < 500 && ![408, 409, 429].includes(status);
+      const final = status >= 400 && status < 500 && ![408, 429].includes(status);
       const wait = WORLD_RETRY_DELAYS_MS[attempt];
       if (final || wait === undefined) throw error;
       await delay(wait);
     }
   }
 };
+
+/** The world's older upload route answers 400 for a world mid-restart too, so only other refusals are final. */
+const legacyUploadError = (status: number): Error =>
+  status === 400 || status < 400
+    ? new Error(`World blob upload failed with HTTP ${status}.`)
+    : new WorldHttpError(status, `World blob upload failed with HTTP ${status}.`);
 
 const worldJson = async (response: Response, what: string): Promise<Record<string, unknown>> => {
   const value = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1247,10 +1256,12 @@ const uploadMissingBlobs = async (
   root: string,
   access: WorldSyncAccess,
   uploads: readonly WorldBlobUpload[],
+  directUploads: boolean,
 ): Promise<void> => {
-  const direct = directUploadUnsupported.has(access.origin)
-    ? []
-    : uploads.filter((blob) => blob.size >= WORLD_DIRECT_UPLOAD_MIN_BYTES);
+  const direct =
+    !directUploads || directUploadUnsupported.has(access.origin)
+      ? []
+      : uploads.filter((blob) => blob.size >= WORLD_DIRECT_UPLOAD_MIN_BYTES);
   const batched = uploads.filter((blob) => !direct.includes(blob));
   const partSlot = createLimiter(WORLD_DIRECT_PART_CONCURRENCY);
   const blobSlot = createLimiter(WORLD_DIRECT_PART_CONCURRENCY);
@@ -1332,7 +1343,7 @@ export const pushWorldProjection = async (args: {
           throw new Error(`World requested an unknown blob ${sha256}.`);
         return upload;
       });
-      await uploadMissingBlobs(args.root, args.access, uploads);
+      await uploadMissingBlobs(args.root, args.access, uploads, pushed.directUploads);
       pushed = await withWorldRetry(() => postChanges(args.access, { entries, deleted }));
     }
     const nextMarker =

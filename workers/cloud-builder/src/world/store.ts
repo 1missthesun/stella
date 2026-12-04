@@ -229,7 +229,7 @@ const tarString = (value: string, length: number): Uint8Array => {
   return output;
 };
 
-const WORLD_SCHEMA_VERSION = "3";
+const WORLD_SCHEMA_VERSION = "4";
 const DIRENT_PATH_EXPR =
   "CASE WHEN d.parent_path = '' THEN d.name ELSE d.parent_path || '/' || d.name END";
 const NON_DRIVE_DIRENT_SQL =
@@ -1951,7 +1951,10 @@ export class WorldSqlStore implements WorldToolFileApi {
     if (pending && pending.size === size && pending.part_bytes === partBytes) {
       return { exists: false, parts: Object.keys(this.r2UploadParts(pending)).map(Number) };
     }
-    if (pending) await this.abortR2Upload(pending);
+    if (pending) {
+      this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ? AND upload_id = ?", sha256, pending.upload_id);
+      await this.abortR2Upload(pending);
+    }
     const r2Key = this.newScopedR2Key(sha256);
     const upload = await this.bucket.createMultipartUpload(r2Key);
     const raced = this.r2UploadRow(sha256);
@@ -2007,7 +2010,7 @@ export class WorldSqlStore implements WorldToolFileApi {
   async finishR2Upload(sha256: string, uploadId: string): Promise<boolean> {
     const row = this.r2UploadRow(sha256);
     if (!row || row.upload_id !== uploadId) return this.blobRow(sha256) !== null;
-    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", sha256);
+    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ? AND upload_id = ?", sha256, uploadId);
     const inserted = this.sql.exec(
       "INSERT OR IGNORE INTO world_blobs(sha256, size, storage, r2_key) VALUES (?, ?, 'r2', ?)",
       sha256,
@@ -2023,7 +2026,7 @@ export class WorldSqlStore implements WorldToolFileApi {
   async discardR2Upload(sha256: string, uploadId: string): Promise<void> {
     const row = this.r2UploadRow(sha256);
     if (!row || row.upload_id !== uploadId) return;
-    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", sha256);
+    this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ? AND upload_id = ?", sha256, uploadId);
     await this.bucket.delete(row.r2_key).catch(() => undefined);
     await this.abortR2Upload(row);
   }
@@ -2041,8 +2044,10 @@ export class WorldSqlStore implements WorldToolFileApi {
       )
       .toArray();
     for (const row of stale) {
-      this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ?", row.sha256);
+      // The upload may have completed without being indexed, so its object goes too, unless the blob is indexed there.
       await this.abortR2Upload(row);
+      if (this.blobRow(row.sha256)?.r2_key !== row.r2_key) await this.bucket.delete(row.r2_key);
+      this.sql.exec("DELETE FROM world_r2_uploads WHERE sha256 = ? AND upload_id = ?", row.sha256, row.upload_id);
     }
     return stale.length;
   }

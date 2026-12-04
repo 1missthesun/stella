@@ -52,6 +52,7 @@ import {
 import { useT } from "../../src/i18n";
 import { selfHostServersAvailable } from "../../src/lib/native-capabilities";
 import { stellaP2pAvailable } from "../../src/lib/p2p/link";
+import { SelfHostSheet } from "../../src/components/self-host/SelfHostSheet";
 import { buildMagicLinkHeaders } from "../../src/lib/auth-integrity-headers";
 import {
   integrityRejectionOf,
@@ -100,6 +101,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({ type: "idle" });
   const [activeLegal, setActiveLegal] = useState<LegalDoc>(null);
+  const [selfHostOpen, setSelfHostOpen] = useState(false);
   // Every attempt this screen still waits on. A resend adds one and keeps the earlier ones, so
   // whichever emailed link the person opens signs the app in.
   const attemptsRef = useRef<SignInAttempt[]>([]);
@@ -572,22 +574,6 @@ export default function LoginScreen() {
               </Text>
             ) : null}
 
-            {stellaP2pAvailable ? (
-              <Pressable
-                onPress={() => router.push("/p2p")}
-                accessibilityRole="button"
-                accessibilityLabel={t("mobile.p2p.title")}
-                testID="login-use-computer"
-                style={({ pressed }) => [
-                  styles.inlineLink,
-                  { alignSelf: "center" },
-                  pressed && styles.inlineLinkPressed,
-                ]}
-              >
-                <Text style={styles.inlineLinkText}>{t("mobile.p2p.title")}</Text>
-              </Pressable>
-            ) : null}
-
             <Text style={styles.legalFooter}>
               {t("mobile.login.legalPrefix")}
               <Text
@@ -608,12 +594,12 @@ export default function LoginScreen() {
               {t("mobile.login.legalSuffix")}
             </Text>
 
-            {selfHostServersAvailable ? (
+            {stellaP2pAvailable || selfHostServersAvailable ? (
               <Pressable
-                onPress={() => router.push("/connect-server")}
-                accessibilityRole="link"
-                accessibilityLabel={t("mobile.selfHost.connectOwn")}
-                testID="login-connect-own-server"
+                onPress={() => setSelfHostOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={t("mobile.selfHost.entry")}
+                testID="login-self-host"
                 hitSlop={8}
                 style={({ pressed }) => [
                   styles.serverLink,
@@ -621,7 +607,7 @@ export default function LoginScreen() {
                 ]}
               >
                 <Text style={styles.serverLinkText}>
-                  {t("mobile.selfHost.connectOwn")}
+                  {t("mobile.selfHost.entry")}
                 </Text>
               </Pressable>
             ) : null}
@@ -631,6 +617,26 @@ export default function LoginScreen() {
       </KeyboardAvoidingView>
 
       <LegalSheet document={activeLegal} onClose={() => setActiveLegal(null)} />
+      <SelfHostSheet
+        visible={selfHostOpen}
+        onClose={() => setSelfHostOpen(false)}
+        onPairDesktop={
+          stellaP2pAvailable
+            ? () => {
+                setSelfHostOpen(false);
+                router.push("/p2p");
+              }
+            : null
+        }
+        onSelfHostedServer={
+          selfHostServersAvailable
+            ? () => {
+                setSelfHostOpen(false);
+                router.push("/connect-server");
+              }
+            : null
+        }
+      />
     </SafeAreaView>
   );
 }

@@ -175,6 +175,10 @@ export type OwnerGateSubmitInput = {
   pairGrantDeviceId?: string;
   /** The sender picked an engine that runs only on a computer (dropped from the stored payload). */
   computerOnlyProvider?: string;
+  /** The conversation itself is asking, from the cloud, to run its chat on a computer, and runs the chat there itself
+   * when no computer can take it now. The gate then refuses instead of starting it in the cloud: that start calls
+   * back into the conversation, which is waiting on this submit while it holds its turn admission. */
+  cloudRunsHere?: true;
   now?: number;
 };
 
@@ -182,6 +186,8 @@ export type OwnerGateCancelInput = {
   dispatchId: string;
   cancelRequestId: string;
   reason?: string;
+  /** Withdraw it only while no computer or cloud has taken it; otherwise leave it and return it as it is. */
+  onlyUnaccepted?: true;
   now?: number;
 };
 

@@ -2913,6 +2913,40 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(withdrawn), replayed: true },
       };
     }
+    // Another submit under this key may have landed while this one awaited: it answers for both, so a
+    // caller that resends after a lost answer never gets a refusal for work that was placed.
+    const landed = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `SELECT * FROM dispatches WHERE idempotency_key = ?`,
+        request.idempotencyKey,
+      )
+      .toArray()[0];
+    if (landed) {
+      if (gateHeld) await this.release({ turnId: dispatchId });
+      if (landed.routing_fingerprint !== fingerprint) {
+        return fail(
+          "conflict",
+          "This idempotency key was already used for different execution bytes or routing metadata.",
+          false,
+        );
+      }
+      return {
+        ok: true,
+        response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(landed), replayed: true },
+      };
+    }
+    if (state === "cloud_committed" && input.cloudRunsHere) {
+      log("info", "dispatch_left_to_conversation", {
+        dispatchId,
+        conversationId: request.conversationId,
+        deviceId: request.targetDeviceId,
+        reason: fallbackReason,
+      });
+      return await refuse(
+        "capability_unavailable",
+        "No computer can take this chat right now, so it runs in the cloud.",
+      );
+    }
     const terminal = state === "blocked";
     const keepsPayload = !terminal && state !== "computer_accepted";
     let row = this.ctx.storage.sql
@@ -3286,6 +3320,12 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const reason = input.reason?.trim().slice(0, 512) ?? "";
     const unaccepted =
       row.state === "offering" || row.state === "computer_claimed";
+    if (input.onlyUnaccepted && !unaccepted) {
+      return {
+        ok: true,
+        response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(row) },
+      };
+    }
     const cloudNeverStarted =
       row.state === "cloud_committed" && !row.cloud_turn_id;
     this.withdrawOffers(row.dispatch_id, null, "canceled", now);

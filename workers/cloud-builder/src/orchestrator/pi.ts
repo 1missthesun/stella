@@ -140,6 +140,7 @@ import {
   piModelSpec,
   errorMessage,
   log,
+  PiBrainPlacementRefused,
 } from "./support.js";
 import {
   isSlackConversationId,
@@ -1656,7 +1657,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   protected async failOverPiBrainTo(
     ownerId: string,
     claimant: Extract<PiBrainHost, { host: "device" }>,
-  ): Promise<PiBrainRecord> {
+  ): Promise<PiBrainRecord | null> {
     const prior = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     if (prior && samePiBrainHost(prior, claimant)) {
       const renewed = renewPiBrainLease(prior, Date.now());
@@ -1667,7 +1668,38 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       prior?.host === "device"
         ? await this.piBrainHolderState(ownerId, prior.deviceId)
         : undefined;
-    return await this.storeFailover(prior, claimant, from);
+    // Fenced on the place it read: a pick, Automatic or another move made while it asked about the holder wins.
+    const current = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
+    if (current?.epoch !== prior?.epoch || (current && prior && !samePiBrainHost(current, prior))) {
+      log("info", "pi_brain_failover_fenced", {
+        conversationId: this.conversationId(),
+        claimant: claimant.deviceId,
+        seenEpoch: prior?.epoch ?? null,
+        epoch: current?.epoch ?? null,
+      });
+      return current;
+    }
+    const back = from !== undefined && from.gone !== true && from.refusal === undefined;
+    if (
+      from !== undefined &&
+      from.gone !== true &&
+      prior?.host === "device" &&
+      (await this.piBrainHolderBusy(prior.deviceId))
+    ) {
+      // The computer it would leave is still connected (or can't be told from one that is) and still running this
+      // chat's turn: it keeps it.
+      log("info", "pi_brain_failover_fenced", {
+        conversationId: this.conversationId(),
+        claimant: claimant.deviceId,
+        seenEpoch: prior.epoch,
+        epoch: prior.epoch,
+        reason: "holder_busy",
+      });
+      return prior;
+    }
+    // A holder that is up again is not passed over on its connection: the chat goes back to it once the computer that
+    // took the message is done.
+    return await this.storeFailover(prior, claimant, back ? { ...from, connectionId: undefined } : from);
   }
 
   /** An automatic move off a place that is away: it lands only while the chat is still where the caller found it
@@ -1682,6 +1714,18 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     const prior = (await this.ctx.storage.get<PiBrainRecord>(PI_BRAIN_KEY)) ?? null;
     if (prior?.epoch !== seen?.epoch || (prior && seen && !samePiBrainHost(prior, seen))) return prior;
     if (prior?.host !== "device" && this.current !== null) return prior;
+    // The computer it would leave came back (a new connection) while the caller looked for another: it stays there,
+    // and the caller decides again from that.
+    if (from && from.gone !== true && from.refusal === undefined) {
+      log("info", "pi_brain_failover_fenced", {
+        conversationId: this.conversationId(),
+        claimant: claimant.deviceId,
+        seenEpoch: seen?.epoch ?? null,
+        epoch: prior?.epoch ?? null,
+        reason: "holder_back",
+      });
+      return prior;
+    }
     return await this.storeFailover(prior, claimant, from);
   }
 
@@ -2056,6 +2100,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
     locale?: string;
     handoff?: true;
     model?: string;
+    /** Placed from turn admission, which runs the chat here itself when no computer can take it (see
+     * `OwnerGateSubmitInput.cloudRunsHere`): placement then throws instead of starting it in the cloud. */
+    cloudRunsHere?: true;
   }): Promise<string> {
     const conversationId = this.conversationId();
     const placed = await this.ownerGate(args.ownerId).submit({
@@ -2090,8 +2137,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       ...(args.ownerGeneration
         ? { expectedGeneration: args.ownerGeneration }
         : {}),
+      ...(args.cloudRunsHere ? { cloudRunsHere: true as const } : {}),
     });
-    if (!placed.ok) throw new Error(placed.error.message);
+    if (!placed.ok) throw new PiBrainPlacementRefused(placed.error.message);
     return placed.response.dispatch.dispatchId;
   }
 

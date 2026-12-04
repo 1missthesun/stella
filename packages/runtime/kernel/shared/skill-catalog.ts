@@ -132,14 +132,35 @@ const parseLooseHeader = (
   return out;
 };
 
+type DirStatResult =
+  | { kind: "dir"; stat: ReturnType<typeof statSync> & { mtimeMs: number; ctimeMs: number; size: number; ino: number } }
+  | { kind: "missing" }
+  | { kind: "error" };
+
+const statRootDirSync = (target: string): DirStatResult => {
+  try {
+    const s = statSync(target, { throwIfNoEntry: false });
+    if (!s || !s.isDirectory()) return { kind: "missing" };
+    return { kind: "dir", stat: s };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    return { kind: "error" };
+  }
+};
+
 const listSkillLocations = async (
   skillsRoot: string,
-): Promise<SkillLocation[]> => {
+): Promise<{ kind: "ok"; locations: SkillLocation[] } | { kind: "error" }> => {
   let entries;
   try {
     entries = await fs.readdir(skillsRoot, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { kind: "ok", locations: [] };
+    }
+    return { kind: "error" };
   }
   const locations: SkillLocation[] = [];
   for (const entry of entries) {
@@ -161,7 +182,7 @@ const listSkillLocations = async (
     });
   }
   locations.sort((a, b) => a.id.localeCompare(b.id));
-  return locations;
+  return { kind: "ok", locations };
 };
 
 const resolveProgramState = (
@@ -302,8 +323,12 @@ const refreshHomeCatalog = async (
   if (cache.inFlight) return await cache.inFlight;
 
   const work = (async (): Promise<HomeCatalogCache> => {
-    const rootStat = statDirSync(cache.skillsRoot);
-    if (rootStat === null) {
+    const rootResult = statRootDirSync(cache.skillsRoot);
+    if (rootResult.kind === "error") {
+      // Transient stat error: preserve prior cached entries and leave rootStamp uncommitted so next call retries.
+      return cache;
+    }
+    if (rootResult.kind === "missing") {
       if (cache.rootStamp !== null || cache.entries.length > 0 || cache.renderedAll === null) {
         cache.rootStamp = null;
         cache.locations = [];
@@ -313,6 +338,7 @@ const refreshHomeCatalog = async (
       }
       return cache;
     }
+    const rootStat = rootResult.stat;
 
     let structureChanged = false;
     if (
@@ -324,14 +350,18 @@ const refreshHomeCatalog = async (
         rootStat.ino,
       )
     ) {
-      const nextLocations = await listSkillLocations(cache.skillsRoot);
-      const nextIds = new Set(nextLocations.map((loc) => loc.id));
-      for (const id of cache.byId.keys()) {
-        if (!nextIds.has(id)) cache.byId.delete(id);
+      const listed = await listSkillLocations(cache.skillsRoot);
+      if (listed.kind === "ok") {
+        const nextLocations = listed.locations;
+        const nextIds = new Set(nextLocations.map((loc) => loc.id));
+        for (const id of cache.byId.keys()) {
+          if (!nextIds.has(id)) cache.byId.delete(id);
+        }
+        cache.locations = nextLocations;
+        cache.rootStamp = toStamp(rootStat);
+        structureChanged = true;
       }
-      cache.locations = nextLocations;
-      cache.rootStamp = toStamp(rootStat);
-      structureChanged = true;
+      // On transient readdir error (listed.kind === "error"), do NOT commit rootStamp or wipe prior entries.
     }
 
     const toReload: Array<{

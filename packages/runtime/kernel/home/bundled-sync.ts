@@ -30,6 +30,17 @@ export type BundledEntryAdapter = {
   hash: (dir: string, id: string) => Promise<Sha256Hex | null>;
   copy: (srcDir: string, destDir: string, id: string) => Promise<void>;
   remove: (dir: string, id: string) => Promise<void>;
+  copyIfUnchanged?: (
+    srcDir: string,
+    destDir: string,
+    id: string,
+    expectedHomeHash: Sha256Hex | null,
+  ) => Promise<boolean>;
+  removeIfUnchanged?: (
+    dir: string,
+    id: string,
+    expectedHomeHash: Sha256Hex,
+  ) => Promise<boolean>;
 };
 
 export type BundledSyncOptions = {
@@ -234,32 +245,72 @@ export const reconcileBundledEntriesEffect = (
       ...manifest.entries,
     };
 
-    const hashedBundled = yield* tryIO(() =>
+    // Pre-hash immutable bundled sources in parallel; defer each home hash until just before its own reconciliation.
+    const bundledHashes = yield* tryIO(() =>
       Promise.all(
-        bundledIds.map(async (id) => {
-          const [bundledHash, homeHash] = await Promise.all([
-            adapter.hash(bundledDir, id),
-            adapter.hash(homeDir, id),
-          ]);
-          return { id, bundledHash, homeHash };
-        }),
+        bundledIds.map(async (id) => ({
+          id,
+          bundledHash: await adapter.hash(bundledDir, id),
+        })),
       ),
     );
 
-    for (const { id, bundledHash, homeHash } of hashedBundled) {
+    const recordDiverged = (
+      id: string,
+      bundledHash: Sha256Hex,
+      recorded: BundledManifestEntry | undefined,
+    ) => {
+      const recordedHash = recorded?.lastSyncedHash;
+      nextEntries[id] = {
+        lastSyncedHash: recordedHash ?? bundledHash,
+        sourceRevision: recorded?.sourceRevision ?? sourceRevision,
+        customized: true,
+      };
+      actions.push({
+        type: "skip-user-modified",
+        id,
+        reason: recordedHash === undefined ? "no-manifest" : "diverged",
+      });
+    };
+
+    const copyEntry = (id: string, expectedHomeHash: Sha256Hex | null) =>
+      tryIO(() =>
+        adapter.copyIfUnchanged
+          ? adapter.copyIfUnchanged(bundledDir, homeDir, id, expectedHomeHash)
+          : adapter.copy(bundledDir, homeDir, id).then(() => true),
+      );
+
+    for (const { id, bundledHash } of bundledHashes) {
       if (!bundledHash) continue;
 
+      const homeHash = yield* tryIO(() => adapter.hash(homeDir, id));
       const recorded = manifest.entries[id];
       const recordedHash = recorded?.lastSyncedHash;
 
       if (homeHash === null) {
-        yield* tryIO(() => adapter.copy(bundledDir, homeDir, id));
-        nextEntries[id] = {
-          lastSyncedHash: bundledHash,
-          sourceRevision,
-          customized: false,
-        };
-        actions.push({ type: "seed", id, bundledHash });
+        const swapped = yield* copyEntry(id, null);
+        if (swapped) {
+          nextEntries[id] = {
+            lastSyncedHash: bundledHash,
+            sourceRevision,
+            customized: false,
+          };
+          actions.push({ type: "seed", id, bundledHash });
+          continue;
+        }
+        const concurrentHash = yield* tryIO(() => adapter.hash(homeDir, id));
+        if (concurrentHash === bundledHash) {
+          nextEntries[id] = {
+            lastSyncedHash: bundledHash,
+            sourceRevision,
+            customized: false,
+          };
+          if (recordedHash !== bundledHash) {
+            actions.push({ type: "adopt-identical", id, bundledHash });
+          }
+          continue;
+        }
+        recordDiverged(id, bundledHash, recorded);
         continue;
       }
 
@@ -294,26 +345,33 @@ export const reconcileBundledEntriesEffect = (
         (recordedHash !== undefined && recordedHash === homeHash) ||
         options.previouslyShipped?.[id]?.includes(homeHash) === true;
       if (!seedMissingOnly && untouched) {
-        yield* tryIO(() => adapter.copy(bundledDir, homeDir, id));
-        nextEntries[id] = {
-          lastSyncedHash: bundledHash,
-          sourceRevision,
-          customized: false,
-        };
-        actions.push({ type: "update", id, bundledHash });
+        const swapped = yield* copyEntry(id, homeHash);
+        if (swapped) {
+          nextEntries[id] = {
+            lastSyncedHash: bundledHash,
+            sourceRevision,
+            customized: false,
+          };
+          actions.push({ type: "update", id, bundledHash });
+          continue;
+        }
+        const concurrentHash = yield* tryIO(() => adapter.hash(homeDir, id));
+        if (concurrentHash === bundledHash) {
+          nextEntries[id] = {
+            lastSyncedHash: bundledHash,
+            sourceRevision,
+            customized: false,
+          };
+          if (recordedHash !== bundledHash) {
+            actions.push({ type: "adopt-identical", id, bundledHash });
+          }
+          continue;
+        }
+        recordDiverged(id, bundledHash, recorded);
         continue;
       }
 
-      nextEntries[id] = {
-        lastSyncedHash: recordedHash ?? bundledHash,
-        sourceRevision: recorded?.sourceRevision ?? sourceRevision,
-        customized: true,
-      };
-      actions.push({
-        type: "skip-user-modified",
-        id,
-        reason: recordedHash === undefined ? "no-manifest" : "diverged",
-      });
+      recordDiverged(id, bundledHash, recorded);
     }
 
     const bundledIdSet = new Set(bundledIds);
@@ -327,13 +385,19 @@ export const reconcileBundledEntriesEffect = (
       }
       const homeHash = yield* tryIO(() => adapter.hash(homeDir, id));
       if (homeHash !== null && homeHash === recordedHash) {
-        yield* tryIO(() => adapter.remove(homeDir, id));
-        delete nextEntries[id];
-        actions.push({ type: "remove-obsolete", id });
-      } else {
-        nextEntries[id] = { ...recorded, customized: true };
-        actions.push({ type: "skip-obsolete-user-modified", id });
+        const removed = yield* tryIO(() =>
+          adapter.removeIfUnchanged
+            ? adapter.removeIfUnchanged(homeDir, id, recordedHash)
+            : adapter.remove(homeDir, id).then(() => true),
+        );
+        if (removed) {
+          delete nextEntries[id];
+          actions.push({ type: "remove-obsolete", id });
+          continue;
+        }
       }
+      nextEntries[id] = { ...recorded, customized: true };
+      actions.push({ type: "skip-obsolete-user-modified", id });
     }
 
     if (
@@ -512,45 +576,131 @@ const hashDirectoryUnit = async (
   return digest;
 };
 
+const hashDirectoryPathUncached = async (
+  unitDir: string,
+): Promise<Sha256Hex | null> => {
+  const unitStat = await fs.stat(unitDir, { bigint: true }).catch(() => null);
+  if (!unitStat) return null;
+  const files = await listDirectoryFilesWithStats(unitDir);
+  const contents = await Promise.all(files.map((file) => fs.readFile(file.full)));
+  const hash = createHash("sha256");
+  for (let i = 0; i < files.length; i += 1) {
+    hash.update(files[i]!.rel, "utf8");
+    hash.update("\0");
+    hash.update(contents[i]!);
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+};
+
+const copyDirectoryUnit = async (
+  srcDir: string,
+  destDir: string,
+  id: string,
+  expectedHomeHash?: Sha256Hex | null,
+): Promise<boolean> => {
+  const checkExpected = expectedHomeHash !== undefined;
+  await ensurePrivateDir(destDir);
+  const source = path.join(srcDir, id);
+  const target = path.join(destDir, id);
+  const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const staging = path.join(destDir, `.${id}.staging-${nonce}`);
+  const backup = path.join(destDir, `.${id}.backup-${nonce}`);
+  await fs.rm(staging, { recursive: true, force: true });
+  await fs.cp(source, staging, {
+    recursive: true,
+    force: true,
+  });
+  let movedExisting = false;
+  try {
+    const targetExists = await pathExists(target);
+    if (checkExpected && expectedHomeHash === null && targetExists) {
+      return false;
+    }
+    if (checkExpected && expectedHomeHash !== null && !targetExists) {
+      return false;
+    }
+    if (targetExists) {
+      if (checkExpected) {
+        const liveHash = await hashDirectoryPathUncached(target);
+        if (liveHash !== expectedHomeHash) {
+          dirHashCache.delete(target);
+          return false;
+        }
+      }
+      await fs.rename(target, backup);
+      movedExisting = true;
+      if (checkExpected) {
+        // Revalidate the isolated backup directory after rename so any edit racing the rename is preserved.
+        const backupHash = await hashDirectoryPathUncached(backup);
+        if (backupHash !== expectedHomeHash) {
+          await fs.rename(backup, target);
+          movedExisting = false;
+          dirHashCache.delete(target);
+          return false;
+        }
+      }
+    }
+    await fs.rename(staging, target);
+    dirHashCache.delete(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (
+      checkExpected &&
+      expectedHomeHash === null &&
+      !movedExisting &&
+      (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR")
+    ) {
+      dirHashCache.delete(target);
+      return false;
+    }
+    if (movedExisting && !(await pathExists(target))) {
+      await fs.rename(backup, target).catch(() => {});
+    }
+    dirHashCache.delete(target);
+    throw error;
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+  if (movedExisting) {
+    await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
+  }
+  return true;
+};
+
 export const createDirectoryEntryAdapter = (
   isValidId: (id: string) => boolean = () => true,
 ): BundledEntryAdapter => ({
   listIds: async (dir) => (await listSubdirectoryIds(dir)).filter(isValidId),
   hash: hashDirectoryUnit,
   copy: async (srcDir, destDir, id) => {
-    await ensurePrivateDir(destDir);
-    const source = path.join(srcDir, id);
-    const target = path.join(destDir, id);
-    const nonce = `${process.pid}-${Date.now()}`;
-    const staging = path.join(destDir, `.${id}.staging-${nonce}`);
-    const backup = path.join(destDir, `.${id}.backup-${nonce}`);
-    await fs.rm(staging, { recursive: true, force: true });
-    await fs.cp(source, staging, {
-      recursive: true,
-      force: true,
-    });
-    let movedExisting = false;
-    try {
-      if (await pathExists(target)) {
-        await fs.rename(target, backup);
-        movedExisting = true;
-      }
-      await fs.rename(staging, target);
-    } catch (error) {
-      await fs.rm(target, { recursive: true, force: true }).catch(() => {});
-      if (movedExisting) {
-        await fs.rename(backup, target).catch(() => {});
-      }
-      throw error;
-    } finally {
-      await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-    }
-    if (movedExisting) {
-      await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
-    }
+    await copyDirectoryUnit(srcDir, destDir, id);
   },
+  copyIfUnchanged: async (srcDir, destDir, id, expectedHomeHash) =>
+    await copyDirectoryUnit(srcDir, destDir, id, expectedHomeHash),
   remove: async (dir, id) => {
-    await fs.rm(path.join(dir, id), { recursive: true, force: true });
+    const target = path.join(dir, id);
+    await fs.rm(target, { recursive: true, force: true });
+    dirHashCache.delete(target);
+  },
+  removeIfUnchanged: async (dir, id, expectedHomeHash) => {
+    const target = path.join(dir, id);
+    if (!(await pathExists(target))) {
+      dirHashCache.delete(target);
+      return false;
+    }
+    const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const backup = path.join(dir, `.${id}.remove-${nonce}`);
+    await fs.rename(target, backup);
+    const backupHash = await hashDirectoryPathUncached(backup);
+    if (backupHash !== expectedHomeHash) {
+      await fs.rename(backup, target);
+      dirHashCache.delete(target);
+      return false;
+    }
+    await fs.rm(backup, { recursive: true, force: true });
+    dirHashCache.delete(target);
+    return true;
   },
 });
 

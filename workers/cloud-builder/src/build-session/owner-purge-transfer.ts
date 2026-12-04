@@ -23,7 +23,7 @@ import {
 import {
   WORLD_BLOB_BATCH_MAX_BYTES,
   WORLD_BLOB_BATCH_MAX_WIRE_BYTES,
-  WORLD_FILE_LIMIT_BYTES,
+  WORLD_STAGED_FILE_LIMIT_BYTES,
   type WorldListingEntry,
 } from "../world/types.js";
 import {
@@ -662,7 +662,7 @@ export const handleWorldRoute = async (
       !request.body ||
       !Number.isSafeInteger(size) ||
       size <= WORLD_BLOB_BATCH_MAX_BYTES ||
-      size > WORLD_FILE_LIMIT_BYTES
+      size > WORLD_STAGED_FILE_LIMIT_BYTES
     ) {
       return json({ error: "Malformed world blob upload." }, 400);
     }

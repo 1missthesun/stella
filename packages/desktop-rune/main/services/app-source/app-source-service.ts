@@ -307,6 +307,8 @@ const staleAfterMs = () => UPSTREAM_STALE_MS + Math.floor(Math.random() * UPSTRE
 const AUTO_APPLY_QUIET_MS = 1_500;
 const AUTO_APPLY_RETRY_MS = 500;
 const AUTO_UPDATE_POLL_MS = 5_000;
+/** An automatic merge that keeps failing for a while shows Update and the clash, so the user can take it. */
+const AUTO_SHOWN_AFTER_FAILURES = 3;
 const RELAUNCH_STATE_HOLD_MS = 60_000;
 const SWAPS_BEFORE_RELOAD = 12;
 const RELOAD_WHEN_AWAY_POLL_MS = 30_000;
@@ -721,6 +723,12 @@ export class AppSourceService {
   private applyGen = 0;
   private resultUnusable: string | null = null;
   private wantTimer: NodeJS.Timeout | null = null;
+  /**
+   * A wanted entry's try is being judged or run. Its awaits let state publications in, and each considers the wanted
+   * entries again: without this a second try of the same entry started beside the first (2026-12-01, a merged update
+   * applied twice at once; the second failed on the draft the first had just taken).
+   */
+  private wantRunning = false;
   /** Temporary failures in a row of each wanted entry (`version:`/`draft:` label), for its backoff. */
   private readonly wantRetry = new Map<string, number>();
   private versionReady: string | null = null;
@@ -3479,6 +3487,8 @@ export class AppSourceService {
         [`version:${version}`],
       );
       if (!ready) preparing = this.preparer.progressFor(head, target.tip);
+      // A clash being merged for an automatic update shows nothing: Update appears once it is ready to go in.
+      if (preparing?.merge && this.autoUpdateOn()) preparing = null;
       const record = await this.preparer.peek(head, target.tip);
       if (record) void this.shareResult(version, head, record);
       if (ready && record?.plan?.kind === "conflict" && !record.to) {
@@ -3528,21 +3538,27 @@ export class AppSourceService {
         ? draft.name === mergeDraftName(versionTip)
         : isUpdateDraft(draft.name),
     );
-    const autoReady =
+    const autoWanted =
       version !== null &&
-      (updateDraft !== undefined || this.versionReady === version) &&
       intent.wanted.some((entry) => entry.kind === "version" && entry.version === version && entry.auto);
+    const autoReady = autoWanted && (updateDraft !== undefined || this.versionReady === version);
     if (versionTip || updateDraft) {
       const agentId =
         updateDraft?.agentId ??
         (pending?.from === "upstream" ? pending.agent?.threadId : undefined);
+      const adding = merging === "upstream" || (wantedVersion && !autoReady);
+      const clash = conflicts && !updateDraft && merging !== "upstream" && !wantedVersion ? conflicts : undefined;
+      // Nobody asked for it here: an automatic update is merging it, or is about to. It shows once it can go in, or
+      // once the automatic update gave up on it (then Update and the clash are shown, for the user to take it).
+      const byItself = adding ? autoWanted : clash !== undefined && this.autoMergesSoon(version, intent);
       offered.push({
         kind: "version",
         key: `version:${versionTip ?? updateDraft!.sha}`,
-        adding: merging === "upstream" || (wantedVersion && !autoReady),
+        adding,
         ...(updateDraft ? { draft: updateDraft.name } : {}),
         ...(agentId ? { agentId } : {}),
-        ...(conflicts && !updateDraft && merging !== "upstream" && !wantedVersion ? { conflicts } : {}),
+        ...(clash ? { conflicts: clash } : {}),
+        ...(byItself ? { byItself: true as const } : {}),
       });
     }
     this.readyMergeDrafts = new Set(
@@ -4373,7 +4389,7 @@ export class AppSourceService {
   }
 
   private considerWanted(state: AppSourceState) {
-    if (this.wantTimer || this.disposed || state.busy || state.merging) return;
+    if (this.wantTimer || this.wantRunning || this.disposed || state.busy || state.merging) return;
     const intent = this.intent;
     if (!intent || intent.wanted.length === 0) return;
     // Called with what an automatic moment was judged on (see `TakeSource.approved`).
@@ -4445,6 +4461,15 @@ export class AppSourceService {
     const lands = auto || unasked ? applies : null;
     const attempt = async () => {
       this.wantTimer = null;
+      if (this.wantRunning) return;
+      this.wantRunning = true;
+      try {
+        await tryOnce();
+      } finally {
+        this.wantRunning = false;
+      }
+    };
+    const tryOnce = async () => {
       if (this.disposed || this.state.merging) return;
       if (auto && !this.autoUpdateOn()) return;
       let approved: string | null | undefined;
@@ -4545,6 +4570,18 @@ export class AppSourceService {
     const wait = Math.max(0, (this.autoRetry.get(version)?.at ?? 0) - steadyNow());
     this.autoUpdateTimer = setTimeout(() => this.runAutoUpdate(version), wait);
     this.autoUpdateTimer.unref?.();
+  }
+
+  /** An automatic update will start merging `version` by itself (see `considerAutoUpdate`), and hasn't given up on it. */
+  private autoMergesSoon(version: string | null, intent: UpdateIntent) {
+    return (
+      version !== null &&
+      version === this.autoVersion &&
+      this.autoUpdateOn() &&
+      intent.wanted.length === 0 &&
+      !intent.autoDone.includes(version) &&
+      (this.autoRetry.get(version)?.failures ?? 0) < AUTO_SHOWN_AFTER_FAILURES
+    );
   }
 
   private autoOffer(version: string) {
@@ -4688,6 +4725,8 @@ export class AppSourceService {
       });
     }
     this.autoTaking = null;
+    // A failure can end `byItself` (given up, or failed too often): the next state shows Update for the user.
+    if (!result.ok) void this.refresh();
     this.considerAutoUpdate(this.state);
   }
 

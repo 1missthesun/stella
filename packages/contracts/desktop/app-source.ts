@@ -19,6 +19,11 @@ export type AppSourceWaiting =
       draft?: string;
       agentId?: string;
       conflicts?: AppSourceConflicts;
+      /**
+       * Stella is merging this version in by itself (an automatic update whose changes clash with this computer's):
+       * nothing is shown for it until the merge is done and it is ready to go in.
+       */
+      byItself?: true;
     }
   | {
       kind: "draft";
@@ -61,6 +66,8 @@ export type AppSourcePreparing = {
   since: number;
   started: number;
   expectMs: number;
+  /** This preparation merges changes that clash with this computer's. */
+  merge?: true;
 };
 
 /** How far `preparing` is at `now`, 0–1: inside its step, never reaching the step's end. */

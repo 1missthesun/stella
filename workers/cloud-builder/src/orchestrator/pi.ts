@@ -166,7 +166,17 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   private agentSparePreparedAt = 0;
   private agentSpareIneligibleUntil = 0;
 
-  /** False while the owner's last ask showed they may not have a spare agent container (plan, or no recent agent). */
+  /** Bumped by each ask and each task start, so an older ask's answer never overrides a newer state. */
+  private agentSpareGeneration = 0;
+
+  /** A task just started (in this chat): the next message may ask for a spare again (none boots now). */
+  protected resetAgentSpareThrottle(): void {
+    this.agentSpareGeneration += 1;
+    this.agentSpareIneligibleUntil = 0;
+    this.agentSparePreparedAt = 0;
+  }
+
+  /** False while the owner's last ask showed they may not have a spare agent container (plan, or no recent task). */
   protected agentSpareMayBeEligible(): boolean {
     return Date.now() >= this.agentSpareIneligibleUntil;
   }
@@ -174,8 +184,9 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   /**
    * Boots the owner's spare agent container for an orchestrator that runs here without a container of its own
    * (pi), so its next cloud task starts in a running container, as a Claude Code orchestrator's prewarm does.
-   * At most once a minute (the spare stays awake for minutes after each), and an owner who may not have one (no
-   * cloud task lately) is asked again only after a while.
+   * At most once a minute (the spare stays awake for minutes after each). Typing in a chat whose owner may not have
+   * one (no cloud task lately) asks again only after a while; the user's own message always asks, since a task they
+   * started anywhere (another chat, a Claude Code child) makes them eligible without this chat knowing.
    */
   protected prepareAgentSpareFor(
     ownerId: string,
@@ -184,15 +195,19 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   ): void {
     const now = Date.now();
     if (!conversationId) return;
-    if (!this.agentSpareMayBeEligible()) return;
+    if (source === "pi_composer" && !this.agentSpareMayBeEligible()) return;
     if (now - this.agentSparePreparedAt < AGENT_SPARE_PREPARE_INTERVAL_MS) return;
     this.agentSparePreparedAt = now;
+    const generation = ++this.agentSpareGeneration;
     const startedAt = performance.now();
     this.ctx.waitUntil(
       prepareOrchestratorAgentSpare({ env: this.env, ownerId, conversationId, source }).then((result) => {
-        if (result.eligible === false || result.status === 403 || result.status === 409) {
+        // A task that started meanwhile (resetAgentSpareThrottle) outranks this older answer.
+        const current = generation === this.agentSpareGeneration;
+        if (current && (result.eligible === false || result.status === 403 || result.status === 409)) {
           this.agentSpareIneligibleUntil = Date.now() + AGENT_SPARE_INELIGIBLE_RECHECK_MS;
-        } else if (!result.ok) {
+          this.agentSparePreparedAt = 0;
+        } else if (current && !result.ok) {
           this.agentSparePreparedAt = 0;
         }
         log("info", "orchestrator_agent_spare_requested", {
@@ -225,7 +240,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       })
       .catch(() => null);
     if (claimed) {
-      this.agentSparePreparedAt = 0;
+      this.resetAgentSpareThrottle();
       log("info", "agent_spare_claimed", {
         conversationId: owner.conversationId,
         threadId,
@@ -412,11 +427,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           },
           claimAgentSpare: (owner, threadId, holder) =>
             this.claimPiAgentSpare(owner, threadId, holder),
-          afterContainerSlotAcquired: () => {
-            // The owner just started a task, so their next turn may boot a spare again (no spare boots now).
-            this.agentSpareIneligibleUntil = 0;
-            this.agentSparePreparedAt = 0;
-          },
+          afterContainerSlotAcquired: () => this.resetAgentSpareThrottle(),
           agentStarted: (event) =>
             this.publishAgentLifecycleCard(event.turnId, Date.now(), {
               type: "agent-lifecycle",

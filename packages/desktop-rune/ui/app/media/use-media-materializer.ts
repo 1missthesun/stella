@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react"
 import { useBackendView } from "@/platform/backend/use-backend-view"
 import type { MediaJob } from "@stella/contracts/backend/media"
-import { storedMediaModel } from "@stella/contracts/media-models"
+import { mediaModel } from "@stella/contracts/media-models"
 import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state"
 import type {
   DisplayPayload,
@@ -123,7 +123,7 @@ export const useMediaMaterializer = ({
             kind: "media",
             asset,
             jobId: job.jobId,
-            madeBy: storedMediaModel(job.model)?.name ?? job.model,
+            madeBy: mediaModel(job.model)?.name ?? job.model,
             ...(typeof job.input.prompt === "string"
               ? { prompt: job.input.prompt }
               : {}),

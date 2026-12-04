@@ -121,6 +121,7 @@ type LinuxScopeHost = {
   runtimeDir: string;
   slice: string;
   sliceCgroup: string;
+  selfCgroup: string;
   memoryMax: number;
   swapMax: number | null;
 };
@@ -190,6 +191,7 @@ const detectLinuxScopeHost = (): LinuxScopeHost | null => {
     runtimeDir,
     slice,
     sliceCgroup,
+    selfCgroup: cgroup,
     memoryMax: byteOverride(MEMORY_MAX_ENV) ?? Math.floor(totalMemory * MEMORY_MAX_SHARE),
     swapMax: byteOverride(SWAP_MAX_ENV) ?? (swapTotal && swapTotal > 0 ? Math.floor(swapTotal * SWAP_MAX_SHARE) : null),
   };
@@ -426,10 +428,19 @@ const GATED_LAUNCH_SCRIPT = [
   `exec "$@"`,
 ].join("\n");
 
+const EXEC_CACHE_TTL_MS = 5_000;
+const executableFileCache = new Map<string, number>();
+
 const isExecutableFile = (file: string) => {
+  const now = performance.now();
+  const cachedUntil = executableFileCache.get(file);
+  if (cachedUntil !== undefined && now < cachedUntil) return true;
   try {
     accessSync(file, fsConstants.X_OK);
-    return statSync(file).isFile();
+    if (!statSync(file).isFile()) return false;
+    if (executableFileCache.size >= 64) executableFileCache.clear();
+    executableFileCache.set(file, now + EXEC_CACHE_TTL_MS);
+    return true;
   } catch {
     return false;
   }
@@ -728,7 +739,7 @@ export const adoptContainedProcess = (containment: TaskContainment, pid: number 
   }
   if (containment.kind === "linux-scope" && containment.holder) {
     raiseOomScore(pid);
-    containment.moved = settleClaimedScope(containment, pid, readCgroup("self")).catch(() => false);
+    containment.moved = settleClaimedScope(containment, pid, containment.host.selfCgroup).catch(() => false);
     return;
   }
   if (containment.kind === "linux-scope") {
@@ -742,7 +753,7 @@ export const adoptContainedProcess = (containment: TaskContainment, pid: number 
       openGate(gate);
     };
     const cancelReleaseTimer = gate ? forkDelayed(GATE_RELEASE_MS, release) : undefined;
-    containment.moved = moveIntoScope(containment, pid, readCgroup("self"), release).catch(() => {
+    containment.moved = moveIntoScope(containment, pid, containment.host.selfCgroup, release).catch(() => {
       release();
       return false;
     });

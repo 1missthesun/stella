@@ -2,7 +2,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { spawn } from "child_process";
 import type { ToolContext, ToolResult } from "./types.js";
-import { resolveRipgrepPath } from "./ripgrep.js";
+import { invalidateRipgrepPathCache, resolveRipgrepPath } from "./ripgrep.js";
 import {
   expandHomePath,
   toolContextHome,
@@ -14,43 +14,39 @@ import {
 } from "./utils.js";
 import { isBlockedPath } from "./command-safety.js";
 
-const runRipgrep = async (
+const spawnRipgrepOnce = (
+  ripgrepPath: string,
   args: string[],
   cwd: string,
-  context?: ToolContext,
   timeoutMs?: number,
-) => {
-  return new Promise<{
+) =>
+  new Promise<{
     ok: boolean;
     matched: boolean;
     output: string;
     error?: string;
-  }>(async (resolve) => {
-    const ripgrepPath = await resolveRipgrepPath(context).catch((error) =>
-      error instanceof Error ? null : null,
-    );
-    if (!ripgrepPath) {
-      resolve({
-        ok: false,
-        matched: false,
-        output: "",
-        error: "ripgrep is unavailable",
-      });
-      return;
-    }
+    enoent?: boolean;
+  }>((resolve) => {
     const child = spawn(ripgrepPath, args, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-    let stdout = "";
-    let stderr = "";
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
     let settled = false;
+    const decode = (chunks: Buffer[]) =>
+      chunks.length === 0
+        ? ""
+        : chunks.length === 1
+          ? chunks[0]!.toString("utf8")
+          : Buffer.concat(chunks).toString("utf8");
     const finish = (result: {
       ok: boolean;
       matched: boolean;
       output: string;
       error?: string;
+      enoent?: boolean;
     }) => {
       if (settled) return;
       settled = true;
@@ -63,41 +59,78 @@ const runRipgrep = async (
           finish({
             ok: false,
             matched: false,
-            output: stdout,
+            output: decode(stdoutChunks),
             error: `ripgrep probe timed out after ${timeoutMs}ms`,
           });
         }, timeoutMs)
       : null;
 
-    child.stdout.on("data", (data) => {
-      stdout += data.toString();
+    child.stdout.on("data", (data: Buffer) => {
+      stdoutChunks.push(data);
     });
-    child.stderr.on("data", (data) => {
-      stderr += data.toString();
+    child.stderr.on("data", (data: Buffer) => {
+      stderrChunks.push(data);
     });
-    child.on("error", (error) => {
+    child.on("error", (error: NodeJS.ErrnoException) => {
       finish({
         ok: false,
         matched: false,
         output: "",
         error: error.message,
+        enoent: error.code === "ENOENT",
       });
     });
     child.on("close", (code) => {
       if (code === 0) {
-        finish({ ok: true, matched: true, output: stdout });
+        finish({ ok: true, matched: true, output: decode(stdoutChunks) });
       } else if (code === 1) {
         finish({ ok: true, matched: false, output: "" });
       } else {
         finish({
           ok: false,
           matched: false,
-          output: stdout,
-          error: stderr || `rg exited ${code}`,
+          output: decode(stdoutChunks),
+          error: decode(stderrChunks) || `rg exited ${code}`,
         });
       }
     });
   });
+
+const runRipgrep = async (
+  args: string[],
+  cwd: string,
+  context?: ToolContext,
+  timeoutMs?: number,
+): Promise<{
+  ok: boolean;
+  matched: boolean;
+  output: string;
+  error?: string;
+}> => {
+  let ripgrepPath = await resolveRipgrepPath(context).catch(() => null);
+  if (!ripgrepPath) {
+    return {
+      ok: false,
+      matched: false,
+      output: "",
+      error: "ripgrep is unavailable",
+    };
+  }
+  let result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs);
+  if (result.enoent) {
+    invalidateRipgrepPathCache();
+    ripgrepPath = await resolveRipgrepPath(context).catch(() => null);
+    if (!ripgrepPath) {
+      return {
+        ok: false,
+        matched: false,
+        output: "",
+        error: "ripgrep is unavailable",
+      };
+    }
+    result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs);
+  }
+  return result;
 };
 
 const regexMetaPattern = /[.*+?^${}()|[\]\\]/;
@@ -130,14 +163,13 @@ const buildZeroMatchHint = async (args: {
   caseInsensitive: boolean;
   context?: ToolContext;
 }): Promise<string | null> => {
-  const hints: string[] = [];
-  const runProbe = async (
+  const runProbe = (
     overrides: Pick<
       Parameters<typeof buildProbeArgs>[0],
       "caseInsensitive" | "literal" | "hidden"
     >,
   ) =>
-    await runRipgrep(
+    runRipgrep(
       buildProbeArgs({
         pattern: args.pattern,
         basePath: args.basePath,
@@ -150,36 +182,52 @@ const buildZeroMatchHint = async (args: {
       5_000,
     );
 
+  const probes: Array<Promise<{ hint: string } | null>> = [];
+
   if (!args.caseInsensitive) {
-    const result = await runProbe({ caseInsensitive: true });
-    if (result.ok && result.matched) {
-      hints.push(
-        "A case-insensitive search does match; retry with case_insensitive=true or correct the casing.",
-      );
-    }
+    probes.push(
+      runProbe({ caseInsensitive: true }).then((result) =>
+        result.ok && result.matched
+          ? {
+              hint: "A case-insensitive search does match; retry with case_insensitive=true or correct the casing.",
+            }
+          : null,
+      ),
+    );
   }
 
   if (regexMetaPattern.test(args.pattern)) {
-    const result = await runProbe({
-      caseInsensitive: args.caseInsensitive,
-      literal: true,
-    });
-    if (result.ok && result.matched) {
-      hints.push(
-        "The literal text does match; escape regular-expression metacharacters in the pattern.",
-      );
-    }
-  }
-
-  const hiddenResult = await runProbe({
-    caseInsensitive: args.caseInsensitive,
-    hidden: true,
-  });
-  if (hiddenResult.ok && hiddenResult.matched) {
-    hints.push(
-      "The pattern exists only in hidden or ignored files; search the relevant hidden path explicitly.",
+    probes.push(
+      runProbe({
+        caseInsensitive: args.caseInsensitive,
+        literal: true,
+      }).then((result) =>
+        result.ok && result.matched
+          ? {
+              hint: "The literal text does match; escape regular-expression metacharacters in the pattern.",
+            }
+          : null,
+      ),
     );
   }
+
+  probes.push(
+    runProbe({
+      caseInsensitive: args.caseInsensitive,
+      hidden: true,
+    }).then((result) =>
+      result.ok && result.matched
+        ? {
+            hint: "The pattern exists only in hidden or ignored files; search the relevant hidden path explicitly.",
+          }
+        : null,
+    ),
+  );
+
+  const settled = await Promise.all(probes);
+  const hints = settled
+    .filter((entry): entry is { hint: string } => entry !== null)
+    .map((entry) => entry.hint);
 
   return hints.length > 0 ? hints.join(" ") : null;
 };
@@ -280,8 +328,9 @@ export const handleGrep = async (
     return { error: "Path is outside the shared session workspace." };
   }
 
+  let baseStat: Awaited<ReturnType<typeof fs.stat>>;
   try {
-    await fs.access(basePath);
+    baseStat = await fs.stat(basePath);
   } catch {
     const similar = await findSimilarPaths(basePath);
     return {
@@ -293,7 +342,6 @@ export const handleGrep = async (
     };
   }
 
-  const baseStat = await fs.stat(basePath);
   const searchCwd = baseStat.isDirectory() ? basePath : path.dirname(basePath);
 
   const rgArgs: string[] = [];
@@ -347,10 +395,11 @@ export const handleGrep = async (
   }
   const results: string[] = [];
 
+  const globRegex = glob ? globToRegExp(toPosix(glob)) : null;
+
   for (const file of files) {
-    const rel = toPosix(path.relative(basePath, file));
-    if (glob) {
-      const globRegex = globToRegExp(toPosix(glob));
+    if (globRegex) {
+      const rel = toPosix(path.relative(basePath, file));
       if (!globRegex.test(rel)) continue;
     }
     try {

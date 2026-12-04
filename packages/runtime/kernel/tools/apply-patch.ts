@@ -251,9 +251,16 @@ const fuzzyChar = (ch: string): string => {
 };
 
 const fuzzyNormalize = (text: string): string => {
-  let out = "";
-  for (const ch of text.trim()) out += fuzzyChar(ch);
-  return out;
+  const trimmed = text.trim();
+  const len = trimmed.length;
+  for (let i = 0; i < len; i++) {
+    if (trimmed.charCodeAt(i) >= 0x80) {
+      let out = trimmed.slice(0, i);
+      for (const ch of trimmed.slice(i)) out += fuzzyChar(ch);
+      return out;
+    }
+  }
+  return trimmed;
 };
 
 const matchExact = (
@@ -267,66 +274,72 @@ const matchExact = (
   return true;
 };
 
-const matchTrimEnd = (
-  lines: string[],
-  pattern: string[],
-  at: number,
-): boolean => {
-  for (let j = 0; j < pattern.length; j++) {
-    if ((lines[at + j] ?? "").trimEnd() !== (pattern[j] ?? "").trimEnd()) {
-      return false;
-    }
-  }
-  return true;
-};
-
-const matchTrim = (lines: string[], pattern: string[], at: number): boolean => {
-  for (let j = 0; j < pattern.length; j++) {
-    if ((lines[at + j] ?? "").trim() !== (pattern[j] ?? "").trim()) {
-      return false;
-    }
-  }
-  return true;
-};
-
-const matchFuzzy = (
-  lines: string[],
-  pattern: string[],
-  at: number,
-): boolean => {
-  for (let j = 0; j < pattern.length; j++) {
-    if (
-      fuzzyNormalize(lines[at + j] ?? "") !== fuzzyNormalize(pattern[j] ?? "")
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
-
 const seekSequence = (
   lines: string[],
   pattern: string[],
   start: number,
   eof: boolean,
 ): number => {
-  if (pattern.length === 0) return start;
-  if (pattern.length > lines.length) return -1;
+  const patLen = pattern.length;
+  if (patLen === 0) return start;
+  if (patLen > lines.length) return -1;
 
-  const searchStart = eof ? lines.length - pattern.length : start;
-  const upper = lines.length - pattern.length;
+  const searchStart = eof ? lines.length - patLen : start;
+  const upper = lines.length - patLen;
+  const firstExact = pattern[0];
 
   for (let i = searchStart; i <= upper; i++) {
-    if (matchExact(lines, pattern, i)) return i;
+    if (lines[i] !== firstExact) continue;
+    let ok = true;
+    for (let j = 1; j < patLen; j++) {
+      if (lines[i + j] !== pattern[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i;
   }
+
+  const patTrimEnd = pattern.map((line) => line.trimEnd());
+  const firstTrimEnd = patTrimEnd[0]!;
   for (let i = searchStart; i <= upper; i++) {
-    if (matchTrimEnd(lines, pattern, i)) return i;
+    if ((lines[i] ?? "").trimEnd() !== firstTrimEnd) continue;
+    let ok = true;
+    for (let j = 1; j < patLen; j++) {
+      if ((lines[i + j] ?? "").trimEnd() !== patTrimEnd[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i;
   }
+
+  const patTrim = pattern.map((line) => line.trim());
+  const firstTrim = patTrim[0]!;
   for (let i = searchStart; i <= upper; i++) {
-    if (matchTrim(lines, pattern, i)) return i;
+    if ((lines[i] ?? "").trim() !== firstTrim) continue;
+    let ok = true;
+    for (let j = 1; j < patLen; j++) {
+      if ((lines[i + j] ?? "").trim() !== patTrim[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i;
   }
+
+  const patFuzzy = pattern.map(fuzzyNormalize);
+  const firstFuzzy = patFuzzy[0]!;
   for (let i = searchStart; i <= upper; i++) {
-    if (matchFuzzy(lines, pattern, i)) return i;
+    if (fuzzyNormalize(lines[i] ?? "") !== firstFuzzy) continue;
+    let ok = true;
+    for (let j = 1; j < patLen; j++) {
+      if (fuzzyNormalize(lines[i + j] ?? "") !== patFuzzy[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i;
   }
   return -1;
 };
@@ -533,12 +546,24 @@ const applyReplacements = (
   fileLines: string[],
   replacements: Replacement[],
 ): string[] => {
+  if (replacements.length === 0) return fileLines;
   const sorted = [...replacements].sort((a, b) => a.startIdx - b.startIdx);
-  for (let r = sorted.length - 1; r >= 0; r--) {
+  const out: string[] = [];
+  let cursor = 0;
+  for (let r = 0; r < sorted.length; r++) {
     const { startIdx, oldLen, newLines } = sorted[r]!;
-    fileLines.splice(startIdx, oldLen, ...newLines);
+    for (let i = cursor; i < startIdx; i++) {
+      out.push(fileLines[i]!);
+    }
+    for (let i = 0; i < newLines.length; i++) {
+      out.push(newLines[i]!);
+    }
+    cursor = startIdx + oldLen;
   }
-  return fileLines;
+  for (let i = cursor; i < fileLines.length; i++) {
+    out.push(fileLines[i]!);
+  }
+  return out;
 };
 
 const scopedWorkspaceRoot = (context?: ToolContext): string | undefined =>

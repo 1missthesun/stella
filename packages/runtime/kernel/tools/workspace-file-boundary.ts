@@ -437,10 +437,10 @@ export const statWorkspaceFileNoFollow = async (
   }
 };
 
-export const writeWorkspaceBytesNoFollow = async (
+const writeWorkspaceBytesInternal = async (
   filePath: string,
   workspaceRoot: string,
-  content: Uint8Array,
+  intended: Buffer,
   options: {
     exclusive?: boolean;
     hooks?: BoundaryHooks;
@@ -488,7 +488,6 @@ export const writeWorkspaceBytesNoFollow = async (
     }
   }
 
-  const intended = Buffer.from(content);
   try {
     if (
       options.expectedStat &&
@@ -516,9 +515,7 @@ export const writeWorkspaceBytesNoFollow = async (
     }
     await opened.handle.truncate(intended.length);
     const verification = await readBounded(opened.handle, intended.length);
-    const matches =
-      verification.byteLength === intended.byteLength &&
-      verification.every((value, index) => value === intended[index]);
+    const matches = verification.equals(intended);
     verification.fill(0);
     if (!matches) {
       throw new Error("Workspace file write verification failed.");
@@ -531,6 +528,24 @@ export const writeWorkspaceBytesNoFollow = async (
   }
 };
 
+export const writeWorkspaceBytesNoFollow = async (
+  filePath: string,
+  workspaceRoot: string,
+  content: Uint8Array,
+  options: {
+    exclusive?: boolean;
+    hooks?: BoundaryHooks;
+    owner?: WorkspaceFileOwner;
+    expectedStat?: WorkspaceFileIdentity;
+  } = {},
+): Promise<string> =>
+  writeWorkspaceBytesInternal(
+    filePath,
+    workspaceRoot,
+    Buffer.from(content),
+    options,
+  );
+
 export const writeWorkspaceFileNoFollow = async (
   filePath: string,
   workspaceRoot: string,
@@ -542,7 +557,7 @@ export const writeWorkspaceFileNoFollow = async (
     expectedStat?: WorkspaceFileIdentity;
   } = {},
 ): Promise<string> =>
-  writeWorkspaceBytesNoFollow(
+  writeWorkspaceBytesInternal(
     filePath,
     workspaceRoot,
     Buffer.from(content, "utf8"),

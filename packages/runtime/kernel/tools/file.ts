@@ -397,32 +397,50 @@ export const handleRead = async (
     const content = opened.bytes.toString("utf8");
     const offset = Number(args.offset ?? 1);
     const limit = Number(args.limit ?? 2000);
-    const rawLines = normalizeToLF(content).split("\n");
-    const displayLines = normalizeToLF(
-      sanitizeToolVisibleText(content, { codeFile: true }),
-    ).split("\n");
+    const hasCr = content.indexOf("\r") !== -1;
+    const rawNormalized = hasCr ? normalizeToLF(content) : content;
+    const rawLines = rawNormalized.split("\n");
+    const sanitized = sanitizeToolVisibleText(content, { codeFile: true });
+    const sanitizedSame = sanitized === content;
+    const displayLines = sanitizedSame
+      ? rawLines
+      : normalizeToLF(sanitized).split("\n");
     const formatted = formatWithHashLines(
       rawLines,
       displayLines,
       offset,
       limit,
     );
-    const totalLines = content.split("\n").length;
     const startLine = Math.max(1, Number.isFinite(offset) ? offset : 1);
     const safeLimit = Math.max(0, Number.isFinite(limit) ? limit : 2000);
-    const servedEveryLine =
-      startLine === 1 &&
-      safeLimit >= totalLines &&
-      !content.split("\n").some((line) => line.length > 2000);
+    let servedEveryLine = false;
+    if (startLine === 1) {
+      if (!hasCr) {
+        if (safeLimit >= rawLines.length) {
+          servedEveryLine = true;
+          for (let i = 0; i < rawLines.length; i++) {
+            if (rawLines[i]!.length > 2000) {
+              servedEveryLine = false;
+              break;
+            }
+          }
+        }
+      } else {
+        const contentLines = content.split("\n");
+        if (safeLimit >= contentLines.length) {
+          servedEveryLine = !contentLines.some((line) => line.length > 2000);
+        }
+      }
+    }
+    const linesEqual =
+      sanitizedSame ||
+      (rawLines.length === displayLines.length &&
+        rawLines.every((line, index) => line === displayLines[index]));
     const grantWholeRead = recordMemoryRead(
       context,
       textFilePath,
       content,
-      servedEveryLine &&
-        rawLines.length === displayLines.length &&
-        rawLines.every((line, index) => line === displayLines[index])
-        ? formatted.body
-        : null,
+      servedEveryLine && linesEqual ? formatted.body : null,
     );
     if (isSkillInstructionPath(textFilePath) && servedEveryLine) {
       recordFullSkillRead({

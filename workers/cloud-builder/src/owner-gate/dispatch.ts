@@ -120,6 +120,7 @@ export abstract class OwnerGateDispatch extends OwnerGateDeviceSockets {
       return { applied: false, row: this.dispatchRow(row.dispatch_id) ?? row };
     }
     const columns = Object.keys(patch) as Array<keyof DispatchPatch>;
+    // sql-binds: one value per DispatchPatch column, plus 4
     const next = this.ctx.storage.sql
       .exec<DispatchRow>(
         `UPDATE dispatches SET ${[

@@ -699,6 +699,7 @@ const transitionRun = (
   const entries = Object.entries(fields);
   const nextActiveFireId = to.kind === "firing" ? to.fireId : to.retryFireId;
   const nextFireStartedAt = to.kind === "firing" ? to.startedAt : null;
+  // sql-binds: one value per schedules column being set, plus 9
   ctx.db.run(
     `UPDATE schedules SET run_state = ?, active_fire_id = ?, fire_started_at = ?,
             ${entries.map(([column]) => `${column} = ?, `).join("")}updated_at = ?
@@ -854,6 +855,7 @@ const watchBundle = (ctx: OwnerContext): WatchBundleSource => ({
     const scripts = new Map<string, string>();
     for (let at = 0; at < scheduleIds.length; at += 50) {
       const ids = scheduleIds.slice(at, at + 50);
+      // sql-binds: at most 50 ids per batch
       for (const row of ctx.db.all<{ schedule_id: string; script: string | null }>(
         `SELECT schedule_id, script FROM schedules WHERE schedule_id IN (${ids.map(() => "?").join(", ")})`,
         ...ids,
@@ -1580,6 +1582,7 @@ const createSchedule = async (
         updated_at: ctx.now,
       };
       const columns = Object.keys(row) as (keyof Row)[];
+      // sql-binds: one value per schedules column
       ctx.db.run(
         `INSERT INTO schedules (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
         ...columns.map((column) => row[column]),
@@ -2405,6 +2408,7 @@ const pushReminder = async (ctx: OwnerContext, fire: FireRow): Promise<{ settled
       const slice = dueTokens.slice(offset, offset + REMINDER_PUSH_BATCH_ROWS);
       const placeholders: string[] = [];
       const params: (string | number)[] = [];
+      // sql-binds: REMINDER_PUSH_BATCH_ROWS (15) rows x 5 values = 75
       slice.forEach((entry, index) => {
         const position = offset + index;
         const outcome = sent.replyLost ? "unknown" : (sent.outcomes[position] ?? "failed");
@@ -3870,6 +3874,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
       if (part) parts.push(part);
     }
     if (doneIds.length > 0) {
+      // sql-binds: at most EVENTS_PER_FIRE (20) events, plus 1
       ctx.db.run(
         `UPDATE schedule_events SET state = 'done', payload_json = NULL
           WHERE schedule_id = ? AND event_id IN (${doneIds.map(() => "?").join(", ")})`,

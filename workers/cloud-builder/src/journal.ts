@@ -898,6 +898,7 @@ export class Journal {
 
   private currentBootstrapMeta(): { epoch: number } | null {
     try {
+      // sql-binds: the fixed CURRENT_SCHEMA_OBJECT_NAMES list
       const row = this.sql
         .exec<{ schema_version: number; epoch: number; object_count: number }>(
           `SELECT meta.schema_version, meta.epoch,
@@ -1045,6 +1046,7 @@ export class Journal {
     const limit = historySearchLimit(options);
     const where = [`journal_fts MATCH ?`];
     const params: SqlStorageValue[] = [match];
+    // sql-binds: each history-search kind at most once (historySearchKinds dedupes), plus 3 values
     if (kinds.length > 0) {
       where.push(`role IN (${kinds.map(() => "?").join(", ")})`);
       params.push(...kinds);
@@ -1284,6 +1286,7 @@ export class Journal {
         seq,
         ...Object.values(columns),
       ];
+      // sql-binds: one value per journal column
       this.sql.exec(
         `INSERT INTO journal (${names.join(", ")}) VALUES (${names
           .map(() => "?")
@@ -1807,7 +1810,8 @@ export class Journal {
     }>;
     more: boolean;
   } {
-    const placeholders = args.excludeWriters.map(() => "?").join(", ");
+    // One bound JSON list, however many writers are left out (Durable Object SQLite allows 100 values a statement).
+    const excluded = args.excludeWriters.length > 0 ? [JSON.stringify(args.excludeWriters)] : [];
     const selected = this.sql
       .exec<{
         seq: number;
@@ -1818,11 +1822,11 @@ export class Journal {
       }>(
         `SELECT seq, role, hidden, payload_json, spill_key FROM journal
           WHERE seq > ? AND seq < ? AND kind = 'message' AND model_skip = 0
-            ${args.excludeWriters.length > 0 ? `AND writer NOT IN (${placeholders})` : ""}
+            ${excluded.length > 0 ? "AND writer NOT IN (SELECT value FROM json_each(?))" : ""}
           ORDER BY seq DESC LIMIT ?`,
         args.afterSeq,
         args.beforeSeq,
-        ...args.excludeWriters,
+        ...excluded,
         args.limit + 1,
       )
       .toArray();

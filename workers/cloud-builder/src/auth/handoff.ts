@@ -434,6 +434,7 @@ export const stellaHandoff = (config: HandoffConfig) => {
 
   const linkRows = async (requestIds: string[]): Promise<Map<string, LinkRow>> => {
     if (requestIds.length === 0) return new Map();
+    // sql-binds: at most MAX_STATUS_ATTEMPT_IDS + 1 (9) ids; linkStatus caps the list
     const { results } = await db()
       .prepare(`SELECT * FROM auth_link_requests WHERE request_id IN (${requestIds.map(() => "?").join(", ")})`)
       .bind(...requestIds)

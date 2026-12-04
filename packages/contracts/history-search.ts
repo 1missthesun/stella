@@ -149,7 +149,8 @@ export const historySearchOptions = (value: unknown): HistorySearchOptions => {
 };
 
 export const historySearchKinds = (options: HistorySearchOptions): HistorySearchKind[] => {
-  const kinds = (options.kinds ?? []).filter((kind): kind is HistorySearchKind =>
+  // Each kind once: the backend binds one SQL value per kind, and a repeated kind changes nothing.
+  const kinds = [...new Set(options.kinds ?? [])].filter((kind): kind is HistorySearchKind =>
     (HISTORY_SEARCH_KINDS as readonly string[]).includes(kind),
   );
   if ((options.kinds?.length ?? 0) > 0 && kinds.length === 0) {

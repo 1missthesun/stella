@@ -366,6 +366,7 @@ const ensureAccount = (db: OwnerDb, now: number): AccountRow => {
   if (row) return row;
   const created = defaultAccount(now);
   const columns = Object.keys(created);
+  // sql-binds: one value per billing_account column
   db.run(
     `INSERT INTO billing_account (id, ${columns.join(", ")}) VALUES (1, ${columns.map(() => "?").join(", ")})`,
     ...columns.map((column) => created[column as keyof AccountRow]),
@@ -376,6 +377,7 @@ const ensureAccount = (db: OwnerDb, now: number): AccountRow => {
 const updateAccount = (db: OwnerDb, fields: Partial<AccountRow>): void => {
   const entries = Object.entries(fields);
   if (entries.length === 0) return;
+  // sql-binds: one value per billing_account column
   db.run(
     `UPDATE billing_account SET ${entries.map(([column]) => `${column} = ?`).join(", ")} WHERE id = 1`,
     ...entries.map(([, value]) => value as number | string | null),

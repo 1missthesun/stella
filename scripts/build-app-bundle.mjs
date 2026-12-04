@@ -48,6 +48,9 @@ const fail = (message) => {
   console.error(`[app-bundle] ${message}`);
   process.exit(1);
 };
+const abort = (message) => {
+  throw new Error(message);
+};
 
 const tree = path.resolve(option("tree") || fail("Pass --tree <app-source tree>."));
 const outRoot = path.resolve(option("out") || fail("Pass --out <dir>."));
@@ -114,19 +117,63 @@ const appEnv = () => ({
 const run = (command, commandArgs, cwd, env = {}) => {
   const started = performance.now();
   const result = spawnSync(command, commandArgs, { cwd, stdio: "inherit", env: { ...appEnv(), ...env } });
-  if (result.status !== 0) fail(`${path.basename(command)} ${commandArgs.join(" ")} exited ${result.status}`);
+  if (result.status !== 0) abort(`${path.basename(command)} ${commandArgs.join(" ")} exited ${result.status}`);
   return seconds(started);
 };
-const runAsync = (command, commandArgs, cwd, env = {}) =>
-  new Promise((resolve) => {
-    const started = performance.now();
-    const child = spawn(command, commandArgs, { cwd, stdio: "inherit", env: { ...appEnv(), ...env } });
-    child.once("error", (error) => fail(`${path.basename(command)} ${commandArgs.join(" ")} failed: ${error.message}`));
-    child.once("close", (status) => {
-      if (status !== 0) fail(`${path.basename(command)} ${commandArgs.join(" ")} exited ${status}`);
-      resolve(seconds(started));
-    });
-  });
+const runParallel = async (tasks) => {
+  const controller = new AbortController();
+  const children = new Set();
+  let firstError = null;
+  const stopSiblings = () => {
+    if (controller.signal.aborted) return;
+    controller.abort();
+    for (const child of children) {
+      try {
+        child.kill();
+      } catch {}
+    }
+  };
+  const settled = await Promise.allSettled(
+    tasks.map(
+      ([command, commandArgs, cwd, env = {}]) =>
+        new Promise((resolve, reject) => {
+          const started = performance.now();
+          const child = spawn(command, commandArgs, { cwd, stdio: "inherit", env: { ...appEnv(), ...env } });
+          children.add(child);
+          let done = false;
+          const finish = (error) => {
+            if (done) return;
+            done = true;
+            children.delete(child);
+            if (error) {
+              firstError ??= error;
+              stopSiblings();
+              reject(error);
+            } else {
+              resolve(seconds(started));
+            }
+          };
+          if (controller.signal.aborted) {
+            try {
+              child.kill();
+            } catch {}
+          }
+          child.once("error", (error) =>
+            finish(new Error(`${path.basename(command)} ${commandArgs.join(" ")} failed: ${error.message}`)),
+          );
+          child.once("close", (status, signal) => {
+            if (status !== 0) {
+              finish(new Error(`${path.basename(command)} ${commandArgs.join(" ")} exited ${status ?? signal}`));
+            } else {
+              finish(null);
+            }
+          });
+        }),
+    ),
+  );
+  if (firstError) throw firstError;
+  return settled.map((entry) => entry.value);
+};
 
 // The published files, without git, packages or build outputs.
 const SKIPPED = new Set([".git", "node_modules", ".cache"]);
@@ -152,13 +199,15 @@ treeFiles.sort();
 // re-encode, which a first start does before hydration (the Windows tray icon): without it every
 // Windows first start from a bundle failed with "Cannot find module '@silvia-odwyer/photon-node'".
 const EARLY_PACKAGES = ["react", "react-reconciler", "scheduler", "@silvia-odwyer/photon-node"];
-// Stage 1 boots strictly in production mode (STELLA_LAUNCHER=1) and Stage 2 hydration replaces
-// node_modules with the full bun install, so development/profiling/react-server/type/doc files in
-// these temporary stubs are never loaded.
-const EARLY_SKIP = /(?:^|\/)(?:README\.md|unstable_(?:mock|post_task)\.js|react\.react-server\.js|jsx-(?:dev-)?runtime\.react-server\.js)$|\.(?:development|profiling|react-server(?:\.(?:production|development))?)\.js$|\.d\.ts$|(?:^|\/)cjs\/scheduler-unstable_(?:mock|post_task)\./;
+// Bun 1.4.4 `bun install` keeps plain workspace directories instead of replacing them with .bun
+// symlinks, so keep every runtime JS entrypoint/variant (including development builds) and skip
+// only docs and type declarations.
+const EARLY_SKIP = /(?:^|\/)README\.md$|\.d\.ts$/;
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-"));
 const app = path.join(work, "app");
+let archiveTmp = "";
+let failedMessage = "";
 try {
   log(`commit ${commit.slice(0, 12)}, ${treeFiles.length} files, ${platform}, backend ${backend}`);
   for (const relative of treeFiles) {
@@ -192,10 +241,10 @@ try {
 
   // Runtime bytecode (packages/desktop/dist/runtime-bytecode) and Rune boot bundles
   // (packages/desktop-rune/.cache/{host,ui}) have disjoint outputs, so build them together.
-  const [bytecodeSecs, bootSecs] = await Promise.all([
+  const [bytecodeSecs, bootSecs] = await runParallel([
     // Bytecode only: an install builds the AOT worker for its own computer, in place.
-    runAsync(process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force", "--no-aot"], app, { STELLA_BUN_PATH: process.execPath }),
-    runAsync(process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app),
+    [process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force", "--no-aot"], app, { STELLA_BUN_PATH: process.execPath }],
+    [process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app],
   ]);
   log(`built the runtime bytecode in ${bytecodeSecs}s and the Rune boot bundles in ${bootSecs}s`);
 
@@ -206,7 +255,7 @@ try {
   const { computeRuntimeSourceStamp } = await import(
     path.join(app, "packages", "runtime", "kernel", "shared", "runtime-bytecode.ts")
   );
-  if (current.stamp !== computeRuntimeSourceStamp(app)) fail("The runtime bytecode does not match the tree it was built from.");
+  if (current.stamp !== computeRuntimeSourceStamp(app)) abort("The runtime bytecode does not match the tree it was built from.");
   current.portable = { bunSha256: sha256File(process.execPath) };
   fs.writeFileSync(currentFile, `${JSON.stringify(current, null, 2)}\n`);
 
@@ -228,7 +277,7 @@ try {
       ],
       { cwd: app, encoding: "utf8", env: { ...process.env, GIT_INDEX_FILE: indexFile } },
     );
-    if (refreshed.status !== 0) fail(`The git index does not match the bundle's files:\n${refreshed.stdout}${refreshed.stderr}`);
+    if (refreshed.status !== 0) abort(`The git index does not match the bundle's files:\n${refreshed.stdout}${refreshed.stderr}`);
     log("refreshed the git index against the bundle's files");
   }
 
@@ -253,7 +302,7 @@ try {
   // sources, which a first start has no packages for yet.
   if (current.chunksDir !== undefined) {
     if (typeof current.chunksDir !== "string" || !/^chunks-[0-9a-f]+$/.test(current.chunksDir) || !fs.existsSync(path.join(bytecodeDir, current.chunksDir))) {
-      fail(`The runtime bytecode names chunks ${JSON.stringify(current.chunksDir)} that it didn't build.`);
+      abort(`The runtime bytecode names chunks ${JSON.stringify(current.chunksDir)} that it didn't build.`);
     }
     collect(`${BYTECODE_REL}/${current.chunksDir}`);
   }
@@ -273,7 +322,7 @@ try {
         return false;
       }
     });
-    if (!from) fail(`${name} does not resolve from the Rune host.`);
+    if (!from) abort(`${name} does not resolve from the Rune host.`);
     const real = path.dirname(fs.realpathSync(Bun.resolveSync(`${name}/package.json`, from)));
     resolved.set(name, real);
     const to = path.join(staging, "packages", "desktop-rune", "node_modules", name);
@@ -303,6 +352,7 @@ try {
   fs.writeFileSync(listFile, `${[...treeFiles, ...outputs.sort(), ...early.sort()].join("\n")}\n`);
   const file = `app-${platform}.tar.gz`;
   const archive = path.join(outDir, file);
+  archiveTmp = path.join(outDir, `.${file}.${process.pid}.tmp`);
   const started = performance.now();
   // COPYFILE_DISABLE keeps macOS's tar from adding AppleDouble (._*) files.
   const tarEnv = { ...process.env, COPYFILE_DISABLE: "1" };
@@ -315,13 +365,34 @@ try {
     stdio: ["ignore", "pipe", "inherit"],
     env: tarEnv,
   });
-  const tarExit = new Promise((resolve, reject) => {
-    tarProc.once("error", reject);
-    tarProc.once("close", (status) => resolve(status ?? 1));
+  const tarDone = new Promise((resolve) => {
+    let settled = false;
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      resolve(outcome);
+    };
+    tarProc.once("error", (error) => {
+      tarProc.stdout?.destroy(error);
+      finish({ code: null, signal: null, error });
+    });
+    tarProc.once("close", (code, signal) => finish({ code, signal, error: null }));
   });
-  await pipeline(tarProc.stdout, zlib.createGzip({ level: 9 }), fs.createWriteStream(archive));
-  const tarStatus = await tarExit;
-  if (tarStatus !== 0) fail(`tar -cf exited ${tarStatus}`);
+  const pipeErr = await pipeline(tarProc.stdout, zlib.createGzip({ level: 9 }), fs.createWriteStream(archiveTmp)).then(
+    () => null,
+    (error) => {
+      try {
+        tarProc.kill();
+      } catch {}
+      return error;
+    },
+  );
+  const tarExit = await tarDone;
+  if (tarExit.error) abort(`tar -cf failed: ${tarExit.error.message}`);
+  if (tarExit.code !== 0) abort(`tar -cf exited ${tarExit.code ?? tarExit.signal}`);
+  if (pipeErr) abort(`compressing ${file} failed: ${pipeErr instanceof Error ? pipeErr.message : String(pipeErr)}`);
+  fs.renameSync(archiveTmp, archive);
+  archiveTmp = "";
   const bytes = fs.statSync(archive).size;
   const count = treeFiles.length + outputs.length + early.length;
   const manifestFile = path.join(outDir, "app-bundle.json");
@@ -339,6 +410,10 @@ try {
   fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   log(`${file}: ${(bytes / 1e6).toFixed(1)} MB, ${count} files, packed in ${seconds(started)}s`);
   log(`wrote ${manifestFile}`);
+} catch (error) {
+  failedMessage = error instanceof Error ? error.message : String(error);
 } finally {
+  if (archiveTmp) fs.rmSync(archiveTmp, { force: true });
   fs.rmSync(work, { recursive: true, force: true });
 }
+if (failedMessage) fail(failedMessage);

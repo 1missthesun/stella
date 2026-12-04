@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { RUNE_INSTALL_FILTER } from "../packages/desktop/scripts/lib/install-set.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -173,76 +174,119 @@ const splitShards = (packages, count) => {
 
 const hasZstd =
   spawnSync("zstd", ["--version"], { stdio: "ignore" }).status === 0;
+let tmpSeq = 0;
 
 // --long=25 uses a 32 MiB match window (well within libzstd's default 128 MiB
 // decoder limit ZSTD_WINDOWLOG_LIMIT_DEFAULT=27, so Bun.zstdDecompress and
 // Windows/macOS/Linux tar decode it with zero extra flags) to capture cross-
 // file repetition across large packages (effect, pdfjs-dist, zod).
-const packShard = async (cacheDir, names, file, work, threads) => {
-  const list = `${file}.list`;
+const packShard = async (cacheDir, names, outDir, shardPrefix, work, threads, signal) => {
+  if (signal?.aborted) throw new Error(`packing ${shardPrefix} aborted`);
+  const seq = ++tmpSeq;
+  const list = path.join(work, `${shardPrefix}.${process.pid}.${seq}.list`);
+  const tmpFile = path.join(outDir, `.${shardPrefix}.${process.pid}.${seq}.tar.zst.tmp`);
   fs.writeFileSync(list, `${names.join("\n")}\n`);
   const tarArgs = ["-cf", "-", "-C", cacheDir, "-T", list];
   if (process.platform === "darwin") tarArgs.unshift("--no-mac-metadata");
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
+  let committed = false;
   try {
     if (hasZstd) {
-      await new Promise((resolve, reject) => {
-        const tar = spawn("tar", tarArgs, {
+      const tar = spawn("tar", tarArgs, {
+        env,
+        stdio: ["ignore", "pipe", "inherit"],
+        cwd: work,
+      });
+      const zstd = spawn(
+        "zstd",
+        ["-q", "-f", "-19", "--long=25", `-T${threads}`, "-o", tmpFile],
+        {
           env,
-          stdio: ["ignore", "pipe", "inherit"],
+          stdio: ["pipe", "ignore", "inherit"],
           cwd: work,
+        },
+      );
+      const killBoth = () => {
+        try {
+          tar.kill();
+        } catch {}
+        try {
+          zstd.kill();
+        } catch {}
+      };
+      const waitChild = (child, onFail) =>
+        new Promise((resolve) => {
+          let settled = false;
+          const finish = (outcome) => {
+            if (settled) return;
+            settled = true;
+            if (outcome.error || outcome.code !== 0) onFail(outcome);
+            resolve(outcome);
+          };
+          child.once("error", (error) => finish({ code: null, signal: null, error }));
+          child.once("close", (code, sig) => finish({ code, signal: sig, error: null }));
         });
-        const zstd = spawn(
-          "zstd",
-          ["-q", "-f", "-19", "--long=25", `-T${threads}`, "-o", file],
-          {
-            env,
-            stdio: ["pipe", "ignore", "inherit"],
-            cwd: work,
+      const onAbort = () => {
+        killBoth();
+        tar.stdout?.destroy(new Error(`packing ${shardPrefix} aborted`));
+        zstd.stdin?.destroy();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const tarDone = waitChild(tar, () => {
+        try {
+          zstd.kill();
+        } catch {}
+        zstd.stdin?.destroy();
+      });
+      const zstdDone = waitChild(zstd, () => {
+        try {
+          tar.kill();
+        } catch {}
+        tar.stdout?.destroy();
+      });
+      try {
+        const pipeErr = await pipeline(tar.stdout, zstd.stdin).then(
+          () => null,
+          (error) => {
+            killBoth();
+            return error;
           },
         );
-        tar.stdout.pipe(zstd.stdin);
-        let tarCode = null;
-        let zstdCode = null;
-        let failed = false;
-        const finish = () => {
-          if (failed || tarCode === null || zstdCode === null) return;
-          if (tarCode !== 0 || zstdCode !== 0 || !fs.existsSync(file)) {
-            failed = true;
-            reject(new Error(`packing ${path.basename(file)} failed (tar=${tarCode}, zstd=${zstdCode})`));
-          } else {
-            resolve();
-          }
-        };
-        const onError = (error) => {
-          if (failed) return;
-          failed = true;
-          tar.kill();
-          zstd.kill();
-          reject(error);
-        };
-        tar.once("error", onError);
-        zstd.once("error", onError);
-        tar.once("close", (code) => {
-          tarCode = code ?? 1;
-          finish();
-        });
-        zstd.once("close", (code) => {
-          zstdCode = code ?? 1;
-          finish();
-        });
-      });
+        const [tarExit, zstdExit] = await Promise.all([tarDone, zstdDone]);
+        if (signal?.aborted) throw new Error(`packing ${shardPrefix} aborted`);
+        if (tarExit.error) throw new Error(`tar for ${shardPrefix} failed: ${tarExit.error.message}`);
+        if (zstdExit.error) throw new Error(`zstd for ${shardPrefix} failed: ${zstdExit.error.message}`);
+        if (tarExit.code !== 0 || zstdExit.code !== 0 || !fs.existsSync(tmpFile)) {
+          throw new Error(
+            `packing ${shardPrefix} failed (tar=${tarExit.code ?? tarExit.signal}, zstd=${zstdExit.code ?? zstdExit.signal})`,
+          );
+        }
+        if (pipeErr) {
+          throw new Error(
+            `packing ${shardPrefix} pipe failed: ${pipeErr instanceof Error ? pipeErr.message : String(pipeErr)}`,
+          );
+        }
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
     } else {
       const tar = spawnSync("tar", tarArgs, { env, maxBuffer: 4 << 30 });
       if (tar.status !== 0)
-        throw new Error(`tar for ${path.basename(file)} failed: ${tar.stderr}`);
-      fs.writeFileSync(file, await Bun.zstdCompress(tar.stdout, { level: 15 }));
+        throw new Error(`tar for ${shardPrefix} failed: ${tar.stderr}`);
+      fs.writeFileSync(tmpFile, await Bun.zstdCompress(tar.stdout, { level: 15 }));
     }
+    const bytes = fs.readFileSync(tmpFile);
+    const hash = sha256(bytes);
+    // Content-hashed immutable filename: rebuilding with a different platform
+    // set or Bun pin never overwrites blobs referenced by earlier manifests.
+    const url = `${shardPrefix}-${hash.slice(0, 16)}.tar.zst`;
+    fs.renameSync(tmpFile, path.join(outDir, url));
+    committed = true;
+    return { url, sha256: hash, bytes: bytes.length };
   } finally {
     fs.rmSync(list, { force: true });
+    if (!committed) fs.rmSync(tmpFile, { force: true });
   }
-  const bytes = fs.readFileSync(file);
-  return { sha256: sha256(bytes), bytes: bytes.length };
 };
 
 const hasRootInstallDeps = (tree) => {
@@ -314,29 +358,44 @@ const resolvePlatform = ({
   return { runePackages, electronPackages };
 };
 
-const packGroups = async (cacheDir, packages, count, prefix, outDir, work, startIndex = 1) => {
+const packGroups = async (cacheDir, packages, count, prefix, outDir, work, startIndex = 1, parentSignal = null) => {
   const split = splitShards(packages, count);
   if (split.length === 0) return [];
   const threads = Math.max(
     1,
     Math.floor((os.availableParallelism?.() ?? os.cpus().length) / split.length),
   );
-  const packed = await Promise.all(
-    split.map((shard, index) =>
-      packShard(
-        cacheDir,
-        shard.names,
-        path.join(outDir, `${prefix}-${startIndex + index}.tar.zst`),
-        work,
-        threads,
+  const controller = new AbortController();
+  let firstError = null;
+  const onParentAbort = () => controller.abort();
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+  if (parentSignal?.aborted) controller.abort();
+  try {
+    const settled = await Promise.allSettled(
+      split.map((shard, index) =>
+        packShard(
+          cacheDir,
+          shard.names,
+          outDir,
+          `${prefix}-${startIndex + index}`,
+          work,
+          threads,
+          controller.signal,
+        ).catch((error) => {
+          firstError ??= error;
+          controller.abort();
+          throw error;
+        }),
       ),
-    ),
-  );
-  return split.map((shard, index) => ({
-    url: `${prefix}-${startIndex + index}.tar.zst`,
-    ...packed[index],
-    packages: shard.names.length,
-  }));
+    );
+    if (firstError) throw firstError;
+    return split.map((shard, index) => ({
+      ...settled[index].value,
+      packages: shard.names.length,
+    }));
+  } finally {
+    parentSignal?.removeEventListener("abort", onParentAbort);
+  }
 };
 
 const published = async (url) => {
@@ -395,12 +454,21 @@ export const buildDepsSeeds = async ({
     "",
   );
 
+  const checkElectron = hasRootInstallDeps(tree);
   let manifest = upload ? await published(`${base}/deps-seed.json`) : null;
-  if (
+  const coversAllPlatforms =
     manifest?.version === SEED_VERSION &&
     manifest.lock === lock &&
-    manifest.bun === Bun.version
-  ) {
+    manifest.bun === Bun.version &&
+    platforms.every((key) => {
+      const entry = manifest.platforms?.[key];
+      const hasRune = Array.isArray(entry?.shards) && entry.shards.length > 0;
+      const hasElectron =
+        !checkElectron ||
+        (Array.isArray(entry?.electronShards) && entry.electronShards.length > 0);
+      return hasRune && hasElectron;
+    });
+  if (coversAllPlatforms) {
     log(`seed for ${lock.slice(0, 12)} is already published`);
     // Shard urls are relative: the tree reads them from this publish's host,
     // not the one the stored manifest was first written for.
@@ -421,7 +489,6 @@ export const buildDepsSeeds = async ({
       const cacheDir = path.join(work, "shared-cache");
       fs.mkdirSync(cacheDir, { recursive: true });
       const weightCache = new Map();
-      const checkElectron = hasRootInstallDeps(tree);
       const resolved = new Map();
       for (const key of platforms) {
         resolved.set(
@@ -438,9 +505,9 @@ export const buildDepsSeeds = async ({
       }
 
       // When building multiple platforms, pack packages shared by every
-      // platform once into `common-*.tar.zst` instead of recompressing and
-      // uploading identical JS packages 6 times (and every platform hits the
-      // same CDN-cached common shards).
+      // platform once into `common-<n>-<sha16>.tar.zst` instead of
+      // recompressing and uploading identical JS packages 6 times (and every
+      // platform hits the same CDN-cached common shards).
       let commonNames = new Set();
       let commonShards = [];
       if (platforms.length > 1 && shardCount >= 2) {
@@ -480,37 +547,52 @@ export const buildDepsSeeds = async ({
       const electronCount = Math.max(1, Math.ceil(shardCount / 2));
       const ownSlot = commonShards.length + 1;
       const ownCount = commonShards.length > 0 ? Math.max(1, shardCount - commonShards.length) : shardCount;
-      const builtEntries = await Promise.all(
+      const platformController = new AbortController();
+      let firstPlatformError = null;
+      const settledEntries = await Promise.allSettled(
         platforms.map(async (key) => {
-          const { runePackages, electronPackages } = resolved.get(key);
-          const ownPackages = commonShards.length > 0
-            ? runePackages.filter((pkg) => !commonNames.has(pkg.name))
-            : runePackages;
-          const ownShards = await packGroups(
-            cacheDir,
-            ownPackages,
-            ownCount,
-            key,
-            outDir,
-            work,
-            commonShards.length > 0 ? ownSlot : 1,
-          );
-          const shards = [...commonShards, ...ownShards];
-          const electronShards = await packGroups(
-            cacheDir,
-            electronPackages,
-            electronCount,
-            `${key}-electron`,
-            outDir,
-            work,
-          );
-          log(
-            `${key}: Rune ${runePackages.length} packages (${ownPackages.length} platform-specific) in ${shards.length} shards, ${mb(shards)} MB; Electron adds ${electronPackages.length} in ${electronShards.length}, ${mb(electronShards)} MB`,
-          );
-          return [key, { shards, electronShards }];
+          try {
+            const { runePackages, electronPackages } = resolved.get(key);
+            const ownPackages = commonShards.length > 0
+              ? runePackages.filter((pkg) => !commonNames.has(pkg.name))
+              : runePackages;
+            const ownShards = await packGroups(
+              cacheDir,
+              ownPackages,
+              ownCount,
+              key,
+              outDir,
+              work,
+              commonShards.length > 0 ? ownSlot : 1,
+              platformController.signal,
+            );
+            const shards = [...commonShards, ...ownShards];
+            const electronShards = await packGroups(
+              cacheDir,
+              electronPackages,
+              electronCount,
+              `${key}-electron`,
+              outDir,
+              work,
+              1,
+              platformController.signal,
+            );
+            log(
+              `${key}: Rune ${runePackages.length} packages (${ownPackages.length} platform-specific) in ${shards.length} shards, ${mb(shards)} MB; Electron adds ${electronPackages.length} in ${electronShards.length}, ${mb(electronShards)} MB`,
+            );
+            return [key, { shards, electronShards }];
+          } catch (error) {
+            firstPlatformError ??= error;
+            platformController.abort();
+            throw error;
+          }
         }),
       );
-      for (const [key, entry] of builtEntries) manifest.platforms[key] = entry;
+      if (firstPlatformError) throw firstPlatformError;
+      for (const entry of settledEntries) {
+        const [key, value] = entry.value;
+        manifest.platforms[key] = value;
+      }
       log(
         `built ${platforms.length} platform(s) in ${((performance.now() - startedAll) / 1000).toFixed(1)}s`,
       );

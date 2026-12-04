@@ -177,6 +177,8 @@ export type ToolHostOptions = {
   getCloudBackendAuth?: () => { baseUrl: string; authToken: string } | null;
   /** The account's owner store while signed in, else this computer's own (`@stella/owner-store/local`). */
   getOwnerBackendAuth?: () => { baseUrl: string; authToken: string } | null;
+  /** Where the host reaches the account's Drive without a Stella Cloud session of its own (the cloud sandbox's turn broker). */
+  driveBackend?: import("./defs/drive.js").DriveBackend;
   /** Where the host can't post a task's view through a Stella Cloud session (the cloud sandbox). */
   publishView?: import("./defs/view.js").ViewPublisher;
   /** Where the host can't put a view's new data into the account through a Stella Cloud session (the cloud sandbox). */

@@ -228,6 +228,8 @@ export const buildBuiltinTools = (
   tools.push(
     createDriveTool({
       ...(driveAuth ? { getCloudBackendAuth: driveAuth } : {}),
+      // A cloud task's sandbox has no sign-in: its turn broker answers for the account.
+      ...(options.driveBackend ? { backend: options.driveBackend } : {}),
     }),
   );
 

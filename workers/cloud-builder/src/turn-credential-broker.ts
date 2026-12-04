@@ -41,6 +41,10 @@ export const TURN_BROKER_DRIVE_PATHS = {
   stage: "/api/cloud/drive/stage",
   delete: "/api/cloud/drive/delete",
   sync: "/api/cloud/drive/sync",
+  /** A task's Drive view (the container's `stella-saves-fs drive` mount): one folder of the Drive. */
+  tree: "/api/cloud/drive/tree",
+  /** A task's Drive view: signed links to read files by path. */
+  locate: "/api/cloud/drive/locate",
   /** A task's `drive` tool: one owner Drive call (list, fetch, delete, Recently deleted, restore). */
   call: CLOUD_DRIVE_CALL_PATH,
 } as const;

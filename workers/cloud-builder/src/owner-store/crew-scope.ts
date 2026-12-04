@@ -25,6 +25,8 @@ export const CREW_OWNER_CALLS: ReadonlySet<string> = new Set([
   "drive.turnStat",
   "drive.turnList",
   "drive.turnRead",
+  "drive.turnTree",
+  "drive.turnLocate",
   "drive.turnSync",
   "drive.turnAttachments",
   "drive.signImages",

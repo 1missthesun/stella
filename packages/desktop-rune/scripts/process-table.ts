@@ -74,7 +74,7 @@ const norm = (text: string) => (WIN ? text.replaceAll("/", "\\").toLowerCase() :
 export const mentions = (p: Proc, text: string) => norm(p.command).includes(norm(text));
 
 /** Folders only the user's installed Stella runs from (never a test copy: the engine and Bun it borrows live in runtimes/). */
-const installedStellaPaths = (): string[] => {
+export const installedStellaPaths = (): string[] => {
   const root = launcherRoot();
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   return [

@@ -1234,6 +1234,8 @@ export class Sandbox extends DurableObject<Env> {
       const booting = this.#booting;
       if (!booting || booting === joined) break;
       joined = booting;
+      // A boot this start joins (a reconfigure, an adoption, another start) that never settles holds it here: say so.
+      this.#reportSlowBoot(booting, "join", boot.spare === true);
       // A spare that failed to boot is no reason to fail the owner's own start.
       if (booting === this.#bootingSpare && !boot.spare) await booting.catch(() => undefined);
       else await booting;
@@ -1326,7 +1328,13 @@ export class Sandbox extends DurableObject<Env> {
     });
     this.#booting = booting;
     if (world.spare) this.#bootingSpare = booting;
-    const bootStartedAt = Date.now();
+    this.#reportSlowBoot(booting, "start", world.spare === true);
+    await booting;
+  }
+
+  /** Logs `sandbox_boot_slow` once if `booting` is still this Sandbox's boot after SLOW_BOOT_LOG_MS. */
+  #reportSlowBoot(booting: Promise<void>, via: "start" | "join", spare: boolean): void {
+    const startedAt = Date.now();
     this.ctx.waitUntil(
       Promise.race([
         booting.then(
@@ -1342,14 +1350,14 @@ export class Sandbox extends DurableObject<Env> {
             event: "sandbox_boot_slow",
             sandbox: this.ctx.id.toString().slice(0, 12),
             ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+            via,
             phase: this.#bootPhase,
-            spare: world.spare === true,
-            waitedMs: Date.now() - bootStartedAt,
+            spare,
+            waitedMs: Date.now() - startedAt,
           }),
         );
       }),
     );
-    await booting;
   }
 
   #undersized(floor: SandboxInstanceSize): boolean {

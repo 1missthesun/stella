@@ -8,9 +8,6 @@ export const whatsNewDialog = {
     selected.set(releaseKey ?? null);
     open.set(true);
   },
-  select(releaseKey: string) {
-    selected.set(releaseKey);
-  },
   setOpen(next: boolean) {
     open.set(next);
   },

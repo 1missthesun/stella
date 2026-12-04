@@ -572,6 +572,12 @@ export const withResidentContext = (messages: readonly Message[]): readonly Mess
     }
     let at = 0;
     while (at < out.length && out[at]!.role === "system") at += 1;
+    // A baseline written after kept history (a handoff keeps the steps after its cutoff) goes in front of them, inside
+    // the output the checkpoint covers: that checkpoint no longer matches its input, so the next call starts over.
+    if (at < safeOutLen) {
+      safeInputLen = 0;
+      safeOutLen = 0;
+    }
     preserveSafeState();
     for (const [key, text] of resident) if (text !== null) seen.set(key, text);
     const user: UserMessage = {

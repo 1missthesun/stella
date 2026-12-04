@@ -227,13 +227,18 @@ fn end_host_on_signals() {
     }
 }
 
-/// Stella's pinned Bun (`bun.version` in packages/desktop/launcher.json), where the launchers install
-/// it: `<launcher root>/runtimes/bun-<version>/bun[.exe]`. Only used when STELLA_RUNE_BUN is unset;
-/// the host itself refuses any other version (host/services/stella-bun.ts).
-fn pinned_bun(root: &str) -> Option<String> {
+/// Stella's pinned Bun version (`bun.version` in packages/desktop/launcher.json).
+fn pinned_bun_version(root: &str) -> Option<String> {
     let pins = std::fs::read_to_string(std::path::Path::new(root).join("../desktop/launcher.json")).ok()?;
     let pins: serde_json::Value = serde_json::from_str(&pins).ok()?;
-    let version = pins.get("bun")?.get("version")?.as_str()?;
+    Some(pins.get("bun")?.get("version")?.as_str()?.to_owned())
+}
+
+/// Stella's pinned Bun, where the launchers install it: `<launcher root>/runtimes/bun-<version>/bun[.exe]`.
+/// Only used when STELLA_RUNE_BUN is unset; the host itself refuses any other version
+/// (host/services/stella-bun.ts).
+fn pinned_bun(root: &str) -> Option<String> {
+    let version = pinned_bun_version(root)?;
     let home = || std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
     let launcher_root = match std::env::var_os("STELLA_LAUNCHER_ROOT").filter(|r| !r.is_empty()) {
         Some(r) => std::path::PathBuf::from(r),
@@ -248,6 +253,54 @@ fn pinned_bun(root: &str) -> Option<String> {
     bin.is_file().then(|| bin.to_string_lossy().into_owned())
 }
 
+/// Stella's one executable (packages/runtime/kernel/shared/runtime-aot.ts): the runtime worker and
+/// the host as two processes of the same AOT-compiled file, so they share its pages. The host runs
+/// from it when `packages/desktop/dist/runtime-aot/current.json` names a build of this checkout, for
+/// this OS and CPU, that holds a host (`host.bun`) made by the pinned Bun. `STELLA_RUNE_HOST_EXE=0`
+/// keeps the host on Bun, as does `.host-stale-<file>` (the last host to quit found the tree changed
+/// since that build). Each start from a build leaves `.host-try-<file>` until the host has rendered
+/// its UI (host/services/shared-exe.ts); one still there at the next start means that one never got
+/// there, so the build is marked `failed-host-<file>` and the host runs on Bun again.
+fn shared_exe(root: &str) -> Option<std::path::PathBuf> {
+    if std::env::var_os("STELLA_RUNE_HOST_EXE").is_some_and(|v| v == "0") {
+        return None;
+    }
+    let dir = std::path::Path::new(root).join("../desktop/dist/runtime-aot");
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("current.json")).ok()?).ok()?;
+    let file = record.get("file")?.as_str()?;
+    let plain = file.strip_suffix(".exe").unwrap_or(file);
+    let valid = plain.strip_prefix("worker-").is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    let platform = if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" };
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    if !valid
+        || record.get("platform")?.as_str()? != platform
+        || record.get("arch")?.as_str()? != arch
+        || record.get("host")?.get("bun")?.as_str()? != pinned_bun_version(root)?
+    {
+        return None;
+    }
+    let same_root = |a: &std::path::Path, b: &std::path::Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same_root(std::path::Path::new(record.get("appRoot")?.as_str()?), &std::path::Path::new(root).join("../..")) {
+        return None;
+    }
+    let exe = dir.join(file);
+    let failed = dir.join(format!("failed-host-{plain}"));
+    let tried = dir.join(format!(".host-try-{plain}"));
+    // The last host to quit found the tree changed since this build (host/services/shared-exe.ts).
+    if !exe.is_file() || failed.exists() || dir.join(format!(".host-stale-{plain}")).exists() {
+        return None;
+    }
+    if tried.exists() {
+        let _ = std::fs::rename(&tried, &failed);
+        eprintln!("[engine] the host did not start from {file} last time: it runs on Bun");
+        return None;
+    }
+    std::fs::write(&tried, std::process::id().to_string()).ok()?;
+    Some(exe)
+}
 /// `layer-pages`: a webview in a raised layer (a dialog) shows, over what that layer and the ones
 /// below it draw.
 /// `mic-prepare`: `mic.prepare` opens the dictation microphone ahead of its `mic.start`, and the
@@ -273,7 +326,15 @@ fn spawn_ts() -> Boot {
     let root = rune_root();
     let bun = std::env::var("STELLA_RUNE_BUN").ok().filter(|b| !b.is_empty()).or_else(|| pinned_bun(&root)).unwrap_or_else(|| "bun".into());
     let host = format!("{root}/host/main.tsx");
-    let mut cmd = Command::new(&bun);
+    let mut cmd = match shared_exe(&root) {
+        Some(exe) => {
+            let mut cmd = Command::new(exe);
+            // The executable runs the host for this role; what the host starts runs on Bun.
+            cmd.env("STELLA_AOT_ROLE", "host").env("STELLA_BUN_PATH", &bun);
+            cmd
+        }
+        None => Command::new(&bun),
+    };
     cmd.arg(&host).args(std::env::args_os().skip(1)).current_dir(&root).stderr(Stdio::inherit());
     // What the UI may rely on that an older engine lacks, for source run on an older pinned engine.
     cmd.env("STELLA_RUNE_ENGINE_FEATURES", ENGINE_FEATURES);

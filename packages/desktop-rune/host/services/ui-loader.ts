@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import type { UiBuildReply, UiBuildRequest } from "./ui-build-child";
 import { evaluateInScope, type UiScope } from "./ui-scope";
 import { uiCacheKey, validUiCache } from "./ui-cache";
+import { requestSharedExeBuild } from "./shared-exe";
 import { holdBuild, invalidateBootVerifiedHead } from "./source-stamps";
 import { bootMark } from "./boot-trace";
 import { uiBuildMode } from "./ui-mode";
@@ -174,6 +175,8 @@ export function createUiLoader(options: UiLoaderOptions) {
         c.proc.send({ id, entry: options.entry, tsconfig: options.tsconfig, external: options.external, writeCache: inputs, modules: bootModules ? { have: {}, deps: null } : undefined } satisfies UiBuildRequest);
       });
       if (cacheChild === c) cancelCache();
+      // A new UI boot file (unless nothing changed): the one executable should hold it for the next start.
+      requestSharedExeBuild("UI boot bundle");
     }, CACHE_SETTLE_MS);
     cacheTimer.unref();
   };

@@ -26,6 +26,7 @@ import { primaryDisplaySync } from "./platform/screen";
 import { WebContents } from "./platform/web-contents";
 import { app as platformApp } from "./platform/app";
 import { runAsKernel } from "./kernel/host-scope";
+import { requestSharedExeBuild, sharedExeStarted } from "./services/shared-exe";
 import {
   desktopApiVault,
   domActionHooks,
@@ -209,6 +210,9 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   const t_loaded = now();
   render(root(), { t0: t_boot });
   bootMark("ui-rendered");
+  sharedExeStarted();
+  // The next start runs this boot's bundles compiled when the executable doesn't hold them yet.
+  setTimeout(() => requestSharedExeBuild("boot"), 40_000).unref();
   scheduleHostShrink(8_000, true);
   if (!options.bundled) setTimeout(() => void import("./services/host-bundle").then((b) => b.buildHostBundle()), 10_000).unref();
   console.error(`[ui] boot ${(t_loaded - t_boot).toFixed(1)} ms load+bundle (${ui.bootFrom() ?? "?"}), first commit ${(now() - t_loaded).toFixed(1)} ms, ${stats.ops} ops / ${stats.bytes} bytes`);

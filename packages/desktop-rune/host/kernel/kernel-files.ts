@@ -52,6 +52,7 @@ export const KERNEL_MODULE_REL_PATHS = [
   "host/services/drawn-menus.ts",
   "host/services/update-transition-scene.ts",
   "host/services/host-bundle.ts",
+  "host/services/shared-exe.ts",
 
   // Core platform anchors owning process-lifetime OS handles, windows, sessions & Chromium
   "host/platform/engine.ts",

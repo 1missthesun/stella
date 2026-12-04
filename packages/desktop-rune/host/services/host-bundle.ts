@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { setPriority } from "node:os";
 import path from "node:path";
 import type { Subprocess } from "bun";
+import { requestSharedExeBuild } from "./shared-exe";
 import { currentBuild } from "./source-stamps";
 
 export const HOST_CACHE_DIR = path.resolve(import.meta.dir, "../../.cache/host");
@@ -39,7 +40,9 @@ export async function buildHostBundle(): Promise<void> {
   try { setPriority(child.pid, 10); } catch {}
   const stop = () => child.kill();
   process.once("exit", stop);
-  await child.exited;
+  const code = await child.exited;
   process.off("exit", stop);
   builder = null;
+  // A new host bundle: the one executable should hold it for the next start.
+  if (code === 0) requestSharedExeBuild("host bundle");
 }

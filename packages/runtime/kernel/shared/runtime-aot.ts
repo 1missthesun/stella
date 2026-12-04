@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { heldRuntimeAotExecutables, hostSharedExe, type RuntimeAotHostPart } from "@stella/node-shared/shared/shared-exe.js";
 import { computeRuntimeSourceStamp } from "./runtime-bytecode.js";
 
 /**
@@ -24,9 +25,21 @@ import { computeRuntimeSourceStamp } from "./runtime-bytecode.js";
  *   - A build whose worker could not start is marked failed and not tried
  *     again; the worker runs the bytecode build or the source instead.
  *
- * The compiler is the runtime's own Bun when it has the AOT flags, else the
- * Bun pinned under `bunAot` in packages/desktop/launcher.json, which the
- * builder downloads beside the runtime Bun the first time.
+ * The compiler is the runtime's own Bun (launcher.json's `bun` pin has the
+ * AOT flags), else a Bun pinned under `bunAot` in packages/desktop/launcher.json
+ * when there is one, which the builder downloads beside the runtime Bun.
+ *
+ * One executable for both processes: the same file also holds the Rune
+ * host's boot bundles (packages/desktop-rune/.cache/host and .cache/ui, the
+ * files named `host.files` in `current.json`), and the engine starts the
+ * host from it as a second process (`STELLA_AOT_ROLE=host`) when `host.bun`
+ * is the pinned Bun. Host and worker then map one file: Bun and the compiled
+ * code are shared clean pages, and the host's boot bundles run as compiled
+ * code from the file instead of source and bytecode read into memory. Boot
+ * bundles live in folders of their own, written once, so a newer one is
+ * simply not in the executable and loads from disk. The file is named by the
+ * worker stamp and the host files together (`worker-<id>`), so a new host
+ * part is a new file the host and a new worker pick up at their next start.
  */
 
 export const RUNTIME_AOT_DIR_PARTS = [
@@ -44,8 +57,9 @@ export const RUNTIME_AOT_STAMP_ENV = "STELLA_RUNTIME_AOT_STAMP";
 export const runtimeAotDir = (stellaRoot: string): string =>
   path.join(stellaRoot, ...RUNTIME_AOT_DIR_PARTS);
 
-export const runtimeAotExeName = (stamp: string): string =>
-  `worker-${stamp.slice(0, 16)}${process.platform === "win32" ? ".exe" : ""}`;
+/** `id`: the worker stamp, or a hash of it and the host part (`build-worker-aot.mjs`). */
+export const runtimeAotExeName = (id: string): string =>
+  `worker-${id.slice(0, 16)}${process.platform === "win32" ? ".exe" : ""}`;
 
 const EXE_NAME = /^worker-[0-9a-f]{16}(?:\.exe)?$/;
 
@@ -61,7 +75,18 @@ export type RuntimeAotBuild = {
   readonly compilerPath: string;
   readonly modules: number;
   readonly builtAt: string;
+  /** The host part: the Bun version that built it and its boot bundle files (app-relative) with their stamps. */
+  readonly host?: RuntimeAotHostPart;
 };
+
+export {
+  currentHostBootFiles,
+  HOST_BOOT_CACHE_DIRS,
+  hostPartCurrent,
+  hostSharedExe,
+  SHARED_EXE_GLOBAL,
+  type RuntimeAotHostPart,
+} from "@stella/node-shared/shared/shared-exe.js";
 
 export const readRuntimeAotBuild = (stellaRoot: string): RuntimeAotBuild | null => {
   try {
@@ -126,6 +151,18 @@ export const checkRuntimeAot = (
   sourceStamp?: string,
 ): RuntimeAotVerdict => {
   if (runtimeAotDisabled()) return { usable: false, reason: "disabled", stamp: null };
+  // The worker starts from the file its host runs whenever that holds this tree, so both map
+  // one file even after a newer build (one with newer host bundles) was published.
+  const shared = hostSharedExe();
+  if (
+    shared &&
+    isRuntimeAotExe(stellaRoot, shared.exePath) &&
+    existsSync(shared.exePath) &&
+    !existsSync(failedMarker(stellaRoot, shared.stamp)) &&
+    shared.stamp === (sourceStamp ?? computeRuntimeSourceStamp(stellaRoot))
+  ) {
+    return { usable: true, exePath: shared.exePath, stamp: shared.stamp };
+  }
   const build = readRuntimeAotBuild(stellaRoot);
   if (!build) return { usable: false, reason: "missing", stamp: null };
   if (build.platform !== process.platform || build.arch !== process.arch) {
@@ -150,6 +187,8 @@ export const isRuntimeAotExe = (stellaRoot: string, file: string): boolean =>
   path.dirname(path.resolve(file)) === runtimeAotDir(stellaRoot) &&
   EXE_NAME.test(path.basename(file));
 
+export { heldRuntimeAotExecutables, runtimeAotHoldMarker } from "@stella/node-shared/shared/shared-exe.js";
+
 /**
  * Deletes worker executables other than `keep` and the published build. A
  * build replaces the executable while the old one runs, and Windows can't
@@ -160,6 +199,10 @@ export const pruneRuntimeAotExecutables = (stellaRoot: string, keep: string): vo
   const dir = runtimeAotDir(stellaRoot);
   if (existsSync(path.join(dir, ".build.lock"))) return;
   const keepNames = new Set([path.basename(keep), readRuntimeAotBuild(stellaRoot)?.file]);
+  // The file the host runs stays too (Windows couldn't delete it anyway; elsewhere it would go on mapped).
+  const shared = hostSharedExe();
+  if (shared) keepNames.add(path.basename(shared.exePath));
+  for (const name of heldRuntimeAotExecutables(dir)) keepNames.add(name);
   let names: string[];
   try {
     names = readdirSync(dir);

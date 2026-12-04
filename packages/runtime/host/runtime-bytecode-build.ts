@@ -9,7 +9,14 @@ import {
   computeRuntimeSourceStamp,
   runtimeBytecodeDir,
 } from "../kernel/shared/runtime-bytecode.js";
-import { checkRuntimeAot, launcherPlatformKey, readRuntimeAotPin } from "../kernel/shared/runtime-aot.js";
+import {
+  bunSupportsInPlaceAot,
+  checkRuntimeAot,
+  hostPartCurrent,
+  launcherPlatformKey,
+  readRuntimeAotBuild,
+  readRuntimeAotPin,
+} from "../kernel/shared/runtime-aot.js";
 import { forkDelayed } from "./effect-runtime.js";
 import { BASH, CLOSE_INHERITED_THEN_EXEC, onPath } from "./lifecycle/spawn.js";
 
@@ -28,16 +35,17 @@ const builderScript = (stellaRoot: string) =>
 const enabled = (): boolean => process.env.STELLA_RUNTIME_BYTECODE?.trim() !== "0";
 
 /**
- * Nothing to build: the AOT build is fresh, or it cannot be had here (turned
- * off, failed for this tree, or no compiler pinned for this computer) and the
- * bytecode build is fresh or turned off.
+ * Nothing to build: the AOT build is fresh (its worker and the host's boot
+ * bundles), or it cannot be had here (turned off, failed for this tree, or no
+ * compiler for this computer: neither the runtime's Bun nor a pinned one) and
+ * the bytecode build is fresh or turned off.
  */
 const upToDate = (stellaRoot: string, bunBinaryPath: string): boolean => {
   const aot = checkRuntimeAot(stellaRoot);
-  if (aot.usable) return true;
+  if (aot.usable && hostPartCurrent(stellaRoot, readRuntimeAotBuild(stellaRoot))) return true;
   const aotPossible =
-    !["disabled", "failed"].includes(aot.reason) &&
-    Boolean(readRuntimeAotPin(stellaRoot)?.assets[launcherPlatformKey()]);
+    (aot.usable || !["disabled", "failed"].includes(aot.reason)) &&
+    (Boolean(readRuntimeAotPin(stellaRoot)?.assets[launcherPlatformKey()]) || bunSupportsInPlaceAot(bunBinaryPath));
   if (aotPossible) return false;
   const bytecode = checkRuntimeBytecode(stellaRoot, bunBinaryPath);
   return bytecode.usable || bytecode.reason === "disabled";

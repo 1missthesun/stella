@@ -36,6 +36,7 @@ import * as trace from "../services/trace";
 import * as drawnMenus from "../services/drawn-menus";
 import * as updateTransitionScene from "../services/update-transition-scene";
 import * as hostBundle from "../services/host-bundle";
+import * as sharedExe from "../services/shared-exe";
 import * as platformEngine from "../platform/engine";
 import * as platformUiEvents from "../platform/ui-events";
 import * as platformClone from "../platform/clone";
@@ -91,6 +92,7 @@ const BASE_MODULES: Record<string, unknown> = {
   "@stella-kernel/host/services/drawn-menus": drawnMenus,
   "@stella-kernel/host/services/update-transition-scene": updateTransitionScene,
   "@stella-kernel/host/services/host-bundle": hostBundle,
+  "@stella-kernel/host/services/shared-exe": sharedExe,
   "@stella-kernel/host/platform/engine": platformEngine,
   "@stella-kernel/host/platform/ui-events": platformUiEvents,
   "@stella-kernel/host/platform/clone": platformClone,

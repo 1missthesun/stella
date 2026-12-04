@@ -1,6 +1,7 @@
 // Entry of the TS host, spawned by the compiled Rune engine, which owns the bridge fds
 // (host/ELEMENTS.md); all logging goes to stderr. Runs the host bundle while it matches the
-// sources (services/host-bundle.ts), else host/app.tsx from source. Only the stdio redirect and
+// sources (services/host-bundle.ts), else host/app.tsx from source. Started from Stella's one
+// executable (services/shared-exe.ts), it stays there only to run a current host bundle. Only the stdio redirect and
 // the Bun version guard load statically: on a wrong Bun the rest may fail to link.
 
 import "./services/stdio";
@@ -161,6 +162,14 @@ const fromBundle = (file: string): Host | null => {
 };
 
 const bundle = await bundlePromise;
+// On the executable: only a current bundle of the tree it was built from runs here; anything
+// else continues on Bun, before this host loads any of it.
+if ((globalThis as Record<string, unknown>).__stellaSharedExe) {
+  const shared = await import("./services/shared-exe");
+  if (!shared.sharedExe()?.fresh) await shared.leaveSharedExe("the sources changed since the executable was built");
+  else if (!bundle) await shared.leaveSharedExe("the host bundle is not current");
+  shared.holdSharedExe();
+}
 const bundled = bundle ? fromBundle(bundle) : null;
 const runtimeBootFile = bundled && bundle ? path.join(path.dirname(bundle), "host-runtime.js") : null;
 const host = bundled ?? (await import("./app"));

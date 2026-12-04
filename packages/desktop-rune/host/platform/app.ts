@@ -12,6 +12,7 @@ import { isLowMemoryWindowsDevice } from "@stella/node-shared/shared/resource-pr
 import { engine, onEngine, warnOnce } from "./engine";
 import { ProcessSingleton } from "./process-singleton";
 import { attachHostScopeToEmitter, runAsKernel } from "../kernel/host-scope";
+import { noteSharedExeStale } from "../services/shared-exe";
 
 const home = os.homedir();
 
@@ -157,6 +158,7 @@ class App extends EventEmitter {
   exit(code = 0) {
     this.quitting = true;
     this.releaseSingleInstanceLock();
+    noteSharedExeStale();
     if (this.relaunchRequest) this.spawnRelaunch(this.relaunchRequest);
     this.hooks.exit(code);
   }

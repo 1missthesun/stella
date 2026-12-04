@@ -3937,7 +3937,7 @@ const drainEvents = async (ctx: OwnerContext, row: Row, fireId: string): Promise
         const found = clipFinding([...parts, run.found].join("\n\n"));
         ctx.db.run("UPDATE schedules SET pending_finding = ?, last_finding = ? WHERE schedule_id = ?", found, found, scheduleId);
       }
-      finishFire(ctx, scheduleId, fireId, {}, postCheckAsRow(current, null, stateJson));
+      finishFire(ctx, scheduleId, fireId, {});
       return { stop: true };
     }
     if (!run.ok) {

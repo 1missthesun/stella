@@ -39,6 +39,13 @@ thread_local! {
     /// `<image>` nodes that decode at the size they draw at, by node: their image's natural size
     /// and whether it fills its box.
     static TRACKED: RefCell<HashMap<u32, ([f32; 2], bool)>> = RefCell::new(HashMap::new());
+    /// Where each `<image>` that decodes at its drawn size was last laid out (its view's points,
+    /// device pixels to a point, and the view's zoom) while it had nothing to track yet: a source
+    /// still loading. Layout reports only changes, so an image whose bytes land after it has its
+    /// final box would otherwise never learn the size to decode at and draw nothing.
+    static LAID: RefCell<HashMap<u32, ([f32; 4], f32, f32)>> = RefCell::new(HashMap::new());
+    /// `<image>` nodes that decode at their drawn size whose natural size isn't known yet.
+    static WAITING: RefCell<std::collections::HashSet<u32>> = RefCell::new(std::collections::HashSet::new());
     /// The natural size of each image that decodes scaled, read from its header, so a downsampled
     /// decode still lays out at the image's own size.
     static NATURAL: RefCell<HashMap<String, Option<[f32; 2]>>> = RefCell::new(HashMap::new());
@@ -420,14 +427,22 @@ fn drawn_svg(eng: &Engine, n: u32, src: &str) -> Option<rune::image::Image> {
 /// that takes a raster of another size. `natural` is the drawing's own size, `cover` whether it
 /// fills its box (cropped or stretched) rather than fitting inside it.
 fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: bool, scale: f32) {
+    note_drawn_at(n, rect, natural, cover, scale, window_zoom(window));
+}
+
+/// A zoomed view lays out in its own points: each is `zoom` of the window's.
+fn window_zoom(window: u32) -> f32 {
+    crate::engine::read(|e| e.tree.get(window).and_then(|node| node.props.zoom)).unwrap_or(1.0)
+}
+
+/// `note_drawn` with the view's zoom already read.
+fn note_drawn_at(n: u32, rect: [f32; 4], natural: [f32; 2], cover: bool, scale: f32, zoom: f32) {
     let [w, h] = natural;
     if !(w > 0.0 && h > 0.0 && rect[2] > 0.0 && rect[3] > 0.0) {
         return;
     }
     let (kw, kh) = (rect[2] / w, rect[3] / h);
     let k = if cover { kw.max(kh) } else { kw.min(kh) };
-    // A zoomed view lays out in its own points: each is `zoom` of the window's.
-    let zoom = crate::engine::read(|e| e.tree.get(window).and_then(|node| node.props.zoom)).unwrap_or(1.0);
     let drawn = (k * w.max(h), scale * zoom);
     let changed = DRAWN.with(|d| {
         let mut d = d.borrow_mut();
@@ -447,6 +462,8 @@ fn note_drawn(n: u32, window: u32, rect: [f32; 4], natural: [f32; 2], cover: boo
 pub fn laid_out(n: u32, window: u32, rect: [f32; 4], tx: &mut rune::Tx) {
     if let Some((natural, cover)) = TRACKED.with(|t| t.borrow().get(&n).copied()) {
         note_drawn(n, window, rect, natural, cover, tx.scale());
+    } else if WAITING.with(|w| w.borrow().contains(&n)) {
+        LAID.with(|l| l.borrow_mut().insert(n, (rect, tx.scale(), window_zoom(window))));
     }
 }
 
@@ -455,6 +472,21 @@ fn track(n: u32, natural: [f32; 2], cover: bool) {
     TRACKED.with(|t| {
         t.borrow_mut().insert(n, (natural, cover));
     });
+    WAITING.with(|w| w.borrow_mut().remove(&n));
+    // Laid out before it had anything to track (its source still loading): that box is the one it
+    // draws in, and layout won't say so again unless it changes, so decode for it now.
+    if let Some((rect, scale, zoom)) = LAID.with(|l| l.borrow_mut().remove(&n))
+        && DRAWN.with(|d| !d.borrow().contains_key(&n))
+    {
+        note_drawn_at(n, rect, natural, cover, scale, zoom);
+    }
+}
+
+/// Notes that `<image>` `n` decodes at its drawn size but has no natural size to track yet, so
+/// `laid_out` keeps its box for `track`.
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+fn wait_for_natural(n: u32) {
+    WAITING.with(|w| w.borrow_mut().insert(n));
 }
 
 // The phone decodes each raster for the pixels it draws at (header-sized layout, zoom),
@@ -464,7 +496,15 @@ fn track(n: u32, natural: [f32; 2], cover: bool) {
 /// maximums with the ratio kept, as `<img>` does. An SVG draws from a raster of the size it draws
 /// at once it has laid out, the first raster until that one lands.
 pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
-    let Some(src) = p.src.as_deref() else { return el() };
+    let Some(src) = p.src.as_deref().filter(|s| !s.is_empty()) else {
+        // No source yet (the host is still fetching its bytes): keep where it lays out, which
+        // layout won't report again when the source lands in the same box.
+        wait_for_natural(n);
+        return el().on_layout_tx(move |s: &mut crate::windows::Win, rect: [f32; 4], tx: &mut rune::Tx| {
+            tx.live_only();
+            laid_out(n, s.node, rect, tx);
+        });
+    };
     #[derive(Clone, Copy, PartialEq)]
     enum Dim {
         Auto,
@@ -550,9 +590,16 @@ pub fn image(eng: &Engine, n: u32, p: &Props) -> El {
     } else {
         img.as_ref().and_then(|i| i.intrinsic_size()).filter(valid_dim)
     };
-    if (svg || (scaled && (!fixed || zoom > 1.0))) && let Some(natural) = natural {
-        let cover = !matches!(p.fit.as_deref(), Some("contain")) && (dw != Dim::Auto || dh != Dim::Auto);
-        track(n, natural, cover);
+    if svg || (scaled && (!fixed || zoom > 1.0)) {
+        match natural {
+            Some(natural) => {
+                let cover = !matches!(p.fit.as_deref(), Some("contain")) && (dw != Dim::Auto || dh != Dim::Auto);
+                track(n, natural, cover);
+            }
+            // Its source is still loading (an empty `src` while the host fetches the bytes):
+            // keep the box it is laid out in until there is a natural size to fit into it.
+            None => wait_for_natural(n),
+        }
         e = e.on_layout_tx(move |s: &mut crate::windows::Win, rect: [f32; 4], tx: &mut rune::Tx| {
             tx.live_only();
             laid_out(n, s.node, rect, tx);
@@ -1262,6 +1309,8 @@ pub fn forget(n: u32) {
     SHOWN.with(|m| m.borrow_mut().remove(&n));
     DRAWN.with(|d| d.borrow_mut().remove(&n));
     TRACKED.with(|t| t.borrow_mut().remove(&n));
+    LAID.with(|l| l.borrow_mut().remove(&n));
+    WAITING.with(|w| w.borrow_mut().remove(&n));
 }
 
 pub fn markdown(n: u32, p: &Props) -> El {

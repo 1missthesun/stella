@@ -1614,10 +1614,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       `DELETE FROM agent_containers WHERE acquired_at < ?`,
       now - (this.turnTimeoutMs() + OWNER_GATE_RUNNING_GRACE_MS),
     );
-    const held =
-      sql
-        .exec(`SELECT 1 FROM agent_containers WHERE sandbox_id = ?`, sandboxId)
-        .toArray().length > 0;
+    const heldBy = sql
+      .exec<{ holder: string | null }>(`SELECT holder FROM agent_containers WHERE sandbox_id = ?`, sandboxId)
+      .toArray()[0];
+    const held = heldBy !== undefined;
     const running = sql
       .exec<{ count: number }>(`SELECT COUNT(*) AS count FROM agent_containers`)
       .one().count;
@@ -1633,7 +1633,11 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       now,
       input.holder?.trim() || null,
     );
-    this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
+    // A task starting (a new hold, or a new attempt taking one over) is recent task use; a renewal of the same hold
+    // while a long task runs is not.
+    if (!held || (heldBy.holder ?? null) !== (input.holder?.trim() || null)) {
+      this.ctx.storage.kv.put(AGENT_CONTAINER_USED_KEY, now);
+    }
     this.clearWorldMemoryEmpty();
     return {
       ok: true,

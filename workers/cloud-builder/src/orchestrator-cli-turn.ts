@@ -445,6 +445,8 @@ export const prewarmOrchestratorCli = async (args: {
   ownerId: string;
   conversationId: string;
   forTurn?: boolean;
+  /** Wake only the chat's own container: this turn is not the user's, so it boots no spare. */
+  noSpare?: boolean;
 }): Promise<{
   ok: boolean;
   status?: number;
@@ -466,6 +468,7 @@ export const prewarmOrchestratorCli = async (args: {
           threadId,
           conversationId: args.conversationId,
           ...(args.forTurn ? { turn: true } : {}),
+          ...(args.noSpare ? { noSpare: true } : {}),
         }),
         signal: AbortSignal.timeout(60_000),
       },

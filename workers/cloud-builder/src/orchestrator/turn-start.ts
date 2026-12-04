@@ -769,10 +769,14 @@ export abstract class OrchestratorTurnStart extends OrchestratorLocalTurn {
       ) {
         const harnessExecution =
           turn.execution.engine === "anthropic" ? undefined : turn.execution;
+        // Only the user's own message boots a spare, for the task it may start. A scheduled agent's turn starts its
+        // agent with nobody waiting on it, and a wake turn (an agent's report) is not the user asking for more.
+        const userChat = lane === "chat" && !turn.piAgent;
         if (!harnessExecution) {
-          this.prewarmCliContainer(turn.ownerId, turn.conversationId, true);
-        } else if (snapshotAllowsCloudSandbox(snapshot) && !turn.piAgent) {
-          // A scheduled agent's turn starts its agent with nobody waiting on it, so it boots no spare.
+          if (!turn.piAgent) {
+            this.prewarmCliContainer(turn.ownerId, turn.conversationId, true, { noSpare: !userChat });
+          }
+        } else if (snapshotAllowsCloudSandbox(snapshot) && userChat) {
           this.prepareAgentSpareFor(turn.ownerId, turn.conversationId, "pi_turn");
         }
         if (admittedSpareThreadId) {

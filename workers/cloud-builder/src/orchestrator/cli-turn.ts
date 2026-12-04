@@ -168,7 +168,12 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
     };
   }
 
-  protected prewarmCliContainer(ownerId: string, conversationId: string, forTurn = false): void {
+  protected prewarmCliContainer(
+    ownerId: string,
+    conversationId: string,
+    forTurn = false,
+    options: { noSpare?: boolean } = {},
+  ): void {
     if (!conversationId) return;
     const startedAt = performance.now();
     this.ctx.waitUntil(
@@ -177,6 +182,7 @@ export abstract class OrchestratorCliTurn extends OrchestratorTools {
         ownerId,
         conversationId,
         ...(forTurn ? { forTurn: true } : {}),
+        ...(options.noSpare ? { noSpare: true } : {}),
       }).then((result) => {
         log("info", "orchestrator_cli_prewarm", {
           conversationId,

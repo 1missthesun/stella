@@ -594,7 +594,7 @@ export const claimOrchestratorSpare = async (
   host: Pick<SessionSandboxHost, "ctx" | "env">,
   turn: Pick<TurnRequest, "ownerId" | "threadId" | "conversationId" | "originConversationId"> & { turnId?: string },
   current: string,
-  options: { mayBeRunning?: boolean } = {},
+  options: { mayBeRunning?: boolean; bootNext?: boolean } = {},
 ): Promise<AgentSpareClaim | null> => {
   if (host.env.AGENT_SPARES !== "1") return null;
   if (!(await turnWorkIsSpareWorld(host.env, turn))) {
@@ -635,9 +635,11 @@ export const claimOrchestratorSpare = async (
   const claimed = await ownerGateStub(host.env.OWNER_GATES, turn.ownerId)
     .claimAgentSpareLease({ requireReady: true })
     .catch(() => null);
-  // The owner gate boots it only for an owner who started a cloud task lately. On capped servers, defer booting a
-  // speculative spare when the foreground orchestrator still has to cold-start its own container.
-  if (!containerCapsEnabled(host.env) || claimed !== null) {
+  // Only the prewarm of the user's own message asks for the next one (admission of that same turn, and of a wake or
+  // scheduled turn, does not), and the owner gate boots it only for an owner who started a cloud task lately. On
+  // capped servers, defer booting a speculative spare when the foreground orchestrator still has to cold-start its own
+  // container.
+  if (options.bootNext === true && (!containerCapsEnabled(host.env) || claimed !== null)) {
     host.ctx.waitUntil(
       prepareAgentSpare(
         host.env,
@@ -671,6 +673,7 @@ export const orchestratorContainer = (
     threadId: string;
     turnId?: string;
   },
+  options: { bootNextSpare?: boolean } = {},
 ): Promise<string> => {
   const key = host.ctx.id.toString();
   const pending = orchestratorContainerClaims.get(key);
@@ -685,6 +688,7 @@ export const orchestratorContainer = (
     const current = pinned ?? (await agentSandboxId(turn.ownerId, turn.threadId));
     const spare = await claimOrchestratorSpare(host, turn, current, {
       mayBeRunning: Boolean(pinned || existingTurn),
+      ...(options.bootNextSpare ? { bootNext: true } : {}),
     });
     if (spare && (await pinThreadToSpare(host.ctx.storage, pinned, spare.sandboxId))) {
       host.ctx.waitUntil(
@@ -859,7 +863,7 @@ export const prewarmOrchestratorContainer = async (
   const turnWorld = await conversationWorldName(host.env, ownerId, conversationId, worldName).catch(() => null);
   if (!turnWorld) return json({ prewarmed: false, reason: "world_unavailable" }, 503);
   const forTurn = owner.raw?.turn === true;
-  const spareWorldMatches = turnWorld === (await worldName(ownerId));
+  const spareWorldMatches = turnWorld === (await worldName(ownerId)) && owner.raw?.noSpare !== true;
   const spareSource: AgentSpareSource = forTurn ? "orchestrator_claim" : "orchestrator_prewarm";
   const capped = containerCapsEnabled(host.env);
   if (spareWorldMatches && !capped) {
@@ -872,7 +876,7 @@ export const prewarmOrchestratorContainer = async (
     threadId,
     ...(conversationId ? { conversationId } : {}),
     ...(forTurn ? { turnId: "prewarm-turn" } : {}),
-  });
+  }, { bootNextSpare: spareWorldMatches });
   // Record the sandbox we are about to boot so a racing or later claim knows this container may be running.
   if (!(await host.ctx.storage.get<string>(AGENT_THREAD_SANDBOX_KEY))) {
     await host.ctx.storage.put(AGENT_THREAD_SANDBOX_KEY, sandboxId);

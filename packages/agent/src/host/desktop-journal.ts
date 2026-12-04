@@ -211,6 +211,8 @@ export type JournalMirror = {
   importNow(options?: { force?: boolean }): Promise<void>;
   remoteTurns(): PiRemoteTurn[];
   turnOpen(): boolean;
+  /** True while this mirror owns unfinished background work (relays, retries, open turns, or unpublished checkpoints). */
+  hasPendingWork(): boolean;
   /**
    * A message Stella runs elsewhere for: this computer stopped its own run and sent the message on.
    * Resolves true once it reached her there, false if it couldn't; undefined for a message it kept.
@@ -340,6 +342,7 @@ export async function journalMirror(args: {
   let stopped = false;
   const relayed = new Set<string>();
   const handedOn = new Map<string, Promise<boolean>>();
+  let activeRelays = 0;
   const unsent = new Map<string, { attempts: number; said: string }>();
   let unsentRetry: ReturnType<typeof setTimeout> | undefined;
 
@@ -689,6 +692,30 @@ export async function journalMirror(args: {
 
   const openTurnEntries = new Map<number, EntryRecord>();
   let checkpointDirty = true;
+  let checkpointDirtyGen = 1;
+  let checkpointNeedsPublish = false;
+  let checkpointRetries = 0;
+  let checkpointRetry: ReturnType<typeof setTimeout> | undefined;
+  const markCheckpointDirty = () => {
+    checkpointDirty = true;
+    checkpointDirtyGen += 1;
+    checkpointNeedsPublish = true;
+    checkpointRetries = 0;
+    if (checkpointRetry !== undefined) {
+      clearTimeout(checkpointRetry);
+      checkpointRetry = undefined;
+    }
+  };
+  const scheduleCheckpointRetry = () => {
+    if (checkpointRetry !== undefined || stopped) return;
+    const delay = Math.min(60_000, 1_000 * 2 ** checkpointRetries);
+    checkpointRetries += 1;
+    checkpointRetry = setTimeout(() => {
+      checkpointRetry = undefined;
+      sync();
+    }, delay);
+    checkpointRetry.unref?.();
+  };
 
   /** Writes a held turn's answer and end to the journal; false while that couldn't happen yet. */
   const finishTurn = async (localTurnId: string): Promise<boolean> => {
@@ -915,7 +942,7 @@ export async function journalMirror(args: {
         ).items;
         const events: Array<[string, MirrorEvent]> = [];
         for (const entry of page) {
-          if (isSummaryMarker(entry)) checkpointDirty = true;
+          if (isSummaryMarker(entry)) markCheckpointDirty();
           const message = entry.model?.[0];
           const localOnly = (entry.data as { localOnly?: unknown } | undefined)?.localOnly === true;
           if (message && !localOnly && journalSeqOf(entry) === undefined) {
@@ -976,10 +1003,15 @@ export async function journalMirror(args: {
                       await save((current) => {
                         current.relayed = [...(current.relayed ?? []).filter((id) => id !== relayId), relayId].slice(-50);
                       });
-                      const sent = relayTyped(typed).catch((failure: unknown) => {
-                        report(failure);
-                        return false;
-                      });
+                      activeRelays += 1;
+                      const sent = relayTyped(typed)
+                        .catch((failure: unknown) => {
+                          report(failure);
+                          return false;
+                        })
+                        .finally(() => {
+                          activeRelays = Math.max(0, activeRelays - 1);
+                        });
                       handedOn.set(relayId, sent);
                       if (handedOn.size > PAGE) handedOn.delete(handedOn.keys().next().value!);
                       await root.abort(context).catch(report);
@@ -1060,10 +1092,21 @@ export async function journalMirror(args: {
       idle = await idleNow();
     }
     if (checkpointDirty && !stopped) {
-      checkpointDirty = false;
-      await publishCheckpoint(syncId).catch((error: unknown) => {
-        if (!stopped) report(error);
-      });
+      const gen = checkpointDirtyGen;
+      try {
+        await publishCheckpoint(syncId);
+        if (checkpointDirtyGen === gen) {
+          checkpointDirty = false;
+          checkpointNeedsPublish = false;
+          checkpointRetries = 0;
+        }
+      } catch (error: unknown) {
+        if (!stopped) {
+          checkpointNeedsPublish = true;
+          report(error);
+          scheduleCheckpointRetry();
+        }
+      }
     }
   };
 
@@ -1130,6 +1173,17 @@ export async function journalMirror(args: {
     adoptCheckpoint,
     remoteTurns,
     turnOpen: () => [...known.values()].some((turn) => turn.s === "held" || turn.s === "beginning"),
+    hasPendingWork: () =>
+      !stopped &&
+      (activeRelays > 0 ||
+        running ||
+        again ||
+        unsent.size > 0 ||
+        unsentRetry !== undefined ||
+        finishRetry !== undefined ||
+        checkpointNeedsPublish ||
+        checkpointRetry !== undefined ||
+        [...known.values()].some((turn) => turn.s === "held" || turn.s === "beginning" || turn.s === "ending")),
     handedOn: (clientMsgId) => handedOn.get(clientMsgId),
     async delivered(withinMs) {
       const deadline = performance.now() + withinMs;
@@ -1152,6 +1206,8 @@ export async function journalMirror(args: {
       stopped = true;
       clearTimeout(unsentRetry);
       clearTimeout(finishRetry);
+      clearTimeout(checkpointRetry);
+      checkpointRetry = undefined;
       await stream.stop().catch(() => undefined);
     },
   };

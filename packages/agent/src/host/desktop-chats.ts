@@ -97,6 +97,8 @@ import {
   noteSafeguardEvents,
   readSafeguardFold,
   removeFromContext,
+  SAFEGUARD_ENTRY_KIND,
+  type SafeguardEntryData,
 } from "../stella/safeguard.ts";
 import { recordEngineCompaction } from "../stella/journal-sync.ts";
 import {
@@ -435,6 +437,7 @@ type Chat = {
   runPlacedAgent: OpenStellaHarness["runPlacedAgent"];
   steerPlacedAgent: OpenStellaHarness["steerPlacedAgent"];
   mirror?: JournalMirror;
+  agentLog?: ReturnType<typeof agentLogSync>;
   /** Other devices write this chat's journal too, so a turn first takes in what they wrote. */
   sharedJournal: boolean;
   modelsReady: Promise<void>;
@@ -444,6 +447,8 @@ type Chat = {
   stream?: ConversationEvents;
   safeguardStream: { stop(): Promise<unknown> };
   watchers: number;
+  /** Ref-counted pin held by in-flight admissions/operations so LRU eviction never closes an active handle. */
+  admissionPins: number;
   /** Set once the board has asked for this chat's agents: its commits then tell the board when to ask again. */
   agentsObserved?: boolean;
   idleCheck: ReturnType<typeof setInterval>;
@@ -1840,6 +1845,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               context,
             })
           : undefined;
+        if (agentLog) undo.push(() => agentLog.stop());
         const handoff = options.agentHandoff;
         const handoffIdOf = (move: Pick<AgentMove, "threadId" | "key">) =>
           `move:${createHash("sha256").update(`${conversationId}\0${move.threadId}\0${move.key}`).digest("hex").slice(0, 40)}`;
@@ -2365,6 +2371,14 @@ export function desktopChats(options: DesktopChatsOptions) {
             for (const change of publication.changes) {
               if (change.type !== "entry" || change.value.conversationId !== root.id) continue;
               const entry = change.value;
+              if (
+                opened &&
+                (entry.kind === SAFEGUARD_ENTRY_KIND ||
+                  (entry.data as { safeguardCleared?: unknown } | undefined)?.safeguardCleared === true ||
+                  entry.edits?.some((edit) => edit.action === "omit"))
+              ) {
+                opened.voiceHistoryCache = undefined;
+              }
               if (entry.kind === "pi.user") {
                 const content = (entry.model?.[0] as { content?: unknown } | undefined)?.content;
                 if (Array.isArray(content)) {
@@ -2408,6 +2422,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           options.report(new Error(`The pi session of ${conversationId} failed; it opens again.`, { cause: end.error }));
           clearInterval(idleCheck);
           clearInterval(followCheck);
+          agentLog?.stop();
           const watchers = opened?.watchers ?? 0;
           await Promise.allSettled([mirror?.stop(), safeguardStream.stop(), localLog?.stop(), opened?.stream?.stop()]);
           if (watchers === 0) return;
@@ -2431,11 +2446,13 @@ export function desktopChats(options: DesktopChatsOptions) {
           runPlacedAgent,
           steerPlacedAgent,
           ...(mirror ? { mirror } : {}),
+          ...(agentLog ? { agentLog } : {}),
           sharedJournal: Boolean(shared),
           ...(journalAdvanced ? { journalAdvanced } : {}),
           ...(localLog ? { localLog } : {}),
           execution,
           watchers: 0,
+          admissionPins: 0,
           idleCheck,
           followCheck,
           lastUsedAt: steadyNow(),
@@ -2467,9 +2484,30 @@ export function desktopChats(options: DesktopChatsOptions) {
     return chat;
   };
 
+  const canEvictChat = (conversationId: string, chat: Chat): boolean =>
+    chat.watchers === 0 &&
+    chat.admissionPins === 0 &&
+    !activeNow.has(conversationId) &&
+    !heldRepliesHere.has(conversationId) &&
+    !loginHolds.has(conversationId) &&
+    !chat.mirror?.turnOpen() &&
+    !chat.mirror?.hasPendingWork() &&
+    (chat.mirror?.remoteTurns().length ?? 0) === 0 &&
+    !chat.agentLog?.hasPendingWork();
+
+  const pinChat = async <T>(chat: Chat, fn: () => Promise<T>): Promise<T> => {
+    chat.admissionPins += 1;
+    chat.lastUsedAt = steadyNow();
+    try {
+      return await fn();
+    } finally {
+      chat.admissionPins = Math.max(0, chat.admissionPins - 1);
+    }
+  };
+
   let evicting = false;
   const closeIdleChat = async (conversationId: string, pending: Promise<Chat>, chat: Chat): Promise<void> => {
-    if (chats.get(conversationId) !== pending || chat.watchers > 0) return;
+    if (chats.get(conversationId) !== pending || !canEvictChat(conversationId, chat)) return;
     chats.delete(conversationId);
     let release!: () => void;
     const retiring = new Promise<void>((resolve) => {
@@ -2479,6 +2517,7 @@ export function desktopChats(options: DesktopChatsOptions) {
     try {
       clearInterval(chat.idleCheck);
       clearInterval(chat.followCheck);
+      chat.agentLog?.stop();
       await Promise.allSettled([
         chat.mirror?.stop(),
         chat.safeguardStream.stop(),
@@ -2500,8 +2539,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       for (const [id, pending] of chats) {
         if (id === keepConversationId || activeNow.has(id) || heldRepliesHere.has(id) || loginHolds.has(id)) continue;
         const chat = await pending.catch(() => undefined);
-        if (!chat || chat.watchers > 0) continue;
-        if (chat.mirror?.turnOpen() || (chat.mirror?.remoteTurns().length ?? 0) > 0) continue;
+        if (!chat || !canEvictChat(id, chat)) continue;
         candidates.push({ id, pending, chat });
       }
       if (candidates.length <= MAX_IDLE_RESIDENT_CHATS) return;
@@ -2509,8 +2547,10 @@ export function desktopChats(options: DesktopChatsOptions) {
       let excess = candidates.length - MAX_IDLE_RESIDENT_CHATS;
       for (const candidate of candidates) {
         if (excess <= 0) break;
+        if (!canEvictChat(candidate.id, candidate.chat)) continue;
         const inspection = await candidate.chat.harness.inspect(context).catch(() => undefined);
         if (!inspection || inspection.tasks.length > 0 || inspection.submissions.length > 0) continue;
+        if (!canEvictChat(candidate.id, candidate.chat)) continue;
         await closeIdleChat(candidate.id, candidate.pending, candidate.chat);
         excess -= 1;
       }
@@ -2778,35 +2818,36 @@ export function desktopChats(options: DesktopChatsOptions) {
       await failOverHere(conversationId);
     }
     const chat = await open(conversationId);
-    chat.lastUsedAt = steadyNow();
-    await followPickedModel(chat);
-    chat.refreshTools();
-    const locale = sent.locale;
-    if (locale && chat.locale !== locale) {
-      const storedLocale = (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale;
-      if (storedLocale !== locale) {
-        await chat.harness.commit(async (tx) => {
-          (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
-          return undefined;
-        }, context);
+    return await pinChat(chat, async () => {
+      await followPickedModel(chat);
+      chat.refreshTools();
+      const locale = sent.locale;
+      if (locale && chat.locale !== locale) {
+        const storedLocale = (await chat.harness.snapshot(LocaleDoc, chat.root.id, context))?.locale;
+        if (storedLocale !== locale) {
+          await chat.harness.commit(async (tx) => {
+            (await tx.doc(LocaleDoc, chat.root.id)).locale = locale;
+            return undefined;
+          }, context);
+        }
+        chat.locale = locale;
       }
-      chat.locale = locale;
-    }
-    await markActive(conversationId, true);
-    await caughtUp(chat);
-    if (sent.followSender && (await transcriptHasPrompt(chat, requestId))) {
-      return { submissionId: null, alreadyAnswered: true };
-    }
-    await afterStop(chat.harness, chat.root, context);
-    const known = await submissionOf(chat, requestId);
-    if (known?.type === "input" && withdrawnInput(known)) return { submissionId: null, withdrawn: true as const };
-    if (known) return { submissionId: known.id, replayed: true as const };
-    const input = await withQueuedPlace(chat, await withClockStamp(chat.root, content, sent.timezone));
-    const submission = await chat.root.submit(
-      { type: "input", content: input, requestId, whenBusy: "steer" },
-      context,
-    );
-    return { submissionId: submission.id };
+      await markActive(conversationId, true);
+      await caughtUp(chat);
+      if (sent.followSender && (await transcriptHasPrompt(chat, requestId))) {
+        return { submissionId: null, alreadyAnswered: true };
+      }
+      await afterStop(chat.harness, chat.root, context);
+      const known = await submissionOf(chat, requestId);
+      if (known?.type === "input" && withdrawnInput(known)) return { submissionId: null, withdrawn: true as const };
+      if (known) return { submissionId: known.id, replayed: true as const };
+      const input = await withQueuedPlace(chat, await withClockStamp(chat.root, content, sent.timezone));
+      const submission = await chat.root.submit(
+        { type: "input", content: input, requestId, whenBusy: "steer" },
+        context,
+      );
+      return { submissionId: submission.id };
+    });
   };
 
   const submissionOf = (chat: Chat, requestId: string): Promise<SubmissionRecord | undefined> =>
@@ -2829,33 +2870,35 @@ export function desktopChats(options: DesktopChatsOptions) {
    */
   const withdraw = async (conversationId: string, requestId: string): Promise<P2pTurnWithdrawn> => {
     const chat = await open(conversationId);
-    await caughtUp(chat);
-    for (;;) {
-      const record = await submissionOf(chat, requestId);
-      if (!record) {
-        if (await transcriptHasPrompt(chat, requestId)) return { state: "finished" };
-        const refused = await chat.harness.commit(async (tx) => {
-          if (await tx.submissionByRequest(chat.root.id, requestId)) return false;
-          await tx.createSubmission({ type: "input", status: "unanswered", conversationId: chat.root.id, requestId, reason: "withdrawn" });
-          return true;
-        }, context);
-        if (refused) return { state: "withdrawn" };
-        continue;
+    return await pinChat(chat, async () => {
+      await caughtUp(chat);
+      for (;;) {
+        const record = await submissionOf(chat, requestId);
+        if (!record) {
+          if (await transcriptHasPrompt(chat, requestId)) return { state: "finished" };
+          const refused = await chat.harness.commit(async (tx) => {
+            if (await tx.submissionByRequest(chat.root.id, requestId)) return false;
+            await tx.createSubmission({ type: "input", status: "unanswered", conversationId: chat.root.id, requestId, reason: "withdrawn" });
+            return true;
+          }, context);
+          if (refused) return { state: "withdrawn" };
+          continue;
+        }
+        if (record.type !== "input") return { state: "finished" };
+        if (record.status === "queued") {
+          if ((await chat.harness.abortSubmission(record.id, context, chat.root.id)) === "aborted") return { state: "withdrawn" };
+          continue;
+        }
+        if (record.status === "placed") {
+          await modelsSettled(chat);
+          const stopped = await stopPromptTurn(chat.harness, chat.root, record.entry, context, interruptRootTurns(conversationId));
+          if (!stopped) return { state: "finished" };
+          if ((await brainHost(conversationId)) === null) await answerKept(chat, true);
+          return { state: "stopped" };
+        }
+        return { state: withdrawnInput(record) ? "withdrawn" : "finished" };
       }
-      if (record.type !== "input") return { state: "finished" };
-      if (record.status === "queued") {
-        if ((await chat.harness.abortSubmission(record.id, context, chat.root.id)) === "aborted") return { state: "withdrawn" };
-        continue;
-      }
-      if (record.status === "placed") {
-        await modelsSettled(chat);
-        const stopped = await stopPromptTurn(chat.harness, chat.root, record.entry, context, interruptRootTurns(conversationId));
-        if (!stopped) return { state: "finished" };
-        if ((await brainHost(conversationId)) === null) await answerKept(chat, true);
-        return { state: "stopped" };
-      }
-      return { state: withdrawnInput(record) ? "withdrawn" : "finished" };
-    }
+    });
   };
 
   const withQueuedPlace = async (chat: Chat, input: UserInput): Promise<UserInput> => {
@@ -3086,27 +3129,28 @@ export function desktopChats(options: DesktopChatsOptions) {
     if (placementRunId) placements.set(placementRunId, placement);
     try {
       const chat = await open(conversationId);
-      chat.lastUsedAt = steadyNow();
-      await modelsSettled(chat);
-      chat.refreshTools();
-      await markActive(conversationId, true);
-      placement.chat = chat;
-      const unswitched = turn.model
-        ? await pickStellaModel(conversationId, turn.model).then(
-            () => undefined,
-            (error: unknown) =>
-              `[Your switch to "${turn.model}" didn't take here (${error instanceof Error ? error.message : String(error)}), so you carry on on this computer's current model. Tell the user if it matters.]`,
-          )
-        : undefined;
-      const observer = observe
-        ? await watchConversationEvents(chat.harness, chat.root, context, { min: 4, max: 16 })
-        : undefined;
-      observer?.start(async (events) => observe?.(events));
-      try {
-        return await automationTurn(conversationId, chat, unswitched ? withHiddenNote(turn, unswitched) : turn);
-      } finally {
-        await observer?.stop().catch(() => undefined);
-      }
+      return await pinChat(chat, async () => {
+        await modelsSettled(chat);
+        chat.refreshTools();
+        await markActive(conversationId, true);
+        placement.chat = chat;
+        const unswitched = turn.model
+          ? await pickStellaModel(conversationId, turn.model).then(
+              () => undefined,
+              (error: unknown) =>
+                `[Your switch to "${turn.model}" didn't take here (${error instanceof Error ? error.message : String(error)}), so you carry on on this computer's current model. Tell the user if it matters.]`,
+            )
+          : undefined;
+        const observer = observe
+          ? await watchConversationEvents(chat.harness, chat.root, context, { min: 4, max: 16 })
+          : undefined;
+        observer?.start(async (events) => observe?.(events));
+        try {
+          return await automationTurn(conversationId, chat, unswitched ? withHiddenNote(turn, unswitched) : turn);
+        } finally {
+          await observer?.stop().catch(() => undefined);
+        }
+      });
     } finally {
       if (placementRunId && placements.get(placementRunId) === placement) placements.delete(placementRunId);
     }
@@ -3233,13 +3277,15 @@ export function desktopChats(options: DesktopChatsOptions) {
             ...marks,
             ...(said.hidden ? { stella: { hidden: true } } : {}),
           } as AssistantMessage);
-    await chat.root.submit(
-      {
-        type: "write",
-        ...(said.eventId ? { requestId: `voice-said:${said.eventId}` } : {}),
-        entry: { kind: said.role === "user" ? "pi.user" : "pi.assistant", model: [message as Message] },
-      },
-      context,
+    await pinChat(chat, () =>
+      chat.root.submit(
+        {
+          type: "write",
+          ...(said.eventId ? { requestId: `voice-said:${said.eventId}` } : {}),
+          entry: { kind: said.role === "user" ? "pi.user" : "pi.assistant", model: [message as Message] },
+        },
+        context,
+      ),
     );
   };
 
@@ -3257,42 +3303,83 @@ export function desktopChats(options: DesktopChatsOptions) {
     return undefined;
   };
 
-  const voiceHistory = async (conversationId: string): Promise<VoiceHistoryItem[]> => {
-    const chat = await open(conversationId);
-    chat.lastUsedAt = steadyNow();
-    const cached = chat.voiceHistoryCache;
-    if (cached) {
-      let cursor: Cursor | undefined;
-      do {
-        const page = await chat.root.entries(
-          { minEntryId: (cached.throughId + 1) as EntryId, order: "ascending" },
-          VOICE_HISTORY_ENTRIES,
-          cursor,
-          context,
-        );
-        for (const entry of page.items as unknown as PiEntry[]) {
-          if (entry.id > cached.throughId) cached.throughId = entry.id;
-          const item = voiceHistoryItemOf(entry);
-          cached.window.push(item ? { id: entry.id, item } : { id: entry.id });
-        }
-        cursor = page.next;
-      } while (cursor !== undefined);
-      if (cached.window.length > VOICE_HISTORY_ENTRIES) {
-        cached.window.splice(0, cached.window.length - VOICE_HISTORY_ENTRIES);
+  const isSafeguardClearEntry = (entry: EntryRecord): boolean => {
+    const data = entry.data as (Partial<SafeguardEntryData> & { safeguardCleared?: unknown }) | undefined;
+    return data?.safeguardCleared === true || (entry.kind === SAFEGUARD_ENTRY_KIND && data?.state === "cleared");
+  };
+
+  const omittedIdsOfEntry = (entry: EntryRecord): number[] => {
+    const ids: number[] = [];
+    if (entry.edits) {
+      for (const edit of entry.edits) {
+        if (edit.action === "omit") ids.push(edit.target);
       }
-      return cached.window.flatMap((slot) => (slot.item ? [slot.item] : []));
     }
-    const page = await chat.root.entries({}, VOICE_HISTORY_ENTRIES, undefined, context);
-    const ordered = [...page.items].reverse() as unknown as PiEntry[];
-    const window: Array<{ id: number; item?: VoiceHistoryItem }> = [];
-    let throughId = 0;
-    for (const entry of ordered) {
+    if (entry.kind === SAFEGUARD_ENTRY_KIND) {
+      const data = entry.data as Partial<SafeguardEntryData> | undefined;
+      if (data?.state === "removed" && Array.isArray(data.targets)) {
+        for (const target of data.targets) {
+          if (typeof target === "number") ids.push(target);
+        }
+      }
+    }
+    return ids;
+  };
+
+  const applyVoiceEntries = (
+    window: Array<{ id: number; item?: VoiceHistoryItem }>,
+    entries: readonly EntryRecord[],
+  ): number => {
+    let throughId = window.at(-1)?.id ?? 0;
+    for (const entry of entries) {
       if (entry.id > throughId) throughId = entry.id;
-      const item = voiceHistoryItemOf(entry);
+      if (isSafeguardClearEntry(entry)) {
+        window.length = 0;
+        continue;
+      }
+      const omitted = omittedIdsOfEntry(entry);
+      if (omitted.length > 0) {
+        const drop = new Set(omitted);
+        for (let i = window.length - 1; i >= 0; i -= 1) {
+          if (drop.has(window[i]!.id)) window.splice(i, 1);
+        }
+      }
+      const item = voiceHistoryItemOf(entry as unknown as PiEntry);
       window.push(item ? { id: entry.id, item } : { id: entry.id });
     }
-    chat.voiceHistoryCache = { throughId, window };
-    return window.flatMap((slot) => (slot.item ? [slot.item] : []));
+    if (window.length > VOICE_HISTORY_ENTRIES) {
+      window.splice(0, window.length - VOICE_HISTORY_ENTRIES);
+    }
+    return throughId;
+  };
+
+  const voiceHistory = async (conversationId: string): Promise<VoiceHistoryItem[]> => {
+    const chat = await open(conversationId);
+    return await pinChat(chat, async () => {
+      const cached = chat.voiceHistoryCache;
+      if (cached) {
+        let cursor: Cursor | undefined;
+        do {
+          const page = await chat.root.entries(
+            { minEntryId: (cached.throughId + 1) as EntryId, order: "ascending" },
+            VOICE_HISTORY_ENTRIES,
+            cursor,
+            context,
+          );
+          if (page.items.length > 0) {
+            cached.throughId = Math.max(cached.throughId, applyVoiceEntries(cached.window, page.items));
+          }
+          cursor = page.next;
+        } while (cursor !== undefined);
+        return cached.window.flatMap((slot) => (slot.item ? [slot.item] : []));
+      }
+      const page = await chat.root.entries({}, VOICE_HISTORY_ENTRIES, undefined, context);
+      const ordered = [...page.items].reverse();
+      const window: Array<{ id: number; item?: VoiceHistoryItem }> = [];
+      const throughId = applyVoiceEntries(window, ordered);
+      chat.voiceHistoryCache = { throughId, window };
+      return window.flatMap((slot) => (slot.item ? [slot.item] : []));
+    });
   };
 
   const startAgent = async (
@@ -3836,12 +3923,16 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (!chat) continue;
         clearInterval(chat.idleCheck);
         clearInterval(chat.followCheck);
+        chat.agentLog?.stop();
         await chat.mirror?.stop().catch(() => undefined);
         await chat.safeguardStream.stop().catch(() => undefined);
         await chat.localLog?.stop().catch(() => undefined);
         await chat.stream?.stop().catch(() => undefined);
       }
       await Promise.all(sealed);
+      if (retiringChats.size > 0) {
+        await Promise.allSettled([...retiringChats.values()]);
+      }
       await environments.cleanup(context);
     },
   };

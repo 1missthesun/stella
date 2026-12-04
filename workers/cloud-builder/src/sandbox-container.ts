@@ -264,6 +264,8 @@ const METER_DUE_KEY = "meterDueAt";
 const LAST_ACTIVE_KEY = "lastActiveAt";
 /** The `started_at` of the cap lease this sandbox's running container holds. */
 const CAP_LEASE_KEY = "capLease";
+/** A boot still running after this long logs `sandbox_boot_slow` with the phase it is in. */
+const SLOW_BOOT_LOG_MS = 30_000;
 const CAP_DUE_KEY = "capDueAt";
 const BUDGET_STOP_KEY = "budgetStop";
 const LAST_ACTIVE_WRITE_EVERY_MS = 15_000;
@@ -569,6 +571,8 @@ const waitOut = async (current: () => Promise<unknown> | null): Promise<void> =>
 
 export class Sandbox extends DurableObject<Env> {
   #booting: Promise<void> | null = null;
+  /** Where the current boot is, for `sandbox_boot_slow`: a boot that never settles holds every later start here. */
+  #bootPhase = "idle";
   #bootingSpare: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
   #files?: Files;
@@ -839,6 +843,7 @@ export class Sandbox extends DurableObject<Env> {
     let restored = false;
     if (snapshot) {
       try {
+        this.#bootPhase = "snapshot_restore";
         bootDetail = await this.#boot(boot, { containerSnapshot: { id: snapshot.id } });
         restored = true;
       } catch (error) {
@@ -867,7 +872,9 @@ export class Sandbox extends DurableObject<Env> {
         }
       }
     }
+    this.#bootPhase = "container_boot";
     if (!restored) bootDetail = await this.#boot(boot, { image });
+    this.#bootPhase = "after_boot";
     bootMs = Date.now() - startedAt;
     if (this.ctx.storage.kv.get(DEPENDENCY_BASELINE_KEY) !== undefined) {
       this.ctx.storage.kv.delete(DEPENDENCY_BASELINE_KEY);
@@ -921,7 +928,9 @@ export class Sandbox extends DurableObject<Env> {
     }
     const depsMs = Date.now() - depsStartedAt;
     const preparedMs = Date.now() - startedAt;
+    this.#bootPhase = "code_install";
     const installed = await installing;
+    this.#bootPhase = "configure";
     if ("error" in installed) {
       await this.#container.destroy().catch(() => undefined);
       if (boot.workload === "world" && (await this.#codeSuperseded())) {
@@ -1269,12 +1278,15 @@ export class Sandbox extends DurableObject<Env> {
           ? worldRef.dependencyBackup(sizeClass, this.ctx.id.toString()).catch(() => null)
           : undefined;
       const openMeterStartedAt = Date.now();
+      this.#bootPhase = "open_meter";
       await this.#openMeter(world);
       const openMeterMs = Date.now() - openMeterStartedAt;
       try {
         const capLeaseStartedAt = Date.now();
+        this.#bootPhase = "cap_lease";
         await this.#admitCapLease(sandbox, world.spare === true);
         const capLeaseMs = Date.now() - capLeaseStartedAt;
+        this.#bootPhase = "start";
         await this.#start(
           world,
           { openMeterMs, capLeaseMs },
@@ -1314,6 +1326,29 @@ export class Sandbox extends DurableObject<Env> {
     });
     this.#booting = booting;
     if (world.spare) this.#bootingSpare = booting;
+    const bootStartedAt = Date.now();
+    this.ctx.waitUntil(
+      Promise.race([
+        booting.then(
+          () => true,
+          () => true,
+        ),
+        scheduler.wait(SLOW_BOOT_LOG_MS).then(() => false),
+      ]).then((settled) => {
+        if (settled || this.#booting !== booting) return;
+        console.log(
+          JSON.stringify({
+            level: "error",
+            event: "sandbox_boot_slow",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            ...(this.ctx.id.name ? { name: this.ctx.id.name.slice(0, 16) } : {}),
+            phase: this.#bootPhase,
+            spare: world.spare === true,
+            waitedMs: Date.now() - bootStartedAt,
+          }),
+        );
+      }),
+    );
     await booting;
   }
 

@@ -121,6 +121,7 @@ import {
 } from "./shared/keys.js";
 import {
   acquireAgentContainerSlot,
+  moveThreadOffStuckSandbox,
   turnSleepAfterMs,
 } from "./session-sandbox.js";
 import type {
@@ -197,6 +198,9 @@ export type ContainerTurnHost = Pick<
   | "terminateCurrentAgentSession"
   | "unregisterTurn"
 >;
+
+const AGENT_SESSION_OPEN_DEADLINE_MS = 120_000;
+const AGENT_SESSION_STUCK_MESSAGE = "Agent container session did not settle.";
 
 const turnWorldName = async (
   env: { DB?: D1Database },
@@ -613,9 +617,24 @@ export const runContainerAgentTurn = async (
       const started = performance.now();
       const opened = await withInfrastructureDeadline(
         openAgentSession(sandbox, sessionOptions),
-        120_000,
-        "Agent container session did not settle.",
-      );
+        AGENT_SESSION_OPEN_DEADLINE_MS,
+        AGENT_SESSION_STUCK_MESSAGE,
+      ).catch(async (error: unknown) => {
+        if (!orchestrator && turn.threadId && error instanceof Error && error.message === AGENT_SESSION_STUCK_MESSAGE) {
+          const next = await moveThreadOffStuckSandbox(
+            host.ctx.storage,
+            { ownerId: turn.ownerId, threadId: turn.threadId },
+            sandboxId,
+          ).catch(() => null);
+          log("error", "agent_sandbox_abandoned", {
+            turnId: turn.turnId,
+            threadId: turn.threadId,
+            sandbox: sandboxId.slice(0, 16),
+            next: next ? next.slice(0, 16) : null,
+          });
+        }
+        throw error;
+      });
       prewarmMs = Math.round(performance.now() - started);
       return opened;
     });

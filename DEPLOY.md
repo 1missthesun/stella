@@ -363,7 +363,7 @@ logs `claude_cli_refreshed`, `claude_cli_refresh_failed` or
 `claude_cli_image_fallback`; `cat /opt/stella/claude-cli/refresh.json` in a
 container shows its last check.
 
-Which code a container runs: `bunx wrangler tail --format json` shows
+Which code a container runs: the stored logs (`scripts/worker-logs.mjs`, below) show
 `sandbox_container_started` with `source` (`snapshot` or `image`, plus
 `snapshotSkipped: "image_changed"` when the image moved), `codeBundle` (the
 bundle's sha256) and `codeSource` (`fetched`, or `cached` when a snapshot
@@ -456,7 +456,10 @@ owner writes the new token.
 
 ### Reading Worker logs
 
-`wrangler tail` samples, needs a live shell, and doesn't show Durable Object
+Never `wrangler tail` prod: attaching a tail to cloud-builder resets every one of its Durable
+Objects ("code was updated"), so running tasks lose their sessions. On dev it does the same to dev's.
+
+`wrangler tail` also samples, needs a live shell, and doesn't show Durable Object
 logs (the owner store, BuildSession), and Wrangler's OAuth login has no scope
 for stored logs. Query the stored ones instead:
 `node scripts/worker-logs.mjs --worker stella-v2-cloud-builder-dev --minutes 30 --search <event or text>`

@@ -2065,17 +2065,20 @@ const listFiles = (
 const listPage = (
   db: OwnerDbReader,
   space: string,
-  args: { prefix?: string; limit?: number; after?: string },
+  args: { prefix?: string; limit?: number; after?: string; order?: "path" },
   extra: 0 | 1,
 ): { files: DriveFile[]; more: boolean } => {
   const prefix = normalizeDrivePrefix(args.prefix);
+  // A folder, a page past an earlier one, or the whole drive asked for in path order reads a path
+  // range, so it pages; the whole drive otherwise lists newest first.
+  const byPath = Boolean(prefix) || args.after !== undefined || args.order === "path";
   const pageLimit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(args.limit ?? DEFAULT_LIST_LIMIT)));
   const limit = pageLimit + extra;
   const range = driveListRangeSql(driveListRange(prefix, args.after?.slice(0, MAX_PATH_LENGTH * 4)));
   // Stella's own files (dot folders: shared-login sync, evidence thumbnails) are filtered here,
   // before the limit, so they never show as the user's files nor push the user's out of the page.
   const hidden = listingHidesInternalFiles(prefix) ? ` AND ${NOT_HIDDEN_DRIVE_PATH_SQL}` : "";
-  const rows = prefix
+  const rows = byPath
     ? db.all<Pick<FileRow, "path" | "name" | "size_bytes" | "content_type" | "source" | "created_at" | "updated_at">>(
         `SELECT path, name, size_bytes, content_type, source, created_at, updated_at FROM drive_files WHERE space = ? AND ${range.sql}${hidden} ORDER BY path LIMIT ?`,
         space,
@@ -3645,10 +3648,11 @@ export const driveDomain = {
         prefix: optional(string({ max: 4_000 })),
         limit: optional(number({ min: 1, max: 100_000 })),
         after: optional(string({ max: 4_000 })),
+        order: optional(literal("path")),
       }),
       handler: (
         ctx: OwnerContext,
-        args: { prefix?: string; limit?: number; after?: string },
+        args: { prefix?: string; limit?: number; after?: string; order?: "path" },
       ) => listPage(ctx.db, PERSONAL_DRIVE_SPACE, args, 1),
     },
     "drive.recordDeviceFiles": {
@@ -3712,6 +3716,7 @@ export const driveDomain = {
           ...(typeof input.prefix === "string" ? { prefix: input.prefix.slice(0, 4_000) } : {}),
           ...(limit !== undefined ? { limit } : {}),
           ...(typeof input.after === "string" ? { after: input.after.slice(0, 4_000) } : {}),
+          ...(input.order === "path" ? { order: "path" as const } : {}),
         },
         1,
       );

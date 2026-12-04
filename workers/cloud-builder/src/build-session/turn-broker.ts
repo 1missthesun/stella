@@ -385,6 +385,34 @@ export const abortUnpublishedTurnStateOperation = async (
   }
 };
 
+// How many broker calls a turn made, by target kind, logged when the turn finishes: shows on prod where a
+// running task's calls go without attaching a tail (which resets every Durable Object). In memory, per isolate:
+// a reset starts the counts over, and the finished line says how long they ran.
+const BROKER_CALL_COUNTS_MAX_TURNS = 256;
+const brokerCallCounts = new Map<string, { since: number; kinds: Record<string, number> }>();
+
+const countBrokerCall = (turnId: string, kind: string): void => {
+  let counts = brokerCallCounts.get(turnId);
+  if (!counts) {
+    if (brokerCallCounts.size >= BROKER_CALL_COUNTS_MAX_TURNS) {
+      const oldest = brokerCallCounts.keys().next().value;
+      if (oldest !== undefined) brokerCallCounts.delete(oldest);
+    }
+    counts = { since: Date.now(), kinds: {} };
+    brokerCallCounts.set(turnId, counts);
+  }
+  counts.kinds[kind] = (counts.kinds[kind] ?? 0) + 1;
+};
+
+/** The turn's broker calls by target kind since this isolate began counting them; clears them. */
+export const takeBrokerCallCounts = (
+  turnId: string,
+): { brokerCalls: Record<string, number>; brokerCallsForMs: number } | undefined => {
+  const counts = brokerCallCounts.get(turnId);
+  brokerCallCounts.delete(turnId);
+  return counts ? { brokerCalls: counts.kinds, brokerCallsForMs: Date.now() - counts.since } : undefined;
+};
+
 const brokerFailure = (status: number): Response => {
   return Response.json(
     { error: "Turn broker authority is unavailable." },
@@ -1319,6 +1347,7 @@ export const handleTurnBroker = async (
       bodySha256: requestFingerprint,
     });
     if (!claimed.ok) return { kind: "denied" as const, claimed };
+    countBrokerCall(turn.turnId, claimed.target.kind);
     const progress = livenessWrite(turn, claimed.target, livenessDeadline);
     if (claimed.disposition === "replay") {
       return {

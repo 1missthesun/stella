@@ -1014,7 +1014,12 @@ const tellTasksOfStoppedShells = async (
   const byAgent = new Map<string, NonNullable<typeof saved.shells>>();
   for (const shell of saved.shells ?? []) byAgent.set(shell.agentId, [...(byAgent.get(shell.agentId) ?? []), shell]);
   const endedByAgent = new Map<string, EndedUntold[]>();
-  for (const exit of saved.ended ?? []) endedByAgent.set(exit.agentId, [...(endedByAgent.get(exit.agentId) ?? []), exit]);
+  // A command the quit itself ended is listed as stopped, not as finished.
+  const stopped = new Set((saved.shells ?? []).map((shell) => shell.sessionId));
+  for (const exit of saved.ended ?? []) {
+    if (stopped.has(exit.sessionId)) continue;
+    endedByAgent.set(exit.agentId, [...(endedByAgent.get(exit.agentId) ?? []), exit]);
+  }
   for (const agentId of endedByAgent.keys()) if (!byAgent.has(agentId)) byAgent.set(agentId, []);
   const describeEnded = (exit: EndedUntold) =>
     [

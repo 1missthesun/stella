@@ -1329,15 +1329,18 @@ const nodeReplWorkerMain = async (
     let stack = error.stack;
     if (/^Uncaught\b/.test(text)) {
       stack = text;
-      const lines = text.replace(/^Uncaught\s+/, "").split("\n").filter((line) => !/^\s+at\s/.test(line));
-      const head = lines.join("\n").trim();
+      const lines = text.replace(/^Uncaught:?\s*/, "").split("\n").filter((line) => !/^\s+at\s/.test(line));
+      // Node prints `Name: message`; Bun prints `[Name: message]`, followed by the error's own fields in braces.
+      const head = lines.join("\n").trim().replace(/^\[([\s\S]*?)\](?: \{[\s\S]*\})?$/, "$1");
       const match = head.match(/^([A-Za-z_$][\w$]*)(?: \[[^\]]*\])?: ([\s\S]*)$/);
       name = match ? match[1]! : "Error";
       text = match ? match[2]! : head;
     }
+    const firstLine = (value: string) => value.split("\n")[0]!.slice(0, 200);
     const tool =
       (error as { stellaToolFailure?: { tool: string; line?: number } }).stellaToolFailure ??
-      (lastToolFailure && text.includes(lastToolFailure.message) ? lastToolFailure : undefined);
+      (lastToolFailure && text.includes(firstLine(lastToolFailure.message)) ? lastToolFailure : undefined);
+    if (tool && lastToolFailure && tool.tool === lastToolFailure.tool) text = lastToolFailure.message;
     const ownLine = cellLineOf(stack);
     const line = tool?.line ?? (ownLine !== undefined ? ownLine - lineOffset : undefined);
     const kind = tool
@@ -1368,7 +1371,7 @@ const nodeReplWorkerMain = async (
       finished.length > 0
         ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
             .slice(0, 8)
-            .map((call) => toolAccess(call.tool))
+            .map((call) => (call.tool === "Bash" ? "sh" : toolAccess(call.tool)))
             .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
         : "";
     const typed = new Error(`${kind}${line ? ` at line ${line}` : ""}: ${what}${kept}`);
@@ -1481,13 +1484,15 @@ const nodeReplWorkerMain = async (
         error.name = message.error.name;
         if (message.error.stack) error.stack = message.error.stack;
         if (workerData.codeShell) {
-          Object.assign(error, {
-            stellaToolFailure: { tool: pending.toolName, line: pending.line },
+          // Not enumerable, so the REPL's printout of an uncaught error doesn't show it.
+          Object.defineProperty(error, "stellaToolFailure", {
+            value: { tool: pending.toolName, line: pending.line },
+            enumerable: false,
           });
           lastToolFailure = {
             tool: pending.toolName,
             ...(pending.line ? { line: pending.line } : {}),
-            message: message.error.message.split("\n")[0]!.slice(0, 200),
+            message: message.error.message.slice(0, 4_000),
           };
         }
         pending.reject(error);

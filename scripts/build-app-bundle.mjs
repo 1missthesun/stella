@@ -30,7 +30,7 @@
 // to, so build each platform's bundle on that platform, with the Bun the launcher installs
 // (packages/desktop/launcher.json), for the backend its launchers use.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -117,6 +117,16 @@ const run = (command, commandArgs, cwd, env = {}) => {
   if (result.status !== 0) fail(`${path.basename(command)} ${commandArgs.join(" ")} exited ${result.status}`);
   return seconds(started);
 };
+const runAsync = (command, commandArgs, cwd, env = {}) =>
+  new Promise((resolve) => {
+    const started = performance.now();
+    const child = spawn(command, commandArgs, { cwd, stdio: "inherit", env: { ...appEnv(), ...env } });
+    child.once("error", (error) => fail(`${path.basename(command)} ${commandArgs.join(" ")} failed: ${error.message}`));
+    child.once("close", (status) => {
+      if (status !== 0) fail(`${path.basename(command)} ${commandArgs.join(" ")} exited ${status}`);
+      resolve(seconds(started));
+    });
+  });
 
 // The published files, without git, packages or build outputs.
 const SKIPPED = new Set([".git", "node_modules", ".cache"]);
@@ -142,6 +152,10 @@ treeFiles.sort();
 // re-encode, which a first start does before hydration (the Windows tray icon): without it every
 // Windows first start from a bundle failed with "Cannot find module '@silvia-odwyer/photon-node'".
 const EARLY_PACKAGES = ["react", "react-reconciler", "scheduler", "@silvia-odwyer/photon-node"];
+// Stage 1 boots strictly in production mode (STELLA_LAUNCHER=1) and Stage 2 hydration replaces
+// node_modules with the full bun install, so development/profiling/react-server/type/doc files in
+// these temporary stubs are never loaded.
+const EARLY_SKIP = /(?:^|\/)(?:README\.md|unstable_(?:mock|post_task)\.js|react\.react-server\.js|jsx-(?:dev-)?runtime\.react-server\.js)$|\.(?:development|profiling|react-server(?:\.(?:production|development))?)\.js$|\.d\.ts$|(?:^|\/)cjs\/scheduler-unstable_(?:mock|post_task)\./;
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "stella-app-bundle-"));
 const app = path.join(work, "app");
@@ -176,11 +190,14 @@ try {
     if (!fs.lstatSync(file).isSymbolicLink()) fs.utimesSync(file, mtime, mtime);
   }
 
-  log(
+  // Runtime bytecode (packages/desktop/dist/runtime-bytecode) and Rune boot bundles
+  // (packages/desktop-rune/.cache/{host,ui}) have disjoint outputs, so build them together.
+  const [bytecodeSecs, bootSecs] = await Promise.all([
     // Bytecode only: an install builds the AOT worker for its own computer, in place.
-    `built the runtime bytecode in ${run(process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force", "--no-aot"], app, { STELLA_BUN_PATH: process.execPath })}s`,
-  );
-  log(`built the Rune boot bundles in ${run(process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app)}s`);
+    runAsync(process.execPath, ["packages/runtime/scripts/build-worker-bytecode.mjs", "--force", "--no-aot"], app, { STELLA_BUN_PATH: process.execPath }),
+    runAsync(process.execPath, ["packages/desktop-rune/scripts/build-boot-bundles.ts"], app),
+  ]);
+  log(`built the runtime bytecode in ${bytecodeSecs}s and the Rune boot bundles in ${bootSecs}s`);
 
   // The bytecode is good for this Bun binary wherever it is installed.
   const bytecodeDir = path.join(app, ...BYTECODE_PARTS);
@@ -221,7 +238,7 @@ try {
     if (!fs.existsSync(full)) return;
     if (fs.statSync(full).isDirectory()) {
       for (const name of fs.readdirSync(full)) collect(`${relative}/${name}`);
-    } else if (!path.basename(relative).startsWith(".held-")) {
+    } else if (!path.basename(relative).startsWith(".held-") && !relative.endsWith(".map.offline")) {
       outputs.push(relative);
     }
   };
@@ -260,39 +277,51 @@ try {
     const real = path.dirname(fs.realpathSync(Bun.resolveSync(`${name}/package.json`, from)));
     resolved.set(name, real);
     const to = path.join(staging, "packages", "desktop-rune", "node_modules", name);
-    fs.cpSync(real, to, { recursive: true, dereference: true });
+    fs.cpSync(real, to, {
+      recursive: true,
+      dereference: true,
+      filter: (src) => {
+        const rel = toPosix(path.relative(real, src));
+        return !rel || !EARLY_SKIP.test(rel);
+      },
+    });
     for (const file of fs.readdirSync(to, { recursive: true })) {
       if (fs.statSync(path.join(to, file)).isFile()) early.push(toPosix(path.join("packages", "desktop-rune", "node_modules", name, file)));
     }
   }
 
+  // Builds and index refresh are finished: swap the Rune workspace's node_modules links for the
+  // staged early packages so one tar stream packs everything directly into gzip without writing an
+  // uncompressed intermediate archive (~110+ MB peak temp disk).
+  const runeModules = path.join(app, "packages", "desktop-rune", "node_modules");
+  fs.rmSync(runeModules, { recursive: true, force: true });
+  fs.renameSync(path.join(staging, "packages", "desktop-rune", "node_modules"), runeModules);
+
   const outDir = path.join(outRoot, commit);
   fs.mkdirSync(outDir, { recursive: true });
   const listFile = path.join(work, "files.txt");
-  const earlyList = path.join(work, "early.txt");
-  fs.writeFileSync(listFile, `${[...treeFiles, ...outputs.sort()].join("\n")}\n`);
-  fs.writeFileSync(earlyList, `${early.sort().join("\n")}\n`);
+  fs.writeFileSync(listFile, `${[...treeFiles, ...outputs.sort(), ...early.sort()].join("\n")}\n`);
   const file = `app-${platform}.tar.gz`;
   const archive = path.join(outDir, file);
   const started = performance.now();
-  // One list per tar call: bsdtar (macOS, Windows) reads only the last -T of a command line, so
-  // the early packages are appended to an uncompressed tar and the whole is gzipped after.
   // COPYFILE_DISABLE keeps macOS's tar from adding AppleDouble (._*) files.
-  const plain = path.join(work, "app.tar");
   const tarEnv = { ...process.env, COPYFILE_DISABLE: "1" };
   // Windows packs with its own bsdtar: the GNU tar Git Bash puts first on PATH reads "C:\…" as a
   // remote host.
   const tarBin = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
-  for (const [mode, dir, list] of [
-    ["-cf", app, listFile],
-    ["-rf", staging, earlyList],
-  ]) {
-    const tar = spawnSync(tarBin, [mode, plain, "-C", dir, "-T", list], { stdio: "inherit", env: tarEnv });
-    if (tar.status !== 0) fail(`tar ${mode} exited ${tar.status}`);
-  }
   const { pipeline } = await import("node:stream/promises");
   const zlib = await import("node:zlib");
-  await pipeline(fs.createReadStream(plain), zlib.createGzip({ level: 6 }), fs.createWriteStream(archive));
+  const tarProc = spawn(tarBin, ["-cf", "-", "-C", app, "-T", listFile], {
+    stdio: ["ignore", "pipe", "inherit"],
+    env: tarEnv,
+  });
+  const tarExit = new Promise((resolve, reject) => {
+    tarProc.once("error", reject);
+    tarProc.once("close", (status) => resolve(status ?? 1));
+  });
+  await pipeline(tarProc.stdout, zlib.createGzip({ level: 9 }), fs.createWriteStream(archive));
+  const tarStatus = await tarExit;
+  if (tarStatus !== 0) fail(`tar -cf exited ${tarStatus}`);
   const bytes = fs.statSync(archive).size;
   const count = treeFiles.length + outputs.length + early.length;
   const manifestFile = path.join(outDir, "app-bundle.json");

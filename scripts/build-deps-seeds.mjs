@@ -20,7 +20,7 @@
 // The seed must be built by the bun version the launcher installs with
 // (packages/desktop/launcher.json); install-deps ignores any other.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -88,19 +88,51 @@ const copyManifests = (tree, dest) => {
   }
 };
 
-const folderSize = (dir) => {
+const INCOMPRESSIBLE_EXT =
+  /\.(?:wasm|node|so|dylib|dll|exe|png|jpe?g|webp|gif|woff2|gz|zst|zip|br|xz)$/i;
+
+// Estimates compressed contribution so parallel shards land at balanced wire
+// sizes (e.g. an 11 MB native binary weighs far more on the wire than 54 MB of
+// repetitive JS/TS/sourcemap text).
+const folderWeight = (dir) => {
   let total = 0;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) total += folderSize(full);
-    else if (entry.isFile()) total += fs.statSync(full).size;
+    if (entry.isDirectory()) total += folderWeight(full);
+    else if (entry.isFile()) {
+      const size = fs.statSync(full).size;
+      const dense =
+        INCOMPRESSIBLE_EXT.test(entry.name) ||
+        (!path.extname(entry.name) && size > 65_536);
+      total += size * (dense ? 0.55 : 0.12);
+    }
   }
   return total;
 };
 
+// Maps `project/node_modules/.bun` entries to the `<pkg>@<version>` prefix of
+// bun's cache folders, so platforms can share one npm download cache without
+// ever packing another platform's native packages.
+const installedPackageKeys = (project) => {
+  const keys = new Set();
+  const bunStore = path.join(project, "node_modules", ".bun");
+  if (!fs.existsSync(bunStore)) return keys;
+  for (const entry of fs.readdirSync(bunStore, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === "node_modules" || entry.name.startsWith("."))
+      continue;
+    const at = entry.name.indexOf("@", entry.name.startsWith("@") ? 1 : 0);
+    if (at <= 0) continue;
+    const rawName = entry.name.slice(0, at);
+    const pkgName = rawName.startsWith("@") ? rawName.replace("+", "/") : rawName;
+    const ver = entry.name.slice(at + 1).replace(/\+[0-9a-f]{16}$/, "");
+    keys.add(`${pkgName}@${ver}`);
+  }
+  return keys;
+};
+
 // bun's cache keeps each package version as <name>@<version>@@@1[...] (under
 // @scope/ for scoped names); the other entries are links bun recreates.
-const cachedPackages = (cacheDir) => {
+const cachedPackages = (cacheDir, allowedKeys = null, weightCache = null) => {
   const found = [];
   for (const entry of fs.readdirSync(cacheDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -114,10 +146,17 @@ const cachedPackages = (cacheDir) => {
       }
     }
   }
-  return found.map((name) => ({
-    name,
-    bytes: folderSize(path.join(cacheDir, name)),
-  }));
+  const filtered = allowedKeys
+    ? found.filter((name) => allowedKeys.has(name.split("@@@")[0]))
+    : found;
+  return filtered.map((name) => {
+    let bytes = weightCache?.get(name);
+    if (bytes === undefined) {
+      bytes = folderWeight(path.join(cacheDir, name));
+      weightCache?.set(name, bytes);
+    }
+    return { name, bytes };
+  });
 };
 
 const splitShards = (packages, count) => {
@@ -135,48 +174,97 @@ const splitShards = (packages, count) => {
 const hasZstd =
   spawnSync("zstd", ["--version"], { stdio: "ignore" }).status === 0;
 
-const packShard = async (cacheDir, names, file, work) => {
+// --long=25 uses a 32 MiB match window (well within libzstd's default 128 MiB
+// decoder limit ZSTD_WINDOWLOG_LIMIT_DEFAULT=27, so Bun.zstdDecompress and
+// Windows/macOS/Linux tar decode it with zero extra flags) to capture cross-
+// file repetition across large packages (effect, pdfjs-dist, zod).
+const packShard = async (cacheDir, names, file, work, threads) => {
   const list = `${file}.list`;
   fs.writeFileSync(list, `${names.join("\n")}\n`);
   const tarArgs = ["-cf", "-", "-C", cacheDir, "-T", list];
   if (process.platform === "darwin") tarArgs.unshift("--no-mac-metadata");
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
-  if (hasZstd) {
-    const result = spawnSync(
-      "bash",
-      [
-        "-o",
-        "pipefail",
-        "-c",
-        `tar "$@" | zstd -q -f -19 -T0 -o '${file.replace(/'/g, "'\\''")}'`,
-        "bash",
-        ...tarArgs,
-      ],
-      {
-        env,
-        stdio: ["ignore", "inherit", "inherit"],
-        cwd: work,
-      },
-    );
-    if (result.status !== 0 || !fs.existsSync(file))
-      throw new Error(`packing ${path.basename(file)} failed`);
-  } else {
-    const tar = spawnSync("tar", tarArgs, { env, maxBuffer: 4 << 30 });
-    if (tar.status !== 0)
-      throw new Error(`tar for ${path.basename(file)} failed: ${tar.stderr}`);
-    fs.writeFileSync(file, await Bun.zstdCompress(tar.stdout, { level: 15 }));
+  try {
+    if (hasZstd) {
+      await new Promise((resolve, reject) => {
+        const tar = spawn("tar", tarArgs, {
+          env,
+          stdio: ["ignore", "pipe", "inherit"],
+          cwd: work,
+        });
+        const zstd = spawn(
+          "zstd",
+          ["-q", "-f", "-19", "--long=25", `-T${threads}`, "-o", file],
+          {
+            env,
+            stdio: ["pipe", "ignore", "inherit"],
+            cwd: work,
+          },
+        );
+        tar.stdout.pipe(zstd.stdin);
+        let tarCode = null;
+        let zstdCode = null;
+        let failed = false;
+        const finish = () => {
+          if (failed || tarCode === null || zstdCode === null) return;
+          if (tarCode !== 0 || zstdCode !== 0 || !fs.existsSync(file)) {
+            failed = true;
+            reject(new Error(`packing ${path.basename(file)} failed (tar=${tarCode}, zstd=${zstdCode})`));
+          } else {
+            resolve();
+          }
+        };
+        const onError = (error) => {
+          if (failed) return;
+          failed = true;
+          tar.kill();
+          zstd.kill();
+          reject(error);
+        };
+        tar.once("error", onError);
+        zstd.once("error", onError);
+        tar.once("close", (code) => {
+          tarCode = code ?? 1;
+          finish();
+        });
+        zstd.once("close", (code) => {
+          zstdCode = code ?? 1;
+          finish();
+        });
+      });
+    } else {
+      const tar = spawnSync("tar", tarArgs, { env, maxBuffer: 4 << 30 });
+      if (tar.status !== 0)
+        throw new Error(`tar for ${path.basename(file)} failed: ${tar.stderr}`);
+      fs.writeFileSync(file, await Bun.zstdCompress(tar.stdout, { level: 15 }));
+    }
+  } finally {
+    fs.rmSync(list, { force: true });
   }
-  fs.rmSync(list, { force: true });
   const bytes = fs.readFileSync(file);
   return { sha256: sha256(bytes), bytes: bytes.length };
 };
 
-const buildPlatform = async ({ tree, key, outDir, shardCount, work }) => {
-  const started = performance.now();
+const hasRootInstallDeps = (tree) => {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(tree, "package.json"), "utf8"),
+  );
+  return (
+    Object.keys(manifest.dependencies ?? {}).length > 0 ||
+    Object.keys(manifest.optionalDependencies ?? {}).length > 0
+  );
+};
+
+const resolvePlatform = ({
+  tree,
+  key,
+  work,
+  cacheDir,
+  weightCache,
+  checkElectron,
+}) => {
   const project = path.join(work, `project-${key}`);
-  const cacheDir = path.join(work, `cache-${key}`);
   fs.rmSync(project, { recursive: true, force: true });
-  fs.rmSync(cacheDir, { recursive: true, force: true });
   copyManifests(tree, project);
   const target = bunTarget(key);
   const install = (filter) => {
@@ -208,48 +296,47 @@ const buildPlatform = async ({ tree, key, outDir, shardCount, work }) => {
         `bun install for ${key} failed:\n${result.stderr || result.stdout}`,
       );
   };
-  // The Rune set first; what the full install adds to the cache after it is
-  // Electron's.
+  // The Rune set first; only run the full root install when the root manifest
+  // still carries extra (Electron) dependencies.
   install(RUNE_INSTALL_FILTER);
-  const runePackages = cachedPackages(cacheDir);
-  install([]);
-  fs.rmSync(project, { recursive: true, force: true });
-  const runeNames = new Set(runePackages.map((pkg) => pkg.name));
-  const electronPackages = cachedPackages(cacheDir).filter(
-    (pkg) => !runeNames.has(pkg.name),
-  );
-
-  const pack = async (packages, count, prefix) => {
-    const split = splitShards(packages, count);
-    const packed = await Promise.all(
-      split.map((shard, index) =>
-        packShard(
-          cacheDir,
-          shard.names,
-          path.join(outDir, `${prefix}-${index + 1}.tar.zst`),
-          work,
-        ),
-      ),
+  const runeKeys = installedPackageKeys(project);
+  const runePackages = cachedPackages(cacheDir, runeKeys, weightCache);
+  let electronPackages = [];
+  if (checkElectron) {
+    install([]);
+    const allKeys = installedPackageKeys(project);
+    const runeNames = new Set(runePackages.map((pkg) => pkg.name));
+    electronPackages = cachedPackages(cacheDir, allKeys, weightCache).filter(
+      (pkg) => !runeNames.has(pkg.name),
     );
-    return split.map((shard, index) => ({
-      url: `${prefix}-${index + 1}.tar.zst`,
-      ...packed[index],
-      packages: shard.names.length,
-    }));
-  };
-  const shards = await pack(runePackages, shardCount, key);
-  const electronShards = await pack(
-    electronPackages,
-    Math.max(1, Math.ceil(shardCount / 2)),
-    `${key}-electron`,
+  }
+  fs.rmSync(project, { recursive: true, force: true });
+  return { runePackages, electronPackages };
+};
+
+const packGroups = async (cacheDir, packages, count, prefix, outDir, work, startIndex = 1) => {
+  const split = splitShards(packages, count);
+  if (split.length === 0) return [];
+  const threads = Math.max(
+    1,
+    Math.floor((os.availableParallelism?.() ?? os.cpus().length) / split.length),
   );
-  fs.rmSync(cacheDir, { recursive: true, force: true });
-  const mb = (list) =>
-    (list.reduce((sum, shard) => sum + shard.bytes, 0) / 1e6).toFixed(0);
-  log(
-    `${key}: Rune ${runePackages.length} packages in ${shards.length} shards, ${mb(shards)} MB; Electron adds ${electronPackages.length} in ${electronShards.length}, ${mb(electronShards)} MB (${((performance.now() - started) / 1000).toFixed(0)}s)`,
+  const packed = await Promise.all(
+    split.map((shard, index) =>
+      packShard(
+        cacheDir,
+        shard.names,
+        path.join(outDir, `${prefix}-${startIndex + index}.tar.zst`),
+        work,
+        threads,
+      ),
+    ),
   );
-  return { shards, electronShards };
+  return split.map((shard, index) => ({
+    url: `${prefix}-${startIndex + index}.tar.zst`,
+    ...packed[index],
+    packages: shard.names.length,
+  }));
 };
 
 const published = async (url) => {
@@ -330,26 +417,117 @@ export const buildDepsSeeds = async ({
         baseUrl: base,
         platforms: {},
       };
+      const startedAll = performance.now();
+      const cacheDir = path.join(work, "shared-cache");
+      fs.mkdirSync(cacheDir, { recursive: true });
+      const weightCache = new Map();
+      const checkElectron = hasRootInstallDeps(tree);
+      const resolved = new Map();
       for (const key of platforms) {
-        manifest.platforms[key] = await buildPlatform({
-          tree,
+        resolved.set(
           key,
-          outDir,
-          shardCount,
-          work,
-        });
+          resolvePlatform({
+            tree,
+            key,
+            work,
+            cacheDir,
+            weightCache,
+            checkElectron,
+          }),
+        );
       }
+
+      // When building multiple platforms, pack packages shared by every
+      // platform once into `common-*.tar.zst` instead of recompressing and
+      // uploading identical JS packages 6 times (and every platform hits the
+      // same CDN-cached common shards).
+      let commonNames = new Set();
+      let commonShards = [];
+      if (platforms.length > 1 && shardCount >= 2) {
+        const sets = platforms.map(
+          (key) => new Set(resolved.get(key).runePackages.map((pkg) => pkg.name)),
+        );
+        commonNames = new Set(
+          [...sets[0]].filter((name) => sets.every((set) => set.has(name))),
+        );
+        if (commonNames.size > 0) {
+          const anySpecific = platforms.some((key) =>
+            resolved.get(key).runePackages.some((pkg) => !commonNames.has(pkg.name)),
+          );
+          const commonCount = anySpecific ? Math.max(1, shardCount - 1) : shardCount;
+          const commonPackages = resolved
+            .get(platforms[0])
+            .runePackages.filter((pkg) => commonNames.has(pkg.name));
+          commonShards = await packGroups(
+            cacheDir,
+            commonPackages,
+            commonCount,
+            "common",
+            outDir,
+            work,
+          );
+          const commonMb = (
+            commonShards.reduce((sum, shard) => sum + shard.bytes, 0) / 1e6
+          ).toFixed(1);
+          log(
+            `common: ${commonPackages.length} shared packages in ${commonShards.length} shards, ${commonMb} MB`,
+          );
+        }
+      }
+
+      const mb = (list) =>
+        (list.reduce((sum, shard) => sum + shard.bytes, 0) / 1e6).toFixed(1);
+      const electronCount = Math.max(1, Math.ceil(shardCount / 2));
+      const ownSlot = commonShards.length + 1;
+      const ownCount = commonShards.length > 0 ? Math.max(1, shardCount - commonShards.length) : shardCount;
+      const builtEntries = await Promise.all(
+        platforms.map(async (key) => {
+          const { runePackages, electronPackages } = resolved.get(key);
+          const ownPackages = commonShards.length > 0
+            ? runePackages.filter((pkg) => !commonNames.has(pkg.name))
+            : runePackages;
+          const ownShards = await packGroups(
+            cacheDir,
+            ownPackages,
+            ownCount,
+            key,
+            outDir,
+            work,
+            commonShards.length > 0 ? ownSlot : 1,
+          );
+          const shards = [...commonShards, ...ownShards];
+          const electronShards = await packGroups(
+            cacheDir,
+            electronPackages,
+            electronCount,
+            `${key}-electron`,
+            outDir,
+            work,
+          );
+          log(
+            `${key}: Rune ${runePackages.length} packages (${ownPackages.length} platform-specific) in ${shards.length} shards, ${mb(shards)} MB; Electron adds ${electronPackages.length} in ${electronShards.length}, ${mb(electronShards)} MB`,
+          );
+          return [key, { shards, electronShards }];
+        }),
+      );
+      for (const [key, entry] of builtEntries) manifest.platforms[key] = entry;
+      log(
+        `built ${platforms.length} platform(s) in ${((performance.now() - startedAll) / 1000).toFixed(1)}s`,
+      );
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
     const manifestFile = path.join(outDir, "deps-seed.json");
     fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
     if (upload) {
+      const uploaded = new Set();
       for (const [key, platform] of Object.entries(manifest.platforms)) {
         for (const shard of [
           ...platform.shards,
           ...(platform.electronShards ?? []),
         ]) {
+          if (uploaded.has(shard.url)) continue;
+          uploaded.add(shard.url);
           r2Put(
             `deps-seed/${lock}/${shard.url}`,
             path.join(outDir, shard.url),

@@ -55,7 +55,11 @@ const LOCK_STALE_MS = 15 * 60_000;
 const COMPILE_TIMEOUT_MS = 12 * 60_000;
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
-// Native addons and modules resolved at runtime stay outside, as in the bytecode build.
+// Native addons, runtime-resolved modules, and cold view-compilation/schema
+// tools stay outside the AOT executable so every user's build doesn't compile
+// TypeScript (~9.1 MB), Lucide icons, Sucrase, or Ajv into machine code.
+// With `--compile-in-place --aot-allow-code-from-disk`, they load on demand
+// from disk when a view is saved or a schema is validated.
 const EXTERNALS = [
   "electron",
   "undici",
@@ -63,6 +67,12 @@ const EXTERNALS = [
   "@silvia-odwyer/photon-node",
   "mac-screen-capture-permissions",
   "uiohook-napi",
+  "typescript",
+  "@stella/views/typecheck",
+  "@stella/views/icons",
+  "@stella/views/compile",
+  "sucrase",
+  "ajv",
 ];
 
 const writeAtomic = (file, contents) => {

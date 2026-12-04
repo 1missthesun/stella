@@ -418,7 +418,7 @@ const homeToolFolders = (realHome: string, pathList: string, { guarded = [], nam
  * run shares (sound, systemd, the display with --show). The boundary is the account's home (canonical), not an
  * inherited HOME. Without a jail, `start` refuses to run on Linux (`prefix` undefined).
  */
-const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, readable, overlays, runtimeShares }: { writable: string[]; readable: string[]; overlays: string[]; runtimeShares?: string[] }): { prefix?: string[]; status: string; shared?: string[] } => {
+const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, readable, overlays, runtimeShares }: { writable: string[]; readable: string[]; overlays: string[]; runtimeShares?: string[] }): { prefix?: string[]; status: string; shared?: string[]; plainPrefix?: string[] } => {
   if (WIN || MAC) return { prefix: [], status: "unavailable on this platform" };
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
   const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].find(existsSync);
@@ -471,22 +471,28 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
   const layered = existing(overlays).filter(inHome);
   const shared = existing(readable).filter((entry) => !layered.some((layer) => isUnder(layer)(entry)));
   const binds = [...shared.flatMap((entry) => ["--ro-bind", entry, entry]), ...existing(writable).flatMap((entry) => ["--bind", entry, entry])];
-  const layers = layered.flatMap((entry, index) => {
-    const layer = path.join(runDir, "home-jail", String(index));
+  const overlayArgs = (root: string) => layered.flatMap((entry, index) => {
+    const layer = path.join(root, String(index));
     // A kept run's upper layer stays; its work folder is the kernel's scratch, mode 000 inside, so it starts fresh.
     forceRemove(path.join(layer, "work"));
     for (const dir of ["upper", "work"]) mkdirSync(path.join(layer, dir), { recursive: true });
     return ["--overlay-src", entry, "--overlay", path.join(layer, "upper"), path.join(layer, "work"), entry];
   });
+  const layers = overlayArgs(path.join(runDir, "home-jail"));
   const probe = (args: string[]) => spawnSync(bwrap, [...args, "true"], { encoding: "utf8", timeout: 10_000 });
   // Overlays after the binds: the checkout's node_modules sit inside the writable checkout.
   const full = [...base, ...binds, ...layers];
-  if (probe(full).status === 0) return { prefix: [bwrap, ...full], status: "on", shared };
-  // Without overlay support (older kernels or bwrap) the same folders are read-only instead.
+  // Without overlay support (older kernels or bwrap) the same folders are read-only instead. The compositor always
+  // runs that way: two overlay mounts can't share one upper or work folder ("Device or resource busy"), which is also
+  // why the probe has layers of its own: its namespace (a PID namespace's) goes away after `true` returns, not with it.
   const plain = [...base, ...binds, ...layered.flatMap((entry) => ["--ro-bind", entry, entry])];
+  const probeRoot = path.join(runDir, "home-jail-probe");
+  const overlaysWork = probe([...base, ...binds, ...overlayArgs(probeRoot)]).status === 0;
+  try { forceRemove(probeRoot); } catch {}
+  if (overlaysWork) return { prefix: [bwrap, ...full], status: "on", shared, plainPrefix: [bwrap, ...plain] };
   const result = probe(plain);
   if (result.status !== 0) return { status: `bwrap failed: ${(result.stderr || result.error?.message || "").trim()}` };
-  return { prefix: [bwrap, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on", shared };
+  return { prefix: [bwrap, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on", shared, plainPrefix: [bwrap, ...plain] };
 };
 
 /** Where in ~/Library macOS apps keep the person's own things: mail, messages, iCloud Drive and other cloud
@@ -953,7 +959,7 @@ async function start() {
         `for_window [app_id=".*"] floating enable, move position 0 0`,
         "",
       ].join("\n"));
-      const [swayBin, ...swayArgs] = [...jailPrefix, sway.path!, "--unsupported-gpu", "-c", conf];
+      const [swayBin, ...swayArgs] = [...((jail as { plainPrefix?: string[] }).plainPrefix ?? jailPrefix), sway.path!, "--unsupported-gpu", "-c", conf];
       const compositor = spawn(swayBin!, swayArgs, {
         stdio: ["ignore", log, log],
         detached: true,

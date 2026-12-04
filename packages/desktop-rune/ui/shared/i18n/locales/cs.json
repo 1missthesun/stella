@@ -1231,6 +1231,12 @@
       "unlockBody": "Tento počítač tím získá všechna vaše uložená přihlášení. Povolte ho na {names}.",
       "unlockBodyFor": "Stella potřebuje vaše uložené přihlášení pro {service}. Tento počítač tím získá všechna vaše uložená přihlášení. Povolte ho na {names}.",
       "cloudUsed": "Úloha v cloudu použila {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Sdílet",
+      "body": "Odesílat anonymní počty používání a diagnostiku, které pomáhají zlepšovat Stellu. Nikdy vaše zprávy ani soubory. Můžete to změnit v Nastavení.",
+      "decline": "Nesdílet",
+      "title": "Sdílet údaje o používání?"
     }
   },
   "mobile": {
@@ -2223,7 +2229,7 @@
     },
     "telemetry": {
       "accountError": "Telemetrie je na tomto zařízení vypnutá. Váš účet se zatím nepodařilo aktualizovat; Stella to bude zkoušet dál.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Údaje o používání a spolehlivosti. Nikdy vaše zprávy ani soubory.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2802,7 +2808,7 @@
     },
     "anonymousCounts": {
       "title": "Odesílat anonymní počty používání",
-      "description": "Umožňuje nám počítat instalace a denní používání: že byla Stella nainstalována, jaký druh AI jste zvolili, že odpověděla a že byla dnes otevřena. Používá náhodné ID vytvořené na tomto počítači, nikdy vaše zprávy, soubory ani účet. Odesílá se jen, když jste přihlášeni nebo používáte AI od Stelly.",
+      "description": "Počítá instalace a denní používání pomocí náhodného ID. Nikdy vaše zprávy ani soubory.",
       "error": "Toto nastavení se nepodařilo změnit. Zkuste to znovu."
     },
     "thisComputerWork": {

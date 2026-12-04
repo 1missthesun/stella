@@ -1211,6 +1211,12 @@
       "unlockBody": "Deze computer krijgt zo al je opgeslagen logins. Sta het toe op {names}.",
       "unlockBodyFor": "Stella heeft je opgeslagen login voor {service} nodig. Deze computer krijgt zo al je opgeslagen logins. Sta het toe op {names}.",
       "cloudUsed": "Cloudtaak gebruikte {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Delen",
+      "body": "Stuur anonieme gebruikstellingen en diagnostiek om Stella te verbeteren. Nooit je berichten of bestanden. Je kunt dit wijzigen in Instellingen.",
+      "decline": "Niet delen",
+      "title": "Gebruiksgegevens delen?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetrie staat uit op dit apparaat. Je account kon nog niet worden bijgewerkt; Stella blijft het proberen.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Gebruiks- en betrouwbaarheidsgegevens. Nooit je berichten of bestanden.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Anonieme gebruikstellingen versturen",
-      "description": "Hiermee tellen we installaties en dagelijks gebruik: dat Stella is geïnstalleerd, welk soort AI je koos, dat ze antwoordde en dat ze vandaag is geopend. Gebruikt een willekeurige ID die op deze computer is gemaakt, nooit je berichten, bestanden of account. Wordt alleen verstuurd als je bent ingelogd of de AI van Stella gebruikt.",
+      "description": "Telt installaties en dagelijks gebruik met een willekeurige ID. Nooit je berichten of bestanden.",
       "error": "Deze instelling kon niet worden gewijzigd. Probeer het opnieuw."
     },
     "thisComputerWork": {

@@ -1251,6 +1251,12 @@
       "unlockBody": "سيحصل هذا الكمبيوتر على جميع تسجيلات الدخول المحفوظة لديك. اسمح به على {names}.",
       "unlockBodyFor": "تحتاج Stella إلى تسجيل الدخول المحفوظ لـ {service}. سيحصل هذا الكمبيوتر على جميع تسجيلات الدخول المحفوظة لديك. اسمح به على {names}.",
       "cloudUsed": "استخدمت مهمة سحابية {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "مشاركة",
+      "body": "أرسل إحصاءات استخدام وتشخيصات مجهولة الهوية للمساعدة في تحسين Stella. لا تشمل رسائلك أو ملفاتك أبدًا. يمكنك تغيير ذلك في الإعدادات.",
+      "decline": "عدم المشاركة",
+      "title": "مشاركة بيانات الاستخدام؟"
     }
   },
   "mobile": {
@@ -2243,7 +2249,7 @@
     },
     "telemetry": {
       "accountError": "تم إيقاف القياس عن بُعد على هذا الجهاز. تعذّر تحديث حسابك حتى الآن، وسيواصل Stella المحاولة.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "بيانات الاستخدام والموثوقية. لا تشمل رسائلك أو ملفاتك أبدًا.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2822,7 +2828,7 @@
     },
     "anonymousCounts": {
       "title": "إرسال أعداد استخدام مجهولة الهوية",
-      "description": "يتيح لنا عدّ عمليات التثبيت والاستخدام اليومي: أن Stella ثُبّتت، ونوع الذكاء الاصطناعي الذي اخترته، وأنها ردّت، وأنها فُتحت اليوم. يستخدم معرّفًا عشوائيًا يُنشأ على هذا الكمبيوتر، ولا يستخدم أبدًا رسائلك أو ملفاتك أو حسابك. يُرسل فقط عندما تكون مسجّل الدخول أو تستخدم الذكاء الاصطناعي من Stella.",
+      "description": "تحصي عمليات التثبيت والاستخدام اليومي بمعرّف عشوائي. لا تشمل رسائلك أو ملفاتك أبدًا.",
       "error": "تعذّر تغيير هذا الإعداد. حاول مرة أخرى."
     },
     "thisComputerWork": {

@@ -1201,6 +1201,12 @@
       "unlockBody": "这台电脑将获得你保存的所有登录信息。请在 {names} 上允许。",
       "unlockBodyFor": "Stella 需要你为 {service} 保存的登录信息。这台电脑将获得你保存的所有登录信息。请在 {names} 上允许。",
       "cloudUsed": "云端任务使用了 {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "共享",
+      "body": "发送匿名使用计数和诊断信息，帮助改进 Stella。绝不包含你的消息或文件。你可以在设置中更改。",
+      "decline": "不共享",
+      "title": "共享使用数据？"
     }
   },
   "mobile": {
@@ -2193,7 +2199,7 @@
     },
     "telemetry": {
       "accountError": "此设备上的遥测已关闭。暂时无法更新你的账户，Stella 会继续重试。",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "使用和可靠性数据。绝不包含你的消息或文件。",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2772,7 +2778,7 @@
     },
     "anonymousCounts": {
       "title": "发送匿名使用计数",
-      "description": "用于统计安装量和每日使用：Stella 已安装、你选择了哪类 AI、它已回复、今天被打开过。使用在这台电脑上生成的随机 ID，绝不包含你的消息、文件或账户。仅在你已登录或使用 Stella 的 AI 时发送。",
+      "description": "用随机 ID 统计安装和每日使用情况。绝不包含你的消息或文件。",
       "error": "无法更改此设置。请重试。"
     },
     "thisComputerWork": {

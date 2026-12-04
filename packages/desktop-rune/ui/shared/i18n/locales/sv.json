@@ -1211,6 +1211,12 @@
       "unlockBody": "Den här datorn får då alla dina sparade inloggningar. Tillåt den på {names}.",
       "unlockBodyFor": "Stella behöver din sparade inloggning för {service}. Den här datorn får då alla dina sparade inloggningar. Tillåt den på {names}.",
       "cloudUsed": "Molnuppgift använde {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Dela",
+      "body": "Skicka anonyma användningsräkningar och diagnostik för att hjälpa till att förbättra Stella. Aldrig dina meddelanden eller filer. Du kan ändra detta i Inställningar.",
+      "decline": "Dela inte",
+      "title": "Dela användningsdata?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetri är avstängd på den här enheten. Ditt konto kunde inte uppdateras ännu; Stella fortsätter att försöka.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Användnings- och tillförlitlighetsdata. Aldrig dina meddelanden eller filer.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Skicka anonyma användningssiffror",
-      "description": "Låter oss räkna installationer och daglig användning: att Stella installerades, vilken sorts AI du valde, att den svarade och att den öppnades i dag. Använder ett slumpmässigt ID som skapas på den här datorn, aldrig dina meddelanden, filer eller ditt konto. Skickas bara när du är inloggad eller använder Stellas AI.",
+      "description": "Räknar installationer och daglig användning med ett slumpmässigt ID. Aldrig dina meddelanden eller filer.",
       "error": "Det gick inte att ändra inställningen. Försök igen."
     },
     "thisComputerWork": {

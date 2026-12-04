@@ -1221,6 +1221,12 @@
       "unlockBody": "Isso dá a este computador todos os seus logins salvos. Permita em {names}.",
       "unlockBodyFor": "A Stella precisa do seu login salvo de {service}. Isso dá a este computador todos os seus logins salvos. Permita em {names}.",
       "cloudUsed": "Uma tarefa na nuvem usou {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Compartilhar",
+      "body": "Envie contagens de uso e diagnósticos anônimos para ajudar a melhorar a Stella. Nunca suas mensagens ou arquivos. Você pode mudar isso em Ajustes.",
+      "decline": "Não compartilhar",
+      "title": "Compartilhar dados de uso?"
     }
   },
   "mobile": {
@@ -2213,7 +2219,7 @@
     },
     "telemetry": {
       "accountError": "A telemetria está desativada neste dispositivo. Ainda não foi possível atualizar a sua conta; a Stella continuará a tentar.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Dados de uso e confiabilidade. Nunca suas mensagens ou arquivos.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2792,7 +2798,7 @@
     },
     "anonymousCounts": {
       "title": "Enviar contagens de uso anônimas",
-      "description": "Permite contar instalações e uso diário: que a Stella foi instalada, que tipo de IA você escolheu, que ela respondeu e que foi aberta hoje. Usa um ID aleatório criado neste computador, nunca suas mensagens, arquivos ou conta. Só é enviado enquanto você está conectado ou usa a IA da Stella.",
+      "description": "Conta instalações e uso diário com um ID aleatório. Nunca suas mensagens ou arquivos.",
       "error": "Não foi possível alterar esta configuração. Tente novamente."
     },
     "thisComputerWork": {

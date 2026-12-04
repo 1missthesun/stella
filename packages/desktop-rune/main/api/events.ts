@@ -76,6 +76,7 @@ export const preferencesReadAloudChanged = uiEvent<boolean>("preferencesReadAlou
 export const preferencesWakeWordChanged = uiEvent<boolean>("preferencesWakeWordChanged");
 export const preferencesModelsUpdated = uiEvent<RuntimeModelCatalogSnapshot>("preferencesModelsUpdated");
 export const preferencesLocalModelsChanged = uiEvent<void>("preferencesLocalModelsChanged");
+export const telemetryOptInChanged = uiEvent<void>("telemetryOptInChanged");
 export const claudeAccountsChanged = uiEvent<void>("claudeAccountsChanged");
 export const antigravitySignInProgress = uiEvent<AntigravitySignInProgress>("antigravitySignInProgress");
 export const claudeAccountsInstallProgress = uiEvent<ClaudeCliInstallProgress>("claudeAccountsInstallProgress");

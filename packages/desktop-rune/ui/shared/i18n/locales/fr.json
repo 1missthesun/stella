@@ -1221,6 +1221,12 @@
       "unlockBody": "Cet ordinateur recevra ainsi tous vos identifiants enregistrés. Autorisez-le sur {names}.",
       "unlockBodyFor": "Stella a besoin de votre identifiant enregistré pour {service}. Cet ordinateur recevra ainsi tous vos identifiants enregistrés. Autorisez-le sur {names}.",
       "cloudUsed": "Une tâche cloud a utilisé {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Partager",
+      "body": "Envoyer des statistiques d’utilisation et des diagnostics anonymes pour aider à améliorer Stella. Jamais vos messages ni vos fichiers. Vous pouvez changer cela dans les Réglages.",
+      "decline": "Ne pas partager",
+      "title": "Partager les données d’utilisation ?"
     }
   },
   "mobile": {
@@ -2213,7 +2219,7 @@
     },
     "telemetry": {
       "accountError": "La télémétrie est désactivée sur cet appareil. Votre compte n’a pas encore pu être mis à jour ; Stella va continuer d’essayer.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Données d’utilisation et de fiabilité. Jamais vos messages ni vos fichiers.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2792,7 +2798,7 @@
     },
     "anonymousCounts": {
       "title": "Envoyer des comptages d’utilisation anonymes",
-      "description": "Nous permet de compter les installations et l’usage quotidien : que Stella a été installée, quel type d’IA vous avez choisi, qu’elle a répondu et qu’elle a été ouverte aujourd’hui. Utilise un identifiant aléatoire créé sur cet ordinateur, jamais vos messages, fichiers ou compte. Envoyé uniquement lorsque vous êtes connecté ou utilisez l’IA de Stella.",
+      "description": "Compte les installations et l’utilisation quotidienne avec un identifiant aléatoire. Jamais vos messages ni vos fichiers.",
       "error": "Impossible de modifier ce réglage. Réessayez."
     },
     "thisComputerWork": {

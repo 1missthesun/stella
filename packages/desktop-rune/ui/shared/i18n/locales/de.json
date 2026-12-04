@@ -1211,6 +1211,12 @@
       "unlockBody": "Dieser Computer erhält damit alle deine gespeicherten Logins. Erlaube es auf {names}.",
       "unlockBodyFor": "Stella braucht dein gespeichertes Login für {service}. Dieser Computer erhält damit alle deine gespeicherten Logins. Erlaube es auf {names}.",
       "cloudUsed": "Cloud-Aufgabe hat {label} verwendet"
+    },
+    "telemetryOptIn": {
+      "allow": "Teilen",
+      "body": "Sende anonyme Nutzungszahlen und Diagnosedaten, um Stella zu verbessern. Niemals deine Nachrichten oder Dateien. Du kannst das in den Einstellungen ändern.",
+      "decline": "Nicht teilen",
+      "title": "Nutzungsdaten teilen?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetrie ist auf diesem Gerät aus. Dein Konto konnte noch nicht aktualisiert werden; Stella versucht es weiter.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Nutzungs- und Zuverlässigkeitsdaten. Niemals deine Nachrichten oder Dateien.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Anonyme Nutzungszahlen senden",
-      "description": "Damit wir Installationen und tägliche Nutzung zählen können: dass Stella installiert wurde, welche Art von KI du gewählt hast, dass sie geantwortet hat und dass sie heute geöffnet wurde. Nutzt eine zufällige ID, die auf diesem Computer erzeugt wird, niemals deine Nachrichten, Dateien oder dein Konto. Wird nur gesendet, solange du angemeldet bist oder Stellas KI nutzt.",
+      "description": "Zählt Installationen und tägliche Nutzung mit einer zufälligen ID. Niemals deine Nachrichten oder Dateien.",
       "error": "Diese Einstellung konnte nicht geändert werden. Versuch es noch einmal."
     },
     "thisComputerWork": {

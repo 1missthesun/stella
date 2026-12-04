@@ -1211,6 +1211,12 @@
       "unlockBody": "Így ez a számítógép megkapja az összes mentett belépésedet. Engedélyezd itt: {names}.",
       "unlockBodyFor": "A Stellának szüksége van a(z) {service} mentett belépésedre. Így ez a számítógép megkapja az összes mentett belépésedet. Engedélyezd itt: {names}.",
       "cloudUsed": "Felhőfeladat használta: {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Megosztás",
+      "body": "Névtelen használati számok és diagnosztika küldése a Stella fejlesztéséhez. Soha nem az üzeneteid vagy fájljaid. Ezt a Beállításokban módosíthatod.",
+      "decline": "Nem osztom meg",
+      "title": "Megosztod a használati adatokat?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "A telemetria ki van kapcsolva ezen az eszközön. A fiókodat még nem sikerült frissíteni; a Stella tovább próbálkozik.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Használati és megbízhatósági adatok. Soha nem az üzeneteid vagy fájljaid.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Névtelen használati számok küldése",
-      "description": "Lehetővé teszi a telepítések és a napi használat számlálását: hogy a Stella telepítve lett, milyen MI-t választottál, hogy válaszolt, és hogy ma megnyitották. Egy ezen a gépen létrehozott véletlen azonosítót használ, soha nem az üzeneteidet, fájljaidat vagy fiókodat. Csak akkor küldjük, ha be vagy jelentkezve, vagy a Stella MI-jét használod.",
+      "description": "Véletlenszerű azonosítóval számolja a telepítéseket és a napi használatot. Soha nem az üzeneteid vagy fájljaid.",
       "error": "Nem sikerült módosítani ezt a beállítást. Próbáld újra."
     },
     "thisComputerWork": {

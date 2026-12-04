@@ -1211,6 +1211,12 @@
       "unlockBody": "इससे इस कंप्यूटर को आपके सभी सहेजे गए लॉगिन मिल जाएँगे। {names} पर इसकी अनुमति दें।",
       "unlockBodyFor": "Stella को {service} के लिए आपका सहेजा गया लॉगिन चाहिए। इससे इस कंप्यूटर को आपके सभी सहेजे गए लॉगिन मिल जाएँगे। {names} पर इसकी अनुमति दें।",
       "cloudUsed": "क्लाउड कार्य ने {label} इस्तेमाल किया"
+    },
+    "telemetryOptIn": {
+      "allow": "साझा करें",
+      "body": "Stella को बेहतर बनाने में मदद के लिए गुमनाम उपयोग गणनाएँ और डायग्नोस्टिक्स भेजें। आपके संदेश या फ़ाइलें कभी नहीं। आप इसे सेटिंग्स में बदल सकते हैं।",
+      "decline": "साझा न करें",
+      "title": "उपयोग डेटा साझा करें?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "इस डिवाइस पर टेलीमेट्री बंद है। आपका खाता अभी अपडेट नहीं हो सका; Stella कोशिश करती रहेगी।",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "उपयोग और विश्वसनीयता डेटा। आपके संदेश या फ़ाइलें कभी नहीं।",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "गुमनाम उपयोग गिनती भेजें",
-      "description": "इससे हम इंस्टॉल और रोज़ाना उपयोग गिन पाते हैं: कि Stella इंस्टॉल हुई, आपने किस तरह का AI चुना, उसने जवाब दिया, और आज खोली गई। इस कंप्यूटर पर बनी एक रैंडम ID का उपयोग होता है, आपके संदेश, फ़ाइलें या खाता कभी नहीं। सिर्फ़ तब भेजा जाता है जब आप साइन इन हों या Stella का AI इस्तेमाल कर रहे हों।",
+      "description": "एक रैंडम ID के साथ इंस्टॉल और रोज़ाना उपयोग गिनता है। आपके संदेश या फ़ाइलें कभी नहीं।",
       "error": "यह सेटिंग नहीं बदली जा सकी। फिर से कोशिश करें।"
     },
     "thisComputerWork": {

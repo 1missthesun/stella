@@ -1221,6 +1221,12 @@
       "unlockBody": "כך המחשב הזה יקבל את כל הכניסות השמורות שלך. יש לאשר ב-{names}.",
       "unlockBodyFor": "Stella צריכה את הכניסה השמורה שלך עבור {service}. כך המחשב הזה יקבל את כל הכניסות השמורות שלך. יש לאשר ב-{names}.",
       "cloudUsed": "משימת ענן השתמשה ב-{label}"
+    },
+    "telemetryOptIn": {
+      "allow": "שיתוף",
+      "body": "שליחת ספירות שימוש ואבחונים אנונימיים כדי לעזור לשפר את Stella. אף פעם לא ההודעות או הקבצים שלך. אפשר לשנות זאת בהגדרות.",
+      "decline": "לא לשתף",
+      "title": "לשתף נתוני שימוש?"
     }
   },
   "mobile": {
@@ -2213,7 +2219,7 @@
     },
     "telemetry": {
       "accountError": "הטלמטריה כבויה במכשיר הזה. עדיין לא ניתן היה לעדכן את החשבון שלך; Stella תמשיך לנסות.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "נתוני שימוש ואמינות. אף פעם לא ההודעות או הקבצים שלך.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2792,7 +2798,7 @@
     },
     "anonymousCounts": {
       "title": "שליחת ספירות שימוש אנונימיות",
-      "description": "מאפשר לנו לספור התקנות ושימוש יומי: ש-Stella הותקנה, איזה סוג בינה מלאכותית בחרת, שהיא ענתה ושהיא נפתחה היום. משתמש במזהה אקראי שנוצר במחשב הזה, אף פעם לא בהודעות, בקבצים או בחשבון שלך. נשלח רק כשאתה מחובר או משתמש ב-AI של Stella.",
+      "description": "סופר התקנות ושימוש יומי עם מזהה אקראי. אף פעם לא ההודעות או הקבצים שלך.",
       "error": "לא ניתן היה לשנות את ההגדרה. אפשר לנסות שוב."
     },
     "thisComputerWork": {

@@ -26,10 +26,11 @@ import { getOnboardingCompleted } from "@stella/node-shared/preferences/local-pr
 import { startupAppPainted } from "../observability/app-paint.js";
 import { initMainProcessTelemetry } from "../observability/main-telemetry.js";
 import { TelemetryEligibility } from "../observability/telemetry-eligibility.js";
+import { noteTelemetryOptIn } from "../observability/telemetry-opt-in.js";
 import { AnonymousCounts } from "../observability/anonymous-counts.js";
 import { InstallSource } from "../services/install-source.js";
 import { getMainLogger } from "../observability/main-logger.js";
-import { authSessionInvalidated, browserSignInResult, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, websiteAsk, } from "../api/events.js";
+import { authSessionInvalidated, browserSignInResult, claudeAccountsChanged, displayOpenShareLink, localChatUpdated, memorySyncStatus, selfHostPairLink, telemetryOptInChanged, websiteAsk, } from "../api/events.js";
 import { AskLinkInbox } from "../services/ask-link.js";
 export const createBootstrapServices = (options) => {
     const { config, lifecycle, state } = options;
@@ -136,6 +137,8 @@ export const createBootstrapServices = (options) => {
             selfHostPairLink.broadcast(options.getAllWindows(), { link });
         },
     });
+    // Where optional telemetry needs a yes first, it waits for one (before anything below can record).
+    noteTelemetryOptIn(config.stellaDataDirPath);
     const telemetry = initMainProcessTelemetry({
         stellaDataDirPath: config.stellaDataDirPath,
         environment: config.telemetryEnvironment,
@@ -148,6 +151,7 @@ export const createBootstrapServices = (options) => {
     });
     const anonymousCounts = new AnonymousCounts({
         eligibility: telemetryEligibility,
+        onCouldSendChanged: () => telemetryOptInChanged.broadcast(options.getAllWindows()),
         stellaDataDirPath: config.stellaDataDirPath,
         environment: config.telemetryEnvironment,
         isSignedIn: async () => Boolean((await authService.getAuthToken())?.trim()),

@@ -48,6 +48,7 @@ import { ChatColumn } from "../../chat/ChatColumn";
 import { SelfHostPairScreen } from "../../global/self-host/SelfHostPairScreen";
 import { SignedOutLocalSync } from "../../global/local-mode/SignedOutLocalSync";
 import { SignOutDialog } from "../../global/auth/SignOutDialog";
+import { TelemetryOptInDialog } from "../../global/telemetry/TelemetryOptInDialog";
 import { AccountSwitchGuard } from "../../global/local-mode/AccountSwitchGuard";
 import { FullShellDialogs } from "../../shell/full-shell-dialogs";
 import { SettingsDialogHost } from "../../shell/SettingsDialogHost";
@@ -414,6 +415,7 @@ export function RootLayout() {
   return (
     <>
       <SignOutDialog />
+      <TelemetryOptInDialog />
       <AccountSwitchGuard />
       <SignedOutLocalSync
         signedIn={authBootstrapStatus === "ready"}

@@ -1211,6 +1211,12 @@
       "unlockBody": "This gives this computer all your saved logins. Allow it on {names}.",
       "unlockBodyFor": "Stella needs your saved login for {service}. This gives this computer all your saved logins. Allow it on {names}.",
       "cloudUsed": "Cloud task used {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Share",
+      "body": "Send anonymous usage counts and diagnostics to help improve Stella. Never your messages or files. You can change this in Settings.",
+      "decline": "Don't share",
+      "title": "Share usage data?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetry is off on this device. Your account couldn’t be updated yet; Stella will keep trying.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Usage and reliability data. Never your messages or files.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Send anonymous usage counts",
-      "description": "Lets us count installs and daily use: that Stella was installed, which kind of AI you chose, that it replied, and that it was opened today. Uses a random ID made on this computer, never your messages, files or account. Only sent while you're signed in or using Stella's AI.",
+      "description": "Counts installs and daily use with a random ID. Never your messages or files.",
       "error": "Couldn’t change this setting. Try again."
     },
     "thisComputerWork": {

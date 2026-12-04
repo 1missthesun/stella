@@ -253,6 +253,8 @@ type AnonymousCountsOptions = {
   getStellaAppDir?: () => string | null | undefined;
   /** Signed in, or using Stella's model: otherwise the counts read as off (see TelemetryEligibility). */
   eligibility: TelemetryEligibility;
+  /** Whether telemetry could go may have changed (a message, the account, the model): the opt-in question looks again. */
+  onCouldSendChanged?: () => void;
 };
 
 const MAX_QUEUE = 50;
@@ -332,7 +334,9 @@ export const readAnonymousCountsConsent = (stellaDataDir: string): "on" | "off" 
     return "unknown";
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
-  const prefs = parsed as { anonymousCountsEnabled?: unknown; telemetryEnabled?: unknown };
+  const prefs = parsed as { anonymousCountsEnabled?: unknown; telemetryEnabled?: unknown; telemetryOptIn?: unknown };
+  // Waiting for a yes where telemetry needs one first (telemetry-opt-in.ts).
+  if (prefs.telemetryOptIn === "pending") return "off";
   if (typeof prefs.anonymousCountsEnabled === "boolean") return prefs.anonymousCountsEnabled ? "on" : "off";
   return prefs.telemetryEnabled === false ? "off" : "on";
 };
@@ -659,6 +663,22 @@ export class AnonymousCounts {
     }
   }
 
+  /** The opt-in question was answered: a yes starts counting now; a no turns counts off as Settings does. */
+  async optInAnswered(allow: boolean): Promise<void> {
+    if (allow) {
+      this.syncLauncherMarker();
+      this.start();
+      void this.tick();
+    } else {
+      await this.setEnabled(false);
+    }
+  }
+
+  /** Telemetry could go from here now, the user's answers aside (signed in, or using Stella's model). */
+  couldSend(): boolean {
+    return this.available() && this.options.eligibility.eligible();
+  }
+
   /** Counts may be written down and sent now (setting on, this install eligible, generation known). */
   allowed(): boolean {
     return !this.stopped && this.active();
@@ -668,6 +688,7 @@ export class AnonymousCounts {
   async modelChanged(): Promise<void> {
     if (this.stopped) return;
     this.options.eligibility.modelChanged();
+    this.options.onCouldSendChanged?.();
     this.syncLauncherMarker();
     if (this.activeGeneration() === null) await this.discardIfOff();
   }
@@ -751,7 +772,10 @@ export class AnonymousCounts {
   async record(request: AnonymousCountRequest): Promise<void> {
     if (this.stopped) return;
     // Signed out, a message sent to Stella's model is where its use starts: that message counts.
-    if (request?.type === "message_sent") this.options.eligibility.noteMessageSent();
+    if (request?.type === "message_sent") {
+      this.options.eligibility.noteMessageSent();
+      this.options.onCouldSendChanged?.();
+    }
     this.syncLauncherMarker();
     const gen = this.activeGeneration();
     if (gen === null) return void this.discardIfOff();
@@ -767,6 +791,7 @@ export class AnonymousCounts {
   /** The account changed: count a new install's first sign-in as it happens. */
   async accountChanged(): Promise<void> {
     if (this.stopped) return;
+    this.options.onCouldSendChanged?.();
     this.syncLauncherMarker();
     const gen = this.activeGeneration();
     if (gen === null) return await this.discardIfOff();

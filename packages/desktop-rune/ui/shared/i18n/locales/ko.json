@@ -1201,6 +1201,12 @@
       "unlockBody": "이 컴퓨터에 저장된 로그인이 모두 전달됩니다. {names}에서 허용하세요.",
       "unlockBodyFor": "Stella가 {service}의 저장된 로그인이 필요합니다. 이 컴퓨터에 저장된 로그인이 모두 전달됩니다. {names}에서 허용하세요.",
       "cloudUsed": "클라우드 작업이 {label} 사용"
+    },
+    "telemetryOptIn": {
+      "allow": "공유",
+      "body": "Stella 개선을 위해 익명 사용 횟수와 진단 정보를 보냅니다. 메시지나 파일은 절대 포함되지 않습니다. 설정에서 변경할 수 있습니다.",
+      "decline": "공유 안 함",
+      "title": "사용 데이터를 공유할까요?"
     }
   },
   "mobile": {
@@ -2193,7 +2199,7 @@
     },
     "telemetry": {
       "accountError": "이 기기에서는 원격 측정이 꺼져 있습니다. 아직 계정을 업데이트하지 못했으며 Stella가 계속 시도합니다.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "사용 및 안정성 데이터. 메시지나 파일은 절대 포함되지 않습니다.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2772,7 +2778,7 @@
     },
     "anonymousCounts": {
       "title": "익명 사용 집계 보내기",
-      "description": "설치 수와 일일 사용량을 집계하는 데 쓰입니다: Stella가 설치되었는지, 어떤 종류의 AI를 골랐는지, 답변했는지, 오늘 열렸는지. 이 컴퓨터에서 만든 임의 ID를 사용하며 메시지, 파일, 계정은 절대 사용하지 않습니다. 로그인했거나 Stella의 AI를 사용하는 동안에만 전송됩니다.",
+      "description": "무작위 ID로 설치와 일일 사용을 집계합니다. 메시지나 파일은 절대 포함되지 않습니다.",
       "error": "이 설정을 변경하지 못했습니다. 다시 시도하세요."
     },
     "thisComputerWork": {

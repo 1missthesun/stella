@@ -1201,6 +1201,12 @@
       "unlockBody": "このコンピュータに保存済みのログイン情報がすべて渡されます。{names} で許可してください。",
       "unlockBodyFor": "Stella が {service} の保存済みログイン情報を必要としています。このコンピュータに保存済みのログイン情報がすべて渡されます。{names} で許可してください。",
       "cloudUsed": "クラウドタスクが {label} を使用"
+    },
+    "telemetryOptIn": {
+      "allow": "共有する",
+      "body": "Stella の改善のため、匿名の利用回数と診断情報を送信します。メッセージやファイルは送信されません。設定でいつでも変更できます。",
+      "decline": "共有しない",
+      "title": "利用データを共有しますか？"
     }
   },
   "mobile": {
@@ -2193,7 +2199,7 @@
     },
     "telemetry": {
       "accountError": "このデバイスのテレメトリーはオフです。アカウントはまだ更新できていません。Stella が再試行を続けます。",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "利用状況と信頼性のデータ。メッセージやファイルは含まれません。",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2772,7 +2778,7 @@
     },
     "anonymousCounts": {
       "title": "匿名の利用カウントを送信",
-      "description": "インストール数と日々の利用を数えるために使います：Stella がインストールされたこと、選んだ AI の種類、返信があったこと、今日開かれたこと。このコンピューターで作られたランダムな ID を使い、メッセージ・ファイル・アカウントは一切使いません。サインイン中、または Stella の AI を使っているときだけ送信されます。",
+      "description": "ランダムな ID でインストール数と日々の利用を数えます。メッセージやファイルは含まれません。",
       "error": "この設定を変更できませんでした。もう一度お試しください。"
     },
     "thisComputerWork": {

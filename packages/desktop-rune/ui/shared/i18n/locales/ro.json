@@ -1221,6 +1221,12 @@
       "unlockBody": "Astfel, acest computer primește toate autentificările tale salvate. Permite pe {names}.",
       "unlockBodyFor": "Stella are nevoie de autentificarea ta salvată pentru {service}. Astfel, acest computer primește toate autentificările tale salvate. Permite pe {names}.",
       "cloudUsed": "O sarcină din cloud a folosit {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Partajează",
+      "body": "Trimite numărători de utilizare și diagnostice anonime pentru a ajuta la îmbunătățirea Stella. Niciodată mesajele sau fișierele tale. Poți schimba asta în Setări.",
+      "decline": "Nu partaja",
+      "title": "Partajezi datele de utilizare?"
     }
   },
   "mobile": {
@@ -2213,7 +2219,7 @@
     },
     "telemetry": {
       "accountError": "Telemetria este dezactivată pe acest dispozitiv. Contul tău nu a putut fi actualizat încă; Stella va continua să încerce.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Date de utilizare și fiabilitate. Niciodată mesajele sau fișierele tale.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2792,7 +2798,7 @@
     },
     "anonymousCounts": {
       "title": "Trimite numărători anonime de utilizare",
-      "description": "Ne permite să numărăm instalările și utilizarea zilnică: că Stella a fost instalată, ce fel de AI ai ales, că a răspuns și că a fost deschisă azi. Folosește un ID aleatoriu creat pe acest computer, niciodată mesajele, fișierele sau contul tău. Se trimite doar cât ești conectat sau folosești AI-ul Stella.",
+      "description": "Numără instalările și utilizarea zilnică cu un ID aleatoriu. Niciodată mesajele sau fișierele tale.",
       "error": "Setarea nu a putut fi schimbată. Încearcă din nou."
     },
     "thisComputerWork": {

@@ -1201,6 +1201,12 @@
       "unlockBody": "Máy tính này sẽ nhận tất cả thông tin đăng nhập đã lưu của bạn. Hãy cho phép trên {names}.",
       "unlockBodyFor": "Stella cần thông tin đăng nhập đã lưu của bạn cho {service}. Máy tính này sẽ nhận tất cả thông tin đăng nhập đã lưu của bạn. Hãy cho phép trên {names}.",
       "cloudUsed": "Tác vụ đám mây đã dùng {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Chia sẻ",
+      "body": "Gửi số liệu sử dụng và chẩn đoán ẩn danh để giúp cải thiện Stella. Không bao giờ gồm tin nhắn hay tệp của bạn. Bạn có thể thay đổi trong Cài đặt.",
+      "decline": "Không chia sẻ",
+      "title": "Chia sẻ dữ liệu sử dụng?"
     }
   },
   "mobile": {
@@ -2193,7 +2199,7 @@
     },
     "telemetry": {
       "accountError": "Đã tắt đo từ xa trên thiết bị này. Chưa thể cập nhật tài khoản của bạn; Stella sẽ tiếp tục thử.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Dữ liệu sử dụng và độ ổn định. Không bao giờ gồm tin nhắn hay tệp của bạn.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2772,7 +2778,7 @@
     },
     "anonymousCounts": {
       "title": "Gửi số liệu sử dụng ẩn danh",
-      "description": "Giúp chúng tôi đếm lượt cài đặt và mức dùng hằng ngày: rằng Stella đã được cài, bạn chọn loại AI nào, rằng nó đã trả lời và được mở hôm nay. Dùng một ID ngẫu nhiên tạo trên máy tính này, không bao giờ dùng tin nhắn, tệp hay tài khoản của bạn. Chỉ gửi khi bạn đã đăng nhập hoặc đang dùng AI của Stella.",
+      "description": "Đếm lượt cài đặt và sử dụng hằng ngày bằng một ID ngẫu nhiên. Không bao giờ gồm tin nhắn hay tệp của bạn.",
       "error": "Không thể thay đổi cài đặt này. Hãy thử lại."
     },
     "thisComputerWork": {

@@ -1211,6 +1211,12 @@
       "unlockBody": "Bu bilgisayar böylece kayıtlı girişlerinizin tamamını alır. {names} cihazında izin verin.",
       "unlockBodyFor": "Stella'nın {service} için kayıtlı girişinize ihtiyacı var. Bu bilgisayar böylece kayıtlı girişlerinizin tamamını alır. {names} cihazında izin verin.",
       "cloudUsed": "Bulut görevi {label} kullandı"
+    },
+    "telemetryOptIn": {
+      "allow": "Paylaş",
+      "body": "Stella'yı geliştirmeye yardımcı olmak için anonim kullanım sayıları ve tanılama verileri gönderin. Mesajlarınız veya dosyalarınız asla gönderilmez. Bunu Ayarlar'dan değiştirebilirsiniz.",
+      "decline": "Paylaşma",
+      "title": "Kullanım verileri paylaşılsın mı?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetri bu cihazda kapalı. Hesabınız henüz güncellenemedi; Stella denemeye devam edecek.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Kullanım ve güvenilirlik verileri. Mesajlarınız veya dosyalarınız asla dahil değildir.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Anonim kullanım sayıları gönder",
-      "description": "Kurulumları ve günlük kullanımı saymamızı sağlar: Stella'nın kurulduğunu, hangi tür yapay zekâyı seçtiğini, yanıt verdiğini ve bugün açıldığını. Bu bilgisayarda oluşturulan rastgele bir kimlik kullanır; mesajların, dosyaların veya hesabın asla gönderilmez. Yalnızca oturum açıkken veya Stella'nın yapay zekasını kullanırken gönderilir.",
+      "description": "Kurulumları ve günlük kullanımı rastgele bir kimlikle sayar. Mesajlarınız veya dosyalarınız asla dahil değildir.",
       "error": "Bu ayar değiştirilemedi. Tekrar dene."
     },
     "thisComputerWork": {

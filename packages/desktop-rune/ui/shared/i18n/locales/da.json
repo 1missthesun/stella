@@ -1211,6 +1211,12 @@
       "unlockBody": "Det giver denne computer alle dine gemte logins. Tillad den på {names}.",
       "unlockBodyFor": "Stella skal bruge dit gemte login til {service}. Det giver denne computer alle dine gemte logins. Tillad den på {names}.",
       "cloudUsed": "Cloudopgave brugte {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Del",
+      "body": "Send anonyme brugstællinger og diagnosticering for at hjælpe med at forbedre Stella. Aldrig dine beskeder eller filer. Du kan ændre det i Indstillinger.",
+      "decline": "Del ikke",
+      "title": "Del brugsdata?"
     }
   },
   "mobile": {
@@ -2203,7 +2209,7 @@
     },
     "telemetry": {
       "accountError": "Telemetri er slået fra på denne enhed. Din konto kunne ikke opdateres endnu; Stella bliver ved med at prøve.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Brugs- og pålidelighedsdata. Aldrig dine beskeder eller filer.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2782,7 +2788,7 @@
     },
     "anonymousCounts": {
       "title": "Send anonyme brugstal",
-      "description": "Lader os tælle installationer og daglig brug: at Stella blev installeret, hvilken slags AI du valgte, at den svarede, og at den blev åbnet i dag. Bruger et tilfældigt ID lavet på denne computer, aldrig dine beskeder, filer eller din konto. Sendes kun, mens du er logget ind eller bruger Stellas AI.",
+      "description": "Tæller installationer og daglig brug med et tilfældigt ID. Aldrig dine beskeder eller filer.",
       "error": "Indstillingen kunne ikke ændres. Prøv igen."
     },
     "thisComputerWork": {

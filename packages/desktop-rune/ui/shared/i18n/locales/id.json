@@ -1201,6 +1201,12 @@
       "unlockBody": "Ini memberi komputer ini semua login tersimpan Anda. Izinkan di {names}.",
       "unlockBodyFor": "Stella memerlukan login tersimpan Anda untuk {service}. Ini memberi komputer ini semua login tersimpan Anda. Izinkan di {names}.",
       "cloudUsed": "Tugas cloud memakai {label}"
+    },
+    "telemetryOptIn": {
+      "allow": "Bagikan",
+      "body": "Kirim hitungan penggunaan dan diagnostik anonim untuk membantu meningkatkan Stella. Tidak pernah pesan atau file Anda. Anda dapat mengubahnya di Pengaturan.",
+      "decline": "Jangan bagikan",
+      "title": "Bagikan data penggunaan?"
     }
   },
   "mobile": {
@@ -2193,7 +2199,7 @@
     },
     "telemetry": {
       "accountError": "Telemetri nonaktif di perangkat ini. Akun Anda belum dapat diperbarui; Stella akan terus mencoba.",
-      "description": "Anonymous usage and reliability metrics only — never your messages or files. Turning this off stops telemetry on this device and for your account in the cloud, and deletes anything still queued here. Billing records are not telemetry.",
+      "description": "Data penggunaan dan keandalan. Tidak pernah pesan atau file Anda.",
       "error": "Couldn’t change telemetry. Try again.",
       "title": "Share anonymous usage metrics"
     },
@@ -2772,7 +2778,7 @@
     },
     "anonymousCounts": {
       "title": "Kirim hitungan penggunaan anonim",
-      "description": "Memungkinkan kami menghitung instalasi dan penggunaan harian: bahwa Stella dipasang, jenis AI yang kamu pilih, bahwa ia membalas, dan bahwa ia dibuka hari ini. Menggunakan ID acak yang dibuat di komputer ini, tidak pernah pesan, file, atau akunmu. Hanya dikirim saat kamu masuk atau memakai AI Stella.",
+      "description": "Menghitung instalasi dan penggunaan harian dengan ID acak. Tidak pernah pesan atau file Anda.",
       "error": "Pengaturan ini tidak dapat diubah. Coba lagi."
     },
     "thisComputerWork": {

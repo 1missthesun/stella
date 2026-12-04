@@ -27,6 +27,7 @@ import { deliverReportToAgent, reportCommandState } from "./agent-threads.js";
 import { resolveCurrentDeviceId } from "./devices.js";
 import { object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
+import { log } from "../../build-session/shared/keys.js";
 import type {
   OwnerContext,
   OwnerDb,
@@ -755,7 +756,15 @@ const settle = (
   state: "delivered" | "dropped",
   via: string,
   detail?: Record<string, unknown>,
+  /** Why it was dropped, as a fixed token: `detail.reason` may carry an error's text. */
+  reasonCode?: "conversation_gone" | "requester_not_delivered" | "delivery_attempts_exhausted",
 ): void => {
+  log("info", "agent_report_settled", {
+    state,
+    via,
+    ...(state === "dropped" ? { reason: reasonCode ?? "unknown" } : {}),
+    ageMs: ctx.now - row.created_at,
+  });
   ctx.db.run(
     `UPDATE agent_report_outbox SET state = ?, delivered_via = ?, updated_at = ?,
        delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
@@ -881,7 +890,7 @@ const deliverToConversation = async (
   if (!conversationExists(ctx.db, row.requester_id)) {
     settle(ctx, row, "dropped", "owner:report-outbox", {
       reason: "conversation_gone",
-    });
+    }, "conversation_gone");
     return;
   }
   const sender =
@@ -939,7 +948,7 @@ export const reportCommandSettled = (
       return;
     case "dropped":
     case "superseded":
-      settle(ctx, row, "dropped", "owner:command-outbox", { reason: `not delivered to ${row.requester_id}: ${command.outcome ?? command.state}` });
+      settle(ctx, row, "dropped", "owner:command-outbox", { reason: `not delivered to ${row.requester_id}: ${command.outcome ?? command.state}` }, "requester_not_delivered");
       return;
     case "pending":
     case "offered":
@@ -1032,7 +1041,7 @@ const deliver = async (ctx: OwnerContext, payload: unknown): Promise<void> => {
       current &&
       (current.state === "pending" || current.state === "offered")
     ) {
-      settle(ctx, current, "dropped", "owner:report-outbox", { reason });
+      settle(ctx, current, "dropped", "owner:report-outbox", { reason }, "delivery_attempts_exhausted");
       return;
     }
     throw error;

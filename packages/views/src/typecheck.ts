@@ -22,23 +22,10 @@ const MAX_PROBLEMS = 30;
  * What every device gives a view without an import, as the compiler does: the kit's names (it
  * imports those a view uses for it) and lucide-react's icon components by every name React has.
  */
-function ambientGlobals(): string {
-  const globals = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "h").map((name) => `  const ${name}: typeof V.${name};`).join("\n");
-  // A module (it imports), so `declare global` adds globals.
-  return [`import type * as V from "@stella/view";`, `declare global {\n${globals}\n  const React: typeof import("react").default;\n}`, ""].join("\n");
-}
-
-function ambientLucide(): string {
+function ambientTypes(): { globals: string; lucide: string } {
   const pascal = (kebab: string) => kebab.replace(/(^|-)([a-z0-9])/gu, (_, __, c: string) => c.toUpperCase());
   const icons = new Set<string>();
-  for (const key of Object.keys(VIEW_ICONS)) {
-    const name = pascal(key);
-    if (!/^[A-Z][\w$]*$/u.test(name)) continue;
-    icons.add(name);
-    icons.add(`${name}Icon`);
-    icons.add(`Lucide${name}`);
-  }
-  for (const key of Object.keys(LUCIDE_ALIASES)) {
+  for (const key of [...Object.keys(VIEW_ICONS), ...Object.keys(LUCIDE_ALIASES)]) {
     const name = pascal(key);
     if (!/^[A-Z][\w$]*$/u.test(name)) continue;
     icons.add(name);
@@ -48,28 +35,25 @@ function ambientLucide(): string {
   const lucide = [...icons].map((name) => `  export const ${name}: LucideIcon;`).join("\n");
   const lucideModule = (from: string) =>
     `declare module "${from}" {\n  export type LucideProps = { size?: number | string; color?: string; strokeWidth?: number | string; className?: string; style?: StellaWeb.Style; onClick?: (event: StellaWeb.Event) => void; key?: import("@stella/view").Key };\n  export type LucideIcon = (props: LucideProps) => import("@stella/view").Element;\n  export const Icon: LucideIcon;\n${lucide}\n}\n`;
-  // A script, so these declare the modules rather than augment them.
-  return ["lucide-react", "lucide", "lucide-react-native"].map(lucideModule).join("\n");
+  const globals = [...VIEW_MODULE_EXPORTS, ...VIEW_REACT_EXTRAS].filter((name) => name !== "h").map((name) => `  const ${name}: typeof V.${name};`).join("\n");
+  return {
+    // A module (it imports), so `declare global` adds globals.
+    globals: [`import type * as V from "@stella/view";`, `declare global {\n${globals}\n  const React: typeof import("react").default;\n}`, ""].join("\n"),
+    // A script, so these declare the modules rather than augment them.
+    lucide: ["lucide-react", "lucide", "lucide-react-native"].map(lucideModule).join("\n"),
+  };
 }
 
-type Checker = {
-  ts: typeof TS;
-  files: Map<string, TS.SourceFile>;
-  baseRoots: string[];
-  lucideFile: TS.SourceFile | null;
-  lucideRoots: string[] | null;
-  options: TS.CompilerOptions;
-  lastPlain?: TS.Program;
-  lastLucide?: TS.Program;
-};
+type Checker = { ts: typeof TS; files: Map<string, TS.SourceFile>; options: TS.CompilerOptions; last?: TS.Program };
 let loaded: Promise<Checker> | null = null;
 
 /** TypeScript and the kit's parsed types, once per process: each check parses only the view. */
 const checker = (): Promise<Checker> =>
   (loaded ??= import("typescript").then((mod) => {
     const ts = ((mod as { default?: typeof TS }).default ?? mod) as typeof TS;
+    const ambient = ambientTypes();
     const files = new Map<string, TS.SourceFile>();
-    const texts: [string, string][] = [[LIB, ES5_LIB], [KIT, KIT_TYPES], [HABITS, HABIT_TYPES], [AMBIENT, ambientGlobals()]];
+    const texts: [string, string][] = [[LIB, ES5_LIB], [KIT, KIT_TYPES], [HABITS, HABIT_TYPES], [AMBIENT, ambient.globals], [LUCIDE, ambient.lucide]];
     for (const [name, text] of texts) files.set(name, ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true));
     const options: TS.CompilerOptions = {
       strict: true,
@@ -83,8 +67,7 @@ const checker = (): Promise<Checker> =>
       skipLibCheck: true,
       noResolve: true,
     };
-    const baseRoots = [VIEW, LIB, KIT, HABITS, AMBIENT];
-    return { ts, files, baseRoots, lucideFile: null, lucideRoots: null, options };
+    return { ts, files, options };
   }));
 
 /**
@@ -104,14 +87,6 @@ export async function viewTypeProblems(source: string): Promise<ViewTypeProblem[
 async function check(source: string): Promise<ViewTypeProblem[]> {
   const c = await checker();
   const { ts } = c;
-  const usesLucide = source.indexOf("lucide") >= 0;
-  if (usesLucide && !c.lucideFile) {
-    c.lucideFile = ts.createSourceFile(LUCIDE, ambientLucide(), ts.ScriptTarget.ES2022, true);
-    c.files.set(LUCIDE, c.lucideFile);
-    c.lucideRoots = [...c.baseRoots, LUCIDE];
-  }
-  const rootNames = usesLucide ? c.lucideRoots! : c.baseRoots;
-  const oldProgram = usesLucide ? c.lastLucide : c.lastPlain;
   const view = ts.createSourceFile(VIEW, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
   const host: TS.CompilerHost = {
     getSourceFile: (name) => (name === VIEW ? view : c.files.get(name)),
@@ -124,40 +99,11 @@ async function check(source: string): Promise<ViewTypeProblem[]> {
     fileExists: (name) => name === VIEW || c.files.has(name),
     readFile: () => undefined,
   };
-  const program = ts.createProgram({ rootNames, options: c.options, host, oldProgram });
-  if (usesLucide) c.lastLucide = program;
-  else c.lastPlain = program;
+  const program = ts.createProgram({ rootNames: [VIEW, ...c.files.keys()], options: c.options, host, oldProgram: c.last });
+  c.last = program;
   const tc = program.getTypeChecker();
-  const kitFile = c.files.get(KIT);
-  const ambientFile = c.files.get(AMBIENT);
-  const kitDeclared = (symbol: TS.Symbol | undefined) => !!symbol?.declarations?.some((d) => d.getSourceFile() === kitFile);
-  type PropsSchema = {
-    known: Map<string, TS.Symbol[]>;
-    required: string[][];
-    own: string[] | null;
-  };
-  const schemaCache = new Map<TS.Type, PropsSchema>();
-  const getSchema = (props: TS.Type): PropsSchema => {
-    let schema = schemaCache.get(props);
-    if (schema) return schema;
-    // A prop with alternatives (`title` or `label`) is a union of the shapes it takes.
-    const shapes = props.isUnion() ? props.types : [props];
-    const known = new Map<string, TS.Symbol[]>();
-    const required: string[][] = [];
-    for (const shape of shapes) {
-      const req: string[] = [];
-      for (const p of tc.getPropertiesOfType(shape)) {
-        const list = known.get(p.name);
-        if (list) list.push(p);
-        else known.set(p.name, [p]);
-        if (!(p.flags & ts.SymbolFlags.Optional)) req.push(p.name);
-      }
-      required.push(req);
-    }
-    schema = { known, required, own: null };
-    schemaCache.set(props, schema);
-    return schema;
-  };
+  const kitFiles = new Set([c.files.get(KIT), c.files.get(AMBIENT)]);
+  const kitDeclared = (symbol: TS.Symbol | undefined) => !!symbol?.declarations?.some((d) => d.getSourceFile() === c.files.get(KIT));
   const problems: ViewTypeProblem[] = [];
   const lineOf = (node: TS.Node) => view.getLineAndCharacterOfPosition(node.getStart(view)).line + 1;
   const shown = (text: string) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
@@ -190,12 +136,15 @@ async function check(source: string): Promise<ViewTypeProblem[]> {
     if (!ts.isIdentifier(el.tagName)) return;
     let symbol = tc.getSymbolAtLocation(el.tagName);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = tc.getAliasedSymbol(symbol);
-    if (!symbol?.declarations?.some((d) => { const sf = d.getSourceFile(); return sf === kitFile || sf === ambientFile; })) return;
+    if (!symbol?.declarations?.some((d) => kitFiles.has(d.getSourceFile()))) return;
     const name = el.tagName.text;
     const props = tc.getContextualType(el.attributes);
     if (!props) return;
-    const schema = getSchema(props);
-    const { known, required } = schema;
+    // A prop with alternatives (`title` or `label`) is a union of the shapes it takes.
+    const shapes = props.isUnion() ? props.types : [props];
+    const known = new Map<string, TS.Symbol[]>();
+    for (const shape of shapes) for (const p of tc.getPropertiesOfType(shape)) known.set(p.name, [...(known.get(p.name) ?? []), p]);
+    const own = [...known.keys()].filter((p) => p !== "key" && p !== "children" && known.get(p)!.some(kitDeclared));
     const given = new Set<string>();
     let spread = false;
     for (const attr of el.attributes.properties) {
@@ -205,14 +154,10 @@ async function check(source: string): Promise<ViewTypeProblem[]> {
       }
       const prop = attr.name.getText(view);
       given.add(prop);
+      const line = lineOf(attr);
       const declared = known.get(prop);
       if (!declared) {
-        if (schema.own === null) {
-          const own: string[] = [];
-          for (const [k, syms] of known) if (k !== "key" && k !== "children" && syms.some(kitDeclared)) own.push(k);
-          schema.own = own;
-        }
-        problems.push({ line: lineOf(attr), message: `${name} has no prop "${prop}". Its props: ${schema.own.join(", ")}.` });
+        problems.push({ line, message: `${name} has no prop "${prop}". Its props: ${own.join(", ")}.` });
         continue;
       }
       const value = attr.initializer;
@@ -220,43 +165,29 @@ async function check(source: string): Promise<ViewTypeProblem[]> {
       if (!value || !expr) continue;
       // A quoted value (`gap="lg"`) is that literal; TypeScript gives no type for the token itself.
       const actual = ts.isStringLiteral(expr) ? tc.getStringLiteralType(expr.text) : tc.getTypeAtLocation(expr);
-      let ok = false;
-      const expected: TS.Type[] = [];
-      for (let i = 0; i < declared.length; i++) {
-        const t = tc.getTypeOfSymbolAtLocation(declared[i]!, el);
-        if (tc.isTypeAssignableTo(actual, t)) {
-          ok = true;
-          break;
-        }
-        expected.push(t);
-      }
-      if (ok) continue;
+      const expected = declared.map((p) => tc.getTypeOfSymbolAtLocation(p, el));
+      if (expected.some((t) => tc.isTypeAssignableTo(actual, t))) continue;
       const wanted = [...new Set(expected.map(typeText))].join(" | ");
       // A literal gets what the prop takes; a value with parts (columns, rows), what TypeScript found wrong in it.
       const reason = actual.flags & ts.TypeFlags.Object ? reasonWithin(attr) : "";
-      problems.push({ line: lineOf(attr), message: `${name} ${prop}=${shown(value.getText(view))}: ${reason || `${prop} takes ${wanted}.`}` });
+      problems.push({ line, message: `${name} ${prop}=${shown(value.getText(view))}: ${reason || `${prop} takes ${wanted}.`}` });
     }
     if (spread) return;
     // Required props it left out, against whichever shape it comes closest to.
     const hasChildren = ts.isJsxOpeningElement(el) && el.parent.children.length > 0;
-    let bestLen = Infinity;
-    let misses: string[][] | null = null;
-    for (let i = 0; i < required.length; i++) {
-      const req = required[i]!;
-      let missing: string[] | null = null;
-      for (let j = 0; j < req.length; j++) {
-        const p = req[j]!;
-        if (!given.has(p) && !(p === "children" && hasChildren)) (missing ??= []).push(p);
-      }
-      if (!missing) return;
-      if (missing.length < bestLen) bestLen = missing.length;
-      (misses ??= []).push(missing);
+    const misses = shapes
+      .map((shape) =>
+        tc
+          .getPropertiesOfType(shape)
+          .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !given.has(p.name) && !(p.name === "children" && hasChildren))
+          .map((p) => p.name),
+      )
+      .sort((a, b) => a.length - b.length);
+    const best = misses[0] ?? [];
+    if (best.length > 0) {
+      const instead = [...new Set(misses.filter((m) => m.length === best.length).flat())].filter((p) => !best.includes(p));
+      problems.push({ line: lineOf(el), message: `${name} needs ${best.join(", ")}${instead.length ? ` (or ${instead.join(" or ")})` : ""}.` });
     }
-    if (!misses || bestLen === 0) return;
-    misses.sort((a, b) => a.length - b.length);
-    const best = misses[0]!;
-    const instead = [...new Set(misses.filter((m) => m.length === best.length).flat())].filter((p) => !best.includes(p));
-    problems.push({ line: lineOf(el), message: `${name} needs ${best.join(", ")}${instead.length ? ` (or ${instead.join(" or ")})` : ""}.` });
   };
 
   visit(view);

@@ -266,7 +266,7 @@ function themeColor(kind, color) {
     if (look.page && (look.box.background === "subtle" || look.box.background === "surface" || look.box.background === "background")) delete look.box.background;
     // White text on a near-black fill: the fill follows the theme, so the text follows it too.
     if (look.box.background === "text" && look.text.color === "#ffffff") look.text.color = "surface";
-    if (lookCache.size > 1024) lookCache.clear();
+    if (lookCache.size > 400) lookCache.clear();
     lookCache.set(key, look);
     return look;
   }
@@ -1499,12 +1499,12 @@ function themeColor(kind, color) {
 
   /** The kit element with its web spellings as the kit's own (cached per element, so memoized trees stay cached). */
   function kitElement(node) {
-    const hit = node.$$spelled;
-    if (hit !== undefined) return hit;
     const given = node.props;
     if (!given || !mayRespell(node.type.$$host, given)) return node;
     const props = kitSpellings(node.type.$$host, given);
     if (props === given) return node;
+    const hit = node.$$spelled;
+    if (hit !== undefined) return hit;
     return remember(node, "$$spelled", { $$v: 1, type: node.type, props, key: node.key, $$e: node.$$e });
   }
 

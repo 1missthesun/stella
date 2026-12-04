@@ -184,7 +184,10 @@ export const buildSandboxCode = async ({
     loader: { ".md": "text", ".txt": "text" },
     conditions: ["bun", "node", "import"],
     external: SANDBOX_EXTERNAL,
-    minify: true,
+    // Whitespace and syntax only: the code kernel runs functions' own source (`Function.prototype.toString`) in its
+    // worker, and that source calls keepNames' `__name` helper by name, which a renamed identifier would break.
+    minifyWhitespace: true,
+    minifySyntax: true,
     keepNames: true,
     sourcemap: false,
     write: false,

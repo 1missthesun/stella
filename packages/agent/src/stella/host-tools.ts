@@ -208,7 +208,7 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
     // Code mode: the agent tools a cell calls (`tools.spawn_agent(...)`) run as nested calls of this code call.
     const releaseBridge =
       role === "general" && spec.name === STELLA_CODE_TOOL_NAME && agent?.threadId && slimWorkerHarness()
-        ? registerSlimHarnessBridge(agent.threadId, async (name, nestedArgs) => {
+        ? registerSlimHarnessBridge({ threadId: agent.threadId, callId: api.callId }, async (name, nestedArgs) => {
             if (!SLIM_CODE_HARNESS_TOOLS.includes(name)) return { text: `${name} is not an agent tool.`, isError: true };
             const nested = await api.executeTool(name, nestedArgs as never, context);
             const value = nested.structuredOutput;

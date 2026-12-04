@@ -23,7 +23,7 @@ import {
   type RuntimeAttachFence,
   type RuntimeHostHandler,
 } from "./client-protocol.js";
-import { forkDelayed, type HostTimerHandle } from "./effect-runtime.js";
+import { forkDelayed, type WorkerTimerHandle } from "../worker/effect-runtime.js";
 
 export type RuntimeClientServerHost = {
   start(): Promise<void>;
@@ -42,7 +42,7 @@ export type RuntimeClientServerOptions = {
   createHost: (
     params: RuntimeClientAttachParams,
     hostHandlers: RuntimeHostHandlers,
-  ) => RuntimeClientServerHost;
+  ) => RuntimeClientServerHost | Promise<RuntimeClientServerHost>;
   clientWaitMs?: number;
   onShutdownRequested?: () => void;
   onQuitRequested?: () => Promise<void>;
@@ -121,6 +121,7 @@ export class RuntimeClientServer {
   private host: RuntimeClientServerHost | null = null;
   private hostParams: RuntimeClientAttachParams | null = null;
   private hostReady: Promise<void> | null = null;
+  private stalenessTimer: WorkerTimerHandle | null = null;
   private closed = false;
 
   constructor(private readonly options: RuntimeClientServerOptions) {}
@@ -188,6 +189,8 @@ export class RuntimeClientServer {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.stalenessTimer?.cancel();
+    this.stalenessTimer = null;
     this.wakeClientWaiters();
     const host = this.host;
     this.host = null;
@@ -243,8 +246,8 @@ export class RuntimeClientServer {
     if (!this.clients.includes(peer)) this.clients.push(peer);
     this.wakeClientWaiters();
 
-    const hostCreated = !this.host;
-    if (!this.host) this.startHost(params);
+    const hostCreated = !this.hostReady;
+    if (!this.hostReady) this.startHost(params);
     try {
       await this.hostReady;
     } catch (error) {
@@ -255,7 +258,15 @@ export class RuntimeClientServer {
         }`,
       );
     }
-    if (!hostCreated) void this.host?.checkRuntimeStaleness().catch(() => undefined);
+    if (!hostCreated) {
+      this.stalenessTimer?.cancel();
+      this.stalenessTimer = forkDelayed(250, () => {
+        this.stalenessTimer = null;
+        if (!this.closed) {
+          void this.host?.checkRuntimeStaleness().catch(() => undefined);
+        }
+      });
+    }
     return {
       pid: process.pid,
       hostCreated,
@@ -265,32 +276,39 @@ export class RuntimeClientServer {
   }
 
   private startHost(params: RuntimeClientAttachParams): void {
-    const host = this.options.createHost(params, this.hostHandlers());
-    this.host = host;
     this.hostParams = params;
-    host.onAny((name, payload) => {
-      for (const client of this.clients) {
-        try {
-          client.notify(RUNTIME_CLIENT_METHODS.EVENT, {
-            name,
-            payload,
-            attachmentId: this.attachments.get(client),
-          } satisfies FencedRuntimeEventParams);
-        } catch {
-        }
+    let created: RuntimeClientServerHost | null = null;
+    let ready!: Promise<void>;
+    ready = (async () => {
+      const host = await this.options.createHost(params, this.hostHandlers());
+      created = host;
+      if (this.closed || this.hostReady !== ready) {
+        await host.stop().catch(() => undefined);
+        throw createRuntimeUnavailableError("The Stella runtime is closing.");
       }
-    });
-    const ready = (async () => {
+      this.host = host;
+      host.onAny((name, payload) => {
+        for (const client of this.clients) {
+          try {
+            client.notify(RUNTIME_CLIENT_METHODS.EVENT, {
+              name,
+              payload,
+              attachmentId: this.attachments.get(client),
+            } satisfies FencedRuntimeEventParams);
+          } catch {
+          }
+        }
+      });
       await host.start();
       await host.ensureWorkerStarted();
     })();
     this.hostReady = ready;
     ready.catch(async () => {
-      if (this.host !== host) return;
+      if (this.hostReady !== ready) return;
       this.host = null;
       this.hostParams = null;
       this.hostReady = null;
-      await host.stop().catch(() => undefined);
+      await created?.stop().catch(() => undefined);
     });
   }
 
@@ -403,7 +421,7 @@ export class RuntimeClientServer {
       const remaining = deadline - performance.now();
       if (remaining <= 0) break;
       await new Promise<void>((resolve) => {
-        let timer: HostTimerHandle | null = null;
+        let timer: WorkerTimerHandle | null = null;
         const wake = () => {
           timer?.cancel();
           this.clientWaiters.delete(wake);

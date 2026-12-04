@@ -22,26 +22,59 @@ import { ProtocolMismatchError } from "./errors.js";
 import type * as HostBus from "./host-bus.js";
 import type * as ModelCatalog from "./model-catalog.js";
 import type * as RunnerModule from "./runner-module.js";
-import {
-  closePiChats,
-  quitPiChats,
-  cancelPiChatsQuit,
-  trackTaskShells,
-  piChatsBusy,
-  piBackgroundExitTarget,
-  piDeliverReport,
-  piAgentHistory,
-  reconcileComputerAgents,
-  resumePiChats,
-} from "./pi-chats.js";
 import * as SessionConfig from "./session/config.js";
 import * as SessionStorage from "./session/storage.js";
 import * as CredentialBrokers from "./session/brokers.js";
 import * as CliBridge from "./session/cli-bridge.js";
 import * as RunnerCell from "./session/runner-cell.js";
 import * as RunnerHandle from "./session/runner.js";
-import * as AgentRuns from "./session/agent-runs.js";
+import type * as AgentRuns from "./session/agent-runs.js";
 import type { WorkerInitializationState } from "./types.js";
+
+const makeLazyAgentRuns = (args: {
+  hostBus: HostBus.Interface;
+  config: SessionConfig.Interface;
+}): AgentRuns.Interface => {
+  let pending: Promise<AgentRuns.Interface> | undefined;
+  const load = () =>
+    (pending ??= import("./session/agent-runs.js")
+      .then((mod) => mod.make(args))
+      .catch((error: unknown) => {
+        pending = undefined;
+        throw error;
+      }));
+  return {
+    materializeAgentAttachments: async (payload) =>
+      await (await load()).materializeAgentAttachments(payload),
+    oneShotCompletion: async (request) =>
+      await (await load()).oneShotCompletion(request),
+  };
+};
+
+type PiChatsModule = typeof import("./pi-chats.js");
+let piChatsLoaded: PiChatsModule | null = null;
+let piChatsPromise: Promise<PiChatsModule> | null = null;
+const loadPiChats = (): Promise<PiChatsModule> => {
+  if (piChatsLoaded) return Promise.resolve(piChatsLoaded);
+  if (!piChatsPromise) {
+    piChatsPromise = import("./pi-chats.js")
+      .then((mod) => {
+        piChatsLoaded = mod;
+        return mod;
+      })
+      .catch((error: unknown) => {
+        piChatsPromise = null;
+        throw error;
+      });
+  }
+  return piChatsPromise;
+};
+
+export const isPiChatsBusy = (session: OpenSession): boolean =>
+  piChatsLoaded ? piChatsLoaded.piChatsBusy(session) : false;
+
+export const isPiChatsReplying = async (session: OpenSession): Promise<boolean> =>
+  piChatsLoaded ? await piChatsLoaded.piChatsReplying(session) : false;
 
 const BOOT_PROBE_INTERVAL_MS = 25;
 const BOOT_PROBE_MAX_MS = 15 * 60_000;
@@ -215,12 +248,16 @@ export const make = (deps: {
       runner?.setAuthToken(patch.authToken);
       updateRuntimeTelemetryAuth(patch.authToken);
       if (patch.authToken && runner) {
-        void reconcileComputerAgents(session, hostBus).catch((error) => {
-          console.warn(
-            "[runtime-worker] computer agent reconcile failed:",
-            (error as Error).message,
-          );
-        });
+        void loadPiChats()
+          .then(({ reconcileComputerAgents }) =>
+            reconcileComputerAgents(session, hostBus),
+          )
+          .catch((error) => {
+            console.warn(
+              "[runtime-worker] computer agent reconcile failed:",
+              (error as Error).message,
+            );
+          });
       }
     }
     if (patch.hasConnectedAccount !== undefined) {
@@ -238,19 +275,21 @@ export const make = (deps: {
     const session = currentSession;
     currentSession = null;
     if (!session) return;
-    await closePiChats(session).catch((error) => {
-      console.warn(
-        "[runtime-worker] pi chat close failed:",
-        (error as Error).message,
-      );
-    });
+    if (piChatsLoaded) {
+      await piChatsLoaded.closePiChats(session).catch((error) => {
+        console.warn(
+          "[runtime-worker] pi chat close failed:",
+          (error as Error).message,
+        );
+      });
+    }
     await session.close(true);
   };
 
   const hasSessionWork = () => {
     const session = currentSession;
     const requestPinned = hostBus.activeRequestHandlerCount() > 0;
-    return Boolean((session ? piChatsBusy(session) : false) || requestPinned);
+    return Boolean((session ? isPiChatsBusy(session) : false) || requestPinned);
   };
 
   const initialize: Interface["initialize"] = (init, options) => {
@@ -344,12 +383,26 @@ export const make = (deps: {
         const storage = timedSync("layerStorage", () =>
           SessionStorage.make({ hostBus, config, addFinalizer }),
         );
-        const brokers = await timedAsync("layerBrokers", () =>
-          CredentialBrokers.make({ hostBus, addFinalizer }),
-        );
-        const cliBridge = await timedAsync("layerCliBridge", () =>
-          CliBridge.make({ hostBus, config, runnerCell, addFinalizer }),
-        );
+        const brokerFinalizers: SessionStorage.SessionFinalizer[] = [];
+        const cliBridgeFinalizers: SessionStorage.SessionFinalizer[] = [];
+        const [brokers, cliBridge] = await Promise.all([
+          timedAsync("layerBrokers", () =>
+            CredentialBrokers.make({
+              hostBus,
+              addFinalizer: (finalizer) => brokerFinalizers.push(finalizer),
+            }),
+          ),
+          timedAsync("layerCliBridge", () =>
+            CliBridge.make({
+              hostBus,
+              config,
+              runnerCell,
+              addFinalizer: (finalizer) => cliBridgeFinalizers.push(finalizer),
+            }),
+          ),
+        ]);
+        for (const finalizer of brokerFinalizers) addFinalizer(finalizer);
+        for (const finalizer of cliBridgeFinalizers) addFinalizer(finalizer);
         const runner = timedSync("layerRunnerHandle", () =>
           RunnerHandle.make({
             hostBus,
@@ -377,7 +430,7 @@ export const make = (deps: {
           }
         });
         const agentRuns = timedSync("layerAgentRuns", () =>
-          AgentRuns.make({ hostBus, config }),
+          makeLazyAgentRuns({ hostBus, config }),
         );
 
         timeline.step("sessionBuild", performance.now() - buildStartedAt);
@@ -422,18 +475,26 @@ export const make = (deps: {
           let runnerOutcome: BootOutcome = "success";
           await Promise.allSettled([
             (async () => {
-              const builtRunner = await session.runner.awaitBuildSettled();
+              const [builtRunner, piChats] = await Promise.all([
+                session.runner.awaitBuildSettled(),
+                loadPiChats(),
+                timeline
+                  .timeAsync("catalogSubscribe", () =>
+                    catalog.ensureSubscription(),
+                  )
+                  .catch(() => undefined),
+              ]);
               if (!builtRunner) runnerOutcome = "failure";
               builtRunner?.setPiReportDelivery((report) =>
-                piDeliverReport(session, hostBus, report),
+                piChats.piDeliverReport(session, hostBus, report),
               );
               builtRunner?.setAgentHistoryQuery((request) =>
-                piAgentHistory(session, hostBus, request),
+                piChats.piAgentHistory(session, hostBus, request),
               );
               builtRunner?.setBackgroundExitTarget(
-                piBackgroundExitTarget(session, hostBus),
+                piChats.piBackgroundExitTarget(session, hostBus),
               );
-              if (builtRunner) trackTaskShells(session, builtRunner);
+              if (builtRunner) piChats.trackTaskShells(session, builtRunner);
               if (builtRunner && currentSession === session) {
                 catalog.scheduleWarm(() => session.runnerCell.get());
               }
@@ -445,14 +506,15 @@ export const make = (deps: {
                 );
               });
               if (builtRunner && currentSession === session) {
-                void resumePiChats(session, hostBus)
+                void piChats
+                  .resumePiChats(session, hostBus)
                   .catch((error) => {
                     console.warn(
                       "[runtime-worker] pi chat resume failed:",
                       (error as Error).message,
                     );
                   })
-                  .then(() => reconcileComputerAgents(session, hostBus))
+                  .then(() => piChats.reconcileComputerAgents(session, hostBus))
                   .catch((error) => {
                     console.warn(
                       "[runtime-worker] computer agent reconcile failed:",
@@ -506,17 +568,23 @@ export const make = (deps: {
   const interruptWork = async (): Promise<void> => {
     const session = currentSession;
     if (!session) return;
-    await quitPiChats(session, () =>
-      session.runnerCell.get()?.killAllShells(),
-    ).catch(() => undefined);
+    if (piChatsLoaded) {
+      await piChatsLoaded
+        .quitPiChats(session, () =>
+          session.runnerCell.get()?.killAllShells(),
+        )
+        .catch(() => undefined);
+    } else {
+      await session.runnerCell.get()?.killAllShells().catch(() => undefined);
+    }
   };
 
   // The shutdown that interrupted work was abandoned: what it stopped resumes as after a restart.
   const resumeWork = (): void => {
     const session = currentSession;
-    if (!session) return;
-    cancelPiChatsQuit(session);
-    void resumePiChats(session, hostBus).catch((error) => {
+    if (!session || !piChatsLoaded) return;
+    piChatsLoaded.cancelPiChatsQuit(session);
+    void piChatsLoaded.resumePiChats(session, hostBus).catch((error) => {
       console.warn("[runtime-worker] pi chat resume after an abandoned shutdown failed:", (error as Error).message);
     });
   };

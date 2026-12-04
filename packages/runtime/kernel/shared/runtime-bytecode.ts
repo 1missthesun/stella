@@ -296,6 +296,7 @@ const sameFile = (a: string, b: string): boolean => {
 export const checkRuntimeBytecode = (
   stellaRoot: string,
   bunBinaryPath?: string,
+  sourceStamp?: string,
 ): RuntimeBytecodeVerdict => {
   if (process.env.STELLA_RUNTIME_FROM_SOURCE === "1") {
     return { usable: false, reason: "disabled", stamp: null };
@@ -331,7 +332,7 @@ export const checkRuntimeBytecode = (
   } catch {
     return { usable: false, reason: "bun-missing", stamp: build.stamp };
   }
-  if (build.stamp !== computeRuntimeSourceStamp(stellaRoot)) {
+  if (build.stamp !== (sourceStamp ?? computeRuntimeSourceStamp(stellaRoot))) {
     return { usable: false, reason: "source-changed", stamp: build.stamp };
   }
   return { usable: true, loaderPath, stamp: build.stamp };

@@ -1,12 +1,11 @@
 import path from "node:path";
 
-import * as Effect from "effect/Effect";
-
 import {
   pruneCompileCache,
   stellaNodeCompileCacheDir,
   tmpNodeCompileCacheDir,
 } from "@stella/node-shared/shared/compile-cache.js";
+import { forkDelayed, type WorkerTimerHandle } from "../../worker/effect-runtime.js";
 
 /** First trim soon after the worker starts (off its startup path), then on this interval while it runs. */
 const FIRST_PRUNE_DELAY_MS = 2 * 60_000;
@@ -33,11 +32,21 @@ export const startCompileCacheUpkeep = (
   env: NodeJS.ProcessEnv = process.env,
 ): (() => void) => {
   let running = false;
+  let stopped = false;
+  let timer: WorkerTimerHandle | null = null;
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    timer = forkDelayed(delayMs, () => {
+      timer = null;
+      void prune().finally(() => schedule(PRUNE_EVERY_MS));
+    });
+  };
   const prune = async () => {
-    if (running) return;
+    if (running || stopped) return;
     running = true;
     try {
       for (const dir of cacheDirs(env)) {
+        if (stopped) break;
         const result = await pruneCompileCache(dir);
         if (result.removedFiles > 0) log("upkeep.compile_cache_pruned", { ...result });
       }
@@ -47,13 +56,10 @@ export const startCompileCacheUpkeep = (
       running = false;
     }
   };
-  // First trim after FIRST_PRUNE_DELAY_MS, then every PRUNE_EVERY_MS. Effect alone (no Fiber or Schedule module),
-  // which the worker's boot already loads; the stop function interrupts the fiber.
-  const fiber = Effect.runFork(
-    Effect.promise(prune).pipe(
-      Effect.delay(FIRST_PRUNE_DELAY_MS),
-      Effect.andThen(Effect.forever(Effect.promise(prune).pipe(Effect.delay(PRUNE_EVERY_MS)))),
-    ),
-  );
-  return () => fiber.interruptUnsafe();
+  schedule(FIRST_PRUNE_DELAY_MS);
+  return () => {
+    stopped = true;
+    timer?.cancel();
+    timer = null;
+  };
 };

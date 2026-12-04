@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useInterfacePreferences } from "@/shared/lib/interface-preferences";
+import { engine } from "../../desktop-rune/ui/kit/engine";
 import { FullWindow } from "../../desktop-rune/ui/app/FullWindow";
 import { chatAtEnd, chatFit } from "../../desktop-rune/ui/chat/chat-at-end";
 import { ToastPlacementContext } from "../../desktop-rune/ui/kit/Toast";
@@ -37,6 +39,8 @@ import { usePhoneFocusOpen } from "./phone/ConversationFocus";
  * and veiled, so the drawer is never drawn over it.
  */
 export function PhoneRoot() {
+  const { reduceMotion } = useInterfacePreferences();
+  useEffect(() => { engine.reduceMotion(reduceMotion); }, [reduceMotion]);
   const insets = usePhoneInsets();
   const t = useTokens();
   // One element for the life of the window, so a keyboard move re-lays out the app without

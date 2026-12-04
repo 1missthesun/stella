@@ -52,11 +52,17 @@ const loadDocsFrom = async (site: string): Promise<string> => {
  * The docs, never waited on once this isolate has a copy: a stale copy is answered at once while a
  * fresh one loads for the next request. Only an isolate's first request waits for them.
  */
-export const siteGuideDocs = async (env: unknown, now = Date.now()): Promise<string> => {
+export const siteGuideDocs = async (
+  env: unknown,
+  waitUntil?: (promise: Promise<unknown>) => void,
+  now = Date.now(),
+): Promise<string> => {
   if (cached && now - cached.at < DOCS_TTL_MS) return cached.docs;
   const refresh = refreshDocs(env);
   if (cached) {
-    refresh.catch(() => undefined);
+    // Kept alive past this response, so a quick answer doesn't cut the refresh short.
+    const settled = refresh.catch(() => undefined);
+    waitUntil?.(settled);
     return cached.docs;
   }
   return await refresh;
@@ -108,8 +114,10 @@ Offering to do it:
 
 Links: link a stella.sh page only when it helps, as a markdown link with its full https://stella.sh URL.`;
 
-export const siteGuideSystemPrompt = async (env: unknown): Promise<string> =>
-  `${RULES}\n\n# Your docs (stella.sh)\n\n${await siteGuideDocs(env)}`;
+export const siteGuideSystemPrompt = async (
+  env: unknown,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<string> => `${RULES}\n\n# Your docs (stella.sh)\n\n${await siteGuideDocs(env, waitUntil)}`;
 
 /** The tools the model is offered, in chat-completions form. The browser runs them. */
 export const SITE_GUIDE_TOOL_DEFINITIONS = [

@@ -314,7 +314,11 @@ const refusalOf = async (
  * chat-completions JSON body), so the browser's pi-ai adapter reads it as any
  * other model's.
  */
-export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env): Promise<Response | null> {
+export async function handleSiteGuideRoute(
+  request: Request,
+  env: Cloudflare.Env,
+  ctx?: ExecutionContext,
+): Promise<Response | null> {
   const pathname = new URL(request.url).pathname;
   if (pathname !== SITE_GUIDE_COMPLETIONS_PATH && pathname !== SITE_GUIDE_WARM_PATH) return null;
   if (request.method !== "POST") return json(405, { error: { code: "bad_request", message: "Method not allowed." } });
@@ -369,7 +373,7 @@ export async function handleSiteGuideRoute(request: Request, env: Cloudflare.Env
   let dispatched = false;
   let payload: Record<string, unknown> | null = null;
   try {
-    const system = await siteGuideSystemPrompt(env);
+    const system = await siteGuideSystemPrompt(env, ctx ? (promise) => ctx.waitUntil(promise) : undefined);
     const relay = `${gatewayRelayBaseUrl(env.MODEL_GATEWAY_URL)}/chat/completions`;
     const pathname = new URL(relay).pathname;
     const { hash } = await signingKey();
@@ -520,9 +524,9 @@ export const siteGuideReport = async (env: Cloudflare.Env, url: URL): Promise<Re
     db
       .prepare(
         `SELECT COUNT(DISTINCT CASE WHEN kind = 'answer' THEN conversation_id END) AS conversations,
-           SUM(CASE WHEN kind = 'answer' THEN 1 ELSE 0 END) AS requests,
-           SUM(CASE WHEN kind = 'warm' THEN 1 ELSE 0 END) AS warm_requests,
-           SUM(CASE WHEN kind = 'answer' AND answer LIKE '%[[unsure]]%' THEN 1 ELSE 0 END) AS unsure_answers,
+           COUNT(CASE WHEN kind = 'answer' THEN 1 END) AS requests,
+           COUNT(CASE WHEN kind = 'warm' THEN 1 END) AS warm_requests,
+           COUNT(CASE WHEN kind = 'answer' AND answer LIKE '%[[unsure]]%' THEN 1 END) AS unsure_answers,
            COALESCE(SUM(provider_cost_micro_cents), 0) AS cost_micro_cents
          FROM site_guide_requests WHERE created_at > ?`,
       )

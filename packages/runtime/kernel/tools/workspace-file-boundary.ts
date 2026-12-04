@@ -322,11 +322,22 @@ const assertEntryStillOpenedFile = async (
   }
 };
 
+/** A byte budget, or one chosen from the file's first bytes (an image may be larger than text). */
+export type ReadBudget = number | ((head: Buffer) => number);
+
+const BUDGET_HEAD_BYTES = 16;
+
 const readBounded = async (
   handle: FileHandle,
-  maxBytes: number,
+  budget: ReadBudget,
 ): Promise<Buffer> => {
   const metadata = await handle.stat();
+  let maxBytes = typeof budget === "number" ? budget : 0;
+  if (typeof budget === "function" && metadata.isFile()) {
+    const head = Buffer.alloc(Math.min(BUDGET_HEAD_BYTES, metadata.size));
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    maxBytes = budget(head.subarray(0, bytesRead));
+  }
   if (!metadata.isFile() || metadata.size > maxBytes) {
     throw new Error(`File too large to read safely (${metadata.size} bytes).`);
   }
@@ -358,7 +369,7 @@ const readBounded = async (
 export const readWorkspaceFileNoFollow = async (
   filePath: string,
   workspaceRoot: string,
-  maxBytes: number,
+  maxBytes: ReadBudget,
   options: BoundaryHooks & { owner?: WorkspaceFileOwner } = {},
 ): Promise<{
   path: string;

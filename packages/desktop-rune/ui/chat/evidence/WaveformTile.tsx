@@ -1,4 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
+import { driveFileLink, type DriveOwner } from "@/features/cloud/CloudFileSource";
 import { useLocalMediaFailure } from "@/shared/hooks/use-local-media-failure";
 import { Icon, Icons } from "../../kit";
 import { radius, useTokens } from "../../theme";
@@ -29,10 +31,13 @@ export const WaveformTile = memo(function WaveformTile({
   peaks,
   filePath,
   durationLabel,
+  driveOwner,
 }: {
   peaks: number[];
   filePath: string;
   durationLabel?: string;
+  /** For a Drive link: whose Drive it is in (a paired computer's chat), as the viewer reads it. */
+  driveOwner?: DriveOwner;
 }) {
   const tokens = useTokens();
   const id = `waveform:${useId()}`;
@@ -44,11 +49,34 @@ export const WaveformTile = memo(function WaveformTile({
   const { failure, onError } = useLocalMediaFailure(filePath, "audio file");
   const playingRef = useRef(false);
   const startedPlaybackRef = useRef(false);
+  // A Drive link (`stella://drive/…`) isn't something a player can open: it plays from the file's
+  // signed link, asked for when Play is first pressed, exactly as the viewer does.
+  const drivePath = driveLinkPath(filePath);
+  const [playable, setPlayable] = useState<{ filePath: string; url: string } | null>(null);
+  const src = drivePath ? (playable?.filePath === filePath ? playable.url : null) : filePath;
+  useEffect(() => {
+    if (!armed || !drivePath) return;
+    let live = true;
+    void driveFileLink(drivePath, driveOwner).then(
+      (link) => {
+        if (live) setPlayable({ filePath, url: link.url });
+      },
+      () => {
+        if (!live) return;
+        setArmed(false);
+        setPolling(false);
+        onError();
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [armed, drivePath, driveOwner, filePath, onError]);
 
   // Poll playback cursor ONLY while playing (or waiting for autoplay right after Play is pressed).
   // Stops immediately when paused, ended, or errored so idle/paused audio tiles do 0 bridge IPC.
   useEffect(() => {
-    if (!armed || !polling) return;
+    if (!armed || !polling || !src) return;
     let live = true;
     const timer = setInterval(() => {
       void rune()
@@ -80,7 +108,7 @@ export const WaveformTile = memo(function WaveformTile({
       live = false;
       clearInterval(timer);
     };
-  }, [armed, polling, id, onError]);
+  }, [armed, polling, src, id, onError]);
 
   const roundedPlotW = Math.round(plotW);
   const waveformPaths = useMemo(() => {
@@ -148,7 +176,7 @@ export const WaveformTile = memo(function WaveformTile({
           {durationLabel}
         </text>
       ) : null}
-      {armed ? <audio id={id} src={filePath} autoplay w={0} h={0} /> : null}
+      {armed && src ? <audio id={id} src={src} autoplay w={0} h={0} /> : null}
     </row>
   );
 });

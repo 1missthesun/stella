@@ -50,6 +50,11 @@ const FLUSH_COALESCE_MS = 250;
 const CLOCK_VIEW_REFRESH_MS = 30_000;
 const FLUSH_LOG_ROWS = 1_000;
 const QUERY_TABLES_CACHE_MAX = 4_096;
+/** Durable Object SQLite refuses a statement with more than 100 bound values ("too many SQL variables"). */
+const SQL_BIND_LIMIT = 100;
+/** A statement this close to the limit is logged once (sql_binds_near_limit), before a bigger backlog breaks it. */
+const SQL_BINDS_NEAR_LIMIT = 80;
+const sqlHead = (query: string): string => query.replace(/\s+/gu, " ").trim().slice(0, 160);
 const JOB_DEFAULT_MAX_ATTEMPTS = 20;
 const CONTRACTING_STATEMENT = /\bDROP\s+(?:TABLE|COLUMN)\b|\bRENAME\b/i;
 const PLATFORM_READY_MARKER = "platform.ready-v1";
@@ -577,14 +582,35 @@ export class OwnerStore {
       : fn();
   }
 
+  private readonly nearLimitLogged = new Set<string>();
+
+  /** Names the statement instead of SQLite's bare "too many SQL variables", and warns while there is still room. */
+  private checkBinds(query: string, count: number): void {
+    if (count < SQL_BINDS_NEAR_LIMIT) return;
+    const statement = sqlHead(query);
+    if (count > SQL_BIND_LIMIT) {
+      throw new Error(
+        `SQL statement binds ${count} values, over the ${SQL_BIND_LIMIT} Durable Object SQLite allows; bind a list as one JSON value (IN (SELECT value FROM json_each(?))) or batch it: ${statement}`,
+      );
+    }
+    if (this.nearLimitLogged.has(statement) || this.nearLimitLogged.size >= QUERY_TABLES_CACHE_MAX) return;
+    this.nearLimitLogged.add(statement);
+    this.log("info", "sql_binds_near_limit", { count, limit: SQL_BIND_LIMIT, statement });
+  }
+
   private reader(): OwnerDb {
     const sql = this.sql;
     return {
-      all: <T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]) =>
-        sql.exec<T>(query, ...params).toArray(),
-      one: <T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]) =>
-        sql.exec<T>(query, ...params).toArray()[0] ?? null,
+      all: <T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]) => {
+        this.checkBinds(query, params.length);
+        return sql.exec<T>(query, ...params).toArray();
+      },
+      one: <T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]) => {
+        this.checkBinds(query, params.length);
+        return sql.exec<T>(query, ...params).toArray()[0] ?? null;
+      },
       run: (query: string, ...params: SqlValue[]) => {
+        this.checkBinds(query, params.length);
         sql.exec(query, ...params);
         this.noteWrite(query);
       },
@@ -713,6 +739,7 @@ export class OwnerStore {
         tables.add(table);
         this.nonViewTables.delete(table);
       }
+      this.checkBinds(query, params.length);
       const cursor = sql.exec<T>(query, ...params);
       const rows = cursor.toArray();
       stats.rowsRead += cursor.rowsRead;
@@ -724,6 +751,7 @@ export class OwnerStore {
       one: <T extends Record<string, SqlValue>>(query: string, ...params: SqlValue[]) =>
         exec<T>(query, params)[0] ?? null,
       run: (query: string, ...params: SqlValue[]) => {
+        this.checkBinds(query, params.length);
         sql.exec(query, ...params);
         this.noteWrite(query);
       },

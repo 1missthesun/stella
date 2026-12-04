@@ -788,6 +788,7 @@ export class WorldSqlStore implements WorldToolFileApi {
       const changeList = [...changes];
       for (let i = 0; i < changeList.length; i += CHANGE_INSERT_BATCH_SIZE) {
         const batch = changeList.slice(i, i + CHANGE_INSERT_BATCH_SIZE);
+        // sql-binds: CHANGE_INSERT_BATCH_SIZE (20) rows x 4 columns = 80
         const placeholders = batch.map(() => "(?, ?, ?, ?)").join(", ");
         const bindings: unknown[] = [];
         for (const [path, kind] of batch) {
@@ -1012,6 +1013,7 @@ export class WorldSqlStore implements WorldToolFileApi {
     const unique = [...new Set(sha256s)];
     for (let i = 0; i < unique.length; i += SQL_IN_CHUNK_SIZE) {
       const batch = unique.slice(i, i + SQL_IN_CHUNK_SIZE);
+      // sql-binds: at most SQL_IN_CHUNK_SIZE (90) per batch
       const placeholders = batch.map(() => "?").join(", ");
       const rows = this.sql
         .exec<BlobRow>(
@@ -2496,6 +2498,7 @@ export class WorldSqlStore implements WorldToolFileApi {
           const batch = affected
             .slice(i, i + SQL_IN_CHUNK_SIZE)
             .map((row) => row.manifest_id);
+          // sql-binds: at most SQL_IN_CHUNK_SIZE (90) per batch
           const placeholders = batch.map(() => "?").join(", ");
           this.sql.exec(
             `UPDATE world_manifests SET scrubbed = 1 WHERE manifest_id IN (${placeholders})`,
@@ -2564,6 +2567,7 @@ export class WorldSqlStore implements WorldToolFileApi {
     let removed = 0;
     for (let i = 0; i < unique.length; i += SQL_IN_CHUNK_SIZE) {
       const batch = unique.slice(i, i + SQL_IN_CHUNK_SIZE);
+      // sql-binds: at most SQL_IN_CHUNK_SIZE (90) per batch
       const placeholders = batch.map(() => "?").join(", ");
       removed += this.sql.exec(
         `DELETE FROM world_blob_pins WHERE sha256 IN (${placeholders})`,
@@ -3278,6 +3282,7 @@ export class WorldSqlStore implements WorldToolFileApi {
   ): Map<string, Uint8Array> {
     const prefetched = new Map<string, Uint8Array>();
     if (shas.length === 0) return prefetched;
+    // sql-binds: at most TAR_BLOB_PREFETCH_MAX_COUNT (64) shas per group
     const placeholders = shas.map(() => "?").join(", ");
     const fetched = this.sql
       .exec<{ blob_sha256: string; bytes: ArrayBuffer }>(

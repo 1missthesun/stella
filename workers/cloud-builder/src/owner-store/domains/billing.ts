@@ -51,6 +51,7 @@ import { log } from "../../build-session/shared/keys.js";
 import { empty, literal, number, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
 import { enforceOwnerRateLimit } from "../rate-limit.js";
+import { SELFHOST_OWNER_EMAIL_DOMAIN } from "../../selfhost/owner-mode.js";
 import type { OwnerContext, OwnerDb, OwnerDbReader, OwnerDomain } from "../registry.js";
 
 const MICRO_CENTS_PER_USD = 100_000_000;
@@ -1425,11 +1426,64 @@ const requireBilling = (env: Cloudflare.Env): void => {
   }
 };
 
+const EMAIL_SHAPE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+/** Filling in the email must never cost checkout its deadline: a slow Stripe call is given up quickly. */
+const CUSTOMER_EMAIL_TIMEOUT_MS = 4_000;
+
+/**
+ * The owner's sign-in email from the account database; null for guests, for the self-hosted owner's
+ * placeholder address, or when it isn't a usable address.
+ */
+const accountEmail = async (ctx: OwnerContext): Promise<string | null> => {
+  const row = await ctx.env.DB?.prepare('SELECT "email", "isAnonymous" FROM "user" WHERE "id" = ?')
+    .bind(ctx.ownerId)
+    .first<{ email: string | null; isAnonymous: number | null }>();
+  const email = row && !row.isAnonymous ? row.email?.trim() : null;
+  if (!email || email.length > 254 || !EMAIL_SHAPE.test(email)) return null;
+  return email.toLowerCase().endsWith(SELFHOST_OWNER_EMAIL_DOMAIN) ? null : email;
+};
+
+/**
+ * Gives the Stripe customer the account's email when it has none, so Checkout opens with it filled
+ * in and receipts reach the right inbox. An email already on the customer is never replaced: the
+ * person may have changed it in Stripe. Best effort: checkout goes on without it.
+ */
+const fillCustomerEmail = async (ctx: OwnerContext, customer: string, known: "empty" | "unknown"): Promise<void> => {
+  try {
+    const { stripeRequest } = await loadStripe();
+    const timeoutMs = CUSTOMER_EMAIL_TIMEOUT_MS;
+    if (known === "unknown") {
+      const current = await stripeRequest<{ email?: string | null; deleted?: boolean }>(
+        ctx.env,
+        "GET",
+        `/customers/${encodeURIComponent(customer)}`,
+        {},
+        { timeoutMs },
+      );
+      if (current.deleted || current.email) return;
+    }
+    const email = await accountEmail(ctx);
+    if (!email) return;
+    await stripeRequest(ctx.env, "POST", `/customers/${encodeURIComponent(customer)}`, { email }, { timeoutMs });
+  } catch (error) {
+    log("error", "billing_customer_email_failed", {
+      ownerId: ctx.ownerId,
+      customer,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
 const ensureCustomer = async (ctx: OwnerContext): Promise<string> => {
   const row = ensureAccount(ctx.db, ctx.now);
-  if (row.stripe_customer_id) return row.stripe_customer_id;
+  if (row.stripe_customer_id) {
+    await fillCustomerEmail(ctx, row.stripe_customer_id, "unknown");
+    return row.stripe_customer_id;
+  }
   const { stripeRequest } = await loadStripe();
-  const customer = await stripeRequest<{ id: string }>(
+  // The create stays metadata-only so its idempotency key always replays the same request; the
+  // email follows as its own best-effort update.
+  const customer = await stripeRequest<{ id: string; email?: string | null }>(
     ctx.env,
     "POST",
     "/customers",
@@ -1437,6 +1491,7 @@ const ensureCustomer = async (ctx: OwnerContext): Promise<string> => {
     { idempotencyKey: `stella-customer-${ctx.ownerId}` },
   );
   updateAccount(ctx.db, { stripe_customer_id: customer.id, updated_at: ctx.now });
+  if (!customer.email) await fillCustomerEmail(ctx, customer.id, "empty");
   return customer.id;
 };
 

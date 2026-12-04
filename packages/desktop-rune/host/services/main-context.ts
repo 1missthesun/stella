@@ -12,9 +12,11 @@ let pendingHandover: HostHandover | null = null;
 let resolveBootstrapReady: (() => void) | null = null;
 let rejectBootstrapReady: ((error: unknown) => void) | null = null;
 let bootstrapReadyPromise: Promise<void> | null = null;
+let mainEntryReadyPromise: Promise<void> | null = null;
 
 export const resetBootstrapReady = (handover: HostHandover | null): Promise<void> => {
   pendingHandover = handover;
+  mainEntryReadyPromise = null;
   bootstrapReadyPromise = new Promise<void>((resolve, reject) => {
     resolveBootstrapReady = resolve;
     rejectBootstrapReady = reject;
@@ -23,6 +25,12 @@ export const resetBootstrapReady = (handover: HostHandover | null): Promise<void
   bootstrapReadyPromise.catch(() => {});
   return bootstrapReadyPromise;
 };
+
+export const setMainEntryReady = (promise: Promise<void>): void => {
+  mainEntryReadyPromise = promise;
+};
+
+export const waitMainEntryReady = (): Promise<void> | null => mainEntryReadyPromise;
 
 export const takePendingHandover = (): HostHandover | null => {
   const h = pendingHandover;
@@ -57,4 +65,5 @@ export const mainContext = () => current;
 export const clearMainContext = (): void => {
   current = null;
   pendingHandover = null;
+  mainEntryReadyPromise = null;
 };

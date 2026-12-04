@@ -23,6 +23,7 @@ export const createUiApi = (options) => {
                 if (isVoiceRtcActive !== undefined) {
                     if (isVoiceRtcActive) {
                         options.uiState.isVoiceRtcActive = true;
+                        options.onVoiceActivated?.();
                     }
                     else {
                         options.deactivateVoiceModes();

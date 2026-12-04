@@ -1,6 +1,6 @@
 import { app, clipboard, dialog, type BrowserWindow } from "../host/platform/index.ts";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { rm, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { getMainLogger } from "./observability/main-logger.js";
@@ -91,7 +91,19 @@ const gdbusCall = (method: string, args: string[] = []): Promise<string | null> 
     );
   });
 
+const RTKIT_INSTALL_PATHS = [
+  "/usr/share/dbus-1/system-services/org.freedesktop.RealtimeKit1.service",
+  "/etc/dbus-1/system-services/org.freedesktop.RealtimeKit1.service",
+  "/usr/local/share/dbus-1/system-services/org.freedesktop.RealtimeKit1.service",
+  "/usr/lib/rtkit-daemon",
+  "/usr/libexec/rtkit-daemon",
+  "/usr/sbin/rtkit-daemon",
+] as const;
+
+const rtkitInstalledLocally = (): boolean => RTKIT_INSTALL_PATHS.some((p) => existsSync(p));
+
 const probeRtkit = async (): Promise<RtkitState> => {
+  if (!rtkitInstalledLocally()) return "absent";
   const owned = await gdbusCall("NameHasOwner", [RTKIT_BUS_NAME]);
   if (owned === null) return "unknown";
   if (owned.includes("true")) return "present";
@@ -107,12 +119,8 @@ const launcherCuresOnNextStart = () =>
   process.env.STELLA_LAUNCHER?.trim() === "1" &&
   !process.env.STELLA_LAUNCHER_RTKIT?.trim();
 
-const runCheck = async (): Promise<RealtimeLimitCheck> => {
-  const fromLauncher = process.env.STELLA_LAUNCHER_RTKIT?.trim();
-  const rtkit: RtkitState =
-    fromLauncher === "present" || fromLauncher === "absent"
-      ? fromLauncher
-      : await probeRtkit();
+const runCheck = async (syncRtkit: RtkitState | null): Promise<RealtimeLimitCheck> => {
+  const rtkit: RtkitState = syncRtkit ?? (await probeRtkit());
   // Started without the launcher: keep PipeWire in this process (screen
   // capture) and what it starts from setting the limit to 0.
   if (rtkit === "absent" && !process.env.DISABLE_RTKIT) {
@@ -145,7 +153,19 @@ const runCheck = async (): Promise<RealtimeLimitCheck> => {
 
 export const startLinuxRealtimeLimitCheck = (): void => {
   if (process.platform !== "linux" || check) return;
-  check = runCheck().catch((error) => {
+  // Determine rtkit absence synchronously before any child process (worker, wakeword, capture) spawns,
+  // avoiding two gdbus subprocesses when RealtimeKit is not installed on the system.
+  const fromLauncher = process.env.STELLA_LAUNCHER_RTKIT?.trim();
+  const syncRtkit: RtkitState | null =
+    fromLauncher === "present" || fromLauncher === "absent"
+      ? fromLauncher
+      : !rtkitInstalledLocally()
+        ? "absent"
+        : null;
+  if (syncRtkit === "absent" && !process.env.DISABLE_RTKIT) {
+    process.env.DISABLE_RTKIT = "1";
+  }
+  check = runCheck(syncRtkit).catch((error) => {
     console.debug(
       "[linux] Real-time limit check failed:",
       error instanceof Error ? error.message : String(error),

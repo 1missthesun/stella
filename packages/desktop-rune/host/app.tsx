@@ -4,7 +4,8 @@
 // hot-swapped by `host/kernel/host-swapper.ts`.
 
 import { bootMark } from "./services/boot-trace";
-import { watch, statSync } from "node:fs";
+import { watch, statSync, type FSWatcher } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createElement } from "react";
 import * as bridge from "./bridge";
@@ -84,6 +85,15 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   process.on("unhandledRejection", (err) => console.error("[ui] unhandled rejection:", err));
   void listen();
 
+  // Track monotonic OS appearance revisions so bootMain never overwrites a newer appearance event
+  // with an older launchFrame snapshot.
+  const APPEARANCE_REV_SYMBOL = Symbol.for("stella.rune.appearanceRev");
+  const gSym = globalThis as Record<symbol, unknown>;
+  gSym[APPEARANCE_REV_SYMBOL] = Number(gSym[APPEARANCE_REV_SYMBOL] ?? 0);
+  const stopAppearanceRevWatch = onEngineEvent("appearance", () => {
+    gSym[APPEARANCE_REV_SYMBOL] = Number(gSym[APPEARANCE_REV_SYMBOL] ?? 0) + 1;
+  });
+
   // The launch screen before anything slow, so the window's first frame is never empty.
   render(await launchFrame(engine), { t0: t_boot });
   bootMark("launch-frame");
@@ -157,6 +167,8 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
     });
   }
 
+  stopAppearanceRevWatch();
+  const uiLoadedAt = Date.now();
   let app = await loadApp().catch(async (error: unknown) => {
     console.error("[ui] first load failed, building again:", error instanceof Error ? error.message : error);
     const hydration = await import("@stella/node-shared/integrations/app-hydration");
@@ -198,22 +210,62 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   let changed = "";
   let t_seen = 0;
   const builtMtime = new Map<string, number>();
-  watch(APP_DIR, { recursive: true }, (_ev, file) => {
-    if (!file || !/\.(tsx?|json)$/.test(file)) return;
-    if (watcherPaused) {
-      // An update is moving the checkout: its own swap or relaunch takes these files, never this watcher.
-      if (heldWhilePaused++ === 0) console.error(`[ui] hot swap held while an update moves the checkout (${file})`);
-      return;
-    }
-    if (/\.view\.(tsx|ts|jsx|js)$/i.test(file)) return;
-    let mtime = -1;
-    try { mtime = statSync(join(APP_DIR, file)).mtimeMs; } catch {}
-    if (!pending && builtMtime.get(file) === mtime) return;
-    builtMtime.set(file, mtime);
-    if (!pending) t_seen = now();
-    changed = file;
-    if (pending) clearTimeout(pending);
-    pending = setTimeout(swap, 4);
+  let appDirWatcher: FSWatcher | null = null;
+  let reconciledEarlySaves = false;
+  const reconcileEarlySaves = async () => {
+    if (reconciledEarlySaves || watcherPaused) return;
+    reconciledEarlySaves = true;
+    try {
+      const entries = await readdir(APP_DIR, { recursive: true, withFileTypes: true });
+      let newestFile = "";
+      let newestMtime = uiLoadedAt;
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const parent = entry.parentPath ?? APP_DIR;
+        const rel = parent === APP_DIR ? entry.name : join(parent.slice(APP_DIR.length + 1), entry.name);
+        if (!/\.(tsx?|json)$/.test(rel) || /\.view\.(tsx|ts|jsx|js)$/i.test(rel)) continue;
+        const info = await stat(join(APP_DIR, rel)).catch(() => null);
+        if (!info || info.mtimeMs <= newestMtime) continue;
+        newestMtime = info.mtimeMs;
+        newestFile = rel;
+      }
+      if (newestFile && !watcherPaused && !pending && !watchSwap && builtMtime.get(newestFile) !== newestMtime) {
+        builtMtime.set(newestFile, newestMtime);
+        t_seen = now();
+        changed = newestFile;
+        pending = setTimeout(swap, 4);
+      }
+    } catch {}
+  };
+  const startUiWatcher = () => {
+    if (appDirWatcher || watcherPaused) return;
+    appDirWatcher = watch(APP_DIR, { recursive: true }, (_ev, file) => {
+      if (!file || !/\.(tsx?|json)$/.test(file)) return;
+      if (watcherPaused) {
+        // An update is moving the checkout: its own swap or relaunch takes these files, never this watcher.
+        if (heldWhilePaused++ === 0) console.error(`[ui] hot swap held while an update moves the checkout (${file})`);
+        return;
+      }
+      if (/\.view\.(tsx|ts|jsx|js)$/i.test(file)) return;
+      let mtime = -1;
+      try { mtime = statSync(join(APP_DIR, file)).mtimeMs; } catch {}
+      if (!pending && builtMtime.get(file) === mtime) return;
+      builtMtime.set(file, mtime);
+      if (!pending) t_seen = now();
+      changed = file;
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(swap, 4);
+    });
+    // Catch any UI file saved between initial load and deferred watcher attach.
+    void reconcileEarlySaves();
+  };
+  // Defer recursive directory watching (150+ inotify watches on Linux) off the initial paint & first-key path.
+  const uiWatcherTimer = setTimeout(startUiWatcher, 1_500);
+  uiWatcherTimer.unref?.();
+  process.once("exit", () => {
+    clearTimeout(uiWatcherTimer);
+    appDirWatcher?.close();
+    appDirWatcher = null;
   });
 
   let watchSwap: Promise<boolean> | null = null;
@@ -374,6 +426,10 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
         if (paused && pending) {
           clearTimeout(pending);
           pending = null;
+        }
+        if (!paused && !appDirWatcher) {
+          clearTimeout(uiWatcherTimer);
+          startUiWatcher();
         }
       },
     };

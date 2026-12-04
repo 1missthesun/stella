@@ -236,6 +236,7 @@ import {
   AGENT_SPARE_TURN_AT_KEY,
   AGENT_SPARE_CLAUDE_CHILD_KEY,
   AGENT_SPARE_CLAUDE_CHILD_TTL_MS,
+  AGENT_KV_PRUNE_INTERVAL_MS,
   CODE_RESTART_EVERY_MS,
   OWNER_GATE_RUNNING_GRACE_MS,
   SNAPSHOT_TTL_MS,
@@ -340,6 +341,8 @@ const CLOSE_CAPABILITY_TIMEOUT_MS = 2_000;
 export class OwnerGate extends OwnerGateCloudDispatch {
   private testClaudeChecked = false;
   private readonly holderTurns = new Map<string, Promise<unknown>>();
+  private lastAgentStartPrunedAt = 0;
+  private lastAgentSpareClaimPrunedAt = 0;
 
   /** Runs `work` after any earlier work for the same holder in this object has finished. */
   private async serialByHolder<T>(holder: string, work: () => Promise<T>): Promise<T> {
@@ -444,7 +447,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const store = this.ownerStore();
     const effects = applyOwnerEventsToStore(store.context(null), current);
     store.flush();
-    await this.scheduleAlarm(Date.now());
+    if (store.consumeDeadlinesDirty()) {
+      await this.scheduleAlarm(Date.now());
+    }
     for (const event of current) {
       if (event.kind !== "turn.event" || !event.terminal) continue;
       const outcome = event.terminalStatus;
@@ -739,21 +744,10 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     const response = await run();
     if (!response.ok && isUnknownOperation(response.error)) await this.#restartOnNewerCode(name);
-    await this.scheduleAlarm(Date.now());
     // The alarm just set stays as the fallback: it is never less than a second away, and an event is worth less
     // the longer it waits.
-    if (this.ownerStore().consumeJobsWantedSoon()) this.ctx.waitUntil(this.#runDueJobsNow(name));
+    await this.flushScheduledJobs(name, Date.now());
     return response;
-  }
-
-  async #runDueJobsNow(name: string): Promise<void> {
-    try {
-      await this.ownerStore().runDueJobs();
-    } catch (error) {
-      log("error", "owner_jobs_soon_failed", { name, message: error instanceof Error ? error.message : String(error) });
-    } finally {
-      await this.scheduleAlarm(Date.now());
-    }
   }
 
   /**
@@ -813,6 +807,9 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       const result = await this.billingWrite((ctx) => purge(ctx, input.mode));
       if (result.pending) pending.push(domain);
     }
+    this.invalidatePresenceCache();
+    this.invalidateDispatchDeadlines();
+    this.invalidateAlarmAndPendingCaches();
     return { pending };
   }
 
@@ -1294,6 +1291,8 @@ export class OwnerGate extends OwnerGateCloudDispatch {
             ? error.message
             : "MEMORY_POLICY_UNAVAILABLE",
       };
+    } finally {
+      this.invalidateAlarmAndPendingCaches();
     }
   }
 
@@ -2229,6 +2228,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   private pruneAgentStartAllocations(now: number): void {
+    if (
+      this.lastAgentStartPrunedAt > 0 &&
+      now - this.lastAgentStartPrunedAt < AGENT_KV_PRUNE_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastAgentStartPrunedAt = now;
     const kv = this.ctx.storage.kv;
     for (const [key, record] of kv.list<AgentStartAllocation>({ prefix: AGENT_START_PREFIX })) {
       if (now - record.createdAt > AGENT_START_RETENTION_MS) kv.delete(key);
@@ -2236,6 +2242,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   private pruneAgentSpareClaims(now: number): void {
+    if (
+      this.lastAgentSpareClaimPrunedAt > 0 &&
+      now - this.lastAgentSpareClaimPrunedAt < AGENT_KV_PRUNE_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastAgentSpareClaimPrunedAt = now;
     const kv = this.ctx.storage.kv;
     for (const [key, record] of kv.list<AgentSpareClaimRecord>({ prefix: AGENT_SPARE_CLAIM_PREFIX })) {
       if (now - record.claimedAt > AGENT_SPARE_CLAIM_RETENTION_MS) kv.delete(key);
@@ -2306,8 +2319,13 @@ export class OwnerGate extends OwnerGateCloudDispatch {
         });
       }
       noteCallerIdentity(db, caller);
+      const now = Date.now();
+      this.ensureSchema();
+      if (this.sockets().length > 0) {
+        await this.expirePresence(now);
+      }
       const response = store.acceptLive(caller);
-      await this.scheduleAlarm(Date.now());
+      await this.scheduleAlarm(now);
       return response;
     }
     if (url.pathname === "/device-request") {
@@ -2511,20 +2529,22 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       current.issuedAtMs = verified.token.issuedAtMs;
     }
     current.lastSeenAtMs = now;
+    this.lastSeenMemory.set(socket, now);
     socket.serializeAttachment(current);
     this.send(socket, { type: "auth.ok", authExpiresAtMs: current.authExpiresAtMs });
     await this.scheduleAlarm(now);
   }
 
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
+    const now = Date.now();
     if (this.ownerStore().isLiveSocket(socket)) {
       this.ownerStore().onLiveClose(socket);
+      await this.scheduleAlarm(now);
       return;
     }
     const attachment = this.attachment(socket);
-    const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(socket, attachment, now);
+      await this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
@@ -2534,19 +2554,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
+    const now = Date.now();
     if (this.ownerStore().isLiveSocket(socket)) {
       this.ownerStore().onLiveClose(socket);
+      await this.scheduleAlarm(now);
       return;
     }
     const attachment = this.attachment(socket);
-    const now = Date.now();
     if (attachment?.phase === "connected") {
-      this.markDisconnected(socket, attachment, now);
+      await this.markDisconnected(socket, attachment, now);
     }
     if (attachment) {
       this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
     }
     this.closeSocket(socket, 1011, "socket_error");
+    await this.scheduleAlarm(now);
   }
 
   private devicesFromSnapshot(snapshot: OwnerSnapshot, now: number): DevicesResponse {
@@ -2909,53 +2931,56 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     }
     const terminal = state === "blocked";
     const keepsPayload = !terminal && state !== "computer_accepted";
-    this.ctx.storage.sql.exec(
-      `INSERT INTO dispatches (
-         dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
-         requested_target_mode, requested_executor_device_id, conversation_id,
-         parent_turn_id, thread_id, requesting_device_id, pair_grant_device_id,
-         required_capabilities, routing_fingerprint, state, placement,
-         executor_device_id, executor_presence_session_id,
-         on_no_eligible_computer, revision, fallback_reason, cancel_request_id,
-         cancel_reason, error_code, error_message, cloud_turn_id,
-         cloud_thread_id, payload_json, payload_hash, payload_expires_at,
-         offer_deadline_at, lease_expires_at, started_at, gate_held,
-         created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 1, ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-      dispatchId,
-      request.idempotencyKey,
-      snapshot.ownerGeneration,
-      request.kind,
-      request.ingress,
-      request.subject,
-      targetMode,
-      request.targetDeviceId ?? null,
-      request.conversationId,
-      request.parentTurnId ?? null,
-      request.threadId ?? null,
-      requestingDeviceId ?? null,
-      pairGrantDeviceId ?? null,
-      JSON.stringify(requiredCapabilities),
-      fingerprint,
-      state,
-      placement,
-      executorDeviceId,
-      executorSessionId,
-      onNoEligibleComputer,
-      fallbackReason,
-      errorCode,
-      errorMessage,
-      keepsPayload ? payloadJson : null,
-      payloadHash,
-      keepsPayload ? now + DISPATCH_PAYLOAD_TTL_MS : null,
-      offerDeadlineAt,
-      leaseExpiresAt,
-      gateHeld && !terminal ? 1 : 0,
-      now,
-      now,
-    );
-    let row = this.dispatchRow(dispatchId)!;
+    let row = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `INSERT INTO dispatches (
+           dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
+           requested_target_mode, requested_executor_device_id, conversation_id,
+           parent_turn_id, thread_id, requesting_device_id, pair_grant_device_id,
+           required_capabilities, routing_fingerprint, state, placement,
+           executor_device_id, executor_presence_session_id,
+           on_no_eligible_computer, revision, fallback_reason, cancel_request_id,
+           cancel_reason, error_code, error_message, cloud_turn_id,
+           cloud_thread_id, payload_json, payload_hash, payload_expires_at,
+           offer_deadline_at, lease_expires_at, started_at, gate_held,
+           created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   1, ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+         RETURNING *`,
+        dispatchId,
+        request.idempotencyKey,
+        snapshot.ownerGeneration,
+        request.kind,
+        request.ingress,
+        request.subject,
+        targetMode,
+        request.targetDeviceId ?? null,
+        request.conversationId,
+        request.parentTurnId ?? null,
+        request.threadId ?? null,
+        requestingDeviceId ?? null,
+        pairGrantDeviceId ?? null,
+        JSON.stringify(requiredCapabilities),
+        fingerprint,
+        state,
+        placement,
+        executorDeviceId,
+        executorSessionId,
+        onNoEligibleComputer,
+        fallbackReason,
+        errorCode,
+        errorMessage,
+        keepsPayload ? payloadJson : null,
+        payloadHash,
+        keepsPayload ? now + DISPATCH_PAYLOAD_TTL_MS : null,
+        offerDeadlineAt,
+        leaseExpiresAt,
+        gateHeld && !terminal ? 1 : 0,
+        now,
+        now,
+      )
+      .one();
+    this.invalidateDispatchDeadlines();
     if (terminal) {
       if (gateHeld) await this.release({ turnId: dispatchId });
     } else if (state === "computer_accepted" && executorDeviceId) {
@@ -3219,27 +3244,31 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       return { ok: true, response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(raced) } };
     }
     const dispatchId = `dsp:${crypto.randomUUID()}`;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO dispatches (
-         dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
-         conversation_id, required_capabilities, routing_fingerprint, state,
-         on_no_eligible_computer, revision, cancel_request_id, cancel_reason,
-         payload_hash, gate_held, created_at, updated_at
-       ) VALUES (?, ?, ?, 'chat', 'browser', 'cloud', ?, '[]', ?, 'canceled',
-                 'blocked', 1, ?, ?, '', 0, ?, ?)`,
-      dispatchId,
-      idempotencyKey,
-      resolved.snapshot.ownerGeneration,
-      conversationId,
-      WITHDRAWN_KEY_FINGERPRINT,
-      `withdraw:${idempotencyKey}`,
-      "Canceled by the user before Stella answered the send.",
-      now,
-      now,
-    );
+    const inserted = this.ctx.storage.sql
+      .exec<DispatchRow>(
+        `INSERT INTO dispatches (
+           dispatch_id, idempotency_key, owner_generation, kind, ingress, subject,
+           conversation_id, required_capabilities, routing_fingerprint, state,
+           on_no_eligible_computer, revision, cancel_request_id, cancel_reason,
+           payload_hash, gate_held, created_at, updated_at
+         ) VALUES (?, ?, ?, 'chat', 'browser', 'cloud', ?, '[]', ?, 'canceled',
+                   'blocked', 1, ?, ?, '', 0, ?, ?)
+         RETURNING *`,
+        dispatchId,
+        idempotencyKey,
+        resolved.snapshot.ownerGeneration,
+        conversationId,
+        WITHDRAWN_KEY_FINGERPRINT,
+        `withdraw:${idempotencyKey}`,
+        "Canceled by the user before Stella answered the send.",
+        now,
+        now,
+      )
+      .one();
+    this.invalidateDispatchDeadlines();
     return {
       ok: true,
-      response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(this.dispatchRow(dispatchId)!) },
+      response: { protocol: PLACEMENT_PROTOCOL, dispatch: dispatchSummary(inserted) },
     };
   }
 
@@ -3340,6 +3369,7 @@ export class OwnerGate extends OwnerGateCloudDispatch {
     const now = Date.now();
     try {
       const pendingFence = await this.modelGrants().pendingFenceBarrier();
+      this.pendingFenceBarrierCache = Boolean(pendingFence);
       if (pendingFence?.path === "begin") {
         await this.beginOwnerFence(
           pendingFence.body as OwnerFenceBeginInput,
@@ -3355,16 +3385,21 @@ export class OwnerGate extends OwnerGateCloudDispatch {
       await this.expirePresence(now);
       await this.expireDispatches(now);
       await this.ownerStore().onAlarm(now);
-      await this.memoryPolicy()
-        .retry()
-        .catch((error: unknown) => {
-          log("error", "memory_policy_retry_pending", {
-            message:
-              error instanceof Error
-                ? error.message
-                : "Memory policy retry failed.",
+      const pendingPolicy = await this.memoryPolicy().pending();
+      this.pendingMemoryPolicyCache = pendingPolicy;
+      if (pendingPolicy) {
+        await this.memoryPolicy()
+          .retry()
+          .catch((error: unknown) => {
+            log("error", "memory_policy_retry_pending", {
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Memory policy retry failed.",
+            });
           });
-        });
+        this.pendingMemoryPolicyCache = undefined;
+      }
     } finally {
       await this.scheduleAlarm(now, {
         preserveExisting: false,

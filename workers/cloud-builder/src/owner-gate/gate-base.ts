@@ -56,6 +56,7 @@ import {
   OWNER_MODEL_GRANT_FREEZE_TIMEOUT_MS,
   CLOUD_CHAT_READER_PREPARE_TIMEOUT_MS,
   CLOUD_CHAT_READER_PREPARE_CACHE_MAX,
+  GATEWAY_PREPARE_TIMEOUT_MS,
   WORLD_MEMORY_EMPTY_KEY,
 } from "./constants.js";
 import {
@@ -139,7 +140,9 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
       return await write(store.context(null));
     } finally {
       store.flush();
-      await this.scheduleAlarm(Date.now());
+      if (store.consumeDeadlinesDirty()) {
+        await this.scheduleAlarm(Date.now());
+      }
     }
   }
 
@@ -411,15 +414,20 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
     const control = this.env.MODEL_GATEWAY_CONTROL;
     if (!control) return;
     const ownerId = this.ownerId();
-    const preparation = Promise.resolve()
-      .then(() =>
+    const preparation = withTimeout(
+      Promise.resolve().then(() =>
         (control as ModelGatewayControl & Fetcher).prepareOwner({ ownerId }),
-      )
-      .catch((error) => {
-        log("error", "owner_gateway_preparation_failed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
+      ),
+      GATEWAY_PREPARE_TIMEOUT_MS,
+      "Model gateway owner preparation timed out.",
+    ).catch((error) => {
+      if (this.gatewayOwnerPreparation === preparation) {
+        this.gatewayOwnerPreparation = undefined;
+      }
+      log("error", "owner_gateway_preparation_failed", {
+        message: error instanceof Error ? error.message : String(error),
       });
+    });
     this.gatewayOwnerPreparation = preparation;
     this.ctx.waitUntil(preparation);
   }
@@ -428,13 +436,24 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
     if (this.schemaReady) return;
     const startedAt = performance.now();
     const sql = this.ctx.storage.sql;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS gate_schema_state (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)",
-    );
-    const currentVersion =
-      sql.exec<{ version: number }>("SELECT version FROM gate_schema_state WHERE id = 1").toArray()[0]
-        ?.version ?? 0;
+    let currentVersion = 0;
+    try {
+      currentVersion =
+        sql
+          .exec<{ version: number }>(
+            "SELECT version FROM gate_schema_state WHERE id = 1",
+          )
+          .toArray()[0]?.version ?? 0;
+    } catch {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS gate_schema_state (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)",
+      );
+      currentVersion = 0;
+    }
     if (currentVersion < 1) {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS gate_schema_state (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)",
+      );
       for (const statement of DDL) sql.exec(statement);
       const dispatchColumns = sql
         .exec<{ name: string }>("PRAGMA table_info(dispatches)")
@@ -464,6 +483,16 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
       }
       sql.exec(
         "INSERT INTO gate_schema_state (id, version) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
+      );
+    }
+    if (currentVersion < 3) {
+      sql.exec(
+        `CREATE INDEX IF NOT EXISTS dispatches_cloud_turn
+           ON dispatches(cloud_turn_id)
+           WHERE cloud_turn_id IS NOT NULL`,
+      );
+      sql.exec(
+        "INSERT INTO gate_schema_state (id, version) VALUES (1, 3) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
       );
     }
     this.schemaReady = true;
@@ -575,10 +604,41 @@ export abstract class OwnerGateBase extends DurableObject<OwnerGateEnv> {
         return { ok: true as const, result };
       } catch (error) {
         return { ok: false as const, error };
+      } finally {
+        this.invalidateAlarmAndPendingCaches();
       }
     });
     if (!outcome.ok) throw outcome.error;
     return outcome.result;
+  }
+
+  protected invalidateAlarmAndPendingCaches(): void {}
+
+  protected async runDueJobsNow(name: string): Promise<void> {
+    try {
+      await this.ownerStore().runDueJobs();
+    } catch (error) {
+      log("error", "owner_jobs_soon_failed", {
+        name,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      await this.scheduleAlarm(Date.now());
+    }
+  }
+
+  protected async flushScheduledJobs(
+    name: string,
+    now = Date.now(),
+  ): Promise<void> {
+    const store = this.ownerStore();
+    const wantedSoon = store.consumeJobsWantedSoon();
+    if (store.consumeDeadlinesDirty() || wantedSoon) {
+      await this.scheduleAlarm(now);
+    }
+    if (wantedSoon) {
+      this.ctx.waitUntil(this.runDueJobsNow(name));
+    }
   }
 
   abstract ownerStore(): OwnerStore;

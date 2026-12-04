@@ -33,6 +33,7 @@ import {
   HEADER_DEVICE_REQUEST_METHOD,
   AGENT_MESSAGE_OUTCOMES,
   AGENT_STOP_OUTCOMES,
+  PRESENCE_ATTACHMENT_PERSIST_MS,
 } from "./constants.js";
 import {
   type PresenceAttachment,
@@ -52,6 +53,43 @@ const WEBSOCKET_OPEN = 1;
 /** How far back a sweep looks for a reconnect grace that ended, when this object has just woken. */
 const GRACE_SWEEP_LOOKBACK_MS = 5 * 60_000;
 export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
+  private presenceCache: Map<string, DevicePresenceState> | null = null;
+  protected readonly lastSeenMemory = new WeakMap<WebSocket, number>();
+
+  protected invalidatePresenceCache(): void {
+    this.presenceCache = null;
+  }
+
+  protected loadPresenceCache(): Map<string, DevicePresenceState> {
+    if (this.presenceCache !== null) return this.presenceCache;
+    this.ensureSchema();
+    const map = new Map<string, DevicePresenceState>();
+    for (const row of this.ctx.storage.sql
+      .exec<PresenceRow>(
+        `SELECT device_id, presence_session_id, connection_id, connected, ready,
+                chat_slots, agent_slots, capabilities, antigravity_models, protocol_version, last_seen_at,
+                updated_at
+           FROM device_presence`,
+      )
+      .toArray()) {
+      map.set(row.device_id, presenceState(row));
+    }
+    this.presenceCache = map;
+    return map;
+  }
+
+  /** Earliest reconnect-grace deadline across recently disconnected devices, or null if none. */
+  protected earliestReconnectGrace(now: number): number | null {
+    const cutoff = now - DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+    let earliest: number | null = null;
+    for (const entry of this.loadPresenceCache().values()) {
+      if (entry.connected || entry.droppedAt === undefined || entry.droppedAt <= cutoff) continue;
+      const at = entry.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+      if (earliest === null || at < earliest) earliest = at;
+    }
+    return earliest;
+  }
+
   /** `getWebSockets()` keeps a socket this side closed until its peer answers the close, which a vanished peer never does. */
   protected sockets(deviceId?: string): WebSocket[] {
     let sockets: WebSocket[];
@@ -62,21 +100,13 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     } catch {
       return [];
     }
+    if (sockets.length === 0) return [];
     // After hibernation a socket this side closed can still report OPEN with its old attachment.
-    const current = new Map<string, string | null>();
-    const currentConnection = (deviceId: string): string | null => {
-      if (!current.has(deviceId)) {
-        current.set(
-          deviceId,
-          this.ctx.storage.sql
-            .exec<{ connection_id: string }>(
-              `SELECT connection_id FROM device_presence WHERE device_id = ? AND connected = 1`,
-              deviceId,
-            )
-            .toArray()[0]?.connection_id ?? null,
-        );
-      }
-      return current.get(deviceId) ?? null;
+    let cache: Map<string, DevicePresenceState> | null = null;
+    const currentConnection = (id: string): string | null => {
+      cache ??= this.loadPresenceCache();
+      const entry = cache.get(id);
+      return entry?.connected ? entry.connectionId : null;
     };
     return sockets.filter((socket) => {
       if (socket.readyState !== WEBSOCKET_OPEN) return false;
@@ -104,7 +134,10 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     socket: WebSocket,
     attachment: PresenceAttachment,
   ): number {
-    let seen = attachment.lastSeenAtMs;
+    let seen = Math.max(
+      attachment.lastSeenAtMs,
+      this.lastSeenMemory.get(socket) ?? 0,
+    );
     if (attachment.phase !== "connected") return seen;
     try {
       const answered = this.ctx.getWebSocketAutoResponseTimestamp(socket);
@@ -112,6 +145,20 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     } catch {
     }
     return seen;
+  }
+
+  protected persistLastSeenIfDue(
+    socket: WebSocket,
+    attachment: PresenceAttachment,
+    now: number,
+  ): void {
+    this.lastSeenMemory.set(socket, now);
+    if (now - attachment.lastSeenAtMs < PRESENCE_ATTACHMENT_PERSIST_MS) return;
+    attachment.lastSeenAtMs = now;
+    try {
+      socket.serializeAttachment(attachment);
+    } catch {
+    }
   }
 
   protected send(socket: WebSocket, frame: DevicePresenceServerFrame): void {
@@ -146,12 +193,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
   }
 
   protected connectedSocket(deviceId: string): WebSocket | null {
-    const current = this.ctx.storage.sql
-      .exec<{ connection_id: string }>(
-        `SELECT connection_id FROM device_presence WHERE device_id = ? AND connected = 1`,
-        deviceId,
-      )
-      .toArray()[0]?.connection_id;
+    const entry = this.loadPresenceCache().get(deviceId);
+    const current = entry?.connected ? entry.connectionId : null;
     if (!current) return null;
     for (const socket of this.sockets(deviceId)) {
       if (socket.readyState !== WEBSOCKET_OPEN) continue;
@@ -250,8 +293,10 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       }
       attachment.phase = "connected";
       attachment.lastSeenAtMs = now;
+      this.lastSeenMemory.set(socket, now);
       socket.serializeAttachment(attachment);
       this.writePresence(attachment, now, true);
+      await this.noteDeviceBack(attachment.deviceId);
       this.send(socket, {
         type: "connected",
         presenceSessionId: attachment.presenceSessionId,
@@ -261,7 +306,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       });
       if (attachment.availability?.ready) {
         await this.offerAgainTo(attachment, now);
-        await this.wakeWaitingSchedules(attachment.deviceId);
+        await this.wakeWaitingSchedules(attachment.deviceId, now);
       }
       if (device!.remoteExecution === "asking") {
         this.send(socket, {
@@ -280,6 +325,9 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         });
       }
       await this.scheduleAlarm(now);
+      if (this.ownerStore().consumeJobsWantedSoon()) {
+        this.ctx.waitUntil(this.runDueJobsNow("device_connected"));
+      }
       return;
     }
     if (attachment.phase !== "connected" || !attachment.presenceSessionId) {
@@ -290,9 +338,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       );
       return;
     }
-    attachment.lastSeenAtMs = now;
     if (frame.type === "ping") {
-      socket.serializeAttachment(attachment);
+      this.persistLastSeenIfDue(socket, attachment, now);
       this.send(socket, { type: "pong", serverTimeMs: now });
       return;
     }
@@ -304,11 +351,14 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       }
       const becameReady = availability.ready && !attachment.availability?.ready;
       attachment.availability = availability;
+      attachment.lastSeenAtMs = now;
+      this.lastSeenMemory.set(socket, now);
       socket.serializeAttachment(attachment);
       this.writePresence(attachment, now, true);
       if (becameReady) {
-        await this.offerAgainTo(attachment, now);
-        await this.wakeWaitingSchedules(attachment.deviceId);
+        const offered = await this.offerAgainTo(attachment, now);
+        await this.wakeWaitingSchedules(attachment.deviceId, now);
+        if (offered) await this.scheduleAlarm(now);
       }
       return;
     }
@@ -317,7 +367,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         this.closeSocket(socket, DEVICE_PRESENCE_CLOSE.protocol, "bad_request");
         return;
       }
-      socket.serializeAttachment(attachment);
+      this.persistLastSeenIfDue(socket, attachment, now);
       const written = await this.ownerStore().internalCall(
         "devices.setRemoteExecution",
         { deviceId: attachment.deviceId, enabled: frame.allow },
@@ -334,11 +384,11 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
           retryable: true,
         });
       } else if (frame.allow) {
-        await this.wakeWaitingSchedules(attachment.deviceId);
+        await this.wakeWaitingSchedules(attachment.deviceId, now);
       }
       return;
     }
-    socket.serializeAttachment(attachment);
+    this.persistLastSeenIfDue(socket, attachment, now);
     if (
       frame.type === "response.start" ||
       frame.type === "response.chunk" ||
@@ -432,6 +482,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       requestId,
       method,
       paramsJson,
+      signal: request.signal,
     });
   }
 
@@ -494,14 +545,17 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     now: number,
   ): Promise<void> {
     if (attachment.phase === "connected") {
-      this.markDisconnected(socket, attachment, now);
+      await this.markDisconnected(socket, attachment, now);
     }
     this.deviceRequestRelay().onDeviceGone(attachment.deviceId, socket);
     this.closeSocket(socket, code, reason);
     await this.scheduleAlarm(now);
   }
 
-  protected async wakeWaitingSchedules(deviceId: string): Promise<void> {
+  protected async wakeWaitingSchedules(
+    deviceId: string,
+    now = Date.now(),
+  ): Promise<void> {
     const woke = await this.ownerStore().internalCall("schedules.computerBack", {
       deviceId,
     });
@@ -520,6 +574,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         message: agents.error.message,
       });
     }
+    await this.flushScheduledJobs("device_ready", now);
   }
 
   protected writePresence(
@@ -564,6 +619,22 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       now,
       now,
     );
+    if (this.presenceCache !== null) {
+      this.presenceCache.set(attachment.deviceId, {
+        deviceId: attachment.deviceId,
+        presenceSessionId: attachment.presenceSessionId ?? "",
+        connectionId: attachment.connectionId,
+        connected,
+        ready: availability.ready,
+        capabilities: [...availability.capabilities],
+        ...(availability.antigravityModels
+          ? { antigravityModels: [...availability.antigravityModels] }
+          : {}),
+        protocolVersion: DEVICE_PRESENCE_PROTOCOL_VERSION,
+        lastSeenAt: now,
+        ...(!connected ? { droppedAt: now } : {}),
+      });
+    }
     this.ownerStore().wrote(["device_presence"]);
   }
 
@@ -571,22 +642,35 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
    * Marks the connection gone (the reconnect grace counts from `updated_at`) and keeps when it was last heard: pings
    * are answered without waking this object, so the stored time is otherwise only the last frame's.
    */
-  protected markDisconnected(
+  protected async markDisconnected(
     socket: WebSocket,
     attachment: PresenceAttachment,
     now: number,
-  ): void {
+  ): Promise<void> {
+    const seen = Math.min(now, this.lastSeenAt(socket, attachment));
     this.ctx.storage.sql.exec(
       `UPDATE device_presence
          SET connected = 0, ready = 0, updated_at = ?, last_seen_at = MAX(last_seen_at, ?)
        WHERE device_id = ? AND connection_id = ?`,
       now,
-      Math.min(now, this.lastSeenAt(socket, attachment)),
+      seen,
       attachment.deviceId,
       attachment.connectionId,
     );
+    if (this.presenceCache !== null) {
+      const cached = this.presenceCache.get(attachment.deviceId);
+      if (cached && cached.connectionId === attachment.connectionId) {
+        this.presenceCache.set(attachment.deviceId, {
+          ...cached,
+          connected: false,
+          ready: false,
+          lastSeenAt: Math.max(cached.lastSeenAt, seen),
+          droppedAt: now,
+        });
+      }
+    }
     this.ownerStore().wrote(["device_presence"]);
-    this.noteDeviceLost(attachment.deviceId);
+    await this.noteDeviceLost(attachment.deviceId, attachment.connectionId);
   }
 
   private graceSweptAt = 0;
@@ -595,52 +679,48 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
   private noteEndedReconnectGraces(now: number): void {
     const since = Math.max(this.graceSweptAt, now - GRACE_SWEEP_LOOKBACK_MS);
     this.graceSweptAt = now;
-    const ended = this.ctx.storage.sql
-      .exec<{ found: number }>(
-        `SELECT 1 AS found FROM device_presence
-          WHERE connected = 0 AND updated_at + ? > ? AND updated_at + ? <= ? LIMIT 1`,
-        DEVICE_PRESENCE_RECONNECT_GRACE_MS,
-        since,
-        DEVICE_PRESENCE_RECONNECT_GRACE_MS,
-        now,
-      )
-      .toArray().length > 0;
+    let ended = false;
+    for (const entry of this.loadPresenceCache().values()) {
+      if (entry.connected || entry.droppedAt === undefined) continue;
+      const endedAt = entry.droppedAt + DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+      if (endedAt > since && endedAt <= now) {
+        ended = true;
+        break;
+      }
+    }
     if (ended) this.ownerStore().wrote(["device_presence"]);
   }
 
-  protected noteDeviceLost(deviceId: string): void {
-    const connectionId = this.ctx.storage.sql
-      .exec<{ connection_id: string | null }>(
-        "SELECT connection_id FROM device_presence WHERE device_id = ?",
-        deviceId,
-      )
-      .toArray()[0]?.connection_id;
-    void this.ownerStore()
+  protected async noteDeviceLost(
+    deviceId: string,
+    connectionId?: string,
+  ): Promise<void> {
+    const connId =
+      connectionId ??
+      this.loadPresenceCache().get(deviceId)?.connectionId;
+    await this.ownerStore()
       .internalCall("deviceOffline.lost", {
         deviceId,
-        ...(connectionId ? { connectionId } : {}),
+        ...(connId ? { connectionId: connId } : {}),
       })
       .catch(() => undefined);
   }
 
+  protected async noteDeviceBack(deviceId: string): Promise<void> {
+    await this.ownerStore()
+      .internalCall("deviceOffline.back", { deviceId })
+      .catch(() => undefined);
+  }
+
   protected presenceRow(deviceId: string): DevicePresenceState | undefined {
-    const row = this.ctx.storage.sql
-      .exec<PresenceRow>(
-        `SELECT device_id, presence_session_id, connection_id, connected, ready,
-                chat_slots, agent_slots, capabilities, antigravity_models, protocol_version, last_seen_at,
-                updated_at
-           FROM device_presence WHERE device_id = ?`,
-        deviceId,
-      )
-      .toArray()[0];
-    if (!row) return undefined;
-    const state = presenceState(row);
+    const state = this.loadPresenceCache().get(deviceId);
+    if (!state) return undefined;
     if (!state.connected) return state;
     for (const socket of this.sockets(deviceId)) {
       const attachment = this.attachment(socket);
       if (
         attachment?.phase === "connected" &&
-        attachment.connectionId === row.connection_id
+        attachment.connectionId === state.connectionId
       ) {
         return {
           ...state,
@@ -770,7 +850,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
   protected abstract offerAgainTo(
     attachment: PresenceAttachment,
     now: number,
-  ): Promise<void>;
+  ): Promise<boolean>;
   protected abstract handleExecutorFrame(
     socket: WebSocket,
     attachment: PresenceAttachment,

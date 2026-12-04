@@ -8,7 +8,6 @@ import {
   type DeviceRequestMethod,
   type DeviceRequestServerFrame,
 } from "@stella/contracts/turn-plane/device-requests";
-import { forkAbortTimer } from "@stella/runtime/kernel/tools/effect-runtime.js";
 
 type Pending = {
   requestId: string;
@@ -16,7 +15,8 @@ type Pending = {
   method: DeviceRequestMethod;
   socket: WebSocket;
   bytes: number;
-  cancelTimer: (() => void) | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  cleanupAbort: (() => void) | null;
   resolveStart: ((response: Response) => void) | null;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
 };
@@ -65,7 +65,11 @@ export class DeviceRequestRelay {
     requestId: string;
     method: DeviceRequestMethod;
     paramsJson: string;
+    signal?: AbortSignal;
   }): Promise<Response> {
+    if (input.signal?.aborted) {
+      return deviceRequestErrorResponse("failed", "Request was canceled.");
+    }
     const socket = this.host.liveSocket(input.deviceId);
     if (!socket) return deviceRequestErrorResponse("device_offline", OFFLINE_MESSAGE);
     if (this.pending.has(input.requestId)) {
@@ -88,10 +92,18 @@ export class DeviceRequestRelay {
         method: input.method,
         socket,
         bytes: 0,
-        cancelTimer: null,
+        timer: null,
+        cleanupAbort: null,
         resolveStart: resolve,
         controller: null,
       };
+      if (input.signal) {
+        const onAbort = () => {
+          this.fail(entry, "failed", "Request was canceled.", true);
+        };
+        input.signal.addEventListener("abort", onAbort, { once: true });
+        entry.cleanupAbort = () => input.signal?.removeEventListener("abort", onAbort);
+      }
       this.pending.set(input.requestId, entry);
       this.arm(entry, deviceRequestStartTimeoutMs(input.method));
       this.host.send(socket, {
@@ -197,15 +209,20 @@ export class DeviceRequestRelay {
   }
 
   private arm(entry: Pending, ms: number): void {
-    entry.cancelTimer?.();
-    entry.cancelTimer = forkAbortTimer(ms, () => {
+    if (entry.timer !== null) clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
       this.fail(entry, "timeout", "Your computer took too long to answer.");
-    });
+    }, ms);
   }
 
   private finish(entry: Pending): void {
-    entry.cancelTimer?.();
-    entry.cancelTimer = null;
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.cleanupAbort?.();
+    entry.cleanupAbort = null;
     this.pending.delete(entry.requestId);
   }
 

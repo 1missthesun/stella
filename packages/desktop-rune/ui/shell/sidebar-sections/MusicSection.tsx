@@ -7,6 +7,7 @@ import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { useT } from "@/shared/i18n";
 import { SIGN_IN_TOAST_ACTION } from "@/shared/lib/auth-cta";
 import { useReducedMotion } from "@/shared/lib/interface-preferences";
+import { useMediaSession } from "@/shell/media-session";
 import { Button, Icon, Icons, TextField, useRetainedSurfaceActive, useSurfaceCovered, type IconData } from "../../kit";
 import { derive, mixOklch, useTokens } from "../../theme";
 
@@ -48,6 +49,7 @@ const clockTime = (seconds: number): string => {
  * Signed out it shows the whole player and asks for a sign-in only when a genre is picked.
  */
 export function MusicSection({ active }: { active: boolean }) {
+  const t = useT();
   const look = useMusicLook();
   const state = useMusic();
   // Each hook runs on every render; only then are they combined.
@@ -74,12 +76,10 @@ export function MusicSection({ active }: { active: boolean }) {
         if (stopped) return;
         clock.current = { time: s.time, at: performance.now(), playing: s.playing };
         setTime(s.time);
-        const duration = s.duration ?? current.duration ?? 0;
-        const atEnd = duration > 0 && s.time >= duration - 0.35 && !s.playing;
-        if (!endedOnce && (atEnd || s.error)) {
+        // The end comes from the media session (pushed on the phone, even locked); this only catches errors.
+        if (!endedOnce && s.error) {
           endedOnce = true;
-          if (s.error) music.playbackFailed();
-          else music.ended();
+          music.playbackFailed();
         }
       } catch {
         // The player is still loading.
@@ -99,6 +99,14 @@ export function MusicSection({ active }: { active: boolean }) {
     const media = stella.engine.media;
     void (state.playing ? media.play(audioId) : media.pause(audioId)).catch(() => undefined);
   }, [audioId, state.playing]);
+
+  // The system's media controls (lock screen, headphones) and the end of each song.
+  const ended = useCallback(() => music.ended(), []);
+  const next = useCallback(() => music.skip(), []);
+  useMediaSession(audioId, { onEnded: ended, onNext: next });
+  const nowPlaying = current
+    ? { title: current.steer ? `${t(`music.genres.${current.genre}`)} · ${current.steer}` : t(`music.genres.${current.genre}`), artist: "Stella Music", album: t(`music.genres.${current.genre}`) }
+    : undefined;
 
   const duration = current?.duration ?? 0;
   const progress = duration > 0 ? Math.min(1, time / duration) : 0;
@@ -135,7 +143,7 @@ export function MusicSection({ active }: { active: boolean }) {
         <SteerField steer={state.steer} />
         {state.recent.length > 0 ? <Recent songs={state.recent} /> : null}
       </col>
-      {current?.src ? <audio key={current.id} id={audioId!} src={current.src} autoplay={state.playing} w={0} h={0} /> : null}
+      {current?.src ? <audio key={current.id} id={audioId!} src={current.src} autoplay={state.playing} nowPlaying={nowPlaying} w={0} h={0} /> : null}
     </col>
   );
 }

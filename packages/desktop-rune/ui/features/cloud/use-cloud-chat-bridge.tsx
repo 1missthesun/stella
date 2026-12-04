@@ -65,6 +65,7 @@ import {
 } from "./use-conversation";
 import { CloudConversationStatusTail } from "../../chat/CloudConversationStatusTail";
 import { isRemoteConversation, type RemoteTurnFile } from "@stella/contracts/remote-conversations";
+import { remoteTurnFiles } from "./remote-turn-files";
 import { useRemoteAway } from "./use-remote-away";
 import { withAttachmentPreamble } from "@stella/contracts/chat-attachments";
 import {
@@ -141,6 +142,7 @@ const escapeXmlText = (value: string): string =>
 
 export const cloudSendFromSendArgs = (
   args: SendMessageArgs,
+  options: { filesCarryIt?: boolean } = {},
 ): { prompt: string; context?: CloudTurnContext } => {
   const typed = args.text.trim();
   const typedTooLong = typed.length > TURN_PROMPT_MAX_CHARS;
@@ -187,22 +189,10 @@ export const cloudSendFromSendArgs = (
         ? "Look at this capture."
         : quoted
         ? "(Quoted text)"
-        : args.chatContext
+        : args.chatContext && !options.filesCarryIt
           ? "Help me with the attached context."
           : "");
   return { prompt, ...(context ? { context } : {}) };
-};
-
-/** This device's files attached to a send, which go to the other computer with it. */
-const remoteTurnFiles = (args: SendMessageArgs): RemoteTurnFile[] => {
-  const files: RemoteTurnFile[] = [];
-  for (const file of args.chatContext?.files ?? []) {
-    if (file.path) files.push({ path: file.path, name: file.name, mimeType: file.mimeType });
-  }
-  for (const [index, shot] of (args.chatContext?.regionScreenshots ?? []).entries()) {
-    if (shot.filePath) files.push({ path: shot.filePath, name: `screenshot-${index + 1}.png`, mimeType: "image/png" });
-  }
-  return files;
 };
 
 export const shouldUseLocalCloudOverlay = (
@@ -534,8 +524,21 @@ export function useCloudChatBridge({
   const sendMessage = useCallback(
     async (args: SendMessageArgs): Promise<boolean> => {
       if (!enabled || !sendsHere || !conversationId) return false;
-      const { prompt, context } = cloudSendFromSendArgs(args);
-      const files = remote ? remoteTurnFiles(args) : undefined;
+      let files: RemoteTurnFile[] | undefined;
+      if (remote) {
+        try {
+          files = await remoteTurnFiles(args);
+        } catch (error) {
+          showToast({
+            title: "That image couldn't be sent",
+            description: error instanceof Error ? error.message : String(error),
+            variant: "error",
+          });
+          return false;
+        }
+      }
+      // Files sent on their own carry the message: no words are made up for the user.
+      const { prompt, context } = cloudSendFromSendArgs(args, { filesCarryIt: Boolean(files?.length) });
       if (!prompt && !files?.length && (remote || !hasUnsentBrowserAttachments())) return false;
       if (context?.text && context.text.length > TURN_CONTEXT_TEXT_MAX_CHARS) {
         showToast({

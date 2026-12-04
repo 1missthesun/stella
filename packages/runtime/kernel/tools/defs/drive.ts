@@ -1,6 +1,9 @@
-import { promises as fs } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream, promises as fs } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 import { BackendClient } from "@stella/contracts/backend/client";
 import type { DriveFile } from "@stella/contracts/backend/drive";
@@ -113,33 +116,94 @@ export const createDriveTool = (
           `${file.path} is ${file.sizeBytes} bytes, over this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
         );
       }
-      const response = await fetch(file.url, {
-        signal: AbortSignal.timeout(120_000),
-      });
-      if (!response.ok) {
-        return failure(
-          `Downloading ${file.path} from the drive failed (${response.status}).`,
-        );
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.byteLength > MAX_FETCH_BYTES) {
-        return failure(
-          `${file.path} is larger than this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
-        );
-      }
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       const safeName =
         path.basename(file.name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-120) ||
         "attachment";
-      const localPath = path.join(directory, `${randomUUID()}-${safeName}`);
-      await fs.writeFile(localPath, bytes, { flag: "wx", mode: 0o600 });
+      const version =
+        typeof file.version === "string" && file.version.trim()
+          ? file.version.trim()
+          : "";
+      const cacheKey = version
+        ? createHash("sha256")
+            .update(`${file.path}\0${version}\0${file.sizeBytes}`)
+            .digest("hex")
+            .slice(0, 16)
+        : "";
+      const localPath = cacheKey
+        ? path.join(directory, `drive-${cacheKey}-${safeName}`)
+        : path.join(directory, `${randomUUID()}-${safeName}`);
+
+      // Reuse already-fetched file when Drive reports the exact same version and size.
+      if (cacheKey) {
+        const cachedStat = await fs.stat(localPath).catch(() => null);
+        if (cachedStat?.isFile() && cachedStat.size === file.sizeBytes) {
+          return {
+            result: `Fetched ${file.path} from the user's drive to ${localPath} (${file.contentType}, ${cachedStat.size} bytes).`,
+            details: {
+              drivePath: file.path,
+              path: localPath,
+              contentType: file.contentType,
+              sizeBytes: cachedStat.size,
+            },
+          };
+        }
+      }
+
+      const response = await fetch(file.url, {
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!response.ok || !response.body) {
+        return failure(
+          `Downloading ${file.path} from the drive failed (${response.status}).`,
+        );
+      }
+      const declaredLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_FETCH_BYTES) {
+        await response.body.cancel().catch(() => {});
+        return failure(
+          `${file.path} is larger than this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
+        );
+      }
+      const temporaryPath = path.join(
+        directory,
+        `.${path.basename(localPath)}.${randomUUID()}.part`,
+      );
+      let sizeBytes = 0;
+      let exceededLimit = false;
+      try {
+        await pipeline(
+          Readable.fromWeb(response.body as unknown as WebReadableStream),
+          new Transform({
+            transform(chunk: Buffer, _encoding, callback) {
+              sizeBytes += chunk.byteLength;
+              if (sizeBytes > MAX_FETCH_BYTES) {
+                exceededLimit = true;
+                callback(new Error("drive fetch exceeded the transfer limit"));
+                return;
+              }
+              callback(null, chunk);
+            },
+          }),
+          createWriteStream(temporaryPath, { flags: "wx", mode: 0o600 }),
+        );
+        await fs.rename(temporaryPath, localPath);
+      } catch (error) {
+        await fs.rm(temporaryPath, { force: true }).catch(() => {});
+        if (exceededLimit) {
+          return failure(
+            `${file.path} is larger than this session's ${MAX_FETCH_BYTES}-byte limit for fetching a drive file.`,
+          );
+        }
+        throw error;
+      }
       return {
-        result: `Fetched ${file.path} from the user's drive to ${localPath} (${file.contentType}, ${bytes.byteLength} bytes).`,
+        result: `Fetched ${file.path} from the user's drive to ${localPath} (${file.contentType}, ${sizeBytes} bytes).`,
         details: {
           drivePath: file.path,
           path: localPath,
           contentType: file.contentType,
-          sizeBytes: bytes.byteLength,
+          sizeBytes,
         },
       };
     } catch (error) {

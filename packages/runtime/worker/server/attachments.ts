@@ -13,6 +13,7 @@ import {
   detectImageMimeTypeFromBytes,
   imageMimeTypeFromPath,
 } from "../../kernel/shared/image-mime.js";
+import { parseBase64DataUrl } from "../../kernel/shared/image-payload.js";
 import type { RuntimeAttachmentRef } from "@stella/contracts/protocol";
 import { createRuntimeLogger } from "../../kernel/debug.js";
 
@@ -21,8 +22,8 @@ const logger = createRuntimeLogger("worker.server");
 export const asTrimmedString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
-const DATA_URL_RE = /^data:([^;,]+);base64,(.+)$/i;
 const HTTP_URL_RE = /^https?:\/\//i;
+const IMAGE_MATERIALIZE_CONCURRENCY = 4;
 
 export type MaterializedImageAttachment = {
   index: number;
@@ -36,26 +37,46 @@ const normalizeAttachmentMimeType = (
 const isImageMimeType = (mimeType: string): boolean =>
   mimeType.startsWith("image/");
 
-const encodeImageDataUrl = (mimeType: string, data: ArrayBuffer): string =>
-  `data:${mimeType};base64,${Buffer.from(data).toString("base64")}`;
+const materializeImageBytes = async (
+  bytes: Buffer,
+  mimeType: string,
+  caps?: ImageCaps,
+): Promise<{ url: string; mimeType: string }> => {
+  try {
+    const resized = await resizeImage(bytes, mimeType, caps);
+    if (resized) {
+      return {
+        url: `data:${resized.mimeType};base64,${resized.data}`,
+        mimeType: resized.mimeType,
+      };
+    }
+  } catch {
+  }
+  return {
+    url: `data:${mimeType};base64,${bytes.toString("base64")}`,
+    mimeType,
+  };
+};
 
 const resizeImageDataUrl = async (
   dataUrl: string,
+  base64Start: number,
   mimeType: string,
   caps?: ImageCaps,
-): Promise<string> => {
-  const match = DATA_URL_RE.exec(dataUrl);
-  if (!match) return dataUrl;
+): Promise<{ url: string; mimeType: string }> => {
   try {
     const resized = await resizeImage(
-      Buffer.from(match[2] ?? "", "base64"),
+      Buffer.from(dataUrl.slice(base64Start), "base64"),
       mimeType,
       caps,
     );
-    if (!resized?.wasResized) return dataUrl;
-    return `data:${resized.mimeType};base64,${resized.data}`;
+    if (!resized?.wasResized) return { url: dataUrl, mimeType };
+    return {
+      url: `data:${resized.mimeType};base64,${resized.data}`,
+      mimeType: resized.mimeType,
+    };
   } catch {
-    return dataUrl;
+    return { url: dataUrl, mimeType };
   }
 };
 
@@ -92,21 +113,23 @@ export const materializeImageAttachments = async (
   attachments: RuntimeAttachmentRef[] | undefined,
   target?: ImageCapTarget,
 ): Promise<MaterializedImageAttachment[]> => {
-  const materialized: MaterializedImageAttachment[] = [];
+  const list = attachments ?? [];
+  if (list.length === 0) return [];
   const caps = resolveImageCaps({
     ...(target ?? {}),
-    imageCount: (attachments ?? []).length,
+    imageCount: list.length,
   });
 
-  for (const [index, attachment] of (attachments ?? []).entries()) {
+  const processOne = async (
+    index: number,
+    attachment: RuntimeAttachmentRef,
+  ): Promise<MaterializedImageAttachment | null> => {
     const url = asTrimmedString(attachment.url);
-    if (!url) {
-      continue;
-    }
+    if (!url) return null;
 
     const declaredMimeType = normalizeAttachmentMimeType(attachment.mimeType);
     if (attachment.kind === "file" || (declaredMimeType && !isImageMimeType(declaredMimeType))) {
-      continue;
+      return null;
     }
 
     const identity = {
@@ -119,7 +142,7 @@ export const materializeImageAttachments = async (
       try {
         const localImage = await materializeLocalFileImage(url, caps);
         if (localImage) {
-          materialized.push({ index, attachment: { ...identity, ...localImage } });
+          return { index, attachment: { ...identity, ...localImage } };
         }
       } catch (error) {
         logger.warn("startChat.attachment-materialize-failed", {
@@ -127,35 +150,38 @@ export const materializeImageAttachments = async (
           error: error instanceof Error ? error.message : String(error),
         });
       }
-      continue;
+      return null;
     }
 
     const hintedMimeType = normalizeAttachmentMimeType(attachment.mimeType);
-    const dataUrlMatch = DATA_URL_RE.exec(url);
-    if (dataUrlMatch) {
+    const parsedDataUrl = parseBase64DataUrl(url);
+    if (parsedDataUrl) {
       const mimeType =
-        hintedMimeType || normalizeAttachmentMimeType(dataUrlMatch[1]);
+        hintedMimeType || normalizeAttachmentMimeType(parsedDataUrl.mimeType);
       if (!isImageMimeType(mimeType)) {
-        continue;
+        return null;
       }
-      const resizedUrl = await resizeImageDataUrl(url, mimeType, caps);
-      materialized.push({
+      const resized = await resizeImageDataUrl(
+        url,
+        parsedDataUrl.base64Start,
+        mimeType,
+        caps,
+      );
+      return {
         index,
         attachment: {
           ...identity,
-          url: resizedUrl,
-          mimeType:
-            DATA_URL_RE.exec(resizedUrl)?.[1]?.toLowerCase() ?? mimeType,
+          url: resized.url,
+          mimeType: resized.mimeType,
         },
-      });
-      continue;
+      };
     }
 
     if (!HTTP_URL_RE.test(url)) {
-      continue;
+      return null;
     }
     if (hintedMimeType && !isImageMimeType(hintedMimeType)) {
-      continue;
+      return null;
     }
 
     try {
@@ -169,7 +195,7 @@ export const materializeImageAttachments = async (
           status: response.status,
           statusText: response.statusText,
         });
-        continue;
+        return null;
       }
 
       const responseMimeType = normalizeAttachmentMimeType(
@@ -177,31 +203,44 @@ export const materializeImageAttachments = async (
       );
       const mimeType = responseMimeType || hintedMimeType;
       if (!isImageMimeType(mimeType)) {
-        continue;
+        return null;
       }
 
-      const fetchedUrl = encodeImageDataUrl(
-        mimeType,
-        await response.arrayBuffer(),
-      );
-      const resizedUrl = await resizeImageDataUrl(fetchedUrl, mimeType, caps);
-      materialized.push({
+      const rawBytes = Buffer.from(await response.arrayBuffer());
+      const resized = await materializeImageBytes(rawBytes, mimeType, caps);
+      return {
         index,
         attachment: {
           ...identity,
-          url: resizedUrl,
-          mimeType:
-            DATA_URL_RE.exec(resizedUrl)?.[1]?.toLowerCase() ?? mimeType,
+          url: resized.url,
+          mimeType: resized.mimeType,
         },
-      });
+      };
     } catch (error) {
       logger.warn("startChat.attachment-materialize-failed", {
         url,
         error: error instanceof Error ? error.message : String(error),
       });
+      return null;
     }
-  }
+  };
 
+  const slots = new Array<MaterializedImageAttachment | null>(list.length).fill(null);
+  let cursor = 0;
+  const workerCount = Math.min(IMAGE_MATERIALIZE_CONCURRENCY, list.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < list.length) {
+        const index = cursor++;
+        slots[index] = await processOne(index, list[index]!);
+      }
+    }),
+  );
+
+  const materialized: MaterializedImageAttachment[] = [];
+  for (const item of slots) {
+    if (item) materialized.push(item);
+  }
   return materialized;
 };
 
@@ -213,6 +252,20 @@ export const materializeFileAttachments = async (args: {
   includeImages?: boolean;
 }): Promise<RuntimeAttachmentRef[]> => {
   const files: RuntimeAttachmentRef[] = [];
+  let dirReady: string | null = null;
+  const ensureDir = async (): Promise<string> => {
+    if (dirReady) return dirReady;
+    const dir = path.join(
+      args.stellaDataDirPath,
+      "cache",
+      "chat-attachments",
+      args.conversationId.replace(/[^a-zA-Z0-9_-]/g, "-"),
+    );
+    await fsPromises.mkdir(dir, { recursive: true, mode: 0o700 });
+    dirReady = dir;
+    return dir;
+  };
+
   for (const attachment of args.attachments ?? []) {
     const url = asTrimmedString(attachment.url);
     const mimeType = normalizeAttachmentMimeType(attachment.mimeType);
@@ -232,16 +285,32 @@ export const materializeFileAttachments = async (args: {
         if (!stat.isFile()) throw new Error("Attachment is not a regular file");
         size = stat.size;
       } else {
-        let data: Buffer;
-        const match = DATA_URL_RE.exec(url);
-        if (match) {
-          if (match[2].length > Math.ceil(MAX_FILE_ATTACHMENT_BYTES / 3) * 4) throw new Error("Attachment exceeds 50 MiB");
-          data = Buffer.from(match[2], "base64");
+        const parsedDataUrl = parseBase64DataUrl(url);
+        if (parsedDataUrl) {
+          if (parsedDataUrl.base64Length > Math.ceil(MAX_FILE_ATTACHMENT_BYTES / 3) * 4) {
+            throw new Error("Attachment exceeds 50 MiB");
+          }
+          const data = Buffer.from(url.slice(parsedDataUrl.base64Start), "base64");
+          size = data.byteLength;
+          if (size > MAX_FILE_ATTACHMENT_BYTES) throw new Error("Attachment exceeds 50 MiB");
+          const dir = await ensureDir();
+          const safeName = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-120) || "attachment";
+          sourcePath = path.join(dir, `${randomUUID()}-${safeName}`);
+          await fsPromises.writeFile(sourcePath, data, { flag: "wx", mode: 0o600 });
         } else if (HTTP_URL_RE.test(url)) {
           const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
           if (!response.ok || !response.body) throw new Error(`Attachment download failed (${response.status})`);
+          const declaredLength = Number(response.headers.get("content-length"));
+          if (Number.isFinite(declaredLength) && declaredLength > MAX_FILE_ATTACHMENT_BYTES) {
+            await response.body.cancel().catch(() => {});
+            throw new Error("Attachment exceeds 50 MiB");
+          }
+          const dir = await ensureDir();
+          const safeName = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-120) || "attachment";
+          sourcePath = path.join(dir, `${randomUUID()}-${safeName}`);
+          const tempPath = path.join(dir, `.${randomUUID()}.part`);
           const reader = response.body.getReader();
-          const chunks: Uint8Array[] = [];
+          const handle = await fsPromises.open(tempPath, "wx", 0o600);
           let bytes = 0;
           try {
             while (true) {
@@ -249,25 +318,22 @@ export const materializeFileAttachments = async (args: {
               if (done) break;
               bytes += value.byteLength;
               if (bytes > MAX_FILE_ATTACHMENT_BYTES) throw new Error("Attachment exceeds 50 MiB");
-              chunks.push(value);
+              await handle.write(value);
             }
+            await handle.close();
+            await fsPromises.rename(tempPath, sourcePath);
           } catch (error) {
             await reader.cancel().catch(() => {});
+            await handle.close().catch(() => {});
+            await fsPromises.rm(tempPath, { force: true }).catch(() => {});
             throw error;
           } finally {
             reader.releaseLock();
           }
-          data = Buffer.concat(chunks);
+          size = bytes;
         } else {
           throw new Error("Unsupported attachment location");
         }
-        size = data.byteLength;
-        if (size > MAX_FILE_ATTACHMENT_BYTES) throw new Error("Attachment exceeds 50 MiB");
-        const dir = path.join(args.stellaDataDirPath, "cache", "chat-attachments", args.conversationId.replace(/[^a-zA-Z0-9_-]/g, "-"));
-        await fsPromises.mkdir(dir, { recursive: true, mode: 0o700 });
-        const safeName = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-120) || "attachment";
-        sourcePath = path.join(dir, `${randomUUID()}-${safeName}`);
-        await fsPromises.writeFile(sourcePath, data, { flag: "wx", mode: 0o600 });
       }
       files.push({
         ...attachment,

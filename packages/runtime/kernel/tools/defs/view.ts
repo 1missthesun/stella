@@ -229,21 +229,25 @@ type FoundView = { title: string; source: string; data?: unknown; createdAt: num
  * is newer (a task here that couldn't reach Stella Cloud).
  */
 async function findView(filePath: string, conversationId: string, slug: string, lookup: ViewLookup | undefined): Promise<FoundView | null> {
-  const local = await fs
-    .readFile(filePath, "utf8")
-    .then(async (source) => {
-      const stat = await fs.stat(filePath);
-      const dataText = await fs.readFile(viewDataPath(filePath), "utf8").catch(() => null);
-      let data: unknown;
-      try {
-        data = dataText === null ? undefined : JSON.parse(dataText);
-      } catch {
-        data = undefined;
-      }
-      return { source, createdAt: Math.round(stat.mtimeMs), ...(data !== undefined ? { data } : {}) };
-    })
-    .catch(() => null);
-  const indexed = lookup && conversationId ? await lookup(conversationId, slug).catch(() => null) : null;
+  const [local, indexed] = await Promise.all([
+    fs
+      .readFile(filePath, "utf8")
+      .then(async (source) => {
+        const [stat, dataText] = await Promise.all([
+          fs.stat(filePath),
+          fs.readFile(viewDataPath(filePath), "utf8").catch(() => null),
+        ]);
+        let data: unknown;
+        try {
+          data = dataText === null ? undefined : JSON.parse(dataText);
+        } catch {
+          data = undefined;
+        }
+        return { source, createdAt: Math.round(stat.mtimeMs), ...(data !== undefined ? { data } : {}) };
+      })
+      .catch(() => null),
+    lookup && conversationId ? lookup(conversationId, slug).catch(() => null) : Promise.resolve(null),
+  ]);
   if (indexed && (!local || local.source === indexed.source || indexed.updatedAt >= local.createdAt)) {
     return {
       title: indexed.title,
@@ -382,9 +386,11 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
         const at = await viewFilePathFor(stellaDataDir, context.conversationId, slug);
         // A view a task wrote by hand (no `view` tool) sits in the flat views folder.
         const flat = path.join(stellaDataDir, "outputs", "views", `${slug}.view.tsx`);
-        shown = await findView(at, context.conversationId, slug, options.lookup);
-        const byHand = at === flat ? null : await findView(flat, "", slug, undefined);
-        shown ??= byHand;
+        const [foundAt, byHand] = await Promise.all([
+          findView(at, context.conversationId, slug, options.lookup),
+          at === flat ? Promise.resolve(null) : findView(flat, "", slug, undefined),
+        ]);
+        shown = foundAt ?? byHand;
         if (!shown) return { error: `This chat has no view with slug "${slug}". Give the slug a task reported, or write the view with title and source.` };
         title ||= shown.title || slug;
         source = shown.source;
@@ -416,15 +422,15 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
 
       // A view that wouldn't compile or run fails the call (it throws in `code`), so the caller fixes
       // it before it moves on; nothing is saved, and an open view keeps its last good version.
-      const [{ compileView, lintView }, { iconProblems }] = await Promise.all([
+      const [{ compileView, lintView }, { iconProblems }, { viewTypeProblems, viewPropsNotice }] = await Promise.all([
         import("@stella/views/compile"),
         import("@stella/views/icons"),
+        import("@stella/views/typecheck"),
       ]);
       const problems = [...lintView(source), ...iconProblems(source)].map((p) => withLine(`line ${p.line ?? "?"}: ${p.message}`, p.line, source));
       const compiled = compileView(source, `${slug}.view.tsx`);
       if (!compiled.ok) problems.unshift(withLine(`line ${compiled.error.line ?? "?"}${compiled.error.column ? `:${compiled.error.column}` : ""}: ${compiled.error.message}`, compiled.error.line, source));
       // Props the kit's types don't allow: a view runs without them, so it is saved, but the caller hears of each.
-      const { viewTypeProblems, viewPropsNotice } = await import("@stella/views/typecheck");
       const misused = (await viewTypeProblems(source)).map((p) => withLine(`line ${p.line}: ${p.message}`, p.line, source));
       if (problems.length > 0) return { error: brokenView(title, [...problems, ...misused], edited ? "with these edits it has problems" : "it has problems", edited !== null) };
 
@@ -451,7 +457,11 @@ export const createViewTool = (options: ViewToolOptions): ToolDefinition => {
       await fs.mkdir(path.dirname(filePath), { recursive: true });
       const helperBefore = helper ? await writeViewHelper(filePath, helper, stellaDataDir) : null;
       const dataPath = viewDataPath(filePath);
-      const before = { source: await fs.readFile(filePath, "utf8").catch(() => null), data: await fs.readFile(dataPath, "utf8").catch(() => null) };
+      const [beforeSource, beforeData] = await Promise.all([
+        fs.readFile(filePath, "utf8").catch(() => null),
+        fs.readFile(dataPath, "utf8").catch(() => null),
+      ]);
+      const before = { source: beforeSource, data: beforeData };
       const writtenData = args.data !== undefined ? JSON.stringify(args.data, null, 2) : null;
       if (writtenData !== null) await writeWhole(dataPath, writtenData);
       // A version that fails comes out again, so the file stays the last good version every device has;

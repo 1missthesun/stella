@@ -4,7 +4,7 @@ import {
   REQUEST_BUDGET_MS,
 } from "@stella/contracts/request-deadline";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, promises as fs } from "node:fs";
+import { createReadStream, createWriteStream, openAsBlob, promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -103,6 +103,40 @@ const publishWithoutReplacing = async (temporary: string, destination: string): 
   return "published";
 };
 
+const hashLocalFile = async (
+  filePath: string,
+  maxBytes: number,
+): Promise<{ sha256: string; sizeBytes: number }> => {
+  const hash = createHash("sha256");
+  let sizeBytes = 0;
+  for await (const chunk of createReadStream(filePath, { highWaterMark: 256 * 1024 })) {
+    const buf = chunk as Buffer;
+    sizeBytes += buf.byteLength;
+    if (sizeBytes > maxBytes) {
+      throw new Error(
+        `${filePath} exceeded the ${maxBytes}-byte limit while reading.`,
+      );
+    }
+    hash.update(buf);
+  }
+  return { sha256: hash.digest("hex"), sizeBytes };
+};
+
+const fileUploadBody = async (
+  filePath: string,
+  sizeBytes: number,
+  contentType: string,
+): Promise<Uint8Array | Blob> => {
+  if (sizeBytes === 0) return Buffer.alloc(0);
+  const bunRuntime = (
+    globalThis as { Bun?: { file: (p: string, opts?: { type?: string }) => Blob } }
+  ).Bun;
+  if (bunRuntime && typeof bunRuntime.file === "function") {
+    return bunRuntime.file(filePath, { type: contentType });
+  }
+  return await openAsBlob(filePath, { type: contentType });
+};
+
 const withClient = async (
   options: DriveTransferToolOptions,
   run: (client: BackendClient) => Promise<ToolResult>,
@@ -175,19 +209,29 @@ export const createDriveTransferTools = (
         typeof input.drivePath === "string" && input.drivePath.trim()
           ? input.drivePath.trim().replace(/^\/+/, "")
           : defaultDrivePath(path.basename(localPath));
-      const bytes = await fs.readFile(localPath);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
       const contentType = contentTypeFor(localPath);
       return withClient(options, async (client) => {
-        const prepared = await client.call("drive.prepareUpload", {
-          path: drivePath,
-          sizeBytes: bytes.byteLength,
-          contentType,
-        });
+        // Overlap streaming SHA-256 hashing with drive.prepareUpload RPC so
+        // large uploads never buffer up to 500 MiB in RAM or block the loop.
+        const [hashed, prepared] = await Promise.all([
+          hashLocalFile(localPath, MAX_TRANSFER_BYTES),
+          client.call("drive.prepareUpload", {
+            path: drivePath,
+            sizeBytes: stat.size,
+            contentType,
+          }),
+        ]);
+        if (hashed.sizeBytes !== stat.size) {
+          return failure(
+            `${localPath} changed size while preparing the upload (expected ${stat.size} bytes, read ${hashed.sizeBytes}). Retry once it stops changing.`,
+          );
+        }
+        const sha256 = hashed.sha256;
+        const body = await fileUploadBody(localPath, hashed.sizeBytes, prepared.contentType);
         const response = await putSignedUpload({
           url: prepared.uploadUrl,
           contentType: prepared.contentType,
-          body: bytes,
+          body,
           label: `Uploading ${drivePath}`,
         });
         if (!response.ok) {
@@ -204,9 +248,9 @@ export const createDriveTransferTools = (
             `${record.path} was added to the drive by something else while this upload was on its way, so that file was kept and this one wasn't saved. Upload again to replace it, or choose another drivePath.`,
           );
         }
-        if (record.sizeBytes !== bytes.byteLength) {
+        if (record.sizeBytes !== hashed.sizeBytes) {
           return failure(
-            `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${bytes.byteLength} were sent.`,
+            `The drive recorded ${record.sizeBytes} bytes for ${record.path}, but ${hashed.sizeBytes} were sent.`,
           );
         }
         const details = {

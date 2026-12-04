@@ -58,7 +58,7 @@ export const createCloudDriveTool = (
       if (action === "list") {
         const outcome = await runDriveList(args, async (listArgs) => (await options.ownerInternal("drive.list", listArgs)) as DriveListPage);
         return outcome.ok
-          ? { content: [{ type: "text" as const, text: `${outcome.text}${outcome.details.files.length > 0 ? "\nUse drive fetch with one of these paths to get a path to Read." : ""}` }], details: outcome.details }
+          ? { content: [{ type: "text" as const, text: `${outcome.text}${outcome.details.files.length > 0 && !outcome.details.cursor ? "\nUse drive fetch with one of these paths to get a path to Read." : ""}` }], details: outcome.details }
           : failure(outcome.error);
       }
 

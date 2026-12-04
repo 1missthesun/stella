@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "有 Claude 或 ChatGPT？",
       "pillAction": "連結你的方案",
       "continue": "我已連接 {plan}，繼續吧。",
+      "continueUpgraded": "我已升級到 {plan}，繼續吧。",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

@@ -782,6 +782,7 @@
       "pillLeadClaudeChatGpt": "Есть Claude или ChatGPT?",
       "pillAction": "Подключите свой тариф",
       "continue": "Я подключил {plan}. Продолжай.",
+      "continueUpgraded": "Я перешёл на {plan}. Продолжай.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

@@ -794,6 +794,7 @@
       "pillLeadClaudeChatGpt": "لديك Claude أو ChatGPT؟",
       "pillAction": "اربط خطتك",
       "continue": "وصّلت {plan}. تابع.",
+      "continueUpgraded": "صرت على {plan}. تابع.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

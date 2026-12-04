@@ -776,6 +776,7 @@
       "pillLeadClaudeChatGpt": "Ai Claude sau ChatGPT?",
       "pillAction": "Conectează-ți planul",
       "continue": "Am conectat {plan}. Continuă.",
+      "continueUpgraded": "Acum am {plan}. Continuă.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

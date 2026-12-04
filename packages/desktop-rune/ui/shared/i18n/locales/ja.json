@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "Claude または ChatGPT をお持ちですか？",
       "pillAction": "プランを接続",
       "continue": "{plan}を接続しました。続けてください。",
+      "continueUpgraded": "{plan}にアップグレードしました。続けてください。",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

@@ -770,6 +770,7 @@
       "pillLeadClaudeChatGpt": "Claude veya ChatGPT'n mi var?",
       "pillAction": "Planını bağla",
       "continue": "{plan} bağladım. Devam et.",
+      "continueUpgraded": "Artık {plan} kullanıyorum. Devam et.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

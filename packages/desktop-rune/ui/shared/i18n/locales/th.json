@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "มี Claude หรือ ChatGPT ไหม",
       "pillAction": "เชื่อมต่อแพ็กเกจของคุณ",
       "continue": "เชื่อมต่อ {plan} แล้ว ทำต่อได้เลย",
+      "continueUpgraded": "อัปเกรดเป็น {plan} แล้ว ทำต่อได้เลย",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

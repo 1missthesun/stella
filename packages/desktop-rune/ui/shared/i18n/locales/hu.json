@@ -770,6 +770,7 @@
       "pillLeadClaudeChatGpt": "Van Claude vagy ChatGPT előfizetésed?",
       "pillAction": "Csatlakoztasd az előfizetésed",
       "continue": "Csatlakoztattam: {plan}. Folytasd.",
+      "continueUpgraded": "Most már {plan} van. Folytasd.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

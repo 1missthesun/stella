@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "Bạn có Claude hoặc ChatGPT?",
       "pillAction": "Kết nối gói của bạn",
       "continue": "Mình đã kết nối {plan}. Tiếp tục nhé.",
+      "continueUpgraded": "Mình đã lên {plan}. Tiếp tục nhé.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

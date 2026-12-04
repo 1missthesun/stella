@@ -770,6 +770,7 @@
       "pillLeadClaudeChatGpt": "Onko sinulla Claude tai ChatGPT?",
       "pillAction": "Yhdistä tilauksesi",
       "continue": "Yhdistin {plan}. Jatka.",
+      "continueUpgraded": "Minulla on nyt {plan}. Jatka.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

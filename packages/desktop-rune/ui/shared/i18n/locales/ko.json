@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "Claude 또는 ChatGPT가 있나요?",
       "pillAction": "요금제 연결",
       "continue": "{plan}을(를) 연결했어요. 계속해 주세요.",
+      "continueUpgraded": "{plan}(으)로 업그레이드했어요. 계속해 주세요.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

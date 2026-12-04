@@ -770,6 +770,7 @@
       "pillLeadClaudeChatGpt": "Har du Claude eller ChatGPT?",
       "pillAction": "Koble til abonnementet ditt",
       "continue": "Jeg har koblet til {plan}. Fortsett.",
+      "continueUpgraded": "Jeg har {plan} nå. Fortsett.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

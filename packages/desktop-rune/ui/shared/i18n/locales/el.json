@@ -770,6 +770,7 @@
       "pillLeadClaudeChatGpt": "Έχεις Claude ή ChatGPT;",
       "pillAction": "Σύνδεσε το πρόγραμμά σου",
       "continue": "Σύνδεσα το {plan}. Συνέχισε.",
+      "continueUpgraded": "Έχω πλέον το {plan}. Συνέχισε.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

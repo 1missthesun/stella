@@ -782,6 +782,7 @@
       "pillLeadClaudeChatGpt": "Máte Claude nebo ChatGPT?",
       "pillAction": "Připojte svůj tarif",
       "continue": "Připojil jsem {plan}. Pokračuj.",
+      "continueUpgraded": "Teď mám {plan}. Pokračuj.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

@@ -776,6 +776,7 @@
       "pillLeadClaudeChatGpt": "Tem Claude ou ChatGPT?",
       "pillAction": "Conecte seu plano",
       "continue": "Conectei o {plan}. Pode continuar.",
+      "continueUpgraded": "Agora tenho o {plan}. Pode continuar.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

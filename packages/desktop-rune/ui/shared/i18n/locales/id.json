@@ -764,6 +764,7 @@
       "pillLeadClaudeChatGpt": "Punya Claude atau ChatGPT?",
       "pillAction": "Hubungkan paket Anda",
       "continue": "Aku sudah menghubungkan {plan}. Lanjutkan.",
+      "continueUpgraded": "Aku sudah pakai {plan}. Lanjutkan.",
       "orConnect": "Or connect a plan you already have",
       "orConnectChatGpt": "Or connect your ChatGPT plan",
       "planReady": "Your {plan} plan is active.",

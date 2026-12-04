@@ -8,7 +8,7 @@ import {
   type AppSourceUpdateRequest,
   type AppSourceViews,
 } from "@stella/contracts/backend/app-source";
-import { readUpstreamRemote } from "../../app-source-bootstrap.js";
+import { evictUpstreamRemote, readUpstreamRemote } from "../../app-source-bootstrap.js";
 import { log } from "../../build-session/shared/keys.js";
 import { array, boolean, empty, nullable, object, optional, string } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -18,6 +18,9 @@ import type { OwnerContext, OwnerDbReader, OwnerDomain } from "../registry.js";
 const UPSTREAM_REPO = "upstream";
 const TOKEN_TTL_SECONDS = 60 * 60;
 const TOKEN_MIN_REMAINING_MS = 10 * 60_000;
+// Cap cached fork token reuse to 5 minutes so revoked tokens or out-of-band deleted forks recover quickly,
+// while single-flight coalescing still absorbs bursts from multiple devices on the same account.
+const FORK_TOKEN_CACHE_TTL_MS = 5 * 60_000;
 const FORK_RETRY_MS = 2_000;
 // Artifacts takes minutes to make a fork (2-4 seen in prod), so asking again every couple of seconds only adds load.
 const FORK_PREPARING_RETRY_MS = 15_000;
@@ -26,13 +29,16 @@ const PREP_KEEP_MS = 14 * 24 * 60 * 60_000;
 // Far more than one account's live requests in a day; the cap only bounds what a misbehaving device can add.
 const REQUESTS_KEEP = 32;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
+const RENDERER_UPLOAD_PIN_MS = 5 * 60_000;
 
-// Per-OwnerGate DO in-memory cache keys (never shared across owners, cleared on purge).
+// Per-OwnerGate DO in-memory cache keys (never shared across owners; cleared on purge except MEM_PURGE_GEN).
+const MEM_PURGE_GEN = "appSource:purgeGen";
 const MEM_FORK = "appSource:fork";
 const MEM_FORK_TOKEN = "appSource:forkToken";
 const MEM_FORK_TOKEN_INFLIGHT = "appSource:forkTokenInflight";
 const MEM_FORK_CREATE_INFLIGHT = "appSource:forkCreateInflight";
 const MEM_WEB_RENDERER = "appSource:webRenderer";
+const MEM_WEB_RENDERER_UPLOADS = "appSource:webRendererUploads";
 const MEM_AUTO_UPDATE = "appSource:autoUpdate";
 const MEM_PREP_PRUNED_AT = "appSource:prepPrunedAt";
 const MEM_REQ_PRUNED_AT = "appSource:reqPrunedAt";
@@ -152,8 +158,18 @@ export const TREE_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type ForkRow = { name: string; remote: string; default_branch: string };
 type WebRendererRow = { tree_sha: string; previous_tree_sha: string | null };
-type CachedForkToken = { forkName: string; token: string; expiresAt: number };
-type ForkTokenInflight = { forkName: string; promise: Promise<{ token: string; expiresAt: number } | null> };
+type CachedForkToken = { forkName: string; token: string; expiresAt: number; cacheUntil: number };
+type ForkTokenInflight = { forkName: string; gen: number; promise: Promise<{ token: string; expiresAt: number } | null> };
+type ForkCreateInflight = { gen: number; promise: Promise<{ row: ForkRow; fresh: boolean }> };
+
+const purgeGen = (db: OwnerDbReader): number =>
+  (db.memory?.get(MEM_PURGE_GEN) as number | undefined) ?? 0;
+
+const assertNotPurged = (db: OwnerDbReader, expectedGen: number): void => {
+  if (purgeGen(db) !== expectedGen) {
+    throw new RpcError("CONFLICT", "Account state changed. Please retry.");
+  }
+};
 
 const artifactsCode = (error: unknown): string | null =>
   error instanceof Error && error.name === "ArtifactsError"
@@ -221,25 +237,47 @@ const setWebRendererCache = (db: OwnerDbReader, row: WebRendererRow | null): voi
   db.memory?.set(MEM_WEB_RENDERER, { row });
 };
 
+const activeRendererUploads = (db: OwnerDbReader, now: number): Map<string, number> => {
+  let uploads = db.memory?.get(MEM_WEB_RENDERER_UPLOADS) as Map<string, number> | undefined;
+  if (!uploads) {
+    uploads = new Map();
+    db.memory?.set(MEM_WEB_RENDERER_UPLOADS, uploads);
+  }
+  for (const [sha, until] of uploads) {
+    if (until <= now) uploads.delete(sha);
+  }
+  return uploads;
+};
+
 // The owner's fork row, making the fork first when there is none (`fresh`: made by this call).
-const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boolean }> => {
+// Fenced against concurrent owner reset/purge via `MEM_PURGE_GEN`.
+const ensureFork = async (ctx: OwnerContext, gen: number): Promise<{ row: ForkRow; fresh: boolean }> => {
+  assertNotPurged(ctx.db, gen);
   const existing = readFork(ctx.db);
   if (existing) return { row: existing, fresh: false };
-  const inflight = ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) as Promise<{ row: ForkRow; fresh: boolean }> | undefined;
-  if (inflight) return inflight;
+  const inflight = ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) as ForkCreateInflight | undefined;
+  if (inflight && inflight.gen === gen) {
+    const result = await inflight.promise;
+    assertNotPurged(ctx.db, gen);
+    return result;
+  }
 
   const createPromise = (async (): Promise<{ row: ForkRow; fresh: boolean }> => {
     const artifacts = ctx.env.ARTIFACTS;
     const name = await forkName(ctx.ownerId);
+    assertNotPurged(ctx.db, gen);
     let fork: ForkRow;
     let createdToken: string | null = null;
+    let createdNewFork = false;
     try {
       const created = await withRepo(artifacts, UPSTREAM_REPO, (upstream) =>
         upstream.fork(name, { defaultBranchOnly: true, readOnly: false }),
       );
       fork = { name: created.name, remote: created.remote, default_branch: created.defaultBranch };
       createdToken = created.token;
+      createdNewFork = true;
     } catch (error) {
+      assertNotPurged(ctx.db, gen);
       const code = artifactsCode(error);
       if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
       if (code !== "ALREADY_EXISTS") {
@@ -249,8 +287,17 @@ const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boo
       // Made by an earlier call that didn't get to record it. Right after a delete of the same name it can answer
       // not found for a moment; the device's retry finds it.
       const info = await withRepo(artifacts, name, (repo) => repo.info()).catch(() => null);
+      assertNotPurged(ctx.db, gen);
       if (!info) throw preparing();
       fork = { name: info.name, remote: info.remote, default_branch: info.defaultBranch };
+    }
+    if (purgeGen(ctx.db) !== gen) {
+      // A purge started while the fork was being created; clean up any newly created fork and abort
+      // without touching SQLite or cache.
+      if (createdNewFork) {
+        await artifacts.delete(name).catch(() => {});
+      }
+      assertNotPurged(ctx.db, gen);
     }
     if (createdToken) {
       // The token a fork comes with is never handed out. Revoking it is tidiness, not something to fail the fork
@@ -263,6 +310,12 @@ const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boo
         }),
       );
     }
+    if (purgeGen(ctx.db) !== gen) {
+      if (createdNewFork) {
+        await artifacts.delete(name).catch(() => {});
+      }
+      assertNotPurged(ctx.db, gen);
+    }
     ctx.db.run(
       "INSERT OR IGNORE INTO app_source_fork (id, name, remote, default_branch, created_at) VALUES (1, ?, ?, ?, ?)",
       fork.name,
@@ -273,15 +326,20 @@ const ensureFork = async (ctx: OwnerContext): Promise<{ row: ForkRow; fresh: boo
     const stored =
       ctx.db.one<ForkRow>("SELECT name, remote, default_branch FROM app_source_fork WHERE id = 1") ?? fork;
     setForkCache(ctx.db, stored);
+    ctx.db.memory?.delete(MEM_FORK_TOKEN);
+    ctx.db.memory?.delete(MEM_FORK_TOKEN_INFLIGHT);
     return { row: stored, fresh: true };
   })().finally(() => {
-    if (ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) === createPromise) {
-      ctx.db.memory.delete(MEM_FORK_CREATE_INFLIGHT);
+    const current = ctx.db.memory?.get(MEM_FORK_CREATE_INFLIGHT) as ForkCreateInflight | undefined;
+    if (current?.promise === createPromise) {
+      ctx.db.memory?.delete(MEM_FORK_CREATE_INFLIGHT);
     }
   });
 
-  ctx.db.memory?.set(MEM_FORK_CREATE_INFLIGHT, createPromise);
-  return createPromise;
+  ctx.db.memory?.set(MEM_FORK_CREATE_INFLIGHT, { gen, promise: createPromise } satisfies ForkCreateInflight);
+  const result = await createPromise;
+  assertNotPurged(ctx.db, gen);
+  return result;
 };
 
 const publicHost = (url: string | undefined): string => {
@@ -293,11 +351,15 @@ const publicHost = (url: string | undefined): string => {
   }
 };
 
-const upstreamRemote = async (ctx: OwnerContext): Promise<AppSourceRemote> => {
+const upstreamRemote = async (ctx: OwnerContext, forceRefresh = false): Promise<AppSourceRemote> => {
+  const host = publicHost(ctx.env.CLOUD_BUILDER_PUBLIC_URL);
   try {
-    return await readUpstreamRemote(ctx.env.ARTIFACTS, publicHost(ctx.env.CLOUD_BUILDER_PUBLIC_URL));
+    return await readUpstreamRemote(ctx.env.ARTIFACTS, host, { forceRefresh });
   } catch (error) {
     const code = artifactsCode(error);
+    if (code === "NOT_FOUND" || code === "UNAUTHORIZED" || code === "FORBIDDEN") {
+      await evictUpstreamRemote(ctx.env.ARTIFACTS, host).catch(() => {});
+    }
     if (code === "FORK_IN_PROGRESS" || code === "CREATE_IN_PROGRESS") throw preparing();
     if (code === "NOT_FOUND") {
       throw unavailable("Stella's source has not been published yet.");
@@ -308,32 +370,63 @@ const upstreamRemote = async (ctx: OwnerContext): Promise<AppSourceRemote> => {
 
 // A write token for the owner's fork, or null when its repo is gone (deleted by a cleanup, or out of band). With
 // `dropMissing` the row goes too, so the next device that needs a fork makes a fresh one instead of every call
-// failing NOT_FOUND. Cached per owner DO until TOKEN_MIN_REMAINING_MS before expiry and single-flighted.
-const forkToken = async (ctx: OwnerContext, fork: ForkRow, dropMissing: boolean) => {
+// failing NOT_FOUND. Cached per owner DO for at most FORK_TOKEN_CACHE_TTL_MS, single-flighted, and fenced by `gen`.
+const forkToken = async (
+  ctx: OwnerContext,
+  fork: ForkRow,
+  dropMissing: boolean,
+  gen: number,
+  forceRefresh = false,
+) => {
+  assertNotPurged(ctx.db, gen);
   const now = Math.max(Date.now(), ctx.now);
-  const cached = ctx.db.memory?.get(MEM_FORK_TOKEN) as CachedForkToken | undefined;
-  if (cached && cached.forkName === fork.name && cached.expiresAt - TOKEN_MIN_REMAINING_MS > now) {
-    return { token: cached.token, expiresAt: cached.expiresAt };
-  }
-  if (dropMissing) {
-    const inflight = ctx.db.memory?.get(MEM_FORK_TOKEN_INFLIGHT) as ForkTokenInflight | undefined;
-    if (inflight && inflight.forkName === fork.name) {
-      return inflight.promise;
+  if (!forceRefresh) {
+    const cached = ctx.db.memory?.get(MEM_FORK_TOKEN) as CachedForkToken | undefined;
+    if (
+      cached &&
+      cached.forkName === fork.name &&
+      cached.cacheUntil > now &&
+      cached.expiresAt - TOKEN_MIN_REMAINING_MS > now
+    ) {
+      return { token: cached.token, expiresAt: cached.expiresAt };
     }
+    if (dropMissing) {
+      const inflight = ctx.db.memory?.get(MEM_FORK_TOKEN_INFLIGHT) as ForkTokenInflight | undefined;
+      if (inflight && inflight.forkName === fork.name && inflight.gen === gen) {
+        const result = await inflight.promise;
+        assertNotPurged(ctx.db, gen);
+        return result;
+      }
+    }
+  } else {
+    ctx.db.memory?.delete(MEM_FORK_TOKEN);
+    ctx.db.memory?.delete(MEM_FORK_TOKEN_INFLIGHT);
   }
 
   const mintPromise = (async () => {
     try {
       const minted = await withRepo(ctx.env.ARTIFACTS, fork.name, (repo) => mintToken(repo, "write"));
-      ctx.db.memory?.set(MEM_FORK_TOKEN, {
-        forkName: fork.name,
-        token: minted.token,
-        expiresAt: minted.expiresAt,
-      } satisfies CachedForkToken);
+      assertNotPurged(ctx.db, gen);
+      const mintedNow = Math.max(Date.now(), ctx.now);
+      const cacheUntil = Math.min(mintedNow + FORK_TOKEN_CACHE_TTL_MS, minted.expiresAt - TOKEN_MIN_REMAINING_MS);
+      if (cacheUntil > mintedNow) {
+        ctx.db.memory?.set(MEM_FORK_TOKEN, {
+          forkName: fork.name,
+          token: minted.token,
+          expiresAt: minted.expiresAt,
+          cacheUntil,
+        } satisfies CachedForkToken);
+      } else {
+        ctx.db.memory?.delete(MEM_FORK_TOKEN);
+      }
       return minted;
     } catch (error) {
-      if (artifactsCode(error) !== "NOT_FOUND") throw error;
-      ctx.db.memory?.delete(MEM_FORK_TOKEN);
+      assertNotPurged(ctx.db, gen);
+      const code = artifactsCode(error);
+      if (code === "NOT_FOUND" || code === "UNAUTHORIZED" || code === "FORBIDDEN") {
+        ctx.db.memory?.delete(MEM_FORK_TOKEN);
+      }
+      if (code !== "NOT_FOUND") throw error;
       if (dropMissing) {
         log("info", "app_source_fork_missing", { fork: fork.name });
         ctx.db.run("DELETE FROM app_source_fork WHERE id = 1 AND name = ?", fork.name);
@@ -348,19 +441,39 @@ const forkToken = async (ctx: OwnerContext, fork: ForkRow, dropMissing: boolean)
   });
 
   if (dropMissing) {
-    ctx.db.memory?.set(MEM_FORK_TOKEN_INFLIGHT, { forkName: fork.name, promise: mintPromise } satisfies ForkTokenInflight);
+    ctx.db.memory?.set(MEM_FORK_TOKEN_INFLIGHT, {
+      forkName: fork.name,
+      gen,
+      promise: mintPromise,
+    } satisfies ForkTokenInflight);
   }
-  return mintPromise;
+  const result = await mintPromise;
+  assertNotPurged(ctx.db, gen);
+  return result;
 };
 
-const forkRemote = async (ctx: OwnerContext, create: boolean): Promise<AppSourceForkRemote | null> => {
+const forkRemote = async (
+  ctx: OwnerContext,
+  create: boolean,
+  gen: number,
+  forceRefresh = false,
+): Promise<AppSourceForkRemote | null> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    assertNotPurged(ctx.db, gen);
     const existing = readFork(ctx.db);
-    const fork = create ? await ensureFork(ctx) : existing && { row: existing, fresh: false };
+    const fork = create ? await ensureFork(ctx, gen) : existing && { row: existing, fresh: false };
+    assertNotPurged(ctx.db, gen);
     if (!fork) return null;
     const { row } = fork;
     // A fork made just now that can't be read yet is still settling, not gone: the device retries.
-    const token = fork.fresh ? await forkToken(ctx, row, false).catch(() => null) : await forkToken(ctx, row, true);
+    const refresh = forceRefresh || fork.fresh || attempt > 0;
+    const token = fork.fresh
+      ? await forkToken(ctx, row, false, gen, refresh).catch((error: unknown) => {
+          if (error instanceof RpcError && error.code === "CONFLICT") throw error;
+          return null;
+        })
+      : await forkToken(ctx, row, true, gen, refresh);
+    assertNotPurged(ctx.db, gen);
     if (token) return { name: row.name, remote: row.remote, defaultBranch: row.default_branch, ...token };
     if (!create) return null;
     if (fork.fresh) break;
@@ -375,7 +488,9 @@ const limitAccess = (ctx: OwnerContext) =>
 // desktops from before appSource.remotes call it on every update check, so they keep getting the fork they expect).
 const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.access"]["result"]> => {
   limitAccess(ctx);
-  const [fork, upstream] = await Promise.all([forkRemote(ctx, true), upstreamRemote(ctx)]);
+  const gen = purgeGen(ctx.db);
+  const [fork, upstream] = await Promise.all([forkRemote(ctx, true, gen), upstreamRemote(ctx)]);
+  assertNotPurged(ctx.db, gen);
   if (!fork) throw preparing();
   return { fork, upstream };
 };
@@ -384,7 +499,9 @@ const access = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.acce
 // and every fork is billed as a full copy of the source, so reading never makes one.
 const remotes = async (ctx: OwnerContext): Promise<AppSourceCalls["appSource.remotes"]["result"]> => {
   limitAccess(ctx);
-  const [fork, upstream] = await Promise.all([forkRemote(ctx, false), upstreamRemote(ctx)]);
+  const gen = purgeGen(ctx.db);
+  const [fork, upstream] = await Promise.all([forkRemote(ctx, false, gen), upstreamRemote(ctx)]);
+  assertNotPurged(ctx.db, gen);
   return { fork, upstream };
 };
 
@@ -397,21 +514,53 @@ const webRenderer = (ctx: OwnerContext): AppSourceCalls["appSource.webRenderer"]
   return row ? { path: `u/${fork}/${row.tree_sha}/` } : null;
 };
 
-const webRendererFork = (ctx: OwnerContext) => {
+const webRendererForkArgs = object({
+  uploadingTreeSha: optional(string({ pattern: TREE_SHA_PATTERN })),
+});
+
+const webRendererFork = (ctx: OwnerContext, args: unknown) => {
+  const { uploadingTreeSha } = webRendererForkArgs(args ?? {});
   const fork = forkNameOf(ctx.db);
-  if (!fork) return { forkName: null, treeSha: null, previousTreeSha: null };
+  if (!fork) {
+    return { forkName: null, treeSha: null, previousTreeSha: null, uploadingTreeShas: [] as string[] };
+  }
+  const uploads = activeRendererUploads(ctx.db, ctx.now);
+  if (uploadingTreeSha) {
+    uploads.set(uploadingTreeSha, ctx.now + RENDERER_UPLOAD_PIN_MS);
+  }
   const row = readWebRendererRow(ctx.db);
   return {
     forkName: fork,
     treeSha: row?.tree_sha ?? null,
     previousTreeSha: row?.previous_tree_sha ?? null,
+    uploadingTreeShas: [...uploads.keys()],
   };
 };
 
-const recordWebRenderer = (ctx: OwnerContext, args: unknown): { retired: string | null } => {
-  const { treeSha } = object({ treeSha: string({ pattern: TREE_SHA_PATTERN }) })(args);
+const recordWebRendererArgs = object({
+  treeSha: string({ pattern: TREE_SHA_PATTERN }),
+  requireReferenced: optional(boolean()),
+});
+
+const recordWebRenderer = (
+  ctx: OwnerContext,
+  args: unknown,
+): { retired: string | null; retiredAt: number; reuploadRequired: boolean } => {
+  const { treeSha, requireReferenced } = recordWebRendererArgs(args);
+  if (!forkNameOf(ctx.db)) {
+    throw new RpcError("CONFLICT", "You have no copy of Stella's source yet.");
+  }
   const row = readWebRendererRow(ctx.db);
-  if (row?.tree_sha === treeSha) return { retired: null };
+  // If the caller skipped uploading assets because an earlier snapshot showed `treeSha` as current
+  // or previous, verify inside the DO that it is still referenced before activating it.
+  if (requireReferenced && row?.tree_sha !== treeSha && row?.previous_tree_sha !== treeSha) {
+    return { retired: null, retiredAt: ctx.now, reuploadRequired: true };
+  }
+  const uploads = ctx.db.memory?.get(MEM_WEB_RENDERER_UPLOADS) as Map<string, number> | undefined;
+  uploads?.delete(treeSha);
+  if (row?.tree_sha === treeSha) {
+    return { retired: null, retiredAt: ctx.now, reuploadRequired: false };
+  }
   const nextPrevious = row?.tree_sha ?? null;
   ctx.db.run(
     `INSERT INTO web_renderer (id, tree_sha, previous_tree_sha, uploaded_at) VALUES (1, ?, ?, ?)
@@ -423,7 +572,11 @@ const recordWebRenderer = (ctx: OwnerContext, args: unknown): { retired: string 
   );
   setWebRendererCache(ctx.db, { tree_sha: treeSha, previous_tree_sha: nextPrevious });
   const retired = row?.previous_tree_sha ?? null;
-  return { retired: retired && retired !== treeSha ? retired : null };
+  return {
+    retired: retired && retired !== treeSha ? retired : null,
+    retiredAt: ctx.now,
+    reuploadRequired: false,
+  };
 };
 
 const forkPushed = (
@@ -746,6 +899,7 @@ const clearOwnerMemory = (db: OwnerDbReader): void => {
   db.memory?.delete(MEM_FORK_TOKEN_INFLIGHT);
   db.memory?.delete(MEM_FORK_CREATE_INFLIGHT);
   db.memory?.delete(MEM_WEB_RENDERER);
+  db.memory?.delete(MEM_WEB_RENDERER_UPLOADS);
   db.memory?.delete(MEM_AUTO_UPDATE);
   db.memory?.delete(MEM_PREP_PRUNED_AT);
   db.memory?.delete(MEM_REQ_PRUNED_AT);
@@ -777,9 +931,14 @@ export const appSourceDomain = {
     "appSource.recordWebRenderer": recordWebRenderer,
   },
   purge: async (ctx: OwnerContext) => {
+    // Fence any in-flight async app-source operations immediately before any await so they cannot
+    // re-insert fork rows, repopulate cached credentials, or return pre-purge tokens after reset.
+    const nextGen = purgeGen(ctx.db) + 1;
+    ctx.db.memory?.set(MEM_PURGE_GEN, nextGen);
     // The fork's name follows from the owner, so a fork whose row never landed is found (and deleted) too.
-    const fork = forkNameOf(ctx.db) ?? (await forkName(ctx.ownerId));
+    const existingFork = forkNameOf(ctx.db);
     clearOwnerMemory(ctx.db);
+    const fork = existingFork ?? (await forkName(ctx.ownerId));
     ctx.db.run("DELETE FROM web_renderer");
     ctx.db.run("DELETE FROM app_source_fork_push");
     ctx.db.run("DELETE FROM app_source_update_prep");
@@ -795,8 +954,10 @@ export const appSourceDomain = {
       if (artifactsCode(error) !== "NOT_FOUND") throw error;
     }
     ctx.db.run("DELETE FROM app_source_fork");
-    setForkCache(ctx.db, null);
-    setWebRendererCache(ctx.db, null);
+    if (purgeGen(ctx.db) === nextGen) {
+      setForkCache(ctx.db, null);
+      setWebRendererCache(ctx.db, null);
+    }
     return { pending: false };
   },
   calls: {

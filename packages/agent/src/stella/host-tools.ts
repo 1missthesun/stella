@@ -217,7 +217,6 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
     }
     const codeMode = workerCodeMode(role);
     // A code-mode worker on a CLI engine runs with no built-ins, so it has no native search: Stella's own `web` stands in.
-    // TODO(cloud code jobs): only a cloud worker on a CLI engine keeps its native search (and so has `web` withheld); that goes with the host gate.
     const nativeOff = codeMode && (provider === CLAUDE_CODE_PROVIDER_ID || provider === ANTIGRAVITY_CLI_PROVIDER_ID);
     const withheld = provider && !nativeOff ? WITHHELD_BY_PROVIDER[provider] : undefined;
     // pi-durable cancels a call's context when the call ends. Work a tool

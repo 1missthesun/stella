@@ -1,4 +1,12 @@
+import {
+  BACKGROUND_WORK_COMMAND_CHARS,
+  BACKGROUND_WORK_COMMANDS_MAX,
+  type AgentBackgroundWork,
+} from "./code-wake-protocol.js";
+
 export const SHELL_COMMAND_TOOL_NAME = "Bash";
+/** A code-mode worker's `code`: run by the thread's code keeper in the container (`code-keeper.ts`). */
+export const ATTACHED_CODE_TOOL_NAME = "code";
 export const LEGACY_SHELL_COMMAND_TOOL_NAME = "exec_command";
 
 export const isShellCommandToolName = (value: unknown): boolean =>
@@ -13,6 +21,7 @@ export const ATTACHED_TOOL_NAMES = [
   "Edit",
   "Grep",
   "apply_patch",
+  ATTACHED_CODE_TOOL_NAME,
 ] as const;
 
 export type AttachedToolName = (typeof ATTACHED_TOOL_NAMES)[number];
@@ -202,6 +211,13 @@ export type AttachedToolControlRequest =
       attemptGeneration: number;
       control: "quiesce";
       linkedPaths: readonly string[];
+    }>
+  | Readonly<{
+      // What background work the thread's code keeper still has (its wakers), for the run's end.
+      version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
+      turnId: string;
+      attemptGeneration: number;
+      control: "code_status";
     }>;
 
 export type WorldSyncTiming = {
@@ -257,6 +273,13 @@ export type AttachedToolControlResponse =
       status: "quiesced";
       deliveredFiles: readonly string[];
       worldSync?: WorldSyncTiming;
+      /** Background work the code keeper carries on with after this run: it holds the container until it ends. */
+      background?: AgentBackgroundWork;
+    }>
+  | Readonly<{
+      version: typeof ATTACHED_TOOL_PROTOCOL_VERSION;
+      status: "code_status";
+      wakers: readonly string[];
     }>
   | Readonly<{
       // Quiesce stopped admitting calls and canceled the running ones, but
@@ -521,6 +544,19 @@ export const parseAttachedToolControlRequest = (
       control: "boot_report",
     };
   }
+  if (row.control === "code_status") {
+    exactKeys(
+      row,
+      ["version", "turnId", "attemptGeneration", "control"],
+      "control",
+    );
+    return {
+      version: versionOf(row.version),
+      turnId: boundedId(row.turnId, "turnId"),
+      attemptGeneration: attemptGenerationOf(row.attemptGeneration),
+      control: "code_status",
+    };
+  }
   if (row.control === "quiesce") {
     exactKeys(
       row,
@@ -563,7 +599,7 @@ export const parseAttachedToolControlResponse = (
   if (row.status === "quiesced") {
     exactKeys(
       row,
-      ["version", "status", "deliveredFiles", "worldSync"],
+      ["version", "status", "deliveredFiles", "worldSync", "background"],
       "control",
     );
     return {
@@ -577,6 +613,17 @@ export const parseAttachedToolControlResponse = (
       ...(row.worldSync === undefined
         ? {}
         : { worldSync: worldSyncTimingOf(row.worldSync) }),
+      ...(row.background === undefined
+        ? {}
+        : { background: backgroundWorkOf(row.background) }),
+    };
+  }
+  if (row.status === "code_status") {
+    exactKeys(row, ["version", "status", "wakers"], "control");
+    return {
+      version,
+      status: "code_status",
+      wakers: boundedStrings(row.wakers, "wakers", 64, 512),
     };
   }
   if (row.status === "unsettled") {
@@ -601,6 +648,81 @@ export const parseAttachedToolControlResponse = (
   }
   throw new AttachedToolProtocolError("status");
 };
+
+const boundedStrings = (
+  value: unknown,
+  field: string,
+  maxEntries: number,
+  maxLength: number,
+): string[] => {
+  if (
+    !Array.isArray(value) ||
+    value.length > maxEntries ||
+    !value.every(
+      (entry) => typeof entry === "string" && entry.length <= maxLength,
+    )
+  ) {
+    throw new AttachedToolProtocolError(field);
+  }
+  return [...(value as string[])];
+};
+
+const backgroundWorkOf = (value: unknown): AgentBackgroundWork => {
+  const row = record(value, "background");
+  exactKeys(
+    row,
+    ["running", "commands", "restartEventId", "incarnation", "revision"],
+    "background",
+  );
+  if (!Number.isSafeInteger(row.running) || (row.running as number) < 1) {
+    throw new AttachedToolProtocolError("background");
+  }
+  if (!Number.isSafeInteger(row.revision) || (row.revision as number) < 0) {
+    throw new AttachedToolProtocolError("background");
+  }
+  return {
+    running: row.running as number,
+    commands: boundedStrings(
+      row.commands,
+      "background",
+      BACKGROUND_WORK_COMMANDS_MAX,
+      BACKGROUND_WORK_COMMAND_CHARS,
+    ),
+    restartEventId: boundedId(row.restartEventId, "background"),
+    incarnation: boundedId(row.incarnation, "background"),
+    revision: row.revision as number,
+  };
+};
+
+/**
+ * The route a Pi worker's code keeper reaches its conversation through (the turn broker serves it in the Pi
+ * conversation): the agent tools a cell calls (`tools.send_message(...)`, run as nested calls of that code call) and
+ * the conversation's own tools (`op: "list"` names them; the keeper offers them as `tools.<name>`).
+ */
+export const PI_AGENT_TOOL_PATH = "/api/cloud/agent-tool";
+
+export type PiRemoteToolSpec = Readonly<{
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}>;
+
+export type PiAgentToolRequest =
+  | Readonly<{ turnId: string; op: "list" }>
+  | Readonly<{
+      turnId: string;
+      op: "call";
+      /** `agent`: an agent tool, run as a nested call of the code call `callId`; `remote`: one of the listed tools. */
+      kind: "agent" | "remote";
+      callId: string;
+      name: string;
+      args: Record<string, unknown>;
+    }>;
+
+export type PiAgentToolResponse =
+  | Readonly<{ ok: true; tools: readonly PiRemoteToolSpec[] }>
+  | Readonly<{ ok: true; text: string; isError: boolean }>
+  | Readonly<{ ok: false; error: string }>;
 
 export const attachedToolFingerprint = async (args: {
   toolName: AttachedToolName;

@@ -57,12 +57,8 @@ import {
   type CloudViewShotRequest,
   type CloudViewShotResponse,
 } from "./cloud-view-protocol.js";
-import {
-  BACKGROUND_WORK_COMMAND_CHARS,
-  BACKGROUND_WORK_COMMANDS_MAX,
-  type AgentBackgroundWork,
-} from "./code-wake-protocol.js";
-import { backgroundWakers, type AgentToolReply, type CodeKeeperRpc, type KeeperBackground, type PostReply } from "./code-keeper-protocol.js";
+import type { AgentBackgroundWork } from "./code-wake-protocol.js";
+import { backgroundWakers, backgroundWorkOf, type AgentToolReply, type CodeKeeperRpc, type KeeperBackground, type PostReply } from "./code-keeper-protocol.js";
 import { CLOUD_AGENT_MOVE_TOOL, runCloudAgentMove } from "./cloud-agent-move.js";
 import { cloudAgentBrief, createCloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
@@ -469,6 +465,9 @@ export const runAgentTurn = (
                 if (rpc.op === "post") {
                   const response = await postJson(rpc.route, rpc.body);
                   return { status: response.status, text: await response.text() } satisfies PostReply;
+                }
+                if (rpc.op === "remote-tool") {
+                  return { text: `${rpc.name} isn't available here.`, isError: true } satisfies AgentToolReply;
                 }
                 return await agentTool(rpc);
               },
@@ -915,25 +914,7 @@ export const runAgentTurn = (
         const results = await Promise.allSettled([
           keeper.detach().then((work) => {
             // Outstanding work holds the container: still running, or ended with its wake not yet accepted.
-            const outstanding = [...work.running, ...work.ended];
-            if (
-              outstanding.length === 0 ||
-              !work.restartEventId ||
-              work.incarnation === undefined ||
-              work.revision === undefined
-            ) {
-              return;
-            }
-            backgroundWork = {
-              running: outstanding.length,
-              // Already redacted by the keeper.
-              commands: work.running
-                .slice(0, BACKGROUND_WORK_COMMANDS_MAX)
-                .map((item) => item.command.replace(/\s+/gu, " ").trim().slice(0, BACKGROUND_WORK_COMMAND_CHARS)),
-              restartEventId: work.restartEventId,
-              incarnation: work.incarnation,
-              revision: work.revision,
-            };
+            backgroundWork = backgroundWorkOf(work);
           }),
           claudeToolMcpHost?.close() ?? Promise.resolve(),
           world.fresh().then(async (access) => {

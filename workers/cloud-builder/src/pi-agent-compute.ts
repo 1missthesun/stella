@@ -1,4 +1,6 @@
 import { builderServiceSecret } from "./secret-rotation.js";
+import { CODE_WAKE_PATH, type AgentBackgroundWork } from "@stella/executor-cloud/code-wake-protocol";
+import { issueCodeWakeCapability } from "./code-wake-capability.js";
 import type { SerializedAgentToolResult } from "@stella/executor-cloud/attached-tool-protocol";
 import {
   ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -85,10 +87,20 @@ export type PiComputeLease = {
   readonly record: PiComputeRecord;
   readonly ready: Promise<void>;
   call(call: PiWorkspaceCall): Promise<SerializedAgentToolResult>;
-  /** `settled: false` means calls may still be changing the workspace; release then discards it. */
-  quiesce(linkedPaths: readonly string[]): Promise<{ deliveredFiles: readonly string[]; settled: boolean }>;
+  /**
+   * `settled: false` means calls may still be changing the workspace; release then discards it. `background` is the
+   * work the thread's code keeper carries on with past this run (it holds the container when released with it).
+   */
+  quiesce(linkedPaths: readonly string[]): Promise<{
+    deliveredFiles: readonly string[];
+    settled: boolean;
+    background?: AgentBackgroundWork;
+  }>;
+  /** What the thread's code keeper still runs, as wakers for the run's end; undefined when the workspace can't say. */
+  codeWakers(): Promise<readonly string[] | undefined>;
   probePressure(): Promise<AgentContainerPressure | undefined>;
-  release(options?: { warm?: boolean }): Promise<void>;
+  /** With `background`, the container stays up for that work (its hold ends when the work's last wake lands). */
+  release(options?: { warm?: boolean; background?: AgentBackgroundWork }): Promise<void>;
   readonly expiresAt: number;
   abort(reason?: unknown): void;
 };
@@ -139,8 +151,22 @@ const piWorldName = async (host: PiComputeHost, owner: PiComputeOwner): Promise<
 export const releasePiCompute = async (
   host: PiComputeHost,
   record: PiComputeRecord,
-  options: { warm?: boolean; snapshot?: boolean } = {},
+  options: { warm?: boolean; snapshot?: boolean; background?: AgentBackgroundWork } = {},
 ) => {
+  const background =
+    options.background && record.threadId
+      ? {
+          ownerId: record.owner.ownerId,
+          ownerGeneration: record.owner.ownerGeneration,
+          threadId: record.threadId,
+          sandboxId: record.sandboxId,
+          holder: record.sessionId,
+          commands: options.background.commands,
+          restartEventId: options.background.restartEventId,
+          incarnation: options.background.incarnation,
+          revision: options.background.revision,
+        }
+      : undefined;
   await releaseAgentContainer({
     env: host.env,
     ownerId: record.owner.ownerId,
@@ -153,7 +179,11 @@ export const releasePiCompute = async (
     sandboxId: record.sandboxId,
     sessionId: record.sessionId,
     daemonDirectory: record.daemonDirectory,
-    release: { warm: options.warm === true, ...(options.snapshot === false ? { snapshot: false } : {}) },
+    release: {
+      warm: options.warm === true,
+      ...(options.snapshot === false ? { snapshot: false } : {}),
+      ...(background ? { background } : {}),
+    },
     holder: record.sessionId,
     log: piLog(host),
   });
@@ -252,6 +282,7 @@ export const openPiComputeLease = async (
   const expiresAt = Date.now() + CREDENTIAL_TTL_MS;
   let sandbox: SandboxHandle | undefined;
   let releaseWarm = false;
+  let releaseBackground: AgentBackgroundWork | undefined;
   let unsettled = false;
   let workspaceEnv: Record<string, string> = {};
   let environmentNotice: string | undefined;
@@ -374,6 +405,18 @@ export const openPiComputeLease = async (
       }),
     ]);
     await host.storage.put(turnBrokerStorageKey(brokerIdentity), issued.record);
+    // The worker's code keeper wakes this thread through this when its background work ends after the run.
+    const codeWake = {
+      url: `${origin}${CODE_WAKE_PATH}`,
+      capability: await issueCodeWakeCapability({
+        secret: builderServiceSecret(host.env),
+        ownerId: owner.ownerId,
+        ownerGeneration: owner.ownerGeneration,
+        threadId,
+        sandboxId: record.sandboxId,
+        now: Date.now(),
+      }),
+    };
     const credentialsPath = turnBrokerCredentialsPath("/workspace");
     return {
       handoff: {
@@ -388,6 +431,8 @@ export const openPiComputeLease = async (
           name: world,
           capability,
         },
+        conversationId: owner.conversationId,
+        codeWake,
       },
       credentialsFile: {
         path: credentialsPath,
@@ -412,7 +457,13 @@ export const openPiComputeLease = async (
     // An unsettled workspace is neither kept warm nor snapshotted: the container stops and the next lease starts
     // from the world's last clean sync.
     release: async () =>
-      await releasePiCompute(host, record, unsettled ? { warm: false, snapshot: false } : { warm: releaseWarm }),
+      await releasePiCompute(
+        host,
+        record,
+        unsettled
+          ? { warm: false, snapshot: false }
+          : { warm: releaseWarm, ...(releaseBackground ? { background: releaseBackground } : {}) },
+      ),
     destroy: async (target) => {
       await releaseAgentContainerSlot(host.env, owner.ownerId, target.sandboxId);
       await sandboxFor(host, { sandboxId: target.sandboxId, size, world, owner: owner.ownerId })
@@ -454,7 +505,9 @@ export const openPiComputeLease = async (
     if (environmentNotice) bootNotice = environmentNotice;
   })();
   ready.catch(() => undefined);
-  let quiesced: Promise<{ deliveredFiles: readonly string[]; settled: boolean }> | undefined;
+  let quiesced:
+    | Promise<{ deliveredFiles: readonly string[]; settled: boolean; background?: AgentBackgroundWork }>
+    | undefined;
   let releasing: Promise<void> | undefined;
 
   const failure = (message: string): SerializedAgentToolResult => ({
@@ -515,8 +568,16 @@ export const openPiComputeLease = async (
         return {
           deliveredFiles: response.status === "quiesced" ? response.deliveredFiles : [],
           settled: response.status !== "unsettled",
+          ...(response.status === "quiesced" && response.background ? { background: response.background } : {}),
         };
       })()),
+    codeWakers: async () => {
+      if (!(await ready.then(() => true, () => false))) return undefined;
+      const response = await attachment
+        .control({ sandboxId: record.sandboxId, control: "code_status", ...identity })
+        .catch(() => undefined);
+      return response?.status === "code_status" ? response.wakers : undefined;
+    },
     probePressure: async () => {
       if (!sandbox) return undefined;
       return await probeAgentContainerPressure({
@@ -529,7 +590,10 @@ export const openPiComputeLease = async (
       }).catch(() => undefined);
     },
     release: (options) => {
-      if (releasing === undefined) releaseWarm = options?.warm === true;
+      if (releasing === undefined) {
+        releaseWarm = options?.warm === true;
+        releaseBackground = options?.background;
+      }
       return (releasing ??= attachment.release(target));
     },
     abort: (reason) => {

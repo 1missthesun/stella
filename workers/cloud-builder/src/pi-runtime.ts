@@ -110,6 +110,7 @@ import type { AgentMessageDelivery, AgentMoveResult, AgentStopResult } from "@st
 import {
   STELLA_HARNESS_TOOL_NAMES,
   type StellaToolHost,
+  type StellaToolCall,
   type StellaToolOutcome,
   type StellaToolSpec,
 } from "@stella/agent/stella/host-tools";
@@ -164,7 +165,22 @@ import type {
 import { generalAgentWorldGuidance } from "@stella/executor-cloud/general-agent-prompt";
 import { extractDriveLinkPaths, extractLocalFileLinkPaths } from "@stella/contracts/local-file-links";
 import { TURN_BROKER_HEADERS } from "@stella/contracts/turn-credential-broker";
-import { serveTurnDriveRequest } from "./build-session/turn-broker.js";
+import {
+  serveTurnDriveRequest,
+  serveTurnSearchRequest,
+  serveTurnUserAskRequest,
+} from "./build-session/turn-broker.js";
+import { serveAgentActivityRequest } from "./build-session/agent-activity.js";
+import { serveAgentBrowserRequest } from "./build-session/agent-browser.js";
+import { serveAgentCodeConnectRequest } from "./build-session/agent-connect.js";
+import { serveAgentViewRequest } from "./build-session/agent-view.js";
+import { codeAgentToolBridge } from "@stella/contracts/worker-code-mode";
+import type { AgentBackgroundWork } from "@stella/executor-cloud/code-wake-protocol";
+import {
+  ATTACHED_CODE_TOOL_NAME,
+  type PiAgentToolResponse,
+  type PiRemoteToolSpec,
+} from "@stella/executor-cloud/attached-tool-protocol";
 import {
   forgetPiCompute,
   openPiComputeLease,
@@ -435,12 +451,8 @@ export type PiRuntimeOptions = {
   };
   moveBrain?(authority: PiAuthority, host: Extract<PiBrainHost, { host: "device" }>, brief: string, model?: string): Promise<void>;
   heartbeat(): void;
-  agentTools(
-    authority: PiAuthority,
-    browser?: CloudBrowserClient,
-    history?: CloudHistoryClient,
-    delivery?: PiAgentFileDelivery,
-  ): Promise<readonly CloudCodeSourceAgentTool[]>;
+  /** A worker's tools beside `code` (its cells reach them as `tools.<name>`); `delivery` publishes its media files. */
+  agentTools(authority: PiAuthority, delivery?: PiAgentFileDelivery): Promise<readonly CloudCodeSourceAgentTool[]>;
   browserHandoff?(handoff: PiBrowserHandoff, signal: AbortSignal | undefined): Promise<PiBrowserHandoffEnd>;
   agentGuard?(authority: PiAuthority, turnId: string): Promise<PiAgentGuard>;
   rules?(authority: PiAuthority): Promise<string | null>;
@@ -530,6 +542,34 @@ type AgentLease = {
 const BROWSER_CHECKPOINT_MS = 30_000;
 
 const LEASE_RENEW_MS = 3 * 60_000;
+
+/** What a worker's code keeper (in its container) asks of its Pi conversation through the turn broker. */
+const PI_BROKER_TARGETS: ReadonlySet<string> = new Set([
+  "drive",
+  "turn-event",
+  "search",
+  "view",
+  "activity",
+  "thread-history",
+  "user-ask",
+  "code-connect",
+  "cloud-browser",
+  "agent-tool",
+]);
+
+/** Tools the code keeper has itself, so a worker's conversation doesn't offer it its own. */
+const KEEPER_OWN_TOOLS: ReadonlySet<string> = new Set(["code", "web"]);
+
+/** What a worker's code keeper left running when its last run ended: its wakers until it wakes the thread. */
+const keeperWakersKey = (threadId: string) => `piKeeperWakers:${threadId}`;
+
+const keeperWakersOf = (work: AgentBackgroundWork): string[] => {
+  const named = work.commands.map((command) => `your background command \`${command.slice(0, 100)}\``);
+  const unnamed = work.running - named.length;
+  return unnamed > 0
+    ? [...named, unnamed === 1 ? "background work of yours that ended, whose report is on its way" : `${unnamed} more pieces of your background work`]
+    : named;
+};
 const LEASE_STOP_WAIT_MS = 30_000;
 const deliveredFilesKey = (threadId: string) => `piAgentFiles:${threadId}`;
 const REPORT_FILES_WAIT_MS = 15 * 60_000;
@@ -881,12 +921,7 @@ export class PiConversationRuntime {
     return {
       env: "cloud",
       agentPrompt: async (id) =>
-        id === "agents/orchestrator.md"
-          ? (await turn()).orchestratorPrompt
-          : id === "agents/general.md"
-            ?
-              `${bundledPrompt(id).trim()}\n\n${generalAgentWorldGuidance()}`
-            : bundledPrompt(id),
+        id === "agents/orchestrator.md" ? (await turn()).orchestratorPrompt : bundledPrompt(id),
       personality: async () => (await turn()).personality,
       memory: async () => (await turn()).memory,
       rules: async () => {
@@ -905,6 +940,8 @@ export class PiConversationRuntime {
         return sources.history ?? sources.memory.enabled;
       },
       board: async () => (await turn()).board,
+      // A worker's workspace in the cloud: its world, its drive and its saves.
+      workerGuidance: async () => generalAgentWorldGuidance(),
     };
   }
 
@@ -923,6 +960,8 @@ export class PiConversationRuntime {
     return {
       specs: (role) => (role === "orchestrator" ? this.#state?.tools : this.#state?.agentTools) ?? [],
       run: async (call, context) => {
+        // A worker's `code` runs in its thread's code keeper, in its workspace container.
+        if (call.role !== "orchestrator" && call.name === ATTACHED_CODE_TOOL_NAME) return await this.#workerCode(call, context);
         const signal = context.abortSignal;
         const active = call.role === "orchestrator" ? undefined : this.#runOf(call.threadId);
         const tools =
@@ -930,8 +969,6 @@ export class PiConversationRuntime {
             ? await this.#turnToolsFor(await this.#turn(signal))
             : await this.#options.agentTools(
                 (await this.#agentState()).authority,
-                this.#browser(active),
-                call.threadId ? this.#ownHistory(call.threadId) : undefined,
                 call.threadId ? this.#fileDelivery(call.threadId) : undefined,
               );
         const found = tools.find((candidate) => candidate.name === call.name);
@@ -964,6 +1001,44 @@ export class PiConversationRuntime {
         }
       },
     };
+  }
+
+  /** A worker's `code` call: run by its thread's code keeper through the workspace lease, like its coding tools. */
+  async #workerCode(call: StellaToolCall, context: Context): Promise<StellaToolOutcome> {
+    const active = this.#runOf(call.threadId);
+    if (!active) throw new Error("code runs only while this task is running.");
+    const result = await this.#attachedTool(
+      {
+        conversationId: active.run.agentConversationId,
+        callId: call.callId,
+        toolName: ATTACHED_CODE_TOOL_NAME,
+        params: call.args,
+      },
+      context,
+    );
+    const text = result.outcome.kind === "ok" ? result.outcome.text : result.outcome.message;
+    return {
+      content: [
+        { type: "text", text: text || "(no output)" },
+        ...result.authorizedImages.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+      ],
+      ...(result.details === undefined || result.details === null ? {} : { details: result.details }),
+      ...(result.outcome.kind === "error" ? { isError: true } : {}),
+    };
+  }
+
+  /**
+   * What a worker's code keeper still runs, as its wakers: asked of its workspace while a run holds it, else what the
+   * last run left running (the keeper's wake updates it by waking the thread).
+   */
+  async #keeperWakers(threadId: string): Promise<string[]> {
+    for (const leasing of this.#leases.values()) {
+      const held = await leasing.catch(() => undefined);
+      if (held?.threadId !== threadId || !held.used) continue;
+      const wakers = await held.lease.codeWakers().catch(() => undefined);
+      if (wakers !== undefined) return [...wakers];
+    }
+    return (await this.#options.storage.get<string[]>(keeperWakersKey(threadId))) ?? [];
   }
 
   #ownHistory(threadId: string): CloudHistoryClient {
@@ -1098,12 +1173,11 @@ export class PiConversationRuntime {
   #agents(): StellaAgentsHost {
     return {
       rootPlacement: { kind: "cloud" },
-      ...(this.#options.wakeSources
-        ? {
-            wakeSources: async (threadId: string) =>
-              (await this.#options.wakeSources?.(threadId, (await this.#agentState()).authority)) ?? [],
-          }
-        : {}),
+      // A worker's background work (code jobs, background commands) wakes it, like its schedules.
+      wakeSources: async (threadId: string) => [
+        ...(await this.#keeperWakers(threadId)),
+        ...((await this.#options.wakeSources?.(threadId, (await this.#agentState()).authority)) ?? []),
+      ],
       place: (destination) => {
         if (destination.kind !== "device") return { kind: "cloud" };
         if (this.#options.deviceAgents) return { kind: "device", deviceId: destination.deviceId };
@@ -1718,7 +1792,7 @@ export class PiConversationRuntime {
       if (held.inFlight > 0 || held.lease.expiresAt - Date.now() > LEASE_RENEW_MS) return held;
       if (this.#leases.get(agentConversationId) === current) {
         this.#leases.delete(agentConversationId);
-        await this.#releaseLease(agentConversationId, held, {});
+        await this.#releaseLease(agentConversationId, held, {}, { renewing: true });
       }
       return await this.#lease(agentConversationId, active, context);
     }
@@ -1799,27 +1873,46 @@ export class PiConversationRuntime {
     await this.#releaseLease(agentConversationId, held, { aborted: true });
   }
 
-  async #releaseLease(agentConversationId: number, held: AgentLease, end: AgentRunEnd): Promise<void> {
+  async #releaseLease(
+    agentConversationId: number,
+    held: AgentLease,
+    end: AgentRunEnd,
+    options: { renewing?: boolean } = {},
+  ): Promise<void> {
     const { lease } = held;
     const { record } = lease;
     if (end.aborted) lease.abort();
     const up = !end.aborted && held.used && (await lease.ready.then(() => true, () => false));
+    let background: AgentBackgroundWork | undefined;
     if (up) {
       try {
         const linked = [...new Set([...held.linked, ...answerLinkedPaths(end.answer ?? "")])];
-        const { deliveredFiles, settled } = await lease.quiesce(linked);
-        this.#options.log(settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled", {
+        const quiesced = await lease.quiesce(linked);
+        background = quiesced.background;
+        this.#options.log(quiesced.settled ? "pi_agent_quiesced" : "pi_agent_quiesce_unsettled", {
           threadId: held.threadId,
-          delivered: deliveredFiles.length,
+          delivered: quiesced.deliveredFiles.length,
+          ...(background ? { background: background.running } : {}),
         });
       } catch (error) {
         this.#options.report(error);
       }
     }
+    // Background work the run leaves holds its container until its last wake lands; a renewal's next lease takes
+    // the keeper over at once, so only a run's end holds.
+    const holds = background !== undefined && !options.renewing;
+    if (up && !options.renewing) {
+      await (holds
+        ? this.#options.storage.put(keeperWakersKey(held.threadId), keeperWakersOf(background!))
+        : this.#options.storage.delete(keeperWakersKey(held.threadId))
+      ).catch((error: unknown) => this.#options.report(error));
+    }
     const resized = held.resized === true;
     lease.abort();
     await Promise.race([lease.ready.catch(() => undefined), scheduler.wait(LEASE_STOP_WAIT_MS)]);
-    await lease.release({ warm: !end.aborted && !resized }).catch((error: unknown) => this.#options.report(error));
+    await lease
+      .release({ warm: !end.aborted && !resized, ...(holds ? { background } : {}) })
+      .catch((error: unknown) => this.#options.report(error));
     this.#live.delete(`${record.turnId}:${record.attemptGeneration}`);
     await forgetPiCompute(this.#computeHost(), piComputeKey(agentConversationId), record).catch((error: unknown) =>
       this.#options.report(error),
@@ -1920,7 +2013,7 @@ export class PiConversationRuntime {
     const held = this.#live.get(`${turnId}:${attemptGeneration}`);
     if (!held) return brokerFailure(410);
     const engine = this.#state?.authority.execution.engine ?? "stella";
-    if ((target.kind !== "drive" && target.kind !== "turn-event") || !turnBrokerTargetMatchesEngine(target, engine)) {
+    if (!PI_BROKER_TARGETS.has(target.kind) || !turnBrokerTargetMatchesEngine(target, engine)) {
       return brokerFailure(403);
     }
     let body: Uint8Array;
@@ -1969,8 +2062,42 @@ export class PiConversationRuntime {
     }
     if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return brokerFailure(400);
     const payload = decoded as Record<string, unknown>;
+    // What a worker's code keeper asks of this conversation, as a container turn's broker serves it.
+    const turn = {
+      ownerId: owner.ownerId,
+      ownerGeneration: owner.ownerGeneration,
+      turnId,
+      attemptGeneration,
+      kind: "agent" as const,
+      conversationId: owner.conversationId,
+      threadId: held.threadId,
+    };
+    if (target.kind === "search") {
+      try {
+        return await serveTurnSearchRequest(this.#options.env, turn, payload);
+      } catch (error) {
+        this.#options.report(error);
+        return brokerFailure(502);
+      }
+    }
     if (payload.turnId !== turnId) return brokerFailure(403);
     try {
+      if (target.kind === "agent-tool") return await this.#serveAgentTool(held, payload, request.signal);
+      if (target.kind === "thread-history") return await this.#serveOwnHistory(held.threadId, payload);
+      if (target.kind === "view") return await serveAgentViewRequest(this.#options.env, turn, payload);
+      if (target.kind === "activity") return await serveAgentActivityRequest(this.#options.env, turn, payload);
+      if (target.kind === "code-connect") return await serveAgentCodeConnectRequest(this.#options.env, turn, payload);
+      if (target.kind === "cloud-browser") {
+        return await serveAgentBrowserRequest(this.#options.env, undefined, turn, payload, request.signal);
+      }
+      if (target.kind === "user-ask") {
+        const info = await this.#agentInfo(held.threadId, BACKGROUND_CONTEXT).catch(() => undefined);
+        return await serveTurnUserAskRequest(
+          this.#options.env,
+          { ...turn, ...(info?.description ? { description: info.description } : {}) },
+          payload,
+        );
+      }
       if (target.kind === "drive") {
         return await serveTurnDriveRequest(
           this.#options.env,
@@ -1992,6 +2119,95 @@ export class PiConversationRuntime {
     } catch (error) {
       this.#options.report(error);
       return brokerFailure(502);
+    }
+  }
+
+  /** A worker's history, read by its code keeper (`history.search` / `history.read` in a cell). */
+  async #serveOwnHistory(threadId: string, payload: Record<string, unknown>): Promise<Response> {
+    const headers = { "cache-control": "no-store" };
+    const args =
+      payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)
+        ? (payload.args as Record<string, unknown>)
+        : {};
+    const { harness, root } = await this.open();
+    const archive = this.#options.archivedEntries;
+    try {
+      const result = await ownHistoryQuery(
+        harness,
+        root.id,
+        threadId,
+        args,
+        BACKGROUND_CONTEXT,
+        undefined,
+        archive
+          ? async (conversationId) =>
+              (await archive.read(conversationId)).entries.map((entry) => entry.record as EntryRecord)
+          : undefined,
+      );
+      return Response.json({ ok: true, result }, { headers });
+    } catch (error) {
+      return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { headers });
+    }
+  }
+
+  /**
+   * A worker's code keeper reaching this conversation: its agent tools (`tools.send_message(...)` in a cell), run as
+   * nested calls of the code call that cell belongs to, and the conversation's own tools (schedules, media), which
+   * the keeper offers as `tools.<name>`.
+   */
+  async #serveAgentTool(held: AgentLease, payload: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+    const headers = { "cache-control": "no-store" };
+    const answer = (body: PiAgentToolResponse) => Response.json(body, { headers });
+    const tools = async () =>
+      await this.#options.agentTools((await this.#agentState()).authority, this.#fileDelivery(held.threadId));
+    if (payload.op === "list") {
+      const listed: PiRemoteToolSpec[] = (await tools())
+        .filter((tool) => !KEEPER_OWN_TOOLS.has(tool.name) && !STELLA_HARNESS_TOOL_NAMES.has(tool.name))
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters as unknown as Record<string, unknown>,
+        }));
+      return answer({ ok: true, tools: listed });
+    }
+    const name = typeof payload.name === "string" ? payload.name : "";
+    const callId = typeof payload.callId === "string" ? payload.callId : "";
+    const args =
+      payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)
+        ? (payload.args as Record<string, unknown>)
+        : {};
+    if (payload.op !== "call" || !name || !callId) return answer({ ok: false, error: "Bad request." });
+    if (payload.kind === "agent") {
+      // Registered by the code call while it runs (`host-tools.ts`): a cell that outlived its call has none.
+      const bridge = codeAgentToolBridge({ threadId: held.threadId, callId });
+      if (!bridge) {
+        return answer({ ok: false, error: `${name} runs only during the code call that called it.` });
+      }
+      const replied = await bridge(name, args);
+      return answer({ ok: true, text: replied.text, isError: replied.isError });
+    }
+    const tool = (await tools()).find((candidate) => candidate.name === name && !KEEPER_OWN_TOOLS.has(candidate.name));
+    if (!tool) return answer({ ok: false, error: `${name} is not available here.` });
+    const started = Date.now();
+    try {
+      const result = await tool.execute(`${callId}:${name}:${crypto.randomUUID().slice(0, 8)}`, args, signal);
+      this.#options.log("pi_tool_ran", { role: "general", tool: name, callId, ms: Date.now() - started, from: "code" });
+      const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
+      const text = content
+        .map((part) => (part.type === "text" ? (part.text ?? "") : `[${part.type} omitted]`))
+        .join("\n")
+        .trim();
+      return answer({ ok: true, text: text || "(no output)", isError: false });
+    } catch (error) {
+      this.#options.log("pi_tool_failed", {
+        role: "general",
+        tool: name,
+        callId,
+        ms: Date.now() - started,
+        from: "code",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return answer({ ok: true, text: error instanceof Error ? error.message : String(error), isError: true });
     }
   }
 
@@ -2106,7 +2322,7 @@ export class PiConversationRuntime {
     const offered = (tools: readonly CloudCodeSourceAgentTool[]) =>
       tools.filter((tool) => !STELLA_HARNESS_TOOL_NAMES.has(tool.name)).map(toolSpec);
     const tools = offered(await this.#turnToolsFor(binding));
-    const agentTools = offered(await this.#options.agentTools(binding.authority, this.#browser(undefined)));
+    const agentTools = offered(await this.#options.agentTools(binding.authority));
     const state: PiAgentState = {
       version: 1,
       authority: binding.authority,
@@ -2228,7 +2444,7 @@ export class PiConversationRuntime {
     this.#state ??= await this.#options.storage.get<PiAgentState>(PI_AGENT_STATE_KEY);
     // The agent tools are offered fresh at every attempt, so a task started where no orchestrator turn
     // binds here (a desktop's chat) gets tools added since this conversation's last bind.
-    const offered = await this.#options.agentTools(attempt.authority, this.#browser(undefined));
+    const offered = await this.#options.agentTools(attempt.authority);
     const agentTools = offered.filter((tool) => !STELLA_HARNESS_TOOL_NAMES.has(tool.name)).map(toolSpec);
     if (!this.#state) {
       const state: PiAgentState = {

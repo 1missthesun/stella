@@ -46,7 +46,7 @@ export type SandboxAttachment = Readonly<{
   }): Promise<AttachedToolResponse>;
   control(args: {
     sandboxId: string;
-    control: "boot_report" | "quiesce";
+    control: "boot_report" | "quiesce" | "code_status";
     turnId: string;
     attemptGeneration: number;
     linkedPaths?: readonly string[];
@@ -714,7 +714,7 @@ export const createAgentSandboxAttachment = (
           version: ATTACHED_TOOL_PROTOCOL_VERSION,
           turnId: args.turnId,
           attemptGeneration: args.attemptGeneration,
-          control: "boot_report",
+          control: args.control,
         }),
       );
       if (response.status === "failed") {

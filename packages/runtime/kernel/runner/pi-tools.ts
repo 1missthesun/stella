@@ -107,13 +107,8 @@ const codeOnly = (agentType: PiToolAgentType, tool: ToolMetadata): boolean =>
       workerCodeOnly(agentType, tool),
   ) && !toolRequiresExplicitApproval(tool.approval);
 
-const codeDescription = (agentType: PiToolAgentType, tool: ToolMetadata): string =>
-  agentType === "orchestrator"
-    ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION
-    : workerCodeMode(agentType)
-      ? WORKER_CODE_DESCRIPTION
-      : // TODO(cloud code jobs): only a cloud worker still gets the full code tool's description.
-        tool.description;
+const codeDescription = (agentType: PiToolAgentType): string =>
+  agentType === "orchestrator" ? CODE_TOOL_ORCHESTRATOR_DESCRIPTION : WORKER_CODE_DESCRIPTION;
 
 export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
   const offeredCache = new Map<string, CachedOfferedEntry>();
@@ -178,7 +173,7 @@ export const createRunnerPiTools = (context: RunnerContext): RunnerPiTools => {
         name: tool.name,
         description:
           tool.name === CODE_TOOL_NAME
-            ? `${codeDescription(agentType, tool)}${codeSuffix}`
+            ? `${codeDescription(agentType)}${codeSuffix}`
             : tool.description,
         parameters: tool.parameters,
         ...(tool.replay ? { replay: tool.replay } : {}),

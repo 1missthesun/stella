@@ -4,7 +4,10 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as Deferred from "effect/Deferred";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import {
   createAttachedToolHost,
   type AttachedWorkspaceToolHost,
@@ -17,6 +20,7 @@ import {
 } from "@stella/runtime/kernel/tools/types.js";
 import type { TurnBrokerInput } from "@stella/contracts/turn-credential-broker";
 import {
+  ATTACHED_CODE_TOOL_NAME,
   ATTACHED_TOOL_MAX_DELIVERED_FILES,
   ATTACHED_TOOL_MAX_IMAGES,
   ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -32,9 +36,22 @@ import {
   parseAttachedToolRequest,
   type AttachedToolControlResponse,
   type AttachedToolResponse,
+  PI_AGENT_TOOL_PATH,
+  type PiAgentToolRequest,
+  type PiAgentToolResponse,
   type SerializedAgentToolResult,
   type SerializedAuthorizedImage,
 } from "./attached-tool-protocol.js";
+import { attachCodeKeeper, type CodeKeeperClient } from "./code-keeper-client.js";
+import {
+  backgroundWakers,
+  backgroundWorkOf,
+  type AgentToolReply,
+  type PostReply,
+} from "./code-keeper-protocol.js";
+import type { AgentBackgroundWork, CodeWakeAccess } from "./code-wake-protocol.js";
+import { cloudGeneralToolNames } from "./cloud-general-tools.js";
+import { CODE_AGENT_TOOLS } from "@stella/contracts/worker-code-mode";
 import {
   hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
@@ -81,6 +98,12 @@ export type AttachedToolHostInput = Readonly<{
   }>;
   httpPort?: number;
   httpToken?: string;
+  /**
+   * A code-mode worker's run (a Pi conversation's task): its `code` runs in the thread's code keeper, whose background
+   * work wakes the thread through `codeWake` when it ends.
+   */
+  conversationId?: string;
+  codeWake?: CodeWakeAccess;
 }>;
 
 // How long quiesce waits, after canceling the running tools, for every
@@ -173,6 +196,13 @@ export const parseAttachedToolHostInput = (
       ? row.httpPort
       : undefined;
   const httpToken = boundedText(row.httpToken, 256) ? row.httpToken : undefined;
+  const codeWake = row.codeWake as { url?: unknown; capability?: unknown } | undefined;
+  const codeMode =
+    boundedText(row.conversationId, 256) &&
+    Boolean(codeWake) &&
+    typeof codeWake === "object" &&
+    boundedText(codeWake?.url, 2_048) &&
+    boundedText(codeWake?.capability, 4_096);
   return {
     turnId: row.turnId,
     attemptGeneration: Number(row.attemptGeneration),
@@ -186,6 +216,12 @@ export const parseAttachedToolHostInput = (
       capability: world.capability,
     },
     ...(httpPort !== undefined && httpToken ? { httpPort, httpToken } : {}),
+    ...(codeMode
+      ? {
+          conversationId: row.conversationId as string,
+          codeWake: { url: codeWake!.url as string, capability: codeWake!.capability as string },
+        }
+      : {}),
   };
 };
 
@@ -367,13 +403,25 @@ export const createAttachedToolDispatcher = (args: {
     linkedPaths: readonly string[],
   ) => Promise<AttachedToolHostReport>;
   settleMs: number;
+  /**
+   * A code-mode worker's code keeper: its wakers for the run's end, and, once the run's calls have settled, detaching
+   * it, which says what background work carries on (and so holds the container).
+   */
+  codeKeeper?: Readonly<{
+    wakers(): Promise<readonly string[]>;
+    detach(): Promise<AgentBackgroundWork | undefined>;
+  }>;
 }): AttachedToolDispatcher => {
   let closing = false;
   const admission: AttachedToolAdmission = { open: () => !closing };
   const admitted = new Set<Promise<unknown>>();
   let quiescing:
     | Promise<
-        | Readonly<{ settled: true; report: AttachedToolHostReport }>
+        | Readonly<{
+            settled: true;
+            report: AttachedToolHostReport;
+            background: AgentBackgroundWork | undefined;
+          }>
         | Readonly<{ settled: false; running: number }>
       >
     | undefined;
@@ -545,6 +593,13 @@ export const createAttachedToolDispatcher = (args: {
         error: "This request does not belong to the attached turn.",
       };
     }
+    if (request.control === "code_status") {
+      return {
+        version: ATTACHED_TOOL_PROTOCOL_VERSION,
+        status: "code_status",
+        wakers: args.codeKeeper ? await args.codeKeeper.wakers() : [],
+      };
+    }
     if (request.control === "boot_report") {
       return {
         version: ATTACHED_TOOL_PROTOCOL_VERSION,
@@ -562,9 +617,15 @@ export const createAttachedToolDispatcher = (args: {
       });
       const running = await settle();
       if (running > 0) return { settled: false, running } as const;
+      // The keeper's background work carries on past this run; what it writes later syncs with a later run.
+      const background = await args.codeKeeper?.detach().catch((error: unknown) => {
+        console.error(`code keeper detach failed: ${asError(error).message}`);
+        return undefined;
+      });
       return {
         settled: true,
         report: await args.reconcile(request.linkedPaths),
+        background,
       } as const;
     })());
     if (!outcome.settled) {
@@ -580,6 +641,7 @@ export const createAttachedToolDispatcher = (args: {
       status: "quiesced",
       deliveredFiles: outcome.report.deliveredFiles,
       worldSync: takeWorldSyncTiming(),
+      ...(outcome.background ? { background: outcome.background } : {}),
     };
   };
 
@@ -616,6 +678,92 @@ export const runAttachedToolHost = (
 
       const workspaceRoot = WORLD_ROOT;
       const workspaceStateDir = toolStateDir(workspaceRoot);
+
+      // A code-mode worker's `code` runs in its thread's code keeper, which outlives this run: cells that yield become
+      // background jobs that wake the thread when they end. The keeper's agent tools and the conversation's own
+      // tools run in the conversation, reached through the turn broker.
+      const codeMode = input.conversationId !== undefined && input.codeWake !== undefined;
+      const conversationTool = async (
+        request: PiAgentToolRequest,
+      ): Promise<PiAgentToolResponse> => {
+        const response = await postJson(PI_AGENT_TOOL_PATH, request);
+        const body = (await response
+          .json()
+          .catch(() => null)) as PiAgentToolResponse | null;
+        if (!body || typeof body.ok !== "boolean") {
+          throw new Error(
+            `Your conversation didn't answer (${response.status}).`,
+          );
+        }
+        return body;
+      };
+      type OpenKeeper = { client: CodeKeeperClient; allowedToolNames: string[] };
+      let keeper: Promise<OpenKeeper> | undefined;
+      let keeperOpened: OpenKeeper | undefined;
+      const openKeeper = (): Promise<OpenKeeper> =>
+        (keeper ??= (async () => {
+          const listed = await conversationTool({
+            turnId: input.turnId,
+            op: "list",
+          }).catch((error: unknown) => {
+            console.error(
+              `conversation tools unlisted: ${asError(error).message}`,
+            );
+            return null;
+          });
+          const remoteTools =
+            listed?.ok && "tools" in listed ? [...listed.tools] : [];
+          const client = await attachCodeKeeper({
+            threadId: input.threadId,
+            conversationId: input.conversationId!,
+            turnId: input.turnId,
+            ...(input.codeWake ? { wake: input.codeWake } : {}),
+            remoteTools: remoteTools.map((tool) => ({ ...tool })),
+            answer: async (rpc) => {
+              if (rpc.op === "post") {
+                const response = await postJson(rpc.route, rpc.body);
+                return {
+                  status: response.status,
+                  text: await response.text(),
+                } satisfies PostReply;
+              }
+              const replied = await conversationTool({
+                turnId: input.turnId,
+                op: "call",
+                kind: rpc.op === "agent-tool" ? "agent" : "remote",
+                callId: rpc.callId,
+                name: rpc.name,
+                args: rpc.args,
+              });
+              if (!replied.ok) {
+                return { text: replied.error, isError: true } satisfies AgentToolReply;
+              }
+              return "text" in replied
+                ? ({ text: replied.text, isError: replied.isError } satisfies AgentToolReply)
+                : ({ text: `${rpc.name} gave no answer.`, isError: true } satisfies AgentToolReply);
+            },
+          });
+          keeperOpened = {
+            client,
+            allowedToolNames: [
+              ...new Set([
+                ...cloudGeneralToolNames(),
+                ...CODE_AGENT_TOOLS,
+                ...remoteTools.map((tool) => tool.name),
+              ]),
+            ],
+          };
+          return keeperOpened;
+        })().catch((error: unknown) => {
+          keeper = undefined;
+          throw asError(error);
+        }));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => keeperOpened?.client.close()),
+      );
+      // Attached at once, so a fresh keeper reports background work a restart stopped without waiting for a call.
+      if (codeMode) void openKeeper().catch(() => undefined);
+      const keeperCalls = new Set<Fiber.Fiber<ToolResult, Error>>();
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
       let bootNoticesDelivered = false;
       const driveReady = (async () => {
@@ -697,6 +845,42 @@ export const runAttachedToolHost = (
 
       const calls = new Map<string, CallState>();
 
+      const runCode = async (
+        toolCallId: string,
+        params: Record<string, unknown>,
+      ): Promise<ToolResult> => {
+        if (!codeMode) {
+          return { error: "code runs only for a task's workspace." };
+        }
+        const { client, allowedToolNames } = await openKeeper();
+        // Quiesce interrupts it, which aborts the keeper's call (the cell carries on as a background job).
+        const fiber = Effect.runFork(
+          Effect.tryPromise({
+            try: (signal) =>
+              client.call(
+                toolCallId,
+                ATTACHED_CODE_TOOL_NAME,
+                params,
+                { ...context, allowedToolNames, requestId: toolCallId },
+                signal,
+              ),
+            catch: asError,
+          }),
+        );
+        keeperCalls.add(fiber);
+        try {
+          const exit = await Effect.runPromise(Fiber.await(fiber));
+          if (Exit.isSuccess(exit)) return exit.value;
+          return {
+            error: Cause.hasInterrupts(exit.cause)
+              ? "This agent's workspace is closing, so that code call stopped."
+              : asError(Cause.squash(exit.cause)).message,
+          };
+        } finally {
+          keeperCalls.delete(fiber);
+        }
+      };
+
       const execute = async (
         key: string,
         toolCallId: string,
@@ -706,6 +890,7 @@ export const runAttachedToolHost = (
       ): Promise<SerializedAgentToolResult> => {
         calls.set(key, { kind: "running" });
         const syncAtBoundary =
+          toolName === ATTACHED_CODE_TOOL_NAME ||
           isShellCommandToolName(toolName) ||
           toolName === "write_stdin" ||
           toolName === "Read" ||
@@ -754,14 +939,17 @@ export const runAttachedToolHost = (
         }
         let result: ToolResult;
         try {
-          result = await toolHost.executeTool(
-            canonicalAttachedToolName(toolName),
-            params,
-            {
-              ...context,
-              requestId: toolCallId,
-            },
-          );
+          result =
+            toolName === ATTACHED_CODE_TOOL_NAME
+              ? await runCode(toolCallId, params)
+              : await toolHost.executeTool(
+                  canonicalAttachedToolName(toolName),
+                  params,
+                  {
+                    ...context,
+                    requestId: toolCallId,
+                  },
+                );
         } catch (error) {
           let notice = "";
           if (syncAtBoundary) {
@@ -947,13 +1135,31 @@ export const runAttachedToolHost = (
         bootNotices: takeBootNotices,
         calls,
         execute,
-        cancel: () => toolHost.shutdown(),
+        cancel: async () => {
+          for (const fiber of keeperCalls) Effect.runFork(Fiber.interrupt(fiber));
+          await toolHost.shutdown();
+        },
         reconcile: async (linkedPaths) => {
           const report = await reconcile(linkedPaths);
           await Effect.runPromise(Deferred.succeed(done, report));
           return report;
         },
         settleMs: QUIESCE_SETTLE_MS,
+        ...(codeMode
+          ? {
+              codeKeeper: {
+                wakers: async () =>
+                  keeperOpened
+                    ? backgroundWakers(await keeperOpened.client.status())
+                    : [],
+                detach: async () => {
+                  const opened = keeperOpened;
+                  if (!opened) return undefined;
+                  return backgroundWorkOf(await opened.client.detach());
+                },
+              },
+            }
+          : {}),
       });
 
       const serve = async (socket: Socket): Promise<void> => {

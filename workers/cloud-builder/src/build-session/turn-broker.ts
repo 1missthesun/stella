@@ -1062,6 +1062,8 @@ const handleBrokerLocalRequest = async (
     return brokerFailure(400);
   }
   const body = decoded as Record<string, unknown>;
+  // Only a Pi conversation serves its tools to its workers' code keepers; a container turn runs them itself.
+  if (target.kind === "agent-tool") return brokerFailure(403);
   try {
     if (target.kind === "search") {
       return await serveTurnSearchRequest(host.env, turn, body);

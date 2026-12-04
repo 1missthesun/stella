@@ -201,9 +201,10 @@ export function stellaPromptExtension(sources: StellaContextSources, imageBudget
         const agent = await role(input, context);
         if (workerCodeMode(agent.agentType)) {
           const historyOn = (await sources.codeHistory?.(agent.agentType, context)) ?? false;
-          return renderPreambleCached(WORKER_PROMPT, WORKER_PROMPT_TOOLS, historyOn, false);
+          const contract = renderPreambleCached(WORKER_PROMPT, WORKER_PROMPT_TOOLS, historyOn, false);
+          const guidance = (await sources.workerGuidance?.(context))?.trim();
+          return guidance ? `${contract}\n\n${guidance}` : contract;
         }
-        // TODO(cloud code jobs): only the cloud still renders general.md for a worker; it goes with the host gate.
         const source = await sources.agentPrompt(promptIdFor(agent), context);
         if (source === undefined) return undefined;
         const memoryOn = agent.agentType === "orchestrator" && (await memory(input, context)).enabled;

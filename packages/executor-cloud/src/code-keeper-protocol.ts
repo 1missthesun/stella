@@ -8,7 +8,12 @@ import {
   type ToolResult,
 } from "@stella/runtime/kernel/tools/types.js";
 import { CLOUD_HOST_STATE } from "./cloud-process-isolation.js";
-import type { CodeWakeAccess } from "./code-wake-protocol.js";
+import {
+  BACKGROUND_WORK_COMMAND_CHARS,
+  BACKGROUND_WORK_COMMANDS_MAX,
+  type AgentBackgroundWork,
+  type CodeWakeAccess,
+} from "./code-wake-protocol.js";
 
 /**
  * The code keeper: one long-lived process per cloud agent thread in its container. It owns the thread's `code` kernel
@@ -85,6 +90,8 @@ export type CodeKeeperRequest =
       conversationId: string;
       turnId: string;
       wake?: CodeWakeAccess;
+      /** Tools the attached turn's conversation runs itself, offered to cells as `tools.<name>` while it is attached. */
+      remoteTools?: RemoteToolSpec[];
     }
   | { t: "call"; id: string; name: string; params: Record<string, unknown>; context: ToolContext }
   | { t: "abort"; id: string }
@@ -95,9 +102,13 @@ export type CodeKeeperRequest =
   /** The thread was stopped: stop its background work. */
   | { t: "stop" };
 
+export type RemoteToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+
 export type CodeKeeperRpc =
   | { op: "post"; route: string; body: unknown }
-  | { op: "agent-tool"; name: string; args: Record<string, unknown>; callId: string };
+  | { op: "agent-tool"; name: string; args: Record<string, unknown>; callId: string }
+  /** One of the attach's `remoteTools`, called from a cell. */
+  | { op: "remote-tool"; name: string; args: Record<string, unknown>; callId: string };
 
 export type CodeKeeperEvent =
   | { t: "attached"; fresh: boolean }
@@ -173,6 +184,27 @@ export const frameReader = (onFrame: (frame: unknown) => void): ((chunk: Buffer)
 const clip = (text: string) => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > 100 ? `${line.slice(0, 100)}…` : line;
+};
+
+/**
+ * The background work a detached keeper carries on with, as the run's result reports it: outstanding work (still
+ * running, or ended with its wake not yet accepted) holds the container. None when nothing is outstanding.
+ */
+export const backgroundWorkOf = (work: KeeperBackground): AgentBackgroundWork | undefined => {
+  const outstanding = work.running.length + work.ended.length;
+  if (outstanding === 0 || !work.restartEventId || work.incarnation === undefined || work.revision === undefined) {
+    return undefined;
+  }
+  return {
+    running: outstanding,
+    // Already redacted by the keeper.
+    commands: work.running
+      .slice(0, BACKGROUND_WORK_COMMANDS_MAX)
+      .map((item) => item.command.replace(/\s+/gu, " ").trim().slice(0, BACKGROUND_WORK_COMMAND_CHARS)),
+    restartEventId: work.restartEventId,
+    incarnation: work.incarnation,
+    revision: work.revision,
+  };
 };
 
 /** What can still wake a thread with background work, in the words the desktop uses for its wakers. */

@@ -1,5 +1,5 @@
 import { modelUnavailableText } from "@stella/contracts/gateway/model-unavailable";
-import { WORKER_MODEL_TOOLS, workerCodeModeHost } from "@stella/contracts/worker-code-mode";
+import { WORKER_MODEL_TOOLS } from "@stella/contracts/worker-code-mode";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ModelThinkingLevel, TextContent } from "@earendil-works/pi-ai";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
@@ -2006,8 +2006,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         ],
       },
       // A worker runs in code mode: its model is offered `code` and `send_message`.
-      // TODO(cloud code jobs): only the cloud still gives a worker the full tool list; that goes with the host gate.
-      ...(workerCodeModeHost() ? { modelTools: workerModelTools() } : {}),
+      modelTools: workerModelTools(),
     });
     const role = await tx.doc(StellaAgentDoc, child.id);
     role.agentType = "general";
@@ -2474,14 +2473,10 @@ export function stellaAgents(host: StellaAgentsHost) {
       const role = await api.snapshot(StellaAgentDoc, api.conversationId, context);
       if (role?.agentType !== "general") return undefined;
       const stored = (await api.snapshot(AgentDoc, api.conversationId, context))?.modelTools;
-      const codeModeList = Array.isArray(stored) && sameNames(stored, WORKER_MODEL_TOOLS);
-      const codeMode = workerCodeModeHost();
-      // TODO(cloud code jobs): a host without code mode (the cloud) clears the list for a worker that moved here from
-      // one with it, leaving any other filter alone; that direction goes with the host gate.
-      if (codeMode ? codeModeList : !codeModeList) return undefined;
+      if (Array.isArray(stored) && sameNames(stored, WORKER_MODEL_TOOLS)) return undefined;
       await boundHarness
         ?.commit(async (tx) => {
-          await configure(tx, api.conversationId, { modelTools: codeMode ? workerModelTools() : null });
+          await configure(tx, api.conversationId, { modelTools: workerModelTools() });
           return undefined;
         }, context)
         .catch((error: unknown) => console.warn("[stella-agents] matching a task's tools to code mode failed", error));

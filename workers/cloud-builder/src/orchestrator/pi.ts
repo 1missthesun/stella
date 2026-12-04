@@ -1,5 +1,4 @@
 import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
-import type { IntegrationConnection } from "@stella/contracts/backend/integrations";
 import { Effect } from "effect";
 import { AGENT_STOP_WIRE_REASON, AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
 import { UNLISTED_SCHEDULES_WAKER, waitingResultJson } from "@stella/contracts/agent-waiting";
@@ -80,32 +79,21 @@ import {
   type PiThreadSteer,
   type PiThreadSteerResult,
 } from "../cloud-agent-dispatch.js";
-import {
-  type CloudCodeSourceAgentTool,
-  createCloudCodeAgentTool,
-} from "../cloud-code-tool.js";
+import type { CloudCodeSourceAgentTool } from "../cloud-code-tool.js";
 import type { CloudBrowserClient } from "../cloud-browser.js";
 import { createCloudWebTool } from "../cloud-web-tool.js";
 import { ownerMemoryWorld, readWorldStellaText } from "../world-memory.js";
 import { RULES_MEMORY_RELATIVE_PATH } from "@stella/node-shared/memory/memory-layout.js";
 import { createCloudImageGenTool } from "../cloud-image-gen-tool.js";
 import { createCloudVideoGenTool } from "../cloud-video-gen-tool.js";
-import { createCloudViewTool } from "../cloud-view-tool.js";
-import { createCloudDriveTool } from "../cloud-drive-tool.js";
-import { renderCloudViewShot } from "../cloud-view-shot.js";
 import { createCloudScheduleTools } from "../cloud-schedule-tools.js";
 import { unwrapRpc } from "../owner-store/errors.js";
 import { sha256Hex } from "../hash.js";
-import {
-  CloudConnectorDirectory,
-  ownerMcpSource,
-  createCloudConnectClient,
-} from "../cloud-connect-client.js";
-import {
-  listIntegrationActions,
-  listIntegrationCatalog,
-} from "../integrations/catalog.js";
-import { withStellaGoogle } from "../integrations/google.js";
+import { WORKER_CODE_DESCRIPTION } from "@stella/contracts/worker-code-mode";
+import { CODE_TOOL_PARAMETERS, CODE_TOOL_REPLAY } from "@stella/runtime/kernel/tools/defs/code-def.js";
+
+/** A Pi worker's `code`: the worker contract's, with what Stella's cloud lacks. */
+const PI_WORKER_CODE_DESCRIPTION = `${WORKER_CODE_DESCRIPTION} In Stella's cloud there is no \`sky\` (computer use).`;
 import { sleepWithAbort } from "@stella/runtime/kernel/tools/effect-runtime.js";
 import { utf8Length } from "../conversation-types.js";
 import { localTurnId as makeLocalTurnId } from "../local-turn-protocol.js";
@@ -537,8 +525,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
               log("error", "pi_agent_idle_failed", { threadId: event.threadId, message: errorMessage(error) });
             });
           },
-          agentTools: (authority, browser, history, delivery) =>
-            this.createPiAgentTools(authority, browser, history, delivery),
+          agentTools: (authority, delivery) => this.createPiAgentTools(authority, delivery),
           ...(slack
             ? {}
             : {
@@ -2370,8 +2357,6 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       ownerGeneration: string;
       conversationId: string;
     },
-    browser: CloudBrowserClient | undefined,
-    history?: import("../cloud-code-tool.js").CloudHistoryClient,
     delivery?: import("../pi-runtime.js").PiAgentFileDelivery,
   ): Promise<CloudCodeSourceAgentTool[]> {
     const crewScope = await crewScopeForConversation(this.env, authority.conversationId);
@@ -2385,29 +2370,6 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         }),
       );
     const web = createCloudWebTool({ ownerInternal });
-    const connectors = new CloudConnectorDirectory({
-      source: isSlackConversationId(authority.conversationId)
-        ? SLACK_CONNECTOR_SOURCE
-        : withStellaGoogle(
-            {
-              catalog: () => listIntegrationCatalog(this.env),
-              actions: (args) => listIntegrationActions(this.env, args),
-              connections: async () =>
-                (await ownerInternal("integrations.connections", {})) as {
-                  connections: IntegrationConnection[];
-                },
-              run: (args) => ownerInternal("integrations.run", args),
-            },
-            async () =>
-              (await ownerInternal("integrations.googleRoutes", {})) as Record<
-                string,
-                "stella" | "composio"
-              >,
-          ),
-      ...(isSlackConversationId(authority.conversationId)
-        ? {}
-        : { mcp: ownerMcpSource(ownerInternal) }),
-    });
     const schedules = isSlackConversationId(authority.conversationId)
       ? []
       : createCloudScheduleTools({
@@ -2417,36 +2379,18 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           ownerInternal,
           ...(delivery?.threadId ? { threadId: delivery.threadId } : {}),
         });
-    // A task makes Stella Views as one on the desktop does: each good version is the user's (Apps or
-    // Views on every device) and Stella shows it in the chat by its slug. Slack threads can't draw views.
-    const threadId = delivery?.threadId;
-    const views = isSlackConversationId(authority.conversationId)
-      ? []
-      : [
-          createCloudViewTool({
-            turnId: `pi-agent:${threadId ?? "unbound"}`,
-            conversationId: authority.conversationId,
-            ownerInternal,
-            shoot: (view) => renderCloudViewShot(this.env, authority.ownerId, view),
-            task: {
-              ...(threadId ? { agentId: threadId } : {}),
-              agentTitle: async () =>
-                threadId
-                  ? (await this.ctx.storage.get<PiThreadRecord>(piThreadKey(threadId)))?.description
-                  : undefined,
-            },
-          }),
-        ];
-    // The account's Drive (list, fetch, delete, Recently deleted, restore), as Stella has it.
-    const drive = createCloudDriveTool({ ownerInternal });
-    const code = await createCloudCodeAgentTool({
-      loader: this.env.LOADER,
-      tools: [web, drive, ...views, ...schedules],
-      executionScope: `${authority.ownerGeneration}:${authority.conversationId}:pi-agents`,
-      connect: createCloudConnectClient(connectors),
-      ...(browser ? { browser } : {}),
-      ...(history ? { history } : {}),
-    });
+    // A worker's `code` runs in its thread's code keeper in its workspace container (`PiConversationRuntime`), which
+    // reaches the rest of these tools (`tools.<name>` in a cell) through the turn broker.
+    const code: CloudCodeSourceAgentTool = {
+      name: "code",
+      label: "code",
+      description: PI_WORKER_CODE_DESCRIPTION,
+      parameters: CODE_TOOL_PARAMETERS as unknown as CloudCodeSourceAgentTool["parameters"],
+      replay: CODE_TOOL_REPLAY,
+      execute: async () => {
+        throw new Error("code runs in this task's workspace.");
+      },
+    };
     const media = {
       ownerGeneration: authority.ownerGeneration,
       conversationId: authority.conversationId,
@@ -2462,7 +2406,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         await delivery.deliver(files);
       },
     };
-    return [code, web, drive, ...views, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
+    // Views and the Drive are the code keeper's own (`tools.view`, `tools.drive`), served by the turn broker.
+    return [code, web, createCloudImageGenTool(media), createCloudVideoGenTool(media), ...schedules];
   }
 
   protected async awaitPiBrowserHandoff(

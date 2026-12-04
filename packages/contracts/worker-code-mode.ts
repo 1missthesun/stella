@@ -7,25 +7,11 @@
  */
 export const WORKER_MODEL_TOOLS: readonly string[] = ["code", "send_message"];
 
-const codeModeHost = globalThis as { __stellaCodeModeHost?: boolean };
-
 /**
- * Called by a host that carries code mode end to end: it runs code jobs, wakes their tasks and keeps the restart
- * ledger. The desktop runtime does.
- *
- * TODO(cloud code jobs): the cloud agent adding background code jobs to the cloud executor removes this gate. Until
- * then the cloud keeps its workers on the full harness; every `TODO(cloud code jobs)` branch goes with it.
+ * Whether calls of this agent type run in code mode: a background worker's do, on every host (the desktop runtime,
+ * a cloud container turn, a cloud Pi conversation); the orchestrator's never.
  */
-export const enableWorkerCodeModeHost = (): void => {
-  codeModeHost.__stellaCodeModeHost = true;
-};
-
-/** Whether this process runs its background workers in code mode (see `enableWorkerCodeModeHost`). */
-export const workerCodeModeHost = (): boolean => codeModeHost.__stellaCodeModeHost === true;
-
-/** Whether calls of this agent type run in code mode: a background worker's do; the orchestrator's never. */
-export const workerCodeMode = (agentType: string | undefined): boolean =>
-  agentType === "general" && workerCodeModeHost();
+export const workerCodeMode = (agentType: string | undefined): boolean => agentType === "general";
 
 export const WORKER_CODE_DESCRIPTION =
   "Your one workspace tool: JavaScript (top-level await) in a persistent runtime on the computer you run on; `var` bindings persist between calls. " +

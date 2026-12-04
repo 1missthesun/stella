@@ -7,6 +7,7 @@ import { CLOUD_WORLD_CAPABILITY_PATH } from "@stella/executor-cloud/cloud-world-
 import { CLOUD_CODE_CONNECT_PATH } from "@stella/executor-cloud/cloud-code-connect-protocol";
 import { CLOUD_BROWSER_BROKER_PATH } from "@stella/executor-cloud/cloud-browser-broker-protocol";
 import { CLOUD_CLAUDE_LOGIN_BROKER_PATH } from "@stella/executor-cloud/claude-login-protocol";
+import { PI_AGENT_TOOL_PATH } from "@stella/executor-cloud/attached-tool-protocol";
 import {
   TURN_BROKER_AUTH_SCHEME,
   TURN_BROKER_HEADERS,
@@ -110,6 +111,7 @@ export type TurnBrokerTarget = {
     | "agent-message"
     | "code-connect"
     | "cloud-browser"
+    | "agent-tool"
     | "orchestrator-tool"
     | "orchestrator-events"
     | "claude-login"
@@ -489,6 +491,14 @@ export const validateTurnBrokerTarget = (
       maxBodyBytes: MAX_CONTROL_BODY_BYTES,
     };
   }
+  if (parsed.pathname === PI_AGENT_TOOL_PATH) {
+    return {
+      kind: "agent-tool",
+      method: "POST",
+      path: parsed.pathname,
+      maxBodyBytes: MAX_CALLBACK_BODY_BYTES,
+    };
+  }
   if (parsed.pathname === TURN_BROKER_CLOUD_BROWSER_PATH) {
     return {
       kind: "cloud-browser",
@@ -559,6 +569,8 @@ export const turnBrokerTargetMatchesEngine = (
   ) {
     return engine === "anthropic";
   }
+  // A Pi conversation's worker reaches its conversation's tools this way; a container turn runs them itself.
+  if (target.kind === "agent-tool") return engine !== "anthropic";
   return true;
 };
 

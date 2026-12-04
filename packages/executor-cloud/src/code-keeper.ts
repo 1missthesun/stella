@@ -19,7 +19,7 @@ import net from "node:net";
 import path from "node:path";
 import { CLOUD_BROWSER_HANDOFF_METHODS, CLOUD_BROWSER_METHODS } from "@stella/contracts/cloud-browser";
 import { CLOUD_TOOL_HOME } from "@stella/contracts/cloud-tool-home";
-import { enableWorkerCodeModeHost, registerCodeAgentToolBridge } from "@stella/contracts/worker-code-mode";
+import { registerCodeAgentToolBridge } from "@stella/contracts/worker-code-mode";
 import type { ReplConnectClient } from "@stella/runtime/kernel/connectors/connect-service.js";
 import {
   createBackgroundExitWake,
@@ -28,7 +28,8 @@ import {
 import { redactSecureValuesInText } from "@stella/runtime/kernel/shared/secure-value-redaction.js";
 import { createToolHost, type ToolHost } from "@stella/runtime/kernel/tools/host.js";
 import type { ShellExitSnapshot } from "@stella/runtime/kernel/tools/shell.js";
-import type { ToolResult } from "@stella/runtime/kernel/tools/types.js";
+import type { ToolDefinition } from "@stella/runtime/kernel/extensions/types.js";
+import { toolCallIdentity, type ToolResult } from "@stella/runtime/kernel/tools/types.js";
 import { CLOUD_DRIVE_CALL_PATH, type CloudDriveCallResponse } from "./cloud-drive-protocol.js";
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest, type CloudStepsResponse } from "./cloud-activity-protocol.js";
 import { createBrokerCloudBrowser, type BrokerCloudBrowser } from "./cloud-browser-client.js";
@@ -67,9 +68,6 @@ import { CODE_WAKE_TEXT_MAX_CHARS } from "./code-wake-protocol.js";
 import { resolveOfficeBinPath } from "./cloud-tool-workspace.js";
 import { ensureFingerprints, storeFingerprints } from "./secure-value-fingerprints.js";
 import { WORLD_ROOT } from "./workspace-paths.js";
-
-// This process runs code jobs, wakes their thread and keeps the restart ledger: its workers run in code mode.
-enableWorkerCodeModeHost();
 
 const socketPath = process.argv[2];
 if (!socketPath || !path.isAbsolute(socketPath)) {
@@ -690,6 +688,26 @@ const attach = async (
     host.onTaskShellsChanged(onBackgroundChanged);
   }
   if (request.wake) wakeAccess = request.wake;
+  // The conversation's own tools (a Pi conversation's schedules and media), each run by the attached turn.
+  if (request.remoteTools) {
+    host!.unregisterExtensionTools();
+    host!.registerExtensionTools(
+      request.remoteTools.map((spec): ToolDefinition => ({
+        name: spec.name,
+        description: spec.description,
+        parameters: spec.parameters,
+        execute: async (args, context) => {
+          const reply = (await rpc(live(`tools.${spec.name}`), {
+            op: "remote-tool",
+            name: spec.name,
+            args: (args ?? {}) as Record<string, unknown>,
+            callId: toolCallIdentity(context),
+          })) as AgentToolReply;
+          return reply.isError ? { error: reply.text } : { result: reply.text };
+        },
+      })),
+    );
+  }
   const previous = attached;
   if (previous) {
     endTurn(previous, "A newer turn of this agent took over.");

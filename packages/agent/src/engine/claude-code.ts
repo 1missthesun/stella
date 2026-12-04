@@ -1,5 +1,4 @@
 import type { Context } from "@earendil-works/chord/context";
-import { workerCodeModeHost } from "@stella/contracts/worker-code-mode";
 import { engineFailureMarkOf } from "@stella/contracts/engine-failure-marks";
 import {
   createAssistantMessageEventStream,
@@ -1130,8 +1129,7 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
       builtinsOff: binding.builtinsOff,
     });
     // A worker in code mode runs with no built-ins: everything goes through `code`.
-    // TODO(cloud code jobs): only the cloud still gives a worker the CLI's built-ins; that goes with the host gate.
-    if (binding.session.role === "worker" && workerCodeModeHost()) return { tools: set.tools, nativeTools: [] };
+    if (binding.session.role === "worker") return { tools: set.tools, nativeTools: [] };
     const nativeTools = flavor === CLAUDE_CODE_FLAVOR ? set.nativeTools.filter((name) => offered.has(name)) : set.nativeTools;
     return { tools: set.tools, nativeTools };
   };

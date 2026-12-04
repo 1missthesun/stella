@@ -16,6 +16,7 @@ import {
   type CodeKeeperRpc,
   type CodeWakeAccess,
   type KeeperBackground,
+  type RemoteToolSpec,
 } from "./code-keeper-protocol.js";
 
 const KEEPER_ENTRY = fileURLToPath(new URL("./code-keeper.ts", import.meta.url));
@@ -103,6 +104,8 @@ export const attachCodeKeeper = async (args: {
   conversationId: string;
   turnId: string;
   wake?: CodeWakeAccess;
+  /** Tools this turn's conversation runs itself, offered to cells as `tools.<name>` (served through `answer`). */
+  remoteTools?: RemoteToolSpec[];
   answer: (request: CodeKeeperRpc) => Promise<unknown>;
 }): Promise<CodeKeeperClient> => {
   const socket = await reachKeeper(args.threadId);
@@ -189,6 +192,7 @@ export const attachCodeKeeper = async (args: {
     conversationId: args.conversationId,
     turnId: args.turnId,
     ...(args.wake ? { wake: args.wake } : {}),
+    ...(args.remoteTools ? { remoteTools: args.remoteTools } : {}),
   });
   const { fresh } = await attached.catch((error: unknown) => {
     socket.destroy();

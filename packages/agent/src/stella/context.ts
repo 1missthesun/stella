@@ -29,4 +29,6 @@ export type StellaContextSources = {
   codeHistory?(agentType: StellaAgentRole["agentType"], context: Context): Promise<boolean>;
   /** The conversation's board (`boardContextBlock`), for the orchestrator; undefined when it is empty. */
   board?(context: Context): Promise<string | undefined>;
+  /** What a worker's prompt adds after the worker contract on this host (the cloud's workspace layout). */
+  workerGuidance?(context: Context): Promise<string | undefined>;
 };

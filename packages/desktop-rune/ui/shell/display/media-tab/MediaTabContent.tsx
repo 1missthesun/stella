@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@stella/contracts/desktop/display-payload";
 import { displayTabs } from "@/features/workspace-display/tab-store";
 import { fileViewer } from "@/features/workspace-display/file-viewer-store";
@@ -58,6 +58,92 @@ const RASTER_BUCKET_PT = 128;
 // Covers the default floating frame before its first layout; resizing/expanding asks for more.
 const INITIAL_RASTER_PT = 768;
 
+const IMAGE_ZOOM = 2;
+/** Pointer travel (points) past which a press on the image is a drag, not a click: the engine's click slop. */
+const PRESS_SLOP = 4;
+
+type Point = { x: number; y: number };
+const ORIGIN: Point = { x: 0, y: 0 };
+
+/**
+ * Click to zoom the image to `IMAGE_ZOOM` around the point pressed, click again to fit; drag to pan while zoomed.
+ * The pan is the image's offset from centre, kept to what keeps its edges outside the frame.
+ */
+function useClickZoom(resetKey: string) {
+  const [zoomed, setZoomed] = useState(false);
+  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
+  const [pan, setPan] = useState<Point>(ORIGIN);
+  const [panning, setPanning] = useState(false);
+  const frame = useRef({ w: 0, h: 0 });
+  const shown = useRef({ w: 0, h: 0 });
+  const pressAt = useRef<Point | null>(null);
+  const panFrom = useRef<Point>(ORIGIN);
+  const panNow = useRef<Point>(ORIGIN);
+
+  useEffect(() => {
+    setZoomed(false);
+    setPan(ORIGIN);
+    setPanning(false);
+    panNow.current = ORIGIN;
+  }, [resetKey]);
+
+  const clamp = (p: Point): Point => {
+    const maxX = Math.max(0, (shown.current.w * IMAGE_ZOOM - frame.current.w) / 2);
+    const maxY = Math.max(0, (shown.current.h * IMAGE_ZOOM - frame.current.h) / 2);
+    return { x: Math.max(-maxX, Math.min(maxX, p.x)), y: Math.max(-maxY, Math.min(maxY, p.y)) };
+  };
+  const moveTo = (p: Point) => {
+    panNow.current = p;
+    setPan(p);
+  };
+
+  const toggle = () => {
+    if (zoomed) {
+      setZoomed(false);
+      moveTo(ORIGIN);
+      return;
+    }
+    const at = pressAt.current;
+    pressAt.current = null;
+    const { w, h } = frame.current;
+    moveTo(at ? clamp({ x: (w / 2 - at.x) * (IMAGE_ZOOM - 1), y: (h / 2 - at.y) * (IMAGE_ZOOM - 1) }) : ORIGIN);
+    setZoomed(true);
+  };
+
+  /** Returns whether the gesture travelled far enough to be a drag. */
+  const drag = (d: { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number }): boolean => {
+    const moved = Math.abs(d.dx) > PRESS_SLOP || Math.abs(d.dy) > PRESS_SLOP;
+    if (d.phase === "start") {
+      pressAt.current = { x: d.x, y: d.y };
+      panFrom.current = panNow.current;
+      return false;
+    }
+    if (zoomed && moved) {
+      if (!panning) setPanning(true);
+      moveTo(clamp({ x: panFrom.current.x + d.dx, y: panFrom.current.y + d.dy }));
+    }
+    if (d.phase === "end") {
+      setPanning(false);
+      if (moved) pressAt.current = null;
+    }
+    return moved;
+  };
+
+  return {
+    zoomed,
+    pan,
+    panning,
+    toggle,
+    drag,
+    rasterPt: frameBucket * (zoomed ? IMAGE_ZOOM : 1),
+    onFrameSize: (s: { w: number; h: number }) => {
+      frame.current = s;
+      if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
+    },
+    onImageSize: (s: { w: number; h: number }) => (shown.current = s),
+  };
+}
+
 function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt?: string; onSwipe: (direction: "next" | "previous") => void }) {
   const t = useT();
   const tk = useTokens();
@@ -67,59 +153,16 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
   // The viewer shows one image per item; a set's images are separate items it steps through.
   const active = files[0];
   const path = filePaths[0] ?? "";
-  const zoom = useImageZoom(path);
-  const zoomed = zoom.view.scale > 1;
-  const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
-  // The picture is decoded at the frame's size (in 128 pt steps), and at the deepest zoom's once zoomed,
-  // rather than at its full resolution.
-  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
-  const onFrame = (s: { w: number; h: number }) => {
-    zoom.onFrame(s);
-    if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
-  };
   const stageTop = phoneViewer ? insets.safeTop + 6 : 0;
   const stageBottom = phoneViewer ? insets.mediaBottom : 0;
   return (
     <col grow={1} minH={0} w="full" align="center" pt={stageTop} pb={stageBottom} layout={phoneViewer ? 0.24 : undefined}>
       {active ? (
-        <box
-          id={`media-image-${path}`}
-          role="img"
-          label={prompt ?? filenameOf(path)}
-          title={t("shell.display.media.zoom")}
-          grow={1}
-          minH={0}
-          w="full"
-          clip={phoneViewer ? 0 : 6}
-          center
-          cursor={zoomed ? "grab" : "default"}
-          onSize={onFrame}
-          onDoublePress={handleDoublePress}
-          onMagnify={zoom.onMagnify}
-          onDrag={(d) => {
-            if (zoom.onDrag(d) || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
-            onSwipe(d.dx < 0 ? "next" : "previous");
-          }}
-        >
-          <image
-            key={active.url}
-            src={active.url}
-            fit="contain"
-            maxRasterPt={frameBucket * (zoomed ? ZOOM_MAX : 1)}
-            w={phoneViewer ? "full" : undefined}
-            h={phoneViewer ? "full" : undefined}
-            maxW="full"
-            maxH="full"
-            selfAlign="center"
-            radius={phoneViewer ? 0 : 6}
-            onSize={zoom.onImage}
-            scale={zoom.view.scale}
-            x={zoom.view.x}
-            y={zoom.view.y}
-            motion={ZOOM_GLIDE}
-            instant={zoom.live}
-          />
-        </box>
+        phoneViewer ? (
+          <PhoneImageFrame url={active.url} path={path} label={prompt ?? filenameOf(path)} onSwipe={onSwipe} />
+        ) : (
+          <DesktopImageFrame url={active.url} path={path} label={prompt ?? filenameOf(path)} onSwipe={onSwipe} />
+        )
       ) : missing[0] ? (
         <EmptyState motif="unavailable" title={t("shell.display.media.imageUnavailable")} body={missingMessages[0] ?? `${filenameOf(path)} was moved or deleted.`} />
       ) : error ? (
@@ -132,6 +175,106 @@ function ImageView({ filePaths, prompt, onSwipe }: { filePaths: string[]; prompt
     </col>
   );
 }
+
+/** The desktop's picture (master): click to zoom around the point, click again to fit, drag to pan. */
+function DesktopImageFrame({ url, path, label, onSwipe }: { url: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
+  const t = useT();
+  const zoom = useClickZoom(path);
+  return (
+    <box
+      id={`media-image-${path}`}
+      role="img"
+      label={label}
+      title={t("shell.display.media.zoom")}
+      grow={1}
+      minH={0}
+      w="full"
+      clip={6}
+      center
+      cursor={zoom.zoomed ? (zoom.panning ? "grabbing" : "grab") : "zoomIn"}
+      onSize={zoom.onFrameSize}
+      onPress={zoom.toggle}
+      onDrag={(d) => {
+        const zoomed = zoom.zoomed;
+        if (!zoom.drag(d) || zoomed || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
+        onSwipe(d.dx < 0 ? "next" : "previous");
+      }}
+    >
+      <image
+        key={url}
+        src={url}
+        fit="contain"
+        maxRasterPt={zoom.rasterPt}
+        maxW="full"
+        maxH="full"
+        selfAlign="center"
+        radius={6}
+        onSize={zoom.onImageSize}
+        scale={zoom.zoomed ? IMAGE_ZOOM : 1}
+        x={zoom.pan.x}
+        y={zoom.pan.y}
+        motion={{ dur: 0.22 }}
+        instant={zoom.panning}
+      />
+    </box>
+  );
+}
+
+/** The phone's picture: pinch and double-tap zoom (kit `useImageZoom`), edge to edge. */
+function PhoneImageFrame({ url, path, label, onSwipe }: { url: string; path: string; label: string; onSwipe: (direction: "next" | "previous") => void }) {
+  const t = useT();
+  const zoom = useImageZoom(path);
+  const zoomed = zoom.view.scale > 1;
+  const handleDoublePress = useCallback((at: { x: number; y: number }) => zoom.toggle(at), [zoom]);
+  // The picture is decoded at the frame's size (in 128 pt steps), and at the deepest zoom's once zoomed,
+  // rather than at its full resolution.
+  const [frameBucket, setFrameBucket] = useState(INITIAL_RASTER_PT);
+  const onFrame = (s: { w: number; h: number }) => {
+    zoom.onFrame(s);
+    if (s.w > 0 && s.h > 0) setFrameBucket(Math.ceil(Math.max(s.w, s.h) / RASTER_BUCKET_PT) * RASTER_BUCKET_PT);
+  };
+  return (
+    <box
+      id={`media-image-${path}`}
+      role="img"
+      label={label}
+      title={t("shell.display.media.zoom")}
+      grow={1}
+      minH={0}
+      w="full"
+      clip={0}
+      center
+      cursor={zoomed ? "grab" : "default"}
+      onSize={onFrame}
+      onDoublePress={handleDoublePress}
+      onMagnify={zoom.onMagnify}
+      onDrag={(d) => {
+        if (zoom.onDrag(d) || d.phase !== "end" || Math.abs(d.dx) < 80 || Math.abs(d.dx) < Math.abs(d.dy)) return;
+        onSwipe(d.dx < 0 ? "next" : "previous");
+      }}
+    >
+      <image
+        key={url}
+        src={url}
+        fit="contain"
+        maxRasterPt={frameBucket * (zoomed ? ZOOM_MAX : 1)}
+        w="full"
+        h="full"
+        maxW="full"
+        maxH="full"
+        selfAlign="center"
+        radius={0}
+        onSize={zoom.onImage}
+        scale={zoom.view.scale}
+        x={zoom.view.x}
+        y={zoom.view.y}
+        motion={ZOOM_GLIDE}
+        instant={zoom.live}
+      />
+    </box>
+  );
+}
+
 
 /** A video or audio whose surface is hidden stops playing, as the viewer pauses its media when it isn't shown. */
 function usePauseWhenHidden(id: string) {

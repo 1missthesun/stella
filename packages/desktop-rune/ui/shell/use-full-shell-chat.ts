@@ -37,6 +37,7 @@ import {
 import { showToast } from "@/ui/toast";
 import { useT, useTPlural } from "@/shared/i18n";
 import { platformCapabilities } from "@/platform/capabilities";
+import { onPhone } from "./phone";
 import {
   cancelHeldSend,
   dismissHeldSendNotice,
@@ -530,8 +531,12 @@ export function useFullShellChat({
   );
   const sendWhenSignedInRef = useRef(sendWithConsent);
   sendWhenSignedInRef.current = sendWithConsent;
+  // The phone app is built as a web bundle too, but signs in natively and sends signed out to Starter
+  // AI or its paired computer: only the website in a browser holds a signed-out send for its sign-in.
+  // A chat on a paired computer never waits for (or is routed to) an account.
+  const browserWebsite = platformCapabilities.website && !onPhone();
   const signedOutWebsite =
-    platformCapabilities.website && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
+    browserWebsite && !remoteChat && !cloudFeaturesEnabled && !cloudChatPaused && !isAccountScope(accountScope);
   // A message sent once someone signs in, from wherever the composer is by then (the account's chat):
   // the composer empties only if it still holds that message, and gets it back if it didn't go.
   const sendAfterSignIn = useCallback(
@@ -578,7 +583,7 @@ export function useFullShellChat({
       ? queueWhilePaused
       : signedOutWebsite ? holdSignedOutWebsiteSend : sendWithConsent;
   useEffect(() => {
-    if (!platformCapabilities.website || !cloudFeaturesEnabled || cloudSelectionUnconfirmed || !activeConversationId) return;
+    if (!browserWebsite || remoteChat || !cloudFeaturesEnabled || cloudSelectionUnconfirmed || !activeConversationId) return;
     dismissHeldSendNotice();
     // Back from a sign-in that left the page (Google): the message it held was staged for this tab.
     const staged = takeStagedSend();
@@ -587,7 +592,7 @@ export function useFullShellChat({
       return;
     }
     void retryHeldSend();
-  }, [activeConversationId, cloudFeaturesEnabled, cloudSelectionUnconfirmed, sendAfterSignIn]);
+  }, [activeConversationId, browserWebsite, cloudFeaturesEnabled, cloudSelectionUnconfirmed, remoteChat, sendAfterSignIn]);
   // Back signed out (the sign-in was left unfinished): the staged message goes back in the composer
   // to send again, never waiting unseen for a later sign-in.
   useEffect(() => {

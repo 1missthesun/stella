@@ -1,6 +1,6 @@
 import { useChatStorageMode, selectPrivateConversation } from "@/features/chat/services/chat-storage-preference";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { isChatCovered, onPhone, subscribeChatCovered } from "../../shell/phone";
+import { isChatCovered, onPhone, subscribeChatCovered, usePhoneSafeTop } from "../../shell/phone";
 import { ChatRuntimeProvider } from "@/context/chat-runtime";
 import { ChatMessageAlerts } from "@/features/chat-alerts/ChatMessageAlerts";
 import { UsageNudges } from "@/features/nudges/UsageNudges";
@@ -42,7 +42,8 @@ import { CloudStartupFailure } from "../../shell/CloudStartupFailure";
 import { SHELL_TOPBAR_HEIGHT } from "../../shell/metrics";
 import { TopInsetContext } from "../../shell/top-inset";
 import { lazyScreen, useLazyReady } from "../../kit/lazy";
-import { CoveredSurface } from "../../kit";
+import { CoveredSurface, IconButton, Icons } from "../../kit";
+import { useT } from "@/shared/i18n";
 import { Outlet, useNavigate, useRouter, useRouterState } from "../route-store";
 import { ChatColumn } from "../../chat/ChatColumn";
 import { SelfHostPairScreen } from "../../global/self-host/SelfHostPairScreen";
@@ -365,8 +366,31 @@ export function RootLayout() {
   );
   const shellIsLive =
     conversationId !== null || (!isOnChatRoute && isCloudConversationReady);
-  const wantsSignIn = authBootstrapStatus === "signed_out" && !isPrivate && !platformCapabilities.website;
+  // The website (and the phone, which is built like it) opens signed out on Starter AI. The phone signs
+  // in natively: its "Sign in" (`?dialog=auth`) shows its own screen (Apple, Google, email, pairing a
+  // computer or server) in place of the shell, as before the merge, and closing it goes back to Starter.
+  const phone = onPhone();
+  const signInAsked = useRouterState({ select: (s) => (s.location.search as { dialog?: string }).dialog === "auth" });
+  const phoneSignIn =
+    phone && signInAsked && (authBootstrapStatus === "signed_out" || authBootstrapStatus === "reauth_required");
+  const wantsSignIn =
+    phoneSignIn || (authBootstrapStatus === "signed_out" && !isPrivate && !platformCapabilities.website);
   const signInReady = useLazyReady(wantsSignIn, SignInScreen);
+  const phoneSignInShown = useRef(false);
+  useEffect(() => {
+    if (phoneSignIn) {
+      phoneSignInShown.current = true;
+      return;
+    }
+    if (!signInAsked) {
+      phoneSignInShown.current = false;
+      return;
+    }
+    // Signed in from it: the request is done, so the shell doesn't open the desktop's dialog for it.
+    if (!phoneSignInShown.current || authBootstrapStatus !== "ready") return;
+    phoneSignInShown.current = false;
+    void router.navigate({ to: ".", search: (prev: Record<string, unknown>) => ({ ...prev, dialog: undefined }) });
+  }, [authBootstrapStatus, phoneSignIn, router, signInAsked]);
   const shouldDismissLaunchSplash =
     shellIsLive ||
     Boolean(authBootstrapError) ||
@@ -391,6 +415,10 @@ export function RootLayout() {
 
   if (authBootstrapStatus === "needs_pairing") {
     return <SelfHostPairScreen />;
+  }
+
+  if (phoneSignIn) {
+    return signInReady ? <PhoneSignIn /> : null;
   }
 
   if (wantsSignIn) {
@@ -437,6 +465,27 @@ export function RootLayout() {
         ) : null}
         <RootChrome conversationId={conversationId} confirmedConversationId={confirmedConversationId} />
       </ChatRuntimeProvider>
+    </>
+  );
+}
+
+const PHONE_SIGN_IN_CLOSE_TOP = 6;
+const PHONE_SIGN_IN_CLOSE_LEFT = 12;
+
+/** The phone's own sign-in screen over everything, with a way back to Starter AI. */
+function PhoneSignIn() {
+  const t = useT();
+  const safeTop = usePhoneSafeTop();
+  const router = useRouter();
+  const close = useCallback(() => {
+    void router.navigate({ to: ".", search: (prev: Record<string, unknown>) => ({ ...prev, dialog: undefined }) });
+  }, [router]);
+  return (
+    <>
+      <SignInScreen />
+      <box id="phone-sign-in-close" fixed absolute={{ left: PHONE_SIGN_IN_CLOSE_LEFT, top: safeTop + PHONE_SIGN_IN_CLOSE_TOP }} raise={1}>
+        <IconButton icon={Icons.stella.X} label={t("common.close")} size={44} iconSize={20} round onPress={close} />
+      </box>
     </>
   );
 }
@@ -621,7 +670,8 @@ function RootChrome({ conversationId, confirmedConversationId }: {
 
       <WorkspaceStage ref={workspaceStageRef} />
 
-      <FullShellDialogs activeDialog={activeDialog ?? null} onDialogOpenChange={handleDialogOpenChange} />
+      {/* The phone signs in on its own screen (RootLayout), never the web dialog. */}
+      <FullShellDialogs activeDialog={phone && activeDialog === "auth" ? null : (activeDialog ?? null)} onDialogOpenChange={handleDialogOpenChange} />
       <SettingsDialogHost />
       <WhatsNewDialogHost />
       <FeedbackDialogHost />

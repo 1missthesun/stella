@@ -23,6 +23,7 @@ import {
   reportProducedFiles,
   type ProducedFileReport,
 } from "./produced-files.js";
+import type { DriveViewLink } from "./drive-view.js";
 
 
 type FileIdentity = {
@@ -40,6 +41,8 @@ const SAVE_MAX_FILES = 200;
 const INLINE_FLUSH_BYTES = 32 * 1024 * 1024;
 const COLLECT_BATCH = 8;
 const DELETE_MAX_FILES = 500;
+/** Deletions a turn sends from the Drive view's journal; the rest stay pending (and hidden) for the next turn. */
+const VIEW_DELETE_MAX_FILES = 5_000;
 const DELETE_BATCH = 100;
 const STAGE_BATCH = 25;
 const FILE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
@@ -171,23 +174,37 @@ export const writeBackDrive = async (options: {
   linked: readonly string[];
   post: (route: string, body: unknown) => Promise<Response>;
   fetchImpl?: typeof fetch;
+  /**
+   * The whole-Drive view (drive-view.ts): `driveRoot` is its store, holding only what the task changed, so every
+   * file in it is saved, links resolve against the view's own folder, and deletions come from its journal.
+   */
+  view?: { link: DriveViewLink; root: string };
 }): Promise<DriveWriteBack> => {
   const root = path.resolve(options.driveRoot);
   const owner = { uid: options.identity.uid, gid: options.identity.gid };
   const ledger = options.sync.ledger.files;
-  const current = await readDriveLedgerFiles({
-    workspaceRoot: root,
-    stateDir: options.stateDir,
-    owner,
-  });
+  const view = options.view;
+  const current = view
+    ? new Map<string, DriveLedgerEntry>()
+    : await readDriveLedgerFiles({
+        workspaceRoot: root,
+        stateDir: options.stateDir,
+        owner,
+      });
+  const journal = view ? await view.link.journal() : { bases: {}, deletions: {} };
+  const bases = new Map(Object.entries(journal.bases));
+  const known = new Map(options.sync.known);
+  for (const [drivePath, entry] of bases) known.set(drivePath, entry.updatedAt);
   const savedEntries = new Map<string, DriveLedgerEntry>();
   const removedEntries = new Set<string>();
   const reasons: string[] = [];
   const after = await walkDriveTree(root);
 
-  const linked = linkedDrivePaths(options.linked, root);
+  const linked = linkedDrivePaths(options.linked, view ? path.resolve(view.root) : root);
   const changed = [...after.files.entries()]
     .filter(([drivePath, identity]) => {
+      // Everything in the view's store is a change the Drive doesn't have yet.
+      if (view) return true;
       const prior = options.before.get(drivePath);
       return !prior || !sameIdentity(prior, identity);
     })
@@ -218,7 +235,11 @@ export const writeBackDrive = async (options: {
   const matchesLedger = (drivePath: string, size: number, sha256: string) =>
     [ledger.get(drivePath), current.get(drivePath)].some(
       (held) => held?.sizeBytes === size && held.sha256 === sha256,
-    );
+    ) ||
+    (() => {
+      const copied = bases.get(drivePath);
+      return Boolean(copied?.sha) && copied!.size === size && copied!.sha === sha256;
+    })();
 
   const inSync = new Map<string, number>();
   const savedPaths: string[] = [];
@@ -244,7 +265,7 @@ export const writeBackDrive = async (options: {
     const delivery = await reportProducedFiles({
       turnId: options.turnId,
       files,
-      known: options.sync.known,
+      known,
       post: options.post,
       batchPrefix: `writeback-${reports}-`,
     });
@@ -466,7 +487,12 @@ export const writeBackDrive = async (options: {
   }
 
   const deletions: Array<{ path: string; knownUpdatedAt: number }> = [];
-  for (const drivePath of options.before.keys()) {
+  for (const [drivePath, knownUpdatedAt] of Object.entries(journal.deletions)) {
+    if (deletions.length >= VIEW_DELETE_MAX_FILES) break;
+    if (validDrivePath(drivePath)) deletions.push({ path: drivePath, knownUpdatedAt });
+  }
+  const viewDeletionsLeft = Object.keys(journal.deletions).length - deletions.length;
+  for (const drivePath of view ? [] : options.before.keys()) {
     if (after.files.has(drivePath) || deletions.length >= DELETE_MAX_FILES) continue;
     const knownUpdatedAt =
       options.sync.known.get(drivePath) ?? ledger.get(drivePath)?.updatedAt;
@@ -478,6 +504,7 @@ export const writeBackDrive = async (options: {
     if (gone) deletions.push({ path: drivePath, knownUpdatedAt });
   }
   const deleted: string[] = [];
+  const answeredDeletions: string[] = [];
   for (let index = 0; index < deletions.length; index += DELETE_BATCH) {
     const group = deletions.slice(index, index + DELETE_BATCH);
     const answer = await options
@@ -500,13 +527,41 @@ export const writeBackDrive = async (options: {
     for (const drivePath of answer.deleted ?? []) {
       deleted.push(drivePath);
       removedEntries.add(drivePath);
+      answeredDeletions.push(drivePath);
     }
     for (const entry of answer.kept ?? []) {
       if (entry.reason) reasons.push(entry.reason);
+      if (entry.path) answeredDeletions.push(entry.path);
     }
   }
+  if (viewDeletionsLeft > 0) {
+    reasons.push(
+      `${viewDeletionsLeft} more deleted ${viewDeletionsLeft === 1 ? "file stays" : "files stay"} in the drive until the next turn saves.`,
+    );
+  }
 
-  if (savedEntries.size > 0 || removedEntries.size > 0) {
+  if (view) {
+    // Remote files the reply links show on its card as they are in the Drive.
+    const remoteLinked = linked.filter(
+      (drivePath) => !after.files.has(drivePath) && validDrivePath(drivePath),
+    );
+    if (remoteLinked.length > 0) {
+      const shown = await view.link.stat(remoteLinked.slice(0, CARD_MAX_FILES)).catch(() => []);
+      for (const file of shown) {
+        if (!file.inStore) inSync.set(file.path, file.size);
+      }
+    }
+    const evict = [...after.files.entries()].flatMap(([drivePath, identity]) =>
+      landed.has(drivePath) || (inSync.has(drivePath) && !unreadable.includes(drivePath))
+        ? [{ path: drivePath, size: identity.size, mtimeMs: identity.mtimeMs }]
+        : [],
+    );
+    await view.link.settle({ evict, finished: answeredDeletions }).catch((error) => {
+      console.error(`drive view settle failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  if (!view && (savedEntries.size > 0 || removedEntries.size > 0)) {
     await recordDriveWriteBack({
       workspaceRoot: root,
       stateDir: options.stateDir,

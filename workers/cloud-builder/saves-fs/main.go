@@ -353,7 +353,11 @@ func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int6
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == restoreProbeFlag {
+	if len(os.Args) > 1 && (os.Args[1] == restoreProbeFlag || os.Args[1] == driveProbeFlag) {
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "drive" {
+		runDrive(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {

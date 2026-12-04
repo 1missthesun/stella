@@ -53,6 +53,7 @@ import {
   worldDriveWorkspace,
   WORLD_ROOT,
 } from "./workspace-paths.js";
+import { driveViewMounted } from "./drive-view.js";
 import { ensureWorldBaseIndex } from "./world-sync.js";
 
 export type WarmSpareClaudeConfig = {
@@ -355,12 +356,16 @@ export const runWarmSpareCli = async (argv: readonly string[]): Promise<void> =>
   let toolFsReady = false;
   let worldIndexReady = false;
   await Promise.all([
-    prepareCloudToolFilesystem({
-      workspaceRoot,
-      workspaceStateDir,
-      driveStateDir: driveWorkspace.stateDir,
-      toolHome: CLOUD_TOOL_HOME,
-    })
+    driveViewMounted()
+      .then((viewMounted) =>
+        prepareCloudToolFilesystem({
+          workspaceRoot,
+          workspaceStateDir,
+          // The whole-Drive view keeps no state in the drive folder.
+          ...(viewMounted ? {} : { driveStateDir: driveWorkspace.stateDir }),
+          toolHome: CLOUD_TOOL_HOME,
+        }),
+      )
       .then(() => {
         toolFsReady = true;
       })

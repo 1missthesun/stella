@@ -3242,6 +3242,124 @@ const turnRead = async (
   return { ...turnEntry(row), bytes: new Uint8Array(await object.arrayBuffer()) };
 };
 
+/** One entry of a folder in a task's Drive view: a file, or a folder that holds at least one file. */
+export type DriveTreeEntry = {
+  name: string;
+  kind: "file" | "dir";
+  sizeBytes?: number;
+  updatedAt?: number;
+  /** Left out of a folder listing (dot names, unlisted device copies) yet still there when named. */
+  hidden?: true;
+};
+
+const TREE_PAGE_ROWS = 128;
+const TREE_MAX_ENTRIES = 1_000;
+const TREE_MAX_QUERIES = 64;
+
+/**
+ * The folder `path` of a task's Drive view, one level deep, in path order: its files and the folders under it (a
+ * folder is a path prefix, so each one is one entry however many files it holds; the next read starts past it). Pages
+ * by `after`, the `next` an earlier page returned.
+ */
+const turnTree = (
+  db: OwnerDbReader,
+  space: string,
+  raw: unknown,
+): { entries: DriveTreeEntry[]; next?: string } => {
+  const input = record(raw);
+  const folder = typeof input.path === "string" && input.path.trim() ? normalizeDrivePath(input.path) : "";
+  const base = folder ? `${folder}/` : "";
+  const limit = Math.min(
+    TREE_MAX_ENTRIES,
+    Math.max(1, Math.floor(finiteNumber(input.limit) ?? TREE_MAX_ENTRIES)),
+  );
+  let after =
+    typeof input.after === "string" && input.after.startsWith(base) && input.after.length > base.length
+      ? input.after.slice(0, MAX_PATH_LENGTH * 4)
+      : undefined;
+  const insideHidden = folder !== "" && isHiddenDrivePath(folder);
+  const now = Date.now();
+  const entries: DriveTreeEntry[] = [];
+  for (let query = 0; query < TREE_MAX_QUERIES; query += 1) {
+    const range = driveListRangeSql(driveListRange(base, after));
+    const rows = db.all<{ path: string; size_bytes: number; updated_at: number; unlisted: number }>(
+      `SELECT path, size_bytes, updated_at, EXISTS (SELECT 1 FROM drive_unlisted u WHERE u.space = drive_files.space AND u.path = drive_files.path) AS unlisted
+         FROM drive_files WHERE space = ? AND ${range.sql} ORDER BY path LIMIT ?`,
+      space,
+      ...range.values,
+      TREE_PAGE_ROWS,
+    );
+    let jumped = false;
+    for (const row of rows) {
+      const rest = row.path.slice(base.length);
+      const slash = rest.indexOf("/");
+      if (slash < 0) {
+        after = row.path;
+        if (isEvidenceThumbnailDrivePath(row.path) || isExpiredTransfer(row, now)) continue;
+        entries.push({
+          name: rest,
+          kind: "file",
+          sizeBytes: row.size_bytes,
+          updatedAt: row.updated_at,
+          ...((!insideHidden && rest.startsWith(".")) || row.unlisted ? { hidden: true as const } : {}),
+        });
+      } else {
+        const name = rest.slice(0, slash);
+        after = `${base}${name}/`;
+        jumped = true;
+        if (!(base === "" && name === EVIDENCE_THUMBNAIL_DRIVE_ROOT)) {
+          entries.push({ name, kind: "dir", ...(!insideHidden && name.startsWith(".") ? { hidden: true as const } : {}) });
+        }
+      }
+      if (entries.length >= limit) return { entries, next: after };
+      if (jumped) break;
+    }
+    if (!jumped && rows.length < TREE_PAGE_ROWS) return { entries };
+  }
+  return after ? { entries, next: after } : { entries };
+};
+
+const LOCATE_MAX_PATHS = 200;
+
+/** Signed links (good for SYNC_URL_EXPIRES_SECONDS) to read these Drive files, for a task's Drive view. */
+const turnLocate = async (
+  ctx: OwnerContext,
+  raw: unknown,
+): Promise<{ files: Array<{ path: string; sizeBytes: number; updatedAt: number; url: string }>; expiresAt: number }> => {
+  const input = record(raw);
+  const wanted = new Set<string>();
+  for (const candidate of stringList(input.paths).slice(0, LOCATE_MAX_PATHS)) {
+    try {
+      wanted.add(normalizeDrivePath(candidate));
+    } catch {
+    }
+  }
+  const now = Date.now();
+  const paths = [...wanted];
+  const rows: Array<Pick<FileRow, "path" | "r2_key" | "name" | "size_bytes" | "updated_at">> = [];
+  for (let index = 0; index < paths.length; index += DRIVE_VERSIONS_SQL_CHUNK) {
+    const chunk = paths.slice(index, index + DRIVE_VERSIONS_SQL_CHUNK);
+    // sql-binds: at most DRIVE_VERSIONS_SQL_CHUNK (90) paths per batch, plus 1
+    rows.push(
+      ...ctx.db.all<Pick<FileRow, "path" | "r2_key" | "name" | "size_bytes" | "updated_at">>(
+        `SELECT path, r2_key, name, size_bytes, updated_at FROM drive_files WHERE space = ? AND path IN (${chunk.map(() => "?").join(", ")})`,
+        spaceOf(ctx),
+        ...chunk,
+      ),
+    );
+  }
+  const live = rows.filter((row) => !isExpiredTransfer(row, now));
+  const signer = live.length > 0 ? signerOf(ctx) : null;
+  const files = await Promise.all(
+    live.map(async (row) => ({
+      path: row.path,
+      sizeBytes: row.size_bytes,
+      updatedAt: row.updated_at,
+      url: await signGet(signer!, row.r2_key, SYNC_URL_EXPIRES_SECONDS, row.name, now),
+    })),
+  );
+  return { files, expiresAt: now + SYNC_URL_EXPIRES_SECONDS * 1_000 };
+};
 export type DriveSyncManifest = {
   prefix: string;
   files: Array<{
@@ -3925,6 +4043,8 @@ export const driveDomain = {
     "drive.turnStat": (ctx: OwnerContext, raw: unknown) => turnStat(ctx.db, spaceOf(ctx), raw),
     "drive.turnList": (ctx: OwnerContext, raw: unknown) => turnList(ctx.db, spaceOf(ctx), raw),
     "drive.turnRead": turnRead,
+    "drive.turnTree": (ctx: OwnerContext, raw: unknown) => turnTree(ctx.db, spaceOf(ctx), raw),
+    "drive.turnLocate": turnLocate,
     "drive.turnSync": turnSync,
     "drive.turnAttachments": turnAttachments,
     "drive.signImages": signImages,

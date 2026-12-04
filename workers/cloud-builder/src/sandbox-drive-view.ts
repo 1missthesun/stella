@@ -1,0 +1,36 @@
+import { normalizeToolWorkspaceRootLines } from "./build-session/shared/keys.js";
+import { WORLD_ROOT } from "./workspace.js";
+
+/**
+ * The user's whole Drive at a task's `/workspace/world/drive` (`stella-saves-fs drive`, saves-fs/drive.go): listed a
+ * folder at a time and read on first open, through the turn running in the container (executor-cloud drive-view.ts).
+ * Mounted at boot, before any process that keeps its own view of the mounts (the Claude keeper's sandbox) starts.
+ *
+ * A failure leaves the drive folder a plain directory: the turn then loads the most recent files into it and says it
+ * is only part of the Drive. An image without the view (no `-drive-probe`) never runs its binary with these flags.
+ */
+export const DRIVE_VIEW_FS_TYPE = "fuse.stella-drive";
+export const DRIVE_VIEW_STORE = "/workspace/.stella-drive";
+export const DRIVE_VIEW_CONTROL_DIR = "/run/stella-drive";
+
+export const MOUNT_DRIVE_VIEW_SCRIPT = `set -u
+view=${WORLD_ROOT}/drive
+mounted() { grep -qs " $view ${DRIVE_VIEW_FS_TYPE} " /proc/mounts && ls -d "$view" >/dev/null 2>&1; }
+if mounted; then exit 0; fi
+if ! /usr/local/bin/stella-saves-fs -drive-probe </dev/null >/dev/null 2>&1; then echo "This image has no whole-Drive view." >&2; exit 1; fi
+set -e
+${normalizeToolWorkspaceRootLines(WORLD_ROOT).join("\n")}
+if [ -L ${DRIVE_VIEW_STORE} ]; then rm -f -- ${DRIVE_VIEW_STORE}; fi
+mkdir -p -m 0700 ${DRIVE_VIEW_STORE}
+chown 42424:42424 ${DRIVE_VIEW_STORE}
+chmod 0700 ${DRIVE_VIEW_STORE}
+mkdir -p -m 0700 ${DRIVE_VIEW_CONTROL_DIR}
+chown 0:0 ${DRIVE_VIEW_CONTROL_DIR}
+chmod 0700 ${DRIVE_VIEW_CONTROL_DIR}
+set +e
+setsid /usr/local/bin/stella-saves-fs drive --mount "$view" --store ${DRIVE_VIEW_STORE} --control ${DRIVE_VIEW_CONTROL_DIR}/control.sock --uid 42424 --gid 42424 \\
+  </dev/null >>/run/stella-drive-view.log 2>&1 &
+for _ in $(seq 1 50); do if mounted; then exit 0; fi; sleep 0.1; done
+tail -c 2000 /run/stella-drive-view.log >&2
+exit 1
+`;

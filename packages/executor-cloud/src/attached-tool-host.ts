@@ -53,17 +53,15 @@ import type { AgentBackgroundWork, CodeWakeAccess } from "./code-wake-protocol.j
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
 import { CODE_AGENT_TOOLS } from "@stella/contracts/worker-code-mode";
 import {
-  hydrateDriveForAgentTurn,
-  prepareCloudToolFilesystem,
+  prepareTurnDrive,
   resolveOfficeBinPath,
 } from "./cloud-tool-workspace.js";
 import { toDriveFile } from "./produced-files.js";
-import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
+import { writeBackDrive } from "./drive-writeback.js";
 import {
   takeTurnBrokerHandoff,
   TurnCredentialBrokerClient,
 } from "./turn-credential-broker.js";
-import { driveHydrationNotice } from "./general-agent-prompt.js";
 import {
   CLOUD_HOST_STATE,
   CLOUD_TOOL_PROCESS_IDENTITY,
@@ -767,32 +765,30 @@ export const runAttachedToolHost = (
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
       let bootNoticesDelivered = false;
       const driveReady = (async () => {
-        await prepareCloudToolFilesystem({
-          workspaceRoot,
-          workspaceStateDir,
-          driveStateDir: driveWorkspace.stateDir,
-          toolHome: CLOUD_TOOL_HOME,
-        });
-        const driveSync = await hydrateDriveForAgentTurn({
+        const prepared = await prepareTurnDrive({
           turnId: input.turnId,
           prompt: input.prompt,
-          workspaceRoot: driveWorkspace.root,
+          workspaceRoot,
+          workspaceStateDir,
+          toolHome: CLOUD_TOOL_HOME,
           workspaceRestored: input.workspaceRestored,
-          stateDir: driveWorkspace.stateDir,
           owner: CLOUD_TOOL_PROCESS_IDENTITY,
           post: postJson,
         });
-        const driveBefore = await snapshotDriveTree(driveWorkspace.root).catch(
-          () => new Map(),
-        );
-        const notice = driveHydrationNotice(driveSync, workspaceRoot);
         return {
-          driveSync,
-          driveBefore,
-          bootNotices: notice ? [notice] : ([] as string[]),
+          driveSync: prepared.driveSync,
+          driveBefore: prepared.driveBefore,
+          turnDrive: prepared,
+          bootNotices: prepared.notice ? [prepared.notice] : ([] as string[]),
         };
       })();
       driveReady.catch(() => undefined);
+      // The whole-Drive view answers through this turn until it ends.
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          (await driveReady.catch(() => null))?.turnDrive.view?.link.close();
+        }),
+      );
 
       const takeBootNotices = async (): Promise<readonly string[]> => {
         const { bootNotices } = await driveReady;
@@ -1031,11 +1027,12 @@ export const runAttachedToolHost = (
       const deliverDrive = async (
         linkedPaths: readonly string[],
       ): Promise<AttachedToolHostReport> => {
-        const { driveSync, driveBefore, bootNotices } = await driveReady;
+        const { driveSync, driveBefore, turnDrive, bootNotices } = await driveReady;
         const writeBack = await writeBackDrive({
           turnId: input.turnId,
-          driveRoot: driveWorkspace.root,
+          driveRoot: turnDrive.saveRoot,
           stateDir: driveWorkspace.stateDir,
+          ...(turnDrive.view ? { view: turnDrive.view } : {}),
           identity: { ...CLOUD_TOOL_PROCESS_IDENTITY, home: workspaceRoot },
           sync: driveSync,
           before: driveBefore,

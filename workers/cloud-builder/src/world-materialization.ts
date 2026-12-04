@@ -1,6 +1,7 @@
 import { dependencyAdoptionLines } from "./sandbox-dependencies.js";
 import { worldSyncMarkerPath } from "@stella/contracts/cloud-tool-home";
 import { AS_TOOL_USER, IN_TOOL_TREE, WORLD_ROOT } from "./workspace.js";
+import { DRIVE_VIEW_FS_TYPE } from "./sandbox-drive-view.js";
 import { WORLD_DEFERRED_INDEX_NAME, WORLD_DEFERRED_LIST_PATH } from "./world/types.js";
 
 /** The export asks for large files to be listed rather than included. */
@@ -181,7 +182,8 @@ export const worldMaterializationCommand = (args: {
     'rm -f -- "$marker"',
     "headers=/workspace/.world-export-headers",
     "trap 'rm -f -- \"$headers\"' EXIT",
-    `in_world_root() { ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; }`,
+    // The whole-Drive view (sandbox-drive-view.ts) is the user's Drive, not the world: emptying the world never reaches it.
+    `in_world_root() { if grep -qs " $root/drive ${DRIVE_VIEW_FS_TYPE} " /proc/mounts; then ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 ! -path "$root/drive" -exec "$@" -- {} +; else ${IN_TOOL_TREE} /usr/bin/find "$root" -mindepth 1 -maxdepth 1 -exec "$@" -- {} +; fi; }`,
     "in_world_root rm -rf || { in_world_root chmod -R u+rwX && in_world_root rm -rf; }",
     // A restore still fetching the tree just deleted stops now, refusing what it holds: with the tree gone first, no
     // path reaches its files once its holds end. Its pid file is root's; the check is its name.

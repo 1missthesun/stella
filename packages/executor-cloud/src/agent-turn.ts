@@ -39,9 +39,9 @@ import { toDriveFile, type ProducedFileReport } from "./produced-files.js";
 import { snapshotDriveTree, writeBackDrive } from "./drive-writeback.js";
 import {
   buildGeneralAgentPrompt,
-  driveHydrationNotice,
   type GeneralAgentPromptSkills,
 } from "./general-agent-prompt.js";
+import type { DriveViewLink } from "./drive-view.js";
 import { cloudGeneralToolNames } from "./cloud-general-tools.js";
 import { CLOUD_ACTIVITY_PATH, type CloudStepsRequest } from "./cloud-activity-protocol.js";
 import { cloudCatalogToolHost, resolveCloudAgentToolCatalog, withCodePrompt } from "./cloud-agent-tools-catalog.js";
@@ -147,7 +147,9 @@ const ADMITTED_RESULT_MAX = 200;
 import {
   hydrateDriveForAgentTurn,
   prepareCloudToolFilesystem,
+  prepareTurnDrive,
   resolveOfficeBinPath,
+  type TurnDrive,
 } from "./cloud-tool-workspace.js";
 export {
   hydrateDriveForAgentTurn,
@@ -279,6 +281,9 @@ export const runAgentTurn = (
       const workspaceRoot = WORLD_ROOT;
       const workspaceStateDir = toolStateDir(workspaceRoot);
       const driveWorkspace = worldDriveWorkspace(workspaceRoot);
+      // The whole-Drive view answers through this turn until it ends.
+      let driveViewLink: DriveViewLink | undefined;
+      yield* Effect.addFinalizer(() => Effect.sync(() => driveViewLink?.close()));
       const toolHome = CLOUD_TOOL_HOME;
       const world = renewableWorldAccess(input.world, async () => {
         const response = await broker.postJson(CLOUD_WORLD_CAPABILITY_PATH, {
@@ -333,34 +338,31 @@ export const runAgentTurn = (
             ok: true;
             driveSync: DriveSyncResult;
             driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>>;
+            turnDrive: TurnDrive;
           }
         | { ok: false; error: Error }
       > = (async () => {
         try {
-          await prepareCloudToolFilesystem({
-            workspaceRoot,
-            workspaceStateDir,
-            driveStateDir: driveWorkspace.stateDir,
-            toolHome,
-          });
-          markTurnStep("toolFilesystemPrepared");
-          const driveSync = await hydrateDriveForAgentTurn({
+          const prepared = await prepareTurnDrive({
             turnId: input.turnId,
             prompt: input.prompt,
-            workspaceRoot: driveWorkspace.root,
+            workspaceRoot,
+            workspaceStateDir,
+            toolHome,
             workspaceRestored: input.workspaceRestored,
             ...(input.driveEmpty === true ? { driveEmpty: true } : {}),
-            stateDir: driveWorkspace.stateDir,
             owner: CLOUD_TOOL_PROCESS_IDENTITY,
             post: postJson,
             onProgress: (message) => emitEvent("progress", { message }),
           });
-          markTurnStep("driveHydrated");
-          const driveBefore = await snapshotDriveTree(driveWorkspace.root).catch(
-            () => new Map(),
-          );
+          driveViewLink = prepared.view?.link;
           markTurnStep("driveSnapshotted");
-          return { ok: true as const, driveSync, driveBefore };
+          return {
+            ok: true as const,
+            driveSync: prepared.driveSync,
+            driveBefore: prepared.driveBefore,
+            turnDrive: prepared,
+          };
         } catch (error) {
           return { ok: false as const, error: asError(error) };
         }
@@ -368,6 +370,7 @@ export const runAgentTurn = (
       let workspacePreparationError: Error | undefined;
       let driveSync: DriveSyncResult | undefined;
       let driveBefore: Awaited<ReturnType<typeof snapshotDriveTree>> = new Map();
+      let turnDrive: TurnDrive | undefined;
       const awaitWorkspacePreparation = async (): Promise<string | undefined> => {
         const [pulled, hydrated] = await Promise.all([
           worldPullPromise,
@@ -383,7 +386,8 @@ export const runAgentTurn = (
         }
         driveSync = hydrated.driveSync;
         driveBefore = hydrated.driveBefore;
-        return driveHydrationNotice(driveSync) || undefined;
+        turnDrive = hydrated.turnDrive;
+        return turnDrive.notice || undefined;
       };
 
       const cloudSystemPrompt = CLOUD_GENERAL_PROMPT({
@@ -718,6 +722,7 @@ export const runAgentTurn = (
         if (hydrated.ok) {
           driveSync = hydrated.driveSync;
           driveBefore = hydrated.driveBefore;
+          turnDrive = hydrated.turnDrive;
         }
       }
       if (!nativeOutcome.ok) {
@@ -848,8 +853,9 @@ export const runAgentTurn = (
             }
             const writeBack = await writeBackDrive({
               turnId: input.turnId,
-              driveRoot: driveWorkspace.root,
+              driveRoot: turnDrive?.saveRoot ?? driveWorkspace.root,
               stateDir: driveWorkspace.stateDir,
+              ...(turnDrive?.view ? { view: turnDrive.view } : {}),
               identity: { ...CLOUD_TOOL_PROCESS_IDENTITY, home: workspaceRoot },
               sync: driveSync,
               before: driveBefore,

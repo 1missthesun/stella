@@ -28,18 +28,22 @@ const driveSection = (
   const driveSentences: string[] = [];
   if (drive) {
     const loaded = drive.materialized.length;
-    driveSentences.push(`${workspaceRoot}/drive is the user's drive.`);
-    if (loaded > 0) {
-      driveSentences.push(
-        `The ${loaded} ${loaded === 1 ? "file" : "files"} in it — everything the user uploaded and everything earlier turns produced — ${loaded === 1 ? "is" : "are"} already on disk at the drive ${loaded === 1 ? "path" : "paths"} the user knows ${loaded === 1 ? "it" : "them"} by.`,
-        "Read a file before you rewrite it: writing over a name one of the user's own uploads already holds is refused, and your version is saved beside it instead.",
-      );
-    }
     const held = drive.skipped.map((entry) => entry.path);
     if (held.length > 0) {
+      // Only part of the drive is on disk: never let a listing of the folder pass for the whole drive.
       driveSentences.push(
-        `These files are in the drive but were not loaded into this turn: ${held.slice(0, 10).join(", ")}${held.length > 10 ? ", …" : ""}.`,
-        "Tell the user if you need one rather than working around it.",
+        `${workspaceRoot}/drive holds only ${loaded} of the user's drive files (the most recent), not the whole drive: list every file with the \`drive\` tool before you conclude one isn't there, and fetch one you need by its path.`,
+        `Some of the drive's files that are not on disk: ${held.slice(0, 10).join(", ")}${held.length > 10 ? ", …" : ""}.`,
+      );
+    } else {
+      driveSentences.push(`${workspaceRoot}/drive is the user's drive.`);
+    }
+    if (loaded > 0) {
+      driveSentences.push(
+        held.length > 0
+          ? `The ${loaded} ${loaded === 1 ? "file" : "files"} there ${loaded === 1 ? "is" : "are"} at the drive ${loaded === 1 ? "path" : "paths"} the user knows ${loaded === 1 ? "it" : "them"} by.`
+          : `The ${loaded} ${loaded === 1 ? "file" : "files"} in it — everything the user uploaded and everything earlier turns produced — ${loaded === 1 ? "is" : "are"} already on disk at the drive ${loaded === 1 ? "path" : "paths"} the user knows ${loaded === 1 ? "it" : "them"} by.`,
+        "Read a file before you rewrite it: writing over a name one of the user's own uploads already holds is refused, and your version is saved beside it instead.",
       );
     }
     const stale = drive.stale;
@@ -76,6 +80,33 @@ const driveSection = (
     }
   }
   return driveSentences.length > 0 ? `\n\n${driveSentences.join(" ")}` : "";
+};
+
+/**
+ * The turn's note on the whole-Drive view (drive-view.ts): what the folder is, and the changes earlier turns left
+ * unsaved (`pending`: paths in the store) or deletions not yet made.
+ */
+export const driveViewNotice = (
+  pending: readonly string[],
+  deletions: number,
+  workspaceRoot: string = WORLD_ROOT,
+): string => {
+  const sentences = [
+    `${workspaceRoot}/drive is the user's whole drive: every file in it is listed, and a file's contents load the first time something opens it.`,
+    "Find files by name first (ls, find); reading every file (grep -r over the whole drive) downloads all of them.",
+    "Whatever you create, change or delete there is saved to the user's drive when you finish; a file you change replaces the version you opened.",
+  ];
+  if (pending.length > 0) {
+    sentences.push(
+      `These hold changes an earlier turn made that are not in the drive yet; they are saved when this turn ends: ${pending.slice(0, 10).join(", ")}${pending.length > 10 ? ", …" : ""}.`,
+    );
+  }
+  if (deletions > 0) {
+    sentences.push(
+      `${deletions} ${deletions === 1 ? "file" : "files"} an earlier turn deleted ${deletions === 1 ? "is" : "are"} still in the drive and will be deleted when this turn ends.`,
+    );
+  }
+  return sentences.join(" ");
 };
 
 export const driveHydrationNotice = (

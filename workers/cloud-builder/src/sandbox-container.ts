@@ -1,4 +1,5 @@
 import { MOUNT_SAVES_SCRIPT, SANDBOX_SAVES_HOST } from "./sandbox-saves.js";
+import { MOUNT_DRIVE_VIEW_SCRIPT } from "./sandbox-drive-view.js";
 import { CLOUD_CLAUDE_ACCOUNTS_ROOT } from "@stella/contracts/cloud-native-state";
 import { Cause, Effect, Exit, Option } from "effect";
 import {
@@ -957,8 +958,27 @@ export class Sandbox extends DurableObject<Env> {
       }
     }
     let savesMountMs: number | undefined;
+    let driveViewMountMs: number | undefined;
     if (boot.workload === "world" && boot.world) {
       const mountStartedAt = Date.now();
+      // The whole-Drive view mounts beside the saves, before anything starts that keeps its own view of the mounts.
+      const driveView = raceWithDeadline(
+        () => this.#run(["timeout", "20", "bash", "-c", MOUNT_DRIVE_VIEW_SCRIPT]),
+        25_000,
+        () => {
+          throw new Error("The Drive view mount did not answer within 25 s.");
+        },
+      )
+        .catch((error: unknown) => ({
+          success: false,
+          exitCode: -1,
+          stdout: "",
+          stderr: error instanceof Error ? error.message : String(error),
+        }))
+        .then((result) => {
+          driveViewMountMs = Date.now() - mountStartedAt;
+          return result;
+        });
       const mounted = await raceWithDeadline(
         () => this.#run(["timeout", "20", "bash", "-c", MOUNT_SAVES_SCRIPT]),
         25_000,
@@ -972,6 +992,18 @@ export class Sandbox extends DurableObject<Env> {
         stderr: error instanceof Error ? error.message : String(error),
       }));
       savesMountMs = Date.now() - mountStartedAt;
+      const driveMounted = await driveView;
+      if (!driveMounted.success) {
+        console.log(
+          JSON.stringify({
+            level: "warn",
+            event: "sandbox_drive_view_mount_failed",
+            sandbox: this.ctx.id.toString().slice(0, 12),
+            exitCode: driveMounted.exitCode,
+            stderr: driveMounted.stderr.trim().slice(-500),
+          }),
+        );
+      }
       if (!mounted.success) {
         console.log(
           JSON.stringify({
@@ -1017,6 +1049,7 @@ export class Sandbox extends DurableObject<Env> {
         ...(ensureTimings ?? {}),
         snapshotLookupMs,
         ...(savesMountMs !== undefined ? { savesMountMs } : {}),
+        ...(driveViewMountMs !== undefined ? { driveViewMountMs } : {}),
         configureMs: bootDetail.configureMs,
         readyProbeMs: bootDetail.readyProbeMs,
         readyAttempts: bootDetail.readyAttempts,

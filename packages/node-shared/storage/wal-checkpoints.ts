@@ -28,6 +28,10 @@ const CHECKPOINT_FRAMES = 1_000;
 /** Frames below the threshold are still copied back once writes have paused this long. */
 const IDLE_CHECKPOINT_MS = 10_000;
 const POLL_MS = 250;
+const IDLE_POLL_MS = 1_000;
+const CLOSE_IDLE_DB_MS = 30_000;
+/** 24-byte WAL frame header + default 4096-byte page size. */
+const WAL_FRAME_BYTES = 4_120;
 /** A checkpoint that took longer than this is logged: the disk it shows was slow no longer stalls anyone. */
 const SLOW_CHECKPOINT_MS = 1_000;
 
@@ -35,24 +39,22 @@ const WORKER_SOURCE = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { Database } = require("bun:sqlite");
 const fs = require("node:fs");
-const { frames, idleMs, pollMs, slowMs } = workerData;
+const { frames, idleMs, pollMs, idlePollMs, closeIdleDbMs, walFrameBytes, slowMs } = workerData;
+const thresholdBytes = BigInt(frames) * BigInt(walFrameBytes);
 const watched = new Map();
-const header = Buffer.alloc(100);
+let timer = null;
+let currentIntervalMs = 0;
 
-// The WAL index header (wal.c): two 48-byte copies of WalIndexHdr (isInit at 12, mxFrame at 16),
-// then WalCkptInfo, whose nBackfill is at 96. Native byte order; a torn read is skipped.
-const walState = (file) => {
-  let fd;
+// Inspect the -wal file with stat() only: never open()+close() the -shm or main database file
+// from another fd in the same process, because POSIX close() drops all fcntl WAL locks held by
+// SQLite connections in this process on that inode.
+const walStat = (file) => {
   try {
-    fd = fs.openSync(file + "-shm", "r");
-    if (fs.readSync(fd, header, 0, 100, 0) < 100) return null;
+    const info = fs.statSync(file + "-wal", { bigint: true });
+    return { size: info.size, mtimeNs: info.mtimeNs, ino: info.ino };
   } catch {
     return null;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
-  if (header[12] !== 1 || header.compare(header, 0, 48, 48, 96) !== 0) return null;
-  return { mxFrame: header.readUInt32LE(16), backfilled: header.readUInt32LE(96) };
 };
 
 const close = (entry) => {
@@ -62,51 +64,119 @@ const close = (entry) => {
   entry.db = null;
 };
 
-parentPort.on("message", (message) => {
-  if (message.type === "watch") {
-    if (!watched.has(message.file)) watched.set(message.file, { db: null, mxFrame: -1, changedAt: Date.now() });
-  } else if (message.type === "unwatch") {
-    const entry = watched.get(message.file);
-    watched.delete(message.file);
-    if (entry) close(entry);
-    parentPort.postMessage({ type: "released", file: message.file });
-  }
-});
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [file, entry] of watched) {
-    const state = walState(file);
-    if (!state) continue;
-    if (state.mxFrame !== entry.mxFrame) {
-      entry.mxFrame = state.mxFrame;
-      entry.changedAt = now;
+const schedule = (ms) => {
+  if (watched.size === 0) {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+      currentIntervalMs = 0;
     }
-    const waiting = state.mxFrame - state.backfilled;
-    if (waiting <= 0) continue;
-    if (waiting < frames && now - entry.changedAt < idleMs) continue;
+    return;
+  }
+  if (timer && currentIntervalMs === ms) return;
+  if (timer) clearInterval(timer);
+  currentIntervalMs = ms;
+  timer = setInterval(tick, ms);
+};
+
+const tick = () => {
+  const now = Date.now();
+  let anyPending = false;
+  for (const [file, entry] of watched) {
+    const state = walStat(file);
+    if (!state || state.size === 0n) {
+      entry.size = 0n;
+      entry.mtimeNs = 0n;
+      entry.ino = 0n;
+      entry.clean = true;
+      if (entry.db && now - entry.lastActivityAt >= closeIdleDbMs) close(entry);
+      continue;
+    }
+    if (state.size !== entry.size || state.mtimeNs !== entry.mtimeNs || state.ino !== entry.ino) {
+      entry.size = state.size;
+      entry.mtimeNs = state.mtimeNs;
+      entry.ino = state.ino;
+      entry.changedAt = now;
+      entry.lastActivityAt = now;
+      entry.clean = false;
+    }
+    if (entry.clean) {
+      if (entry.db && now - entry.lastActivityAt >= closeIdleDbMs) close(entry);
+      continue;
+    }
+    anyPending = true;
+    if (state.size < thresholdBytes && now - entry.changedAt < idleMs) continue;
     const started = performance.now();
+    let result;
     try {
       if (!entry.db) {
         entry.db = new Database(file, { readwrite: true, create: false });
         entry.db.run("PRAGMA busy_timeout = 0");
       }
-      entry.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
+      result = entry.db.query("PRAGMA wal_checkpoint(PASSIVE)").get();
     } catch (error) {
       close(entry);
       parentPort.postMessage({ type: "failed", file, error: String(error && error.message || error) });
       continue;
     }
     const ms = performance.now() - started;
-    if (ms >= slowMs) parentPort.postMessage({ type: "slow", file, ms: Math.round(ms), frames: waiting });
+    entry.lastActivityAt = Date.now();
+    const after = walStat(file);
+    if (after) {
+      entry.size = after.size;
+      entry.mtimeNs = after.mtimeNs;
+      entry.ino = after.ino;
+    }
+    const busy = Number(result && result.busy || 0);
+    const logFrames = Number(result && result.log || 0);
+    const checkpointed = Number(result && result.checkpointed || 0);
+    if (busy === 0 && checkpointed >= logFrames) {
+      entry.clean = true;
+    }
+    if (ms >= slowMs) {
+      parentPort.postMessage({ type: "slow", file, ms: Math.round(ms), frames: logFrames });
+    }
   }
-}, pollMs);
+  schedule(anyPending ? pollMs : idlePollMs);
+};
+
+parentPort.on("message", (message) => {
+  if (message.type === "watch") {
+    if (!watched.has(message.file)) {
+      const now = Date.now();
+      watched.set(message.file, {
+        db: null,
+        size: -1n,
+        mtimeNs: -1n,
+        ino: -1n,
+        changedAt: now,
+        lastActivityAt: now,
+        clean: false,
+      });
+    }
+    schedule(pollMs);
+  } else if (message.type === "unwatch") {
+    const entry = watched.get(message.file);
+    watched.delete(message.file);
+    if (entry) close(entry);
+    parentPort.postMessage({ type: "released", file: message.file });
+    if (watched.size === 0) schedule(0);
+  }
+});
 `;
 
 type Registration = { refs: number; restore: Set<() => void> };
 
 const registered = new Map<string, Registration>();
+const releaseWaiters = new Map<string, Array<() => void>>();
 let worker: Worker | null | undefined;
+
+const resolveReleaseWaiters = (file: string) => {
+  const waiters = releaseWaiters.get(file);
+  if (!waiters) return;
+  releaseWaiters.delete(file);
+  for (const resolve of waiters) resolve();
+};
 
 const log = () => getFileLogger();
 
@@ -117,6 +187,7 @@ const giveBack = (reason: string) => {
     ...registration.restore,
   ]);
   registered.clear();
+  for (const key of [...releaseWaiters.keys()]) resolveReleaseWaiters(key);
   for (const restore of restores) {
     try {
       restore();
@@ -138,6 +209,9 @@ const ensureWorker = (): Worker | null => {
         frames: CHECKPOINT_FRAMES,
         idleMs: IDLE_CHECKPOINT_MS,
         pollMs: POLL_MS,
+        idlePollMs: IDLE_POLL_MS,
+        closeIdleDbMs: CLOSE_IDLE_DB_MS,
+        walFrameBytes: WAL_FRAME_BYTES,
         slowMs: SLOW_CHECKPOINT_MS,
       },
     });
@@ -163,6 +237,8 @@ const ensureWorker = (): Worker | null => {
             database,
             error: message.error,
           });
+        } else if (message.type === "released" && message.file) {
+          resolveReleaseWaiters(message.file);
         }
       },
     );
@@ -188,9 +264,15 @@ export type WalCheckpoints = {
   readonly offThread: boolean;
   /** Before closing the connection: the thread drops its own connection once no other registration needs it. */
   release(): void;
+  /** Release and wait until the background thread has closed its connection (if this was the last registration). */
+  releaseAndWait?(): Promise<void>;
 };
 
-const NOT_MOVED: WalCheckpoints = { offThread: false, release: () => {} };
+const NOT_MOVED: WalCheckpoints = {
+  offThread: false,
+  release: () => {},
+  releaseAndWait: () => Promise.resolve(),
+};
 
 /**
  * Moves the WAL checkpoints of the database at `file` off this thread. `setAutoCheckpoint` runs
@@ -216,19 +298,34 @@ export const checkpointWalOffThread = (
   registration.refs += 1;
   registration.restore.add(restore);
   let released = false;
+  const doRelease = (wait: boolean): Promise<void> | void => {
+    if (released) return wait ? Promise.resolve() : undefined;
+    released = true;
+    const current = registered.get(key);
+    if (current !== registration) return wait ? Promise.resolve() : undefined;
+    current.restore.delete(restore);
+    current.refs -= 1;
+    if (current.refs > 0) return wait ? Promise.resolve() : undefined;
+    registered.delete(key);
+    if (!worker) return wait ? Promise.resolve() : undefined;
+    if (!wait) {
+      worker.postMessage({ type: "unwatch", file: key });
+      return undefined;
+    }
+    const done = new Promise<void>((resolve) => {
+      const list = releaseWaiters.get(key);
+      if (list) list.push(resolve);
+      else releaseWaiters.set(key, [resolve]);
+    });
+    worker.postMessage({ type: "unwatch", file: key });
+    return done;
+  };
   return {
     offThread: true,
     release: () => {
-      if (released) return;
-      released = true;
-      const current = registered.get(key);
-      if (current !== registration) return;
-      current.restore.delete(restore);
-      current.refs -= 1;
-      if (current.refs > 0) return;
-      registered.delete(key);
-      worker?.postMessage({ type: "unwatch", file: key });
+      void doRelease(false);
     },
+    releaseAndWait: () => doRelease(true) as Promise<void>,
   };
 };
 

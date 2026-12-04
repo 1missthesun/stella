@@ -102,7 +102,9 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
         {
           result: join(
             text,
-            `[running · cell_id=${observation.cellId} · ${seconds(observation.elapsedMs)}]`,
+            slimWorkerHarness()
+              ? `[Cell ${observation.cellId} is still running after ${seconds(observation.elapsedMs)} and now runs in the background. You will be notified with its output when it finishes. Do not poll for it, wait on it or rerun it. Keep working on anything that does not depend on it (a new code call runs at once); if you have nothing else to do, end your response and you will be resumed when it finishes.]`
+              : `[running · cell_id=${observation.cellId} · ${seconds(observation.elapsedMs)}]`,
           ),
         },
         observation,
@@ -169,27 +171,11 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           : undefined;
       try {
         const registry = await resolveRegistry();
-        // Code mode: a new cell waits for one still running (up to 2 min) and reports its output first,
-        // instead of failing with "one cell at a time".
-        let earlier: ReturnType<typeof resultForObservation> | undefined;
-        if (hasCode && slimWorkerHarness()) {
-          const runningId = await registry.runningCellFor(context);
-          if (runningId) {
-            const waited = await registry.waitCell(runningId, context, {
-              waitMs: 120_000,
-              ...(extras?.signal ? { signal: extras.signal } : {}),
-            });
-            earlier = resultForObservation(waited, false);
-            if (await registry.runningCellFor(context)) {
-              const text = String((earlier as { result?: unknown }).result ?? (earlier as { error?: unknown }).error ?? "");
-              return {
-                ...earlier,
-                error: undefined,
-                result: `Cell ${runningId} is still running, so this code did not run. Its output so far:\n${text}`,
-              };
-            }
-          }
-        }
+        // Code mode: a cell still running carries on as a background job; this one runs at once in a fresh kernel.
+        const detached =
+          hasCode && slimWorkerHarness()
+            ? await registry.runningCellFor(context)
+            : undefined;
         const observation = hasCode
           ? await registry.startCell(args.code as string, context, {
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -209,8 +195,8 @@ export const createCodeTool = (options: CodeToolOptions): ToolDefinition => {
           observation,
           hasCellId && args.terminate === true,
         );
-        if (!earlier) return result;
-        const before = `The earlier cell finished first. Its output:\n${String((earlier as { result?: unknown }).result ?? (earlier as { error?: unknown }).error ?? "(none)")}\n\nThis cell:\n`;
+        if (!detached) return result;
+        const before = `[Cell ${detached} keeps running as a background job; you will be told with its output when it ends. This cell ran in a fresh code session: files are unchanged, but variables from earlier cells are gone.]\n`;
         return "error" in result && result.error !== undefined
           ? { ...result, error: `${before}${result.error}` }
           : { ...result, result: `${before}${String((result as { result?: unknown }).result ?? "")}` };

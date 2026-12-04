@@ -416,6 +416,7 @@ export const createStellaHostRunner = (
     loadExecutionContext: async () => await context.loadExecutionContext?.(),
     killAllShells: () => context.toolHost.killAllShells(),
     runningTaskShells: () => context.toolHost.listRunningTaskShells(),
+    untoldTaskExits: () => context.toolHost.listUntoldTaskExits(),
     onTaskShellsChanged: (listener) => context.toolHost.onTaskShellsChanged(listener),
     piTools: createRunnerPiTools(context),
     agentHealthCheck,

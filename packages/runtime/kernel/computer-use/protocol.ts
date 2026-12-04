@@ -88,6 +88,8 @@ export type ParentToNodeReplWorkerMessage =
       type: "evaluate";
       evaluationId: number;
       code: string;
+      /** Text from the cell's input blocks, read in the cell as `inputs.<name>`. */
+      inputs?: Record<string, string>;
       toolNames?: string[];
     }
   | {

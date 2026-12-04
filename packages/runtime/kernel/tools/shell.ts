@@ -14,6 +14,8 @@ export {
   createShellState,
   listRunningTaskShells,
   listUntoldTaskShells,
+  listUntoldTaskExits,
+  noteTaskShellsChanged,
   type RunningTaskShell,
   type UntoldTaskShell,
   releaseShellExit,

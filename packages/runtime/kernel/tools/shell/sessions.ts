@@ -359,6 +359,13 @@ export const listUntoldTaskShells = (
       ...(shell.stoppedWithTask ? { stoppedWithTask: true } : {}),
     }));
 
+/** Background commands that ended without their task being told yet, read without telling: a restart reports them. */
+export const listUntoldTaskExits = (state: ShellState): ShellExitSnapshot[] =>
+  [...state.shells.values()]
+    .filter((shell) => shell.untold && !shell.running && shell.pendingInteractions === 0 && shell.owner?.agentId)
+    .map((shell) => readShellExitSnapshot(state, shell.id))
+    .filter((exit): exit is ShellExitSnapshot => exit !== null);
+
 export const claimShellExit = (
   state: ShellState,
   sessionId: string,

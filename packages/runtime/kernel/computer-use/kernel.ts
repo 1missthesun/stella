@@ -141,6 +141,7 @@ import {
   slimHarnessBridge,
   slimWorkerHarness,
 } from "@stella/contracts/worker-harness";
+import { inputBlockCollisionHint, parseInputBlocks } from "./input-blocks.js";
 import { CHAT_SHOWN_TOOLS, type CodeShownCall } from "@stella/contracts/code-nested-tools";
 import { codeShownCall } from "../tools/tool-result-format.js";
 
@@ -386,6 +387,8 @@ const deserializeError = (error: SerializedError): Error => {
 
 type ActiveEvaluation = {
   id: number;
+  /** Code mode: a code line equal to an input block's tag, for a parse error's hint. */
+  inputCollision?: { line: number; opener: number };
   /** The cell's source, for hints about errors it raised on its own. */
   code: string;
   controller: AbortController;
@@ -1157,12 +1160,19 @@ class NodeReplKernel {
         ),
       );
     }
+    // Code mode: `// @input: name <<'TAG'` blocks become `inputs.name`, verbatim text with nothing to escape.
+    const blocks = slimWorkerHarness()
+      ? parseInputBlocks(code)
+      : ({ ok: true, code, inputs: undefined, collision: undefined } as const);
+    if (!blocks.ok) return Promise.reject(new SyntaxError(blocks.error.replace(/^SyntaxError: /, "")));
+    code = blocks.code;
 
     return new Promise<NodeReplEvaluationResult>((resolve, reject) => {
       const id = this.nextEvaluationId++;
       const controller = new AbortController();
       const active: ActiveEvaluation = {
         id,
+        ...(blocks.collision ? { inputCollision: blocks.collision } : {}),
         code,
         controller,
         cancelTimeout: () => {},
@@ -1213,6 +1223,7 @@ class NodeReplKernel {
           evaluationId: id,
           // Models write each cell as a fresh program; its top-level const/let may name what an earlier cell did.
           code: cellDeclarationsAsVar(code),
+          ...(blocks.inputs ? { inputs: { ...blocks.inputs } } : {}),
           toolNames: [
             ...new Set([
               ...replToolNamesForContext(context),
@@ -1392,6 +1403,9 @@ class NodeReplKernel {
         return;
       }
       const error = deserializeError(typed.error);
+      if (error.name === "ParseError" && active.inputCollision) {
+        error.message = `${error.message}\n${inputBlockCollisionHint(active.inputCollision)}`;
+      }
       // The REPL's and the worker's own stack frames bury the message; the cell's own frames (stella-code) stay.
       error.message = error.message
         .split("\n")
@@ -3226,6 +3240,43 @@ type NodeReplCellRecord = {
   shownCallsDelivered: number;
   pictures: AuthorizedToolImage[];
   picturesDelivered: number;
+  code: string;
+  /** Code mode: a cell that outlived its wait keeps running as a background job and reports when it ends. */
+  job?: CodeJob;
+};
+
+type CodeJob = {
+  conversationId: string;
+  agentId: string;
+  cwd: string;
+  startedAtMs: number;
+  completedAtMs?: number;
+  /** Its end hasn't reached the model yet (by a wake, a later tool result, or the model waiting on it). */
+  untold: boolean;
+  stoppedWithTask?: boolean;
+  watchers: Set<() => void>;
+};
+
+/** A code job as the background-command wake sees it: the same shape as a background shell's. */
+export type CodeJobExit = Readonly<{
+  sessionId: string;
+  command: string;
+  cwd: string;
+  exitCode: number | null;
+  startedAt: number;
+  completedAt: number;
+  output: string;
+  stoppedWithTask?: boolean;
+  owner?: { conversationId: string; agentId: string };
+}>;
+
+const codeJobLabel = (cell: NodeReplCellRecord): string => {
+  const line =
+    cell.code
+      .split("\n")
+      .map((part) => part.trim())
+      .find((part) => part && !part.startsWith("//")) ?? "";
+  return `code cell ${cell.cellId}: ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`;
 };
 
 const notifyCellObservers = (cell: NodeReplCellRecord): void => {
@@ -3297,6 +3348,15 @@ export class NodeReplKernelRegistry {
   private readonly kernels = new Map<string, NodeReplKernel>();
   private readonly generations = new Map<string, number>();
   private readonly disposedKernels = new WeakSet<NodeReplKernel>();
+  /** Kernels whose cell became a background job when the model started another cell; closed once the job ends. */
+  private readonly detachedKernels = new Set<NodeReplKernel>();
+  /** Called when a code job starts, ends or is told, so the record of a task's background work stays current. */
+  onJobsChanged: (() => void) | undefined;
+  private noteJobsChanged(): void {
+    try {
+      this.onJobsChanged?.();
+    } catch {}
+  }
   private readonly cells = new Map<string, NodeReplCellRecord>();
   private cellCounter = 0;
   // Cell ids outlive this registry in a model's context; this keeps an old id from naming a cell of a later one.
@@ -3436,14 +3496,19 @@ export class NodeReplKernelRegistry {
     } = {},
   ): Promise<NodeReplCellObservation> {
     this.pruneCells();
-    const { id, kernel } = await this.resolveKernel(context);
+    let { id, kernel } = await this.resolveKernel(context);
     const existingCellId = this.runningCellByOwner.get(id);
     if (existingCellId) {
-      throw new Error(
-        slimWorkerHarness()
-          ? `Cell ${existingCellId} is still running; one cell runs at a time. Call code with { cell_id: "${existingCellId}", wait_ms } to wait for it, or terminate it. For long jobs, start them with sh(cmd, { background: true }) so cells stay free.`
-          : `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
-      );
+      // Code mode, as OpenCode does: the running cell carries on as a background job in its own kernel and
+      // reports when it ends; this cell runs at once in a fresh kernel instead of waiting or being refused.
+      const busy = slimWorkerHarness() ? this.cells.get(existingCellId) : undefined;
+      if (!busy || busy.outcome) {
+        throw new Error(
+          `Code already has a running cell for this session: ${existingCellId}. Wait for or terminate that cell before starting another.`,
+        );
+      }
+      this.detachJob(id, busy, context);
+      ({ id, kernel } = await this.resolveKernel(context));
     }
     const cellId = `c${++this.cellCounter}-${this.cellIncarnation}`;
     const cell: NodeReplCellRecord = {
@@ -3462,6 +3527,7 @@ export class NodeReplKernelRegistry {
       shownCallsDelivered: 0,
       pictures: [],
       picturesDelivered: 0,
+      code,
     };
     const callerOnContent = options.onContent;
     const evaluation = this.runKernelEvaluation(id, kernel, code, context, {
@@ -3513,8 +3579,19 @@ export class NodeReplKernelRegistry {
       if (this.runningCellByOwner.get(id) === cellId) {
         this.runningCellByOwner.delete(id);
       }
+      const job = cell.job;
+      if (job) {
+        job.completedAtMs = Date.now();
+        for (const watcher of [...job.watchers]) {
+          try {
+            watcher();
+          } catch {}
+        }
+        job.watchers.clear();
+        this.noteJobsChanged();
+      }
     });
-    return await this.whileObserving(cell, options.onHeld, () =>
+    const observation = await this.whileObserving(cell, options.onHeld, () =>
       this.observeCell(
         cell,
         options.yieldTimeMs ?? (slimWorkerHarness() ? SLIM_CELL_YIELD_MS : 30_000),
@@ -3523,6 +3600,154 @@ export class NodeReplKernelRegistry {
         false,
       ),
     );
+    if (observation.status === "running" && slimWorkerHarness()) {
+      this.markJob(cell, context);
+    }
+    return observation;
+  }
+
+  private markJob(cell: NodeReplCellRecord, context: ToolContext): void {
+    if (cell.job || cell.outcome) return;
+    if (!context.conversationId || !context.agentId) return;
+    cell.job = {
+      conversationId: context.conversationId,
+      agentId: context.agentId,
+      cwd: context.toolWorkspaceRoot ?? context.workingDirectory ?? "",
+      startedAtMs: Date.now() - (steadyNow() - cell.startedAt),
+      untold: true,
+      watchers: new Set(),
+    };
+    this.noteJobsChanged();
+  }
+
+  private detachJob(
+    id: string,
+    cell: NodeReplCellRecord,
+    context: ToolContext,
+  ): void {
+    this.markJob(cell, context);
+    if (this.kernels.get(id) === cell.kernel) this.kernels.delete(id);
+    if (this.runningCellByOwner.get(id) === cell.cellId) {
+      this.runningCellByOwner.delete(id);
+    }
+    this.detachedKernels.add(cell.kernel);
+    void cell.settled.finally(() => void this.disposeKernel(id, cell.kernel));
+  }
+
+  /** Code jobs whose end the model hasn't been told about, for the background-command wake. */
+  listUntoldJobs(agentId: string): {
+    sessionId: string;
+    command: string;
+    startedAt: number;
+    ended: boolean;
+    stoppedWithTask?: boolean;
+  }[] {
+    return [...this.cells.values()]
+      .filter((cell) => cell.job?.untold && cell.job.agentId === agentId)
+      .map((cell) => ({
+        sessionId: cell.cellId,
+        command: codeJobLabel(cell),
+        startedAt: cell.job!.startedAtMs,
+        ended: cell.outcome !== undefined,
+        ...(cell.job!.stoppedWithTask ? { stoppedWithTask: true } : {}),
+      }));
+  }
+
+  listRunningJobs(): {
+    sessionId: string;
+    command: string;
+    cwd: string;
+    startedAt: number;
+    conversationId: string;
+    agentId: string;
+  }[] {
+    return [...this.cells.values()]
+      .filter((cell) => cell.job && !cell.outcome)
+      .map((cell) => ({
+        sessionId: cell.cellId,
+        command: codeJobLabel(cell),
+        cwd: cell.job!.cwd,
+        startedAt: cell.job!.startedAtMs,
+        conversationId: cell.job!.conversationId,
+        agentId: cell.job!.agentId,
+      }));
+  }
+
+  hasJob(cellId: string): boolean {
+    return this.cells.get(cellId)?.job !== undefined;
+  }
+
+  watchJobExit(cellId: string, listener: () => void): () => void {
+    const cell = this.cells.get(cellId);
+    const job = cell?.job;
+    if (!cell || !job) return () => {};
+    if (cell.outcome) {
+      let disposed = false;
+      queueMicrotask(() => {
+        if (!disposed) listener();
+      });
+      return () => {
+        disposed = true;
+      };
+    }
+    job.watchers.add(listener);
+    return () => job.watchers.delete(listener);
+  }
+
+  /** Finished jobs the model hasn't been told about, without telling: kept so a restart can still report them. */
+  listUntoldJobExits(): CodeJobExit[] {
+    return [...this.cells.values()]
+      .map((cell) => this.jobExit(cell))
+      .filter((exit): exit is CodeJobExit => exit !== null);
+  }
+
+  /** Takes a finished job's result for the model once: what it printed since the model last saw it, and how it ended. */
+  claimJobExit(cellId: string): CodeJobExit | null {
+    const cell = this.cells.get(cellId);
+    const exit = cell ? this.jobExit(cell) : null;
+    if (!cell?.job || !exit) return null;
+    cell.job.untold = false;
+    cell.deliveredCursor = cell.cursor;
+    cell.lastObservedAt = steadyNow();
+    this.noteJobsChanged();
+    return exit;
+  }
+
+  private jobExit(cell: NodeReplCellRecord): CodeJobExit | null {
+    const job = cell.job;
+    if (!job?.untold || !cell.outcome) return null;
+    const printed = formatNodeReplContent(
+      cell.content.slice(cell.deliveredCursor),
+    );
+    const failure = cell.outcome.ok ? "" : cell.outcome.error.message;
+    return {
+      sessionId: cell.cellId,
+      command: codeJobLabel(cell),
+      cwd: job.cwd,
+      exitCode: cell.outcome.ok ? 0 : 1,
+      startedAt: job.startedAtMs,
+      completedAt: job.completedAtMs ?? Date.now(),
+      output: [printed, failure].filter(Boolean).join("\n"),
+      ...(job.stoppedWithTask ? { stoppedWithTask: true } : {}),
+      owner: { conversationId: job.conversationId, agentId: job.agentId },
+    };
+  }
+
+  releaseJobExit(cellId: string): void {
+    const job = this.cells.get(cellId)?.job;
+    if (job) job.untold = true;
+    this.noteJobsChanged();
+  }
+
+  async stopJob(cellId: string): Promise<void> {
+    const cell = this.cells.get(cellId);
+    if (!cell?.job || cell.outcome) return;
+    cell.job.stoppedWithTask = true;
+    cell.kernel.terminate(`Code cell ${cellId} was stopped with its task.`);
+    await Promise.race([
+      cell.settled,
+      new Promise((resolve) => setTimeout(resolve, 1_500)),
+    ]);
   }
 
   private async whileObserving<T>(
@@ -3798,6 +4023,11 @@ export class NodeReplKernelRegistry {
         ...shown,
       };
     }
+    // The model saw this job end itself, so no wake repeats it.
+    if (cell.job?.untold) {
+      cell.job.untold = false;
+      this.noteJobsChanged();
+    }
     if (cell.outcome.ok) {
       return {
         cellId: cell.cellId,
@@ -3843,13 +4073,14 @@ export class NodeReplKernelRegistry {
     for (const [cellId, cell] of this.cells) {
       if (
         cell.completedAt !== undefined &&
+        !cell.job?.untold &&
         now - cell.completedAt >= this.cellRetentionMs
       ) {
         this.cells.delete(cellId);
       }
     }
     const completed = [...this.cells.values()].filter(
-      (cell) => cell.completedAt !== undefined,
+      (cell) => cell.completedAt !== undefined && !cell.job?.untold,
     );
     if (completed.length > this.maxRetainedCells) {
       completed
@@ -3896,6 +4127,9 @@ export class NodeReplKernelRegistry {
     for (const [id, kernel] of [...this.kernels]) {
       pending.push(this.disposeKernel(id, kernel));
     }
+    for (const kernel of [...this.detachedKernels]) {
+      pending.push(this.disposeKernel(kernel.id, kernel));
+    }
     await Promise.all(pending);
     this.cells.clear();
     this.runningCellByOwner.clear();
@@ -3937,6 +4171,12 @@ export class NodeReplKernelRegistry {
       ? this.cells.get(runningCellId)?.settled
       : undefined;
     if (running) await running;
+    // Background code jobs of this owner still use its computer and browser sessions.
+    await Promise.all(
+      [...this.cells.values()]
+        .filter((cell) => cell.ownerId === id && cell.job && !cell.outcome)
+        .map((cell) => cell.settled),
+    );
     if ((this.nativeUseEpochs.get(id) ?? 0) !== epoch) return false;
     if (this.runningCellByOwner.has(id)) return false;
     await this.options.disposeSession?.(id);
@@ -3944,6 +4184,12 @@ export class NodeReplKernelRegistry {
   }
 
   private disposeKernel(id: string, kernel: NodeReplKernel): Promise<void> {
+    // A kernel left to finish a background job shares its owner's sessions with the kernel now in use: close only it.
+    if (this.detachedKernels.has(kernel)) {
+      this.detachedKernels.delete(kernel);
+      this.disposedKernels.add(kernel);
+      return kernel.close();
+    }
     const kernelClose = kernel.close();
     let sessionCleanup = Promise.resolve();
     if (!this.disposedKernels.has(kernel)) {

@@ -214,6 +214,14 @@ const nodeReplWorkerMain = async (
     parentPort.postMessage(message);
 
   let activeEvaluationId: number | null = null;
+  /** Code mode: the current cell's finished tool calls, kept as `lastCalls` when the cell fails. */
+  type CellCall = { tool: string; args: Record<string, unknown>; ok: boolean; result?: unknown; error?: string };
+  let cellCalls: CellCall[] = [];
+  let lastToolFailure: { tool: string; line?: number; message: string } | undefined;
+  const cellLineOf = (stack: string | undefined): number | undefined => {
+    const match = stack?.match(/stella-code:(\d+)/);
+    return match ? Number(match[1]) : undefined;
+  };
   // Each cell runs inside its own frozen scope, which its timers and callbacks keep after it finishes. Output and
   // host calls count only from the scope of the cell that is running now, never from a finished one's leftovers.
   type EvaluationScope = Readonly<{ evaluationId: number }>;
@@ -254,6 +262,9 @@ const nodeReplWorkerMain = async (
     number,
     {
       toolName: string;
+      args?: Record<string, unknown>;
+      /** The cell line that made the call, for a failure's location. */
+      line?: number;
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
     }
@@ -474,8 +485,14 @@ const nodeReplWorkerMain = async (
     }
     const callId = nextToolCallId++;
     const observation: ToolCallObservation = { observed: false };
+    const line = workerData.codeShell ? cellLineOf(new Error().stack) : undefined;
     const call = new Promise<unknown>((resolve, reject) => {
-      pendingToolCalls.set(callId, { toolName, resolve, reject });
+      pendingToolCalls.set(callId, {
+        toolName,
+        resolve,
+        reject,
+        ...(workerData.codeShell ? { args, ...(line ? { line } : {}) } : {}),
+      });
       try {
         post({
           type: "tool-call",
@@ -1254,6 +1271,8 @@ const nodeReplWorkerMain = async (
     }
 
     activeEvaluationId = evaluationId;
+    cellCalls = [];
+    lastToolFailure = undefined;
     const scope: EvaluationScope = Object.freeze({ evaluationId });
     activeScope = scope;
     content = [];
@@ -1264,6 +1283,7 @@ const nodeReplWorkerMain = async (
   };
 
   const runEvaluation = async (evaluationId: number, code: string) => {
+    let lineOffset = 0;
     try {
       let rendered: string;
       try {
@@ -1274,6 +1294,7 @@ const nodeReplWorkerMain = async (
             ? asFunctionBody(code)
             : undefined;
         if (body === undefined) throw error;
+        lineOffset = 1;
         rendered = await evalCell(body);
       }
       await drainPendingToolCalls();
@@ -1287,12 +1308,73 @@ const nodeReplWorkerMain = async (
       post({
         type: "evaluation-error",
         evaluationId,
-        error: serializeError(error),
+        error: serializeError(
+          workerData.codeShell ? typedCellError(error, lineOffset) : error,
+        ),
         finalCursor: contentCursor,
       });
     } finally {
       finishEvaluation();
     }
+  };
+
+  // Code mode: a failed cell says what kind of failure it was and at which line of the cell, and keeps what its
+  // finished tool calls returned (in `lastCalls`) so nothing that already ran has to run again.
+  const typedCellError = (error: unknown, lineOffset: number): unknown => {
+    if (!(error instanceof Error) || (error as { stellaTyped?: boolean }).stellaTyped) return error;
+    if (error.name === "NodeReplUncaughtError") return error;
+    // An error thrown after an await reaches here as the REPL's printed `Uncaught <Name>: <message>` text.
+    let name = error.name;
+    let text = error.message;
+    let stack = error.stack;
+    if (/^Uncaught\b/.test(text)) {
+      stack = text;
+      const lines = text.replace(/^Uncaught\s+/, "").split("\n").filter((line) => !/^\s+at\s/.test(line));
+      const head = lines.join("\n").trim();
+      const match = head.match(/^([A-Za-z_$][\w$]*)(?: \[[^\]]*\])?: ([\s\S]*)$/);
+      name = match ? match[1]! : "Error";
+      text = match ? match[2]! : head;
+    }
+    const tool =
+      (error as { stellaToolFailure?: { tool: string; line?: number } }).stellaToolFailure ??
+      (lastToolFailure && text.includes(lastToolFailure.message) ? lastToolFailure : undefined);
+    const ownLine = cellLineOf(stack);
+    const line = tool?.line ?? (ownLine !== undefined ? ownLine - lineOffset : undefined);
+    const kind = tool
+      ? "ToolFailure"
+      : name === "SyntaxError"
+        ? "ParseError"
+        : /^Invalid arguments for /.test(text)
+          ? "InvalidToolInput"
+          : /^tools\.[\w$]+ is not a function|Unknown tool|is not a tool\b/.test(text)
+            ? "UnknownTool"
+            : "ExecutionFailure";
+    const what = tool
+      ? `${toolAccess(tool.tool)} failed: ${text}`
+      : kind === "ExecutionFailure" || kind === "ParseError"
+        ? `${name}: ${text}`
+        : text;
+    const calls = cellCalls;
+    const finished = calls.filter((call) => call.ok);
+    if (calls.length > 0) {
+      Object.defineProperty(server.context, "lastCalls", {
+        value: Object.freeze(calls.slice()),
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+    }
+    const kept =
+      finished.length > 0
+        ? `\n${finished.length} tool call${finished.length === 1 ? "" : "s"} finished before this and ${finished.length === 1 ? "its result is" : "their results are"} kept in lastCalls (in order, each { tool, args, ok, result }): ${finished
+            .slice(0, 8)
+            .map((call) => toolAccess(call.tool))
+            .join(", ")}${finished.length > 8 ? ", …" : ""}. Reuse them instead of calling again.`
+        : "";
+    const typed = new Error(`${kind}${line ? ` at line ${line}` : ""}: ${what}${kept}`);
+    typed.name = kind;
+    Object.assign(typed, { stellaTyped: true });
+    return typed;
   };
 
   parentPort.on("message", (message: ParentToNodeReplWorkerMessage) => {
@@ -1315,6 +1397,14 @@ const nodeReplWorkerMain = async (
       }
       if (Array.isArray(message.toolNames)) {
         refreshToolNames(message.toolNames);
+      }
+      if (message.inputs && typeof message.inputs === "object") {
+        Object.defineProperty(server.context, "inputs", {
+          value: Object.freeze({ ...message.inputs }),
+          enumerable: false,
+          writable: true,
+          configurable: true,
+        });
       }
       void evaluate(message.evaluationId, message.code);
       return;
@@ -1375,11 +1465,31 @@ const nodeReplWorkerMain = async (
       const pending = pendingToolCalls.get(message.callId);
       if (!pending) return;
       pendingToolCalls.delete(message.callId);
+      if (workerData.codeShell && content !== null) {
+        cellCalls.push({
+          tool: pending.toolName,
+          args: pending.args ?? {},
+          ok: message.ok,
+          ...(message.ok
+            ? { result: asCodeValue(message.value) }
+            : { error: message.error.message }),
+        });
+      }
       if (message.ok) pending.resolve(asCodeValue(message.value));
       else {
         const error = new Error(message.error.message);
         error.name = message.error.name;
         if (message.error.stack) error.stack = message.error.stack;
+        if (workerData.codeShell) {
+          Object.assign(error, {
+            stellaToolFailure: { tool: pending.toolName, line: pending.line },
+          });
+          lastToolFailure = {
+            tool: pending.toolName,
+            ...(pending.line ? { line: pending.line } : {}),
+            message: message.error.message.split("\n")[0]!.slice(0, 200),
+          };
+        }
         pending.reject(error);
       }
     }

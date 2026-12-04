@@ -30,6 +30,8 @@ import {
   claimShellExit,
   listRunningTaskShells,
   listUntoldTaskShells,
+  listUntoldTaskExits,
+  noteTaskShellsChanged,
   releaseShellExit,
   shutdownManagedShells,
   waitForShellExit,
@@ -294,6 +296,8 @@ export const createToolHost = ({
       return body;
     });
   let nodeReplRegistryPromise: Promise<NodeReplKernelRegistry> | null = null;
+  // Code jobs (cells that outlived their wait) join background commands in the wake, its notices and task ends.
+  let nodeReplRegistryReady: NodeReplKernelRegistry | null = null;
   const getNodeReplRegistry = (): Promise<NodeReplKernelRegistry> => {
     if (nodeReplRegistryPromise) return nodeReplRegistryPromise;
     nodeReplRegistryPromise = (async () => {
@@ -504,6 +508,13 @@ export const createToolHost = ({
         ...(cloudBrowser ? { cloudBrowser } : {}),
       });
     })();
+    void nodeReplRegistryPromise.then(
+      (registry) => {
+        nodeReplRegistryReady = registry;
+        registry.onJobsChanged = () => noteTaskShellsChanged(shellState);
+      },
+      () => undefined,
+    );
     return nodeReplRegistryPromise;
   };
 
@@ -719,7 +730,10 @@ export const createToolHost = ({
 
   const stopTaskShell = async (sessionId: string) => {
     const shell = shellState.shells.get(sessionId);
-    if (!shell) return;
+    if (!shell) {
+      await nodeReplRegistryReady?.stopJob(sessionId);
+      return;
+    }
     if (shell.running) {
       shell.stoppedWithTask = true;
       shell.kill();
@@ -797,15 +811,42 @@ export const createToolHost = ({
       }
       return running;
     },
-    listRunningTaskShells: () => listRunningTaskShells(shellState),
+    listRunningTaskShells: () => [
+      ...listRunningTaskShells(shellState),
+      ...(nodeReplRegistryReady?.listRunningJobs() ?? []),
+    ],
     onTaskShellsChanged: (listener: (() => void) | undefined) => {
       shellState.onTaskShellsChanged = listener;
     },
     watchShellExit: (sessionId: string, listener: () => void) =>
-      watchShellExit(shellState, sessionId, listener),
-    listUntoldTaskShells: (agentId: string) => listUntoldTaskShells(shellState, agentId),
-    claimShellExit: (sessionId: string) => claimShellExit(shellState, sessionId),
-    releaseShellExit: (sessionId: string) => releaseShellExit(shellState, sessionId),
+      !shellState.shells.has(sessionId) && nodeReplRegistryReady?.hasJob(sessionId)
+        ? nodeReplRegistryReady.watchJobExit(sessionId, listener)
+        : watchShellExit(shellState, sessionId, listener),
+    listUntoldTaskShells: (agentId: string) => [
+      ...listUntoldTaskShells(shellState, agentId),
+      ...(nodeReplRegistryReady?.listUntoldJobs(agentId) ?? []),
+    ],
+    claimShellExit: (sessionId: string) => {
+      if (!shellState.shells.has(sessionId) && nodeReplRegistryReady?.hasJob(sessionId)) {
+        return nodeReplRegistryReady.claimJobExit(sessionId);
+      }
+      const exit = claimShellExit(shellState, sessionId);
+      // A told exit leaves the record a restart reports from.
+      if (exit) noteTaskShellsChanged(shellState);
+      return exit;
+    },
+    listUntoldTaskExits: () => [
+      ...listUntoldTaskExits(shellState),
+      ...(nodeReplRegistryReady?.listUntoldJobExits() ?? []),
+    ],
+    releaseShellExit: (sessionId: string) => {
+      if (!shellState.shells.has(sessionId) && nodeReplRegistryReady?.hasJob(sessionId)) {
+        nodeReplRegistryReady.releaseJobExit(sessionId);
+        return;
+      }
+      releaseShellExit(shellState, sessionId);
+      noteTaskShellsChanged(shellState);
+    },
     releaseAgentComputerSessions: (agentId: string) =>
       nodeReplRegistryPromise
         ? nodeReplRegistryPromise.then(

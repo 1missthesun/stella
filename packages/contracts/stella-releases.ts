@@ -201,6 +201,33 @@ export const releaseTimeLabel = (
 export const stellaReleases: readonly StellaRelease[] = [
   {
     date: "2026-12-03",
+    release: 80,
+    title: "Faster everywhere, and pasted images that just work",
+    summary: "Stella starts, answers and syncs faster on your computer and in the cloud, pasted images arrive as images, and updates that clash merge quietly.",
+    tags: ["Improvements", "Fixes"],
+    highlights: [
+      "Stella starts faster, uses less memory, and stays quiet when nothing is happening, on your computer and in the cloud.",
+      "Pasted images reach Stella as images, even on a paired computer, and a message with only images shows just the images.",
+      "An update that clashes with your changes is merged out of sight, then goes in like any other.",
+    ],
+    more: [
+      "Cloud tasks start sooner, and Drive, schedules and web chat do less redundant work.",
+      "Stella's own merges never run your personal git merge tools.",
+    ],
+  },
+  {
+    date: "2026-12-03",
+    at: "2026-12-04T03:49:13Z",
+    release: 79,
+    title: "Sent messages stay put",
+    summary: "A message you send shows once, in place, and replies land below it.",
+    tags: ["Fixes"],
+    highlights: [
+      "A message you send appears once and stays where it is, even when you send while Stella is still replying.",
+    ],
+  },
+  {
+    date: "2026-12-03",
     at: "2026-12-04T03:00:15Z",
     release: 78,
     title: "Clear question cards and a snappier desktop",

@@ -26,6 +26,12 @@ export type MediaSessionHandlers = {
   onPrevious?: () => void;
   /** The clip played to its end (not on pause, seek or error). Fires once per end. */
   onEnded?: () => void;
+  /**
+   * Something outside the app paused or resumed the clip (the lock screen, headphones, a call,
+   * another app's sound): follow it in the UI without sending the command back. Phone only.
+   */
+  onPause?: () => void;
+  onPlay?: () => void;
 };
 
 const END_POLL_MS = 500;

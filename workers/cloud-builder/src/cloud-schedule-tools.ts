@@ -467,7 +467,11 @@ export const createCloudScheduleTools = (
           toolCallId,
           signal,
         );
-        const record = rowsOf(payload).find((row) => row.scheduleId === jobId);
+        const receiptRow = isRecord(payload.schedule) ? payload.schedule : null;
+        const record =
+          (receiptRow && receiptRow.scheduleId === jobId && typeof receiptRow.prompt === "string"
+            ? (receiptRow as unknown as ScheduleRow)
+            : undefined) ?? rowsOf(payload).find((row) => row.scheduleId === jobId);
         if (!record) {
           return failure(`No schedule entry found with jobId ${jobId}.`);
         }

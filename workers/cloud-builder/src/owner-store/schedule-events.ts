@@ -118,7 +118,14 @@ const fromBase64 = (value: string): Uint8Array<ArrayBuffer> | null => {
   }
 };
 
-const hex = (bytes: Uint8Array): string => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const TEXT_ENCODER = new TextEncoder();
+const HEX_TABLE = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
+const hex = (bytes: Uint8Array): string => {
+  let out = "";
+  for (let index = 0; index < bytes.length; index += 1) out += HEX_TABLE[bytes[index]!]!;
+  return out;
+};
 
 export const mintHookToken = async (): Promise<{ token: string; tokenHash: string }> => {
   const token = `hk_${base64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
@@ -142,17 +149,44 @@ const sameText = (left: string, right: string): boolean => {
 };
 
 const HASHES = { sha1: "SHA-1", sha256: "SHA-256", sha512: "SHA-512" } as const;
+const HMAC_KEY_CACHE_MAX = 64;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+const importHmacKey = (
+  algorithm: keyof typeof HASHES,
+  cacheId: string,
+  key: Uint8Array<ArrayBuffer>,
+): Promise<CryptoKey> => {
+  const fullKey = `${algorithm}\u0000${cacheId}`;
+  const existing = hmacKeyCache.get(fullKey);
+  if (existing) return existing;
+  const pending = crypto.subtle
+    .importKey("raw", key, { name: "HMAC", hash: HASHES[algorithm] }, false, ["sign"])
+    .catch((error) => {
+      if (hmacKeyCache.get(fullKey) === pending) hmacKeyCache.delete(fullKey);
+      throw error;
+    });
+  if (hmacKeyCache.size >= HMAC_KEY_CACHE_MAX) {
+    const oldest = hmacKeyCache.keys().next().value;
+    if (oldest !== undefined) hmacKeyCache.delete(oldest);
+  }
+  hmacKeyCache.set(fullKey, pending);
+  return pending;
+};
 
 const hmac = async (
   algorithm: keyof typeof HASHES,
   key: Uint8Array<ArrayBuffer>,
   message: string,
+  cacheId?: string,
 ): Promise<Uint8Array> => {
-  const imported = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: HASHES[algorithm] }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", imported, new TextEncoder().encode(message)));
+  const imported = cacheId
+    ? await importHmacKey(algorithm, cacheId, key)
+    : await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: HASHES[algorithm] }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", imported, TEXT_ENCODER.encode(message)));
 };
 
-const utf8 = (value: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(value) as Uint8Array<ArrayBuffer>;
+const utf8 = (value: string): Uint8Array<ArrayBuffer> => TEXT_ENCODER.encode(value) as Uint8Array<ArrayBuffer>;
 
 const fresh = (seconds: string | undefined, now: number): boolean => {
   const at = Number(seconds);
@@ -169,19 +203,19 @@ export const verifyHook = async (
   switch (verify.type) {
     case "github": {
       const given = headers["x-hub-signature-256"] ?? "";
-      return sameText(given, `sha256=${hex(await hmac("sha256", utf8(verify.secret), body))}`);
+      return sameText(given, `sha256=${hex(await hmac("sha256", utf8(verify.secret), body, `u:${verify.secret}`))}`);
     }
     case "stripe": {
       const parts = (headers["stripe-signature"] ?? "").split(",").map((part) => part.trim());
       const at = parts.find((part) => part.startsWith("t="))?.slice(2);
       if (!at || !fresh(at, now)) return false;
-      const expected = hex(await hmac("sha256", utf8(verify.secret), `${at}.${body}`));
+      const expected = hex(await hmac("sha256", utf8(verify.secret), `${at}.${body}`, `u:${verify.secret}`));
       return parts.some((part) => part.startsWith("v1=") && sameText(part.slice(3), expected));
     }
     case "slack": {
       const at = headers["x-slack-request-timestamp"];
       if (!at || !fresh(at, now)) return false;
-      const expected = `v0=${hex(await hmac("sha256", utf8(verify.secret), `v0:${at}:${body}`))}`;
+      const expected = `v0=${hex(await hmac("sha256", utf8(verify.secret), `v0:${at}:${body}`, `u:${verify.secret}`))}`;
       return sameText(headers["x-slack-signature"] ?? "", expected);
     }
     case "standard": {
@@ -190,7 +224,7 @@ export const verifyHook = async (
       if (!id || !at || !fresh(at, now)) return false;
       const raw = verify.secret.startsWith("whsec_") ? fromBase64(verify.secret.slice(6)) : utf8(verify.secret);
       if (!raw) return false;
-      const expected = base64(await hmac("sha256", raw, `${id}.${at}.${body}`));
+      const expected = base64(await hmac("sha256", raw, `${id}.${at}.${body}`, `s:${verify.secret}`));
       return (headers["webhook-signature"] ?? "")
         .split(/\s+/u)
         .some((part) => part.startsWith("v1,") && sameText(part.slice(3), expected));
@@ -201,7 +235,7 @@ export const verifyHook = async (
         if (!given.startsWith(verify.prefix)) return false;
         given = given.slice(verify.prefix.length);
       }
-      const digest = await hmac(verify.algorithm ?? "sha256", utf8(verify.secret), body);
+      const digest = await hmac(verify.algorithm ?? "sha256", utf8(verify.secret), body, `u:${verify.secret}`);
       return (verify.encoding ?? "hex") === "hex"
         ? sameText(given.toLowerCase(), hex(digest))
         : sameText(given.replace(/=+$/u, ""), base64(digest).replace(/=+$/u, ""));
@@ -242,10 +276,12 @@ export const eventHeaders = (
 ): Record<string, string> => {
   const proof = new Set(proofHeaders(verify));
   const kept: Record<string, string> = {};
+  let count = 0;
   for (const [name, value] of Object.entries(headers)) {
-    if (Object.keys(kept).length >= HEADER_MAX) break;
+    if (count >= HEADER_MAX) break;
     if (DROPPED_HEADERS.test(name) || proof.has(name)) continue;
     kept[name] = value.length > HEADER_VALUE_MAX ? `${value.slice(0, HEADER_VALUE_MAX - 1)}…` : value;
+    count += 1;
   }
   return kept;
 };
@@ -298,14 +334,14 @@ export const hookChallenge = (data: unknown): string | null =>
     ? data.challenge
     : null;
 
-export const webhookEvent = (input: {
+export const serializeWebhookEvent = (input: {
   headers: Record<string, string>;
   query: Record<string, string>;
   body: string;
   receivedAt: number;
   verify: StoredWebhookVerify | undefined;
   verified: boolean;
-}): WatchEvent & { truncated?: true } => {
+}): { event: WatchEvent & { truncated?: true }; json: string } => {
   const parsed = parseBody(input.body);
   const headers = eventHeaders(input.headers, input.verify);
   const event: WatchEvent & { truncated?: true } = {
@@ -317,9 +353,24 @@ export const webhookEvent = (input: {
     ...(Object.keys(input.query).length > 0 ? { query: input.query } : {}),
     verified: input.verified,
   };
-  if (JSON.stringify(event).length <= EVENT_MAX_CHARS) return event;
-  return { ...event, data: input.body.slice(0, EVENT_MAX_CHARS - 8_000), truncated: true };
+  const serialized = JSON.stringify(event);
+  if (serialized.length <= EVENT_MAX_CHARS) return { event, json: serialized };
+  const clipped: WatchEvent & { truncated?: true } = {
+    ...event,
+    data: input.body.slice(0, EVENT_MAX_CHARS - 8_000),
+    truncated: true,
+  };
+  return { event: clipped, json: JSON.stringify(clipped) };
 };
+
+export const webhookEvent = (input: {
+  headers: Record<string, string>;
+  query: Record<string, string>;
+  body: string;
+  receivedAt: number;
+  verify: StoredWebhookVerify | undefined;
+  verified: boolean;
+}): WatchEvent & { truncated?: true } => serializeWebhookEvent(input).event;
 
 /** A stand-in for what the source would deliver, to try a script on before any real event arrives. */
 export const sampleEvent = (

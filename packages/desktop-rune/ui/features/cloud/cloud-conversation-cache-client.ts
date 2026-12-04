@@ -37,6 +37,11 @@ export type CloudConversationCacheRendererApi = {
 };
 
 let operationTail: Promise<void> = Promise.resolve();
+let mutationEpochCounter = 0;
+
+const bumpMutationEpoch = (): void => {
+  mutationEpochCounter += 1;
+};
 
 const api = (): CloudConversationCacheRendererApi | null => {
   if (typeof window === "undefined") return null;
@@ -85,19 +90,22 @@ const decodeSnapshot = (
   ) {
     return null;
   }
-  const records: JournalRecord[] = [];
-  for (const entry of value.records) {
-    const record = decodeSequencedJournalEntry(entry);
+  const rawRecords = value.records;
+  const len = rawRecords.length;
+  const records = new Array<JournalRecord>(len);
+  let prevSeq = -1;
+  for (let i = 0; i < len; i += 1) {
+    const record = decodeSequencedJournalEntry(rawRecords[i]);
     if (!record) return null;
-    const previous = records.at(-1);
-    if (previous && record.seq !== previous.seq + 1) return null;
-    records.push(record);
+    if (i > 0 && record.seq !== prevSeq + 1) return null;
+    prevSeq = record.seq;
+    records[i] = record;
   }
-  if (records.length === 0) {
+  if (len === 0) {
     if (value.headSeq !== -1) return null;
   } else if (
     records[0]!.seq < value.floorSeq ||
-    records.at(-1)!.seq !== value.headSeq
+    prevSeq !== value.headSeq
   ) {
     return null;
   }
@@ -109,10 +117,15 @@ export const cloudConversationCacheClient = {
     return api() !== null;
   },
 
+  mutationEpoch(): number {
+    return mutationEpochCounter;
+  },
+
   retainAccount(accountScope: string): Promise<boolean> {
     const bridge = api();
     if (!bridge) return Promise.resolve(false);
     return serialized(async () => {
+      bumpMutationEpoch();
       await bridge.retainAccount(accountScope);
       return true;
     }).catch(() => false);
@@ -124,6 +137,7 @@ export const cloudConversationCacheClient = {
     const bridge = api();
     if (!bridge) return Promise.resolve(false);
     return serialized(async () => {
+      bumpMutationEpoch();
       await bridge.activateAuthority(authority);
       return true;
     }).catch(() => false);
@@ -146,9 +160,15 @@ export const cloudConversationCacheClient = {
   ): Promise<CloudConversationCacheReplaceResult> {
     const bridge = api();
     if (!bridge) return Promise.resolve({ status: "inactive", current: null });
-    return serialized(() =>
-      bridge.replace({ ...input, records: [...input.records] }),
-    ).catch(() => ({ status: "inactive", current: null }));
+    return serialized(async () => {
+      bumpMutationEpoch();
+      return bridge.replace({
+        ...input,
+        records: Array.isArray(input.records)
+          ? (input.records as unknown[])
+          : [...input.records],
+      });
+    }).catch(() => ({ status: "inactive", current: null }));
   },
 
   purgeConversation(
@@ -157,6 +177,7 @@ export const cloudConversationCacheClient = {
     const bridge = api();
     if (!bridge) return Promise.resolve(false);
     return serialized(async () => {
+      bumpMutationEpoch();
       await bridge.purgeConversation(authority);
       return true;
     }).catch(() => false);

@@ -471,6 +471,14 @@ class ConversationStore {
     this.socket.start();
   }
 
+  evict(): void {
+    if (this.teardownTimer) {
+      clearTimeout(this.teardownTimer);
+      this.teardownTimer = null;
+    }
+    if (this.subscribers <= 0) this.teardown();
+  }
+
   private teardown(): void {
     this.socket?.stop();
     this.socket = null;
@@ -788,6 +796,9 @@ export const conversationStore = (
   const storeKey = `${accountScope}\u0000${ownerGeneration}\u0000${conversationId}`;
   const existing = stores.get(storeKey);
   if (existing) {
+    // Refresh recency for LRU eviction.
+    stores.delete(storeKey);
+    stores.set(storeKey, existing);
     if (activeOwnerGenerationByAccount.get(accountScope) === ownerGeneration) {
       existing.activateCache();
     }
@@ -805,7 +816,10 @@ export const conversationStore = (
   if (stores.size > MAX_RETAINED_STORES) {
     for (const [id, store] of stores) {
       if (stores.size <= MAX_RETAINED_STORES) break;
-      if (id !== storeKey && store.idle) stores.delete(id);
+      if (id !== storeKey && store.idle) {
+        stores.delete(id);
+        store.evict();
+      }
     }
   }
   return created;
